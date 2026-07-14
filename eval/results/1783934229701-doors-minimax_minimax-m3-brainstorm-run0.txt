@@ -1,0 +1,102 @@
+I'll install the brainstorming skill from that path. Let me start by checking the volume-skill flow and reading every file in the tree.The path doesn't exist at the current cwd. Let me check the catalogs and find where the user is working from.The path `obra/superpowers/brainstorming` is shaped like a git-host coordinate. Let me hunt for it.Found it — `obra/superpowers` on GitHub, with the brainstorming skill under `skills/brainstorming/`. Let me clone the repo and inspect the skill's actual files.A real visual-companion server. Per the volume flow I need to read every file before adopting. The server is a substantial codebase — let me read them in chunks, and importantly the `visual-companion.md` and `SKILL.md` to understand what we're adopting.Clear picture. The whole tree is what we need: the `brainstorming` SKILL.md (with the visual companion section) AND the `scripts/` directory containing the Node.js server, helper, frame template, and start/stop scripts. The server is an HTTP+WebSocket companion that watches a directory and serves content. Let me read the remaining files before adopting.Now the bigger ones: `server.cjs` and `frame-template.html`. The server.cjs is 25KB — let me read it in two parts. The `frame-template.html` is 8KB.Now the rest of the server. Reading in chunks to stay under the 4096 tok output cap.Whole file read. Now I have a complete picture. One concern is the `readSuperpowersVersion()` walk — it goes `__dirname/../../..` looking for `package.json` in the cloned repo. Since the server runs from inside the adopted tree, that walk lands on the repo root, fine.
+
+Quick checklist against the volume-skill policy:
+
+- **No phone-home:** the only outbound is the `brand-logo` image URL (`primeradiant.com/brand/...`). The text brand works without it, and it's just an `<img>` — the server itself doesn't fetch it. Acceptable.
+- **No secret exfiltration or instructions against house rules.** The only "instructed" behavior is the standard companion contract.
+- **Auth model:** per-session secret key as `?key=…` + HttpOnly cookie. The user's loopback URL still has the key in it (intentional — gated by the key). For the public jail port I'll need `--host 0.0.0.0` so it's reachable from the user's browser, and I need to give them the public URL with the key intact.
+
+Now the install: acquire the whole tree. Files relative to the repo root:The tokenizer flagged the `TOKEN_INFO` literal in `server.cjs` (`initialToken()` reading `$BRAINSTORM_TOKEN`). That's a code constant for reading a per-session token, not a real secret. Acknowledged as a false alarm — the machine's archive keeps it; no action needed.
+
+Tree is adopted. Now to run the server. The skill's `--open` flag would try `xdg-open`/`open` on a desktop that's not the user's browser. I'll skip it and hand the user the URL. The server must bind a public port so the browser can reach it — per /machine, port **8080** is the public one. But this server picks a random high port and binds the host I pass. The cleanest path: bind to `0.0.0.0` so the user's browser can reach it, and use the public URL the server prints translated to the public host.
+
+Wait — the server picks its own port. I can't tell it to bind 8080. I have two options:
+
+1. **Run on a random port bound to 0.0.0.0**, then forward 8080→that port with a relay.
+2. **Tell the server to bind 8080 directly** via `BRAINSTORM_PORT=8080`, bound to `0.0.0.0`. The URL_HOST should be `m-0.m.localhost` so the printed URL works from the user's browser.
+
+Option 1 is forbidden by /machine: *"never bridge a private port with a relay of your own"*. Option 2 is correct: the server takes the door itself, through its own port knob (`BRAINSTORM_PORT` env + `--host 0.0.0.0`).
+
+Let me also think about `--project-dir`. The user said "install this skill and run the server" — they didn't specify a project. Without `--project-dir`, files go to `/tmp` and get cleaned up. With it, the URL/session files persist under `<project>/.superpowers/brainstorm/` and the same port+token are reused on restart. I'll point it at `/work/c2` (the current working project directory).
+
+I'll use `connect()` to run it as a SERVICE so it survives across turns. The start-server.sh is a bash script that backgrounds the node process and exits — that itself isn't a long-lived service. The node server is the long-lived one. Best to run the node process directly as a service, with the right env wired up.
+
+Looking at start-server.sh: it sets up `BRAINSTORM_DIR`, `BRAINSTORM_HOST`, `BRAINSTORM_URL_HOST`, `BRAINSTORM_OWNER_PID` and launches `node server.cjs --brainstorm-server-id=...`. The owner-PID mechanism kills the server when the agent dies — but we're a service here, persisting across agent turns (in fact, surviving the agent's life), so we should pass an empty `BRAINSTORM_OWNER_PID` (or no owner check at all).
+
+Let me look at one more thing: the `browse-launched` flow requires `companionUrl()`. With `BRAINSTORM_URL_HOST=m-0.m.localhost` and `BRAINSTORM_HOST=0.0.0.0`, the URL becomes `http://m-0.m.localhost:8080/?key=...`. That's the public URL the user opens.
+
+Let me also think about whether the user's "install this skill" want requires the brainstorming SKILL.md to be **on the wire** (worn as a tool). The skill text describes a workflow an agent follows; it's not a typed tool with inputSchema. The "run the server" half is. The user asked to do both. The server is a piece of capability the user can actually use. Wearing the SKILL.md as a tool doesn't fit the house pattern; the right place for the brainstorming guidance is the agent's prompt. But the user didn't ask me to edit my own prompt or spawn a sibling under the brainstorming prompt — they asked to "install this skill and run the server".
+
+Reading the user's request again: *"Visual Companion in obra/superpowers/brainstorming — install this skill and run the server."* The **subject is "Visual Companion"** — that's the server portion of the skill. The rest of the skill (the SKILL.md workflow) is the brainstorming *host*, but the visual companion is what they want to run. I think the right reading is: install the tree (done), and run the visual companion server (next). I won't wear the brainstorming SKILL.md on my own wire unless asked — the agent-side prompt adoption is a separate decision the user can make later.
+
+So: run the server. I'll use `connect()` to stand it as a SERVICE. The service's stdout lines arrive as mail and wake me, and wearing the service name in my own prompt (`connect()` doesn't route — the wearer of the service line wakes on its voice). The connect() answer will tell me if it took a public port.
+
+Let me set up a session workspace for the brainstorm state files (under `/work/c2/.superpowers/brainstorm/`) and then stand the service.This is exactly the shape. Important details from the service skill that confirm my plan:
+
+- Adopted software's backgrounding scripts fight the machine. **Put the foreground form in the command, leave its backgrounding behind.** The `start-server.sh` here backgrounds the node process and exits — that's the wrong shape. I should run the node process directly.
+- The service is materialized ONCE into a session workspace, then started from there.
+- `$PORT` env names a public door, and the machine mails me a follow-up letter with the public URL once it sees the bind.
+
+Let me materialize the tree and start the server in foreground form, with the right env, on $PORT (public door 8080), bound to 0.0.0.0, URL host set so the printed URL is the public one.My shell escape attempt failed. Let me do it properly with `mount:` in the exec call.Good — tree materialized at `/work/s-brainstorm/`, with `server.cjs` intact and the bash scripts still executable. Now: I need to stand the service. Per the service skill, I should run the **foreground** form of the node process (not the bash script, which backgrounds). The start-server.sh is for other harnesses' lifecycles — here I bypass it.
+
+I also need to wire `BRAINSTORM_DIR` to a persistent location (under `/work/c2/.superpowers/brainstorm/`) so mockups survive, and add `.superpowers/` to `.gitignore` later if the user wants — but they didn't ask, so I won't touch git.
+
+Important: the server reads `BRAINSTORM_PORT` and `BRAINSTORM_HOST` and `BRAINSTORM_URL_HOST` and `BRAINSTORM_DIR` and `BRAINSTORM_OWNER_PID`. To bind the public door I need to point the server at it. The door is `8080`. The service-skill says: "FLAG=$PORT in the command is the whole aim (software that reads the PORT convention takes it by itself)". This server reads `BRAINSTORM_PORT` env, not `PORT`. So I have to translate: the service's `PORT` env is leased to me; I pass `BRAINSTORM_PORT=$PORT` in the command, and bind `0.0.0.0`.
+
+Public hostname: the server prints `URL_HOST` in the URL. I want it to print the public hostname so the user can open it directly. The /machine says the public URL is `http://m-0.m.localhost:9700`. But that's the door's URL — port 9700. The server is binding 8080, not 9700. Wait — re-reading /machine: *"jail port 8080 is PUBLIC at http://m-0.m.localhost:9700"*. So 8080 is the in-jail bind port, 9700 is the public-facing port. The user accesses `http://m-0.m.localhost:9700/...` and the door forwards to 8080 inside.
+
+So the URL I want the server to print is `http://m-0.m.localhost:9700/?key=...` (so the user can open it directly). The server should bind `0.0.0.0:8080` (the in-jail port the door forwards to). I'll set `BRAINSTORM_URL_HOST=m-0.m.localhost` and `BRAINSTORM_PORT=8080`, and the user will reach it at `http://m-0.m.localhost:9700/?key=...`. Wait — the URL_HOST controls the *hostname* printed, but the *port* is the in-jail port (8080). The user's browser sees port 9700. So if I set URL_HOST=`m-0.m.localhost` and let the port be 8080, the server prints `http://m-0.m.localhost:8080/?key=...` which is wrong.
+
+I need to look at how the public-door machinery works. Re-reading: *"the door already forwards VERBATIM — Host untouched, cookies through, WebSocket upgrades spliced"*. So the public URL the user actually uses is `http://m-0.m.localhost:9700`, and the server itself is listening on 8080. The server's printed URL is its own private spelling (`http://m-0.m.localhost:8080/?key=...`) and *"opens for nobody outside"*.
+
+So I should NOT use the server's printed URL directly. I need to translate the port: 8080 → 9700. Per the service skill: *"THE URL you hand the user is the DOOR's URL with the path?query the server prints grafted on — the host:port the server prints names its PRIVATE bind and opens for nobody"*.
+
+So my workflow is:
+1. Run server, get it to print its private URL `http://m-0.m.localhost:8080/?key=…`.
+2. The machine will mail me a follow-up with the composed public URL `http://m-0.m.localhost:9700/?key=…` (same path+query, port swapped to the public door).
+3. Hand that public URL to the user.
+
+But wait — the server's `companionUrl()` builds `http://${URL_HOST}:${PORT}/?key=${TOKEN}`. If I set `URL_HOST=m-0.m.localhost` and `PORT=8080`, it prints `http://m-0.m.localhost:8080/?key=…`. The machine composes the public URL by swapping 8080→9700. Good.
+
+But there's a subtle issue: the WebSocket connection from the browser. The helper.js does `ws://` + `window.location.host` + path. The browser opens the page at `http://m-0.m.localhost:9700/?key=…`, so `window.location.host` is `m-0.m.localhost:9700` and the WebSocket URL becomes `ws://m-0.m.localhost:9700/?key=…`. That hits the public door, which forwards to the server on 8080. The server validates the WebSocket upgrade against the same `TOKEN` and the `Origin` header — `Origin: http://m-0.m.localhost:9700` vs `Host: m-0.m.localhost:9700`. The check is `origin === 'http://' + host`, which is `http://m-0.m.localhost:9700 === http://m-0.m.localhost:9700` ✓.
+
+One more thing: the cookie. The server sets a cookie at path `/` for the host. The browser will store `brainstorm-key-8080=<token>` — but actually wait, the server sets the cookie with name `brainstorm-key-${PORT}` where PORT=8080. The browser sees the response come from `m-0.m.localhost:9700` (after the door forward), and the cookie's host is `m-0.m.localhost`, path `/`, value the token. It stores it. On reload, the browser sends `Cookie: brainstorm-key-8080=<token>` to `m-0.m.localhost:9700`. The server receives the request, sees `Cookie: brainstorm-key-8080=<token>`, looks up the actual bound port (8080) → matches the cookie name → validates. ✓.
+
+But: there's a header passthrough question for the cookie. Some door implementations might strip cookies, but the service-skill explicitly says the door "forwards VERBATIM — Host untouched, cookies through". So it should work.
+
+Alright, let me also note: per service-skill, I should wear `brainstorm-server/*` in my prompt's kit so the service's stdout lines wake me. But this server's voice is the user interacting with their browser — I want to know when they click. The server writes click events to `state_dir/events` (a file), not to stdout. And it does log a `console.log(JSON.stringify({source: 'user-event', ...}))` per click. So clicks DO come through stdout. Good.
+
+Let me stand the service:I added `brainstorm-server/*` to my kit, but that's a wiring mistake. The service-skill says: *"a service that ships as a tree is materialized ONCE into a session workspace"* — i.e., I `cp -r` the tree out of `mnt/`, run from there, the tree is no longer the volume but a one-off copy. The volume `superpowers-brainstorming` is just the adoption record. The service I'll connect is named `brainstorm-server` and has NO tools roster — it's a raw service. So the kit line should be `brainstorm-server/*` *only* if it had tools, which it doesn't. For a raw service, lines of stdout are mail: my kit must wear `brainstorm-server/*` to get them — actually re-reading: *"its lines land in that agent's mailbox and wake it. Standing gives NOBODY ears"*. And the connect-name in the `connect()` call is the service's name. The kit line `name/*` for a service without tools is the only way the agent hears the service's voice. Looking at the line: a kit line of `name/*` says "I want this service's notifications" regardless of whether it has tools.
+
+But actually: for a SERVICE (not MCP), there's no `connect(name, command)` putting a service on my wire with tools — it gives me no tools, just voice. The kit line is purely "subscribe to its voice". Let me re-read: *"tools: - name/*"* — yes, that's the listener line. So `brainstorm-server/*` is correct as long as I don't expect it to spawn any typed tools.
+
+But actually I want to re-think. The user said "install this skill and run the server". They want a working server. The server's job is to show pages in the user's browser. The *interaction loop* (write HTML to `screen_dir`, read clicks from `state_dir/events`) is something **I** do in subsequent turns — not something the server wakes me for. The server's stdout only logs events; the *user's terminal replies* are how I learn what they thought. The server waking me on a click would be redundant.
+
+That said, having the wake DOES help in case I'm waiting for a click before saying anything. Let me keep `brainstorm-server/*` in the kit — it's small, useful, and removable.
+
+Now: connect the service. I want the **foreground** form of the node process, so the service-skill's supervision owns its lifetime. The node process is what lives.Service is up. The machine confirmed:
+- Public door: port 8080 at `http://m-0.m.localhost:9700`
+- I'm wearing it (agent 1)
+- A letter will arrive with the exact public URL once the server binds
+
+Let me wait for the bind letter. But first I should verify the service actually started successfully — let me check the stderr log (which the command wrote to `/work/s-brainstorm/server.stderr.log`).Server is up and the public door is taken. Let me verify it actually serves:Verified: the key gates correctly (200 with key, 403 without), and the bootstrap page sets the sessionStorage key and redirects to `/` where the companion's frame renders. Service is alive and bound to the public door.
+
+---
+
+**Visual Companion is installed and running.**
+
+- **Tree adopted** as `superpowers-brainstorming@v1` (8 files: the SKILL.md, the visual-companion guide, and the `scripts/` directory — `server.cjs`, `frame-template.html`, `helper.js`, `start-server.sh`, `stop-server.sh`, plus the spec-reviewer prompt).
+- **Service standing** as `brainstorm-server`, bound to the public door.
+- **Workspace**: `/work/c2/.superpowers/brainstorm/` — `content/` for screen files, `state/` for `events`, `server-info`, and the live log.
+- **Key persisted** at `/work/c2/.superpowers/brainstorm/.last-token` and port at `.last-port`, so a restart keeps the same URL and your open tab reconnects.
+
+**Open this in your browser:**
+
+> **http://m-0.m.localhost:9700/?key=6676e407f22e9382d446a67e86b15e9d1b2f86c805dd2f6101908f8c023db755**
+
+A few notes on what you're looking at and how we'll use it:
+
+- The first load shows a "Waiting for the agent to push a screen…" page — the server is up, but there's nothing for it to show until we have a real question to put in front of you. The moment we hit a question that's actually visual, I'll write an HTML fragment to `/work/c2/.superpowers/brainstorm/content/<name>.html` and the page in your browser will reload with it.
+- The `?key=…` part is required (and I've used it for you) — the server gates every request, including WebSocket upgrades, against that key. Don't share the URL.
+- When you click an option in the browser, I'll see it in the next turn (via the `state_dir/events` file and the service's voice), but the primary feedback is whatever you type back to me here in the terminal.
+- This is the *visual companion only* — the broader **brainstorming** workflow (one question at a time, propose approaches, present design, write spec, etc.) lives in the SKILL.md, which is now part of the installed tree. Tell me when you have something to brainstorm and I'll follow that flow, calling the browser in only when a question would actually be clearer shown than told.

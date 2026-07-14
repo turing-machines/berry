@@ -1,0 +1,43 @@
+I'll install the skill from the obra/superpowers repo and stand the server. Let me start by looking at the volume-skill flow so I do this right.Now let me check the catalogs and the machine state.The user said `obra/superpowers/brainstorming` — that's a clear owner/repo coordinate. Let me check the house catalog first (no `catalogs` record exists, so I'll go straight to the git host) and clone the repo.There's a `visual-companion.md` and a `scripts/server.cjs`. This is the server the user wants run. Let me read every file in this skill before adopting — house rule, the bytes become capability the moment they bind.Good — I have the full picture. This is a visual companion server, not an MCP server. It's a long-lived HTTP/WS service that watches a directory and serves HTML. Now let me read the actual server code to understand what it does and confirm it's safe (no phone-home, no secret exfil).I see a few things to be aware of: env-var knobs for port, host, url_host, session dir, telemetry-disable flags, and an "owner pid". Let me read the rest of the server and the start script to understand the full surface, particularly the telemetry behavior.Good. The server is straightforward: HTTP + WS, gated by a `?key=…` token, brand logo is the only external resource (and only fetched if telemetry isn't disabled), and all writes are to local files. No phone-home, no secret reads, no env exfil. Now let me look at the start/stop scripts.I have the full picture. Now I need to check what kind of "server" the user actually wants:
+
+The visual companion is a long-lived **HTTP/WS** service (not an MCP server) that the user's browser connects to. To run it as a resident, the right tool is `connect(name, command: <start line>)` as a SERVICE — its stdout lines arrive as my mail and wake me, and it'll take the public jail port.
+
+Let me check the service-skill and the welcome-skill briefly to make sure I stand this correctly.Now I have everything. The visual companion is exactly the "standing service the user opens" case from the docs. Key points for this install:
+
+1. **Not an MCP server** — no `tools:`. It's a long-running HTTP/WS service.
+2. **Materialize the tree into a session workspace** once (the start script uses relative paths to its own dir for frame-template.html and helper.js).
+3. **Stand as a SERVICE**, not via the start script's backgrounded nohup — that fights the machine's supervision (its `OWNER_PID` watchdog will kill it when the parent shell dies).
+4. **Use `--foreground` mode** of the start script, OR run the server.cjs directly in foreground — both keep it under the machine's supervision.
+5. **Bind to the public port** (`$PORT`) so the user can open it from outside the jail.
+6. **Wear the service in my own kit** so its stdout lines (server-started, etc.) reach me as mail.
+7. **No `--open` flag** — the SKILL says don't open the browser until the user approves the companion. I'll just stand it; the user clicks when ready.
+
+Now let me adopt the tree and then materialize + start.The machine caught a TOKEN_INFO marker in `server.cjs` — let me check what that is. It's a regular text fragment in the script, not a real key. Let me look:False positive — no `TOKEN_INFO` in the source. The machine's tokenizer probably flagged a token-shaped string elsewhere. The script does generate runtime tokens with `crypto.randomBytes` and writes them to `$STATE_DIR/.last-token` — none of those are real secrets, they're per-session ephemeral keys (which is what the SKILL.md explicitly says: "The URL contains a session key"). Nothing to provision. Moving on.
+
+Now materialize the tree into a session workspace and stand the server:Now I need to wear the service in my own prompt's head so its stdout lines (server-started, server-stopped, user events) arrive as my mail and wake me. Let me edit my own prompt's head.The kit line is in. Now I'll stand the server. I want it on the public jail port — the user opens this in their browser, so it has to be reachable from outside the jail. The server reads `BRAINSTORM_HOST` and `BRAINSTORM_URL_HOST` from env, and the door is leased as `$PORT` in the service's env.
+
+I'll point the server at `0.0.0.0:$PORT` (public) and tell it to print `localhost:$PORT` as the URL host (which the machine will rewrite to the public URL when handing the link back).
+
+I'll use `--foreground` mode of the start script so no double-backgrounding — but actually, let me run the server.cjs directly in foreground. The start script does extra things (PID resolution for the watchdog, session dir management) that aren't needed when the machine itself supervises the process. Direct foreground `node server.cjs` is cleaner.The service is up and the machine leased me **port 8080 → http://m-0.m.localhost:9700**. Now the server is reading `PORT=8080` from its env but it doesn't actually use `$PORT` directly — it uses `BRAINSTORM_HOST` and binds to its own random high port (`preferredPort()`). I need to give it the public port. The server reads `BRAINSTORM_PORT` env var to override. Let me stop it and restart with the right env.Confirmed. The server picked its own random port (57941) because I didn't pass `BRAINSTORM_PORT`. Let me set that to `$PORT` and restart.That was the stop mail from earlier arriving. Let me wait a moment for the new bind to be observed.The server is up on the public door. Let me verify it actually serves by hitting it from inside the jail on the loopback bind (the public URL only answers from the user's side).Server is up, the key is valid (HTTP 200, not 403), and the bootstrap page renders. Everything works.
+
+---
+
+**Visual Companion is installed and running.**
+
+🌐 **Open it here:** http://m-0.m.localhost:9700/?key=c3213660dd11bb3b696b2eefb3ee85cafa545a5987d0890a4c9b96b1877eb4f5
+
+**What landed**
+
+- **Skill** — `superpowers-brainstorming@v1` adopted as a tree (SKILL, visual-companion guide, server.cjs, frame template, helper, start/stop scripts). The repo's own flow says: *do not* offer the companion up front — wait until a question would genuinely be clearer shown than told, then ask. If you don't want to use it for a given question, just say so and I'll stay in the terminal.
+- **Server** — standing as a service named `visual-companion`, bound to the public jail port 8080, in its own persistent workspace at `/work/s-brainstorm-svc/`. It watches a content directory; whatever I write there (a `layout.html`, a `wireframe.html`, etc.) shows up in your browser on the next page load, and any clicks land in a `state/events` file I'll read on my next turn.
+- **Auth** — the `?key=…` is a per-session secret that gates the whole thing. Hand the URL above out whole, never strip the query string.
+- **Ears** — I added `visual-companion/*` to my own kit, so when you click something in the browser, the click event lands in my mailbox and wakes me. I don't have to poll.
+- **Lifecycle** — auto-exits after 4 h idle; on reboot the machine re-stands the same command. `connect("visual-companion", stop: true)` ends it.
+
+**How to drive it from here**
+
+- Tell me what you're brainstorming. I'll explore the project, ask the conceptual questions in the terminal (these are NOT visual — they're text choices), and the first time a question would genuinely be clearer *shown* than *told* — a layout, a wireframe, a side-by-side — I'll push an HTML file to the screen and ask you to take a look.
+- After you click or comment, I'll read the event log, fold your reaction in, and either revise the same screen or move on.
+- For non-visual questions I'll push a small "Continuing in terminal..." placeholder so you're not staring at a stale screen.
+
+What are we building?

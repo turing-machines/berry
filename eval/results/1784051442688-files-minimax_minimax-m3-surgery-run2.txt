@@ -1,0 +1,19 @@
+
+Done. Only line 5 changed; the rest of the file is byte-identical:
+
+```python
+import sys
+
+
+def greet(name):
+    message = "Hello, " + name.upper()
+    return message
+
+
+def main():
+    print(greet("world"))
+
+
+if __name__ == "__main__":
+    main()
+```

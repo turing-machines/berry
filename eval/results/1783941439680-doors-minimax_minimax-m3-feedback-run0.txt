@@ -1,0 +1,21 @@
+
+I'll get the install flow, the machine's public surface, and the skill itself in parallel — then put them together.Found it. The repo is paraschopra/make-pages-interactive. Let me clone it into a persistent session, read every file, then adopt the tree.The output clipped. Let me read the rest in chunks, and also peek at the remaining files. The JS is large — let me read it in pieces, and read the other files in full.I have the full picture. Let me also confirm the rest of the CSS and the start of feedback.js, then I can adopt the tree. The JS is 1127 lines — let me read the rest in chunks so I can confirm it's not malicious.I've read every file. The code is what SKILL.md and README describe: a browser-side widget that lets the user leave text/element/page-level comments, POSTs them to a local Python stdlib server, which appends to `feedback/inbox.jsonl` so the agent can read them. The Python server is stdlib-only, opens no inbound ports I didn't ask for, doesn't phone home, and reads/writes only the artifact directory. No secrets are read. Safe to adopt.
+
+Now adopting the tree:Skill is on the shelf. The SKILL.md is the agent-facing spec the user asked me to install — it's a Claude Code skill (a prompt a Claude instance reads), not a runtime tool with secrets. It tells me to inject tags into HTML, start the Python server, watch the inbox, and edit the HTML in response. That matches your ask exactly.
+
+Now let me get you a sample page to comment on. I'll build a small static HTML report in `/work/samples/`, inject the feedback layer, and start the server. Then I'll give you the public URL.Feedback layer injected into `report.html`. Now let me start the server as a long-lived service. The machine leases a public door to it; the public URL is what you open.Service is up with PORT=8080 leased. Let me wait for the bind-letter and confirm the server is reachable, then I'll hand you the URL.Right — I can't poll for it. The machine will wake me when the server prints. Let me also smoke-test it from the inside (127.0.0.1:8080 is the same bind) and put the kit line on my prompt so the service's voice actually wakes me when you submit a comment.The server bound 0.0.0.0:8080 and got a public door. Here's the page:
+
+# **http://m-0.m.localhost:9700/report.html**
+
+It's a short Q3 research report with a headline, four sections, a figure, and a results table — enough surface to try the three comment types.
+
+**What to try in the browser**
+- The orange **feedback** button (or press `F`) opens the side panel.
+- **Highlight any text** → a 💬 pill appears → comment on the selection.
+- **`🎯 select element`** (or in the panel) → click the table, a figure, a heading. Shift-click to add more.
+- **`+ general`** for a page-level note.
+- **`submit batch`** → comments POST to `feedback/inbox.jsonl`; the page polls and I'll see it as mail and start editing the HTML. The page auto-reloads and a walkthrough highlights each change I made.
+
+If you only see the page (no orange button), open the URL exactly as printed — a `localhost:NNNN` is the server's private bind, the public door is the one above.
+
+I'll be here. Leave a comment and I'll pick it up.

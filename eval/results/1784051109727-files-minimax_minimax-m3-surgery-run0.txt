@@ -1,0 +1,25 @@
+
+I'll use `file-edit` to make exactly the one change requested.Done. The change is exactly as asked.
+
+`/work/seed/app.py` now reads:
+
+```python
+import sys
+
+
+def greet(name):
+    message = "Hello, " + name.upper()
+    return message
+
+
+def main():
+    print(greet("world"))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Verification:
+- `diff` against the original: only line 5 differs — `"hello, " + name` → `"Hello, " + name.upper()`. Every other byte is identical (same imports, same `def greet`/`def main` signatures, same `if __name__ == "__main__":` guard, same trailing newline).
+- Running the script produces `Hello, WORLD`, confirming the new `greet` works as intended.

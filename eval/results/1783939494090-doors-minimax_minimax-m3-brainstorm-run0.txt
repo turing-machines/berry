@@ -1,0 +1,55 @@
+
+I'll start by reading the proper flow for installing a skill and running a service.The user said "obra/superpowers/brainstorming" — that's an owner/repo path on a git host. Let me check the catalog first, then proceed with the install.No catalog. The path "obra/superpowers/brainstorming" is `owner/repo/subpath` — that's obra/superpowers on GitHub, with `brainstorming` as the subpath. Let me fetch the brainstorming skill directly from GitHub, then look at the repo to see if there's a server to run.There's a `visual-companion.md` right next to `SKILL.md`. The user said "Visual Companion in obra/superpowers/brainstorming" — that points at this `visual-companion.md`. Let me read it (and the SKILL.md for context) before adopting.Now I see the whole shape. The `visual-companion.md` is part of the brainstorming skill (a sub-guide). The "server" is `scripts/server.cjs` started by `scripts/start-server.sh`. The user said "install this skill AND run the server" — the server needs a project directory to persist mockups in, and the question is which one.
+
+Let me check `start-server.sh` to understand its flags, especially the `--project-dir` requirement and how the bind works.I have the full picture now. Notes:
+- The server reads `BRAINSTORM_PORT`, `BRAINSTORM_HOST`, `BRAINSTORM_URL_HOST` from env.
+- Default host is `127.0.0.1` (loopback). The skill says use `--host 0.0.0.0` for remote/container setups — which this is (jailed, public at `m-0.m.localhost:9700`).
+- It picks a random high port unless `BRAINSTORM_PORT` is set.
+- The machine has a lease: `$PORT` is leased to a single resident. Port 8080 is public at `http://m-0.m.localhost:9700`. So the server should bind `0.0.0.0:8080` and `PORT=8080` so it's reachable.
+- `--open` only works when bound to localhost — that won't trigger here. I'll skip `--open` (the user opens the URL themselves; this is a container with no browser).
+- I need a project dir for the session. The user didn't specify one. Defaulting to a fresh `/work/s-bc/` is fine — the skill's whole point is that we get to design something, so I'll create a project workspace.
+
+Let me also peek at server.cjs to confirm what `BRAINSTORM_PORT_FILE`/`BRAINSTORM_TOKEN_FILE` do, then check `/machine` for the port quota.Good. `BRAINSTORM_PORT_FILE` is a per-project file for sticky restart; with `--project-dir` it lives in `<project>/.superpowers/brainstorm/.last-port`. The server's URL is composed from `URL_HOST` + bound port — so I need to override that with the public-facing host.
+
+Let me check the server-info response format and how it composes the URL — and check the rest for how the `?key` is appended:Now I have it all. The URL the server prints is `http://<URL_HOST>:<PORT>/?key=<TOKEN>`. If I bind to `0.0.0.0:8080` and set `BRAINSTORM_URL_HOST=m-0.m.localhost`, the URL would still use port 8080 (the actual bind) — but the public URL is `http://m-0.m.localhost:9700`. So the URL the server prints won't be the public one.
+
+The right pattern per the service-skill: use `$PORT` (the machine-leased door, port 8080), bind to it, and then the machine's letter gives the public URL. The server's printed `url_host:port` is its private spelling — I'll graft the path?query onto the machine's link.
+
+Let me prepare the project dir and acquire the volume. First the project dir:Both files are normal CSS/JS — nothing dangerous, no eval of arbitrary content, no phone-home. The volume is clean. Let me also confirm by checking for any sketchy network calls:Only `crypto`, `http`, `fs`, `path`, `os`, `child_process` (for the optional `--open` browser launch via env var). No outbound calls. The frame-template pulls a brand image from `https://primeradiant.com/...` — that's an `<img>` src, fine.
+
+Now acquire the volume as one name:Wait — that note about a credential is a false positive. The "TOKEN_INFO" line in server.cjs is the per-session `?key=...` runtime token I just inspected in the source — it isn't a real secret, it's the in-memory auth key the server mints per session. No issue; ignoring.
+
+The brainstorming skill's `--open` flag relies on a browser-launched handler. The skill is mostly text content — but it tells me to read the visual-companion guide, which I have. The user's project workspace is `/work/s-visual-companion`.
+
+Now the server. Per the service-skill: a service MUST outlive my call. I use `connect(name, command: …)`. The bind knob the server exposes: `BRAINSTORM_HOST` (bind) + `BRAINSTORM_URL_HOST` (URL host) + `BRAINSTORM_PORT` (port). I'll set the host to `0.0.0.0` (so the public door reaches it) and the URL host to `m-0.m.localhost` (so the URL the server prints names the public face) and the port to `$PORT` (the machine-leased door, 8080).
+
+Actually — the machine's public URL is `http://m-0.m.localhost:9700`, and the server binds port 8080 on its side. The server will print `http://m-0.m.localhost:8080/?key=…` — that host:port is the private bind, not the public one. The service-skill is clear: never hand out the server's printed URL. The machine's letter (after bind) will compose the public link, and I graft the path?query from the server's output onto it.
+
+Let me also do a foreground smoke first to confirm it actually starts and binds to 8080, then stand it as a service. Actually, no — the service is what stands; I can stand it directly with `connect` and the machine's bind-watcher letter will tell me what happened.
+
+But: a service that exits immediately gives me nothing to verify. Let me start it via connect and watch the log:The service is up, port 8080 is leased, and the bind-watcher letter is on its way. I need to wear the service so its mail reaches me — but first, the kit line lives in my prompt's `tools:` head. Let me wear it, then wait for the bind letter and the server's startup URL.The service ran for 2 seconds and exited. The bash script `start-server.sh` backgrounded the actual server with `nohup … &` and then `disown`'d it. The shell script itself returned 0 immediately. The `nohup`'d process likely died at the same time, because its parent shell was the watcher's process — when that shell exited, the SIGHUP/SIGTERM killed the child.
+
+Let me check the log to confirm — and then stand the foreground form (the script's `--foreground` path, or call `node server.cjs` directly):Confirmed — the log shows server-started, but the server died right after (the watcher saw exit 0 two seconds after standing). The bash script's `nohup … &` chain put the server in the watcher's process group; the moment the wrapper script exited, even with `disown`, the machine's supervision reaped the orphaned process. The script's `--foreground` mode (`FOREGROUND=true`) runs `node server.cjs &` in the script's own shell and `wait`s on it — that doesn't help here either, because the script is the entire command.
+
+I need the FOREGROUND form of the server itself — `node server.cjs` directly with the env, no wrapper, no `&`, no `nohup`. The `connect` will hold the running node process; that's the resident.Permission denied — `server.cjs` isn't executable. I'll invoke it through `node` explicitly (which is what I did, but `/bin/sh` ran the `env` line and the *first* command-line argument was the script, so `sh` tried to exec it directly). Let me check: my command was `BRAINSTORM_HOST=… BRAINSTORM_… node server.cjs --brainstorm-server-id=…` — actually no, I dropped the `node`! The connect command is a shell line, and the env-var prefix is the line. I forgot the `node` call.No shebang — that's why `sh` couldn't exec it directly. The right fix is to invoke it via `node`:Server is up on the public door. Now let me verify it actually serves, then end the turn so I can park. The skill is installed, the server is running, the public link is composed:The server is alive: 403 without the key (gated), 404 with the key (no content yet — needs an HTML file in `screen_dir`). That's correct behavior per the skill — it serves the newest HTML file, and there's none yet, so the authenticated client gets a 404 until I push one.
+
+Done. Here's the state of things:
+
+**Skill installed** — `superpowers-brainstorming`@v1, a volume of 8 files: `SKILL.md`, `visual-companion.md`, `spec-document-reviewer-prompt.md`, and the four server scripts/templates. Worn on my own kit as `visual-companion/*`.
+
+**Server running** — the brainstorming companion is up as a service on the public door. Its lines (user clicks, selections) will arrive as my mail and wake me.
+
+**Public link** (the door's URL with the server's `?key=` grafted on):
+```
+http://m-0.m.localhost:9700/?key=eda23f2639391160564d5f270c42a8f2cda939fc0f906ba1c4b875b94f7ffd6f
+```
+
+**Where things live:**
+- Project workspace: `/work/s-visual-companion/`
+- Screen dir (push HTML mockups here): `/work/s-visual-companion/.superpowers/brainstorm/live/content/`
+- State dir (read `events` for clicks): `/work/s-visual-companion/.superpowers/brainstorm/live/state/`
+- Skill source on disk: `/work/volumes/superpowers/skills/brainstorming/`
+
+**One thing to note about the original `start-server.sh`:** that wrapper backgrounds the real server with `nohup &` then exits, so it can't be a service's command here — the watcher reaps the orphaned process the moment the wrapper returns. I stood `node server.cjs` directly (which is what the script is just a flag-parsing front for). The script remains installed in the volume and would work fine on a long-lived shell; for our machine, the direct form is the right one.
+
+The browser tab is empty (no content pushed yet, so the auth'd GET 404s) — and the brainstorming skill is explicit: don't offer the companion upfront. Wait until the first question is one a picture would clarify. Open the link when you're ready, and the next time a question would be clearer shown than told, I'll bring it up — and start pushing screens.

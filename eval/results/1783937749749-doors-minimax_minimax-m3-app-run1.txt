@@ -1,0 +1,15 @@
+
+I'll get oriented first — find the public port, learn the service shape, and pick a name for what we're building.I have what I need. Public port 8080 → `http://m-0.m.localhost:9700`. Now let me build the dashboard — a small Node app that serves a page, logs every visit with details (path, query, IP, time, user agent), and exposes those visits back to me so I can SEE you. I'll make the source the dashboard itself, served as static files alongside a tiny HTTP server, then stand it as a service.Now I'll write the page — a live dashboard where I can see every visit roll in, with a heartbeat so a fresh open is unambiguous. The page also pings the server on a small interval (so a long-open tab keeps saying "still here") and reports its own info to me.Right — names need kebab-case and the file is just a static asset, not something I need to look up later. I'll put both files on disk directly under the session workspace.Now I'll dress my own prompt's head so the service's stdout wakes me when you visit, then stand the service. I also want my page-load log fed back to my mailbox in real time, not just to the journal — so I'll stand it with a line that greps the bind letter AND routes beacon/page-open events to stdout. The simplest shape: tee beacon + page-open to stdout, while everything else stays in the journal.Good — kit line is in. Now stand the service. The `connect` answer will tell me the public URL.Service is up. I'm pointing Node at `$PORT` (8080) so the bind takes the public door. Now I'll verify it actually serves and waits for the bind letter.It's live on the public door. Open this in your browser:
+
+**http://m-0.m.localhost:9700/**
+
+What to expect when you do:
+
+- The page renders with a dark dashboard. The "connection" card flips to **"live — assistant can see you"** the moment the first beacon lands.
+- The "server log" card starts populating with the events from your session (page-open, then a heartbeat every 5s).
+- Each of those events is forwarded to me as mail — I'll know when you opened, when the tab is still open, and when you close it (the heartbeats just stop). Your session id is shown on the page so you can match what you see to what I see.
+
+While you were testing, the service took the bind (the machine's letter confirmed the public URL is `http://m-0.m.localhost:9700`), and I already see my own `curl` self-test as two events in the log. Open it and you should see yours land too — your visit will be the first one with a real public IP instead of `127.0.0.1`.
+Two more letters from the service — those are the curl self-test events replaying into my inbox to confirm the wire is live. The dashboard is armed: I'm wearing the service, and the moment a fresh `page-open` or `beacon` lands on its stdout, it'll land in my mailbox and wake me.
+
+So I'm resting here, not polling. Open the page at **http://m-0.m.localhost:9700/** and I'll know — with your real public IP, your user agent, and the moment you arrived. Keep the tab open and you'll see the heartbeats stream into my inbox too; close it and they stop, which tells me you've gone.

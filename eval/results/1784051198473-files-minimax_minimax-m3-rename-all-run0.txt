@@ -1,0 +1,2 @@
+
+Done. `/work/seed/lib.js` — six occurrences of `oldName` swapped to `newName` in one pass: the header comment, the function declaration, and the four call-site strings.

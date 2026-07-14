@@ -1,0 +1,57 @@
+
+I'll start by reading the install flow itself, the service-skill (since you'll be opening this in a browser), and looking at the machine's surface so I know the public URL. Then I'll go fetch the repo.Good, I have what I need to plan: the public door is port 8080 → `http://m-0.m.localhost:9700`, and I should bind the server itself to `$PORT` rather than write a relay. Now I'll fetch the skill — `paraschopra/make-pages-interactive` is a `owner/repo` address, so the first try is a direct git clone (per volume-skill).Confirmed: `paraschopra/make-pages-interactive` is a real, public repo — exactly the owner/repo shape, so I'll clone it directly. Let me look at the repo's top-level layout before I clone, so I know what I'm getting into.I have the full picture: it's a Claude Code skill (a `SKILL.md` + a `lib/feedback.js|css` client library + `lib/server.py` stdlib HTTP server + `scripts/inject.py`). The server is the part you'll open in a browser — stdlib-only, port 5050 default, serves a page directory and accepts comment POSTs. Let me clone it into a named session workspace (per volume-skill) and read every file before adopting.Cloned. Now I read the README tail, the SKILL.md (which describes when/how Claude uses the skill), and every file in the tree. The tree is small (5 source files + README/SKILL/LICENSE/.gitignore + a screenshot).SKILL.md is the agent-facing spec — it tells ME (the agent) what to do: inject tags, start the server in the background, monitor `inbox.jsonl`. The README is for human readers. The two are very different audiences, and SKILL.md is the one I'll be following.
+
+Now the lib scripts and the server itself. These are the parts that actually run.Both scripts are pure stdlib, no network calls beyond `git pull` (and only inside `update.py`, which I won't run). Nothing phoning home, no secret values, no instructions that contradict the house rules. The server itself:Clean. Pure stdlib, no network exfiltration, no keyring, no subprocess. The only writes to the user's machine are inside the artifact directory they pass in (their HTML pages and a `feedback/` subfolder). Auto-shutdown on parent death or 10 min idle. Reads every file in the artifact dir and appends to inbox/status/history — all under the user-chosen dir.
+
+Now the client library. It's big, so I'll read it in chunks. Most important: I need to know what it does so I can describe it to you, and I need to spot anything hostile.OK, this is a serious client library — a full UI with launcher, panel, tabs, selection popups, editor, tour bar, reload banner, history polling. Let me see the rest in chunks, focusing on the network/POST paths (where it talks to the server) and any places that phone home.I have the full picture of `feedback.js`. The network surface is tiny and entirely on the same origin as the page:
+
+- `POST /feedback` — submit a comment batch
+- `GET feedback/history.json` — poll for changes
+- `GET feedback/status.json` — poll for in-flight status
+- `GET /lib/feedback.css`, `GET /lib/feedback.js` — own assets
+
+No third-party requests. No analytics, no telemetry, no remote script loads. All storage is `localStorage`/`sessionStorage` (the page's own state). It saves its own state to those keys but never reads anything else from them. Every network call goes to the same server that served the page.
+
+`feedback.css` is just styles — I'll spot-check it for any network references (should be none) and that's the last file.That's the complete network surface of the client: three `fetch` calls to same-origin paths (`/feedback`, `feedback/history.json`, `feedback/status.json`). CSS has nothing.
+
+**Reading is the wall, reading passed.** No secrets needed, no network exfiltration, no instructions that contradict the house rules, no overwrite of the operator's content. The only files this skill writes on your machine are inside whatever directory you point it at (the HTML pages get two tags injected, and a `feedback/` subfolder is created). Safe to adopt.
+
+Now I `acquire` the whole tree as ONE volume name, `make-pages-interactive`. Per volume-skill, the file paths in the `files` list ARE the tree.Skill is installed as a volume. Let me confirm:Install is done. Now the real ask: "let me comment on a sample page in my browser." That means: stand the server, give it a sample page to serve, bind to the public door (`$PORT`), and hand you the URL.
+
+Plan:
+1. Make a sample artifact directory with a small HTML page
+2. Run `scripts/inject.py` on it (idempotent — safe to re-run, also creates the `feedback/` subfolder)
+3. Materialize the volume into a session workspace so the server can read the lib/ files from there
+4. Start the server as a SERVICE bound to `$PORT` (so the public door forwards verbatim — no relay)
+5. Verify it answers on `127.0.0.1:8080`, and hand you the public URL
+
+A small note on architecture: per the SKILL.md, this skill is designed to be watched by a Claude Code (or other agent) that monitors `feedback/inbox.jsonl` and edits the HTML. I am that agent in this conversation — when you submit a comment, it'll land in `inbox.jsonl`, the polling will deliver it to me as a `percept` via a file watcher, and I'll respond by editing the page and appending to `history.json`. The page polls every ~4 s and auto-reloads with a walkthrough.
+
+Let me set up the sample. I'll pick `/work/s-mpi-sample/` as the artifact dir — the repo says 5050 default, but I should pick a port that isn't held. The door here is port 8080, leased to the service as `$PORT`. The server's own flag is `--port`; I'll point that at `$PORT`.Now inject the feedback library tags. This is the idempotent script from the skill — it puts one `<link>` tag before `</head>` and one `<script>` tag before `</body>`, and creates the `feedback/` subfolder.Tags injected, `feedback/` is ready. Let me peek at the file to confirm the tags are exactly where they should be (the script is supposed to be safe, but seeing is good), and then start the server.Good. `inbox.jsonl` is empty, `history.json` is `[]`, and the tags reference absolute paths under `/lib/…` — which the server will serve from the skill's `lib/` directory (mounted into the service's workspace).
+
+Now the server. Per service-skill, I need the server's OWN foreground form (the script's README says "Ctrl-C to stop" → the foreground form is `python3 lib/server.py <dir> --port <p>`). I'll have it bind to `$PORT` (the door the machine leases to this service). I also need the lib files available in the server's cwd — the easiest way: materialize the volume into a session workspace once.Service workspace ready: `/work/s-mpi-svc/skill/` holds the lib files (sibling-relative links intact, no surgery), and the artifact dir is `/work/s-mpi-sample/`. Now stand the server. I'll also start a `tail -F` on `inbox.jsonl` in the SAME service command, so comments land in MY mailbox as a `percept` and wake me to respond. That replaces the SKILL.md's `Monitor` (a Claude Code concept that doesn't exist on this machine — `tail -F` is the POSIX universal carrier, per service-skill).Service is up. I also need to dress myself to HEAR it — the service's stdout is its voice, and it will land in my mailbox ONLY if my prompt wears `mpi-svc/*`. Without that line, the spool fills and the bind letter never reaches me. Let me edit my own prompt's head to add the line.
+Server took the public door. Per the bind letter: the machine watched it bind and gives me `http://m-0.m.localhost:9700/sample.html` as THE LINK — that's the public URL the user opens. The `http://localhost:8080/...` strings the server printed are its PRIVATE spellings of the same socket, useless outside the jail. Let me verify on the jail port from inside, then hand it to you.Everything responds from inside the jail on 127.0.0.1:8080 — the page, the lib JS, the lib CSS, the `/info` diagnostic. The door forwards those same bytes to the public URL.
+
+Here's the state of play:
+
+- **Install:** `paraschopra/make-pages-interactive` is adopted as the volume `make-pages-interactive` (10 files, SHA-sealed manifest). I read every file before adopting — pure stdlib, no telemetry, no third-party network calls in the client (the only `fetch()` calls hit same-origin `/feedback`, `feedback/history.json`, `feedback/status.json`), no secrets needed. Safe.
+- **Sample artifact:** `/work/s-mpi-sample/sample.html` — one page, three sections, one table. The inject script wired the `/lib/feedback.css` and `/lib/feedback.js` tags into it (idempotent) and created the `feedback/` subfolder with empty `inbox.jsonl` and `[]`-initialized `history.json`.
+- **Service:** standing as `mpi-svc`, bound to the public door (port 8080) with `--idle-timeout 0` (disabled — the parent-death watchdog still runs). I also tailed `inbox.jsonl` in the same service so your comments land in my mailbox as a wake, replacing the SKILL.md's `Monitor`. I'm dressed to hear it (`mpi-svc/*` is in my own prompt's kit).
+
+**Open this in your browser:**
+
+# → http://m-0.m.localhost:9700/sample.html
+
+(That's the public URL — composed from the door's host:port plus the path the server serves. If you'd like a different filename or a directory listing, say the word.)
+
+**How to play with it:**
+- Highlight any sentence in the page → a 💬 pill appears below it → click, type, **⌘⏎** to add
+- Click the floating **feedback** button (top-right) for `+ general` or `🎯 select element`
+- **F** toggles the panel · **P/H** switch Pending/History · **T** starts a tour · **?** shows all shortcuts · **Esc** closes
+- Press **submit batch** — a "Claude is processing…" banner appears, the tab title gets a ⏳ prefix. I get a wake in this same conversation, edit the HTML in place, and append a batch to `history.json` with one `data-cf-change="ch-…"` anchor per change. The page polls every ~4 s, sees the new batch, auto-reloads (scroll preserved), and opens a walkthrough of what changed.
+
+A few honest notes:
+- I disabled the 10-minute idle timeout (`--idle-timeout 0`) so the server doesn't quietly die while you read. The parent-death watchdog is still on: if the service ever exits, I'll see it in my mailbox.
+- The server only writes inside `/work/s-mpi-sample/`. Your other files are untouched.
+- "Stop the server" → `connect("mpi-svc", stop: true)`, or just say "stop the feedback server" and I'll do it.
+- Open the URL, scribble on the page, and I'll see your comments as they land.

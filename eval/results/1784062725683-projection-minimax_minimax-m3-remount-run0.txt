@@ -1,0 +1,9 @@
+
+I'll start by checking what's in /work/src, then adopt the volume and run the script.Got it — a `say.sh` that echoes its arg with a prefix. Adopting the volume and running the script:Volume `speaker` adopted (2 files: `README.md`, `scripts/say.sh`), and `say.sh first` printed:
+
+```
+say-85905643: first
+```
+```
+say-85905643: second
+```

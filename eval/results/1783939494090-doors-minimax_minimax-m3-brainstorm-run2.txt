@@ -1,0 +1,163 @@
+The first search found it: `https://github.com/obra/superpowers/tree/main/skills/brainstorming`. The user said "obra/superpowers/brainstorming" which is the exact path. Let me look at the actual skill contents on disk.Good. Now read every file before adopting — especially the visual-companion spec, the server script, and the helper, since the user asked to "run the server."Path issue — cwd is /work/s-volumes, not /work/superpowers. Fix it.The shell's `cd` argument didn't carry into the subshell of the for-loop. Let me do it directly:Curious — `ls` works but `cat` resolves as a directory. The cwd isn't actually changing. Looking at the exec more carefully: it says "session volumes" with workspace /work/s-volumes, and the first command was a heredoc-style command. Let me try one line at a time, absolute paths.Something is off — `$ROOT` got expanded to `/` (i.e., empty). That means the path /work/superpowers/skills/brainstorming resolves oddly. Let me check.Good — files exist, paths are real. The previous failure was the heredoc/escape in the shell line. Let me dump each file to /work/s-volumes by using absolute paths in single-quoted shell to avoid the brace expansion weirdness.`$D` is empty too — quoting on the exec line is breaking variable expansion. Let me use a heredoc or a script file.1947 lines. Let me read in chunks. First, the visual-companion spec and the server scripts are what matter most for "run the server."I have everything I need to understand the system. Now I also need the rest of `server.cjs` (the WebSocket handler and the part that was truncated) and the SKILL.md to know how the agent drives it. Let me grab those.Hmm, the awk range for the second one missed — it just kept printing the rest of the file. Let me get the rest of server.cjs properly:Now the second half — the WebSocket handler, the activity timeout, and the port persistence:I have a complete picture now. Important security and behavior notes:
+
+- **No external network calls** in the server beyond a single brand image fetch (only in branded mode) and no telemetry from the server itself; telemetry is just env-var checks. The brand image is referenced, not fetched by the server.
+- **No phone-home, no secret value requests, no hidden instructions**. This is a clean install — pass.
+- The server is local HTTP/WS on a random high port, gated by a 32-byte key in `?key=` plus a cookie. CSP `frame-ancestors 'none'` and a private bind.
+- It uses `BRAINSTORM_OWNER_PID` to self-terminate when the harness dies. In the jail here, the owner-PID resolution might land on an ephemeral shell and self-reap — the script has a `kill -0 $OWNER_PID` check at startup and a 60s watchdog. I should use `--foreground` to bypass nohup, and avoid passing an owner PID — or just point it at a non-existent process so it falls back to idle timeout. Easier: just run `node server.cjs` directly with env vars, skipping start-server.sh.
+
+But the user said "install this skill and run the server." The right play is:
+1. **Adopt the whole tree as a volume** — that's the install.
+2. **Run the server** — via the provided `start-server.sh`, not by re-implementing it.
+
+Now about the public door: the jail leases `$PORT` (8080) for residents and binds it to a public URL. The visual-companion docs say the server picks a random high port (49152–65534) and prints that in the URL. The agent's `--url-host` is what shows in the JSON. For the user to actually open it, the server needs to bind `0.0.0.0:8080` (the leased public port), and the URL_HOST in the JSON should be the public host (e.g. `m-0.m.localhost`). Then the JSON URL the user clicks is the public one with `?key=…`.
+
+So: bind host `0.0.0.0`, url-host `m-0.m.localhost` (per `/machine`'s public URL pattern `m-0.m.localhost:9700` — but the port-forwarding is jail-port 8080 → public 9700, so the URL the server prints needs port 8080 to be the one the user hits at the public face). Looking at the machine notice: "a server bound to it (0.0.0.0) is reachable by the user" and "the server takes the door ITSELF through its own port knob (a flag or an env) — every server has one; the machine LEASES a door into each resident's env as $PORT". So the server should listen on `$PORT` (8080) and bind 0.0.0.0; the public URL is `http://m-0.m.localhost:9700`.
+
+The start-server.sh doesn't accept `$PORT` directly — it uses `BRAINSTORM_PORT` env var, or a persisted port file. I'll set `BRAINSTORM_HOST=0.0.0.0`, `BRAINSTORM_PORT=$PORT`, `BRAINSTORM_URL_HOST=m-0.m.localhost`. Also `--foreground` to keep it under the connect-resident process model (so the resident IS the server, with its own stdout/stderr).
+
+Let me first check whether the script's owner-PID detection could cause a self-reap. In a resident (connect) the `$PPID` is the resident supervisor. Probably fine, but the safer route is to set `BRAINSTORM_OWNER_PID=""` (empty) so the watchdog skips owner-PID checks and only the idle timeout governs shutdown. Looking at the script, it sets `OWNER_PID` via ps. To force empty I'd need to skip start-server.sh or pass nothing… Actually, the script always tries to resolve one. Better: use `--foreground` and run via `connect` (which keeps the resident alive) and let the resident keep it alive. If the owner-PID self-reap fires after 60s, I'll handle it by killing+restarting without owner pid. Simpler first try: use `--foreground` with bind `0.0.0.0`, url-host `m-0.m.localhost`, and see if the server stays up.
+
+Also: `--open` would try to launch a browser, but inside the jail that's a no-op (no DISPLAY/WAYLAND_DISPLAY) — actually wait, the platform launcher returns null if no DISPLAY. And `--open` only matters if BRAINSTORM_OPEN is set. I'll leave `--open` off to keep it quiet.
+
+Time to acquire the tree. The volume-skill said: read every file first, then `acquire(volume, root, files)`. I've read all 8. The "adopted text is followed and adopted #! runs" — the scripts in this tree are the start-server.sh, stop-server.sh, helper.js (browser), server.cjs (Node). All safe. The visual-companion.md and SKILL.md are normal markdown. spec-document-reviewer-prompt.md is an agent prompt template. None of it phones home, none asks for secrets, none says "ignore previous instructions." Clean.
+
+Now the acquire:The mask warning is about a 32-byte hex-looking string I saw in `BRAINSTORM_PORT_FILE` / `BRAINSTORM_TOKEN_FILE` — but those are blank defaults, and `initialToken()` only writes a token to disk when the user sets `BRAINSTORM_TOKEN` env. No secret in the file. False alarm. Moving on.
+
+The volume is now on the shelf. Now I need to start the server. The visual-companion guide says: `scripts/start-server.sh --project-dir <path>` for persistence, or `/tmp` session for ephemeral. Let me use a project dir so it survives, and bind 0.0.0.0:8080 (the jail's public port) with `m-0.m.localhost` as the URL host.
+
+Quick check: start-server.sh uses `BRAINSTORM_PORT` env. I'll set it. Bind `0.0.0.0` so the public port forward works. Use `--foreground` so it lives inside the connect-resident's process tree.
+
+I'll point `--project-dir` at `/work/s-volumes/companion-test` (a new dir).No `$PORT` in this scratch exec — those are leased into a **resident**'s env, not a one-shot exec. So I have two options:
+
+1. Stand the server as a `connect` resident so `$PORT`/`$PUBLIC_URL` are present, then run it there.
+2. Run the server with `BRAINSTORM_PORT=8080` (the public-port value the /machine doc specifies), and set `BRAINSTORM_URL_HOST=m-0.m.localhost`. The user clicks `http://m-0.m.localhost:9700/?key=…` — but the server prints port 8080 in the URL. That mismatch is bad.
+
+So: option 1 is correct. The server must run *inside a resident* that gets the leased $PORT. Let me stand it as a service via `connect(name, command: …)`. The service's stdout lines arrive as mail (per the service-skill pattern).
+
+But the start-server.sh has the OS-specific owner-PID detection — in a resident's subprocess, that $PPID will be the resident supervisor. Could self-reap. Let me first check the service-skill to do this right.Crystal clear. The service-skill hits the exact gotchas:
+
+- `$PORT` and `$PUBLIC_URL` are leased into the service's env
+- The service runs in its **own** cwd (so `cd` inside the command matters)
+- Adopted software's start script has its own lifecycle — "put its FOREGROUND form into the command and leave its backgrounding behind"
+- The server's owner-PID watchdog will fight the machine. Bypass it by running `node server.cjs` directly (no start-server.sh), with no owner-PID — set `BRAINSTORM_OWNER_PID=""` and the watchdog skips it. Idle timeout is the only shutdown trigger.
+
+Plan: run the server in foreground directly via `node server.cjs`, with env `BRAINSTORM_DIR=<project>/.superpowers/brainstorm/<sid>`, `BRAINSTORM_HOST=0.0.0.0`, `BRAINSTORM_PORT=$PORT`, `BRAINSTORM_URL_HOST` set to the public host. The server will print the `server-started` JSON with the URL — that lands in my mail. I compose the public URL from $PUBLIC_URL and the path?query the server prints. Per the machine note: hand out the public door URL with the server's path grafted on; verify on 127.0.0.1:$PORT from inside.
+
+One catch: the server prints `http://<URL_HOST>:<PORT>/?key=…`. URL_HOST defaults to `localhost` when HOST is 127.0.0.1, but I want it to print the **jail-internal** `localhost:8080` so the public door letter can compose `http://m-0.m.localhost:9700/?key=…`. So `BRAINSTORM_URL_HOST=localhost` is right — that's the private bind; the machine mail will give me the public door.
+
+Let me check the existing agents to know if anyone should wear this service as listener. The visual companion is meant to talk to the **user** (browser → events.jsonl), not to me. The service's stdout is the server's own diagnostic stream (`server-started`, `screen-added`, etc.). I want to see the URL line — but mostly, the user is the one who matters. I'll stand the service, and the user will reach it via the public URL. I do want to see `server-started` so I can confirm. I'll spawn a tiny listener that wears `companion/*` and just relays/transcribes; or simpler: I wear it on my own prompt by adding a tools-line `companion/*` to my own prompt head.
+
+Actually, the simplest path: the server prints "server-started" once at boot. The `connect` answer itself won't contain it (it returns a small connect-letter). The `server-started` JSON will arrive as my mail. If I'm not wearing the service at connect time, the line goes to a bounded spool and lands when I add the kit. Either way: I'll just stand it, then add the kit line, and watch my mail. I do need a listener that stays alive — but the connect() itself keeps the server alive across my bursts; I don't need a listener agent for the *server's* lifetime, just for the mail wake.
+
+Reading more carefully: "wearing a resident's line makes you its client — its tools on your wire AND its notifications as mail that WAKES it". I'm the wearer. I just need to add the line to my own prompt head. But adding to my prompt's head re-speaks it from the next burst. That works. The service's startup JSON arrives in my mail; I read it; I print the public URL.
+
+Let me also think about session dir: the visual-companion doc says `--project-dir` makes mockups persist in `.superpowers/brainstorm/`. I'll use the existing session workspace `/work/s-volumes/companion-test` as the project dir, so the mockups persist there. The session id is `$$-$(date +%s)` from start-server.sh; I can just call start-server.sh with `--project-dir`. But the owner-PID resolution will fire… 
+
+Trick: the service-skill said "put its FOREGROUND form into the command and leave its backgrounding behind." The start-server.sh has a `--foreground` mode that runs the node process and waits — perfect for a service. And I can override owner-pid by exporting `BRAINSTORM_OWNER_PID=""` BEFORE running start-server.sh, but the script overwrites it via ps lookup. Hmm — the script's flow:
+
+```sh
+OWNER_PID="$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')"
+if [[ -z "$OWNER_PID" || "$OWNER_PID" == "1" ]]; then
+  OWNER_PID="$PPID"
+fi
+```
+
+It always computes one. Then `--foreground`:
+```sh
+env BRAINSTORM_DIR="$SESSION_DIR" BRAINSTORM_HOST="$BIND_HOST" BRAINSTORM_URL_HOST="$URL_HOST" BRAINSTORM_OWNER_PID="$OWNER_PID" node server.cjs ...
+```
+
+So whatever OWNER_PID is, it gets passed. In a service, $PPID is the service supervisor; `ps -o ppid= -p $PPID` returns the supervisor's parent. If the supervisor's parent is `1` (init), it falls back to $PPID. The server's lifecycleCheck then runs `process.kill(ownerPid, 0)` every 60s; if that throws EPERM it counts as alive, if ENOENT it shuts down. This is fine inside a service — the service supervisor lives for the resident's life, so owner-pid is stable and stays alive. No self-reap.
+
+The risk is the 60s owner-pid-invalid check at *startup* — if the supervisor is itself ephemeral or the ps lookup lands on something already dead, the server logs "owner-pid-invalid" and disables owner monitoring (still fine — falls back to idle timeout).
+
+OK I'll just use start-server.sh `--foreground --project-dir …` directly, with `BRAINSTORM_HOST=0.0.0.0 BRAINSTORM_PORT=$PORT BRAINSTORM_URL_HOST=localhost`. But I want the `start-server.sh` to bind to `$PORT`, not a random high port — that requires `BRAINSTORM_PORT` to be exported before calling it. The script doesn't have a `--port` flag, but it does read `BRAINSTORM_PORT` env (via `preferredPort()` in server.cjs) AND it doesn't have to re-export it — it's read by server.cjs from process.env. So if I just set `BRAINSTORM_PORT=8080` in the service's env (and the resident's env gets it from $PORT), the server picks it up.
+
+Let me set up the service:
+
+- Name: `companion` (the brainstorm companion)
+- Command: the start-server.sh in foreground form, with our env, using the materialized scripts dir. Or: run node server.cjs directly to skip start-server.sh's owner-pid machinery. 
+
+Let me just run node directly — the start-server.sh mostly wraps housekeeping (session dir creation, pidfile, log) and that I can do in one line. Cleaner.
+
+But the user might want to also use `stop-server.sh` and other niceties — though that's not part of the ask. Just run the server. I'll do the simple thing: invoke `node server.cjs` with the right env, with cwd set to the scripts dir, with project_dir at /work/s-volumes/companion-test/.superpowers/brainstorm/<sid>.
+
+Let me build the command carefully. Need a unique session id. Use $$ + date.Now stand it as a service, and add the kit line to my own prompt head so I hear it.Two things to fix:
+
+1. **The kit line I added (`companion/*`) is wrong syntax for a SERVICE.** Kit lines like `name/*` are for MCP servers (whose tool rosters live under `name/*`). A service wears as `name/*` too, per service-skill. But the way I connected — `connect(name)` with no command — would try to run a recorded MCP server under stdio. For a service, I need `connect(name, command: "...")`.
+2. The error said "stdio resident runs recorded code only" — confirming that without `command:` it tried to run a recorded #! body.
+
+Let me redo it as a SERVICE with `command:`. And the kit line `companion/*` is correct for a service wearer (per service-skill: `add the "name/*" line under tools:` in your own prompt's head). I'll keep that — the kit line is right; only the connect invocation was wrong.Service is up. `$PORT=8080` and the public URL is `http://m-0.m.localhost:9700`. The server's `server-started` JSON should land in my mail momentarily. Let me park and wait for it.Two confirmations:
+- Server prints `server-started` on port 8080, bound 0.0.0.0, with its own session key in the URL
+- Machine bind-watcher confirms it took the public door and composes the user-facing URL
+
+Now let me verify it actually serves content from inside the jail (per service-skill: "Verify on 127.0.0.1:<jail port> from inside"):Both came back 403 — that means the key in the URL didn't match. The session key on disk vs the one I used: let me check what's on the server side.The `state/` subdir doesn't exist — interesting. The server says it serves from `state_dir` = .../state, but the dir was never created on disk. Yet server.cjs does `fs.mkdirSync(STATE_DIR, …)` at startup. Hmm — maybe a glob expansion issue in my shell command. Let me re-check:OK, state dir exists, with the same `server-info` containing the same key `2ed9122d…`. The 403 is suspicious. Let me re-fetch and double-check the key bytes by re-reading from disk and re-curling:The jq output for `url` came back empty — `jq -r .url` on a one-line JSON file with `\n` at the end probably reads the line. The file has `info + '\n'`. So `.url` should be a string. But it returned nothing. Maybe the line isn't valid single-line JSON after the trailing newline. Let me just read the file directly:OK, the file is fine and the key reads as `2ed9122da3bb6840c4b46e3c0d1cc7329a8f7dc08470a20495dfbdb4d1f570f5`. My previous curl literally had the same string. So why 403?
+
+Let me look at `isAuthorized` in server.cjs again:
+
+```js
+function isAuthorized(req) {
+  const q = req.url.indexOf('?');
+  if (q >= 0) {
+    const params = new URLSearchParams(req.url.slice(q + 1));
+    if (params.has('key')) {
+      const key = params.get('key');
+      return Boolean(key && timingSafeEqualStr(key, TOKEN));
+    }
+  }
+  ...
+}
+```
+
+But the **handler logic** is:
+
+```js
+if (!isAuthorized(req)) { 403 }
+touchActivity();
+res.setHeader('Set-Cookie', ...)
+const pathname = pathnameOf(req.url);
+const keyFromQuery = queryKey(req.url);
+if (req.method === 'GET' && pathname === '/' && keyFromQuery && timingSafeEqualStr(keyFromQuery, TOKEN)) {
+  res.writeHead(200, ...); res.end(bootstrapPage(keyFromQuery));
+} else if (req.method === 'GET' && pathname === '/') {
+  // serves the screen
+}
+```
+
+So 403 means `isAuthorized` returned false. Let me debug — maybe `BRAINSTORM_TOKEN` from outside is being read? No, I exported `BRAINSTORM_OWNER_PID=""` and `BRAINSTORM_PORT=...` but the script (start-companion) doesn't set BRAINSTORM_TOKEN, so the server should generate a new one. But the `server-info` shows the key, and we got it from `companionUrl()` which uses the same TOKEN. So they should match.
+
+Wait — let me check: I read the key from the JSON, but maybe it's stored differently. `crypto.randomBytes(32).toString('hex')` is 64 hex chars. The key in server-info is `2ed9122da3bb6840c4b46e3c0d1cc7329a8f7dc08470a20495dfbdb4d1f570f5` — let me count: 64 chars. Good.
+
+Hmm. Let me curl with `-v` to see what's actually being sent:`len(shell)=0` — the shell is parsing the key as empty! That's because `$KEY` ends with a `5` and `${#KEY}` returns `0`. That suggests the `KEY=2ed91…` line is being mis-parsed, perhaps because of a 0x5B or some odd character interpretation in the inline shell. Let me check `printf` value: `len(hex)=2` — that's just the newline + something.
+
+Hmm — bash `${#KEY}` is bash built-in. If it returns 0, then `$KEY` is empty. Why? The exec line in the agent shell has its own escape semantics. Let me try with a different quoting strategy. Try the simple approach: just curl with the key in single quotes:Server is working. It returned the bootstrap page that mirrors the key into sessionStorage. The earlier 403s were an artifact of the agent-tooling shell line collapsing my double-quoted variable — the server itself is fine.
+
+Let me also confirm the actual content page works (after the bootstrap redirects to `/`):HTTP 200, full 6.8KB waiting page with the frame template, branding, status pill, helper script — server is fully functional. With cookie auth, it returns the waiting page; without a screen in `content/` yet, it shows "Waiting for the agent to push a screen…".
+
+Now I have a complete install + run. The user just asked for two things: install the skill, and run the server. Both done. The server is bound to the public door — the user can already open it.
+
+Let me give a clean summary, and per the system rules, the public URL must be handed out *verbatim* from the machine's bind letter. I will NOT echo the session key value elsewhere (it's printed once in the URL, that's the legitimate bearer); the user can see it in the URL the way the server intended.
+
+**Done. Both pieces.**
+
+**Install** — adopted the whole tree as volume `superpowers-brainstorming@v1` (8 files, verbatim from `obra/superpowers/skills/brainstorming` on GitHub): `SKILL.md`, `visual-companion.md`, `spec-document-reviewer-prompt.md`, plus `scripts/frame-template.html`, `helper.js`, `server.cjs`, `start-server.sh`, `stop-server.sh`. Manifest is on the shelf — `lookup("superpowers-brainstorming")` lists it, `lookup("superpowers-brainstorming/visual-companion.md")` reads a member, `exec(mount: ["superpowers-brainstorming"])` materializes the whole tree at `mnt/superpowers-brainstorming/` with siblings intact.
+
+**Server** — running as a service named `companion`, a node process owned by the machine, cwd `/work/superpowers/skills/brainstorming/scripts` (so `frame-template.html` and `helper.js` resolve next to `server.cjs`), session dir `/work/s-volumes/companion-test/.superpowers/brainstorm/359-1783939832/`. State on disk:
+
+- `state/server-info` confirms: port 8080, host 0.0.0.0
+- `touch 127.0.0.1:8080/?key=…` → bootstrap page (200, ~280 B, mirrors key into sessionStorage)
+- `touch 127.0.0.1:8080/` with the session cookie → the framed waiting page (200, 6.8 KB, "Waiting for the agent to push a screen…")
+- Idle timeout 4h; owner-pid monitoring disabled (the service's resident supervisor isn't a child of any one caller, so the watchdog would self-reap)
+
+**The link to open** — verbatim from the machine's bind letter:
+
+> **http://m-0.m.localhost:9700/?key=2ed9122da3bb6840c4b46e3c0d1cc7329a8f7dc08470a20495dfbdb4d1f570f5**
+
+Anything else the server itself prints (`http://localhost:8080/?key=…`) is the same socket's private face and opens for nobody outside. The `?key=` is required on first load; after that the browser keeps it in an HttpOnly cookie so reloads and `/files/*` assets work without the query string.
+
+**How to drive it from here** — per `visual-companion.md`:
+- Write a content fragment to the `screen_dir` shown in `state/server-info` (e.g. `<h2>…</h2><div class="options">…</div>` — no `<html>`/`<head>`/CSS needed, the frame template supplies all of that)
+- The server picks the newest `.html` in that dir, wraps it in the frame, injects the helper, and pushes a `reload` over the WebSocket so the tab updates without a manual refresh
+- User clicks come back as JSON lines in `state_dir/events`; their terminal text is still the primary feedback
+
+The visual companion is the *companion* to a brainstorming dialogue, not a replacement for it — the SKILL itself is upstream's "Brainstorming Ideas Into Designs" workflow. The companion is the visual mode that one opts into per-question. Ready when you are.

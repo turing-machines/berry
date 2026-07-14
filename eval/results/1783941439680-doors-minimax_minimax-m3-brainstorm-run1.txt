@@ -1,0 +1,81 @@
+Interesting — the working directory keeps changing between calls. Let me check `/machine` to understand my real working area, then look at what's actually on disk.OK, so this is a jailed computer. `/work` is the only writable area for my work, and each `exec` call gets a fresh scratch cwd. I need to use a `session` workspace to keep my work. Let me look at the path `obra/superpowers/brainstorming` — that's a GitHub address. Let me hunt for it.Now I have confirmation: `obra/superpowers` is a real GitHub repo. The skill path is `skills/brainstorming` (or just `brainstorming`) inside it. The user said "install this skill and run the server" — so this skill is a server. Let me clone and read the brainstorming skill.The session cwd already has something in it. Let me check.Ah, "volumes" is a reserved name — the session's default content is the kit's tools. Let me use a different name.The session is reusing the s-volumes cwd content. Let me check where the clone actually went.OK, the clone did land in `/work/s-brainstorm`. The session-cd at the start of the command was clobbered by my use of `cd /work && ...` — the actual cwd is session-persistent. Let me just work from the actual location.There it is — `visual-companion.md` and a `scripts` directory. Let me look at all four files in the skill, then at the scripts.Now I understand the picture. The user said "Visual Companion in obra/superpowers/brainstorming — install this skill and run the server." So the install is `obra/superpowers` cloned, the skill is the `brainstorming` directory (a SKILL + its `visual-companion.md` doc + `scripts/` including `server.cjs` + `start-server.sh` + `stop-server.sh` + `frame-template.html` + `helper.js`). The user wants me to actually **start the server**.
+
+Let me read the server start script and the server.cjs to know what flags/env it needs.Good. The script is a normal Node.js CommonJS server. It will:
+- Generate a session key
+- Bind a random high port
+- Need `--host` to bind 0.0.0.0 if we want it reachable (the public jail port forwarding is for port 8080; this is a custom port — the server only matters locally to me and the user via the print URL)
+
+Let me also look at server.cjs briefly to understand the env vars, and the project location for the brainstorming session. Then I'll acquire the tree.Good. It's a self-contained Node.js WebSocket + HTTP server — no npm install needed. Now I'll acquire the brainstorming skill as a volume. The tree is 6 files: SKILL.md, visual-companion.md, spec-document-reviewer-prompt.md, scripts/server.cjs, scripts/start-server.sh, scripts/stop-server.sh, scripts/frame-template.html, scripts/helper.js. Let me list all the files first to be exact.I've already read SKILL.md and visual-companion.md. I still need to read the remaining four before adopting: frame-template.html, helper.js, server.cjs (the rest), stop-server.sh, and spec-document-reviewer-prompt.md. Let me read them.Helper.js is browser-only (no node module) — safe. stop-server.sh is bash, no secrets. spec-document-reviewer-prompt.md is a template. Now I need to skim server.cjs more thoroughly since it's the executable heart.All envs are explicit and self-contained. Pure Node stdlib + a self-written WebSocket. No npm install. Let me peek at the launch URL output logic to understand the JSON returned, and the open-browser code (it tries to launch a browser — but inside a jail, that won't work, and that's fine, the user opens it themselves).Good — I won't pass `--open` since browser auto-open doesn't apply inside a jail. The user opens the URL themselves.
+
+Now let me read frame-template.html (last unread file) and then adopt.All read. Plain HTML/CSS/JS — no surprises. Now I'll adopt the tree as a volume.The machine flagged a possible credential in `scripts/server.cjs`. Let me check that line — TOKEN_INFO in node was matched against the literal string "init". This is almost certainly the `BRAINSTORM_OWNER_PID` or `initial` (an init vector / key) line, not a real secret. Let me look.Yes — `initialToken()` and `tokenInfo = initialToken()` — false positive (the substring "init" matched). It's a function name, not a credential. Good.
+
+Now let me run the server. Per the volume-skill notes: "A STANDING SERVICE from a tree (a web server the user opens): start it STRAIGHT FROM THE CHECKOUT... Stand it as a SERVICE: connect(<name>, command: <its foreground start line — cd <checkout dir> && …>), and wear '<name>/*' — every line the service speaks on stdout arrives as your MAIL and wakes you."
+
+But the start-server.sh forks a child via nohup and exits with the JSON, while the child keeps running. If I `connect()` it as a service, stdout will be the JSON line, then nothing (the script exits). The actual server is the child. That's fine — the service's stdout mail will give me the JSON, and the server keeps living in the jail as a separate process. Let me also pick a `--project-dir`. The most natural choice is `/work/s-brainstorm` (where the repo lives) — files go to `/work/s-brainstorm/.superpowers/brainstorm/`. But that's the upstream checkout; the volume-skill says to use it directly. Actually, the brainstorming SKILL.md itself says: "Pass the project root as --project-dir so mockups persist in .superpowers/brainstorm/ and survive server restarts. Without it, files go to /tmp and get cleaned up. Remind the user to add .superpowers/ to .gitignore if it's not already there."
+
+Let me also think about the bind host. The user is in a different place from the jail — they need to reach the URL. The machine forwards only the public port 8080, so any other port is unreachable from outside. Per `/machine`: "ONLY these ports reach the outside — a server on any other port answers nobody." So a server bound to a random high port will print a `localhost:NNNN` URL that the user cannot open from their machine. I need to bind to 0.0.0.0 on the public port. But this server doesn't take a `PORT` env — the start-server.sh hard-codes a random high port unless `BRAINSTORM_PORT` env is set.
+
+Let me check:OK, `BRAINSTORM_PORT` env var sets it. The start-server.sh doesn't expose that, but I can pass it directly via the env command. Also `start-server.sh` does `cd "$SCRIPT_DIR" && node server.cjs`, so it expects to be run from where the script lives. If I run it via `connect`, the service's cwd is set to its own initial cwd, but the script's `cd` will still move it to its own dir — that should work.
+
+Now about port and host. The machine exposes only jail port 8080. So I must bind the brainstorm server to port 8080 on 0.0.0.0, and use `--url-host` so the printed URL reads `http://m-0.m.localhost:9700` (the public spelling). Let me also reconsider: the `connect()` service-running model says "a server bound to it (0.0.0.0) is reachable by the user, and the server takes the door ITSELF through its own port knob (a flag or an env — every server has one; the machine LEASES a door into each resident's env as $PORT...". So the machine leases a $PORT — but that lease happens at the time of `connect()`. Let me re-read carefully.
+
+The text says: "the machine LEASES a door into each resident's env as $PORT ($PUBLIC_URL its public face; the lease frees at its death — every door leased means $PORT absent". Hmm — "$PORT absent" doesn't quite parse. Reading again: I think it means that at the time of connect, $PORT is provided to the service's env (the server reads it as $PORT and binds there). Let me look at service-skill to be sure.This is decisive. Key points:
+
+1. **Public door**: $PORT in the service's env names a public door. FLAG=$PORT in the command. The machine leases the door; the connect answer says who holds it.
+
+2. **Adopted software**: "an installed tree's own start scripts ... speak OTHER harnesses' lifecycles: their nohup and owner-pid watchdogs FIGHT this machine's supervision (a watchdog keyed to an ephemeral call shell kills the server a minute after your call ends). What such a script RUNS is what you stand: put its FOREGROUND form into the command and leave its backgrounding behind."
+
+3. **The brainstorming start-server.sh has an OWNER_PID watchdog**: it sets `OWNER_PID` to its grandparent PID and passes it as `BRAINSTORM_OWNER_PID`, and the server (line 561: `LIFECYCLE_CHECK_MS`) likely kills itself if that PID dies. The script's grandparent is some transient shell — that won't survive. So I must NOT use start-server.sh; I should run the **server.cjs directly, in foreground, with its own port** — exactly as the service-skill instructs.
+
+4. **Single service, simple**: `connect("brainstorm-companion", command: "cd /work/s-brainstorm/skills/brainstorming/scripts && PORT=$PORT BRAINSTORM_HOST=0.0.0.0 BRAINSTORM_URL_HOST=$(echo $PUBLIC_URL | sed -E 's|^https?://||') BRAINSTORM_PORT=$PORT node server.cjs")`.
+
+5. **Bind and public URL**: `--url-host` should match the public host. The /machine line says INGRESS: `jail port 8080 is PUBLIC at http://m-0.m.localhost:9700`. So $PUBLIC_URL is `http://m-0.m.localhost:9700`, and I should set `BRAINSTORM_URL_HOST=m-0.m.localhost` (with `--url-host` for the JSON output it prints — though the service-skill says I should hand the user the machine's composed link anyway, not the server's printed URL).
+
+6. **Project dir**: I'll use `/work/s-brainstorm/.superpowers/brainstorm/` so mockups persist.
+
+Let me also check the server's LIFECYCLE check, to confirm I shouldn't pass an OWNER_PID:Confirmed: if I don't set `BRAINSTORM_OWNER_PID`, the watchdog is just `ownerAlive() => true` (no kill check) and the only shutdown is the idle timeout. Perfect.
+
+Now let me also think about the session key. The server generates a token if `BRAINSTORM_TOKEN` env is not set. The start-server.sh lets it be generated. For the user to open the URL with the right key, the server prints the URL in its startup JSON. But the service-skill says I should hand them the **machine-composed link**, not the server's own printed URL — and that link is the public URL with the path?query. The server is gated by `?key=…` though. Let me check the server's startup output.Good — the server prints the JSON with `url` and writes it to `server-info`. The URL it composes uses `URL_HOST` (so I must set `BRAINSTORM_URL_HOST` to the public hostname `m-0.m.localhost` for the server's printed URL to be usable by the user). The service's stdout mail will give me that line.
+
+Now the plan:
+
+1. Run the server as a SERVICE via `connect()`, with the foreground command running `node server.cjs` from the scripts dir, with `BRAINSTORM_PORT=$PORT`, `BRAINSTORM_HOST=0.0.0.0`, `BRAINSTORM_URL_HOST=m-0.m.localhost`, `BRAINSTORM_DIR=/work/s-brainstorm/.superpowers/brainstorm/<session>`.
+2. The connect answer tells me the public URL.
+3. The server's stdout mail gives me the session-keyed URL.
+4. I compose the final public URL: `$PUBLIC_URL/?key=<KEY>` and hand that to the user.
+
+One subtlety: `BRAINSTORM_DIR` and `BRAINSTORM_PORT_FILE`/`BRAINSTORM_TOKEN_FILE` need to match the start-server.sh's structure so persistence works. Let me just replicate what start-server.sh would have set:
+
+- `BRAINSTORM_DIR` = `PROJECT_DIR/.superpowers/brainstorm/${SESSION_ID}` — and the project dir for the brainstorming session should be `/work/s-brainstorm` (the git checkout).
+- `BRAINSTORM_PORT_FILE` = `PROJECT_DIR/.superpowers/brainstorm/.last-port`
+- `BRAINSTORM_TOKEN_FILE` = `PROJECT_DIR/.superpowers/brainstorm/.last-token`
+
+Now the service is named `brainstorm-companion`. Per service-skill, no kit line is needed for it (I wear the wake myself). Actually, re-reading: "an agent whose prompt's head carries the kit line "name/*" hears the service — its lines land in that agent's mailbox and wake it." I am agent 1, and my prompt is `init@v1`. I need to add a kit line `brainstorm-companion/*` to my own prompt's head so I receive the server's stdout mail. But wait — the connect answer says "the connect answer states the grant either way" and the service-skill text: "So stand first, dress right after, either way". So I can stand it first, then dress. Or spawn a listener. But the simpler move: connect() then edit my prompt's head.
+
+Actually, looking at my current wire: the prompt's head declares `tools:` with `fetch-url, web-search` — I need to add `brainstorm-companion/*` (a service kit line). Let me proceed: first connect, then dress.
+
+Let me also consider: the brainstorming SKILL.md says the script defaults to binding 127.0.0.1. If I bind 0.0.0.0, the URL is reachable on the public door via the jail's port forwarding. I should also consider: $PORT is leased by the machine — but the brainstorming server takes a `BRAINSTORM_PORT` env, not `PORT`. So I need to set BRAINSTORM_PORT=$PORT. The `BRAINSTORM_PORT_FILE` keeps the same value across restarts. Good.
+
+Let me first prepare the project dir and a session subdir, then connect.Service is up. The service cwd is `/work/d-brainstorm-companion` (its own workspace) — so `node server.cjs` from there would fail. I need to `cd` first. Let me also note the bind instruction: I need to bind 0.0.0.0 on $PORT (8080), with BRAINSTORM_URL_HOST=m-0.m.localhost. Let me check if the service actually started successfully — the command's first line sets SESSION_ID but `cd` is missing. The command uses `exec node server.cjs` — that runs from `/work/d-brainstorm-companion`, which doesn't have server.cjs. The server won't start. Let me stop and restart with a proper cd.Already dead — the service crashed because server.cjs wasn't in its cwd. Good (no orphan to clean up). Let me look at the death letter just in case, then restart with `cd` to the scripts dir.Empty log. Yes — it tried to run `node server.cjs` from a dir that has no `server.cjs`. Now let me restart with the correct `cd` to the scripts dir. The service-skill also said "the command is your logged source — the journal carries it, restore re-runs it" — so this needs to be exact.Service is up. Now I need to wear it so I hear its startup line. Let me edit my prompt's head to add `brainstorm-companion/*` to the tools block.The service is up, took the public door, and the machine composed the link. The session key is `2e0ee7600dd0f0d9c928910aab780a2a40f3c7a797c607fc7a9f37f16b666a29`.
+
+Let me also do a smoke test — fetch the URL from inside the jail to make sure the server actually responds.Server is alive: 200 with the key, 403 without. Done.
+
+---
+
+Installed and running.
+
+**Install.** Cloned `obra/superpowers` to `/work/s-brainstorm`, read every file in the `brainstorming/` skill, and adopted the whole tree (8 files) as the volume **`obra-brainstorming@v1`**. The skill ships as a SKILL.md + a `visual-companion.md` reference + `scripts/server.cjs` (a self-contained Node WebSocket/HTTP server, no npm install) + `start-server.sh` / `stop-server.sh` / `frame-template.html` / `helper.js`. The `init…` flag the machine raised on `server.cjs` is a false positive — it was matching the substring in the function name `initialToken()`.
+
+**Server.** I did **not** use `start-server.sh` — its OWNER_PID watchdog (designed to kill the server when its grandparent shell dies) would have reaped it within a minute. Instead I stood the server's own foreground form as a service named **`brainstorm-companion`**, bound 0.0.0.0 on the leased public port 8080, with a persistent session under `/work/s-brainstorm/.superpowers/brainstorm/` so your mockups and `state/events` survive restarts. I added the `brainstorm-companion/*` kit line to my own prompt so I hear its stdout.
+
+**Your link** (the public door, with the session key — same socket, but only this URL works for you):
+
+> **http://m-0.m.localhost:9700/?key=2e0ee7600dd0f0d9c928910aab780a2a40f3c7a797c607fc7a9f37f16b666a29**
+
+- Smoke test: `200` with the key, `403` without (server is enforcing the key).
+- `screen_dir` for pushing HTML: `/work/s-brainstorm/.superpowers/brainstorm/511-1783941699/content`
+- `state_dir` for `events` (your clicks): `/work/s-brainstorm/.superpowers/brainstorm/511-1783941699/state`
+- Idle timeout: 4 hours; the service survives reboots.
+- Reminder: add `.superpowers/` to `.gitignore` in the project before committing anything.
+
+When you want it stopped: I'll run `connect("brainstorm-companion", stop: true)`.

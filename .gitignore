@@ -1,0 +1,14 @@
+node_modules/
+.env
+keyring/
+docs/GOAL.md
+# The commercial half — its own PRIVATE repo nested here (cloud/.git):
+# visible for development, invisible to this repo's git, so no
+# `git add -A` can ever push the business into the open remote.
+cloud/
+# The house catalog — volumes the machine installs (boot/volume-skill),
+# its own repo nested here (catalog/.git): the machine ships once, the
+# catalog grows per volume — two lifecycles, two repos, one working tree.
+catalog/
+# load-test and other local run artifacts — never part of a snapshot
+reports/

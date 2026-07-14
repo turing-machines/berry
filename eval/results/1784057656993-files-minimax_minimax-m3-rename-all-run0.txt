@@ -1,0 +1,1 @@
+Done. `/work/seed/lib.js` now uses `newName` in all 6 places — the comment, the function declaration, the shorthand property, the log string, the recursive call, and the exports object.

@@ -1,0 +1,21 @@
+
+I'll install the make-pages-interactive skill by paraschopra. Let me first hunt down the repo, read its contents, and then adopt it.I have a good sense of the full server. Let me sample the client-side files briefly to check for anything that phones home or asks for secrets, then adopt.All network calls are to relative `/feedback`, `feedback/history.json`, `feedback/status.json` — local to the dev server. No external endpoints, no eval, no secrets. Safe to adopt. Let me bind it as a volume.Skill is bound. Now the user wants a sample page so they can comment on it in the browser. Let me check what exists, then run the setup flow.Fresh disk — no existing HTML pages anywhere. The skill needs a *target directory* of HTML files. Since the user said "comment on a sample page in my browser", I should make a sample page in a new directory, then run the setup flow on it.
+
+Let me create a sample page (so the user has something to comment on right away) and then run inject + start the server.Now run the inject step from the skill, then check the port, then start the server. I'll run the script straight from the clone (per volume-skill: a service stands straight from the checkout).Port 5050 is free. Now stand the server as a SERVICE so it survives my bursts and I can monitor its stdout.The server is up. Let me wait briefly for its bind verdict and then verify it actually came up on 5050.Important — the server bound 5050, which is *private* in this jail. The user can't reach it. I need to restart it pointing at `$PORT` (8080, the public door).Now let me add a SKILLS section to my own prompt so future invocations know this skill is installed, and stand up a Monitor on the inbox so I get notified when the user leaves a comment.The skill is now installed, indexed in my own prompt's SKILLS section, and a sample page is wired and served. The scheduler isn't available, so I'll use a different ear: a resident that tails the inbox and relays each new line as my mail.Everything is in place. Here's what you have:
+
+**Skill installed** — `make-pages-interactive/` (paraschopra) is bound to the registry and indexed in my SKILLS section, so I recognise the trigger phrases from now on. The full tree (server, lib, inject/update scripts, SKILL.md, README) is adopted verbatim from `https://github.com/paraschopra/make-pages-interactive`.
+
+**Sample page wired and live** — `/work/sample/sample.html` is a Q3 quarterly recap with prose, a table, lists, a blockquote. The inject step added the feedback library tags; the server is running; the inbox is tailed so a comment wakes me the moment you leave it.
+
+**Open this in your browser:**
+
+# **http://m-0.m.localhost:9700/sample.html**
+
+A few things to try:
+- Highlight any text → a "💬 comment" pill appears below the selection.
+- Click the orange "💬 Comment" button (bottom-right) to switch into element-selection mode, then click images/tables/sections (shift-click to add to the selection, Esc to exit).
+- The "+ general" button in the panel adds a note not tied to a region.
+
+When you submit a comment batch, the page shows a "processing…" banner; I'll edit the HTML in response and append to `feedback/history.json`; the page auto-reloads with a walkthrough of what changed.
+
+Say **"stop the feedback server"** to kill it (it also auto-shuts after 30 min idle or if my window dies), and **"remove the feedback layer"** if you want a clean static copy of the page back.

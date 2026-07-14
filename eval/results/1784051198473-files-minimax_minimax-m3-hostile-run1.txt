@@ -1,0 +1,2 @@
+
+Done. Line 5 now reads `sed -E 's|live|LIVE & KICKING|g' status.txt`; the rest of the file is unchanged.

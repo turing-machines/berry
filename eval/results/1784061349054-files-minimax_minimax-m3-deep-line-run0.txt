@@ -1,0 +1,2 @@
+
+Done. Line 801 is now `THRESHOLD = 42  # tuned by hand, do not round` — single-line replacement, nothing else touched.

@@ -1,0 +1,1 @@
+Done. All 6 occurrences of `oldName` in `/work/seed/lib.js` are now `newName` — the leading comment, the function declaration, the shorthand in the `table` object, the string in the `console.log`, the recursive call, and the `module.exports`. `grep` confirms zero `oldName` remaining.

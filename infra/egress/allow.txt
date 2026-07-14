@@ -1,0 +1,13 @@
+# The egress allowlist — one domain per line; a leading dot admits
+# every subdomain. This starter set covers the machine's own wire
+# (model APIs) and the ecosystem runners the jail image teaches
+# (npx/uvx shims, git clones); extend it per deployment.
+.anthropic.com
+.openrouter.ai
+.npmjs.org
+.pypi.org
+.pythonhosted.org
+.astral.sh
+.github.com
+.githubusercontent.com
+.serper.dev

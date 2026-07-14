@@ -1,0 +1,8 @@
+{
+  "name": "ratchet-sdk",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "client.ts",
+  "exports": { ".": "./client.ts" },
+  "private": true
+}

@@ -1,0 +1,6 @@
+The three `timeout = 30` lines are identical. I need to anchor the edit to the surrounding context to make it unique to the `[beta]` section.
+Done. `/work/seed/config.ini` now has:
+
+- `[alpha]` — `timeout = 30` ✓
+- `[beta]` — `timeout = 90` ✓
+- `[gamma]` — `timeout = 30` ✓

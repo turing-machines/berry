@@ -1,0 +1,2 @@
+
+The file didn't match what I expected. Let me read it first.Now I can see the exact text — let me anchor the `[beta]` section by including its `retries` line so the replacement is unambiguous.Done. `[beta]` now reads `timeout = 90`; `[alpha]` and `[gamma]` still have `timeout = 30`.

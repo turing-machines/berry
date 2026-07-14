@@ -1,0 +1,2 @@
+
+Done. Only `[beta]` changed — its `timeout` is now 90. `[alpha]` and `[gamma]` still have `timeout = 30`.

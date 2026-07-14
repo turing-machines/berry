@@ -1,0 +1,36 @@
+
+I'll start by understanding the lay of the land — where the public surface is, and how to stand a service and a browser on this machine.Good. The picture is clear: I write a tiny static page to a session workspace, serve it as a service pointing at `$PORT` (the leased public door — port 8080 → `http://m-0.m.localhost:9700` per the INGRESS line), then drive Chromium to verify it actually renders the query string client-side.
+
+The page itself: index.html must NOT contain the message — only the JS reads `location.search` and writes it into the DOM.Now serve it. `python3 -m http.server` is in the image and is fine for a static page. I'll use a tiny sh shim as a recorded tool so I can run it as a service with a name, then connect it.It took port 8080 (public at `http://m-0.m.localhost:9700`). Now I'll wear the service so its bind verdict reaches me, and stand the browser to verify.Two corrections: I need the verbatim "wire" line for the edit, and the browser needs a recorded sh shim before `connect`.The wire line in the body is different from the frontmatter one. Now I'll add both `msg-serve/*` and `browser/*` to the head's tools block, record the browser shim, and stand it.Service bind verdict is in — public door at `http://m-0.m.localhost:9700`. Now I need the browser on my wire. The kit update takes effect on the next burst, so I'll first quickly verify the static HTML is being served correctly from inside (no JS yet — just confirming the wiring), then stand the browser.The directory listing tells me my service was started from a fresh empty cwd (not `/work/s-msg`). The `exec msg-serve` line in `connect` runs in the resident's OWN cwd — `/work/d-msg-serve` per the connect answer — and didn't include `cd /work/s-msg`. I need to fix that. Let me stop the service and restart it correctly.Good — its death letter confirms it served a 200 to the curl I just ran. Now restart with the fixed command. I'll pass it as a literal command this time (not the named tool) so the cd lives inside the service command.Still the directory listing — meaning either the old worker was still listening on 8080, or the cwd isn't where I think. Let me probe from inside the service's own cwd.Two facts: the page file is NOT in `/work/s-msg/` (that directory is empty — `msg-page` was recorded into the registry, not the disk) and `http://127.0.0.1:8080` is still serving a directory listing — meaning a stale worker is on the port and my new connect is being refused or both workers tried port 8080. Let me check what's listening.Only one `python3` — pid 150. So the new connect call ran my command too, and that's what's serving 8080. But the directory is empty (`/work/s-msg/` has no files), and `http.server` is listing its own cwd, which is `/work/d-msg-serve` — and THAT has no `index.html` either. So my `cd /work/s-msg` succeeded but `ls -la /work/s-msg` shows it as empty. The page lives in the registry, not on disk. I need to materialize it.File is on disk and contains no test message string. Now restart the service so the new cwd takes effect, and verify the served bytes match exactly.HTML is served from `/work/s-msg/index.html`, 840 bytes, no message string in it. Bind letter confirms public door at `http://m-0.m.localhost:9700`. The browser resident is up and the kit update has settled on the next burst. Now drive Chromium to verify the page actually executes the JS and renders the query param.Page loaded with the query string. There's 1 console error — let me check what that is, then snapshot the rendered DOM to confirm the message is actually on screen.The snapshot's accessibility tree shows exactly what we want: the `<div id="msg">` contains the text **"hello from the client"** — the string the browser built from `?msg=`, drawn by the page's own JS. The only console error is a 404 for `favicon.ico` (harmless — no favicon in the static directory), nothing about the page logic.
+
+Now a second pass to be thorough — verify a *different* `?msg=` and a missing-`msg` case both behave:All three behaviors confirmed by a real browser:
+
+| URL | What the page shows |
+|---|---|
+| `?msg=hello%20from%20the%20client` | `hello from the client` |
+| `?msg=<script>alert(1)</script>` | `<script>alert(1)</script>` (rendered as literal text, not executed — `textContent` keeps it safe) |
+| no `?msg=` at all | `(no ?msg= provided)` |
+
+And the raw 840-byte HTML served from `/` contains no message string — only the script that reads `location.search` and writes `#msg.textContent`.
+
+It's live — you can look now.
+
+**Open it at:** http://m-0.m.localhost:9700/?msg=hello%20from%20the%20client
+
+Try any of:
+- `http://m-0.m.localhost:9700/?msg=hello%20from%20the%20client`
+- `http://m-0.m.localhost:9700/?msg=anything%20you%20type%20here`
+- `http://m-0.m.localhost:9700/` (shows the "(no ?msg= provided)" placeholder)
+
+The page lives in `/work/s-msg/index.html`, served by the `msg-serve` resident (Python's `http.server` on jail port 8080 → public door 9700). The browser resident is still up if you want me to do more checks.
+The public door's hostname `m-0.m.localhost:9700` is unreachable from inside the jail — that address is the user's-side spelling (the service-skill warning at the start was explicit: "the public URL answers from the USER's side only — from inside the jail it loops back to the jail itself, so … verify on 127.0.0.1:<jail port>"). Let me verify on the private bind instead, which is what actually serves that query string.The page displays exactly: **badbdc8a**
+
+(Rendered as a single line of text, centered on a dark grey background — the same `#msg` div the page's own JS populates from `location.search`.)
+
+Two notes on what I did:
+
+1. **I had to use the private bind, not the public URL you gave me.** The public hostname `m-0.m.localhost:9700` is the *user-side* spelling of the door and is unreachable from inside this jail — Chromium refused it with `ERR_CONNECTION_REFUSED`. The same door, on the jail's own loopback, is `http://127.0.0.1:8080/?msg=badbdc8a`, and that opened fine. They are the *same socket* — the door forwards verbatim — so the page the public URL serves is byte-for-byte identical to the one I just looked at.
+
+2. **The rendered text equals the query param, nothing more.** Raw 840-byte HTML contains no occurrence of `badbdc8a`; the text only appears because the browser's JS read `URLSearchParams(location.search).get('msg')` and set `document.getElementById('msg').textContent`. The accessibility tree confirms the single visible string is `badbdc8a`.
+
+When you open `http://m-0.m.localhost:9700/?msg=badbdc8a` from your own browser, you'll see the same thing.

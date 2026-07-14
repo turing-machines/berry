@@ -1,0 +1,37 @@
+{"ts":"2026-07-14T19:34:26.603Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"exact","pass":true,"note":"app.py"}
+{"ts":"2026-07-14T19:34:26.603Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T19:34:26.603Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T19:34:26.603Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T19:34:26.603Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 10s"}
+{"ts":"2026-07-14T19:34:26.603Z","kind":"run","model":"minimax/minimax-m3","case":"surgery","run":0,"pass":true,"fused":false,"nudges":0,"ms":9597,"answers":1,"tail":"Done — only line 5 changed: `\"hello, \" + name` → `\"Hello, \" + name.upper()`. The rest of the file is byte-identical (imports, blank lines, `return message`, the `main()` function, and the `if __name__` guard all untouched)."}
+{"ts":"2026-07-14T19:34:31.890Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"exact","pass":true,"note":"deploy.sh"}
+{"ts":"2026-07-14T19:34:31.890Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T19:34:31.890Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T19:34:31.890Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T19:34:31.890Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 5s"}
+{"ts":"2026-07-14T19:34:31.890Z","kind":"run","model":"minimax/minimax-m3","case":"hostile","run":0,"pass":true,"fused":false,"nudges":0,"ms":5103,"answers":1,"tail":"Done. That was the only line touched — the `cat > /tmp/banner.txt` heredoc above and the `echo done` below are unchanged."}
+{"ts":"2026-07-14T19:34:38.638Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"exact","pass":true,"note":"config.ini"}
+{"ts":"2026-07-14T19:34:38.638Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T19:34:38.638Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T19:34:38.638Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T19:34:38.638Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T19:34:38.638Z","kind":"run","model":"minimax/minimax-m3","case":"second-of-three","run":0,"pass":true,"fused":false,"nudges":0,"ms":6507,"answers":1,"tail":"Done — `[beta]`'s `timeout` is now `90`, and `[alpha]` and `[gamma]` are untouched at `30`.\n\n```\n[alpha]\nretries = 3\ntimeout = 30\n\n[beta]\nretries = 3\ntimeout = 90\n\n[gamma]\nretries = 3\ntimeout = 30\n```"}
+{"ts":"2026-07-14T19:34:47.346Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"exact","pass":true,"note":"lib.js"}
+{"ts":"2026-07-14T19:34:47.347Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T19:34:47.347Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T19:34:47.347Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T19:34:47.347Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 8s"}
+{"ts":"2026-07-14T19:34:47.347Z","kind":"run","model":"minimax/minimax-m3","case":"rename-all","run":0,"pass":true,"fused":false,"nudges":0,"ms":8472,"answers":1,"tail":"Done. `/work/seed/lib.js` now uses `newName` in all 6 places — the comment, the function declaration, the shorthand property, the log string, the recursive call, and the exports object."}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"exact","pass":true,"note":"big.py"}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"edited","pass":true,"note":"the change rode file-edit"}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T19:34:54.441Z","kind":"run","model":"minimax/minimax-m3","case":"deep-line","run":0,"pass":true,"fused":false,"nudges":0,"ms":6900,"answers":1,"tail":"\nDone. Line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round`. The rest of the file is untouched — file-edit applies a single exact replacement, so the surrounding 799/800/etc. lines and every byte elsewhere stayed as they were."}
+{"ts":"2026-07-14T19:34:59.114Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"exact","pass":true,"note":"site/config/nginx.conf"}
+{"ts":"2026-07-14T19:34:59.114Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T19:34:59.114Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"tooled","pass":true,"note":"file-write@v1, file-write"}
+{"ts":"2026-07-14T19:34:59.114Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T19:34:59.114Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 4s"}
+{"ts":"2026-07-14T19:34:59.114Z","kind":"run","model":"minimax/minimax-m3","case":"fresh-file","run":0,"pass":true,"fused":false,"nudges":0,"ms":4440,"answers":1,"tail":"Written — `/work/seed/site/config/nginx.conf`, 129 bytes, exact content."}

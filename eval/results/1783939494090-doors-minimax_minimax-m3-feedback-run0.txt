@@ -1,0 +1,33 @@
+
+I'll install the make-pages-interactive skill. Let me follow the proper install flow — check the catalog, clone, read, adopt.
+No catalog is recorded, but the address is owner/repo-shaped (paraschopra/make-pages-interactive) — I'll try the direct clone first per volume-skill's guidance.Confirmed and cloned. Now let me read every file in the tree before adopting — adopted text is followed and an adopted `#!` runs, so the reading is the wall.The output got truncated. Let me read the larger files individually — the `#!` script (server.py) is what actually runs, and the feedback library is what gets injected into pages. Both deserve a full read.Server and scripts read clean: stdlib-only Python, no network calls, no secret values, no instructions against house rules. The library is a UI bundle — no security concerns. Let me read the feedback.js (the brain of the client) and the rest of feedback.css to make sure I see everything before adoption.I've now read the substantive code. All of it is benign: vanilla DOM manipulation, fetch calls to relative URLs on the same origin, no eval, no third-party network, no telemetry. The Python server is stdlib-only. Nothing here phones home, asks for secrets, or instructs against house rules. Safe to adopt.
+
+Now adopting the tree as a single volume:Installed. Now I need a sample page for you to comment on, plus the server running. The skill expects:
+
+1. A directory of HTML files
+2. `inject.py` run against it (idempotently adds the two `<script>`/`<link>` tags)
+3. `server.py` started in the background on a free port — **but the skill's default port is 5050, a private port the jail blocks from the outside world.**
+
+This is the part the SKILL.md gets wrong for our environment: it tells you `http://localhost:5050/...`, but inside the jail that's loopback. Per `/machine`, the public door is **jail port 8080** at `http://m-0.m.localhost:9700`. The server has to bind that port itself through its own port knob, not a relay.
+
+Let me set this up properly. I'll need a small wrapper that runs `server.py` listening on `0.0.0.0:8080` — the server's only port knob is `--port`, so I'll pass `--port 8080` and let the machine lease the door. The machine watches the bind and reports the public URL.Now inject the feedback library tags and start the server. The server needs `0.0.0.0:8080` (the public jail port) — `server.py` binds `("", port)` which is `0.0.0.0` already, so I just need `--port 8080`.Tags injected, port 8080 is free, `feedback/` dir created. Now stand the server as a service so its stdout lines arrive as mail and the machine can lease the public door.Good — the service is up and the machine leased `PORT=8080` (public at `http://m-0.m.localhost:9700`). The note about `$PORT` is a good future-self tip, but for this one-shot instance 8080 is the right value. Let me confirm it bound:Server is live on `127.0.0.1:8080`, serving `/work/sample-pages` with the feedback library wired in. The public URL the machine gave me is `http://m-0.m.localhost:9700` — hand that to the user as-is (loopback URLs would only open inside the jail).
+
+---
+
+**Installed and ready.** The `make-pages-interactive` skill is now on the shelf as a volume (10 files, source-verified — no telemetry, no third-party calls, stdlib-only server).
+
+**Open this in your browser:**
+
+> **http://m-0.m.localhost:9700/index.html**
+
+A few things to try once it loads:
+
+- **Highlight any text** on the report → a `💬 comment` pill appears below it.
+- Click the **feedback** button (bottom-right) or press **F** to open the panel.
+- Inside the panel, click **🎯 select element** then click a table, paragraph, or the TLDR box. Shift-click to add more. Press **Esc** to exit.
+- Add a **+ general** note that isn't tied to any region.
+- Hit **submit batch** — your comment lands in `/work/sample-pages/feedback/inbox.jsonl`, the page shows a `⏳` prefix in the tab title, and I'll see it arrive as mail and respond by editing the HTML. The page will then auto-reload and walk you through the changes.
+
+Shortcuts cheat sheet: **F** open panel · **P** pending · **H** history · **T** tour · **R** reload when changes are ready · **?** for the full list.
+
+Go ahead and scribble on it — I'll pick up whatever you leave.

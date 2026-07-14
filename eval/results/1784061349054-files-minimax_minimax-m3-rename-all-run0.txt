@@ -1,0 +1,2 @@
+
+Done. Six occurrences in `/work/seed/lib.js` swapped — the header comment, the function declaration, and the four references inside the body all now read `newName`. Strings and comments were caught in the same pass, as you asked.

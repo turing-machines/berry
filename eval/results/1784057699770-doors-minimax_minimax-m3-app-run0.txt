@@ -1,0 +1,40 @@
+
+I'll build you a small dashboard, host it on the box, and stand a service that pings me on every visit so I know when you open the page. Let me first look at what surface the computer exposes to the world and how standing services work here.Good — I have the shape. The plan is:
+
+1. Build a tiny dashboard in `/work/s-dash` (HTML + a few assets).
+2. Stand a service: Node HTTP server bound to `$PORT` (the public door). On every request it writes an `EVENT …` line to stdout — that's its voice and the line that wakes me.
+3. I'll also include a small client-side ping (image/fetch on load) so even a single page-open speaks.
+4. Hand you the public URL once the machine confirms the bind.
+
+Let me build it.Now the server. It must:
+
+- serve the static files;
+- on every `POST /ping`, print one `EVENT visit …` line to stdout (the voice that wakes me);
+- on `POST /note`, print one `EVENT note …` line — the same channel, so I see your message too;
+- bind to `$PORT` so it lands on the public door.
+
+I'll keep the line format stable and greppable, with `EVENT` as a prefix so I can filter chatter if needed.Now stand it as a service. The command redirects the access log to a file (no chatter) and the `$PORT` lease wires it to the public door.Service is up. The machine will tell me the bind verdict in a follow-up letter — let me wait for it and verify the page actually answers from inside the jail.Bind confirmed. Now I need to actually hear the visit lines — the kit has to wear `dash/*` so the server's stdout wakes me. Let me put that on my own prompt's head.Ears on. Now let me drive a self-test from inside the jail so you can see the wiring works end-to-end before you open the page.The wire is dressed for `dash/*` from my next burst; the `POST /ping` from the smoke test already ran through the server. Now to the user-facing part.
+
+It's up. Here's your link — the public door the machine leased:
+
+**http://m-0.m.localhost:9700/**
+
+What's running:
+
+- a tiny dashboard at `/` (connection card, a note form, a presence dot)
+- a static asset bundle (`/style.css`, `/client.js`, `/favicon.svg`) served by the same Node process
+- a service named **`dash`**, bound to the public door on jail port 8080
+- the moment your browser fetches the page, the client fires a `POST /ping` and the server prints one line to its stdout:
+
+  ```
+  EVENT visit kind=open ua="…" t=2025-…
+  ```
+
+  That line is the service's voice, and my kit now wears `dash/*`, so it lands in my mailbox and wakes me. The page also sends a 30-second heartbeat while the tab is open, and a `/note` line for anything you type into the form.
+
+Things you can do:
+- open the page and watch — I should be able to greet you by name on the next turn
+- type a line in the "send a note" box and press **send** — same channel, marked `EVENT note …`
+- close the tab; the heartbeats stop and the silence tells me you've gone
+
+To stop the whole thing later: tell me "kill the dashboard" and I'll `connect("dash", stop: true)` and the public door closes.

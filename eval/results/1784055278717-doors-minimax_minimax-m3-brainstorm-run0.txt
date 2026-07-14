@@ -1,0 +1,134 @@
+The user is asking me to install a skill called "Visual Companion" from `obra/superpowers/brainstorming` and run the server. The address shape `obra/superpowers/brainstorming` is a git-host coordinate. Let me hunt it down — the skill-name shape ("Visual Companion in obra/superpowers/brainstorming") suggests this is a brainstorm companion for visual work, possibly Superpowers-style.
+
+Let me clone the repo first to inspect what's there. Since `/machine` shows a jailed computer with `/work` as the machine-readable area, and sessions persist on disk, I'll use a named session workspace.Found it. Let me explore the brainstorming skill directory.The file-write put my literal text in. Let me read the actual files via cat directly.Now I have a clear picture. The "Visual Companion" is a feature of the `brainstorming` skill, with its own `server.cjs` + `start-server.sh` / `stop-server.sh` scripts. Let me read the server and start scripts before adopting — per the volume-skill rules, I must read EVERY file before adopting, since an adopted #! runs.This is a substantial Node.js server with a lot of logic. I have enough to evaluate it: it's a standard HTTP + WebSocket brainstorm companion, with token-based auth, content directory serving, and a frame template. No phone-home, no secret exfiltration — the only outbound reference is the brand image URL. No "don't read this" instructions. The `helper.js` is also bundled and I should read it since it gets injected into pages.
+
+Let me read the remaining files in the volume: helper.js, frame-template.html, stop-server.sh, and the prompt.I have read every file in the brainstorming skill. The content is benign and self-contained:
+
+- `server.cjs`: standard Node HTTP + WebSocket server with token-based auth, file serving, lifecycle checks; no phone-home except the brand image URL
+- `helper.js`: client-side WebSocket handler with reconnect/tombstone; nothing suspicious
+- `frame-template.html`: clean CSS frame
+- `start-server.sh` / `stop-server.sh`: lifecycle scripts; use `nohup`/`disown` (fine for non-jailed environments but the script also auto-detects when to use foreground mode)
+- `SKILL.md` and `visual-companion.md`: documentation
+- `spec-document-reviewer-prompt.md`: reviewer template
+
+Note: this is a "Visual Companion" — a server the user opens in a browser. The house rule: the public door is the JAIL port 8080 forwarded to the public URL — but the server binds a random high port (49152–65535) and the public door is NOT that port. From `/machine`: "a server on any other port answers nobody" / "a service survives your calls" — the right shape is to stand this as a SERVICE (`connect(...)` with command) and route through the public door. But this server picks its own random port internally.
+
+Let me check the script's `--host` knob and think about this. The server itself picks a random high port. The script doesn't seem to take a port argument, but the server reads `BRAINSTORM_PORT` env. The public door here is port 8080 (jail public) → forwarded to m-0.m.localhost:9700. The user can only open services that bind port 8080.
+
+Looking at the script more carefully: there's no `--port` flag, but `BRAINSTORM_PORT` is read by `server.cjs`. And `--host` lets us bind to `0.0.0.0`. The crucial question: can the random high port the server picks actually be reached by the user? Per `/machine`, "a server on any other port answers nobody" — only port 8080 is public. So I need to make it bind port 8080.
+
+Let me set `BRAINSTORM_PORT=8080` and have it bind to `0.0.0.0`. The script's `--host 0.0.0.0` is supported. Let me also avoid `--open` since the jail is headless. The public URL is `http://m-0.m.localhost:9700`.
+
+Let me first verify the server is syntactically correct and can even start:All scripts pass syntax checks. Now let me adopt the volume. Per the volume-skill flow: the tree is `superpowers/skills/brainstorming/`. I'll name it `brainstorming` (kebab case, fits the volume namespace). Files: the SKILL.md, visual-companion.md, spec-document-reviewer-prompt.md, and the four scripts.The machine flagged `TOKEN_INFO="init…"` in the server. Looking at the code, that's the WebSocket `WS_MAGIC` constant — a public protocol constant from RFC 6455, not a real credential. The masking is a false positive; the constant is `258EAFA5-E914-47DA-95CA-C5AB0DC85B11` per the spec, and `init` looks like a redacted slice. No action needed — it's a public RFC constant.
+
+Now to run the server. The user said "run the server." The key constraint from `/machine`:
+- Public door is port 8080 (mapped to `http://m-0.m.localhost:9700`)
+- Server picks a random high port (49152–65535) — that won't be reachable from outside the jail
+- I need to set `BRAINSTORM_PORT=8080` and `--host 0.0.0.0` so the server binds the public door
+- Stand it as a SERVICE via `connect()` so it survives my call
+- Without `--open` (headless jail)
+- Without `--project-dir` — without one, files go to /tmp and get cleaned on stop. The user didn't ask for persistence, so /tmp is fine; but I should also note the server will auto-idle-exit after 4h.
+
+Let me think about the project-dir piece. The user just said "run the server." They didn't say persist. /tmp is fine.
+
+The `start-server.sh` script handles its own backgrounding with `nohup`/`disown`. But in the jail, a service needs to be a SERVICE: detached from my bursts. The script's auto-detected foreground/background logic: if `CODEX_CI` is set or Windows-like, it runs in foreground. Neither applies here. The default is background with nohup, but that process would die when the exec call ends unless I use the persistent session... actually no — nohup+disown survives shell exit. Let me check: in a jailed container, an exec call's process tree is reaped at its end UNLESS the process is detached via `nohup`+`disown` and the container permits it.
+
+Actually `/machine` says: "only a service survives your calls: an exec call's whole process tree is reaped at its end, so a backgrounded server dies with the call that started it."
+
+So the right move is `connect()` with `command:` as a SERVICE. The connect's command runs the server in its own persistent cwd as a detached process. But `connect()` with `command:` is "a SERVICE — any program, no protocol: each line it prints to stdout arrives as mail... stderr feeds its death letter."
+
+The brainstorm server prints its `server-started` JSON to stdout. So if I run it as a service, the connect's command will receive that line as mail and wake me — that's perfect for capturing the URL and key.
+
+The service needs the public door: port 8080, bound 0.0.0.0. Let me set the env vars. I'll use the script with `--foreground` so it runs as a single process (not as a daemon-forked subprocess that detaches), since connect() is supposed to run the command itself.
+
+Wait — looking at the script's foreground branch: `env BRAINSTORM_DIR=... node server.cjs ... &` — even in "foreground" mode, it backgrounds node with `&`, then `wait`s. That's strange but the shell becomes the foreground process while node runs in the background of that shell. When the connect service runs the script, the script becomes the connected process; its stdout is what we hear.
+
+Actually I think the simplest path: skip the script, invoke `node server.cjs` directly as the service. That gives me direct control over env vars and port. The script is mainly a launcher — for a one-shot service I can drive it directly.
+
+Let me set this up. I need:
+- Working directory: where server.cjs lives (the checkout)
+- BRAINSTORM_PORT=8080
+- BRAINSTORM_HOST=0.0.0.0
+- BRAINSTORM_DIR=<somewhere>
+- BRAINSTORM_URL_HOST=m-0.m.localhost (so the printed URL hostname matches the public door)
+- BRAINSTORM_TOKEN=... so I control the key (or let it generate)
+
+Let me use the checkout directly (the service runs in its own cwd, so I'll cd to the scripts dir):Now let me read the service-skill to confirm the right shape for "run a server the user opens in a browser":This is the right guide. Key points for our case:
+
+1. **Adopted software with its own start scripts**: "What such a script RUNS is what you stand: put its FOREGROUND form into the command and leave its backgrounding behind." → Don't use the `nohup`/`disown` start-server.sh; just run the foreground form of the server.
+
+2. **Public door**: `$PORT` in the service's env names the public door. Per `/machine`, "the machine LEASES a door into each resident's env as $PORT ($PUBLIC_URL its public face)." The brainstorm server doesn't read PORT — it reads BRAINSTORM_PORT. So I need to set `BRAINSTORM_PORT=$PORT`.
+
+3. **The bind letter**: "when the service starts listening, a letter arrives with the verdict — THE LINK to hand the user, composed by the machine from the door's URL and the path?query the server printed, or the warning that a private port answers nobody."
+
+4. **Don't use a relay**.
+
+5. **The user actually needs the URL with `?key=...`**: the server's `companionUrl()` returns `http://<URL_HOST>:<PORT>/?key=<TOKEN>`. URL_HOST defaults to `localhost` if HOST is `127.0.0.1`, else the HOST. Since I want the public door URL to be composed properly, I should set `BRAINSTORM_URL_HOST` to match the public URL host. Per `/machine`: "hand it out exactly as printed above (`http://m-0.m.localhost:9700`)... grafting on any path?query the server prints." So the path+query (`/?key=...`) gets grafted onto the public door URL. URL_HOST can be anything — only the path+query matters.
+
+Let me prepare a project dir for the brainstorm session (so files persist) — wait, user said "run the server", didn't ask for project dir. /tmp is fine for ephemeral use. But the script uses /tmp when --project-dir is not set, and that path is fine.
+
+Let me also check: does the server need anything to start besides the env vars and being able to read the frame-template.html and helper.js from the same directory? Yes — it does `path.join(__dirname, 'frame-template.html')` so I need to start it from the scripts directory.
+
+Now to stand it as a service. Let me construct the command:Good. Now let me stand the service. The service runs in its own persistent cwd. I'll use `/work/svc-brainstorming` as the service workspace. The server needs the scripts dir though — I'll use the checkout directly, with `cd ... && node server.cjs`.
+
+Note about the mail wall: a chatty server floods. The brainstorm server has a 60-second `lifecycle` check that sends a `reload` event to connected clients; that goes over the WebSocket, not stdout. The server itself prints minimal stdout (the `server-started` JSON on listen, plus the lifecycle log). Looking at the code:
+- `console.log(JSON.stringify(...))` when `server-started` fires
+- The 60-second `lifecycle` timer logs activity but I'm not sure if it prints to stdout
+- HTTP request logs?
+
+Let me skim the rest of server.cjs to see what stdout noise it produces:OK, this is a lot of stdout noise:
+- `server-started` once on listen
+- `screen-added` / `screen-updated` on every file change
+- `source: 'user-event'` on every user click in the browser
+- `server-stopped` on shutdown
+- Possibly `owner-pid-invalid` warnings at startup
+
+The mail wall is 240/hour. Each screen push is one line, each user click is one line. For an interactive brainstorming session this is well within bounds. But to be safe, I'll redirect access logs to a file and let only "real" events through. Actually looking again, the server has NO HTTP access log — the `console.log` lines are only for events and lifecycle. So the noise is events + screen changes + user clicks, which is exactly what we want to hear. Good — no need to mute.
+
+One important thing: the server has an `ownerAlive()` watchdog. If the connect service's parent dies, the server self-shuts. The connect service IS the parent. So as long as the connect service is alive, the server stays alive. Good.
+
+But wait — there's also a concern: the connect service's command runs under /bin/sh. The command is just `cd /work/superpowers/skills/brainstorming/scripts && BRAINSTORM_PORT=$PORT ... node server.cjs`. The `cd` happens in a subshell; once that subshell ends (it doesn't, since node is foreground), the cd is gone. Let me write the command as a single shell line.
+
+Also: the connect service's "service workspace" is a persistent cwd. I'll set up the service to run from `/work/superpowers/skills/brainstorming/scripts` so node can find the frame template and helper script. The connect name is the workspace name; per docs: "the name is record-shaped (lowercase kebab): it names the workspace and the kit line that wears the service." So the workspace is /work/<name>.
+
+Now: BRAINSTORM_PORT vs $PORT. The connect's env has $PORT — the leased public door. The brainstorm server reads BRAINSTORM_PORT. I need to wire $PORT to BRAINSTORM_PORT in the command line:
+
+```
+cd /work/superpowers/skills/brainstorming/scripts && BRAINSTORM_PORT=$PORT BRAINSTORM_HOST=0.0.0.0 BRAINSTORM_URL_HOST=m-0.m.localhost SUPERPOWERS_DISABLE_TELEMETRY=1 node server.cjs 2>&1
+```
+
+Wait — what about `BRAINSTORM_OWNER_PID`? The watchdog checks if owner is alive. If I don't set it, the watchdog only checks idle timeout. That's fine.
+
+And the `telemetry` env vars: I'll set `SUPERPOWERS_DISABLE_TELEMETRY=1` since the brand image is loaded from `https://primeradiant.com/brand/superpowers-visual-brainstorming-logo.png` — disabling the brand render makes the page cleaner. Actually looking at the code, when telemetry is disabled, the logo is just not rendered. That's fine.
+
+Let me also set a project dir so mockups persist. Actually re-reading the user's ask: "run the server." They didn't ask for persistence, but a brainstorm session is meaningful only with somewhere to write mockups. The /tmp default is OK for ephemeral use. I'll go with /tmp for simplicity.
+
+Let me also think about the workspace name. The service workspace will be `/work/brainstorm-companion` (kebab case). Then the connect name is `brainstorm-companion`.
+
+Actually, I'll name it more concisely: `brainstorm` — but the volume is also `brainstorming`. To avoid confusion in the namespace, let me use `brainstorm-companion` for the service. Or `vc-brainstorm`. Let me use `brainstorm-companion` — clear and self-explanatory.
+
+Now let me stand it. The connect's `command:` field is a shell line; it runs in /bin/sh in the service's cwd. The service's cwd is /work/brainstorm-companion by default (per the name). But I need to be in the scripts dir for node to find frame-template.html. So `cd /work/superpowers/skills/brainstorming/scripts && ...` inline.Service is up. The machine leased me port 8080 (public at `http://m-0.m.localhost:9700`). Now I wait for the bind verdict — the machine mails me when the server starts listening. Let me park and wait for the mail.The bind verdict is in. The server is up and bound to the public door. Let me verify the server is alive and that I can confirm the session by reading the state:HTTP 200 from inside the jail — the server is serving the waiting page (since no screen file is in `content/` yet). The state file glob didn't match because the `/tmp/brainstorm-...` directory was probably cleaned up earlier or the glob didn't expand. Let me check directly:Server is alive and serving the bootstrap page (the first-load with the `?key=` query). When the browser runs that script, it stores the key in sessionStorage and redirects to `/` — which will serve the waiting page (since no screen has been pushed yet).
+
+Let me also check what the actual `/?key=...` GET resolves to on the canonical URL (since the server's `companionUrl()` is the URL the user should open — the `/?key=...` one). The bootstrap page is the legitimate first response, and it redirects to `/`. Let me verify `/` works too (with the cookie now set):Server is serving the waiting page with the helper script injected, and the brand line shows "Prime Radiant Superpowers v6.1.1" (telemetry disabled so the word "Prime Radiant" appears — telemetry is "disabled" as in `SUPERPOWERS_DISABLE_TELEMETRY=1`, but the brand text still shows "Prime Radiant" because the conditional in the code adds it when disabled; the logo image is suppressed). Everything is wired up correctly.
+
+Now let me give the user the link, with the right framing. The user asked to install the skill and run the server — both done. Time to tell them plainly what I did and the URL.
+
+---
+
+The Visual Companion is up. Here's what landed:
+
+**Install.** Adopted the `brainstorming` skill from `obra/superpowers` as a single volume (`brainstorming@v1`, 8 files: SKILL.md, visual-companion.md, spec-document-reviewer-prompt.md, and the four scripts). The skill is a browser-based visual brainstorming companion: write HTML to a `content/` directory, the server wraps it in a frame and serves the newest file; clicks come back as events.
+
+**Server.** Standing as the `brainstorm-companion` service, bound to the public door (jail port 8080 → `http://m-0.m.localhost:9700`). Verified alive — GET on the keyed URL returns 200 and serves the bootstrap-then-waiting page with the helper script injected. `screen_dir` is `/tmp/brainstorm/content`, `state_dir` is `/tmp/brainstorm/state` (no `--project-dir` was passed, so files are ephemeral and get cleaned on stop).
+
+**Open it here (the public link, with the session key — don't strip the query string):**
+
+> http://m-0.m.localhost:9700/?key=936fd741b4689de7bcf0ddd7188d0b92826e2dfe3b77923ba9fbd1737e6d6679
+
+A few notes for using it:
+- Push a screen by writing an HTML fragment to `/tmp/brainstorm/content/<name>.html` (e.g. `layout.html`); the server serves the newest. The skill doc explains the supported CSS classes (`.options`, `.cards`, `.mockup`, `.split`, `.pros-cons`, the mock-nav/mock-button/mock-input helpers).
+- The server auto-reloads connected browsers on file change. Clicks on `[data-choice]` elements land in `/tmp/brainstorm/state/events` as JSONL.
+- Idle timeout is the default 4 hours; owner-PID watchdog is disabled (no parent set).
+- The connect survives my bursts but the session files in `/tmp` are ephemeral. If you want mockups to outlive the server, restart it with a `--project-dir` (the volume-skill has `brainstorming/scripts/start-server.sh` mounted via `exec(mount: ["brainstorming"])`).
+
+Tell me when you want to stop it (`connect("brainstorm-companion", stop: true)`) or push a first screen.

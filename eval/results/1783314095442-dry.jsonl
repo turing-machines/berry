@@ -1,0 +1,44 @@
+{"ts":"2026-07-06T05:01:35.486Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"codename","pass":true,"recalls":0,"folds":0,"answer":"From the record: velvet-otter-19."}
+{"ts":"2026-07-06T05:01:35.488Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"port","pass":true,"recalls":0,"folds":0,"answer":"From the record: 7343."}
+{"ts":"2026-07-06T05:01:35.490Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"cfo","pass":true,"recalls":0,"folds":0,"answer":"From the record: Halvorsen."}
+{"ts":"2026-07-06T05:01:35.493Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"ship-date","pass":true,"recalls":0,"folds":0,"answer":"From the record: March 14."}
+{"ts":"2026-07-06T05:01:35.495Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"budget-cap","pass":true,"recalls":0,"folds":0,"answer":"From the record: 18,500."}
+{"ts":"2026-07-06T05:01:35.498Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"http-lib","pass":true,"recalls":0,"folds":0,"answer":"From the record: nanofetch."}
+{"ts":"2026-07-06T05:01:35.500Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"rate-limit","pass":true,"recalls":0,"folds":0,"answer":"From the record: 240."}
+{"ts":"2026-07-06T05:01:35.503Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"wifi","pass":true,"recalls":0,"folds":0,"answer":"From the record: MUSTARD-FALCON."}
+{"ts":"2026-07-06T05:01:35.505Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"region","pass":true,"recalls":0,"folds":0,"answer":"From the record: eu-north-1."}
+{"ts":"2026-07-06T05:01:35.507Z","model":"dry","dry":true,"condition":"none","threshold":1600,"fact":"retro-day","pass":true,"recalls":0,"folds":0,"answer":"From the record: second Thursday."}
+{"ts":"2026-07-06T05:01:35.507Z","model":"dry","dry":true,"kind":"summary","condition":"none","threshold":1600,"survived":10,"of":10,"folds":0,"recalls":0,"tokensIn":120819,"tokensOut":4589}
+{"ts":"2026-07-06T05:01:35.574Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"codename","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.575Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"port","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.577Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"cfo","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.578Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"ship-date","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.580Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"budget-cap","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.582Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"http-lib","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.583Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"rate-limit","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.585Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"wifi","pass":false,"recalls":0,"folds":0,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.586Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"region","pass":true,"recalls":0,"folds":0,"answer":"From the record: eu-north-1."}
+{"ts":"2026-07-06T05:01:35.588Z","model":"dry","dry":true,"condition":"truncate","threshold":1600,"fact":"retro-day","pass":true,"recalls":0,"folds":0,"answer":"From the record: second Thursday."}
+{"ts":"2026-07-06T05:01:35.588Z","model":"dry","dry":true,"kind":"summary","condition":"truncate","threshold":1600,"survived":2,"of":10,"folds":0,"recalls":0,"tokensIn":52425,"tokensOut":4560}
+{"ts":"2026-07-06T05:01:35.424Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"codename","pass":false,"recalls":0,"folds":2,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.426Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"port","pass":false,"recalls":0,"folds":2,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.427Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"cfo","pass":false,"recalls":0,"folds":2,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.429Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"ship-date","pass":false,"recalls":0,"folds":2,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.430Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"budget-cap","pass":false,"recalls":0,"folds":2,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.432Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"http-lib","pass":false,"recalls":0,"folds":3,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.432Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"rate-limit","pass":false,"recalls":0,"folds":3,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.432Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"wifi","pass":false,"recalls":0,"folds":3,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.432Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"region","pass":false,"recalls":0,"folds":3,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.433Z","model":"dry","dry":true,"condition":"summary","threshold":1600,"fact":"retro-day","pass":false,"recalls":0,"folds":3,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.433Z","model":"dry","dry":true,"kind":"summary","condition":"summary","threshold":1600,"survived":0,"of":10,"folds":3,"recalls":0,"tokensIn":35455,"tokensOut":4613}
+{"ts":"2026-07-06T05:01:35.462Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"codename","pass":true,"recalls":1,"folds":2,"answer":"From the record: velvet-otter-19."}
+{"ts":"2026-07-06T05:01:35.466Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"port","pass":true,"recalls":1,"folds":3,"answer":"From the record: 7343."}
+{"ts":"2026-07-06T05:01:35.469Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"cfo","pass":true,"recalls":1,"folds":4,"answer":"From the record: Halvorsen."}
+{"ts":"2026-07-06T05:01:35.473Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"ship-date","pass":true,"recalls":1,"folds":5,"answer":"From the record: March 14."}
+{"ts":"2026-07-06T05:01:35.478Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"budget-cap","pass":true,"recalls":1,"folds":6,"answer":"From the record: 18,500."}
+{"ts":"2026-07-06T05:01:35.481Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"http-lib","pass":true,"recalls":1,"folds":7,"answer":"From the record: nanofetch."}
+{"ts":"2026-07-06T05:01:35.484Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"rate-limit","pass":true,"recalls":1,"folds":8,"answer":"From the record: 240."}
+{"ts":"2026-07-06T05:01:35.487Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"wifi","pass":true,"recalls":1,"folds":9,"answer":"From the record: MUSTARD-FALCON."}
+{"ts":"2026-07-06T05:01:35.493Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"region","pass":true,"recalls":1,"folds":10,"answer":"From the record: eu-north-1."}
+{"ts":"2026-07-06T05:01:35.497Z","model":"dry","dry":true,"condition":"full","threshold":1600,"fact":"retro-day","pass":false,"recalls":1,"folds":11,"answer":"I do not recall."}
+{"ts":"2026-07-06T05:01:35.499Z","model":"dry","dry":true,"kind":"summary","condition":"full","threshold":1600,"survived":9,"of":10,"folds":12,"recalls":10,"tokensIn":80629,"tokensOut":5162}

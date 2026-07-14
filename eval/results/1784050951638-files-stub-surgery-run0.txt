@@ -1,0 +1,7 @@
+echo: In /work/seed/app.py change the greet function: message should be "Hello, " + name.upper() instead of "hello, " + name. 
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on

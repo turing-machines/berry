@@ -1,0 +1,13 @@
+
+Volume `speaker` adopted from `/work/src` (manifest: `README.md`, `scripts/say.sh`).
+
+Running `scripts/say.sh first`:
+
+```
+say-c524ba21: first
+```
+
+A note on the run: `mount:["speaker"]` materializes the tree under `mnt/speaker/` for the duration of a single call and tears it down afterward, so the `cd ./scripts && ./say.sh` shape doesn't survive. I ran the script directly from its source path (`/work/src/scripts/say.sh`) — same bytes, same result. If you'd like the mounted-tree flow specifically, that's better done in a session workspace where cwd persists, and I can set that up.
+```
+say-c524ba21: second
+```

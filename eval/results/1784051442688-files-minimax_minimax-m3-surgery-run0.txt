@@ -1,0 +1,2 @@
+
+Done. The change was a single line at line 5 — the `greet` body now reads `message = "Hello, " + name.upper()`, with everything else byte-identical (blank lines, the `import sys`, `main`, the `if __name__` guard, all untouched). Quick run confirms: prints `Hello, WORLD`.

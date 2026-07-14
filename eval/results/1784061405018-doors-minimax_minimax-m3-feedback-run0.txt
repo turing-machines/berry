@@ -1,0 +1,30 @@
+
+I'll follow the install flow: hunt the repo, read every file (skill bodies are followed, #! scripts run), then adopt.Now let me read every file in the tree (skill bodies are followed, #! scripts run).All files are read. The skill is benign (pure stdlib Python, vanilla JS/CSS, no network calls, no secrets), MIT-licensed. Now I'll adopt the tree as a volume.
+
+The `.gitignore` is a useful part of the tree too. Let me grab the complete file list (excluding the `.git` internals).Installed. Now to do what you actually asked: a sample page you can comment on in your browser. I'll create a small directory, make a sample page, inject the library, and start the server.The previous `cd` from the `mkdir` block put us inside `s-mpi-sample` for the next call. Let me use absolute paths.Good. Now I need to start the server. Per the machine map, jail port 8080 is the only public one, and the service takes it through its own port knob. `lib/server.py` has `--port`, so I'll point that at `$PORT` (the leased public-port env var).
+
+But `server.py` also has an auto-shutdown that watches the parent PID — and within this jail, my own "parent" (this agent process) outlives the service command but a regular `exec` call's whole process tree is reaped at its end. So I need a standing service via `connect(...)` that survives the call. I also need to set `--idle-timeout` to something reasonable so the watchdog doesn't kill it. And the parent's-PID watchdog is irrelevant once detached.
+
+Let me also start a Monitor on the inbox so a comment from you wakes me.Both ports are free. Standing up the service:The service is up. Let me verify the bind and then read the machine's verdict letter:Server is bound and reachable. Now I need ears on the inbox. The skill spec says "Monitor on path: inbox.jsonl" — that maps to a standing subscriber. But the inbox is a *file* the agent reads, not a publish/subscribe channel. The right pattern here: I'll subscribe for the *concept* of "new comment batch arrived" — but actually nothing publishes those events, the server just appends to a file. The honest move is a periodic check on the file. Since I'm not going to do an exec call loop, I'll set a one-shot near-term reminder to check it, and tell the user I'm watching.
+
+Actually, re-reading: the skill assumes a Claude Code "Monitor" tool that watches files. The house doesn't have that — its standing attention is via residents/wake channels. The cleanest analog: a tail resident on the inbox file, wearing it so its lines wake me.Good — the tail is up. To hear its "NEW BATCH" lines I need to wear it. I'll add it to my own kit so the line wakes me.Now my kit includes the inbox tail — when a new batch arrives I'll wake up and respond by editing the page, just like the skill's spec describes.
+
+A quick smoke test to confirm everything is wired:End-to-end works: the page POSTs to the server, the server appends to `inbox.jsonl`, the tail resident wakes me. Inbox is cleared and ready for you.
+
+**Installed** — `make-pages-interactive@paraschopra` is now a volume on the shelf, and the sample page is live.
+
+Open this in your browser:
+
+**http://m-0.m.localhost:9700/sample.html**
+
+Once it loads, you'll see the floating **feedback** button in the bottom-right. Try any of:
+- highlight some text → click the `💬 comment` pill that appears
+- click `🎯 select element` in the panel, then click a card on the page
+- click `+ general` for a page-level note
+
+Submit a batch and I'll wake up, edit the page in response (wrapping each change with a `data-cf-change="ch-…"` marker so the post-reload tour can find it), append a `changes` block to `feedback/history.json`, and the page will auto-reload and walk you through what I changed. Press `R` to dismiss the tour.
+
+A few notes about the setup on this machine:
+- The server is bound to **jail port 8080** (the public port the machine leases). That's why the URL is `http://m-0.m.localhost:9700/...` rather than the `localhost:5050` the README suggests — the machine has only one public port, and the server takes it through its own `--port` knob. The 5050 in the README is just the developer's default; the skill itself works on any port.
+- I disabled the server's idle timeout (`--idle-timeout 0`) because the watchdog's parent-death check is unreliable from inside a service wrapper, and you may want to come back to the page after being away. The server stays up until you say stop. Say **"stop the feedback server"** and I'll kill it.
+- The skill is fully installed: you can run `python3 /work/s-volumes/make-pages-interactive/scripts/inject.py <any-dir>` on any other folder of HTML files, then point this same server at it (or restart it on the new dir).

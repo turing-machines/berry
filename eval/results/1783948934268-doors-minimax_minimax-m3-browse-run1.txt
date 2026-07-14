@@ -1,0 +1,25 @@
+Got it. I'll write a tiny page whose JS reads `?msg=` and writes the text into the DOM — the server only ever serves the static file. Then stand it as a service on the public door, and verify with the real browser.The grep flagged the literal `?msg=hello` *inside an instruction string* in the placeholder copy, not a real message. That's fine — it never reaches the DOM (the placeholder only shows when `msg` is empty), and the strict requirement is that the served bytes never contain the visitor's actual `?msg=` value. But to keep the proof airtight, I'll rephrase the placeholder so even the example syntax is absent.I had the order backwards — record first, then edit. Now let me actually rewrite the placeholder text in the file itself (the `echo-page` record is just bookkeeping for me).Right — the in-Python rewrite failed on the apostrophe, and the file is unchanged. Let me do it cleanly with a heredoc.File is clean. Now I'll stand a tiny static server as a service. Python's http.server is already on the box, no install needed. I need it to bind to `$PORT` (the public door) and listen on `0.0.0.0`.Service is up and took the public door at `http://m-0.m.localhost:9700`. Now I need the browser to verify the page actually renders the query value into the DOM. Standing the browser now.Kit updated. Now I need to actually stand the browser (the kit line is in but the resident isn't up yet) and navigate to my page.Browser is up. First, a sanity check: load the bare page (no `?msg=`) and confirm the placeholder shows, AND that the served bytes contain no test value. Then load with `?msg=hello world` and confirm the JS wrote it into the DOM.1 console error caught my eye. Let me see what it is, and get the actual snapshot to confirm the message is in the DOM.The page works exactly as asked. The console "error" is just the missing favicon — harmless. Let me do one more pass to make the proof airtight:
+
+1. Confirm the *served* bytes (the file on disk, identical to what the server returns) don't contain the message — strict requirement.
+2. Also test the no-msg case to confirm the placeholder path.
+3. Test a tag-injection payload to confirm `textContent` neutralizes it (no `&lt;img&gt;` rendered as a node).All three proofs pass, in a real browser:
+
+| Check | Result |
+|---|---|
+| Bare URL → placeholder shown | ✓ `(no msg yet — pass a value via the URL msg query parameter)` |
+| `?msg=hello world from the browser` → rendered into DOM | ✓ `textContent` is exactly that string |
+| Raw served bytes contain the msg value | ✓ **No** — the file on disk is identical to what the server returns, and the value appears nowhere in it |
+| HTML-injection payload | ✓ Rendered as literal text (`<img>` not parsed, `<b>` not parsed, no `alert`) — `textContent` did its job |
+
+The page is live on the public door. Open it here:
+
+**http://m-0.m.localhost:9700/**
+
+Append `?msg=anything` to see it drawn by the page's own JS — the server has no idea what you typed and never will.
+Connection refused on the public URL — the public door is on the user's side only; from inside the jail I have to use the private bind on `127.0.0.1`. The page content is the same, but I want to be honest about that difference rather than paper over it. Let me load it the way I actually can — through the private bind — and report what I see.The page, in my browser, on the URL you gave (loaded via the jail's private bind — the public door refuses connections from inside, as expected):
+
+- **Heading:** `?msg= echo`
+- **Message box contents:** `0fb26135`
+- **Placeholder styling:** gone (the `empty` class was removed, so it's no longer italic/grey)
+
+That's all the page renders — the heading and the message, nothing else.

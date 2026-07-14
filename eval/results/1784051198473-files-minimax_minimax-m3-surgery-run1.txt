@@ -1,0 +1,1 @@
+The file's already what I expected (no surprise whitespace). The earlier miss must have been from my `old_string` having a different leading indent than what's actually in the file. Let me copy the line verbatim.Done. Line 5 now reads `message = "Hello, " + name.upper()` — everything else untouched.

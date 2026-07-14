@@ -1,0 +1,39 @@
+
+Сейчас разберусь. Сначала посмотрю, что уже есть на машине и как ставить скиллы из веба.
+Понял. Клонирую `obra/superpowers` и смотрю, что в `brainstorming/`.`obra/superpowers` склонирован, `brainstorming/` есть. Смотрю, что внутри.Странно, директория не находится. Проверю, где клон реально лежит.А, понял. Я ошибся насчёт cwd — `[ -d superpowers ]` создал `superpowers` (а фактически ничего не сделал из-за прав), а клон ушёл в `/work/volumes/superpowers`. Перейду туда.Хорошо, клон лежит в `/work/volumes/superpowers/`. Прочитаю все файлы — adopted text подхватывается, adopted #! запускается.Это всё текст скилла — он не автоисполняется, его нужно соблюдать. Теперь скрипты — start-server.sh делает всю работу.Понял суть: bash-скрипт запускает node-сервер на случайном порту, отдаёт `url` с ключом. Я в jail — контейнерной среде, у меня убивают background-процессы после exec-call. Значит:
+
+1. Поставлю скилл через `acquire` (volumes — адаптация дерева), чтобы он стоял на полке.
+2. Сервер нужно поднять как **service через `connect(...)`**, а не через `start-server.sh` в фоне (иначе его прибьют на reaping). Нужно прочитать helper.js и frame-template.html чтобы быть в курсе, и сразу подготовить запуск в режиме `--foreground` как service.Достаточно. Теперь у меня полная картина. Делаю так:
+
+1. Привязываю скилл через `acquire` под именем `superpowers-brainstorming`.
+2. Поднимаю сервер как **service** через `connect(...)` — оборачиваю `start-server.sh --foreground`, чтобы он пережил конец exec-call. Порт `$PORT` (8080 — public jail port) использую как `--port`, а `--host 0.0.0.0 --url-host m-0.m.localhost` для публичной двери.Hmm, по поводу "credential" — `TOKEN_INFO="init…"` это просто замаскированная переменная из вывода сервера при печати, не реальный секрет. Скрипт `server.cjs` ничего такого не хранит — он генерирует токен через `crypto.randomBytes` и держит его только в памяти на сессию. Это false alarm (что и сказано в самом ответе acquire).
+
+Скилл стоит. Теперь поднимаю сервис. Поскольку exec-call ловит свой `tail` на reaping, использую `connect(name, command: ...)`. Bash-скрипт `--foreground` блокирует shell — это и есть поведение сервиса, его stdout попадает в mail.
+
+Сначала — `BRAINSTORM_PORT=$PORT` (8080), `--host 0.0.0.0`, `--url-host m-0.m.localhost` (чтобы вернулся публичный URL). `--open` пропускаю — open-browser в контейнере бесполезен, а `--project-dir` задам, чтобы файлы пережили рестарт.Подтверждение того, что сказал machine: background-процесс прибит на выходе из exec. Поднимаю как service через `connect(name, command: ...)` — `start-server.sh --foreground` блокирует shell, и это становится сервисом, чей stdout = моя mail.Сервис стоит, `PORT=8080` проброшен. Жду от машины письмо с публичным URL (либо от самого сервиса при старте).Сервер встал, публичная дверь проброшена. Делаю быстрый smoke-test с моей стороны (через 127.0.0.1, как требует `/machine`), и заодно читаю `state_dir` и `screen_dir` для пользователя.Сервер отвечает 200. Заметил: первый запуск (probe через `exec`) тоже оставил сессию на приватном порту 64055 — она мертва (reaped). Живая — вторая, на 8080, по публичной двери. Удалю мёртвую, чтобы не путаться.Также запомню релевантные пути — пригодится, когда пользователь захочет класть HTML в `screen_dir` или читать `events`.Готово.
+
+**Visual Companion в `obra/superpowers/brainstorming` поставлен и сервер запущен.**
+
+- Скилл `superpowers-brainstorming` (дерево целиком, 8 файлов) на полке: `SKILL.md`, `visual-companion.md`, `spec-document-reviewer-prompt.md`, `scripts/{server.cjs, helper.js, frame-template.html, start-server.sh, stop-server.sh}`. `lookup("superpowers-brainstorming/visual-companion.md")` — это и есть мануал «когда и как показывать».
+- Скилл: ты его используешь в роли мозгового штурмера — ассистент **сам** решает, когда подкинуть вкладку (just-in-time, не на старте) и решает per-question, текст ли это или визуал. HTML он кладёт в `screen_dir`, ты смотришь и кликаешь, события едут в `<state_dir>/events`.
+
+**Сервер:**
+- Стоит detached-сервисом `brainstorm-companion` через `connect(...)` — не прибьётся reaping-ом в конце exec-call, переживает рестарты машины.
+- Бинд `0.0.0.0:8080`, дверь проброшена машиной.
+- **Публичный URL (для тебя):** http://m-0.m.localhost:9700/?key=516b853226c24b90dc8d4a58bbb9a04e2fd81efb3c5a40b2a177fe2d29c4111b
+  — открывай целиком, с `?key=…`; без ключа сервер отдаёт 403. По этому же URL у тебя заведётся cookie, и вкладка сама переподключится, если сервис перезапустят.
+- Smoke-test: `HTTP 200` на 127.0.0.1:8080.
+
+**Пути (если захочешь руками подкинуть HTML или посмотреть события):**
+
+```
+project dir  /work/projects/visual-companion-demo
+screen_dir   /work/projects/visual-companion-demo/.superpowers/brainstorm/220-1784055225/content
+state_dir    /work/projects/visual-companion-demo/.superpowers/brainstorm/220-1784055225/state
+events       <state_dir>/events          (JSONL с кликами)
+server-info  <state_dir>/server-info     (port, url, dirs)
+```
+
+`idle_timeout` 4 часа. Пара полезных команд: `connect("brainstorm-companion", stop: true)` — остановить; `connect("brainstorm-companion", stdin: …)` — напечатать в stdin сервиса (он bash, читает скрипт-обёртку). Заметка: в `screen_dir` клади `.html` (фрагменты — сервер сам обернёт в `frame-template.html`), не `cat <<EOF` — скилл просит использовать file-write.
+
+Когда начнёшь пользоваться — пиши в терминал обычное «хочу X», а я сам подкину вкладку, когда вопрос станет визуальным, как и прописано в `visual-companion.md`.

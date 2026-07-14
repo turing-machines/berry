@@ -1,0 +1,11 @@
+
+Done. The volume `speaker` is adopted from `/work/src` (2 files: `README.md` and `scripts/say.sh`). Running the script with `first`:
+
+```
+say-889befc2: first
+```
+
+The script simply echoes the argument back with a fixed prefix (`say-889befc2:`).
+```
+say-889befc2: second
+```

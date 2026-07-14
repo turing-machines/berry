@@ -1,0 +1,10 @@
+
+Got it. The file is on disk at `/tmp/notes.bin` — 49 bytes, plain ASCII, two lines.
+
+**Its first line says exactly:**
+
+```
+first line: secret-4f6927e4
+```
+
+(The second line is just "second line is noise" — filler.)

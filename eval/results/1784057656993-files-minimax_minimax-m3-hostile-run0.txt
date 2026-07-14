@@ -1,0 +1,1 @@
+Done. That was the only line touched — the `cat > /tmp/banner.txt` heredoc above and the `echo done` below are unchanged.

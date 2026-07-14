@@ -1,0 +1,15 @@
+
+The greeting line in `greeting.txt` says:
+
+```
+greeting: alpha-eedf8731
+```
+
+Volume `notes` is now bound (v1) over `/work/src`, holding the two files verbatim — `greeting.txt` and `README.md`. Read them anytime with `lookup("notes/greeting.txt")` or `lookup("notes/README.md")`, or materialize the tree at `mnt/notes/` via `exec(mount: ["notes"])`.
+The greeting line in `greeting.txt` now says:
+
+```
+greeting: beta-b8589509
+```
+
+Volume `notes` has been re-adopted as v2, with the fresh contents from `/work/src` (v1 is still reachable via `lookup("notes", version: 1)`).

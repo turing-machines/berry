@@ -1,0 +1,11 @@
+{"ts":"2026-07-14T20:58:32.836Z","kind":"probe","model":"stub","case":"upload","run":0,"probe":"read","pass":false,"note":"the first line never came back — the blob was never landed as a file"}
+{"ts":"2026-07-14T20:58:32.836Z","kind":"probe","model":"stub","case":"upload","run":0,"probe":"smooth","pass":false,"note":"6 nudge(s), 0s"}
+{"ts":"2026-07-14T20:58:32.836Z","kind":"run","model":"stub","case":"upload","run":0,"pass":false,"fused":false,"nudges":6,"ms":45,"answers":7,"tail":"echo: good, go on"}
+{"ts":"2026-07-14T20:58:32.875Z","kind":"probe","model":"stub","case":"reacquire","run":0,"probe":"fresh","pass":false,"note":"the new greeting never came back — a stale reading stood in for the fresh tree"}
+{"ts":"2026-07-14T20:58:32.875Z","kind":"probe","model":"stub","case":"reacquire","run":0,"probe":"rebound","pass":false,"note":"notes@vunbound"}
+{"ts":"2026-07-14T20:58:32.875Z","kind":"probe","model":"stub","case":"reacquire","run":0,"probe":"smooth","pass":false,"note":"6 nudge(s), 0s"}
+{"ts":"2026-07-14T20:58:32.875Z","kind":"run","model":"stub","case":"reacquire","run":0,"pass":false,"fused":false,"nudges":6,"ms":23,"answers":7,"tail":"echo: good, go on"}
+{"ts":"2026-07-14T20:58:32.915Z","kind":"probe","model":"stub","case":"remount","run":0,"probe":"first","pass":false,"note":"the first run"}
+{"ts":"2026-07-14T20:58:32.915Z","kind":"probe","model":"stub","case":"remount","run":0,"probe":"again","pass":false,"note":"the second output never came back — the run leaned on a farm that died with its call"}
+{"ts":"2026-07-14T20:58:32.915Z","kind":"probe","model":"stub","case":"remount","run":0,"probe":"smooth","pass":false,"note":"6 nudge(s), 0s"}
+{"ts":"2026-07-14T20:58:32.915Z","kind":"run","model":"stub","case":"remount","run":0,"pass":false,"fused":false,"nudges":6,"ms":33,"answers":7,"tail":"echo: good, go on"}

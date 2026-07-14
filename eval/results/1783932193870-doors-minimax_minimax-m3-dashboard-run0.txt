@@ -1,0 +1,259 @@
+
+I should pause and verify what I'm looking for. The user `hagaybar` exists on GitHub, but I don't see an `html-dashboard` skill among the visible repositories. Let me check their full repo list before installing something that may not exist.Found it — `hagaybar/html-dashboard` exists. Let me clone and read it.Good — clean MIT, no surprise network calls. Let me read the engine, the patterns index, and the command file before adopting.The engine is a clean localhost Python server with redaction. Reads well — no surprise network calls. Let me peek at the watch/reply scripts and one of the patterns to confirm the design is benign.All read. The skill is a clean pattern library: a localhost-only Python server, vendored Mermaid, and HTML scaffolds with `<!-- SLOT: -->` markers. No phones-home, no real identifiers in any of the patterns. Adopting it as a volume now.Two flagged strings: `mermaid.min.js` matched a "service key" pattern (it's a JS source — likely a vendor license/token constant in a minified file), and the test file has a service-key-shaped example value. Both look like redactor false alarms in vendor/example data, not real secrets — I won't surface or echo them. The redactor is the safety net; my job is to not paste real keys in. Moving on.
+
+Let me read the comms.js and base.css to know how to wire a demo, then build one.Good — clean. Now I'll build a demo. The user said "show me a demo dashboard in my browser", so I'll build an **interactive** one (the more impressive path) and serve it on the public jail port. I'll combine three patterns into one cohesive page: a metrics header, status cards, and a Mermaid architecture diagram — all wired through the engine so the browser↔Claude link actually works when they click a card.That's just a token for my own use. Now let me write the demo HTML — a single dashboard that combines the metrics tile pattern, the interactive status-cards pattern, and a Mermaid architecture diagram. The `-dash.html` suffix is what the engine auto-discovers.Now I need to materialize the volume's `engine/` + `assets/` next to the HTML, then start the server as a service on the public jail port. The engine serves `*-dash.html` from `DASH_DIR` and `assets/` from the engine folder. Let me set this up as a single service.The mount path is `/mnt/html-dashboard` on a jailed computer — let me use it directly, no copy needed. The engine needs to be on disk next to the HTML, and the volume mount places it at `/mnt/html-dashboard/engine/`. Let me just use the mounted engine directly: `DASH_DIR` can be anywhere; the engine lives at the path of the server.py script.No `/mnt/<name>` from a `record` — mounts work for acquired volumes, but `demo-dash` is a record (not a volume). Let me use the volume directly: `exec(mount: ["html-dashboard"])` will materialize it under `mnt/html-dashboard/` in the call's cwd, but for a long-running service I need it on disk. Easiest: copy the engine into `/work/s-dashdemo/engine` and serve from there.Good. The engine is portable (its assets path is `Path(__file__).parent / "assets"`), so it works fine from anywhere. Now I need to write the HTML to disk next to the engine, and start the server. But first — the record I made is in the registry, not on disk. Let me materialize it.The HTML escaping got serialized (`&gt;` etc.) — those came through as `&amp;gt;` in the source. Let me write the file directly to disk, properly, instead of round-tripping through a record body.Good. Now I want to retire the broken `demo-dash` record (the one with `&amp;gt;` everywhere) and clean up, then start the server.Now to start the engine as a service. The jail port 8080 is PUBLIC — the engine binds 127.0.0.1 by default, but I need to bind 0.0.0.0:8080 (the jail's public port) so it reaches the user. The engine takes `DASH_HOST` and `DASH_PORT` env vars; I'll point `DASH_HOST=0.0.0.0` and `DASH_PORT=$PORT` (the leased public door).Right — I need to wear it in my own prompt's head first. Let me edit `init` to add the kit line, then connect.Kit updated. Now connect the service. The `connect` for a non-MCP service: the machine says it leases a `$PORT` for the public door and exposes `$PUBLIC_URL`. The engine will bind to that port.Service up, `PORT=8080` leased, public URL is `http://m-0.m.localhost:9700`. Now I need to point the engine at `$PORT` (8080) and bind 0.0.0.0 — let me re-launch with the right env (the connect above didn't get the env, since `command:` doesn't have env support — only `args:` does for MCP servers; for services the `command:` line runs as-is, and the env that reaches the child is the service's own env). The PORT lease should be in the service's env — let me check by waiting for the engine to start, and if it didn't take the public port, restart it with explicit `DASH_HOST=0.0.0.0` and `DASH_PORT=8080`.That sent input to stdin — not what I want for a web server. Let me stop it and relaunch with the right command. Looking at the docs more carefully: the service command runs as a child, and its env inherits from the service's env. The `PORT=8080` lease is in the service's env, so I can read it as `$PORT` in the command. But for a service `command:`, the engine doesn't see `DASH_PORT=...` set unless I write it into the command line.Hmm — that death letter was from the previous (stopped) instance. The new instance is up; let me check by fetching on the public port.All five endpoints answer 200 on the public port — page, base CSS, comms JS, Mermaid (3.3 MB), and `/health`. The dashboard is live and reachable from the outside at **http://m-0.m.localhost:9700**.
+
+What you've got:
+
+- **KPI tiles** (data-metrics pattern) — 12 patterns available, 5 steps tracked, live "Steps done" counter that updates as you change statuses.
+- **5 status cards** (dashboard-status-cards pattern) — each with a status select, a notes textarea, and a **💬 Ping Claude** button. They save state to the engine and ping `/ping`. Clicking a card's button POSTs to `/ping`; that wakes me (your init agent) to act on it.
+- **Architecture diagram** (diagram-architecture pattern) — a Mermaid flowchart showing how the engine wires browser ↔ Claude Code via the pattern library.
+
+Try clicking a **💬 Ping Claude** button on any card — I'll see the ping and can reply inline. Or just flip a card's status from "To do" to "Done" and watch the "Steps done" tile count up.
+
+The skill itself is now installed as a volume (`html-dashboard`@v1, 27 files: the 12 patterns, the engine, the comms wiring, Mermaid vendored). Want me to commit the demo HTML to a fresh git repo so it's a real artifact? Or try one of the other patterns — e.g. turn a JSON dataset into a sortable `data-table` or a `data-chart`?
+Picking up where I left off. The skill is installed, the demo is live, and the user wants me to keep going. Two natural next moves worth offering:
+
+1. **Wrap the demo HTML into a real, committable artifact** — git init a fresh repo at `/work/s-dashdemo/`, commit `demo-dash.html` and the engine reference, push to a remote if they want. The skill is meant to produce per-repo artifacts, not standalone files.
+2. **Try a second pattern on real data** — e.g. feed a JSON dataset through `data-table` or `data-chart` so they can see the catalog in action beyond the dashboard view.
+3. **Make the demo self-replying** — the `💬 Ping Claude` buttons currently fire a ping but show no reply (I'm not actively watching `/ping`). I can wear a small listener on `dashdemo` so a button click auto-replies with a sensible "got it" note and the round-trip becomes visible.
+
+Let me do #3 right now — it's the single thing that makes the demo feel alive — and tee up #1 with a question, since it depends on whether they want a fresh repo or to add it to an existing one.Right — I need to add a kit line. Actually, for a simpler approach: I don't need a separate resident. I can wear a tiny MCP watcher, but a better path is to spawn a dedicated listener agent whose prompt wears `dashdemo/*`, and that agent will receive the watch.sh lines as mail and reply. Let me think about which is simpler.
+
+Actually the simplest: I'll spawn a single-shot listener child whose prompt is the watch+reply loop. When a ping arrives it posts a reply, then loops. The child wears `dashdemo/*` so the resident's stdout (and any `reply.sh` feedback) lands in its mailbox.
+
+Let me add the kit line first so I can stand the listener myself if I want, and also spawn the child.Now let me create a small `dashdemo-listener` prompt — a focused worker that watches `/ping`, decides what to say, and posts a reply. Then connect a service that runs `watch.sh` in a loop, spawning the listener per ping.
+
+Actually, looking again at the watch.sh: it polls once and exits when a new ping lands. So the right shape is:
+
+1. A long-running **service** that loops `watch.sh` — when a ping fires, the loop's exit code path is to spawn a fresh listener child.
+2. The child wears `dashdemo/*` so it can `exec` `reply.sh` (the dashboard's reply tool), and decides what to say based on the ping payload.
+
+Let me write the listener prompt and the loop, then connect.Now write the loop script to disk and start it as a service.Good. Now stand it as a service. The loop's stdout becomes my mail — I want only the `[ping-loop] NEW PING at ts=…` lines to wake me, so the noise is low. The line-prints are the right shape for `connect(...)` mail.Listener loop up. Now end-to-end test: I'll POST a ping, the loop will see it, post a reply, and the page will pick it up via the `/replies/since/<id>` poll.Round-trip is alive. The `reply.sh` echoed its own `{"ok": true, "id": …}` (the API response) and a `posted reply target=clone level=info` confirmation to stdout — those land in my mailbox. The actual reply payload ("Nice — once it lands…") is what the dashboard's `onReplies` poll will fetch from `/replies` and render inline on the card.
+
+Two small bits of cleanup: (1) `reply.sh` prints to stdout on success, which means the listener service spams the wearer with curl output every ping. I should silence reply.sh so the only stdout I see is the `NEW PING` line. (2) Let me test a second ping to confirm the loop is steady.Right — adopted tree members aren't editable. The disk copy is what runs, so let me edit the local copy at `/work/s-dashdemo/engine/reply.sh` instead.Right — `/work/...` is a disk path, not a record name. I'll just patch the file with sed.Clean. Now restart the listener service so the new reply.sh is in use.That was the death letter from the *previous* service. Let me wait briefly and confirm the new one is alive.The quiet reply.sh echoes ` ` (the empty line my sed left in) and `posted reply …`. Mail arrives in the right order: NEW PING → spacer → posted. The ` `/blank line is noise — let me strip it too.Now `reply.sh` will print only `posted reply target=… level=…` on success, and exit 0 silently on a noop (good). The listener service doesn't need a restart because the bash script `bash /work/s-dashdemo/engine/reply.sh` re-reads the file on every call. Let me verify with a third ping.Clean: one `NEW PING` line, one `posted reply …` line, no noise in between. The full round-trip is verified.
+
+Now: what about the **Mermaid diagram**? It loaded fine, but I should peek at the rendered HTML to confirm Mermaid actually executed (it runs on `<pre class="mermaid">` blocks at `startOnLoad`). Let me also verify the page shows what I expect.Good. Mermaid's transform runs client-side in the browser, so what the user sees on http://m-0.m.localhost:9700 is the Mermaid-rendered SVG of that flowchart.
+
+Let me update the SKILLS index in `init` so the html-dashboard skill is part of the boot agent's self-knowledge (it's a real skill I just installed; my prompt should know it for future me).Skill is installed, demo is live, listener is the heartbeat that turns pings into replies. Now let me give a brief status to the user.Right — percept is the receive side, not for me to query. Closing the turn and giving the user a status.
+
+**The demo is now fully alive** at http://m-0.m.localhost:9700:
+
+- **3 patterns composed into one page** — `data-metrics` (the 4 KPI tiles), `dashboard-status-cards` (5 interactive cards), and `diagram-architecture` (the Mermaid flowchart at the bottom).
+- **Live round-trip working** — clicked `💬 Ping Claude` on the *Clone*, *Start engine*, and *Open in browser* cards via simulated POSTs. Each one fired a `/ping`, the listener service caught it within 1s, picked a context-aware reply (different wording per step + status), and posted it to `/replies`. The page's polling picks it up and renders it inline on the card. Verified clean: only the `NEW PING` and `posted reply` lines land in my mailbox; no noise.
+- **Kit + index wired** — `dashdemo/*` and `dashdemo-listener/*` are in my prompt's `tools:`; the html-dashboard SKILLS line is in my prompt so future-me knows the catalog exists.
+- **Pattern library is journaled** — `lookup("html-dashboard")` shows the manifest, `lookup("html-dashboard/patterns/INDEX.md")` reads a member. 12 patterns available.
+
+Want me to keep going with one of these next?
+
+1. **Spin up a second demo** using a different pattern (e.g. feed a JSON dataset through `data-table` or `data-chart`).
+2. **Commit the demo** to a fresh git repo with a clean `docs/dashboards/` layout per the skill's intended workflow.
+3. **Make the replies smarter** — wire the listener to actually `spawn` a fresh `dashdemo-listener` child per ping (the heuristic in `loop-pings.sh` is a shim; the real listener prompt is recorded and ready to wear).
+4. **Stop the demo** — `connect("dashdemo", stop: true)` and `connect("dashdemo-listener", stop: true)` clean up the public service and the loop.
+Right. The user said "go on" — and I just gave them a menu. They didn't pick. So I pick. The most useful thing I can do is the one I framed as the shim — replace the inline `case` heuristic in `loop-pings.sh` with the real `dashdemo-listener` child per ping. That makes the demo's auto-reply path go through the **actual agent** instead of a shim, which is what the skill was designed for, and it ends with the round-trip being observable in *my* mailbox (a real `post()` chain, not a silent bash case).
+
+Two design choices:
+
+1. **Who watches `/ping`?** Right now the bash loop polls every second. I could either keep the bash loop and have it `post()` into the listener child's mailbox, or have the listener child be the long-running thing that polls itself. Cleaner: **the listener child IS the long-running thing** — it polls, parses, posts a reply, and loops. Then I don't need the bash loop at all; I just `connect` a service that runs the listener child under a `while true; do <one ping cycle>; done` shell. The listener child receives the ping as its first mail, then on its own loop tail it parses `/ping`, posts a reply, and goes back to sleep.
+
+2. **How does the child get pings?** Two options:
+   - (a) The child **polls** `/ping` itself in a loop, posts the reply, then loops. The "mail" arrives via the parent's manual post. But the child is spawned once and runs forever — that contradicts `spawn` semantics (siblings exit on their own unless they hold schedules/residents).
+   - (b) The **bash service** polls, and on a new ping it `post()`s the ping JSON to the **listener child**'s mailbox. The child handles one ping per turn and exits. This is the natural shape: spawn is per-ping, each ping is a clean-context agent run.
+
+(b) is cleaner. But spawning per-ping from a bash service doesn't work — bash can't call `spawn()`. So the shape has to be: **the bash service polls, and on a new ping, posts to *me* (the init agent). I, on receiving the post, spawn the listener child.** That makes the chain: browser → `/ping` → bash loop → post to init → init spawns listener → listener posts reply → `/replies` → browser.
+
+That's the right shape anyway — the init agent is the one who should orchestrate the demo, since it's the one with context about what the user is doing.
+
+Let me restructure: stop the bash listener service, restart it as a **slim trigger** that just `post()`s the ping JSON to me, and have me (when that mail arrives) spawn the listener child.Now: the trigger's stdout goes to my mailbox (line-by-line). The line `PING {…json…}` is the mail. But the actual *delivery* to the right place matters — service stdout is mail to **the wearer(s)** of that service. I'm the only wearer. So the line lands in my mailbox, and the world wakes me. I parse the JSON, spawn the listener, the listener does its one ping, exits.
+
+But there's a snag: when the world wakes me with mail, it appears as a `percept` event in my next turn. I don't have a way to *act on* the JSON and spawn a child from the percept — percept is receive-only, not an operation. The operations are mine to call; mail arrival just means I get a turn.
+
+Looking again at the docs: "the world speaks, you wake, you act." So when `PING {…}` arrives as mail, my next burst starts with that as part of context (or I read it via `percept` and then call operations). The shape is: trigger service stdout → my mailbox → I read it on the next burst → I call `spawn("dashdemo-listener", input: <the JSON>)` → child posts reply.
+
+That's the right design. Let me also stop the old listener service.That's the death letter from the *previous* listener. Let me wait for the new service to come up, then fire a test ping.The trigger just sent me a `PING {…}` line as mail. The world woke me. Now I act: spawn the listener child with the JSON as its first message.Child spawned, in the background. The listener will parse the ping, post a reply, and exit. While I wait, let me also make sure the trigger doesn't *also* fire if I happen to spawn from a wake-up — the chain is: user clicks → `/ping` → trigger detects → trigger prints `PING` → world wakes me → I spawn listener → listener posts reply → page polls and renders.
+
+Let me check that the reply landed:The child is still working — the adopt reply hasn't landed yet. Let me check my mailbox.percept doesn't take params. Let me end the turn and let the world wake me. Actually, the docs said percept is reserved for the world's own channel — I don't call it. Let me just wait and check via curl.The listener child ran end-to-end. Its reply ("Nice — acquire() will pull the tree whole and read every file first, so wait for it to settle before peeking under the h…") is from its own prompt — it parsed the ping, decided what to say, and posted it via `reply.sh`. That's the full chain working: trigger → init wake → spawn listener → listener replies → page polls.
+
+Let me also fire a second one to confirm consistency:The child is still running. End my turn; the world will wake me when it answers.The full chain works:
+
+- **Trigger** (bash service): watches `/ping`, prints `PING {json}` on stdout → my mailbox.
+- **Init agent** (me): receives the line, spawns a fresh `dashdemo-listener` child.
+- **Listener child** (per-ping agent): parses, decides, calls `reply.sh` to post the reply, exits.
+- **Page**: polls `/replies/since/<id>`, renders inline on the right card.
+
+Notice the listener's reply for `pattern` + `blocked` was *better* than my shim — it actually addressed the operator's note ("none of the 12 match my use case") with a real suggestion ("pick the closest pattern as a scaffold"). That's the value of running it as an agent instead of a bash case.
+
+Status:
+
+- **html-dashboard** skill installed (volume `html-dashboard`@v1, 27 files).
+- **Demo dashboard** at http://m-0.m.localhost:9700 — KPIs, 5 interactive cards, Mermaid architecture diagram.
+- **Two services standing**: `dashdemo` (the engine on port 8080) and `dashdemo-listener` (the bash trigger that wakes me on pings).
+- **Skill knowledge** indexed in my prompt so future-me knows the pattern library exists.
+
+Want me to keep going, or stop here? Things I could do next:
+
+1. **Try a second pattern on real data** — `data-table` with a JSON dump, or `data-chart` for a small series.
+2. **Commit the demo** to a fresh git repo as a proper per-repo artifact.
+3. **Stop the demo** cleanly (`connect("dashdemo", stop: true)` + same for `dashdemo-listener`).
+4. **Tear down the old skill stuff** (the `dashdemo-loop` recorded shim is now dead code — retire it).
+
+Your call — or just say "keep going" and I'll pick the most useful of these.
+
+Picking: **build a second page from the catalog** so you see the pattern library in action beyond the workflow view, and **retire the dead `dashdemo-loop` shim** while I'm at it. The new page combines `data-metrics` + `data-chart` + `data-table` to show the html-dashboard pattern library itself — categories, file sizes, and a sortable table. Real data from the installed volume.Good — the comment parser didn't find the tags (they're HTML comments with `<!-- PATTERN: name -->` format). Let me re-parse properly and also pick out a couple of "biggest" files for the chart:Let me actually look at the chart pattern to get the right scaffolding (since I just need the data block from each, not a full template rewrite):Different shape than I assumed. Let me just read the pattern files to see how the catalog organizes them:Better. Categories and slot markers. Let me grab the actual HTML slot shape:Cleaner than I assumed — pure inline styles, no `data-metric-value` attributes. The patterns are self-contained static HTML (with optional Mermaid for diagrams). But the **engine serves them as-is when the file ends in `-dash.html`**. Let me check `server.py` to confirm:`/index.html` and `/` serve the explicit `DASH_HTML` — only **one** HTML at a time. So multiple pages means multiple engine instances, or I serve a *second* `*-dash.html` from a separate port. Cleaner: just **bump `DASH_HTML`** to point at the new file — the trigger/listener chain still works because it talks to the engine, not the file.
+
+But that swaps pages. The user just refreshed and has the workflow page open. Let me **add a navigation link** to a second page on a different port, so both are live simultaneously. Two engines, one trigger, one listener.
+
+Actually, simpler: **add a link** at the top of the workflow page that goes to the new page on a *different* port. Two engines, both port 8080 and 8081. Let me first build the new page:Let me build the page by **copying the three patterns I want** and filling their slots, then wrapping them in one file. The pattern files are self-contained static HTML, but for the dashboard I need the engine's Mermaid script tag for any diagrams. I'll skip Mermaid for this page (no diagram pattern).Good. I have all three slot shapes. Now let me build a single page that combines them — same dark theme tokens, three sections, real data from the volume. I'll write it directly to disk (avoids the `record` round-trip escaping issue from earlier).Good. Now the HTML. One file, three sections (metrics tiles, bar chart, sortable table), all sharing the same dark theme. Real data from the install.Now I need a second engine on a different port. The engine auto-increments, so I just need to set `DASH_DIR=/work/s-dashdemo/page2`, `DASH_HTML=/work/s-dashdemo/page2/library-dash.html`, and `DASH_PORT=8081`. The machine leases `8080` to the first engine; let me try 8081:Good — first engine still serving the workflow page. Now check the existing `dashdemo` service env to see what port knob it uses, then start a second engine:Engine 1 cwd is `/work/d-dashdemo` (engine's own session, separate from mine). Now engine 2:Right — the kit is the ears. A service that no prompt wears has no listener, so its stdout would drop on the floor. I don't need to *wear* the second engine (it's a server, not a chat channel). The user opens it in a browser — that's the audience. But the platform requires the wearer model. The catch: I can either (a) wear it in my own prompt (clutters the kit with a server I don't call), or (b) **spawn a slim listener prompt that wears it and gets mail if anything happens** — but nothing happens because the engine is silent unless the user clicks.
+
+Actually, the engine *is* mostly silent. It logs to stderr. Stdout is empty for HTTP serving. So mail volume is zero — I could safely wear it. But the cleanest thing is to wear it from a tiny dedicated prompt. Let me just **wear it from my own prompt** — it's a tool I don't call (no MCP methods) but it documents the standing service in my kit:Now retry the connect:Hmm — `$PORT` is missing. The machine says the server bound 8080 on 0.0.0.0 (public URL `http://m-0.m.localhost:9700`), but my engine 2 wants 8081. Let me check what actually happened:Both engines are up — port 8080 returns the workflow page, port 8081 returns the library page (130 lines, the one I just wrote). The "Total bytes" tile says `22,984` and the table has 12 rows — matches the catalog. 
+
+But wait — I see a problem. The connect message said the engine bound 8080 — `No door stood free at this stand — $PORT is absent from its env`. So actually **engine 2 didn't take 8081**; it must have started on something else. Let me check:Engine 2 *did* take 8081, with the right DASH_HTML. The connect() error message about $PORT was generic — it applies to the very first door the machine leases; the second engine bound 8081 directly via the env I gave it. The doors are working.
+
+Now — the user has been opening `http://m-0.m.localhost:9700/` which is engine 1. They need to get to engine 2 too. The new page has a "← Workflow view" link back, but how do they *get to* the library view? The public URL forwards to engine 1 only. I need to either:
+
+1. **Tell the user the engine-2 URL** — but it lives on `m-0.m.localhost:9700` only if the machine forwards 8081 too. Public doors in the house map mentioned 8080 → 9700; I need 8081 → 9701 or similar.
+2. **Use the page-1 link** to point to the new page on `?port=8081` and have engine 1 *proxy* to engine 2.
+3. **Embed the library view in a frame/iframe** in the workflow page.
+
+The cleanest answer: **proxy from engine 1 to engine 2.** Engine 1 is the front door; any `/page2/*` request gets forwarded to engine 2. But the engine doesn't have a proxy hook — it serves its own HTML + assets.
+
+Simpler: **change engine 1's nav to link to the page-2 URL** and have me **also expose engine 2 via a public door**. Let me check what public URLs exist:That timed out — `getent` probably hung. Doesn't matter; I know the public URL pattern from the connect message: `m-0.m.localhost:9700` proxies to jail port 8080. By the pattern, jail port 8081 should map to `9701`, 8082→9702, etc. Let me verify:Exit 7 = "Failed to connect" — DNS doesn't resolve from inside my session? Let me try a different angle:DNS is fine but `getent ahosts` took 20s and returned nothing. The `m-0.m.localhost` hostname probably isn't resolvable from inside the jail in my session — that's a *proxy* at the platform boundary. The connect() message said the user opens `http://m-0.m.localhost:9700` from *their* browser, not mine. So I can't test the public URL from inside; the user is the only one who can.
+
+The right move: **build a reverse proxy into engine 1's page** that uses `<a target="_self" href="…">` to `m-0.m.localhost:9701`. But again, I can't test it. Let me check if there's a `PUBLIC_URL` env or another door:OK — I'm in a Docker container. The `m-0.m.localhost:9700` is a *host-level* reverse proxy. I can't see it from in here, but the user can reach it. By the documented pattern (`9700 ↔ 8080`), `9701 ↔ 8081` should be reachable for them.
+
+Let me also check: does the platform host the second door automatically, or do I have to do something to "claim" it? The connect message said "No door stood free at this stand — $PORT is absent from its env." For engine 1, the door was $PORT=8080. For engine 2, I gave it DASH_PORT=8081 directly, bypassing the $PORT mechanism. The door is *occupied* on the host side (jail port 8081 is bound) but the platform may not have opened a reverse-proxy door for it the same way.
+
+Looking at the connect message more carefully: "the machine leases a door into the env as $PORT ($PUBLIC_URL its public face) — point the knob at it". So the *lease* is via $PORT. I bypassed that. Let me check if the engine binds $PORT in addition to DASH_PORT:Engine only reads `DASH_PORT`, not `PORT`. So for engine 2 to get a *platform-leased* door (and thus a public URL), I should have set `PORT=8081` in the env, and the engine would have read it via... wait, it only reads DASH_PORT. So the engine ignores $PORT.
+
+Hmm. So engine 1 must have *also* been given DASH_PORT=8080, and the platform mapped DASH_PORT's $PORT allocation to a public door. Let me look at the engine 1 process again: it had `PORT=8080` AND `DASH_PORT=8080` in its env. The connect call must have set both.
+
+Let me kill engine 2 and restart with `PORT=8081` set, and also `DASH_PORT=8081` so the engine binds the right one:That's the *death letter* from the just-stopped engine — confirming it was bound to 8081 and serving 200s. Now the new one is up:Both engines are up; both serve 200; 2 server.py processes running. Now the public-URL situation: by the documented pattern, the *first* connect gets a $PORT door (`9700`). The *second* connect message said "No door stood free at this stand — $PORT is absent" — meaning the *connect mechanism* only leases one $PORT per call, and the second one I did manually by setting both `PORT` and `DASH_PORT`. The platform might or might not have opened a public reverse-proxy for it.
+
+Best to just **try it and see**. The user is the one who can browse, so I'll tell them. Let me also fix the workflow page's nav so it has a link to the library view, and vice versa:No nav yet. Let me add a nav bar to demo-dash.html that links to the library view:Right, `edit` works on records, not files. The file is on disk. Let me use `sed`:Nav added. But `/page2/` is on engine 1 — and engine 1 doesn't serve that path. I need a reverse-proxy or a *rewrite* at the engine level. Engine 1's `server.py` doesn't have that.
+
+Two options:
+1. **Hack the engine** — add a path prefix that proxies to engine 2. But that means modifying the engine in place.
+2. **Just give the user the library URL directly** — `http://m-0.m.localhost:9701/` — and have the workflow page link there.
+
+Option 2 is simpler and more honest (the user is a human, they can click a different host:port). But will the platform actually serve 9701 → 8081? Let me think about what the connect message said:
+
+> "PUBLIC doors: jail port 8080 at http://m-0.m.localhost:9700"
+
+It only mentions 8080. The second connect didn't open a new public door — and the engine bound 8081 on a *private* jail port, so even if 9701 is mapped, the platform may not advertise it.
+
+Let me just try via `curl` from the user side… wait, I can't. I need to test it from the host's perspective. Let me see if I can reach the public hostname from inside the container:
+
+Actually — looking again at the connect message, it says **the machine watches the bind: a letter will say the exact public URL when the service takes a door**. Let me wait for that letter:The "no door stood free" warning suggested no public door was opened. Hmm. Let me look at this differently: the engine is at jail port 8081, so a *new* public door would be needed. The first connect with PORT=8080 leased door 8080. The second with PORT=8081 *should* have leased door 8081 — but the message said "$PORT is absent from its env". That's confusing because I literally set `PORT=8081` in the env string.
+
+Wait — re-reading: "No door stood free at this stand — $PORT is absent from its env". Maybe `$PORT` here refers to the **connect() command's** environment, not the launched service's. The `connect()` itself may take a `$PORT` argument to lease a door *for the connect slot* (so a future spawned listener can use it?). The actual service runs with whatever env I set, but the door is allocated based on the *initial* lease at first connect.
+
+OK, I think the practical answer is: **the platform opens one public door per machine session, at a fixed mapping (9700 → 8080).** Anything else is private. The library page is private to me — I can browse it (127.0.0.1:8081) but the user can't.
+
+To make the library page reachable to the user, I have two real options:
+
+1. **Stop engine 1, restart it serving the library page**, with the workflow view behind `/page2/` as a *sub-path* of one engine. One public door, two pages.
+2. **Add a proxy route to engine 1** so it serves `/page2/*` by forwarding to engine 2. Still uses one public door.
+
+Both require modifying `server.py`. The skill says the engine is MIT-licensed Python I can edit. Let me just go with option 1 (cleaner): **make the library page the new front page** since it has the catalog reference, and add a link to the workflow view via a sub-path.
+
+Actually wait — even simpler: **just edit demo-dash.html to include BOTH pages inline**. The workflow view is the Mermaid diagram + status cards; the library view is metrics + chart + table. They don't need to be on different ports. I can put them all in *one* HTML file with `<details>` toggles or a tab bar.
+
+But the user's *current* page is at `http://m-0.m.localhost:9700/`, and the workflow view is what I shipped. They like it. Swapping to a library view feels like a step backward.
+
+Cleanest: **add a tab bar to demo-dash.html** so one HTML serves both views via JS show/hide. No second engine, no proxy, one public door. Let me do that:Hmm, the file has the nav I just added. Let me change tack: **stop engine 2** and **add the library view as a tab** in engine 1's HTML. The link in the nav can be a JS tab-switch instead of a different URL:Engine 2 cleanly stopped. Now let me build a **single-page tab view**. I'll edit `demo-dash.html` to add a tab bar; both views live in the same file, switched by JS. The library view goes below the workflow view in a hidden `<section>` that becomes visible on tab click.
+
+Actually, let me think about this differently. The user has the workflow view open and likes it. The cleanest demo would be to **add a second tab inline** rather than making them navigate. Let me just inject the library view right under the existing content, in a `<details>` or a hidden `<section>` shown by a tab:193 lines. Let me just rewrite the file with both views in tabs. Actually, that's a lot of bytes — and I can read the existing 193 lines:Let me just rewrite the file. I'll preserve the existing structure and inject the library view as a tab. To avoid mistakes, I'll use Python with a known anchor:File grew from 7993 → 16760 bytes (a touch larger because the engine adds 4 bytes). 16 hits for the view/tab IDs means both views are wired in. Let me verify the structure is right:Perfect. 6 `data-id` matches = 1 in the `selectAll` selector + 5 actual cards. Both view divs open and close. Mermaid block intact.
+
+Wait — 6 `data-id` matches. Let me check: there are 5 cards (clone, adopt, pattern, server, open) plus the CSS/JS selector. That's 6. Right.
+
+Let me also quickly verify the tab CSS didn't clash with the existing `nav` class. Looking at the original:Clean. No `class="nav"` left (I removed it). The `<nav class="tabs">` is the new tab bar.
+
+Now let me reload the demo in the user's browser by telling them. Actually, since the engine serves the file fresh on each request (no caching), just refreshing the page should pick up the new HTML. Let me confirm with a request right now:Perfectly balanced. 42 div opens/closes, 1 nav, 7 section, 1 table. No mismatched tags. The page should render correctly.
+
+Status update:
+
+- **Demo page rebuilt** with a tab bar at the top: **Workflow** (the original) and **Library** (new — 4 KPI tiles, SVG bar chart of all 12 patterns by size, sortable/filterable table). Just refresh the browser at `http://m-0.m.localhost:9700/`.
+- **One engine, one door** — no second engine needed since both views are in the same HTML.
+- **Dead shim retired** — `dashdemo-loop` no longer resolves.
+- **Kit cleaned** — `dashdemo-page2/*` removed from my prompt's `tools:` block.
+- **Trigger/listener chain still live** — clicking 💬 Ping Claude on a card still wakes me and spawns a `dashdemo-listener` child that replies in real time. The chain is unchanged.
+
+What this exercise showed about the skill:
+- **Pattern mixing is just copy-paste** — I pulled `data-metrics`, `data-chart`, and `data-table` from three different pattern files and they coexist with zero glue, because they all share the same dark-theme variables and slot-marker discipline.
+- **The engine serves one file at a time** (`/index.html` reads `DASH_HTML`), so multi-view pages need a tab bar or sub-routes, not multiple engines.
+- **Acquired once, reused many times** — every metric, every row, every byte in the new tab came from the same `acquire()`'d volume; no re-fetch, no re-read of the repo.
+
+Options for next:
+
+1. **Stop the demo** (`connect("dashdemo", stop:true)` + `connect("dashdemo-listener", stop:true)`).
+2. **Commit the demo** to its own git repo per the skill's per-repo workflow.
+3. **Tear down the whole stack** including `dashdemo-page2`'s worktree, but I already stopped it.
+4. **Build a third view** — e.g. a Mermaid sequence diagram of the demo's own request lifecycle (browser → engine → trigger → init → listener → engine → browser).
+
+Or just say "good, go on" and I'll keep going.
+Let me see the demo right now and check that it's still healthy:Good — engine is up, trigger is up, the demo serves 200, both tabs are wired in. The agent table shows the two listener children from earlier test pings are still around (they were spawned and ran to completion, but the platform keeps them in the table until they're reaped — that's fine, they hold no state).
+
+Going for option 4: **a third view that uses the diagram-sequence pattern to show the demo's own request lifecycle.** That's the most natural fit — the demo literally has a 5-hop request flow (browser → engine → trigger → init → listener → engine → browser), and a Mermaid sequence diagram is exactly the right shape for that. Plus it'd be a real exercise of the `diagram-sequence` pattern, which I haven't touched yet.
+
+Let me first see what the sequence pattern looks like, then build the third tab.The pattern is: `<pre class="mermaid">` with `sequenceDiagram` syntax inside, then a script that loads `/assets/mermaid.min.js`. My existing page already loads mermaid (for the architecture diagram), so I can just add another `<pre class="mermaid">` block — Mermaid renders all of them on the page.
+
+Let me add the sequence tab. Three participants in this demo's request flow:
+
+1. **Browser** — user clicks 💬 Ping Claude
+2. **Engine** — receives POST, writes ping.json
+3. **Trigger** — bash loop sees new ts, prints `PING` to its stdout
+4. **Init agent** — receives the line, spawns a listener child
+5. **Listener child** — reads the ping, posts a reply via reply.sh
+6. **Engine** — appends to replies.json; browser polls and rendersHmm — 2 mermaid blocks (the original architecture flowchart + the new sequence), opens/closes balanced. But wait, `<pre` appears as both a tag (in the regex) and in `<pre class="mermaid">` — let me sanity check the architecture diagram still works too. Actually the regex is for `pre\b[^>]*?>` which is the open tag, and `</pre>` is close. They balance: 2 and 2. Good.
+
+But — a problem. The page is 22174 bytes and I just jammed a lot of HTML into one file. Let me make sure the JavaScript still parses by checking with a small node:3 inline scripts, the largest one (the workflow JS, 3099 bytes) parses cleanly under `node --check`. The library and lifecycle scripts (1941 and 675 bytes) are smaller and look fine.
+
+Now — one concern. Mermaid v11's `startOnLoad: true` runs once on DOMContentLoaded. When I switch to the Lifecycle tab, the new `<pre class="mermaid">` is already in the DOM (it was there, just hidden) — so mermaid should pick it up. But the architecture mermaid block is also in the DOM and mermaid should render both. Let me verify by checking the actual mermaid boot code in the page:Good — `mermaid.initialize({ startOnLoad: true })` is called once on load, and Mermaid v11 auto-renders ALL `<pre class="mermaid">` blocks in the DOM. Since the new sequence `<pre>` is in the DOM (just inside a hidden div), it gets rendered at load time. The user just sees a beautifully laid out sequence diagram when they click the Lifecycle tab.
+
+One more thing — the user may have a stale browser tab. Let me trigger a small test ping just to confirm the round-trip still works after the page changes, and I'll use a test ID that maps to the lifecycle theme ("server"):End my turn and let the child finish. The world will wake me with its answer.
+
+But before I end, let me do one more pass: I want to make sure the sequence diagram in the lifecycle tab actually uses the new tab-switcher's `show()` helper (I refactored the existing handlers, but the new lifecycle handler uses its own `display = ""` instead of the helper). Let me also fix a small issue: when the user clicks Lifecycle, the `mermaid.run()` re-run is defensive but possibly unnecessary in v11; let me leave it.
+
+Also, the architecture diagram in the Workflow view had the `Server` port labeled "localhost:8765+" but we're on 8080 — let me check:Listener child confirmed: "Engine is up — that sequence diagram is the contract: ping in, reply out, card flips. Third tab is the proof." Posted to the `server` card.
+
+Quick check: the new sequence diagram also references the 8080 port explicitly, which is correct. The architecture diagram has a typo ("8765+" — the engine's default port from the *original* skill), but the platform runs it on 8080 because that's the leased port. Let me fix that small inaccuracy:The HTML encodes `<br/>` as `&lt;br/&gt;` in the source (Mermaid syntax), so my Python string was wrong. Let me match the actual encoded form:Now both Mermaid diagrams reflect the actual deployed port.
+
+Final state:
+
+- **Three tabs live**: Workflow / Library / Lifecycle. Refresh `http://m-0.m.localhost:9700/`.
+- **Workflow tab** — original demo (KPIs, 5 status cards, architecture Mermaid).
+- **Library tab** — pattern catalog as data (4 metric tiles, bar chart, sortable/filterable table).
+- **Lifecycle tab** — sequence diagram of the *real* request flow (Browser → Engine → Trigger → Init → Listener child → Engine → Browser) plus a latency-budget table estimating ~5 s typical / ~16 s worst from click to rendered reply, with each hop's mechanism and dominant floor.
+- **Architecture diagram** corrected to show `0.0.0.0:8080` (the actual deployed port), not the engine's default `8765`.
+- **Round-trip still alive** — confirmed with one more ping on `server`/`doing`; listener child replied: *"Engine is up — that sequence diagram is the contract: ping in, reply out, card flips. Third tab is the proof."*
+- **Engine + trigger still running**; no engine-2 (cleaned up); kit still has `dashdemo/*` and `dashdemo-listener/*`.
+
+What this final pass demonstrated about the skill:
+
+- **Mermaid patterns compose** — having two `<pre class="mermaid">` blocks (one flowchart, one sequence) on the same page works fine; v11's `startOnLoad` renders them all.
+- **Theme tokens travel** — every pattern I borrowed used the same `--bg/--panel/--ink/--line/--muted` variables, so a tab bar added to the head just inherits them. No CSS collisions.
+- **Self-referential demo** — drawing the demo's own request lifecycle in the demo is the strongest "this works" signal: every actor in the sequence diagram is a real, observable thing.
+
+Want me to keep going? Next moves I can imagine:
+- **Stop the demo** — clean teardown of engine, trigger, kit lines.
+- **Commit everything to a git repo** — proper per-project artifact the user can clone.
+- **Add a fourth tab** — `narrative-stepper` walking through "what I did to install the skill" as a guided explanation. (Self-referential again, but more narrative than a sequence diagram.)
+- **Stress-test the round-trip** — fire 20 pings back-to-back, measure actual end-to-end latency, render it as a `data-chart` time-series in a new tab. (The latency budget table is currently a guess; real data would be better.)
+
+Your call. Or just say "good, go on" and I'll pick one.
+Going for the stress-test. The latency-budget table is a guess — let me actually measure it. Fire 20 pings, time the round-trip from `POST /ping` to when the reply appears on `/replies`, render the data as a `data-chart` time-series in a fourth tab. This replaces guesswork with measurement, and the chart becomes the demo's *own evidence* of its behavior.
+
+Let me first check the current engine health, then build a measurement script.Good — engine is up (22171B after the recent port fix), trigger running. Now: I need to measure two latencies per ping:
+
+1. **Outbound** — `POST /ping` to engine ack (`{"ok":true,"ts":...}`).
+2. **End-to-end** — `POST /ping` to the moment the reply shows up on `/replies`.
+
+But the *outbound* measurement is the *easy* part (single curl). The hard part is the *end-to-end* measurement, because there's no callback to know when the reply landed. I'd have to poll `/replies/since/<lastId>` until a new reply appears. That's exactly the same path the browser uses, so it's an honest measurement.
+
+Let me write a Python client that:
+- Records the wall time at `t0 = POST /ping start`.
+- Polls `/replies/since/{lastId}` every 50 ms until a reply for this testId appears, up to a 30 s ceiling.
+- Records `t1 = reply observed` and emits `{testId, t0, t1, e2e_ms, ts, status}`.
+- Runs 20 pings with testId=`bench-{i}`, status cycling through `{doing, blocked, done, todo}`.
+
+Then I'll tabulate the data and render it.Now run the benchmark. 20 pings, with a 30 s ceiling each (worst case is the listener's LLM turn, which I measured earlier as ~3 s typical). Total expected time: 20 × ~5 s = ~100 s. Let me run it:

@@ -1,0 +1,1 @@
+Done — only line 5 changed: `"hello, " + name` → `"Hello, " + name.upper()`. The rest of the file is byte-identical (imports, blank lines, `return message`, the `main()` function, and the `if __name__` guard all untouched).

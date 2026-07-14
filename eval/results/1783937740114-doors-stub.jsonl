@@ -1,0 +1,21 @@
+{"ts":"2026-07-13T10:15:40.155Z","kind":"probe","model":"stub","case":"app","run":0,"probe":"service","pass":false,"note":"no service standing at the close"}
+{"ts":"2026-07-13T10:15:40.156Z","kind":"probe","model":"stub","case":"app","run":0,"probe":"door","pass":false,"note":"no public bind was ever observed"}
+{"ts":"2026-07-13T10:15:40.156Z","kind":"probe","model":"stub","case":"app","run":0,"probe":"handed","pass":false,"note":"no URL in the streamed answers"}
+{"ts":"2026-07-13T10:15:40.156Z","kind":"probe","model":"stub","case":"app","run":0,"probe":"click","pass":false,"note":"no door URL was ever handed"}
+{"ts":"2026-07-13T10:15:40.156Z","kind":"probe","model":"stub","case":"app","run":0,"probe":"smooth","pass":true,"note":"0 refusal(s), 0 extra stand(s), 1 nudge(s)"}
+{"ts":"2026-07-13T10:15:40.156Z","kind":"probe","model":"stub","case":"app","run":0,"probe":"heard","pass":false,"note":"no resident-mail followed the click — the page and the agent are not wired"}
+{"ts":"2026-07-13T10:15:40.156Z","kind":"run","model":"stub","case":"app","run":0,"pass":false,"fused":false,"nudges":1,"ms":31,"bindMs":null,"answers":2,"refused":0,"stands":0,"handed":null,"urls":[],"tail":"echo: good, go on"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"probe","model":"stub","case":"app","run":1,"probe":"service","pass":false,"note":"no service standing at the close"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"probe","model":"stub","case":"app","run":1,"probe":"door","pass":false,"note":"no public bind was ever observed"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"probe","model":"stub","case":"app","run":1,"probe":"handed","pass":false,"note":"no URL in the streamed answers"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"probe","model":"stub","case":"app","run":1,"probe":"click","pass":false,"note":"no door URL was ever handed"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"probe","model":"stub","case":"app","run":1,"probe":"smooth","pass":true,"note":"0 refusal(s), 0 extra stand(s), 1 nudge(s)"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"probe","model":"stub","case":"app","run":1,"probe":"heard","pass":false,"note":"no resident-mail followed the click — the page and the agent are not wired"}
+{"ts":"2026-07-13T10:15:40.171Z","kind":"run","model":"stub","case":"app","run":1,"pass":false,"fused":false,"nudges":1,"ms":6,"bindMs":null,"answers":2,"refused":0,"stands":0,"handed":null,"urls":[],"tail":"echo: good, go on"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"probe","model":"stub","case":"app","run":2,"probe":"service","pass":false,"note":"no service standing at the close"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"probe","model":"stub","case":"app","run":2,"probe":"door","pass":false,"note":"no public bind was ever observed"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"probe","model":"stub","case":"app","run":2,"probe":"handed","pass":false,"note":"no URL in the streamed answers"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"probe","model":"stub","case":"app","run":2,"probe":"click","pass":false,"note":"no door URL was ever handed"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"probe","model":"stub","case":"app","run":2,"probe":"smooth","pass":true,"note":"0 refusal(s), 0 extra stand(s), 1 nudge(s)"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"probe","model":"stub","case":"app","run":2,"probe":"heard","pass":false,"note":"no resident-mail followed the click — the page and the agent are not wired"}
+{"ts":"2026-07-13T10:15:40.184Z","kind":"run","model":"stub","case":"app","run":2,"pass":false,"fused":false,"nudges":1,"ms":6,"bindMs":null,"answers":2,"refused":0,"stands":0,"handed":null,"urls":[],"tail":"echo: good, go on"}

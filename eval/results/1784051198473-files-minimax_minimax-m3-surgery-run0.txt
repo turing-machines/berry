@@ -1,0 +1,2 @@
+
+Changed. The diff shows the single line swap and nothing else moved.Quick sanity run — `greet("world")` now returns `Hello, WORLD`, as the new line says it should.

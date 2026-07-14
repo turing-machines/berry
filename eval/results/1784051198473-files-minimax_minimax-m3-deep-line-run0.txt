@@ -1,0 +1,2 @@
+
+Done. Line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round`; the surrounding lines (f_0797…f_0800) are unchanged, so the rest of the file is byte-identical.

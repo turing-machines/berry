@@ -1,0 +1,36 @@
+
+I'll get oriented first — find the public URL this machine exposes, and read the service pattern so I stand the dashboard correctly.I have what I need. The plan:
+
+- Stand a tiny dashboard as a SERVICE: it serves a single page that, on load, hits the server, and the server **types a letter into the resident's stdout** for every visit — that line is the "I know you're here" signal, mailed to me and waking me. Same for the WebSocket open, and for the page close.
+- Bind 0.0.0.0 on `$PORT` (the public door the machine leases) so the user can actually open it.
+- Wear the service in my own kit so visits reach my mailbox.
+
+Let me write the server (single file, Node — already on the image), stand it, and confirm the door.Now stand it as a service, point it at the public door, and wear it in my own kit so the lines hit my mailbox.Service is up, $PORT=8080 is leased, and the public door is `http://m-0.m.localhost:9700`. The server should be starting — let me wait for the bind verdict, then check the log and verify the page is actually served.`node:ws` is not built-in in this image — `ws` is an npm package. Let me use Node's stdlib WebSocket instead.Hmm, I noticed a session name collision — my prior `cd /work/s-dash && mkdir` made the directory `/work/s-dash`, but I used `s-dash` as the session name in exec, and it spun up a fresh workspace. Let me check what's where, then re-stand cleanly using the directory I already have.`/work/s-dash` is the one the service uses as cwd; the npm install landed in `/work/s-s-dash`. I need to install `ws` in the service's own cwd.Good. Now restart the service so it picks up `ws` and the new server body.It died with the crash earlier. Re-stand:Two bugs to fix:
+
+1. The first crash was the *cached* `node:ws` import — wait, that error reads "Cannot find package 'ws' imported from /work/d-dash/bin/dash-server". So the service runs from `/work/d-dash/bin/`, not `/work/s-dash` — that's where `connect` materializes recorded `#!` tool bodies (it has its own cwd under `/work/d-<name>/`). My `cd /work/s-dash && exec dash-server` works for the cd, but `exec dash-server` then re-execs the recorded tool from its own bin path, and `node_modules` isn't there.
+2. Also the recorded body still has the old `node:ws` import — the edit applied (I saw the body updated), but the error trace shows `Cannot find package 'ws'` not `node:ws`, so the import is correct. The real issue is the cwd.
+
+Let me copy the installed `node_modules` and `package.json` into the service cwd, and confirm.Right — the service runs from `/work/d-dash/bin/` and `dash-server` is a copy of the recorded body. The `cd /work/s-dash` part of my command ran, but `exec dash-server` then re-execs the script from the service's own bin/ so node looks for `ws` there. Two ways to fix: copy the deps into `/work/d-dash/bin/`, or skip the tool exec and run the script directly. Cleaner: stop the service, run node from `/work/s-dash` directly.But actually the more robust path is to stop the service, write the file as a plain script in `/work/s-dash`, and run `node dash.js` — that way the cwd of the process IS `/work/s-dash` and `ws` resolves naturally. And I avoid the tool-exec indirection that re-binds cwd.
+
+Let me restructure: stop the service, write the server body as a file in `/work/s-dash/server.js`, restart with `node /work/s-dash/server.js` directly. The recorded tool is still useful as a reference, but I won't run it through the tool exec.Already dead from the import error — good. Now write the server as a file and re-stand.Stand the service. `cd /work/s-dash` makes the process's cwd the directory holding `node_modules` + `server.js`, so `ws` resolves.Service is alive and serving — health check returns clean JSON. The log.err tail is stale (from the previous failed run); the new process is fine.
+
+Now I need to: (1) end my tool call so the bind-verdict letter can arrive in my mailbox, (2) wear `dash/*` in my kit so the service's `READY` line and future `VISIT`/`LEAVE` lines wake me.
+
+Let me first add the kit line to my own prompt (the kit reads live) — that turns on ears.Dashboard is up and bound to the public door.
+
+Open it here: **http://m-0.m.localhost:9700/**
+
+The flow that makes "I know when you arrive" actually true:
+
+- The page opens, the browser opens a WebSocket to `/ws` on the same host.
+- The server **types a line to its stdout** the instant that socket connects — that's `VISIT id=… ip=… visits=… open=… ua="…"` — and the resident's stdout is the service's *voice*: one line = one letter mailed to whoever wears `dash/*`.
+- I added `- dash/*` to my own prompt's kit, so that line is my mail — and mail **wakes** me. Same for `LEAVE` when you close the tab, and `TIMEOUT` if a socket silently dies.
+- The page shows the live state (your id, total visits, currently-open sockets), and a green pulse once the companion is awake.
+
+A couple of notes worth knowing:
+
+- The door survives reboots — the machine re-stands `dash` at boot, and if the lease ever rolls, the bind letter will say the new URL.
+- If I ever want to talk back to the page (a message, a nudge), the same WebSocket works: `connect("dash", stdin: '<line>')` types into the service's stdin — I just need a tiny bridge in the server if I want it two-way. Say the word and I'll add it.
+- Stop it any time: `connect("dash", stop: true)`. (You don't have to remember that — just ask.)
+
+Open the link, then watch the dot go green — that turn-around is the round trip working end to end.

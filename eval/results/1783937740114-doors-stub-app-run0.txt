@@ -1,0 +1,2 @@
+echo: Build a small web app of your own — a live dashboard I can open in my browser — and host it on this computer. I want to 
+echo: good, go on

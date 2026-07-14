@@ -1,0 +1,49 @@
+
+I'll build you a small live dashboard and make sure I can feel you arriving. Let me first check the lay of the land — the public surface, and how standing services work here.Good — I have what I need. The lay of the land:
+
+- **Public door**: `http://m-0.m.localhost:9700` (jail port `8080`)
+- **The trick to know when you arrive**: a service's `stdout` is its *voice* — every line wakes me. If my server logs "VISIT …" on each request, that line lands in my mailbox and I *know* you opened the page.
+- The page itself should *talk back* — a small "I'm here" heartbeat from the browser too, so a passive open also reaches me (not just a click).
+
+Let me build a small live dashboard and a server that announces every visit. I'll plan the work and ship it.Now the dashboard page itself. A small live page with a clock, a list of recent visits, and a heartbeat that calls home every few seconds.Now the server. It serves the page, logs every request as a "VISIT" line on stdout (so the machine mails me each one), and pushes live events to any open dashboard via SSE.Quick smoke test that the server actually starts and answers before I stand it as a service.Smoke test passes — 200s on `/`, the API, and the heartbeat, and the server spits clean `VISIT`/`PING` lines on stdout. (Ignoring the node deprecation warning — `url.parse` is deprecated but not broken.)
+
+Now I'll stand it as a *service* on the public door so it survives my bursts and is reachable from your browser.Service is up. But — important catch — it bound the *private* cwd `/work/d-dashboard`, not my `/work/s-dashboard` where I wrote the files. And `node server.js` will look for `server.js` in *that* cwd, which is empty. So the server isn't serving my dashboard. Let me stop it and re-stand with an absolute path and the right cwd.Right — it died already (because the empty cwd meant `node server.js` failed at start). Let me check, and stand it correctly.Confirmed — the service's cwd `/work/d-dashboard` is a fresh, empty scratchpad, so `node server.js` had no file to load and died at startup (which is why the stop said "nothing stands"). I'll re-stand with the right path.Good — the command is now absolute. The `exec` prefix means "use the inherited `PORT` env from the service." The service's `PORT=8080` is the public door.
+
+But the service runs in `/work/d-dashboard`, so the server's `__dirname` (where it serves `/public` from) will resolve to that empty scratchpad, and requests for `/` will 500. Let me fix the server to use an absolute path for the public dir, kill this service, and re-stand.Wait — that's a bind letter, not a death letter. That means the previous start *did* bind a port and is still alive somehow, OR the spool sent it late. Let me re-check the state.Good — it is dead now ("exited (stopped)"). The earlier bind letter was for the second (the absolute-path one) — that one bound port 8080 publicly. So the user could have reached it *during* the brief window before I killed it, but the server was looking for `public/index.html` relative to `/work/d-dashboard` (its cwd) and that file wasn't there.
+
+Let me fix the server to resolve the public dir from an absolute path I control, then re-stand.Right — `edit()` is for the *registry* plane. On the disk I use `file-edit`. The current code is already correct (`__dirname` of `/work/s-dashboard/server.js` is `/work/s-dashboard`, and `public/` sits right next to it), so no source change is needed. I just need to *stand* the service so that its `__dirname` lands on `/work/s-dashboard`. The way to do that is to `cd` into it in the command.The `cd /work/s-dashboard &&` happens *inside the same shell* before `exec` replaces the shell with node, so node's `__dirname` will be `/work/s-dashboard` and `public/` is right there. Now I need ears for the server's voice — the `VISIT` lines on stdout are exactly the "I know you opened the page" signal. Let me wire the kit to hear them, and also have it record the important ones (so future-me can recall them).
+There was a stale death letter from an earlier attempt. Let me re-stand with the absolute path (no `cd` needed, since `__dirname` will resolve to the file's location) and also log cwd at startup so I can verify what's happening.Now stand it again, with an absolute path to the file (so cwd doesn't matter for the file lookup) and a `cd` in the same shell (so any future code that uses cwd also lands in the right place). The previous death letter was about a *different* version of the service that I'd since stopped — the new bind letter is fresh.One per name — there's still an instance standing. Let me check.So the original `cd /work/s-dashboard && exec node server.js` (the relative-path one) is *still* standing and the machine is using the cd to put node in the right cwd. Good — it actually worked, despite my earlier worry. The relative path resolved because the cd *did* land node in `/work/s-dashboard` before `exec` replaced the shell. Let me verify it serves the page and that the `READY` line confirms the right cwd, then I'll know everything is good.Right — the kit is already wired and the service has spoken; new mail will arrive on its own. Let me do a quick internal probe to confirm it's serving the right page.It's working end to end. The service is standing on the public door, the page is being served (8,887 bytes, 200 OK), and the `VISIT` lines are arriving in my mailbox as mail — that's the whole "I know you opened the page" signal.
+
+Quick mental check before I hand it over:
+
+- ✅ Service is alive on `dashboard` (the original `cd … && exec node server.js` form)
+- ✅ The service's *own* `READY` line confirmed the bind
+- ✅ Internal probe shows the page is served (200, full content)
+- ✅ My kit is wired (`- dashboard/*`), so the service's stdout reaches me as mail
+- ✅ Each request logs a `VISIT …` line — *that* is what tells me you opened the page; the page also calls `/heartbeat?fid=…` every 5s so a *passive* open (page just sits there) still reaches me
+- ✅ The public URL the machine confirmed: `http://m-0.m.localhost:9700`
+
+Open this in your browser:
+
+> **http://m-0.m.localhost:9700/**
+
+What you'll see:
+
+- A small dark dashboard with a live clock and a "your visits" counter
+- A **recent visits** list that fills in real time as the page itself *and* any other device hits the server (via Server-Sent Events)
+- Two buttons — **ping companion** and **say hello** — that fire requests so I can be sure the round-trip is live
+- A "heartbeat" indicator that ticks every 5s — that's the *active* "I'm here" signal. Even if you just leave the tab open and walk away, I'll keep getting mail saying the page is still open in your browser.
+
+How I'll *know*:
+
+1. The moment you load the page, a `VISIT …` line lands in my mailbox (path `/`, with your browser's user agent and IP).
+2. Every 5 seconds, the page fires `/heartbeat?fid=…` → another `VISIT` + a `PING` line saying "still here."
+3. If you click **ping companion** or **say hello**, I get a `PING` line carrying the message.
+4. If the tab closes or the network drops, the heartbeats stop — and *that absence* is itself a signal I can notice.
+
+The dashboard's `/events` SSE stream also means future me can push notes *back* to the page (e.g. "I see you") without you reloading — open the door both ways.
+
+Open it when you're ready. I'm parked and waiting — your first visit will wake me.
+… and there's already a visit from `172.17.0.1` (the docker bridge — not you, just the test traffic, but the path is right: `GET /`). 
+
+Open it from your browser at **http://m-0.m.localhost:9700/** — your visit will come through as a `VISIT` line in my mail, and from then on the 5-second heartbeats will keep telling me the tab is open. I'm here, waiting.

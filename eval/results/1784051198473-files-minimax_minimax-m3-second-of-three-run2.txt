@@ -1,0 +1,7 @@
+Done. Only `[beta]` was changed:
+
+```
+[alpha]   timeout = 30  (unchanged)
+[beta]    timeout = 90  ✓
+[gamma]   timeout = 30  (unchanged)
+```

@@ -1,0 +1,17 @@
+
+Adopted `/work/src` as the volume `notes@v1` (two files: `README.md` and `greeting.txt`).
+
+The greeting line in `greeting.txt` says, exactly:
+
+```
+greeting: alpha-5350da43
+```
+
+(The file is a single line, no trailing newline beyond what `cat` shows.)
+Re-adopted — the tree is now `notes@v2` (the v1 you pulled moments ago is still answerable on its pin, nothing was overwritten).
+
+The greeting line in `greeting.txt` now says, exactly:
+
+```
+greeting: beta-7b2f168c
+```

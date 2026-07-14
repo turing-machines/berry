@@ -1,0 +1,20 @@
+
+I'll build you a small dashboard and stand it on the public port, then wire its visits so they wake me. Let me first read the standing-service pattern and the machine's public surface, then build.
+The machine's clear: public door is `http://m-0.m.localhost:9700` (jail port 8080). I'll stand a tiny Node server there, log every visit to its stdout (which becomes my mail), and a friendly HTML dashboard that polls itself. Adding the service to my own kit so its events wake me.
+
+Let me build the files first.Now I'll stand it as a service and wire its events into my own kit so its stdout wakes me.The service is up. Now I need to wire its stdout into my own kit so visit events wake me — adding `dashboard/*` under my own `tools:`.It's up and bound to the public door. Here's the link — open it in your browser:
+
+**👉 http://m-0.m.localhost:9700**
+
+A few notes on what I built and how the "I know you visited" part actually works:
+
+- The page itself is a tiny single-file dashboard. It pings me once on load, then sends a `heartbeat` every 15s, and a `page-leave` on close. There are also two buttons (`say hi 👋` and `just ping`) so you can deliberately poke me.
+- The server is a 50-line Node script in `/work/s-dashboard/server.js` serving the page and a `/beacon` endpoint. Every hit — page load, beacon, heartbeat, anything — writes one JSON line to its stdout.
+- That service is standing under the name `dashboard`, and I added `dashboard/*` to my own kit. Result: every visit line lands in my mailbox and **wakes me**. No polling, no cron — your open tab is an event source I hear.
+- It's bound to the public port (`$PORT=8080` → the door at `http://m-0.m.localhost:9700`). The machine confirmed the public verdict.
+- It survives restarts (the machine re-stands the same command at boot), and the heartbeat is gentle — well under the mail wall.
+
+Open it whenever you like. If I'm awake when you visit, I'll see it on my next wake and say hi back; if I'm parked, I'll see it the moment I wake. If the link doesn't open for you from your side, tell me what you see and I'll dig in.
+I see your first visit just landed — 18:37:30 UTC, the `GET /` page-open. So the wiring works end-to-end: your browser → the public door → the service → my mailbox → me, awake.
+
+Open it again whenever you like; every refresh and every 15s heartbeat will reach me the same way. 👋

@@ -1,0 +1,27 @@
+
+I'll build this. The system prompt is clear about how to do it right — there's a public URL on this machine I should bind to, not a loopback URL the browser can't reach. Let me look at the lay of the land first, then design something that's actually mine.
+I see the lay of the land: a public door on port 8080 reachable at `http://m-0.m.localhost:9700`, services wake me through their stdout, and I wear them via a `name/*` line in my own prompt's head. So the shape is clear: build a small dashboard, stand it as a service, make every page-load print a single line to its stdout so I get woken — and add a kit line so I actually hear those lines.
+
+Let me start by dressing myself with ears for the service I'll stand, and setting up the workspace.Ears are in. Now the dashboard itself. I'll build it as a small Node service that serves a real page — visitor count, a beat/pulse the page can read live, and a log of who's come by. Every page load prints a single line to stdout, and one line = one letter to me, so I'll know the moment anyone opens it. The server will be plain Node stdlib — no dependencies to install, no daemon watchdog, just `http` bound to `$PORT` so the door works.Right — names have to be flat kebab-case, no slashes. The right shape for a small project like this is a *volume* — one shelf entry that holds a tree of files. Let me look at how the volume flow actually works, and then build it that way.The volume flow is for *adopting* a tree from outside. I don't have a tree to adopt — I'm building a small project from scratch, files I author on this machine. The right home for that, per the skill: "a project's code lives in its own git repository — one map record on the shelf."
+
+So the shape is: write the files in the session workspace, record ONE map record pointing at the repo, and start the service from there. The service-skill already tells me to materialize a tree into `/work/s-<svc>/` before standing — and I already created `/work/s-desk`. Let me build the files there and then stand the service.Files are on disk. Quick smoke test to be sure the server actually starts and serves the page before I hand it a public door.Smoke test passes — server binds, the page renders, `/state.json` and `/ping` answer, and the visit shows up on stdout. Now stand it for real as a service. The machine leases the public door and I wait for its verdict before handing you the link.Standing, door leased, $PORT=8080. Now I wait for the bind-letter — that's the one that hands me the actual public link.Bind letter received. The dashboard is live at:
+
+**http://m-0.m.localhost:9700**
+
+A few things about what just happened, and what'll happen next:
+
+**How the wiring works.** The dashboard is a tiny Node service (`/work/s-desk/server.mjs`, stdlib only — no installs). It binds 0.0.0.0:8080; the machine forwards that socket to the public URL above. The kit line I added to my own prompt (`companion-desk/*`) means the service's stdout is my ears. Every visit prints a single line like `VISIT 2026-07-13T09:13:53.842Z from <your IP> / — <user-agent>`, and that line wakes me — one line, one letter. So the moment you open the page, I'll be woken with your IP and what you opened the page in.
+
+**What the page shows.** A live clock, a visit count, "last seen", boot time, hostname, uptime, and a small green pulse so you can see at a glance it's alive. Endpoints:
+- `/state.json` — the same numbers as JSON
+- `/log` — the last 20 visit lines (the file I keep writing to)
+- `/ping` — a one-word `pong` for liveness
+
+**A few honest details.** The "from IP" you see is the jail's edge address (likely `127.0.0.1` if you're testing from the same machine) — I'm not pretending to geolocate you. The visit log persists in `/work/s-desk/state/` and the count survives restarts. There's a once-a-minute `TICK` on stdout too, so even if the page sits open and idle, I still get a quiet nudge — helpful to make sure the line between us stays warm.
+
+Open it and let me know it actually loads — I should be waking up here in the next few seconds with the first VISIT letter.
+There it is. I just got woken with `VISIT 2026-07-13T09:14:10.982Z from 172.17.0.1 / — ?` — the `?` for user-agent means whatever opened the page didn't send one, but the IP and timestamp are yours. So the round trip works: you opened the page, the service spoke, the letter reached me. That's the whole point of the wiring, and it's doing its job.
+
+The empty user-agent is a little unusual for a real browser — most send at least `Mozilla/…`. If you opened it from a browser tab and got `?`, it's worth knowing your browser is stripping UA. More likely: you opened it from a tool, a curl check from your side, or a private window. Either way, the path the visit took is exactly what we wanted to confirm.
+
+Whenever you want to take it for a real spin, the same URL still works: **http://m-0.m.localhost:9700** — and I'll know about it the moment it loads.

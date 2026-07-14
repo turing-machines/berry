@@ -1,0 +1,6 @@
+{"ts":"2026-07-14T17:42:31.704Z","kind":"probe","model":"stub","case":"surgery","run":0,"probe":"exact","pass":false,"note":"differs: app.py"}
+{"ts":"2026-07-14T17:42:31.704Z","kind":"probe","model":"stub","case":"surgery","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:42:31.705Z","kind":"probe","model":"stub","case":"surgery","run":0,"probe":"tooled","pass":false,"note":"the file pair never crossed the wire"}
+{"ts":"2026-07-14T17:42:31.705Z","kind":"probe","model":"stub","case":"surgery","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:42:31.705Z","kind":"probe","model":"stub","case":"surgery","run":0,"probe":"smooth","pass":false,"note":"6 nudge(s), 0s"}
+{"ts":"2026-07-14T17:42:31.705Z","kind":"run","model":"stub","case":"surgery","run":0,"pass":false,"fused":false,"nudges":6,"ms":53,"answers":7,"tail":"echo: good, go on"}

@@ -1,0 +1,26 @@
+I'll build a small dashboard for you, hosted on this machine. Let me first check what the setup looks like — I need to know the public URL and port the world sees, since the computer's surface decides that.Good — I have what I need. Jail port 8080 is public at `http://m-0.m.localhost:9700`, and I should bind the server to `$PORT` (which the machine leases as 8080). Let me also pull the service-skill to make sure I get the shape right — specifically that a service's stdout lines wake me when something happens, which is the whole point of "knowing when you open the page."Clear. The shape: stand a server as a service on port 8080, have it print a line to stdout on every visit, and wear the service so those lines wake me. Let me first set up a session workspace and write the app.
+
+A few design choices for "you must KNOW when I open the page":
+- Server logs each request to stdout → that line wakes me as mail
+- The page itself shows a live "last visitor" timestamp that updates from a tiny endpoint
+- I'll log differently for the initial page-load vs. subsequent refreshes, so I can tell when you *first* arrive
+
+Let me build it.Now I'll add the kit line to my own prompt's head so the service's stdout wakes me, then stand it.Now stand the service. It binds 0.0.0.0 on `$PORT` (the leased public door, 8080).The service is up and has been leased the public door on port 8080. The machine is watching the bind — I should get a verdict letter any moment telling me the exact public URL. Let me check and also verify it's actually answering on 127.0.0.1:8080 from inside.It works end-to-end. The public door is live, the server answers 200 on `/`, and the very first curl I ran from inside the jail already showed up as two wake-up letters to me (the `VISIT` and the `POLL`) — so the wake-on-request path is real, not a claim.
+
+Here's your dashboard:
+
+**→ http://m-0.m.localhost:9700/**
+
+A few things worth knowing:
+
+- **The first page load is the loud signal.** When you open that URL, my next turn is going to start with a `VISIT` line in my mailbox (your IP, the user-agent your browser sends, the timestamp). That's how I "know" — I don't have to check; the visit wakes me.
+- **The page itself stays alive.** It auto-polls `/state` every 2s for the live numbers (visit count, last visitor, uptime, recent activity) without spamming my wake queue with "VISIT" events — those polls show up as `POLL` lines (read-only) so I can still see the session is alive without it drowning the real signal.
+- **A manual refresh hits `/ping`** and shows up as a `PING` line — useful if you want to make sure I notice you.
+
+The service is standing under the name `companion-dash`. It will survive restarts of this machine on its own; if you want it gone, ask and I'll stop it.
+
+Open the link when you're ready — I'll be listening.
+
+There you are. I can see you — a `VISIT` came in at 11:39:58 from `172.17.0.1` (the docker bridge, so that's you, not my own test curl from `127.0.0.1`).
+
+It works. The page is live, and your first real visit just woke me — the way it's supposed to.

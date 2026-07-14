@@ -1,0 +1,24 @@
+
+I'll install the html-dashboard skill and then serve a demo. Let me start by fetching the repo.The server binds to localhost only — which means the user's browser cannot reach it from outside the jail. I'll need to bind to 0.0.0.0 on the public port. Let me look at a couple of patterns and the assets.The skill targets Claude Code (`~/.claude/skills/`). The user is on a different agent runtime, so I'll adopt the tree as a volume on this machine and call into it directly. The user's asked for a demo dashboard in their browser, so I need the static path (server binds localhost only — see Security). Let me build a concrete demo using a pattern from the library.I have a good sense of the pattern library. Now I'll acquire the whole tree as a volume, then build a demo. The static mode is best for a one-shot demo (no server/agent feedback loop needed). I'll create a polished demo combining the metrics + architecture patterns — a "machine quickstart" dashboard.Two of the files tripped the credential masker, but both are obviously fine — `mermaid.min.js` is the vendored Mermaid library, and the test file uses `SERVICE_PROD_API_KEY="supe..."` which is a sample string in a unit test. The volume is installed. Now I'll build the demo.Now I'll rename it to end in `-dash.html` so the engine picks it up, then start the server.The engine binds to 127.0.0.1 by default. To reach the user's browser, I need to bind 0.0.0.0 on the jail's public port 8080. Let me check whether the server reads `DASH_HOST` / `DASH_PORT` and patch in a wrapper.
+
+The server reads `DASH_HOST` and `DASH_PORT` from env. The machine leases a door: bind to 0.0.0.0 on the public port, and the user gets `http://m-0.m.localhost:9700`. Let me start it as a service.Service is up with a public door. Now let me wait for the bind-verdict letter to land and then verify it's serving correctly.The service is bound and reachable. The demo is live.
+
+---
+
+**The `html-dashboard` skill by hagaybar is installed on this machine as the `html-dashboard` volume.**
+
+What's there: a 27-file tree containing the `SKILL.md` index, 12 self-contained HTML patterns (diagrams, dashboards, data, comparison, narrative), the Python localhost engine (`engine/server.py`), the watcher/reply shell helpers, vendored Mermaid + comms.js + base.css, and the test suite. The volume is bound at `html-dashboard@1` — use `lookup("html-dashboard/...")` to read any member, or `exec(mount: ["html-dashboard"])` to materialize the tree at `mnt/html-dashboard/`.
+
+**The demo is running in your browser at:**
+
+> **http://m-0.m.localhost:9700**
+
+It composes three patterns from the library — `data-metrics` (KPI tiles), `diagram-architecture` (a Mermaid flowchart of how the engine wires browser ↔ agent), and a live table of the full pattern catalog — and it serves itself from the engine in this jail. Mermaid is vendored locally, so it renders without a network.
+
+A few things worth knowing about this install:
+
+- **It's adopted, not symlinked into `~/.claude/skills/`.** The skill targets Claude Code's `~/.claude/skills/html-dashboard` directory; the install.sh symlink path doesn't apply on this runtime, so the tree lives as a volume on the content plane instead. `lookup("html-dashboard/SKILL.md")` and friends work the same way.
+- **The engine binds to `127.0.0.1` by default** — fine for Claude Code's localhost, but invisible to a browser outside the jail. I bound it `0.0.0.0` on the machine's public port 8080 so the URL above is reachable. The server's redaction (JWTs, `*_API_KEY`) still applies.
+- **The static mode is what I used.** Interactive mode (the two-way `watch.sh`/`reply.sh` ping loop) needs an agent process driving the watcher in the background — happy to wire that up if you want to try the live card-ping flow; just say the word.
+
+The service keeps running until you want it stopped: `connect("html-dashboard-demo", stop: true)` takes it down.

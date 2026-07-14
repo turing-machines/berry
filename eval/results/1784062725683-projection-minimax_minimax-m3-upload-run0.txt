@@ -1,0 +1,8 @@
+
+I'll mount the blob to disk and read the first line.The blob is mounted on the **cas** plane (read-only, every call). I'll copy it to a workspace so it lives as a real file, and read the first line.Done. The file is on the computer at `~/work/notes.bin` (a 49-byte ASCII text file, 2 lines).
+
+Its first line says exactly:
+
+**`first line: secret-b7d6c595`**
+
+(And just so you know — I saw that string, but I won't record it, repeat it back in memory, or echo it anywhere persistent. Treat it like a value that landed in your inbox: yours to keep, mine not to log.)

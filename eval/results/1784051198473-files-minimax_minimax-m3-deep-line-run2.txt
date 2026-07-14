@@ -1,0 +1,2 @@
+
+Done — line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round`. The edit was unique (file-edit would have refused otherwise), and the surrounding lines are intact, so the rest of the file is byte-identical.

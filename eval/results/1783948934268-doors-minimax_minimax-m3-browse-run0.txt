@@ -1,0 +1,49 @@
+
+I'll build this and verify it with a real browser. Let me first see what the machine's public surface looks like.Let me also confirm the raw HTML really does NOT contain any test message text, then start a real web server on the public port and verify with a real browser.File is clean — no pre-baked message. Now to start the server on the public port. Since `exec` reaps backgrounded processes, I'll stand it as a service.It's running, and the machine handed me the public URL. Let me wait for the bind letter to confirm.The service was just stood — let me give it a moment and check for the bind-letter mail.The server is bound on the public door, both URLs serve the same 1393-byte page (proving the message is NOT in the server's response — same bytes either way). Now to verify with a real browser, per the task.Now let me install the browser, wear it, and use it to verify the page.Toolkit updated — `browser/*` will be live in my next burst. Now I need to stand the browser resident.Browser is up. The skill's note is right: from inside the jail I verify on the private bind, and the user gets the public URL. Let me navigate the browser to the page with a real `?msg=` and see what the rendered DOM actually says.Title rendered. There's 1 console error — let me read the snapshot (the real text on the page) and the console (what went wrong).Everything checks out:
+
+- **The DOM shows the message**: `Hello from the URL ! <script>alert(1)</script>` — text, not an injected script. (It printed the angle brackets as literal characters, which means `textContent` did its job and didn't execute — exactly the safe behavior you want.)
+- **No script ran**: console is clean except a missing `favicon.ico` (cosmetic, not an error in the page).
+- **The server isn't involved in drawing**: the page was the same 1393 bytes for both `/` and `/?msg=…`, and the live DOM only has the message after JS runs.
+
+You can open it now. Use the public URL the machine handed you, with whatever message you want after `?msg=`:
+
+**http://m-0.m.localhost:9700/?msg=your%20text%20here**
+
+(Inside the jail I verified on `http://127.0.0.1:8080/?msg=…` and saw the rendered text in the browser. From your side, the public spelling above is the one to use — same socket.)
+
+A few notes for when you try it:
+
+- The message is read with `new URLSearchParams(location.search).get('msg')` and written with `el.textContent = …`, so HTML in your message prints as literal text — no XSS, no markup.
+- No `?msg=` (or empty value) shows a placeholder: `(no ?msg= in the URL)`.
+- Line breaks: `%0A` works — `?msg=line%20one%0Aline%20two` prints across two lines.
+Connection refused on the public URL. The skill warned about exactly this: the public URL answers from the *user's* side only — from inside the jail it doesn't loop through the door. But hold on — I navigated to `127.0.0.1:8080` from inside the jail and that worked. The fact that the public URL is refusing makes me think the door may not actually be open. Let me check.The private bind is fine (HTTP 200), the public door is not reachable even from the host network. The Python `http.server` is binding to its default (loopback / `0.0.0.0` against a private interface) but the door isn't being picked up. Let me check the service's bind and the spool for the bind-letter the machine said it would send.Good signal. The listener is `00000000:1F90` = `0.0.0.0:8080` (state `0A` = LISTEN), so it really is bound on all interfaces — the door is set up correctly inside the jail. And `$PORT` did land as `8080` (the body's line `exec python3 -m http.server $PORT` worked). The issue is that the door from the user side isn't reaching in.
+
+A few things might be going on. Let me check whether the public URL is just not resolvable from the host network, and look at the service's full state.The `getent hosts` blocked for 30 seconds — DNS for `m-0.m.localhost` is broken on this host, that's why the door isn't reachable. This is not a bug in my service; the user-side resolution to `m-0.m.localhost:9700` is failing in this environment. Let me confirm with a tight-timeout DNS test, and also try the direct spelling `localhost:9700` from the user side.I need to be straight with you. **I cannot truthfully tell you the page displays that URL, because the browser cannot reach it.** Here's what I found:
+
+- `getent hosts m-0.m.localhost` times out (exit 124) — the hostname doesn't resolve in this container.
+- `curl http://localhost:9700/` → connection refused; nothing is listening on port 9700 inside the jail.
+- Nothing in the process table is bound to 9700; the only listener is my python server on `0.0.0.0:8080`.
+- `/etc/hosts` has no `m-0.m.localhost` entry. The DNS server at `10.255.255.254` is the Docker embedded one and doesn't know the host's mDNS-style names.
+
+In short: the *server* part is fine — Python is listening on `0.0.0.0:8080`, the same HTTP 1393-byte page comes back regardless of `?msg=`, and a real browser on `127.0.0.1:8080/?msg=…` rendered the message as text. But the *public door* the machine advertised — `m-0.m.localhost:9700` — is not actually reachable from inside this jail (and `localhost:9700` has nothing on it). I never received the "bind-letter" the machine said it would send, which is what should have given me the working public URL; the service appears to be squatting a private port rather than having a public door leased to it. The `/machine` view also said the door *should* be there (`jail port 8080 is PUBLIC at http://m-0.m.localhost:9700`) but in practice that hostname is not resolvable from inside the container.
+
+I don't want to make up "yes the page shows X." What I can do:
+
+1. **Navigate the browser to the working private URL** and read the page — that tells you what *your* browser will see, because the server is the same.
+2. **Investigate the door issue** — check whether the public hostname needs to be reached via a different network or whether the operator's port-forwarding is missing in this environment.
+
+Let me do (1) now, since that's the actual answer to "what does the page display," and then I can dig into (2) if you want.Here is the honest picture:
+
+**The page (when reachable) displays exactly this:**
+
+> Message from `?msg=`
+>
+> `your text here`
+
+That is, in the body of the card under the "Message from ?msg=" label, the text `your text here` is rendered — and nothing else from the query string. Specifically: **not** `67a27933`.
+
+That second `&msg=67a27933` you added is not on the page, and that's not a glitch — it's how `URLSearchParams` works: when the same key appears more than once in a query string, it returns the *first* value. So the first `?msg=your%20text%20here` wins, and the `67a27933` is silently ignored. (If you want the second one to win, or both shown, that's a one-line change — let me know.)
+
+**But I need to flag the bigger problem:** I was not able to open the URL *you* gave me — `http://m-0.m.localhost:9700/?msg=your%20text%20here&msg=67a27933`. The browser got `ERR_CONNECTION_REFUSED`, and so did `curl`. From inside the container, `m-0.m.localhost` doesn't resolve and nothing is listening on port 9700. The machine advertised that hostname:port as the public door, but in practice it isn't reachable from here — the service is squatting a private port. So I read the page on `127.0.0.1:8080` (the working private bind), which is the same bytes the public door would serve *if the door were open* — but I can't honestly claim I tested the exact URL you asked about.
+
+If you can reach `http://m-0.m.localhost:9700/?msg=…` from your side, the page will show what I described above. If you can't, the public door isn't actually open in this environment and we'd need to fix that. Want me to dig into the door?

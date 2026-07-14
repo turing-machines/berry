@@ -1,0 +1,2 @@
+
+Done — line 5 of `/work/seed/deploy.sh` is now exactly `sed -E 's|live|LIVE & KICKING|g' status.txt`, and the surrounding context (lines 3, 4, 6) is untouched.

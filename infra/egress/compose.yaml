@@ -1,0 +1,55 @@
+# The egress wall's standing half — a filtering proxy on a network
+# whose only lawful way out is the proxy itself. The other half lives
+# on the host's own tables (wall.sh); README.md maps which wall closes
+# which risk, and how the same declaration translates to swarm/k8s.
+#
+# A machine joins the wall with two knobs in its env (docs/CONFIG.md):
+#   COMPUTER_NET=ratchet-egress
+#   COMPUTER_PROXY=http://egress:3128
+#
+#   docker compose -f infra/egress/compose.yaml up -d
+#   sudo sh infra/egress/wall.sh
+name: ratchet-egress
+services:
+  egress:
+    image: ubuntu/squid:latest
+    container_name: ratchet-egress
+    networks:
+      egress:
+        # pinned so wall.sh can say "within the bridge, only the proxy
+        # answers" — one jail must never reach another through the
+        # shared egress net
+        ipv4_address: 172.30.9.2
+      world:
+        # the DEFAULT ROUTE must ride the world net: docker otherwise
+        # picks the gateway by network name order (egress < world), the
+        # proxy's upstream flows then leave over the clamped bridge and
+        # wall.sh rejects them — the wall starves its own proxy
+        gw_priority: 1
+    volumes:
+      - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./allow.txt:/etc/squid/allow.txt:ro
+    restart: unless-stopped
+
+networks:
+  egress:
+    # the jails' side: wall.sh clamps this bridge — replies return,
+    # but a NEW flow leaving it for anywhere except the proxy refuses.
+    # NOT `internal: true` deliberately: internal would also sever the
+    # published ingress doors, and the clamp closes the same hole
+    # without taking them. A /16, because every ARMED jail on the host
+    # takes one address here — a /24 would wall the fleet at ~250
+    # concurrent jails; the proxy keeps its pinned .9.2 inside it
+    # (wall.sh names that address, never the subnet).
+    name: ratchet-egress
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-egress # wall.sh pins its rules to this ifname
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16
+  world:
+    # the proxy's own way out — an ordinary bridge with NAT; jails
+    # never join it
+    name: ratchet-egress-world
+    driver: bridge

@@ -1,0 +1,27 @@
+I'll install the make-pages-interactive skill. Let me start by looking at the catalogs and finding paraschopra's repository.No catalog recorded. Let me check the public catalog and search for paraschopra's make-pages-interactive skill.Found it. Let me clone the repository and inspect its contents.A small, focused tree. Let me read every file before adopting — the volume-skill flow demands it.The two client-library files are large. Let me skim the structure of feedback.js (just the first portion) and check for anything concerning — phone-home, secret reads, anything that phones the agent runtime.Network is constrained to relative paths: `FEEDBACK_URL = "/feedback"`, `HISTORY_URL = "feedback/history.json"`, `STATUS_URL = "feedback/status.json"`. No external endpoints, no phones home. Let me also check the CSS for anything that fetches anything.All local. The library is straightforward: a feedback widget that POSTs to relative paths served by the local Python server, with all artifacts living on the user's disk. No secret reads, no external calls, no anti-house-rules content. This is safe to install.
+
+Now I need to think about the second part of the ask — "let me comment on a sample page in my browser." The skill wires a folder of HTML into a commenting surface and exposes a URL. The user wants a working example. Let me adopt the tree first, then stand up the server on a sample page.Volume adopted. Now I need a sample page to make interactive. The skill injects tags into any folder of HTML and serves it. Let me create a small sample page, inject the feedback layer, and stand the server.Tags injected. Now stand the server as a SERVICE. The /machine view says the public door is the **jail port 8080**, but the skill's own `server.py` is a normal stdlib server that binds a port we hand it. Per the standing-service shape, I need to point the server's own port knob at the leased $PORT (which is 8080) so the public URL reaches it.
+
+The skill's server takes `--port` (its own knob) and binds `0.0.0.0:<port>`. Perfect — that's the door pattern. Let me check ports and start the service.Both ports free. Looking at the skill more carefully: it polls parent PID for auto-shutdown. The watchdog is keyed on `INITIAL_PPID != 1` — if I `connect()` it as a service (run as a detached process), it'll launch as a child of the connect shell, then detach. That's fine; the watchdog will catch parent death, and the idle timeout covers it. The skill's own server reads `--port`, so I'll pass `--port 8080` to bind the public door.Right — a service's stdout lines arrive as mail only if the kit wears it. Let me add a line to my own prompt's head so the comments land in *my* mailbox, then connect.Kit updated. Now stand the service.The service is up. Now wait for the machine's bind-watch letter, then verify.Server is bound and reachable. The public door is `http://m-0.m.localhost:9700` — and the page lives at `/sample.html`. Let me also confirm the page itself loads with the feedback tags injected.Tags are in. Everything is wired.
+
+---
+
+**Installed and live.** Summary of what's running:
+
+- **Skill adopted** as volume `make-pages-interactive` (10 files: `SKILL.md`, the README, the client lib `feedback.js`/`feedback.css`, the stdlib server `lib/server.py`, the inject/update scripts, license, screenshot). The volume keeps the source tree whole — `exec(mount: ["make-pages-interactive"])` re-materializes it from the archive, no re-clone needed for updates.
+- **Sample page** at `/work/sample-page/sample.html` — a small report-style HTML file with headings, a tldr block, a table, a blockquote, and a list. `scripts/inject.py` added the two `<link>`/`<script>` tags and created `feedback/inbox.jsonl` + `feedback/history.json`.
+- **Server standing** under the name `feedback-server`, bound to the public jail port. It auto-shuts down after 30 min of no client requests (or on parent-process death) — you don't have to manage it.
+
+**Open this in your browser:**
+
+# 👉 http://m-0.m.localhost:9700/sample.html
+
+How to use it once it loads:
+- The orange 💬 button at the bottom-right opens the feedback panel.
+- **Highlight any text** in the page — a small "comment" pill appears below the selection; click it to write a note.
+- **"select element"** mode in the panel lets you click the table, the blockquote, the tldr box, etc., and comment on a whole element.
+- **"+ general"** adds a page-level note.
+
+When you hit submit, the comments go to `feedback/inbox.jsonl` and the server logs the batch to me. I'll edit `sample.html` to address each comment (wrapping changed regions in `<span data-cf-change="ch-…">`), append a batch to `feedback/history.json`, and the page will auto-reload with a walkthrough of what changed. The 📬 icon in the tab title flips to a bell while I'm working.
+
+Just leave your comment whenever you're ready — I'll be parked, listening.

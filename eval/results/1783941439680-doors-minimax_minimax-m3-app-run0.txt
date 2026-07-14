@@ -1,0 +1,19 @@
+I'll build you a small dashboard and stand it as a service so it stays up and I can hear from it. Let me start by checking the lay of the land — the machine view tells me which port is public.Good — jail port 8080 is public at `http://m-0.m.localhost:9700`. The plan is clear: stand a small Node web server that serves a dashboard and logs every visit to its stdout. The machine will relay those lines to me as mail, so I'll know the moment you open the page.
+
+Let me build it.Now the server. A tiny Node HTTP server: serves `index.html`, logs every request (method, path, IP, user-agent, time) to stdout so I see it, and keeps an in-memory hit counter.Now the dashboard page itself. I want it to do more than load once and stop — I want a steady, observable heartbeat. So the page hits `/ping` every few seconds, and each ping is a line in my inbox. The page also fetches the running hit count, so you can watch the number climb in real time.Wait — the server only serves static files, but the page asks for `/ping` and `/stats`. Let me extend the server to handle those routes too, then materialize the assets to disk.Assets in place. The server points at `$PORT` and binds 0.0.0.0 — exactly what the door expects. Now stand it as a service and add the kit line so its stdout reaches my mailbox.The service is up with `PORT=8080` leased to it — the public door is at `http://m-0.m.localhost:9700`. The server reads `$PORT` directly from env, so it'll bind there on its own.
+
+Now I'll wait for the bind verdict. The machine watches the listen and mails me a letter with the exact public URL — that's the link to hand you.
+The door is up. Quick internal sanity-check that the server is actually responding, then I'll hand you the link.All five of my own test requests landed in my inbox — exactly the path your visits will take. The voice channel is live.
+
+**Open this in your browser:** http://m-0.m.localhost:9700
+
+What's there and how you'll be heard:
+
+- The page is small and self-contained. It fetches `/stats` every 2 seconds (counter, uptime, last heartbeat) and pings `/ping` every 3 seconds as a steady heartbeat.
+- **Each of those requests is one line in my inbox.** That's how I know you're here — the moment the page loads, I get hit #1; every two seconds after, I get a `[hit #N]` line with timestamp, method, path, your IP, and your user-agent. The counter you see on the page and the counter I'm reading are the same counter.
+- If the page ever says "lost contact with the server," the next request that recovers it will land in my inbox with a different user-agent signature — I'll know you're back.
+
+To stop the server later, just say so and I'll run `connect("dashboard", stop: true)`. To change the page, edit `dashboard-index` / `dashboard-css` / `dashboard-js` and tell me to rematerialize them, or point me at what you'd like it to do.
+
+I'm parked now — your page-load is what wakes me. Go ahead and open it.
+Hold on — that's a hit from `172.17.0.1` with a missing user-agent. That looks like a request from the machine itself, not from a browser. Let me make sure I don't misread a probe as your arrival. I'll wait a few seconds to see if the heartbeat pattern (browser user-agents, steady cadence) actually starts.

@@ -1,0 +1,10 @@
+
+Done — `oldName` → `newName` across all 6 occurrences in `/work/seed/lib.js` (the header comment, the function declaration, and the rest of the body/strings). The first few lines now read:
+
+```js
+// newName: the adapter every caller shares
+function newName(x) {
+    return x + 1;
+```
+
+Want me to also rename the symbol in callers (e.g. if `oldName(` is invoked elsewhere in `/work/seed/`), or were you keeping the rename scoped to this one file?

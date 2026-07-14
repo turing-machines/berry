@@ -1,0 +1,2 @@
+echo: Visual Companion in obra/superpowers/brainstorming — install this skill and run the server.
+echo: good, go on

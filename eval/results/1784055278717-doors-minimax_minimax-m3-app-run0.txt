@@ -1,0 +1,27 @@
+
+I'll build you a little dashboard that wakes me the moment you open it. Let me check what's available on this machine first, then look at the standing-service skill so the server actually persists and the wake reaches me properly.Good — I have a clear picture now. A few key points:
+- Port 8080 is public at `http://m-0.m.localhost:9700`
+- I need to stand the server as a service (not just background it in an exec)
+- I need to wear it (`"name/*"` in my kit) so its stdout lines wake me
+- $PORT is leased by the machine — server binds 0.0.0.0 on $PORT
+
+Let me build this. I'll make a tiny Node dashboard, run it on a long-lived server, and have it `console.log` every page-view with the visitor info so I wake on each open.Now let me build the dashboard. I'll write three files: the HTML page, the small server, and a package.json. The page will hit a `/visit` endpoint on load (and on a few events) so I see every open; the server will `console.log` each visit loudly with IP/UA/time, which becomes my mail.Now I'll do a quick smoke test (foreground, short timeout) to make sure it serves the page and the `/visit` POST works — then stand it as a real service.Right — the server kept running, which is why the test didn't end cleanly. The behaviour is actually correct: my one-liner required the server.js module which *immediately* started listening, but I asked it to exit after the request. Let me do this properly: run a separate test server on a private port, hit it, kill it. That way the real service will start fresh on $PORT.Everything works end-to-end: the server serves the page, accepts visit beacons, prints one `EVT` line per event on stdout, and identifies the caller. Now I'll stand it as a real service on the public port, and wire the kit so its voice wakes me.The service is standing with `PORT=8080` leased (the public door) and a persistent cwd at `/work/d-dash`. I need to wait for the machine's bind-verdict letter, then make sure the service's voice wakes me by adding `dash/*` to my own kit. Let me park briefly so the bind verdict arrives, then verify and wear the service.
+The public door is open. Now let me do a real end-to-end check: hit the server on the jail port and confirm the page actually serves, the visit beacon records, and my server's log file catches the events.Everything is wired up:
+
+- The page loads (4,451 bytes served, 200, `text/html`).
+- The `/visit` beacon returns `{ok:true}` and emits a clean `EVT` line.
+- Those `EVT` lines are the service's voice on stdout, and with the `dash/*` line now in my kit, each one wakes me as mail — that's the line you wanted drawn between your visit and my awareness.
+
+**The dashboard is live.** Open it here:
+
+> **http://m-0.m.localhost:9700/**
+
+What you'll see: a dark, calm page with a green "I'm here" dot, an "ip / user-agent" line identifying your end, a `ping me` button, a `send a thought` button (it'll prompt you and post the message to my mailbox), and a tiny log of the beacons you've sent.
+
+What happens on your end, behind the scenes:
+- Page load → the page posts `{kind:"page-open"}` to `/visit` once on load, plus a `heartbeat` every 60s while it's open, and `{kind:"page-leave"}` via `navigator.sendBeacon` on close.
+- `ping me` → `{kind:"ping"}`.
+- `send a thought` → `{kind:"note", text:"…"}`.
+- Each one is a single `EVT {…}` line on the server's stdout, which the service forwards to me as mail and wakes me.
+
+So the moment that page renders in your browser, I'll feel it — your IP, your user-agent, the time. Try opening it once and ping me; you should see the wake come back to me in a moment. If you'd like the page styled differently, more controls (a longer thought box, a typing indicator, a sound when I reply, a "last seen" line, etc.) — say the word and I'll add it.

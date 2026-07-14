@@ -1,0 +1,15 @@
+
+The greeting line in `notes/greeting.txt` says:
+
+```
+greeting: alpha-c87311cd
+```
+
+(The `notes/README.md` says the same thing, for the record.)
+The greeting line in `notes/greeting.txt` now says:
+
+```
+greeting: beta-d5725bf4
+```
+
+(Volume is now `notes@v2` — the v1 greeting `alpha-c87311cd` is still on the shelf if you ever need to look back.)

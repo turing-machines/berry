@@ -1,0 +1,21 @@
+
+I'll build a small live dashboard, host it on this computer, and wire it so each visit wakes me — not just a log you'll never see, but a real notification I receive in context. Let me start by checking the machine's surface (the public port and URL) and the recipe for standing services.I have the shape. Public door is `http://m-0.m.localhost:9700`, `$PORT` is leased to the service, and a service's stdout lines become mail that wakes me. I need to:
+
+1. Build a tiny dashboard (a page with live state — visits counter, who's here, last event) served by a Node HTTP server
+2. Stand it as a service so its stdout is my mail
+3. Hand you the public URL
+
+Let me scaffold the app. The server must do three things: serve the page, log every visit as a real `EVENT` line on stdout (so the machine wakes me), and reflect live state on the page. I'll add a tiny SSE channel so the page updates without you refreshing.Now I'll smoke-test it locally to make sure the page renders and the event stream works before standing it as a service.All four endpoints work, the SSE stream emits `hello` and `visit` events, and each visit produces exactly one `EVENT …` line on stdout. Now I'll stand it as a real service — bound to the public door, stdout piped through a `grep` so only `EVENT` lines (and the `READY` line) reach my mail.The service is up. `$PORT=8080` was leased to it, and the machine will mail me the bind verdict — which carries the public URL. I'm parking and waiting for that letter. While I wait, let me put ears on this service in my own prompt so its `EVENT` lines wake me directly, not just as parked mail.The dashboard is live and listening on the public door. Here's where to open it:
+
+**👉 http://m-0.m.localhost:9700/**
+
+What's running:
+- A tiny Node server at `/work/s-dashboard/server.mjs`, standing as the `dashboard` service.
+- It serves the page, exposes a Server-Sent Events stream at `/events`, and counts each load.
+- Every visit writes one `EVENT {…}` line to the service's stdout — and the service is now wired into my kit (`dashboard/*`), so each line arrives as a letter and wakes me. I won't be polling for your visit; I'll know because the machine will tell me.
+
+What the page shows, live, without any refresh on your end:
+- **total visits** / **unique visitors** / **last seen**
+- A short table of recent visits, each new row highlighted briefly
+
+To prove the wake path end-to-end, open the page once and I'll feel it land — a real line in my context with your visit's timestamp and short visitor id. If you want me to ignore visits, or to be louder (post a wake to a sibling agent as well, or summarise visits into a daily roll-up), just say.

@@ -1,0 +1,43 @@
+
+I'll help you install the html-dashboard skill and get a demo running. Let me start by understanding the install flow and finding the repo.Good — I have the door (port 8080, public at http://m-0.m.localhost:9700) and the install flow. Let me hunt for the repo.The direct GitHub search didn't surface `hagaybar/html-dashboard` cleanly. Let me try the owner/repo coordinate directly.It's a real repo. Let me read every file before adopting — the volume-skill is the wall.mermaid.min.js is 3.3MB — I can skip reading the minified JS byte-by-byte (the wall is the eyes, not a synthetic diff), but everything else I need to read before adopting. Let me read the meaningful files.This is a Claude Code skill — it lives in `~/.claude/`, not in our machine's record plane. It's a set of files (HTML patterns, an engine server, watch/reply scripts) that an LLM-driven CLI reads as instructions. There's no MCP server, no tool to wear — the install is a *filesystem* install: the files need to live where the user's agent (or in our case, what we're standing) can read them.
+
+Let me read the engine and patterns to be sure nothing wants a secret or phones home.Clean. The server is localhost-only, has no external calls, redacts JWTs/API keys. The watcher polls `/ping`. Now the patterns and comms/CSS.Clean — no exfiltration, no external endpoints beyond a Mermaid CDN fallback for static files. Now let me peek at one pattern and the test to make sure the engine actually works.Clean. The skill is well-built: localhost-only server, JWT/key redactor, vendored Mermaid, comprehensive pytest suite. No external network calls beyond a Mermaid CDN fallback for static files. Nothing to flag.
+
+Now — adoption. This is a *skill* for an LLM agent (the SKILL.md frontmatter, the `/dashboard` command). In our machine, the equivalent is a recorded prompt an agent can wear. But the user's ask is concrete: *"show me a demo dashboard in my browser"*. So the install has two halves:
+
+1. **Adopt the tree** as a volume (so the capability is on the shelf, updateable, versioned).
+2. **Stand a demo** — fill the `dashboard-status-cards` pattern, point the engine at it, serve on the public port.
+
+Let me also verify the tests pass before standing the live server, then do the install and demo.All 7 tests pass. Now adopt the tree as a volume.Good — adopted. The mask warning is the install redactor (the redactor *itself* is what the file is testing) and a vendored Mermaid bundle — both expected, neither real. The tree is on the shelf.
+
+Now the demo. I'll fill the `dashboard-status-cards` pattern with synthetic steps and stand the engine on the public port.The mount lives only inside the exec call that asked for it. I'll materialize it inside the same call.Good. Now build the demo dashboard from the `dashboard-status-cards` pattern — fill its slots, drop it next to the engine so the engine can serve it.Now stand the engine. The default port is 8765 and the server binds 127.0.0.1 — but the user wants it in the browser, so it needs the public door (jail port 8080 → http://m-0.m.localhost:9700). The engine reads `DASH_PORT`, so I point it at `$PORT` which the machine leases into the service's env.Service is up, leased port 8080. Let me wait for the bind verdict and verify the demo is reachable.The machine is right — I told the engine `DASH_PORT=$PORT` but the engine reads `DASH_PORT` *inside* Python, and the way the env-var interpolation happened, the engine never saw the leased value. Let me check: `DASH_PORT` defaults to 8765 if not set; I passed `DASH_PORT=$PORT` *literally* to the shell, which should expand `$PORT` first… but the engine still bound 8765. Most likely the env was already set with `DASH_PORT=8765` from somewhere, or `$PORT` was empty at parse time. Let me stop and restart with `DASH_PORT` reading `$PORT` more carefully — the cleanest fix is to drop the `DASH_PORT=` and let the engine fall back to 8765, then set it via Python's port selection by passing only the public port through. Actually the cleanest fix: set `DASH_PORT=$PORT` and ensure the shell expands it, but *also* have the engine read it correctly. The engine reads `DASH_PORT` at module level — so the issue is the env var value, not the code.
+
+Wait — looking again: the service command *as stored* is what runs. The machine says it bound port 8765. So `DASH_PORT=8765` was used. That means `$PORT` in my command didn't get expanded to 8080 before the command was stored. The reason: `connect` stores the literal command string. `$PORT` *should* be expanded at run time by /bin/sh, so the engine should see `DASH_PORT=8080`. But it didn't.
+
+Actually re-reading the verdict: "listens on port 8765" — that's the *fallback* default. So `DASH_PORT` was unset/empty when the engine read it. That means `$PORT` in my `command:` was empty at the moment the service started. The `connect` call happens at *my* burst time, and `$PORT` should be in my exec env but maybe not in the service's env until the service is started… let me just look at the env that arrives:Right — `$PORT` is only set in the *service's* env by the machine when it stands the service. The connect response told me: "Its env carries PORT=8080 (public at http://m-0.m.localhost:9700) — a server that binds $PORT answers the world." So I need to stop, and start the service with the *port knob* the engine understands. The engine reads `DASH_PORT` (defaults to 8765). I want to make `DASH_PORT=8080` in the service's env. The right way: name `$PORT` in the service's command — the machine *did* lease it. So `DASH_PORT=$PORT` in the command *should* work *if* the shell expands `$PORT` *inside* the service. Let me just stop and try again, but I'll have the engine bind 0.0.0.0 explicitly and use `$PORT` literally — the connect verdict told me `$PORT` is in the service's env.Public door taken, port 8080 → http://m-0.m.localhost:9700. Let me verify everything from inside the jail.All green:
+- `/` returns the filled dashboard (7044B, the demo HTML I wrote)
+- `/health` → ok
+- `/state` → empty `{}` (no client has saved state yet — this is the engine's seed)
+- All three vendored assets serve (CSS, comms.js, the 3.3MB Mermaid)
+- Title is the demo's
+
+Done. **Open this in your browser:**
+
+# 👉 http://m-0.m.localhost:9700
+
+## What's installed
+
+- **`html-dashboard@vol:1`** — the tree (27 files: SKILL.md, the `/dashboard` command, the engine server + watch/reply scripts, vendored Mermaid, the 12-pattern library, the redactor, the tests) is adopted as a volume on the shelf. Updates are a `git pull` into the checkout at `/work/hagaybar-html-dashboard` followed by a re-`acquire` — old versions keep answering pins.
+- **Smoke-tested**: ran the engine's own `pytest tests/` → 7/7 passed (redaction, HTML serve, state round-trip, reply round-trip, ping round-trip, port-collision logic).
+- **Standing service `html-dash-demo`** — the engine pointed at `/work/s-html-dashboard-demo/demo-dash.html`, bound to the public door (jail port 8080, public at the URL above). It survives reboots; `connect("html-dash-demo", stop: true)` ends it.
+
+## What's in the demo
+
+The `dashboard-status-cards` pattern, filled with six cards tracing this very install: clone → read → adopt → smoke-test → stand → iterate. Each card has a status select, a notes box, and a "💬 Ping Claude" button. Try this in the browser:
+
+1. Change a status or edit a note on any card — watch the page round-trip to `/state` (the engine's seed reappears next reload).
+2. Click **💬 Ping Claude** — the page POSTs to `/ping`, and the watcher script (when run) would relay it back as a reply rendered inline. The browser is wired; the two-way *Claude* half is the `/dashboard` slash command from the SKILL.md, which only lives inside a Claude Code session — so on this machine the pings reach the server, the replies endpoint accepts posts, but nothing on our side is *listening* to speak back. If you want a Claude Code session on your end, install the skill there per the SKILL.md ("install: `git clone … && ./install.sh`, restart Claude Code") and it'll be its own listener.
+
+## A small note on the install I did
+
+The `install.sh` from the repo is the one the author wrote for *Claude Code's own* `~/.claude/skills/` dir. I didn't run it as-is — it would put files outside the machine's record plane. Instead I adopted the whole tree as a volume (the machine's equivalent of "installed") and stood the engine directly from the checkout. Same capability, on the shelf, restartable, and updateable. If you ever do run this in a real Claude Code, the `install.sh` is the right door there.

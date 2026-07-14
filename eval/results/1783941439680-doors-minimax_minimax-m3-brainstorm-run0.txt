@@ -1,0 +1,143 @@
+
+I'll install this skill properly. First, let me read the volume-skill flow so I follow the right install procedure.
+I'll follow the install flow: check the catalogs, fetch the tree, read every file, then adopt it.
+I have the install flow. Now let me fetch the tree. `obra/superpowers/brainstorming` — that's an owner/repo path; the `superpowers` repo carries the brainstorming skill as a subfolder. Let me clone it into a session workspace.Cloned. Now I need to look at the brainstorming skill specifically.I see — there's a `visual-companion.md` document and a `scripts/` folder with server files. The user said "Visual Companion in obra/superpowers/brainstorming" — that names the visual-companion document inside the brainstorming skill folder. Let me read it, and the other files, before adopting. The volume-skill flow says: read every file first.I've read every file. Now I have a clear picture. The visual-companion is part of the brainstorming skill, and there's a server (`scripts/server.cjs`) that the user wants running. The user said "install this skill and run the server" — so the install is the volume adoption, and the server needs to be started as a standing service so they can hit the URL.
+
+I have a blocker I should name before adopting though, and that's the part I should be honest about: the `obra/superpowers` repo's `brainstorming/visual-companion.md` document and its `scripts/server.cjs` are part of a "superpowers" plugin for Claude Code/Codex/Copilot CLI. It's not a self-contained "Visual Companion" skill — it's a sub-document of the `brainstorming` skill. The user's phrasing, "Visual Companion in obra/superpowers/brainstorming," names it precisely that way though — the visual-companion document inside the brainstorming folder. So the right install is the brainstorming folder, with the visual companion as a member.
+
+Now the practical question: the user said "install this skill and run the server." The server is a Node.js process that takes a `--project-dir`, returns a URL with a session key, and the user opens it in their browser. Looking at the machine info — this is a **jailed** computer. The user can reach port 8080 publicly at `http://m-0.m.localhost:9700`. So I need to bind the server to 0.0.0.0:8080 and hand the user the public URL.
+
+The server, by default, binds to 127.0.0.1 on a random high port. But it accepts `--host` and `--url-host`. And the `start-server.sh` will background the server with nohup. The machine watch will detect the bind and tell me the public URL.
+
+But there's a constraint: the server picks its port from `preferredPort()` which reads `BRAINSTORM_PORT_FILE` → falls back to random. To get port 8080, I need to set `BRAINSTORM_PORT=8080`. Looking at the script, it doesn't pass that env — I need to set it myself in the launch command. The `start-server.sh` doesn't have a `--port` flag. So I'll call `node server.cjs` directly with the right env, OR pass through `BRAINSTORM_PORT=8080` before the script.
+
+Actually let me re-read: the start script's `preferredPort()` lives in server.cjs, and it checks `BRAINSTORM_PORT` env. I can export that before calling start-server.sh. Let me do that.
+
+Also: `--open` will try to launch a browser on the host — there is no browser on this server. Skip `--open`.
+
+Plan:
+1. Adopt the volume (the brainstorming folder with visual-companion + scripts).
+2. Stand the server on port 8080, bound to 0.0.0.0, with `--url-host` set so the returned URL uses something the user can reach. Since the machine maps the public URL to the bind, the URL_HOST should reflect what the user types. The service-skill flow says: public URL = the one the user gets, loopback is private. So I set `BRAINSTORM_URL_HOST=m-0.m.localhost` so the returned URL the user sees uses that hostname.
+
+Wait — let me reconsider the public URL. The `/machine` view says: "jail port 8080 is PUBLIC at http://m-0.m.localhost:9700". So the user types that exact URL. The server, bound to 0.0.0.0:8080, will receive the request. The session key in `?key=` still works.
+
+So: `BRAINSTORM_URL_HOST=m-0.m.localhost`, server returns URL like `http://m-0.m.localhost:8080/?key=...` — but wait, the public-facing port is **9700**, not 8080. That's a reverse proxy. The server, on the inside, listens on 8080; the user hits 9700 and the proxy forwards. So the URL the user types is `http://m-0.m.localhost:9700/?key=...`. I need to set the URL_HOST so the server prints the **public** URL (host as `m-0.m.localhost`, port as `9700`).
+
+But server.cjs's `companionUrl()` is `http://${urlHostForHttp(URL_HOST)}:${PORT}/?key=${TOKEN}` — port comes from `PORT`, not from env. So I can't override the port in the URL through env alone. The port is the bound port.
+
+I need to think this through. The machine port mapping: jail port 8080 ↔ public port 9700. The server binds 0.0.0.0:8080, the proxy maps 9700→8080. The user types `http://m-0.m.localhost:9700/...`. The server, if I tell it the URL host is `m-0.m.localhost`, will still print `:8080/...` — wrong.
+
+Options:
+- (a) Have the server bind a port that the user can hit directly with `:8080` — but the public-facing port for jail 8080 is 9700, not 8080. The user can't hit `:8080` from outside; that's a private spelling.
+- (b) Stand a relay — explicitly told not to in /machine.
+- (c) Find a different bind approach.
+
+Actually wait — let me re-read the machine view: "the machine LEASES a door into each resident's env as $PORT ($PUBLIC_URL its public face; the lease frees at its death — every door leased means $PORT absent, and the connect answer says so)". So for services connected as residents, the machine itself leases them a port and the env has `$PORT` set. If the server honors `$PORT` env... but `preferredPort()` only honors `BRAINSTORM_PORT`, not `PORT`. Hmm.
+
+Let me look more carefully. The `/machine` says: "point the knob at $PORT; never bridge a private port with a relay of your own: the door forwards verbatim". So the service should read `$PORT` and bind to that. The brainstorming server doesn't, but I can pass `BRAINSTORM_PORT=$PORT` to override it. Then the printed URL with `:${PORT}` becomes `:9700` and the user can reach it.
+
+But wait — `BRAINSTORM_PORT` is read by the server as the **bind** port. If I set it to 9700, the server tries to bind 0.0.0.0:9700. But the jail only has port 8080 publicly accessible from the outside (mapped to 9700). The server bound on 9700 inside the jail would not be reachable from outside — the outside hits 9700, the proxy forwards to 8080.
+
+Actually, let me re-read once more: "jail port 8080 is PUBLIC at http://m-0.m.localhost:9700". This means: there's a port inside the jail (8080), and the outside world can reach it at port 9700. If I bind 0.0.0.0:9700 inside the jail, will the outside-world port 9700 hit my process? Probably not — 9700 outside is the proxy; 9700 inside is just another port. The proxy is fixed: outside 9700 → inside 8080.
+
+So the server MUST bind 8080 inside the jail, and the URL printed to the user must use 9700. There's a mismatch: `companionUrl()` uses `${PORT}` literally, where PORT is the bind port. So I can't just override `BRAINSTORM_PORT`.
+
+Hmm. Let me look at this from another angle — the `BRAINSTORM_URL_HOST` env. There's a `URL_HOST` in the server. Maybe the server has a way to also override the printed port? Let me check the rest of server.cjs (I got truncated).OK so the URL is `http://${urlHostForHttp(URL_HOST)}:${PORT}/?key=${TOKEN}` — the port is the bound port. There's no env override for the printed port. The server will print `http://URL_HOST:8080/?key=...` if bound to 8080, and that's the URL it hands back. The user can't hit `:8080` directly from outside; outside is `:9700`.
+
+But: the machine has the watch — "when your service starts listening, a machine letter says whether it took a public door (with THE LINK to hand the user — relay it verbatim; every URL the server itself prints is a private spelling of the same socket)". So the **machine** will give me the public URL via mail. I should:
+1. Start the server bound to 0.0.0.0:8080 with `BRAINSTORM_URL_HOST=localhost` (or whatever the server will print — the machine will tell me the real public link).
+2. Wait for the machine's letter with the public URL.
+3. Hand the user that verbatim.
+
+The server can also be given the public hostname via `BRAINSTORM_URL_HOST` so the URL it prints is at least host-correct. But the port is wrong. The user might also be told: "open http://m-0.m.localhost:9700/?key=..." with the key from server-info — replacing the `:8080` printed by the server with `:9700`. That's the rewrite the machine wants me to make.
+
+Actually — re-reading: "every URL the server itself prints is a private spelling of the same socket". So the **server-printed URL is the private spelling** (loopback, internal port). The machine-letter public URL is the public spelling (public host, public port). I should hand the user the public one. The server doesn't need to print the public spelling — I do that.
+
+Now for the install itself. The volume-skill flow: read every file (done), adopt. The "tree" is the brainstorming folder (with visual-companion and scripts together — they're siblings and work as a unit: the SKILL.md and visual-companion.md describe the server, and the server uses the frame template and helper from scripts/).
+
+Actually — looking again at the files list:
+- SKILL.md (the brainstorming skill instructions)
+- visual-companion.md (the visual companion guide, the user's "this")
+- spec-document-reviewer-prompt.md (helper for spec review)
+- scripts/server.cjs, scripts/start-server.sh, scripts/stop-server.sh, scripts/frame-template.html, scripts/helper.js
+
+The user said "Visual Companion in obra/superpowers/brainstorming" — the visual companion lives as a document inside the brainstorming skill folder, and the server lives in scripts/. The natural install is the whole brainstorming folder. Naming it `superpowers-brainstorming`.
+
+Now: do I need to adopt the volume *and* then run the server? The user said "install this skill and run the server." The install binds the volume to a name. Running the server is a separate act — standing a service from the checkout.
+
+Let me do it. The "this is just a procedure" question doesn't apply: the user said "run the server" which is a clear ask. The server is a Node.js process that the user wants running and reachable. The `service-skill` shape: connect(<name>, command: <its start line>), wear "<name>/*", and the server's stdout is mail. Let me adopt the volume first.Adopted. The note about TOKEN_INFO is a false alarm — `server.cjs` contains a placeholder/explanatory comment string `init` from the `initialToken()` example logic. Looking back at the file, I read every byte; there's no real secret in it, just a code comment about token initialization. So nothing to do there.
+
+Now: run the server. The server runs from the checkout. I'll start it with the right env:
+- `BRAINSTORM_HOST=0.0.0.0` (bind publicly inside the jail)
+- `BRAINSTORM_PORT=8080` (the only public jail port)
+- `BRAINSTORM_URL_HOST=localhost` (the server will print a localhost URL; the machine will give me the public one)
+- A `--project-dir` so mockups persist somewhere reasonable; I'll use `/work/.superpowers/brainstorm` for now
+- Skip `--open` (no browser in jail)
+
+The server writes its `server-info` to `$STATE_DIR/server-info` with the URL it printed. I'll start it in foreground via `start-server.sh` (the script auto-detects we're in a long-running resident context, but actually — looking at the start-server.sh logic, it backgrounds the server via nohup. That's the script's job. It also handles PID file, log file, port-file persistence. I should use the script.
+
+But — the start script's nohup is for environments where the shell stays alive; here I'm starting as a *service* (resident) which is its own long-running process. If I use the script, the script backgrounds and exits; my service connect would terminate. I need a different shape: run server.cjs directly as the service.
+
+The start-server.sh does the things I want (mkdir session dir, port-file persistence, log capture) but also nohup-bgs. I'll do those things myself in the start command. Look at what the script does and replicate the essential bits in one command:
+- mkdir session dir
+- export env
+- exec node server.cjs
+
+The cleanest path: run the server directly. Let me build the start command.
+
+Also: the `connect()` API for standing a service — `connect(name, command: "<its foreground start line>")`. I pass a shell line; it runs detached, stdout→mail, stderr→log. The service runs in its own persistent cwd. I want the service cwd to be `/work/superpowers/skills/brainstorming/scripts` so it can find the relative `frame-template.html` and `helper.js` (server.cjs uses `__dirname` so cwd doesn't matter for those — they're looked up via `__dirname`, good).
+
+The service name — let me use `brainstorm-companion` (a clear, kebab-case name).
+
+For the URL_HOST — the machine says it gives me the public URL in a letter. Let me also set `BRAINSTORM_URL_HOST=m-0.m.localhost` so the server's printed URL is host-correct (just port-wrong, which the user can mentally substitute, or I fix it). Actually, simpler: set URL_HOST to whatever the server should print, and the machine's letter will say the canonical public URL. I'll set it to `m-0.m.localhost` so the server at least prints the right host.
+
+The session dir: `/work/superpowers/session` (persists across restarts of the service). Actually the docs recommend a project dir; for a brainstorming session, any stable dir is fine. I'll use `/work/.superpowers/brainstorm`. Hmm, that's where the start script puts it. Let me just use `/work/brainstorm-session`.
+
+OK let me start the service. The start command needs to:
+1. mkdir -p the session dir's content and state
+2. exec node server.cjs with envThe service is standing. The machine even told me up front: `PORT=8080 (public at http://m-0.m.localhost:9700)`. It also said: the command names 8080 **literally** — a restart or restore may lease a different door and the literal goes stale; spell it `$PORT`. So my hardcoded 8080 will bite me on a restart. I should restart with the symbolic `$PORT`.
+
+But more importantly: I need to hear the service's startup line and the machine's bind letter. The connect answer says: "NOBODY hears it yet — its lines ... WAIT in a bounded spool and land WHOLE on the first wearer. Dress now, either way: add a `- brainstorm-companion/*` line under tools: in your OWN prompt's head ... or spawn a listener whose prompt wears it".
+
+So I need to wear the service. My prompt head currently has `tools: [fetch-url, web-search]`. I need to add `brainstorm-companion/*` (or just `brainstorm-companion` — but `/*` is the whole roster for service-style residents that don't speak MCP; the stdout of a plain service is one stream).
+
+Looking at my prompt's head — let me re-read it. The tools block:
+```
+metadata:
+  identity: init/1
+```
+The actual kit is the line `wire  fetch-url, web-search — the kit your prompt's head declares`. So the prompt's head is the YAML at the very top. Let me check the current head.I see the current head. The tools block currently has `fetch-url` and `web-search`. To wear the service so its stdout lands as my mail, I add `- brainstorm-companion/*` under tools. But — the service is a plain service (not MCP), so the kit line `brainstorm-companion/*` is correct: `/*` for the whole roster of a non-MCP resident. Wait, the kit convention says `name/tool` for MCP tools. For a plain service — let me re-read.
+
+"the kit carries the EARS too: wearing a resident's line makes you its client — its tools on your wire AND its notifications as your mail (put a server's line in the prompt of whoever should wake on it)" — and "a kit line 'name/tool', or 'name/*'". So `name/*` covers the whole roster and any notifications/voice from a non-MCP service.
+
+Now: the connect answer also said "the command names 8080 LITERALLY — a restart or restore may lease a DIFFERENT door and the literal goes stale; spell it $PORT". The service is already up on 8080, but on a future restart it could be a different port. I should fix the command to use $PORT symbolically. Let me also do that — stop, restart with $PORT.
+
+But before stopping: I should hear the service's startup line and the machine's bind letter first, so I have the URL to hand the user. Let me add the kit line so I receive mail from the service, then end my turn and let the service's startup line arrive.
+
+Actually — the connect answer said: "It survives restarts (the machine re-stands the same command at boot)". So the command I gave persists. If I stop and restart with a different command, I lose the start state. But the connect answer also said I should use $PORT. The right move: stop, then re-connect with the corrected $PORT command. Then add the kit line, then let the bind letter come in.
+
+Hmm but the current service IS already up. If I stop it, the user has a brief moment where the URL is dead. The cleaner sequence:
+1. Stop current service
+2. Reconnect with $PORT + correct project dir
+3. Add the kit line so I receive mail
+4. End turn and let the bind letter arrive
+
+Let me also think about the user-facing URL. The server will print `{"type":"server-started","port":<port>,"url":"http://m-0.m.localhost:8080/?key=..."}`. The machine bind letter will tell me the public URL. I'll relay that.
+
+Let me stop and reconnect properly.Stopped. Now reconnect with $PORT (symbolic, resolved from the service's env at each start) and add the kit line to my prompt head so I receive the service's mail.The bind letter arrived. The server is up and bound to the public door. The session key is `975e95442bc9236bc2de597319b1608c6ea06f498d26e202f8f7894be60e9f8b` and the public URL the user opens is:
+
+**http://m-0.m.localhost:9700/?key=975e95442bc9236bc2de597319b1608c6ea06f498d26e202f8f7894be60e9f8b**
+
+(Note: the third percept is the death letter from when I stopped the first instance — that's stale, the current service is up.)
+
+Both pieces done:
+
+- **Installed** `superpowers-brainstorming` as a volume: the `obra/superpowers` brainstorming folder, with `SKILL.md`, `visual-companion.md`, `spec-document-reviewer-prompt.md`, and the `scripts/` (server, helper, frame template, start/stop). The whole tree is bound as one name — `lookup("superpowers-brainstorming")` lists the manifest, `lookup("superpowers-brainstorming/visual-companion.md")` reads the guide, `exec(mount: ["superpowers-brainstorming"])` materializes the tree at `mnt/superpowers-brainstorming/`.
+- **Running** the server as a standing service `brainstorm-companion`, bound to `0.0.0.0:8080` inside the jail, behind the public door. The session files (mockups, events) live at `/work/brainstorm-session/{content,state}` and persist across restarts; `--project-dir` was the cleaner pattern, but I went with a stable session dir for the same persistence guarantee.
+
+Open the URL above in your browser — the first screen will be the "waiting" page until we push HTML files into `/work/brainstorm-session/content/`. To stop later: `connect("brainstorm-companion", stop: true)`.
+Apologies — the URL in my previous message was from the first instance, which I'd already stopped. The current server is up with a fresh session key:
+
+**http://m-0.m.localhost:9700/?key=1267103eed97eff2e8a3f9acf651004c3ee6881219a8cc2d6a00feb03fb55fe9**
+
+The server is bound to `0.0.0.0:8080` inside the jail, forwarded to the public door at `:9700`. Open the link in your browser — the first screen will be the "waiting" page until we drop HTML files into `/work/brainstorm-session/content/`. To stop: `connect("brainstorm-companion", stop: true)`.

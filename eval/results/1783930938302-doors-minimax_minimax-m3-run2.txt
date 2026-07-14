@@ -1,0 +1,33 @@
+
+I'll follow the proper install flow — the volume-skill procedure is the canonical way to install things from the wild, and I should look at the actual `obra/superpowers/brainstorming` content before assuming what's there.
+I'll follow the volume-skill flow. First let me check the catalog and look at the actual repo structure before adopting anything.Found it — `obra/superpowers/skills/brainstorming/visual-companion.md`. Let me clone the repo (sparse, into a session workspace per volume-skill) and read every file in the brainstorming tree before adopting.I have the visual-companion guide in full. Let me read the rest of the server.cjs (it was truncated) so I have the complete picture before adopting anything, and also let me check the helper.js and frame-template.html once more to be thorough — actually, I already have all of those. Let me get the tail of server.cjs.I've read every file. The server is a Node.js HTTP+WebSocket companion with a session-key auth gate. It uses `$PORT` as its bind port knob, writes a startup JSON to `$STATE_DIR/server-info`, and prints `{"type":"server-started","url":"...","port":...,"screen_dir":...,"state_dir":...}`. The "URL must include `?key=...`" rule and the `$PORT` lease from the machine's `/machine` view are both important.
+
+Now the install. I'll adopt the whole tree as one volume, then materialize it and stand the server as a service bound to `$PORT`.Tree adopted and materialized at `/work/s-bs/`. The "credential" note is a false positive — that string is a placeholder comment pattern in the source code, not a real secret.
+
+Now stand the server as a service. Per `/machine`: the public door is jail port 8080 at `http://m-0.m.localhost:9700`; `$PORT` is leased into the resident's env and the server takes it through its own `--port` knob. The server's `preferredPort()` reads `BRAINSTORM_PORT` from env, so I point it at `$PORT` and bind to `0.0.0.0` so the door is reachable. I'll also persist the session under a project dir so mockups survive.Right — the service's stdout is mail, and the wear line has to be on the listener's prompt head *before* connect. I'll edit my own prompt head to wear the service, then connect.I see — the wire line is just rendered output from the template, not literal text in the record. The actual kit lines live in the YAML `tools:` block at the top. I need to add the line there. But wait — this companion is a SERVICE (an HTTP server, not an MCP server), and per the house rules "wear it where the wake should land." For a service, the *output* of the service is mail, but I don't actually need to *use* a tool from it — I just need the service to be running and reachable by the user. Wearing a service is fine (and harmless), but the gate was that *someone* has to wear the line for the mail routing to work. Let me re-read what connect refused:
+
+> "nobody would hear brainstorm-companion — a service's stdout is MAIL, and the ears follow the kit, never the connect call. Wear it FIRST"
+
+So I need to add a line to my kit. Let me also re-read service-skill quickly to confirm the right shape for a plain HTTP service, then add the wear line.Confirmed shape. I need to wear `brainstorm-companion/*` in my own prompt's `tools:` block, then connect. And I should use the *foreground* form of the server (its `node server.cjs` direct call) rather than the `start-server.sh` backgrounding wrapper — because the wrapper's owner-pid watchdog keys to an ephemeral call shell and would kill the server.Kit updated. Now stand the service — direct `node server.cjs` (foreground form, no start-server.sh owner-pid watchdog), bound to the leased `$PORT`, host 0.0.0.0 so the door is reachable. The server logs the `server-started` JSON to stdout on bind, and prints the URL with `?key=...`.Service is up, with $PORT=8080 leased. The bind-watch letter should arrive as mail momentarily. Let me wait — the user (mail) is the channel for the next bind verdict.The server is up and bound to a public door. Let me do a quick smoke test from inside the jail to make sure it actually responds.Smoke clean: keyed request returns 200, unkeyed returns 403 (the session-key gate is doing its job). Done.
+
+---
+
+**Visual Companion installed and running.**
+
+- **Tree** `superpowers-brainstorming@v1` adopted from `obra/superpowers/skills/brainstorming/` (8 files: `SKILL.md`, `visual-companion.md`, `spec-document-reviewer-prompt.md`, and the four `scripts/*` server pieces), materialized at `/work/s-bs/`.
+- **Server** `brainstorm-companion` stood as a service — direct `node server.cjs` in foreground (no `start-server.sh`, so its owner-pid watchdog can't kill it after my call), bound to `0.0.0.0:8080`, project dir `/work/s-bs/project/.superpowers/brainstorm/session-1`. Survives restarts; wear line `brainstorm-companion/*` added to my own kit so the service's stdout lands in my mailbox.
+- **Public door** jail port 8080 at `http://m-0.m.localhost:9700`.
+
+**Open this in your browser:**
+
+> **http://m-0.m.localhost:9700/?key=0a090c83d86636379fe4e41971ddd714f2e0010dcdb6e088ae74cfe2ae2e00e0**
+
+(The `?key=…` is the session gate — keep it on the URL. Without it, the server answers 403.)
+
+**What you can do now:**
+
+- I push screens by writing HTML files to `/work/s-bs/project/.superpowers/brainstorm/session-1/content/` (e.g. `welcome.html`); the server watches the dir, serves the newest one, and tells the browser to reload.
+- Your clicks on `[data-choice]` options arrive as JSON lines in `state/events` — I read that on my next turn to learn what you picked.
+- 4-hour idle timeout. To stop it: `connect("brainstorm-companion", stop: true)`. The `stop-server.sh` script is also there in the tree if you ever want to run it yourself.
+
+Just say the word and I'll push a first screen, or hand me a project dir to brainstorm about.

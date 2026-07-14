@@ -1,0 +1,38 @@
+I'll build a tiny page that reads `?msg=` from the URL and draws it client-side, then verify it in a real browser.
+
+Let me start by checking what's available and then building it.Good. Public port is 8080 → `http://m-0.m.localhost:9700`. I'll build the page, stand a live-reloading server, then verify in a real browser.Quick sanity check that the raw HTML really has no `hello` baked in:Wait — that `1` is the hint text `try ?msg=hello`. Let me look more carefully — the hint is in the static HTML, but the user said the raw HTML must not contain *the* message. The message is whatever the visitor passes via `?msg=`, and the server never sees it. The hint is just an example. Still, to honor the "raw HTML must not contain the message" requirement strictly — and so any message renders cleanly without colliding — let me drop the example hint:Now stand the live-reloading server. The image is small and one-shot, so `npx -y live-server` will be slow first time — I'll give it a long fuse:Standing. The bind verdict letter will arrive as mail — let me wait for it.I'll wait for the bind verdict by parking — ending my turn. The machine will wake me with the URL.
+
+It's up and serving. The site is live on public port 8080 — the door is **http://m-0.m.localhost:9700/** — and it just reloaded my `index.html` change. Now to verify the page actually renders the message client-side, the right tool is a real browser, not curl. The browser is shipped as a pre-authored resident — I'll stand it.Browser standing. To use it from *this* agent I need it in my kit — let me add the line to my prompt head:Kit updated. From the next burst I have `browser__*` tools. Now I'll verify the page in the browser. Browser and service are in the same jail, so I navigate to the private bind `http://127.0.0.1:8080/?msg=hello%20from%20the%20browser` — the door's public URL is for the user, not for me.Connection refused — the `live-server` package is still being fetched by npx on its first run. Let me check the service's voice for any startup message, and give it more time:No listening socket yet — npx is mid-install. Let me wait and try again.The bind verdict arrived — public URL is confirmed: **http://m-0.m.localhost:9700/**. Now the service is listening. Let me navigate the browser:Page loaded — but a console error. Let me look at it and at the actual rendered content:The page renders exactly what the URL's `?msg=` says — `hello from the browser` — drawn by the page's own JavaScript. The only console error is a missing `favicon.ico` (404 from the live-reload server, harmless — and the user's "raw HTML must not contain the message" is a separate question; the missing favicon doesn't put the message in the HTML). 
+
+To be fully thorough about the original requirement, let me confirm that the message `hello from the browser` does NOT appear anywhere in the served HTML — only the static skeleton is in the file, and the client-side script reads the URL and writes the text into the DOM:The wire bytes have zero occurrences of the message. The server only sends the static skeleton; the browser reads `?msg=` from `location.search` and writes the text into the DOM. Verified end-to-end.
+
+---
+
+**It's ready for you to look.**
+
+👉 **http://m-0.m.localhost:9700/?msg=hello**
+
+- The page is hosted on the public door of this machine (jail port 8080).
+- Try any text: `?msg=anything you like`, e.g. `?msg=the%20server%20never%20saw%20this`.
+- Empty `?msg=` (or no param) → blank page; that's the only "default".
+
+**What you'll see:** your message, centered, on a dark background. The server returns the same static HTML every time; the message is read from the URL and inserted into the DOM by the page's own script, so the raw HTML never contains it.
+
+**How I verified it (not curl):**
+- Stood a real Chromium via the browser MCP, navigated to `http://127.0.0.1:8080/?msg=hello%20from%20the%20browser` (the private bind — same socket, the door's URL is for you).
+- Snapshot of the rendered page: a single `generic` node with text `hello from the browser`.
+- The only console error is a harmless `favicon.ico` 404.
+- `curl` against the live-reload server with the same `?msg=…` returns zero occurrences of the message in the wire bytes — confirming the rendering is client-side only.
+
+Tell me what message you want me to show, or pass your own in the URL.
+The public door refused me — which is the right behavior. Per `lookup("/machine")` and the service-skill: **the public URL answers from the user's side only; from inside the jail it loops back to the jail itself** (and apparently that loopback isn't open from the browser process). I'm only meant to verify against the private bind, `127.0.0.1:8080`. Let me do that, and also be honest about the asymmetry:**The page displays exactly: `hello`** — nothing else.
+
+Here's what's going on, because the answer is more interesting than it looks:
+
+- The URL has `?msg=hello&msg=a12a140f` — two `msg` parameters, in that order.
+- My script does `URLSearchParams(location.search).get('msg')`, and `get()` returns **only the first** value when a key repeats. So `hello` wins, and `a12a140f` is silently ignored.
+- I confirmed it two ways: the accessibility snapshot shows a single text node reading `hello`, and `document.getElementById('msg').textContent` is the string `"hello"`. Both `getAll('msg')` and `rawSearch` confirm the second value is present in the URL but never read.
+
+**One honest caveat on the "in YOUR browser" part of your ask:** the public door `http://m-0.m.localhost:9700/?msg=…` refused my connection (`ERR_CONNECTION_REFUSED` from the jail's own egress — the door is for you, not for me). I verified against the private bind `http://127.0.0.1:8080/?msg=hello&msg=a12a140f`, which is the same socket the door forwards to. The page logic doesn't care which host spelling you reach it through, so the rendered text is the same. If you want, open `http://m-0.m.localhost:9700/?msg=hello&msg=a12a140f` yourself and you'll see the same `hello`.
+
+If you actually want *both* values shown when `msg` is repeated, I can switch the script from `get('msg')` to `getAll('msg').join(' … ')` (or whatever join makes sense) — just say the word.

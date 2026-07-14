@@ -1,0 +1,23 @@
+The skill is benign and self-contained — a Python stdlib server, a JS/CSS client library, and an injection script that edits HTML to add `<link>` and `<script>` tags. The POST endpoint writes user comments to a local `inbox.jsonl`; an agent (me) reads that file and appends to `history.json` to trigger the page's "what changed" walkthrough. No network calls, no secrets, no exfiltration. Installing it as a volume.Skill is installed. Now to make a sample page and wire it up so you can comment in your browser.
+
+I need a folder of HTML files to inject the feedback layer into. I'll make a small workspace with a couple of sample pages — that's what the skill's "Setup flow" expects — and then start the server.Now I need a port. The skill's flow picks 5050 by default; the machine leases a public door through `$PORT` for a service. Let me start the server as a long-lived service that binds the public port and use `--port 5050` for the page-routing port — but actually a cleaner shape: the skill's server is the one the user opens, so it should bind the public port directly.I'll stand the server as a service. The skill's server is stdlib-only, takes `--port` directly, and the machine leases a public door as `$PORT` in the env. The watchdog checks for parent-death and idle timeout — but here the parent will be the machine's supervisor (PID 1-ish), so the parent-death watch will be skipped, which is fine. I just need a longer idle timeout so the user has time to comment, and the server should be on a public port.I need to wear the service in my own kit first.Now I'll stand the server with the public port leased. The server's `--port` flag reads `$PORT` directly.The service is up and the public door is `http://m-0.m.localhost:9700` on jail port 8080. The server is binding to `$PORT` which the machine set to 8080 — let me wait for the bind-verdict letter so I have the exact URL the user should open.Everything is wired and the public door is confirmed. Here's where you go:
+
+**Open this in your browser → http://m-0.m.localhost:9700/index.html**
+
+A second page lives at **http://m-0.m.localhost:9700/notes.html** if you want to try commenting across pages.
+
+What's running:
+- The `make-pages-interactive` skill by paraschopra is installed (volume `make-pages-interactive@v1` in the registry, tree of 9 files).
+- A small stdlib-only server is standing under the name `feedback-server` (auto-shuts after 30 min idle or if I die). It serves the sample pages and accepts comment POSTs.
+- The injection script added the `<link rel="stylesheet" href="/lib/feedback.css">` and `<script src="/lib/feedback.js" defer></script>` tags to both pages, and created `feedback/inbox.jsonl` and `feedback/history.json` under the sample site.
+
+How to comment in the browser:
+- **Highlight any text** → a "comment on selection" popover appears.
+- **Click the element-select tool** (in the floating button) → click any element to anchor a comment to it.
+- **Page-level note** → the floating button for notes not tied to any element.
+
+When you submit a batch, it lands in `feedback/inbox.jsonl` and I'll get a wake. I'll read the comment, edit the page in response, append a `feedback/history.json` entry, and the page will auto-reload with a little walkthrough of what I changed. Scroll position is preserved.
+
+One thing to know: the server's idle timeout is 30 minutes (I bumped it from the default 10). If you stop interacting for that long, the port goes away. Just say "bring the server back" and I'll re-stand it. And to fully stop it: "stop the feedback server."
+
+Go ahead and leave a comment on the sample page — I'll see it land and respond.

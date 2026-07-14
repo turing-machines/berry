@@ -1,0 +1,10 @@
+Done — every occurrence (6 in total) is now `newName`:
+
+- the header comment
+- the function declaration
+- the shorthand in the `table` object
+- the log string `'retrying newName'`
+- the recursive call `newName(fn())`
+- the export
+
+Comment, code, and strings all swept.

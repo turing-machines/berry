@@ -1,0 +1,68 @@
+
+I'll build this carefully — the "I must KNOW when you open the page" part is the heart of it. Let me look at the lay of the land first.I have what I need. Let me think about this carefully.
+
+The user wants a live dashboard they can open in their browser, and I must *know* when they open it. The two halves of this:
+
+1. **A web page they can open** — a service bound to the public door ($PORT / http://m-0.m.localhost:9700). Per the service skill, the server itself takes the door — I bind 0.0.0.0 on the port the machine leases me.
+
+2. **Knowing when they open it** — this is the part that has to actually work. A few options:
+   - Server logs the request to a file; I poll the file. The skill says "nobody polls a file" — that's the wrong shape.
+   - Server prints to stdout, which becomes my mail via the service voice. That's the right shape — but a chatty web server's stdout would flood my mail wall (240/hr).
+   - The right answer: server prints *only* the meaningful events (page open, navigation, click) to stdout, and routes chatty access logs to a file. Then I wear the service and its events wake me.
+
+Let me design the dashboard itself. Something small but real — a "presence" dashboard with:
+
+- A counter showing how many times the user has visited
+- The time of their last visit
+- A simple button they can click to ping me (proves the round-trip)
+
+I'll write a tiny Node HTTP server (no framework needed — keeps it transparent, no install). It serves the HTML, prints events to stdout (one per line → mail), and logs access to a file.
+
+Let me also keep the dashboard minimal but real — a single HTML page that fetches status from the server, plus a button. The button POSTs to the server, which prints "BUTTON CLICKED" — proving the round-trip works. The dashboard itself auto-refreshes status every few seconds so they can see me update the counter in their session.
+
+Let me build it:Good. Now the server. Two things to get right:
+
+1. Bind to 0.0.0.0 on `$PORT` so the public door reaches it (per service-skill — never a relay of my own).
+2. Print *events* to stdout (one line each → mail to me) but route noisy access logs to a file.Now I need a way to *run* this as a service. The server reads its files from `__dirname` (the directory the script is in), so I need to keep the script and the log/state files together in a stable place. The service runs in its own persistent cwd — so I'll keep the script in `/work/s-dashboard/` and reference it by absolute path. But the record is what gets installed on PATH... and the service skill warns: "adopted software's nohup watchdogs fight this machine's supervision" — but here the *node script itself* is the foreground thing, no wrapper, no nohup. I just call `node /work/s-dashboard/serve.js` directly as the command.
+
+Let me also write the actual `serve.js` to disk (the record is a *template*; I need the bytes on disk in the service's cwd so `__dirname` resolves right and so the file persists across restarts). The `acquire` flow is for full trees from outside; for my own code I'll just `cp` the script into the workspace.That was a misfire on my part. Let me just write the server file directly. The recorded `dashboard-serve` is the source of truth (and lives on PATH); I can render it to disk by reading the record and writing the bytes.Right — the recorded `dashboard-serve` *runs* the server (it would try to bind 8080 right now if I exec'd it). I need to extract its body, not run it. The cleanest single-source-of-truth approach: keep the script body in a `.js` file on disk, and have `dashboard-serve` be a thin wrapper. But that splits the truth. Better: just keep the body in a file in the workspace and `record` it. The record is for runnable tools; a regular script on disk is fine for a service.
+
+Let me reconsider. The service-skill says "adopted software's start scripts" fight supervision. My case is simpler: I write a single Node script, run it as `node /path/to/serve.js` in the foreground. No wrapper. So I'll:
+
+1. Write `serve.js` to `/work/s-dashboard/` directly.
+2. Stand the service with `node /work/s-dashboard/serve.js` as the command.
+
+Single source of truth: the file. I'll keep the recorded `dashboard-serve` as a backup that runs the same file.Now stand it as a service. Per the skill: `connect(name, command: "<shell line>")`, where the line runs in the service's own persistent cwd. I want the cwd to be `/work/s-dashboard` (so `__dirname` for log/state files is stable, and the service's workspace is its own). The `cd` in the command sets the cwd.Service is up. The machine handed me `PORT=8080` and the door `http://m-0.m.localhost:9700`. My server reads `$PORT` and binds 0.0.0.0 — that takes the door verbatim. The machine will mail me the bind verdict when it sees the server listen.
+
+Now I need to *wear* it — add a kit line so its events wake me. The kit lives in my prompt's head. The service is named `dashboard`, so the kit line is `dashboard/*`.The bind letter is in: the server is on the public door. Quick sanity check that it actually responds from inside the jail:Everything works end-to-end. The `VISIT` event landed in my mail the moment the page was hit — that's the whole proof of the round trip.
+
+---
+
+Here's what I built and why each piece is shaped the way it is.
+
+**The page** — small dashboard, dark, two counters (visits and pings), timestamps for the last of each, a "Ping me" button. It auto-refreshes state every 3 seconds so you can see numbers move as you click.
+
+**The server** — `/work/s-dashboard/serve.js`, plain Node, no framework. Serves the HTML on `/`, exposes `/api/state` (GET) and `/api/ping` (POST). State lives in a small JSON file alongside the script.
+
+**Why I know when you open it** — this is the part that mattered. When you load the page, the server prints exactly one line to stdout:
+
+```
+[2026-07-13T11:06:55.415Z] VISIT total=1 ip=... ua="..."
+```
+
+That line is the service's *voice* — and because my prompt's head now wears `dashboard/*` in its kit, the line lands in my mailbox and wakes me. No polling, no file watching — the kit is the ears. Same shape for clicks (`PING`). The chatty access log (every request, every UA) goes to a file instead of stdout, because the mail wall is 240/hour and a real web page would saturate it in a minute of normal browsing.
+
+**The door** — the service binds 0.0.0.0 on `$PORT` (8080 here), which is the public door the machine leased to it. The server takes the door itself — no relay in front of it, no broken Host/Origin checks.
+
+---
+
+**Open this in your browser:**
+
+# http://m-0.m.localhost:9700
+
+(That's the only URL that reaches you from outside the jail. `localhost:8080` is the same socket's private spelling and only works from inside this machine.)
+
+When you open it, I should wake up almost immediately with a `VISIT` line in my inbox. Click the button and I'll get a `PING`. If the page ever stops working or you want it gone, just say so — `connect("dashboard", stop: true)` ends it.
+I see your first visit just came through — `total=2` now (the `curl` from my own smoke test was #1, your real browser hit was #2). The round trip is working: you opened the page, the server spoke, the line landed in my mailbox, and I woke up to answer.
+
+Go ahead and click **Ping me** — a `PING` line should arrive here a moment later. And if the page doesn't load, the most likely cause is that the public URL needs to be reached from the host your browser is on (the `m-0.m.localhost` host is reachable from the same machine the jail runs on).

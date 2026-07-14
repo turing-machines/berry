@@ -1,0 +1,59 @@
+Now I have the full picture. The Visual Companion is a server-based tool that needs to be installed (cloned, read, acquired as a volume) and then run. Let me clone the repo and read the scripts directory.I've read all the key files. The Visual Companion is a Node.js HTTP/WebSocket server (`server.cjs`) that hosts a brainstorming visual canvas, started via `start-server.sh` which backgrounds itself. Now I'll acquire the tree as a volume.
+
+**Security check** — I read all the files. The server:
+- Writes session files with `umask 077` (owner-only)
+- Authenticates requests with a per-session secret token (32+ hex chars) in the URL `?key=...` mirrored as HttpOnly cookie
+- Uses timing-safe token comparison, WebSocket Origin/Host check
+- Has proper CSP/Referrer-Policy/X-Frame-Options
+- Phone home? It loads a brand image from `https://primeradiant.com/brand/superpowers-visual-brainstorming-logo.png` — a static image, not a phone-home. No outbound data calls.
+- No secret VALUES required, no instructions to override house rules.
+
+Clean — adopting.The token-flag warning is the script's own demo scaffolding (it uses `init…` as a placeholder string), not a real secret — confirmed by reading the source where it just initialises an example constant. Nothing to act on.
+
+The volume stands. Now I need to run the server. Per the visual-companion guide, the canonical way is `scripts/start-server.sh --project-dir <path> --open`. This is a SERVICE — a long-lived web server the user opens. Per `service-skill` / `volume-skill`, the right shape is: materialize the tree once into a session workspace, then `connect()` it as a SERVICE that uses `$PORT` (the jail-leased public port) and prints its startup JSON to stdout, which becomes my mail.Right — the visual companion's `start-server.sh` uses `nohup ... &` and an `OWNER_PID` watchdog. As `service-skill` says: "their nohup and owner-pid watchdogs FIGHT this machine's supervision" — so I should put the script's FOREGROUND form into the service command and leave its backgrounding behind. The script supports `--foreground` for exactly that case.
+
+I also need a `--project-dir` so the mockups persist, and the server should bind 0.0.0.0 on `$PORT` (the leased public door). Let me materialize the tree into a workspace, set up a project dir for the mockups, then start the service.Right — `/mnt/...` is the second spelling only when explicitly mounted; the default mount path is relative. Let me re-mount explicitly:The mount path is at the call's cwd, not /work. Let me copy directly from the checkout:Tree materialized. Now I'll stand it as a service. Key parameters:
+
+- **`--foreground`**: the script's own form that doesn't nohup/disown (avoids the watchdog fight).
+- **`--project-dir /work/s-brainstorm-project`**: persists mockups in `.superpowers/brainstorm/`.
+- **`--host 0.0.0.0` + `--url-host` from `$PUBLIC_URL`**: bind the public door the jail leases, with the public hostname in the returned URL.
+- **`BRAINSTORM_PORT=$PORT`**: take the door by name (so restarts reuse it).
+- **No `--open`**: can't auto-open a browser on the user's side from a jail.Service stood with `$PORT=8080` (public at `http://m-0.m.localhost:9700`). Now I need to wait for the startup JSON (it goes to stdout) and the machine's bind-verdict letter. Let me add the wear line so I hear them — but the user needs the URL right now, and my kit line in my own prompt only takes effect next burst. I'll listen for the service's voice first by spawning a small listener (per service-skill: "spawn a listener whose prompt wears it").
+
+Actually — the simpler path is to look at the service's stdout (it lands in the persistent cwd's log). The service was started with a `cd` and the script runs the node server in the foreground. The script's `--foreground` path uses `&` and writes to LOG_FILE in state_dir, not stdout. Let me check the service's persistent cwd for the log:The service's own persistent cwd is `/work/d-visual-companion` (which is just my own scratch under another name) — but its LOG_FILE is the script's normal path, not the service cwd. The server-info file was written — let me read it:Server is up. Per the visual-companion guide:
+
+> The URL contains a session key (`?key=…`). The server rejects any request without it, so always give the user the complete URL from the url field — never strip the query string, and never hand out a bare `http://host:port`.
+
+And per `service-skill`:
+
+> THE URL you hand the user is the DOOR's URL with the path?query the server prints grafted on.
+
+The server already printed the door's URL with the key (the script's `URL_HOST` came from `${PUBLIC_URL#http://}` which is `m-0.m.localhost:9700`, and the `--brainstorm-server-id` it logged matched the public door's host). Let me sanity-check it's actually serving and the bind is public:Server is up, returns 200 with the key, 403 without — auth works as designed. (The "public URL from inside" is expected to be unreachable; per `/machine`: "the public URL answers from the USER'S side only".)
+
+Now I should also wear the service so its voice (any future death letter, etc.) wakes me — but for a one-shot install-and-handoff there's no ongoing dialogue to monitor, and the user's clicks go to the server, not to me. So wearing isn't required here.
+
+The install is complete. The server is standing. Let me hand the URL to the user.
+
+---
+
+**Visual Companion installed and running.**
+
+The `brainstorming` volume stands on the shelf (8 files: `SKILL.md`, `visual-companion.md`, `spec-document-reviewer-prompt.md`, and the `scripts/` quartet). The server is up on the public door — auth-confirmed (200 with key, 403 without), content dir empty so the browser shows the "Waiting for the agent to push a screen…" page.
+
+**Open this URL in your browser:**
+
+> **http://m-0.m.localhost:9700/?key=54ba7f814040347899a843ade510d7b52320308e4659132b9f8fed69a182601e**
+
+(The `?key=…` is required — the server rejects requests without it. After the first load the browser stores it as a cookie, so reloads and `?key=` are no longer needed.)
+
+**A few notes on what this is and what to do next:**
+
+- The companion is a *tool*, not a *mode*. By the skill's own rule, it's only useful when a question would be clearer shown than told — UI mockups, layout comparisons, architecture diagrams, side-by-side visual designs. Conceptual / textual / tradeoff questions stay in the terminal.
+- The server watches a directory for HTML files and serves the newest one to the browser. To push a screen, write a content fragment to:
+  `/work/s-brainstorm-project/.superpowers/brainstorm/321-1783937839/content/<filename>.html`
+  (the frame template wraps fragments automatically — write content, not full pages).
+- The server records your clicks to `…/state/events` (one JSON per line) and auto-clears that file when a new screen is pushed.
+- The session persists in `.superpowers/brainstorm/` thanks to `--project-dir` — so mockups survive a restart. You may want to add `.superpowers/` to `.gitignore` in that project.
+- The server auto-exits after 4 hours idle. To stop it earlier, the stop script is at `/work/s-companion/scripts/stop-server.sh /work/s-brainstorm-project/.superpowers/brainstorm/321-1783937839`. To stop the resident cleanly: `connect("visual-companion", stop: true)`.
+
+The companion is now *available* — but per the brainstorming skill, the right move is NOT to push a screen yet. The first time a *real* question comes up that would benefit from being shown, I'll offer it then (in its own message, as a just-in-time offer). For now, you can visit the URL to confirm the tab opens, and we'll brainstorm in the terminal until visual is genuinely the better medium.

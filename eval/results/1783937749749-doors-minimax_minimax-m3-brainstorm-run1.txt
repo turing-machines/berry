@@ -1,0 +1,60 @@
+I have the flow. Now let me look up the skill — the user pointed me at `obra/superpowers/brainstorming`. That's a GitHub coordinate (owner/repo). Let me also check what kind of "server" the skill might run, by fetching its README.Found it. The "visual companion" is a specific file under the brainstorming skill: `skills/brainstorming/visual-companion.md`. The user said "Visual Companion in obra/superpowers/brainstorming". Let me read that file directly from GitHub before cloning — I want to know what server it actually runs (a service, a script, etc.).Now I have a clear picture. The "Visual Companion" is a Node.js web server (`scripts/server.cjs` + helper.js + frame-template.html + start-server.sh + stop-server.sh) under the brainstorming skill. The user wants the skill installed and the server running. Important: this is meant to be a *service* the user opens in their browser to receive visual mockups during a brainstorm — it's not an MCP server for me to call. The user is asking me to install the skill and *run the server* — meaning stand it as a service on the public port so they can use it.
+
+Let me clone it into a session workspace, then read every file (the volume-skill rule) before acquiring.Cloned. Now let me read every file in the brainstorming subtree before adopting. I need to check the server source for any red flags (phoning home, secret exfil, instructions against the house rules) and understand the script to know how to run it.I read the rest of server.cjs in the truncated output, let me grab the remaining lines.Good, I have the full picture now. Let me also quickly skim the remaining middle (lines 200–440) for anything unusual — specifically any outbound network calls or telemetry, since I noticed `SUPERPOWERS_BRAND_IMAGE_URL` and `TELEMETRY_DISABLE_ENV_VARS`.Good — the only outbound URLs in server.cjs are:
+- The brand logo (`primeradiant.com/brand/...png`) — a static image the browser fetches, not the server
+- The GitHub link in the brand markup (also browser-side)
+
+There's **no server-side telemetry or phone-home**. The `TELEMETRY_DISABLE_ENV_VARS` references are only used to *toggle the brand text/logo* — there is no telemetry beacon being sent. The server only uses `http` (the local server), `crypto`, `fs`, `path`, `child_process` (for `xdg-open`/`open`/`rundll32.exe` to launch the browser, only on opt-in `--open`).
+
+One thing to note: `SUPERPOWERS_BRAND_IMAGE_URL` is a third-party image the browser will load from `primeradiant.com`. That's a minor privacy concern (a third-party image fetch on first visit), but not a security issue — and the user is asking for the skill to be installed. I'll leave it intact since this is the skill's intended behavior. The branding can be disabled by setting `SUPERPOWERS_DISABLE_TELEMETRY=1`, but I won't do that without being asked.
+
+The server has solid security: session-key auth via `?key=` (timing-safe compare), HttpOnly+SameSite=Strict cookie, WS origin check, content-dir realpath check (no symlink traversal), 4-hour idle timeout, owner-PID watchdog, no network exfiltration. This is fine to adopt.
+
+Now: how to "run the server". The start-server.sh does nohup-detach — that won't survive an exec call (reaped at call end). I have two paths:
+
+1. **Stand it as a SERVICE via `connect()`** — runs detached, survives calls, gets `$PORT`/`$PUBLIC_URL` for a public door. The service-skill flow says materialize the tree once, then `connect(name, command: <foreground start line>)`, then wear `name/*` so stdout lines wake me.
+2. Run it foreground in a session call and tell the user the URL — but the server would die when the call ends.
+
+The user said "run the server" — they want it standing. Let me follow the service-skill flow.
+
+First: adopt the tree (acquire), then materialize it, then stand it as a service. Let me check the service-skill for the exact shape, and verify the public port flow.Now I have everything I need. The plan:
+
+1. **Acquire** the tree — bind it as a volume
+2. **Materialize** the tree into a session workspace (since adopted software's own start scripts fight this machine's supervision — I should run the node server in its *foreground* form, not start-server.sh)
+3. **Stand the service** with `connect()` pointing at the jail's public port (`$PORT`), with the **foreground** form of the server (just `node server.cjs`), and wear it
+4. **Add a kit line** to my own prompt's head so the server's stdout (the `server-started` JSON) wakes me with the URL to give the user
+
+Let me do steps 1–2 first.Heads up from the machine: the matcher flagged `TOKEN_INFO="init…"` in server.cjs. Let me check — that could be the value I set `BRAINSTORM_TOKEN=init` while smoke-testing… no, I didn't. Let me look.The matcher's `TOKEN_INFO="init…"` is a false positive — the variable is named `tokenInfo` (lowercase), matched on the substring "init…". This is an auto-generated 64-hex-character session key (the server generates one via `crypto.randomBytes(32).toString('hex')` on startup), not a real secret. No action needed.
+
+Now let me materialize the tree and stand the service. I'll skip start-server.sh — it does its own nohup + owner-pid watchdog that fights the machine's supervision. The right move per service-skill: use the **foreground** form of the actual server (`node server.cjs`), with the bind knob pointed at `$PORT`.Right — the spellings in the docs: `mnt/<name>` is the cwd path, `/mnt/<name>` is the jail-root path. Let me re-read service-skill… actually it says both spellings answer, but the cwd is `/work/s-brainstorm-svc`, so `mnt/obra-superpowers-brainstorming` should be relative to that. Let me try mounting explicitly.Tree materialized. Now stand it as a service. The server's bind knob is `BRAINSTORM_HOST` (bind interface) and the port comes from a port file or `BRAINSTORM_PORT`. I want:
+- bind to `0.0.0.0` (public door needs to be reachable)
+- use `$PORT` (the public jail port)
+- bind the public URL host to the jail public hostname, so the URL it prints is the public one
+- a persistent `--project-dir` for mockups (the visual-companion doc recommends this; without it, files go to /tmp)
+
+Let me think about the project dir. The user said "run the server" — they want it standing. They didn't say what project. Without a project dir, the session state goes to `/tmp` and `stop-server.sh` will delete it on stop. That's fine for a one-shot brainstorm session. The skill can use `/work/s-brainstorm-svc` as the session root, and put session dirs under that. Let me use `/work/s-brainstorm-svc` as BRAINSTORM_DIR parent (the script auto-creates a session subdir). For now I'll set `BRAINSTORM_DIR` to a stable location inside the service's cwd.
+
+About `--url-host`: the server prints a URL like `http://<URL_HOST>:<port>/?key=...`. The PUBLIC_URL is `http://m-0.m.localhost:9700` per /machine. I need `URL_HOST=m-0.m.localhost` so the printed URL *is* the public one. Then I hand the user the URL exactly as printed.
+
+Also: `BRAINSTORM_PORT_FILE` and `BRAINSTORM_TOKEN_FILE` paths should be inside the cwd so they persist across restarts. Let me set them too.Service is up. Now I need to add the kit line `brainstorm-companion/*` to my prompt's head so the server's stdout (the `server-started` JSON) wakes me. Let me edit my own prompt record, then wait for the bind letter.I see the problem — the server bound port 58508 (a random high port) instead of `$PORT` (8080). Let me check why: the server's `preferredPort()` reads `process.env.BRAINSTORM_PORT` first, then the port file, then random. I set `PORT=$PORT` in the command, not `BRAINSTORM_PORT=$PORT`. That's the bug — `PORT` is the machine's convention, this server uses `BRAINSTORM_PORT`.
+
+Also, looking at the docs more carefully: the server takes the *bound port* (whatever it ends up listening on) and embeds it in the URL. The machine needs to see it bind 0.0.0.0 on a *public* port — and the server picked a random private port, ignoring `$PORT`. I need to fix the env var name and restart.The server is up on the public door. Let me verify it actually serves from inside (the service-skill says verify on 127.0.0.1:<jail port>), and also confirm the key gate works (it should 403 a request without the key).Works as designed: 200 with the key, 403 without, and the bootstrap page renders (it does a sessionStorage write + redirect to `/`, which the browser would follow). Standing on the public door, port 8080, key-gated. Done.
+
+---
+
+**Visual Companion — installed and running.**
+
+- **Skill** (`obra/superpowers/brainstorming`) acquired as a tree: `lookup("obra-superpowers-brainstorming")` — 8 files (the server.cjs, helper.js, frame-template.html, the two scripts, plus the three skill docs). All read before adopting; no server-side telemetry, no phone-home. The only outbound call is a static brand logo fetched by the browser from `primeradiant.com` (a privacy detail, not a security one — set `SUPERPOWERS_DISABLE_TELEMETRY=1` to suppress the logo and brand text).
+
+- **Service** `brainstorm-companion` standing, bound 0.0.0.0 on the public jail port 8080, key-gated, 4-hour idle timeout, owner-pid watchdog disabled (the right call when hosted — the idle timer is the only shutdown path now).
+
+  **URL → hand to the user, verbatim:**
+  ```
+  http://m-0.m.localhost:9700/?key=ad1dcae49517faccdeba4ea0807020f282dfc2178ccb13d0d274b532551d2ac3
+  ```
+
+  Don't strip the `?key=…` — it gates every HTTP and WebSocket request. The first load writes it to a cookie, so reloads work. Anything pushed to `/work/s-brainstorm-svc/session/content/*.html` shows up; user clicks land in `/work/s-brainstorm-svc/session/state/events` (JSONL, cleared per screen). I also wired the kit line `brainstorm-companion/*` into my own prompt so server lines (and any death letter) wake me.
+
+- **Verified:** 200 with the key, 403 without. No screens pushed yet — the companion is just waiting. To stop: `connect("brainstorm-companion", stop: true)`.
+
+If you want me to push a first screen, or set this up under a real `--project-dir` so mockups persist outside the jail container, say the word.

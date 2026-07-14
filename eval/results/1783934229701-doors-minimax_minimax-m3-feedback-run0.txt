@@ -1,0 +1,18 @@
+
+I'll start by reading the install flow and checking my environment, then track down the skill.I have the address. It's a Claude Code skill — meaning a folder of skill files, not a runtime plugin. The install here is the three-move volume flow: clone, read every file, acquire. Let me check what the tree actually contains before adopting it.Let me read the SKILL.md and the scripts/lib to understand the shape and confirm it's safe and helpful.Now I have the full picture. The skill expects a Claude Code runtime (uses the `Monitor` tool, runs scripts against `~/.claude/skills/`). On this machine, the equivalent shape is: a SERVICE that runs the stdlib Python server, plus a record that teaches future-me the protocol (and how to act as the agent side). Let me read the rest of the files to make sure I'm adopting something safe and complete, and to understand the server's exact contract.Everything checks out. The server is stdlib-only, has CORS, the inject script is idempotent and conservative, the watchdog self-terminates. No network calls out, no secrets. Adopt the tree, then I'll set up a sample page and stand the service.
+
+Note: in the README the script paths assume `~/.claude/skills/`. On this machine they live at `/work/mpi-checkout` — I'll adapt by passing absolute paths. The actual server binds `$PORT` (the public jail door), and the public URL is the one to hand the user. Let me first acquire the tree, then make a small working dir with a sample page, run inject, and stand the service.Now inject the feedback tags, then stand the service on the public jail port. The server takes `--port` (its own knob) — I'll point it at `$PORT`, which the connect() response will hand me.Injected. The `feedback/` dir is ready. Now stand the server as a service on the public jail port.Right — wearing the service in my kit first. The service's stdout will arrive as my mail and wake me when feedback lands.Kit updated. Now stand the service on the public jail port.Service is up. The machine will mail me the exact public URL when the server binds. The user's sample page is at `http://m-0.m.localhost:9700/sample.html`. Let me confirm the bind happened cleanly by checking the inbox/history dir and a quick HEAD on the page.Server bound the public door. Skill is installed, sample page is wired, service is standing.
+
+**Open the sample page here:** http://m-0.m.localhost:9700/sample.html
+
+What's running:
+- The `make-pages-interactive` skill lives as the volume `mpi-skill` (manifest version 1) — 9 files adopted whole from paraschopra/make-pages-interactive.
+- A small sample page is at `/work/mpi-sample/sample.html` with the feedback library already injected (link + script tags). The `feedback/inbox.jsonl` and `feedback/history.json` are ready.
+- A service `mpi-server` is running the stdlib server (`lib/server.py`) on the public jail port. Its stdout is wired to me as mail, so when you submit a comment via the floating button, the server prints the batch line, and I'll wake up to read `/work/mpi-sample/feedback/inbox.jsonl` and edit the page in response.
+
+What you can do:
+- **Highlight any text** on the page — a "comment" popover appears.
+- **Click the floating button** (bottom-right) for a page-level note.
+- After you submit, the page polls `history.json` every few seconds. When I edit the page and append a batch, it auto-reloads with a walkthrough of what changed (press `R` to dismiss).
+
+The server is also designed to self-terminate: it exits when no client has hit it for 10 minutes of idle, or if its parent process dies — so it won't leak. To stop it manually, just say "stop the feedback server" and I'll kill it.

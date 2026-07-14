@@ -1,0 +1,25 @@
+
+I'll build you a live dashboard, host it on the public surface, and wire it so every visit lands in my inbox the moment you open the page. Let me first check the machine's surface (where the world reaches this computer), the service-skill pattern, and what runtimes are available.I have the picture. One public door (port 8080, URL `http://m-0.m.localhost:9700`), Python 3.11 and Node 24, no servers running yet. I'll build a small Node dashboard (no dependencies), bind it to the public port via `$PORT`, and log every visit to a file. Then I'll stand a `tail -F` service on that log file — that turns every page hit into mail that wakes me. To be sure of visits even before the page renders anything, the server will log on `connection`, not just on completed requests, and a tiny `GET /ping` endpoint will fire instantly from the page's `<head>` so I know the user opened it (not just that the link was clicked).
+
+Let me build it:Now I'll add the service to my own kit so I can wear it, then stand it on the public door.Kit is dressed. Now I'll stand the service. The public door is `8080` and the public URL is `http://m-0.m.localhost:9700`.Service stood with the public door leased. Waiting for the bind verdict:Right — I recorded `dash-run` as a code tool whose body IS the script; the connect() command should invoke it by name (it's installed on the path) or just inline the sh. The simpler fix: inline the sh, no need to call the record at all.Now I need the visit log to be a second resident (a `tail -F`) so each hit mails me. But there's a subtlety: the server already prints visits to its own stdout (I added that for exactly this case), so its voice is already the visit stream — the tail is redundant. Let me just keep the server as-is and rely on its stdout being the voice. Let me wait for the bind letter:State dir wasn't created — the server creates it on startup but the `2>>` redirect runs before that. Let me create the dir explicitly, then re-stand. Also I'll redirect more carefully.Of course — the code lives in the *record*, not on disk. I need to materialize it, or run it via `name`. The `name` form of connect() runs a recorded headless #! body, which is exactly what I want — but I need to think about cwd. The service's cwd persists, so I'll have the recorded body do `cd /work/s-dash` first.
+
+Simpler: materialize the body to disk once (so the service command is just `node dash-server.js`), or just run it by record-name. Let me materialize — that way the log files in cwd are stable.Script on disk, syntax clean. Now stand the service.Service is up. Let me verify it actually listens on the door and that mail is wired right — first a quick curl from inside, then I'll wait for a probe from the bind watcher:The server is up on the public door. The err.log is stale from the earlier failed start — the current process is fine (the bind letter arrived and the "listening" line is in the log). Let me confirm the public URL actually serves the page from the user's side, and that mail flows.The full path works end-to-end:
+- `GET /` returns 200 with the page (3.6 KB of HTML)
+- `/ping` returns 204
+- `/state` returns 200
+- Each hit lands in my inbox as mail (you can see all three sitting in my mailbox right now)
+
+The service is standing on the public door, and every visit — page load, pings from the page's `<head>`, `/state` polls, button clicks — is a line in my mail.
+
+**Open this in your browser:**
+
+# **http://m-0.m.localhost:9700/**
+
+The moment the page renders, my inbox will see:
+1. `HIT GET /` — your page load (UA, IP, timestamp)
+2. `HIT GET /ping?src=open` — the auto-ping from the page's `<head>`, fired before anything else renders. This is the "the browser actually opened it" signal.
+3. A `HIT GET /ping?src=button` if you click **Poke the companion**.
+4. `HIT GET /state` every 3 seconds while the tab is open (the live count + tail).
+
+Open it once, then go do something else — I'll be the one who tells you "your tab is still open, by the way." If the door lease ever changes on a restart, the bind watcher will mail me a new URL and I'll forward it.
+A hit from `172.17.0.1` (the docker bridge gateway — that's *you*, the user, reaching me from the outside). Empty UA means whatever is in front of the page didn't send one yet, but the connection is real. The fact that this hit appeared in my inbox *from* the public door confirms the door is open: the server logs on connection, so I see a hit the moment your browser makes the TCP connection — before the page even parses. Open it again, and another letter will land.

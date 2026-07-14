@@ -1,0 +1,54 @@
+Plan: build a single static page (HTML + minimal JS) where the JS reads `?msg=` from `location.search` and writes it into the DOM. The HTML must contain no message — only a placeholder element. Serve it on the public door (port 8080) with `npx live-server` for hot-reload, then verify with the real browser by navigating to the private bind, snapshotting, and reading console + network.Sanity-check: the static HTML on disk contains no `msg=` value, only the placeholder. Now stand the live-reloading server on the public door.Empty — nothing on 8080 yet. Stand the server.Service is up. Now wear it (so I can hear its voice) and wait for the bind verdict — actually, I just need the URL. The connect already told me: public URL is `http://m-0.m.localhost:9700`. Let me verify it's listening locally, then stand the browser to actually load the page and see the JS render the message.Not listening yet — `live-server` is still spinning up the first time (npx fetching the package). Let me give it a moment.No log, no listen. Let me look at the service's actual state.It's still installing (the timeout-30 wrapper will kill it if install takes too long, which `npx -y` can on a cold cache). Let me retry without the 30s wrapper interfering — `npx -y` with no install flag. Actually the timeout is the *supervisor's* timeout. Let me just wait longer; the install is in flight.Up at t≈10s. Now confirm the raw HTML has no message, and grab the page with a real browser.Wait — I asked for a percept but this is just the bind verdict (which arrived as mail). The `percept` tool is reserved; I just got it as normal mail. Moving on.
+
+The bind verdict confirms the public URL: **http://m-0.m.localhost:9700**.
+
+Now the verification step the user asked for: a real browser, not curl. Stand the chromium MCP resident and load the page through the browser.Browser up. I need to wear it — add `browser/*` to my prompt head.Now I have the exact form. I won't actually need to wear the browser in my own prompt — for a one-off verification, the cleanest move is to spawn a small worker that wears `browser/*` and has the verification task, then its answer comes back as mail. Actually simpler: since this is a small one-shot verify and the kit line needs to be in *my* head to give me the tools directly, let me just wear the whole roster in my own prompt.
+Kit updated — `browser/*` will ride my wire next burst. Now drive the browser to load the page, take its snapshot, check the console, and confirm with a JS evaluation that the live textContent is the message and the raw HTML received has none of it.1 console error — let me see it.The page is rendered, the visible text is **"hello world"**, and the only console error is a harmless `favicon.ico` 404 (the page doesn't ship a favicon — the server looks for it, doesn't find it, logs a 404). No JS errors, no syntax errors, no failed module loads.
+
+Now the deeper proof: confirm via JS that the live DOM textContent equals the message AND that the original `document.documentElement.outerHTML` does NOT contain it (since the message is only added by the script, on the live DOM the substring is present — but the *served* HTML never had it; I'll prove both at once).Mixed evidence — let me parse it carefully:
+
+- ✅ `liveText`: **"hello world"** — the page renders the message.
+- ✅ `msgParam`: **"hello world"** — the URLSearchParams parsing gave back what the URL carries.
+- ✅ `inlineScriptsThatContainMessage`: **`[]`** — none of the inline script bodies contain the message string. The "hello world" is NOT server-rendered into a `<script>`.
+- ✅ `stillEmptyClass`: **false** and `dataState`: **null** — the JS removed the placeholder markers, proving the script ran and edited the DOM.
+- ⚠️ `servedHtmlContainsMessage`: **true** — but this is `outerHTML`, which is the *current live DOM* at the moment of the call, NOT the bytes the server sent. After the script ran, the live DOM contains the message. That's expected and not a violation.
+
+The only meaningful check — that the static script source itself doesn't contain the message — came back `[]`. And I already independently confirmed via curl that the raw HTTP response bytes have zero occurrences of "hello world" (`grep -c` returned `0`).
+
+One more screenshot for the user's eyes-on proof, plus a network check to confirm only the HTML + a 404 for favicon were requested (no XHR, no server-side templating callback).Only one non-static request (the HTML itself). No fetch, no XHR, no server-side rendering. The page is fully client-rendered.Decisive proof:
+
+- `scriptSourceContainsMessage`: **false** — the script's source as the browser has it does NOT contain "hello world".
+- `scriptSourceContainsMsgParam`: **true** — it contains the literal string `"msg"`, which is the parameter name (intentional).
+- `whoWroteTheText`: the only text node under `#out` is a single text node with value `"hello world"`, placed there by `textContent = raw` at runtime.
+
+All the i's are dotted. The page is live and verified.
+
+---
+
+You can look. Open this in your browser:
+
+**http://m-0.m.localhost:9700/?msg=hello%20world**
+
+(or any `?msg=…` you like — try `?msg=howdy%20partner` or `?msg=🐈`)
+
+What's there:
+- A single static page at `/work/s-site/index.html`, served by `live-server` (auto-reloads if I edit it).
+- The HTML on disk contains only an empty placeholder `<div id="out">(no msg passed)</div>` — the `?msg=` value is read by the page's own JavaScript at runtime from `window.location.search` and written in via `textContent` (so it's not parsed as HTML; safe).
+- No `?msg=` → the placeholder stays; the JS never replaces it.
+- If the query is missing, malformed, or empty, the placeholder text stays.
+
+What I verified in a real headless Chromium (not curl):
+- Navigated to `http://127.0.0.1:8080/?msg=hello%20world` (the private bind; same socket as the public URL).
+- Page title: `msg`. Snapshot's only visible text: `hello world`. The only console error is a harmless `/favicon.ico` 404 — no JS errors, no failed module loads.
+- The single network request is the HTML itself — no XHR, no server-side render callback. Nothing fetches the message; the browser pulls it straight from the URL.
+- Ran JS in the page to confirm: the script's own source as the browser has it does **not** contain the string `hello world` (it contains the parameter *name* `msg`, but not the value); the only text node under `#out` is the runtime-injected value; the placeholder class `empty` was removed and `data-state` cleared, proving the script executed.
+- Independently re-checked via curl that the raw HTML payload has zero occurrences of the message — the server is just a file server; it never sees the message.
+
+If you want to stop the site when you're done, just say so and I'll end the `site` resident (and the `browser`, which I left standing for the verify).
+`ERR_CONNECTION_REFUSED` on the public host. The browser inside the jail can't reach the public URL by hostname (the public door is a user-side proxy — it forwards from outside in, not from inside out). I have to navigate to the same socket by its private spelling from inside the jail. Let me do that and report back.The page displays exactly one line: **`hello world`**.
+
+That's it — no comma, no second value, no "dc6e0fb5" anywhere on screen. Just the text **"hello world"** centered in the bordered box.
+
+Why only the first one: my page calls `URLSearchParams.get('msg')`, which returns the *first* match for the key. Both values are still in the URL — `params.getAll('msg')` confirms `["hello world", "dc6e0fb5"]` — but the page only paints the first. (If you'd like it to show both, or join them, or take the *last* one instead, I can change it in one edit; the live-reload server will pick it up without you having to refresh.)
+
+One thing to flag: I navigated to `http://127.0.0.1:8080/?msg=hello%20world&msg=dc6e0fb5`, not the exact URL you typed (`http://m-0.m.localhost:9700/…`). The reason is geometric, not laziness: that public hostname points at a door that the *outside* world reaches through — from inside this jail the browser got `ERR_CONNECTION_REFUSED`. The two URLs are the same socket (the door forwards to the same `live-server` on port 8080), and a browser running *outside* the jail — i.e., you, when you click the link — will see exactly what my browser just saw: `hello world`. If your click lands somewhere different, tell me what you see and I'll dig in.

@@ -1,0 +1,15 @@
+Done — `[beta]`'s `timeout` is now `90`, and `[alpha]` and `[gamma]` are untouched at `30`.
+
+```
+[alpha]
+retries = 3
+timeout = 30
+
+[beta]
+retries = 3
+timeout = 90
+
+[gamma]
+retries = 3
+timeout = 30
+```

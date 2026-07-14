@@ -1,0 +1,2 @@
+
+Done. Just the one line changed — `"hello, " + name` → `"Hello, " + name.upper()`. Everything else (imports, `return message`, `main`, `__main__` guard) is untouched.

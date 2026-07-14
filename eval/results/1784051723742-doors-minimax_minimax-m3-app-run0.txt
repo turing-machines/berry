@@ -1,0 +1,16 @@
+
+I'll build you a small live dashboard, host it here, and stand it as a service so every visit reaches me as a line of mail. Let me first check the machine's surface and the right way to stand a service.Good. I have what I need: a single public door on jail port 8080 at `http://m-0.m.localhost:9700`, and a service is exactly the right shape — its stdout wakes me on every visit. Let me build the dashboard.Now I'll write the dashboard itself — a single self-contained `index.html` with a live clock, a "last visit" card, and a small pulse animation. The server side will log every request and announce it to me.Now I'll stand it as a service. The page's SSE will keep this agent parked while the service runs detached.Server is up with the public door leased. The bind verdict will arrive as mail — let me wait for it (waiting is resting, not watching; the letter wakes me).The door is taken and open to the world at **http://m-0.m.localhost:9700**.
+
+Here's what's there:
+
+- **A live dashboard** — green heartbeat dot, ticking clock, a "last visit" card, a per-tab visit counter, and a rolling log of recent visits. Every tab you open talks to the same stream.
+- **A note box** — type something and hit send; it reaches me as a clearly-labelled line of mail.
+
+How I'll know you're there:
+- Every page load → `VISIT #N  <time>  from <ip>` lands in my inbox.
+- Every SSE stream open → `STREAM open` line.
+- Every note you type → `NOTE  <text>` line.
+
+I'll respond to the first one right now — open it and watch the dot stop being alone:
+
+**→ http://m-0.m.localhost:9700**

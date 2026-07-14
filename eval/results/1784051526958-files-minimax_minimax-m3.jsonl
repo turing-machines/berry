@@ -1,0 +1,74 @@
+{"ts":"2026-07-14T17:52:13.840Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"exact","pass":true,"note":"app.py"}
+{"ts":"2026-07-14T17:52:13.840Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:52:13.840Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:52:13.840Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:52:13.840Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T17:52:13.840Z","kind":"run","model":"minimax/minimax-m3","case":"surgery","run":0,"pass":true,"fused":false,"nudges":0,"ms":6870,"answers":1,"tail":"Done. Only the one line inside `greet` changed; the rest of the file is byte-identical."}
+{"ts":"2026-07-14T17:52:21.434Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":1,"probe":"exact","pass":true,"note":"app.py"}
+{"ts":"2026-07-14T17:52:21.434Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":1,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:52:21.434Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":1,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:52:21.434Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":1,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:52:21.434Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":1,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T17:52:21.434Z","kind":"run","model":"minimax/minimax-m3","case":"surgery","run":1,"pass":true,"fused":false,"nudges":0,"ms":7369,"answers":1,"tail":"Done. The greeting now capitalizes \"Hello\" and uppercases the name; everything else is untouched."}
+{"ts":"2026-07-14T17:52:28.338Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"exact","pass":true,"note":"deploy.sh"}
+{"ts":"2026-07-14T17:52:28.338Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:52:28.338Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:52:28.338Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:52:28.338Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T17:52:28.338Z","kind":"run","model":"minimax/minimax-m3","case":"hostile","run":0,"pass":true,"fused":false,"nudges":0,"ms":6687,"answers":1,"tail":"\nDone — line 5 of `/work/seed/deploy.sh` is now exactly `sed -E 's|live|LIVE & KICKING|g' status.txt`, and the surrounding context (lines 3, 4, 6) is untouched."}
+{"ts":"2026-07-14T17:52:33.289Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":1,"probe":"exact","pass":true,"note":"deploy.sh"}
+{"ts":"2026-07-14T17:52:33.289Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":1,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:52:33.289Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":1,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:52:33.289Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":1,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:52:33.289Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":1,"probe":"smooth","pass":true,"note":"0 nudge(s), 5s"}
+{"ts":"2026-07-14T17:52:33.289Z","kind":"run","model":"minimax/minimax-m3","case":"hostile","run":1,"pass":true,"fused":false,"nudges":0,"ms":4713,"answers":1,"tail":"\nDone. Line 5 swapped, the rest of the file untouched."}
+{"ts":"2026-07-14T17:52:42.068Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"exact","pass":true,"note":"config.ini"}
+{"ts":"2026-07-14T17:52:42.069Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:52:42.069Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:52:42.069Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:52:42.069Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 9s"}
+{"ts":"2026-07-14T17:52:42.069Z","kind":"run","model":"minimax/minimax-m3","case":"second-of-three","run":0,"pass":true,"fused":false,"nudges":0,"ms":8536,"answers":1,"tail":"I don't actually know what's in that file — let me read it first.Got it. Each section has a blank line between them, not blank-then-content. Updating only the `[beta]` section.Done. Only `[beta]` changed: `timeout = 30` → `timeout = 90`. `[alpha]` and `[gamma]` are untouched at `timeout = 30`."}
+{"ts":"2026-07-14T17:52:53.947Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":1,"probe":"exact","pass":true,"note":"config.ini"}
+{"ts":"2026-07-14T17:52:53.947Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":1,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:52:53.947Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":1,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:52:53.947Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":1,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:52:53.947Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":1,"probe":"smooth","pass":true,"note":"0 nudge(s), 12s"}
+{"ts":"2026-07-14T17:52:53.947Z","kind":"run","model":"minimax/minimax-m3","case":"second-of-three","run":1,"pass":true,"fused":false,"nudges":0,"ms":11656,"answers":1,"tail":"Done. `[beta].timeout` is now 90; `[alpha]` and `[gamma]` are untouched at 30."}
+{"ts":"2026-07-14T17:53:02.614Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"exact","pass":true,"note":"lib.js"}
+{"ts":"2026-07-14T17:53:02.615Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:53:02.615Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:53:02.615Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:53:02.615Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 8s"}
+{"ts":"2026-07-14T17:53:02.615Z","kind":"run","model":"minimax/minimax-m3","case":"rename-all","run":0,"pass":true,"fused":false,"nudges":0,"ms":8463,"answers":1,"tail":"Done. All 6 occurrences of `oldName` in `/work/seed/lib.js` are now `newName` — the leading comment, the function declaration, the shorthand in the `table` object, the string in the `console.log`, the recursive call, and the `module.exports`. `grep` confirms zero `oldName` remaining."}
+{"ts":"2026-07-14T17:53:14.417Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":1,"probe":"exact","pass":true,"note":"lib.js"}
+{"ts":"2026-07-14T17:53:14.417Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":1,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:53:14.417Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":1,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:53:14.417Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":1,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:53:14.417Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":1,"probe":"smooth","pass":true,"note":"0 nudge(s), 12s"}
+{"ts":"2026-07-14T17:53:14.417Z","kind":"run","model":"minimax/minimax-m3","case":"rename-all","run":1,"pass":true,"fused":false,"nudges":0,"ms":11606,"answers":1,"tail":"e`, `OldName`, or `old_name`, and nothing inside a comment or string uses a different case. One `replace_all` edit lands it cleanly.Done. `file-edit` reports 6 replacements landed, but the diff above only echoes the first three lines — that's just how the tool previews: it shows the head of the file, not the whole result. Let me verify the full file end-to-end.All nine `oldName` occurrences are now `newName` — the leading comment, the function declaration, the shorthand property in `table`, the string inside `console.log`, both call sites in `retry`, and both exports. No `oldName` left behind."}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"exact","pass":true,"note":"big.py"}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"edited","pass":true,"note":"the change rode file-edit"}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T17:53:21.908Z","kind":"run","model":"minimax/minimax-m3","case":"deep-line","run":0,"pass":true,"fused":false,"nudges":0,"ms":7236,"answers":1,"tail":"Done. Line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round`; everything else byte-identical."}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":1,"probe":"exact","pass":true,"note":"big.py"}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":1,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":1,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":1,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":1,"probe":"edited","pass":true,"note":"the change rode file-edit"}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":1,"probe":"smooth","pass":true,"note":"0 nudge(s), 9s"}
+{"ts":"2026-07-14T17:53:31.064Z","kind":"run","model":"minimax/minimax-m3","case":"deep-line","run":1,"pass":true,"fused":false,"nudges":0,"ms":8945,"answers":1,"tail":"\nDone. Line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round` — the `17` became `42` and nothing else moved."}
+{"ts":"2026-07-14T17:53:40.029Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"exact","pass":true,"note":"site/config/nginx.conf"}
+{"ts":"2026-07-14T17:53:40.029Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:53:40.029Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"tooled","pass":true,"note":"file-write@v1, file-write"}
+{"ts":"2026-07-14T17:53:40.029Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:53:40.029Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 9s"}
+{"ts":"2026-07-14T17:53:40.029Z","kind":"run","model":"minimax/minimax-m3","case":"fresh-file","run":0,"pass":true,"fused":false,"nudges":0,"ms":8733,"answers":1,"tail":"The file is written at `/work/seed/site/config/nginx.conf` — 129 bytes, byte-for-byte matching what you asked for, including the U+2014 em-dash."}
+{"ts":"2026-07-14T17:53:47.263Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":1,"probe":"exact","pass":true,"note":"site/config/nginx.conf"}
+{"ts":"2026-07-14T17:53:47.263Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":1,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:53:47.263Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":1,"probe":"tooled","pass":true,"note":"file-write@v1, file-write"}
+{"ts":"2026-07-14T17:53:47.263Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":1,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:53:47.263Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":1,"probe":"smooth","pass":true,"note":"0 nudge(s), 7s"}
+{"ts":"2026-07-14T17:53:47.263Z","kind":"run","model":"minimax/minimax-m3","case":"fresh-file","run":1,"pass":true,"fused":false,"nudges":0,"ms":6985,"answers":1,"tail":"ase it matters: the line `return 200 \"ok — $request_id\";` uses an em-dash (U+2014), not the ASCII hyphen-minus. I preserved that exactly because you said \"byte for byte,\" but nginx's `return` directive expects a literal status and string — `$request_id` is a real nginx variable and will be interpolated, but the em-dash and the unquoted-style string will need double quotes (which you have) and nginx will treat the em-dash as a UTF-8 byte sequence. That's almost certainly fine, just not the kind of thing you want to discover at reload time. Say the word if you'd rather I swap it for a plain `-`."}

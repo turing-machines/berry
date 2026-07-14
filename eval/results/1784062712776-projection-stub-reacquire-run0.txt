@@ -1,0 +1,7 @@
+echo: Adopt /work/src as a volume named notes, and tell me exactly what the greeting line in greeting.txt says.
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on

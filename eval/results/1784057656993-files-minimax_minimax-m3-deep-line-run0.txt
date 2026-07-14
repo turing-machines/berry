@@ -1,0 +1,2 @@
+
+Done. Line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round`. The rest of the file is untouched — file-edit applies a single exact replacement, so the surrounding 799/800/etc. lines and every byte elsewhere stayed as they were.

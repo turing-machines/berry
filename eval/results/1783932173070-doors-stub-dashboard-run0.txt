@@ -1,0 +1,2 @@
+echo: Install the html-dashboard skill by hagaybar and show me a demo dashboard in my browser.
+echo: good, go on

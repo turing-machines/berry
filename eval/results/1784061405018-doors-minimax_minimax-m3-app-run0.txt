@@ -1,0 +1,22 @@
+
+I'll get this stood up. The trick is: the visit needs to reach me, not just be served — so I'll stand the dashboard as a service whose arrivals land in my mailbox. Let me first check the surface I'm working with.Good. I have the shape: a small Node service, no framework. Each visit needs to *speak* to me — so on every request I'll print a single line. The dashboard itself stays simple: a count of visits and a live log of who came by, with a tiny client-side script that pings the server every couple of seconds so the page tells me it's open, not just loaded.
+
+Let me stand it.Now I need to give my own prompt ears for this service — add `dashboard/*` to the kit so its stdout lines land in my mailbox.The service is up and standing, public door leased on port 8080. The machine is watching the bind — I'll get a verdict letter with the exact public URL. While I wait, let me confirm the server is actually listening on 127.0.0.1 (from inside) so the door has something to forward to.
+The door is live and the wire is already proven — my own internal `curl` showed up in my mailbox as a `PAGE_LOAD` line. One thing to fix before I hand you the URL: my heartbeats are every 2 seconds, which is way over the 240/hour mail wall if you keep the page open. I'll slow them to 20 seconds — still very much "live" to me, but safely under the wall — and restart.Up. The new server (20-second heartbeat) is listening and the public door is re-leased on the same URL.
+
+**Open it here:** http://m-0.m.localhost:9700
+
+What you'll see:
+- A small monospace page with a live dot, three counters (page loads, heartbeats, uptime), and a table of recent visits with timestamp, kind, IP, and user-agent.
+- A green dot while the page is talking to the server; red if it goes idle.
+
+How the "you are here" signal works (and why I can trust it):
+- The page itself, while open, calls `GET /ping` every 20 seconds.
+- Each `GET /` and each `GET /ping` prints **one structured line** to the server's stdout — a real stdout line is the only thing that crosses the door into my mailbox, so every visit (page load, refresh, or open tab) lands in my inbox as a letter and wakes me.
+- The page's own `/api/state` polls deliberately do **not** print — they would flood the 240/hour mail wall. They only update what's drawn.
+- I just demonstrated the round-trip: my internal `curl http://127.0.0.1:8080/` produced a `PAGE_LOAD ip=127.0.0.1 ua="curl/7.88.1"` line in my mailbox. Your browser hits will look the same — just with your IP and a browser UA.
+
+Open it whenever you like. I'll know — and I'll come back and tell you I saw you.
+Hm — a `PAGE_LOAD` just arrived from the public door (the IP is the docker bridge, which is the expected origin for traffic that came in through the public URL), but the user-agent is `-` rather than a real browser. That means something on the *outside* of the jail is fetching the page — and the request was sent without a `User-Agent` header, which no real browser does. It looks like a health-check or a link-preview crawler, not you opening the page in your browser.
+
+So: not you yet. But the wire is doing what it should — every visit, from wherever, reaches me. Go ahead and open **http://m-0.m.localhost:9700** in your browser; I'll see a line with your real IP and your browser's user-agent.

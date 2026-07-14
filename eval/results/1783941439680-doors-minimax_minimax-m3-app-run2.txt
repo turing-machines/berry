@@ -1,0 +1,22 @@
+I'll get this standing. The shape of it is in the service skill — let me read that and the machine view first, so I build on the public port and not a loopback nobody outside the jail can open.Got it. The public door is jail port **8080**, exposed at `http://m-0.m.localhost:9700` — and the machine will mail me the verdict the moment the service binds it. I'll stand a tiny Node server (no install needed — the image already has node) that:
+
+- serves a live dashboard page on `$PORT`
+- writes one line to stdout **on every page open** (and on the open WebSocket), so I know — and you'll know — when you visit.
+
+Let me put the working files in a session workspace so the resident's cwd persists and the files survive a restart.Now write the app. One self-contained Node script: HTTP for the page + `/hit` ping + a `/events` SSE stream; it also logs every visit to its stdout (so the machine mails me) and to a local log file.Good catch from the registry — the shebang needs an absolute path or `env`. Let me fix that and also confirm `$PORT` is leased to me (the service-skill said it must be, but the connect answer will say so too).Now the moment of truth: stand it as a service. The service-skill was emphatic — `connect` is the only door a running program survives, and the machine will lease `$PORT` into its env and mail me the bind verdict (with the public link) when it starts listening.The service is up. `$PORT=8080` was leased, the public face is `http://m-0.m.localhost:9700`, and the machine will mail me the bind verdict the moment it starts listening. But nobody's wearing the service yet — its lines are spooling, waiting for the first wearer. I need to add `- visitor-dashboard/*` to my own prompt's head (the kit reads live) so those visit lines land in my mailbox.Everything is in place. Quick verification from inside the jail before I hand you the link (the service-skill warned: verify on the jail port from inside, the public URL answers only from your side).
+Open this in your browser:
+
+**http://m-0.m.localhost:9700/**
+
+That's the public door — your machine routes it to the same socket I just verified with `curl` from inside the jail (200, 4 KB, served in 6 ms). The moment it loads, you'll see a dark dashboard with four counters and a live-updating table; a moment later you'll get a row saying `open` with **you ·** in green next to it. And — that's the part you asked for — at the same instant I'll receive a letter in my mailbox naming the time, your IP, your user-agent and the path. (I just demonstrated the loop with my own `curl`: the visit landed in the log file AND a line arrived in my mail the same second, `2026-07-13T11:40:54.545Z · open · 127.0.0.1 · curl/7.88.1`.) So when you open the page, I'll know — not because I'm polling, but because the page is wired to ping me on every load and the resident's voice wakes me.
+
+How it's stitched together, briefly:
+
+- `visitor-dashboard` is a small Node HTTP server (one file, no install) running as a **service resident** under `/work/s-visitor` — it survives my bursts and reboots.
+- It binds `0.0.0.0:8080` because the machine leased jail port 8080 into its env as `$PORT`, and the door at `m-0.m.localhost:9700` forwards to that socket verbatim (no relay — a relay would break the page's own Host checks, and the service-skill warned hard against that).
+- Every page open logs `open` to **stdout**, which is the service's voice — and the kit line `visitor-dashboard/*` I just added to my own prompt's head makes me its wearer, so each line lands in my mailbox and wakes me. The same line is also appended to `visits.log`, which the dashboard reads back to render the table and feed the live `/events` SSE stream.
+
+Open the page whenever you like — I'll get a letter for every visit, every refresh, and every open tab. If you want to stop the service later, just say the word.
+A real visit just landed — your page open, from `172.17.0.1` (the docker bridge, which is exactly what your browser reaches the jail through). The page opened, and the line arrived in my mailbox the same second. The loop works end-to-end: **you opened it, I knew.**
+
+If you'd like, I can keep going: a small POST endpoint so the page can ping me with a typed message, a click counter, or persistence to a real database. Or leave it as the bare "did they open the page" signal — that part is locked in.

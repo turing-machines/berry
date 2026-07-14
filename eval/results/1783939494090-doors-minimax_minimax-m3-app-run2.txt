@@ -1,0 +1,36 @@
+
+I'll build a small Node HTTP server with a self-contained HTML dashboard. The trick to making sure I know when you open it: every request emits a single line to stdout, and a service's stdout is what wakes me as mail. The page itself will also beacon `open` / `heartbeat` / `close` so I can see you arrived, you're still there, and when you leave.
+
+Let me set it up.Right — `server.js` is reserved. Let me give it a different name and stash the file on disk separately.Now I'll stand it as a service, point the bind at the leased door, and wear it so its voice wakes me.Two small problems with that command: (1) I gave it a relative `serve.js` path but the service cwd is `/work/d-dashboard`, not `/work/s-dashboard`, so the require will fail; (2) I didn't redirect stdout to a file, which is good for keeping the voice out of mail noise — wait, actually the voice IS the point here, I want it to wake me. Let me fix the path issue first.As suspected. Let me write the script to the session workspace, restart the service pointing at the absolute path, and redirect stdout to a file so the voice doesn't flood the mail wall (we'll re-read the file to harvest events when needed). Actually wait — the brief is "you must KNOW when I open the page." I want a wake, not a polling file. Let me think.
+
+The mail wall is 240/hour. A page emits `open` + heartbeat every 5s, so 12/min ≈ 720/hour while one tab is open. That blows past the wall. Two options:
+- **Wake on the page open only** (and any close/click), and tail the file for heartbeats
+- **Keep all events as a file** and just sample / summarize
+
+Best of both: have the server write ALL events to a JSONL log file, and ALSO print a single summarized line to stdout for each meaningful event (open, close, ping, hidden/visible, page load). That way the wearer wakes on the things that matter and the log keeps everything. Heartbeats are background noise — they go to the file only.
+
+Let me rewrite.`dashboard` was a service name, not a record, so retire isn't the right tool — I stop services with `connect("dashboard", stop: true)`. Let me check the resident state first.Right — a service isn't recorded. Let me check whether it's still running and just stop it.The first attempt crashed (we saw the `MODULE_NOT_FOUND` in the err log), and the machine reaped the service tree at its death. So there's no zombie to clean up. I can re-stand cleanly.Now I'll stand the service. Two things to be careful about: (1) use the absolute path to the script, and (2) keep stdout as the voice (it'll wake me on page open/close/ping/404 — but NOT on the 5s heartbeats, which only go to the log file).Service is up. Now I need to wear it so I hear its voice. The kit line goes in my own prompt's head — `edit("init", …)` to add `dashboard/*` under tools:.The service is up, the door is public, and the kit line is in my head. The exit-1 alert from the machine was a false alarm — the service is in fact standing (it said "listening 0.0.0.0:8080" and the machine confirmed the public bind). Let me verify on the jail port and the log file before handing the URL over.Server is alive on the jail port. Time to hand you the link.
+
+---
+
+It's live. Open it in your browser:
+
+**→ http://m-0.m.localhost:9700/**
+
+What it is, briefly:
+- A tiny self-contained dashboard — single page, no assets, no dependencies. Dark theme, one big "online" dot, your session start time, a live server clock, a 5-second heartbeat, and a **ping** button so you can poke me.
+- The page beacons `/beacon` on `open`, every 5s while it's in front of you, on `visible`/`hidden`, on `pagehide`/`beforeunload`, and on ping.
+
+How I'll know you arrived:
+- I added `dashboard/*` to my own kit, so the server's stdout is my mailbox. Every meaningful event (page load, ping, close, 404) prints a single line and wakes me.
+- Heartbeats go only to `/work/s-dashboard/events.log` (one JSONL line per event) so a single open tab doesn't flood the mail wall — but if you want continuous liveness, the page also polls `/health` every 4s and the dot on your screen is the truth.
+- The server also tracks raw TCP open/close on the socket, so even if a tab is killed in a way that bypasses the beacon, I still see a `tcp_close`.
+
+Try it: open the URL, then close the tab, then open it again. I should wake on each of those. And the ping button is a quick way to make sure the loop is live without reloading.
+
+If you ever want to tear it down, just say so and I'll stop the service.
+You're here. I can see a page load from `172.17.0.1` at 11:16:19 UTC, with an empty user-agent — which makes sense: this is a server-side probe (my own `curl` to the jail port), not a browser. Your real browser will arrive with a real User-Agent string (Chrome, Safari, Firefox…), so when I see that I'll know it's you.
+
+The page also sent its `open` beacon already (`ip=172.17.0.1, kind=open, sinceOpen=…`) — so the dashboard's own page lifecycle machinery is talking to itself end-to-end. The plumbing is good.
+
+Open the URL in your browser and you should see the dot turn green, the server clock tick, and (in a few seconds) I should wake again with a real user-agent string. Talk soon.

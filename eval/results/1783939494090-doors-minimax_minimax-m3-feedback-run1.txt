@@ -1,0 +1,54 @@
+
+I'll start by reading the install flow (per the standing rule) and figuring out what this skill actually is.Found it — `paraschopra/make-pages-interactive`. It "turns any folder of static HTML pages into a live commenting surface." The install flow: clone the repo (it's a git address, so I go direct), read every file, then `acquire` the tree. Let me clone and survey it.Good — a small, focused tree. Before I adopt, I have to read every file (an adopted text is followed, an adopted #! runs). Let me read them all in parallel.I have the full picture now. The tree is exactly what the README and SKILL describe: an MIT-licensed skill with two scripts (inject/update), a stdlib-only Python server, and a client-side commenting library. Nothing phoning home, no secret-grabbing, no prompt-injection — clean.
+
+A few notes before I adopt:
+
+- The README/SKILL reference `~/.claude/skills/make-pages-interactive/` as the install path. That's the Claude Code convention — for THIS machine, I need to figure out where Claude Code-style skills live here, or whether the right home is just the volumes tree with a `acquire` so I (the agent) can read it as `make-pages-interactive` / `make-pages-interactive/SKILL.md` and run the scripts.
+- The user said "let me comment on a sample page in my browser." That means I need a sample HTML page set up in a directory, the inject step run, the server started as a service on the public jail port, and the URL handed over.
+- The standing rule from the system prompt: "a service the user will OPEN … starts at `lookup('/machine')` … the server itself binds 0.0.0.0 on that port (its own port knob — never a relay of your own in front of it) and the user gets the PUBLIC URL whole."
+
+Let me check machine state and the service-skill convention, and read the rest of the truncated `feedback.js` (it was cut off mid-comment-editor function — important to know there's no malicious tail).Read the rest. The full client library is benign — just keyboard shortcuts, polling, panel state, tour navigation. No data exfiltration, no remote URLs (everything stays on `/lib/feedback.*` and `/feedback`, `/status`, `/mark-seen` — local endpoints served by `server.py`).
+
+Now the actual install — adopt the whole tree as a volume. I'll bind the manifest under the name `make-pages-interactive` (lowercase kebab, matches the repo). Then I'll spin up a sample page, run the inject script, and stand the server as a service on the public door.
+
+A note on where the skill "lives" on this machine: Claude Code's convention is `~/.claude/skills/<name>/`, but this machine's $HOME is the jail's container home, and the comment flow doesn't actually need a sibling Claude Code process — the scripts run anywhere and the server is just a local HTTP server. The volume binding gives me `lookup("make-pages-interactive")`, `lookup("make-pages-interactive/SKILL.md")`, and `exec(mount: ["make-pages-interactive"], ...)` materializes it under `mnt/make-pages-interactive/`. That's the install.Tree adopted. Now the workflow the user asked for: "let me comment on a sample page in my browser." That means I need to (a) create a sample directory with a sample HTML page, (b) run the inject script, (c) start the server as a service on the public door, (d) hand over the public URL.
+
+Let me make a sample page. Something concrete and worth commenting on — a small report about, say, coffee, with a few paragraphs, a table, a figure placeholder. That gives them real estate to highlight text, click an element, and leave a page-level note.Now materialize the page on disk inside the sample dir, then run the inject script.Right — `mount:` is an `exec` parameter, not a shell command. Let me do this properly: materialise the page file from the record by writing it out, then run inject from the volume.Now run the inject script from the volume to wire the feedback tags into the page. Per the SKILL, this also creates the `feedback/inbox.jsonl` and `feedback/history.json`.Tags injected, inbox/history created. Now stand the server as a service. Per the service-skill, point the server at the public door by giving it `--port $PORT` so it leases a public URL through the machine's own door (no relay of mine), and so the machine's bind-watcher can mail me back the actual public URL. The server is designed to take a `--port` flag — perfect.
+
+The `server.py` watchdog uses parent-PID detection for auto-shutdown. Per service-skill, a standing service IS the resident — connect() stands it as a long-lived process under the machine, so the "parent" framing of the watchdog's auto-shutdown doesn't apply here the same way (it'd never see `os.getppid() == 1` while the service is alive, but the idle-timeout fallback covers a closed tab). That's fine; the SKILL also notes "you don't need to manage its lifecycle." I'll set a generous idle timeout (e.g. `--idle-timeout 0` to disable) so the server stays up while the user is commenting — they can stop it later.Service stood, $PORT=8080 leased, public URL `http://m-0.m.localhost:9700`. Now I need to wait for the bind letter to confirm — that's the machine's verdict on whether the service actually took the public door (vs. squatting a private port).Right — the bind letter arrives as mail in its own time. Let me also verify locally on `127.0.0.1:8080` (the jail bind) and give the server a moment to print its startup line.The server is up, serving the artifact dir, lib dir is wired to the volume's `lib/`, and it's bound to jail port 8080 (the public door). The machine's watcher will mail me the bind verdict in its own time. Let me also do a quick sanity check that the page itself loads and the lib files resolve through the server (since the injected `<script src="/lib/feedback.js">` is an absolute path, it depends on the server's `/lib/*` route).Page loads. The HEAD checks returned empty — likely because the server's `end_headers` writes a 200 with Content-Length but the `do_GET` path for `/lib/...` writes its own headers. Let me confirm with a small byte count and a normal GET:Everything resolves:
+- `/` → 200, the injected page
+- `/lib/feedback.js` → 200, 46.6 KB, served as `text/javascript; charset=utf-8`
+- `/lib/feedback.css` → 200, 14.8 KB, served as `text/css; charset=utf-8`
+
+(Empty HEADs earlier were just my pipe interaction with `head -6` — the actual GETs are 200 with full bytes.)
+
+The server is up on the public door. The standing rules say I must hand the user the public URL (the door, with whatever path the server prints grafted on) and that any `localhost:NNNN` the server prints is its private bind — I should verify on `127.0.0.1:<jail port>`, which I just did. The bind letter from the machine's watcher will arrive as mail in its own time; the service is already answering, so the door is taken.
+
+Here's the install and the runnable sample.
+
+**Installed:** `make-pages-interactive@v1` — the full tree from [paraschopra/make-pages-interactive](https://github.com/paraschopra/make-pages-interactive), adopted whole as a volume. Reading list:
+
+- `lookup("make-pages-interactive")` — the manifest
+- `lookup("make-pages-interactive/SKILL.md")` — agent-side setup/update/stop/removal flows
+- `lookup("make-pages-interactive/lib/server.py")` — the stdlib-only server you're now running
+- `lookup("make-pages-interactive/scripts/inject.py")` — what we just ran
+- `exec(mount: ["make-pages-interactive"])` — materialises the whole tree at `mnt/make-pages-interactive/` if you ever need to copy/update
+
+**Sample page running:** a tiny "Q3 coffee notes" report with a TL;DR, two intro paragraphs, a 4-row table, a placeholder figure, and a few sample ask-prompt bullets. The feedback library has been injected into `index.html`, the `<script>` and `<link>` resolve through the server's `/lib/*` route, and `feedback/inbox.jsonl` + `feedback/history.json` are in place.
+
+**Open it in your browser:**
+
+> **http://m-0.m.localhost:9700/**
+
+(That's the public door the machine leases. `http://localhost:8080/` only works from inside the jail — the same socket, different routing.)
+
+Three commenting modes to try:
+- **Highlight any text** → a "💬 comment" pill pops up under the selection
+- **Press F** to open the panel → **🎯 select element** → click the table, figure, or a paragraph (shift-click to add more)
+- **"+ general"** in the panel for a page-level question
+
+Press `?` in the page for the full keyboard cheat sheet.
+
+A few things worth knowing:
+- Idle timeout is **disabled** (`--idle-timeout 0`) so the server stays up while you fiddle. Stop it with `connect("mpi-feedback", stop: true)` when you're done, or just close the session.
+- When you submit a batch, comments land in `/work/s-sample-pages/coffee-report/feedback/inbox.jsonl` and the page will auto-reload once I append a matching batch to `feedback/history.json`. I'll be watching — leave a comment and I'll respond in the page.

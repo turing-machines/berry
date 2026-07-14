@@ -1,0 +1,6 @@
+
+Done — `/work/seed/lib.js` had 6 occurrences of `oldName` and all 6 are now `newName`:
+
+- line 1: `// newName: the adapter every caller shares`
+- line 2: `function newName(x) {`
+- line 3: `return x + 1;`

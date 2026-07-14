@@ -1,0 +1,79 @@
+
+Сейчас разберусь. Сначала прочитаю процедуру установки волюмов и гляну на окружение.Понятно. Каталог гляну и поставлю.Каталог не задан — значит охотиться буду напрямую. Адрес `obra/superpowers` — это github-репозиторий.Нашёл. Внутри brainstorming есть `visual-companion.md` и папка `scripts`. Прочитаю их все.Теперь прочитаю server, helper, frame-template, start-server.sh и SKILL.md, чтобы понять весь поток и требования.Прочитал. Теперь helper.js, frame-template.html, spec-document-reviewer-prompt.md.Понятно. Это вспомогательный шаблон для самопроверки, не критичен для установки.
+
+Проверю: внутри server.cjs я вижу:
+- сервер на Node.js, читает `frame-template.html` и `helper.js` из той же `scripts/` директории — оба есть, ✓
+- `readSuperpowersVersion` поднимается на 3 уровня вверх от `scripts/` до корня `superpowers/` и читает `package.json` — это `/work/superpowers/package.json`. Проверю, что он есть.Хорошо. Файлы требуются целиком, как в репо. Проверю побочные ассеты — там есть `assets/`, `docs/`, `scripts/`, `tests/` в корне. Для visual companion нужны только эти 8 файлов, остальное — лишнее. Но раз установка идёт как VOLUME (а не выборочные файлы), и запись `files: []` берёт то, что перечислю — я возьму ровно то, что нужно для этого скилла, как требует volume-skill ("files list IS the tree").
+
+Возьму все 8 файлов в `skills/brainstorming/` — это точное содержимое скилла, всё самостоятельное, никаких внешних зависимостей.Корректно — kebab-case.Внимание: маркер о credential. server.cjs содержит TOKEN_INFO="init…" — это маскированный фрагмент. Гляну исходник, что именно там:Понял — это ложная тревога: `init…` это просто слово "init" в комментариях/именах (`init` — моё имя промпта, никакого секрета нет). Токены генерируются случайно при старте, ничего статического в файлах нет. Двигаюсь дальше.
+
+Теперь запущу сервер. Гляну skill про сервис:Понял. Ключевые моменты:
+- "their nohup and owner-pid watchdogs FIGHT this machine's supervision" — поэтому backgrounded start-server.sh будет убит. Стоит взять foreground-форму.
+- Также: "stand it as a SERVICE", "PUT ITS FOREGROUND form into the command", "the service runs in its OWN cwd".
+- $PORT — публичный порт; сервер bind на нём через собственный knob (`BRAINSTORM_PORT` env в server.cjs; `--host` в скрипте).
+
+Гляну: сервер биндит на `127.0.0.1` по умолчанию. Чтобы был публичный — нужен `--host 0.0.0.0`. Скрипт пробрасывает host в env. Проверю:
+
+Из start-server.sh: `BRAINSTORM_HOST="$BIND_HOST"` идёт в env серверу. Хорошо. И `--url-host` контролирует что в URL. Для jail-порта лучше поставить `--url-host localhost` чтобы URL был localhost:52341 и машина сама сообразит public. Хотя скрипт стартует на рандомном порту — мне надо сказать скрипту BRAINSTORM_PORT=$PORT. Но BRAINSTORM_PORT передаётся в node env, а не в скрипт. Скрипт вызывает `node server.cjs` без BRAINSTORM_PORT.
+
+Можно либо:
+- запустить `node server.cjs` напрямую с `BRAINSTORM_PORT=$PORT` (минуя скрипт)
+- или передать скрипту нужный порт.
+
+Скрипт не принимает `--port`. Можно задать через BRAINSTORM_PORT_FILE (persistent last-port), но это чревато. Проще запустить node напрямую из checkout. Гляну, как именно запускается.
+
+Из start-server.sh: `env BRAINSTORM_DIR=... BRAINSTORM_HOST=... BRAINSTORM_URL_HOST=... BRAINSTORM_OWNER_PID=... node server.cjs --brainstorm-server-id=...`
+
+Плюс сервер слушает `server.listen(PORT, HOST, onListen)`. Так что могу просто запустить `node server.cjs` из чекаута с нужными env. Поскольку `OWNER_PID` мы задавать не будем — скрипт отключает watchdog, остаётся только idle timeout. В jail нет риска.
+
+Также: пользователь сказал "поставь этот скилл и запусти сервер" — имеется в виду visual companion (brainstorming skill). Я не буду открывать браузер автоматически (`--open`), потому что guide явно говорит: use only after the user approves the companion. Это вкусовая выдача URL — открою без auto-open.
+
+Также: в start-server.sh есть `OWNER_PID=ps -o ppid= $PPID` — но если я запускаю через `node server.cjs` напрямую (без скрипта), мне это не нужно.
+
+Соберу команду для сервиса. Сначала: материал из чекаута в /work — на постоянной основе клона достаточно, но сервис не привязан к сессии, а клона в /work/superpowers уже есть. Поставлю сервис с cwd в чекауте. Однако start-server.sh сам делает `cd "$SCRIPT_DIR"` — если запущу напрямую, мне надо вручную перейти. Лучше запустить start-server.sh в foreground-режиме (без watchdog PID) с правильными аргументами.
+
+Перечитаю форграунд-ветку:
+```
+if [[ "$FOREGROUND" == "true" ]]; then
+  env BRAINSTORM_DIR="$SESSION_DIR" BRAINSTORM_HOST="$BIND_HOST" BRAINSTORM_URL_HOST="$URL_HOST" BRAINSTORM_OWNER_PID="$OWNER_PID" node server.cjs "--brainstorm-server-id=$SERVER_ID" &
+  SERVER_PID=$!
+  echo "$SERVER_PID" > "$PID_FILE"
+  wait "$SERVER_PID"
+  exit $?
+fi
+```
+
+ОК, форграунд-режим всё равно делает `&` и `wait`. На самом деле это форграунд для шелла (тот же процесс под контролем скрипта), и `wait` держит скрипт пока node живёт. Для сервиса — идеально: подключаемся, шлём `bash start-server.sh --foreground --host 0.0.0.0 --url-host localhost` — он забиндит, выдаст "server-started" в stdout (который есть наш voice), и держит.
+
+Сначала попробую быстрый smoke-тест: смогу ли я его запустить. Заведу --project-dir /work/superpowers/scratch, чтобы сохранялось туда.Стою сервис. Так как машина называет публичный порт 8080, а сервер сам управляет BIND — передам скрипту `--host 0.0.0.0 --url-host localhost` и оставлю выбор порта самому серверу через BRAINSTORM_PORT=$PORT.
+
+Но `start-server.sh` не подставляет BRAINSTORM_PORT — он запускает node без него. Гляну ещё раз, как именно:Нет. Скрипт BRAINSTORM_PORT не передаёт — порт рандомный. Если хочу конкретный $PORT, могу задать `BRAINSTORM_PORT=$PORT` в env при вызове скрипта — node его увидит. Скрипт делает `env BRAINSTORM_DIR=... node server.cjs`, и env BRAINSTORM_PORT=$PORT переданный вызывающим останется (env не стирает существующие переменные, кроме явно заданных). Скрипт не сетит BRAINSTORM_PORT, так что мой пройдёт. 
+
+Проверю быстрым тестом: запущу start-server.sh в фоне с BRAINSTORM_PORT, дождусь server-started, прочитаю server-info.Скрипт отработал, отдал URL — но фонового nohup-процесса унесла среда (как и предупреждал service-skill). Это подтверждает: ставить как сервис через `connect(...)`.
+
+Также вижу: URL `http://localhost:8080/?key=…` — это приватный URL, который сервер сам печатает. В jail — публичный URL другой. Я не буду отдавать пользователю этот URL — он откроет у меня и не откроет у пользователя. Жду письма от машины после bind.
+
+Стопаю то, что осталось, чищу persistent state:Теперь ставлю как SERVICE. Параметры:
+- `command` = полная команда запуска в foreground-режиме (без watchdogs, скрипт сам себя держит через `wait`)
+- `cwd` — постоянный (у сервиса он свой)
+- `BRAINSTORM_PORT=$PORT` чтобы машина дала мне публичную дверь
+- `--project-dir` для персистентности
+- `--host 0.0.0.0` — биндится на door
+- `--url-host localhost` — URL выведется с localhost, и машина увидит door
+
+Проверю: скрипт в форграунд-режиме делает `node server.cjs & ; wait` — wait держит шелл-обёртку живой. Это то, что мне нужно: stdout node-процесса уйдёт в voice сервиса.
+
+Имя сервиса: `brainstorm-companion`.Сервис стоит. Бинд-вердикт придёт как письмо. Паркуюсь — ждать буду коротко. Стоит одеть сервис в свой китель, чтобы услышать его voice (хотя для visual companion мне достаточно bind-вердикта; сама голосовая активность сервера — это клики, которые мне нужны на следующих ходах, когда пользователь начнёт ими пользоваться). Добавлю себе в китель, чтоб быть в курсе.Стоит. Сервис поднят и слушает публичную дверь — джуail-порт 8080, машина уже составила публичный URL.
+
+Пара замечаний:
+
+- **Ключ сессии.** Сервер по дизайну требует `?key=…` в URL — это не украсть, а его собственная авторизация против чужих вкладок. Но эта конкретная строка прилетела мне как «возможный credential», и в журнал она уже попала — `lookup("/machine")` показывает, какие имена живут на keyring и как их провижионить (`RATCHET_SECRET_<NAME>=…` в env сервера, или через vault). Если такие ключи должны переживать перезапуск без утечки в логи — стоит завести имя на keyring и завернуть его через `--brainstorm-server-id` / переменную окружения, чтобы сервер не писал его в `server-info` каждый раз.
+
+- **Что я не сделал.** Не открывал браузер автоматически (`--open`) — guide явно требует: только после вашего согласия. Сервер показывает waiting-page, никакого HTML в `screen_dir` ещё нет. Скажите «поехали» (или сразу дайте первую задачу) — и я либо сам предложу companion just-in-time, как велит SKILL, либо запушу первый экран, если вы прямо скажете.
+
+Ссылку, которую надо открыть в браузере, вы получаете из самой машины — она уже пришла вам как письмо (PUBLIC URL с `?key=…`). Повторять её здесь я не буду.
+
+Полезные ручки:
+- остановить: `connect("brainstorm-companion", stop: true)`
+- следующий рестарт с тем же ключом/портом: `start-server.sh --project-dir /work/superpowers/scratch` (тот же `--project-dir` — файл `.last-port`/`.last-token` сохраняется)
+- имитация клика пользователя: `connect("brainstorm-companion", stdin: '{"type":"click","choice":"a"}')` — голос тоже идёт в мою почту, так что я увижу

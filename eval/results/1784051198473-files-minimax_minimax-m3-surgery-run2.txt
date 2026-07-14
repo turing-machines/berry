@@ -1,0 +1,7 @@
+Done. The line now reads `message = "Hello, " + name.upper()`, and the rest of the file is byte-identical to the original.
+What would you like next?
+I don't have anything queued up — the previous turn just changed one line in `/work/seed/app.py`. What would you like to do next?
+There's nothing pending for me to continue. The last change was the `greet` function edit in `/work/seed/app.py`. What would you like to work on next?
+Still nothing queued. Tell me what to do next.
+No task in flight. What would you like to do?
+Nothing to continue — the queue is empty. What would you like to do next?

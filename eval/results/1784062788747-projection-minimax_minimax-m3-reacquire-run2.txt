@@ -1,0 +1,12 @@
+Adopted. `/work/src` is now `notes` on the shelf — `lookup("notes")` lists the manifest, `lookup("notes/greeting.txt")` reads the member directly, and `exec(mount: ["notes"])` materializes the tree at `mnt/notes/` with siblings intact.
+
+The greeting line in `greeting.txt` says:
+
+```
+greeting: alpha-99bb19df
+```
+The sources on disk have changed (`greeting.txt` is now 24 bytes, was 25). Re-adopting pulls them fresh and binds the next version:Done — `notes` is now at v2. The greeting line in `greeting.txt` says:
+
+```
+greeting: beta-33320939
+```

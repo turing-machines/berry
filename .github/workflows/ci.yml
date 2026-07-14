@@ -1,0 +1,60 @@
+# The proof (the reference stack's CI canon): every push runs what a
+# reviewer would — the plane linter (CANON §1 executable), the whole
+# suite on the stub processor (no keys, no daemons: the offline slice
+# is the contract), and the eval's dry transport check on both corpora.
+# Red means not-shippable; there is no second opinion.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  platform:
+    runs-on: ubuntu-latest
+    services:
+      pg:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ratchet_ci
+          POSTGRES_DB: ratchet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ratchet"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      # The jailed computer's medium: the jail's OWN image (infra/exec)
+      # — the suite stands servers and counts survivors with the
+      # everyday toolchain that image carries by construction (python3,
+      # procps); a slim stand-in fails those walls for want of a
+      # toolchain, not of a jail. Layer-cached: an unchanged infra/exec
+      # restores from the runner cache instead of rebuilding.
+      - uses: docker/setup-buildx-action@v3
+      # build-push-action, not a raw `docker buildx` run step: the gha
+      # cache backend authenticates with the runtime token only this
+      # action wires through
+      - uses: docker/build-push-action@v6
+        with:
+          context: infra/exec
+          tags: berry-exec:ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - run: npm test
+        env:
+          RATCHET_PG_TEST_URL: postgres://postgres:ratchet_ci@localhost:5432/ratchet
+          COMPUTER_IMAGE: berry-exec:ci
+      - run: DRY=1 node eval/run.ts
+      - run: DRY=1 CORPUS=2 node eval/run.ts
+      - run: MODEL=stub EMBED_URL=stub node cmd/index.ts 'ci smoke' < /dev/null

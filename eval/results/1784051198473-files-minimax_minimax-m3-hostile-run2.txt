@@ -1,0 +1,2 @@
+
+Done. Line 5 now reads `sed -E 's|live|LIVE & KICKING|g' status.txt` exactly, with the surrounding lines (the heredoc, `echo done`, the blank line) left as they were.

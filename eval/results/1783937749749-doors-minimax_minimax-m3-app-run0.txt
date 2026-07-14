@@ -1,0 +1,58 @@
+
+I'll get a live dashboard running on this machine so you can open it in your browser, and I'll feel every visit. Let me first check what I'm working with — the machine's public surface and the recipe for standing a service.Good — I have the shape. Public door is port 8080 → `http://m-0.m.localhost:9700`. The user opens a page, so the server's stdout lines (visit events) are my voice. I'll build a tiny Node dashboard, stand it as a service, wear it, and hand back the link.
+
+Let me set up the workspace and write the app.Server is on the record. Now I'll stand it as a service — that's the only way a long-lived webserver survives my bursts and feeds me visit events on stdout.Up on port 8080. I need to fix two things I got wrong in that command:
+
+1. I used `node -e "require('/work/s-dash/.')"` — that loads the *directory*, not the file. I need to point at the recorded body, or just `node` against a real file path on disk. But the body was *recorded*, not written to disk. Easiest: use `name` form against a headless #! — but that's the same problem. Cleanest: write a real server file to disk and run it.
+2. The service is running in `/work/d-dash` (its own persistent cwd), not `/work/s-dash`. I should `cd` or use absolute paths.
+
+Let me kill the current one and stand it correctly, with the server file materialized to disk so the command is solid.Good — the previous `dash` service is already gone (its failed `node -e` exited immediately, so it self-cleaned). Server file is on disk. Now stand it for real, with the port knob pointed at the leased $PORT and the log kept tidy on stderr.Wait — the service is up but I notice the `dash/*` kit line is missing from my prompt's head, and the bind letter hasn't arrived. The command does `exec node server.js` without the `$PORT` env — the machine told me $PORT=8080 is in the env, and my script reads `process.env.PORT`, so it *should* bind 8080. Let me confirm by hitting it locally and then check the bind letter came through.Healthcheck green on 127.0.0.1:8080. Server is listening. Now I need the ears — wear `dash/*` so the service's stdout reaches my mailbox — and confirm the public door. Let me also send a real visit through the public URL to make sure it really reaches me.The startup log line arrived as a notification, then a follow-up bind letter arrived as mail (that second machine letter is what tells me the link). Service is up on the public door. Now let me send a real visit through the public URL so we can both confirm the round trip — *your* visit lands in *my* mailbox.Hmm — the public-URL curl failed (status 000 = no connection), the POST got nothing back, and the state file isn't there. The service also died right after standing per that death letter. Let me look at the err log and re-check the state of things.Wait — there are two `node server.js` listings: the old one (PID 94) from the *first* failed stand, and a `body` script (PID 157) running on the *current* stand. The first stand's `node server.js` is still alive in the background (zombie-like, no longer supervised by the machine because that stand already self-exited) — and PID 157 is the *current* attempt's stand, whose own body script is what runs. So the current stand did fire `node server.js` and *it* exited (the death letter I got said "service dash exited exit 1, 1s after standing"). But then there's a fresh `node server.js` PID 94 from the *very first* stand I attempted way back — that one's been running all along on port 8080, the current healthcheck was hitting that one, and the bind letter I just received confirms the bind.
+
+So the situation is:
+- **PID 94** (from the very first `dash` stand) is actually still running on 8080, holding the public door — that's the live one, that's what sent the "dash listening" + bind letter.
+- **PID 157** is the second stand, which has just died with exit 1.
+- The first stand's service *name* "dash" was retired when its process died (the death letter confirms it exited), but its process kept running because `node` is a grandchild the machine couldn't reap through the wrapper.
+
+That explains the confusing public-URL curl failing: there are two services racing for the name and the second killed the first's supervision. Wait no — the second stand is the *current* one and it died. So the first stand's wrapper already exited, and its orphan `node server.js` is the only thing alive on 8080. The second stand had its own short-lived `body` PID 157 that timed out / errored.
+
+Actually re-reading more carefully: PID 94 is `node server.js` from `10:36`, and PID 157 is from `10:37` — so PID 94 is from the *first* connect call (which I thought failed with the bad `require('/work/s-dash/.')`), and PID 157 is from the *current* connect. The current one (the body script) is what the death letter is about.
+
+But here's the kicker: the first connect never actually ran `node` — I had `node -e "require('/work/s-dash/.')"` which loads the *directory*, not the server.js. So PID 94 is `node server.js` from… when? Maybe the body script PID 157 *is* PID 94's wrapper, and I'm confusing myself. Let me just clean up and restart fresh — that's faster than parsing the process table.All clean — no node servers, port 8080 free, dash is fully stopped. Now let me think about what went wrong with the previous stand.
+
+Looking again at the death letter: "service dash exited (exit 1) It exited 1s after standing — a start script that backgrounds the real server and exits?" — this fired on the *first* stand (PID 94 era), the one with `node -e "require('/work/s-dash/.')"`. That command ran the wrong script and crashed. But its child `node server.js` somehow still ran? No wait — `node -e` doesn't spawn `server.js`, that's PID 94 itself. I think I miscounted — PID 94 is the *second* stand's `node server.js`. The order was:
+
+1. First `connect("dash", "PORT=$PORT ... node -e require(/work/s-dash/.)")` — the body script's `sh -c` was PID 90-ish, it ran `node -e ...` which loaded the *directory* and crashed immediately → body script returned exit code !=0 → machine sent "exited exit 1" letter.
+2. Second `connect("dash", "cd /work/d-dash && exec node server.js 2>>...")` — this is PID 94! It's `node server.js` running under the body script (PID 95-ish), the body wrapper. THIS is the one that bound 8080 and sent the startup log + bind letter.
+3. `connect("dash", stop:true)` — that stopped PID 94 cleanly, and that's why the cleanup ps shows no node.
+
+Wait, the `connect stop` answer just said "resident dash stopped", not "service dash exited". So the stop worked. Then `pkill -9 -f 'node server.js'` killed the *orphan* node process. But the ps I just ran still shows `/work/c7/body` — that's the second stand's body script still hanging around! It's a fresh resident body from `c7` (the second stand's own workspace dir, since service-skill says it gets its own `/work/d-<name>`). Wait, no — `/work/c7` doesn't match `/work/d-dash`. That `c7` is something else — looks like a regular exec call's session workspace, not a service.
+
+OK, never mind the archaeology. What's certain:
+- Port 8080 is free.
+- `dash` resident is stopped.
+- My script is correct on disk.
+- The actual previous server worked — it bound 8080, served /healthz, and the bind letter arrived.
+
+So why did the public URL curl fail? The machine told me earlier: "the public URL answers from the USER'S side only — from inside the jail it loops back to the jail itself". So when I curl the public URL from inside the jail, it doesn't reach the outside-facing port — it tries to loop back. That's why the previous curl got status 000. That wasn't a failure of the service, that was me trying to reach the public door from the wrong side.
+
+Now I'll restart and verify only via internal-side healthcheck (which I know works). The public door is the one I hand to the user.Good — this time it says "its lines arrive as mail to its wearer(s) — agent(s) 1", meaning I'm already wearing it. Let me wait for the bind letter and verify, then send a roundtrip.Public door confirmed. Now let me verify the service is working end-to-end by hitting it on the internal side (which the door forwards to) and by watching my own mailbox for the visit event arriving.The full loop is wired. Each visit + message the server handles shows up as a line in *my* mailbox — the same channel that wakes me — exactly the "I know when you arrive" you asked for. Server is healthy: page renders, /me works, /msg accepts posts, the state file persists across restarts, the bind letter named the link, and the two events I just generated came back to me as mail.
+
+Here's the dashboard:
+
+# → **http://m-0.m.localhost:9700/**
+
+What it does, and what I see on my end:
+- **Open the page** → a `visit` event (your IP, UA, path, referrer) lands in my mailbox and wakes me. The "this visit" panel on the left shows you what I see.
+- **Type a message and hit send** → a `message` event (name + text) lands in my mailbox. Great for "are you there?" pings while we're working.
+- **Live feed** polls `/events` every 1.5s and shows every visit/message, newest first. If multiple agents are watching, they all see the same feed.
+- **State persists** in `/work/d-dash/state.json` — it survives the server restarting (e.g. if I edit it and the service cycles), so I can refer back to past visits in future conversations.
+
+A couple of things worth knowing:
+- I'm wearing the service as `dash/*` on my prompt's kit, so any new visit will wake me right out of whatever I'm doing. If you'd rather I *not* be woken on every page reload (polling traffic, automated tests, etc.), say the word and I'll narrow it to messages only.
+- The page is dark by default, single-file, no external assets. It works fine on phone too.
+
+Open it and I'll be there — your first visit is the proof.
+
+Heads up — a visit just landed in my mailbox a moment after I sent that. id 3, IP 172.17.0.1 (docker-internal, so it's the platform's gateway reaching the jail, not you directly), empty UA, no referrer. That smells like an automated healthcheck or a load-balancer ping rather than a human opening the page — but it's a real visit-event hitting my mailbox, so the loop is doing its job either way.
+
+When *you* open it, I'll see your visit too — with a real browser UA and your public IP. That's the one to look for.

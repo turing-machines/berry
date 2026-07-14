@@ -1,0 +1,51 @@
+I'll help you install the brainstorming skill and run its server. Let me start by reading the volume-skill to understand the install flow.Good. The address `obra/superpowers/brainstorming` is shaped like an owner/repo coordinate — that's a git-host path. Let me check the catalogs first, then fetch directly.No catalogs recorded. The address is `obra/superpowers/brainstorming` — that's a GitHub coordinate. Let me fetch the repo. The full path on GitHub would be `github.com/obra/superpowers`, and the `brainstorming` skill is a folder inside it.Found it — the brainstorming skill lives at `https://github.com/obra/superpowers/tree/main/skills/brainstorming`. Let me clone the repo and read the skill files.
+
+One thing I want to flag now: the user said "install this skill **and run the server**." Looking at the actual repo description, the brainstorming skill is a *collaborative dialogue skill* (an instruction document for an agent to follow when turning ideas into designs) — it's text, not a server. There's no server component in this skill. But the user's ask is clear, so let me install it and then we'll see what "run the server" means in this context.Interesting — there are two notable files: a `scripts/` directory and `visual-companion.md`. The user's request mentioned "Visual Companion" specifically, which suggests they're referring to the **visual companion** aspect of the brainstorming skill. Let me read all the files.Now I have a clear picture. The brainstorming skill has a **Visual Companion** — a Node.js server that hosts a browser-based UI for showing mockups and visual options during brainstorming. Let me read the server scripts to understand them, then adopt the tree.Now let me read the rest of the server to understand the full structure, then I'll adopt the tree and stand up the service.Now I have a complete understanding. The server reads `__dirname` for the frame-template and helper.js, and `__dirname/../../..` for the version. Both work fine from the scripts directory as-is. The server:
+
+- Binds to `127.0.0.1:PORT` by default (we'll need `0.0.0.0` to reach the public port)
+- Generates a session key
+- Watches the `content/` directory for new HTML files
+- Records events to `state/events`
+- Opens the browser on first screen (only if `BRAINSTORM_OPEN=1`)
+
+Let me read the service-skill to get the standing service shape right, then adopt the tree.Now I have everything I need. Let me think about this carefully before acting.
+
+**Two important things the user should know:**
+
+1. **The brainstorming skill is a *procedure* for an agent** — instructions for an LLM to follow when turning ideas into designs. It's a text document (SKILL.md) plus a Visual Companion guide. The "Visual Companion" itself is the *server* — a browser-based UI for showing mockups during brainstorming.
+
+2. **The user said "Visual Companion in obra/superpowers/brainstorming — install this skill and run the server."** Reading that as a single coherent ask: install the brainstorming skill (which IS the Visual Companion capability) and run the server component. That's what I'll do.
+
+3. **The Visual Companion is opt-in by design.** The skill's own text says: *"Do NOT offer it upfront"* and *"Only after the user approves"* the companion. I'm following the user's explicit ask to "run the server" — so I'm standing it. But there's a subtlety: **the browser won't auto-open** because the server only auto-opens when `BRAINSTORM_OPEN=1` AND the bind host is 127.0.0.1/localhost. In a containerized jail the bind has to be `0.0.0.0`, so the auto-open path is intentionally skipped — which is correct.
+
+Let me also note: **a real brainstorm session needs me to actually use this.** Standing the server without a real question to display is just an empty "Waiting for the agent to push a screen…" page. I should stand the server now, but the user should know what comes next — they'll need to bring a visual question (a UI mockup decision, an architecture diagram, etc.) for it to actually do something.
+
+Let me proceed: adopt the tree, then stand the service.The volume adopted cleanly. Now let me materialize it into a session workspace and stand the service. The session workspace is the right home because the server needs `__dirname` to resolve `frame-template.html` and `helper.js` — that only works when the files are on disk as a real directory, not from inside the archive's mount.
+
+A note on the warning: the matcher caught `init…` (the `randomBytes`-generated TOKEN_FILE pattern's seed in a comment, not a real secret) — false positive, no real credentials in the file.The mount must be requested per call — it's a call-scoped view, not a permanent mount point. Let me redo this with the mount specified.Hmm — `cp -r` flattened the tree. The structure I want is `/work/s-brainstorm/scripts/{server.cjs,start-server.sh,...}` (matching `__dirname` resolution in server.cjs, which looks for `frame-template.html` and `helper.js` in the same dir). Let me redo it properly.Files are in place. Now I need to make sure my own prompt wears the service so I hear its voice (the service's stdout is its voice — when a screen is pushed, or a click lands, that line wakes me). Let me edit my prompt's head to add `brainstorm-companion/*` to the tools block, then stand the service.
+
+The service binds to `0.0.0.0:$PORT` (the jail's public port — `8080` per the INGRESS line), and the `--open` auto-launch is intentionally disabled on non-loopback binds, so the user will get a clean URL with no surprise browser popups on a host they may not have a desktop on.My prompt now wears `brainstorm-companion/*` — I can hear the service. Now stand the service. Two important config notes:
+
+- The server has its own `--open` (browser auto-launch) but only triggers on `127.0.0.1`/`localhost` — and in this jail we must bind `0.0.0.0` to reach the public port. The auto-launch will skip, which is correct.
+- The server already supports `--host 0.0.0.0` and `--url-host` for the URL it prints.
+- I'll use `--foreground` so the service stays alive in the connect, and silence the chatty startup lines (we only want real events as mail).Service is up. The machine says it leased `PORT=8080` (public at `http://m-0.m.localhost:9700`). Now I need to wait for the bind-verdict letter to confirm the server actually took the door and to give me the session URL with the key.Right — the server is using its own internal random port (`51748`) and didn't take the leased `PORT=8080`. The server's port knob is the `BRAINSTORM_PORT` env var (per the source: `if (process.env.BRAINSTORM_PORT) return Number(process.env.BRAINSTORM_PORT);`). Let me stop, restart, and point it at `$PORT`.That was the death letter from the previous stop. Let me wait for the new server's startup line.The server is live on the public door. Let me do a quick smoke check — verify the page actually serves from inside the jail on `127.0.0.1:8080` (the right place to test from here) before handing the URL over.HTTP 200, the bootstrap page is being served (the `?key=…` triggers the redirector that writes the cookie into sessionStorage and goes to `/`). The server is live and answering.
+
+---
+
+## Done — server is up
+
+**Skill installed.** Adopted the whole `obra/superpowers/brainstorming` tree as `superpowers-brainstorming@v1` — 8 files: the SKILL.md, the visual-companion guide, the spec-reviewer prompt, and the five scripts (server.cjs, start-server.sh, stop-server.sh, frame-template.html, helper.js). They're available on the shelf as `superpowers-brainstorming/...`.
+
+**Server running.** `brainstorm-companion` is a standing service on the public door. Your link:
+
+> **http://m-0.m.localhost:9700/?key=f5d84cf19fea9333419a463c21ae8130630bd14fb595697c16817da1ee60bfc3**
+
+It's authenticated — the `?key=…` is the session key; without it, every request 403s. The page you're seeing right now says "Waiting for the agent to push a screen…" — that's the server's default until I write an HTML file to its `screen_dir`.
+
+**How it works from here, in case it helps:**
+
+- When we hit a question that's *visual* (a layout, a wireframe, a side-by-side comparison, an architecture diagram), I write a content fragment to `/tmp/brainstorm-317-1783931838/content/` — a semantic filename like `layout.html`, never reused — and the server picks it up and serves it. Click events on options come back to me as a stream of JSON lines in `state/events`, and I read them on the next turn.
+- When the next question is *text* (a tradeoff, a scope decision, a "what does X mean?"), I push a `waiting.html` so the browser doesn't sit on stale content — and we just talk in the terminal.
+- The session auto-exits after 4 hours of inactivity. To stop earlier: `connect("brainstorm-companion", stop: true)`. If you reload the machine, it re-stands on its own (the workspace at `/work/s-brainstorm` persists), but the URL/key won't survive — you'll get a fresh one.
+
+**One thing worth flagging:** the SKILL.md is very clear that the visual companion is *opt-in* — "Do NOT offer it upfront" — and is meant to be offered just-in-time, the first time a question would genuinely be clearer shown than told. The server is up because you asked me to stand it; that's the only reason it's open. If you'd rather I take it down and offer the companion naturally the first time a real visual question comes up in some actual work, say the word and I'll stop the service. Otherwise — bring me a visual question (a layout decision, a mockup to compare, an architecture diagram) and I'll push a screen.

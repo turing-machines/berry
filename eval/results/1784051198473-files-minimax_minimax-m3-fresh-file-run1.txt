@@ -1,0 +1,2 @@
+
+Written to `/work/seed/site/config/nginx.conf` (129 bytes). The em-dash in `"ok — $request_id"` is a U+2014, not an ASCII hyphen, so I want to flag that explicitly — the spec shows it that way visually but if you actually need a plain ASCII `--` or `-`, say the word and I'll swap it. Otherwise the file is exactly the bytes shown.

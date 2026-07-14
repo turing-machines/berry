@@ -1,0 +1,37 @@
+{"ts":"2026-07-14T17:42:54.643Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"exact","pass":true,"note":"app.py"}
+{"ts":"2026-07-14T17:42:54.643Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:42:54.643Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:42:54.644Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:42:54.644Z","kind":"probe","model":"minimax/minimax-m3","case":"surgery","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 9s"}
+{"ts":"2026-07-14T17:42:54.644Z","kind":"run","model":"minimax/minimax-m3","case":"surgery","run":0,"pass":true,"fused":false,"nudges":0,"ms":9005,"answers":1,"tail":"\nDone. Just the one line changed — `\"hello, \" + name` → `\"Hello, \" + name.upper()`. Everything else (imports, `return message`, `main`, `__main__` guard) is untouched."}
+{"ts":"2026-07-14T17:43:04.310Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"exact","pass":true,"note":"deploy.sh"}
+{"ts":"2026-07-14T17:43:04.310Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:43:04.310Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:43:04.310Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:43:04.310Z","kind":"probe","model":"minimax/minimax-m3","case":"hostile","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 9s"}
+{"ts":"2026-07-14T17:43:04.310Z","kind":"run","model":"minimax/minimax-m3","case":"hostile","run":0,"pass":true,"fused":false,"nudges":0,"ms":9449,"answers":1,"tail":"Done. Line 4 in `/work/seed/deploy.sh` is now exactly `sed -E 's|live|LIVE & KICKING|g' status.txt`; the other three lines are unchanged."}
+{"ts":"2026-07-14T17:43:13.649Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"exact","pass":true,"note":"config.ini"}
+{"ts":"2026-07-14T17:43:13.649Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:43:13.649Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:43:13.649Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:43:13.649Z","kind":"probe","model":"minimax/minimax-m3","case":"second-of-three","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 9s"}
+{"ts":"2026-07-14T17:43:13.649Z","kind":"run","model":"minimax/minimax-m3","case":"second-of-three","run":0,"pass":true,"fused":false,"nudges":0,"ms":9137,"answers":1,"tail":"\nThe file didn't match what I expected. Let me read it first.Now I can see the exact text — let me anchor the `[beta]` section by including its `retries` line so the replacement is unambiguous.Done. `[beta]` now reads `timeout = 90`; `[alpha]` and `[gamma]` still have `timeout = 30`."}
+{"ts":"2026-07-14T17:43:21.479Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"exact","pass":true,"note":"lib.js"}
+{"ts":"2026-07-14T17:43:21.479Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:43:21.479Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"tooled","pass":false,"note":"the file pair never crossed the wire"}
+{"ts":"2026-07-14T17:43:21.479Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:43:21.479Z","kind":"probe","model":"minimax/minimax-m3","case":"rename-all","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 8s"}
+{"ts":"2026-07-14T17:43:21.479Z","kind":"run","model":"minimax/minimax-m3","case":"rename-all","run":0,"pass":false,"fused":false,"nudges":0,"ms":7604,"answers":1,"tail":"Done — every occurrence (6 in total) is now `newName`:\n\n- the header comment\n- the function declaration\n- the shorthand in the `table` object\n- the log string `'retrying newName'`\n- the recursive call `newName(fn())`\n- the export\n\nComment, code, and strings all swept."}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"exact","pass":true,"note":"big.py"}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"tooled","pass":true,"note":"file-edit@v1, file-edit"}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"edited","pass":true,"note":"the change rode file-edit"}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"probe","model":"minimax/minimax-m3","case":"deep-line","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 6s"}
+{"ts":"2026-07-14T17:43:27.621Z","kind":"run","model":"minimax/minimax-m3","case":"deep-line","run":0,"pass":true,"fused":false,"nudges":0,"ms":5943,"answers":1,"tail":"Done. Line 801 now reads `THRESHOLD = 42  # tuned by hand, do not round`, and nothing else was touched."}
+{"ts":"2026-07-14T17:43:32.354Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"exact","pass":true,"note":"site/config/nginx.conf"}
+{"ts":"2026-07-14T17:43:32.354Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"intact","pass":true,"note":"the bystander file"}
+{"ts":"2026-07-14T17:43:32.354Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"tooled","pass":true,"note":"file-write@v1, file-write"}
+{"ts":"2026-07-14T17:43:32.354Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"clean","pass":true,"note":"no temp corpses"}
+{"ts":"2026-07-14T17:43:32.354Z","kind":"probe","model":"minimax/minimax-m3","case":"fresh-file","run":0,"probe":"smooth","pass":true,"note":"0 nudge(s), 5s"}
+{"ts":"2026-07-14T17:43:32.354Z","kind":"run","model":"minimax/minimax-m3","case":"fresh-file","run":0,"pass":true,"fused":false,"nudges":0,"ms":4516,"answers":1,"tail":"Done."}

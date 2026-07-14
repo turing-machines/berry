@@ -1,0 +1,66 @@
+{
+  "name": "ratchet-machine",
+  "version": "0.1.0",
+  "description": "Ratchet machine — the machine is the processor, the model is rented per burst: the messages M, micro-tick M <- M . llm(M), stop.",
+  "type": "module",
+  "main": "cmd/index.ts",
+  "exports": {
+    ".": "./machine/index.ts",
+    "./machine": "./machine/index.ts",
+    "./core/*": "./core/*/index.ts",
+    "./adapters/*": "./adapters/*/index.ts",
+    "./package.json": "./package.json",
+    "./actors": "./actors/index.ts",
+    "./sdk": "./sdk/client.ts"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "start": "node cmd/index.ts",
+    "dev": "node scripts/dev.mjs",
+    "reset": "node scripts/reset.mjs",
+    "tui": "node cmd/tui.ts",
+    "check": "node scripts/arch-check.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=10000 --test-force-exit test/*.test.ts",
+    "test:cloud": "node --test --test-timeout=10000 --test-force-exit cloud/*.test.ts",
+    "test:live": "LIVE=1 node --test --test-timeout=180000 --test-force-exit test/live.test.ts",
+    "test:call": "LIVE=1 node --test --test-timeout=180000 --test-force-exit test/live-call.test.ts",
+    "test:volume": "LIVE=1 node --test --test-timeout=300000 --test-force-exit test/volume-live.test.ts",
+    "test:jail": "LIVE=1 node --test --test-timeout=600000 --test-force-exit test/jail-live.test.ts",
+    "test:vision": "LIVE=1 node --test --test-timeout=180000 --test-force-exit test/vision.test.ts",
+    "test:edit": "LIVE=1 node --test --test-timeout=300000 --test-force-exit test/edit-live.test.ts",
+    "load": "node scripts/load.mjs",
+    "eval": "node eval/run.ts",
+    "eval:dry": "DRY=1 node eval/run.ts",
+    "eval:report": "node eval/report.ts",
+    "ledger": "node cmd/ledger.ts",
+    "vault": "node cmd/vault.ts",
+    "move": "node cmd/move.ts",
+    "serve": "node cmd/serve.ts",
+    "service": "node cmd/install.ts",
+    "auth": "node --env-file-if-exists=.env cmd/auth.ts",
+    "exec:build": "docker build -t berry-exec:3 infra/exec",
+    "embed:up": "docker compose -f infra/embed/compose.yaml up -d --wait",
+    "embed:down": "docker compose -f infra/embed/compose.yaml down",
+    "pg:up": "docker compose -f infra/pg/compose.yaml up -d --wait",
+    "pg:down": "docker compose -f infra/pg/compose.yaml down"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.57.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "better-auth": "^1.6.23",
+    "ink": "^5.2.1",
+    "openai": "^6.45.0",
+    "pg": "^8.22.0",
+    "react": "^18.3.1",
+    "tiktoken": "^1.0.22",
+    "wrap-ansi": "^10.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "typescript": "^6.0.3"
+  }
+}

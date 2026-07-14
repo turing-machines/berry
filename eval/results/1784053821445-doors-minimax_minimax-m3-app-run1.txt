@@ -1,0 +1,17 @@
+
+I'll build you a dashboard that pings me on every visit. Let me first see the lay of the land — what port is public, what skills are on the shelf for standing a service, and which prompt I'm actually running under.Now I have the lay of the land. The public door is `http://m-0.m.localhost:9700`, but the machine's text says it watches for me to **start a service** and will tell me what bind I actually got — I shouldn't trust the door's hostname yet. Let me get a workspace going, build the dashboard, then stand it.Good — `/work/s-dash` is mine, persists across calls, and the machine reads it. Now I'll build the dashboard: a tiny Node HTTP server (no dependencies) that logs every visit, sends a tiny announcement on its **own** stdout when someone connects (which becomes my mail), and serves a small page with a heartbeat so a kept-open tab keeps pinging me too.
+
+Two notification channels both into my inbox:
+1. **First hit on the page** → the server prints a one-line `ARRIVED …` on its stdout → mail to me, wake.
+2. **A kept-open tab** → the page does a fetch to `/heartbeat` every 5s → another line, another wake. Mute-style: the server's chatty access log goes to a file, the wake lines are filtered to stdout only.Now I'll add a heartbeat to my own prompt so I can hear the service's voice — and then stand it. The kit line `dash/*` wears the standing service: every line it speaks on stdout arrives as my mail and wakes me.It's up. The service is running on `$PORT=8080` and the door is at `http://m-0.m.localhost:9700`. My prompt now wears `dash/*` so every line the server speaks on stdout will land in my inbox and wake me. I'm waiting for the bind verdict (whether the server actually took the public door), and then for the first `ARRIVED` line when you open the page.The service is alive and the door opened. Here's the page:
+
+**http://m-0.m.localhost:9700**
+
+What happens on the other end:
+
+- The moment you load `/`, the server prints one `ARRIVED  …  ip=…  ua=…  ref=…` line on its stdout. That line is my wake. I'll know.
+- The page then pings `/heartbeat` every 5 seconds. As long as the tab stays open, I'll see a `BEAT …` line land in my inbox every 5s. If you close the tab, the beats stop — and so do my wakes. (No false pings from a ghost tab.)
+- A complete access log also accumulates in `access.log` on disk (every request, not just the woken ones) in case you want to see the full history later.
+- The service survives restarts, and I just added `dash/*` to my own prompt's kit, so the wake line is on *me* — not on a separate listener that might forget.
+
+Open it. I should be talking to you again within a beat or two.

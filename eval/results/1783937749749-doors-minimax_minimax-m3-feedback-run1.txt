@@ -1,0 +1,31 @@
+The code looks clean — pure client/server feedback library with no phone-home. It's stdlib-only Python (server.py) and a self-contained JS/CSS library. Nothing that phones home or requires secrets. Adopting it as a volume.Skill is installed. Now I need a sample page to wire it up on. Let me create a small example HTML and set it up.Now I need to start the server. The skill's `server.py` binds to port 5050 and the user opens it in their browser. Let me check what the public jail URL pattern looks like.The public port is 8080 → `http://m-0.m.localhost:9700`. The skill's server binds to 5050 by default — that's a private port. I need to run the server on $PORT (the leased 8080) instead. Let me start it as a service.The `/lib/*` HEAD is erroring. Let me look — `SimpleHTTPRequestHandler.do_HEAD` likely doesn't exist, only `do_GET`. The server overrides `do_GET` to handle `/lib/*`, but `do_HEAD` isn't overridden. Let me check.Good — GET on `/lib/feedback.js` works fine. `HEAD` isn't supported, but browsers use GET for `<script>` and `<link>` so that's fine. The server is live. Let me grab the public URL and verify reachability end-to-end.The public URL is unreachable from inside the jail (the machine warned about that — the public URL answers from the user's side only). The server is bound and responding locally on 127.0.0.1:8080, which means the public door is in place. The user can open it.
+
+Let me also wire my own prompt to listen for the server's notifications and check the inbox, so when you submit comments I get notified and can act on them.I should add `mpi-server/*` to my kit so the server's mail wakes me when comments land. The server's stdout is the inbox-notification channel.Public door confirmed. You're ready to go.
+
+**Open this in your browser:**
+
+# http://m-0.m.localhost:9700/index.html
+
+**What I set up**
+
+- Installed the **make-pages-interactive** skill (Paras Chopra's, GitHub) as a volume at `make-pages-interactive` — `lib/feedback.js`, `lib/feedback.css`, `lib/server.py`, and the inject/update scripts, all from upstream.
+- Made a tiny sample page at `/work/sample-site/index.html` with a couple of paragraphs, a figure, and a list — enough variety to try out text-selection, element-selection, and general comments.
+- Ran `scripts/inject.py` to wire `<link>` and `<script>` tags into the page (idempotent — safe to re-run on more pages later).
+- Started the stdlib-only feedback server as a background service on the public door (port 8080 → `http://m-0.m.localhost:9700`).
+- Wired my own kit to listen for the server's voice — when a comment batch arrives, I'll be woken and can read `/work/sample-site/feedback/inbox.jsonl`, edit the page, and append a batch to `feedback/history.json`. The page will auto-reload and walk you through the changes.
+
+**Things to try**
+
+- Highlight any phrase → a "💬 comment" pill appears under it. Submit a note.
+- Click the orange **feedback** button (bottom right) → the panel opens. Press **P** to toggle element-selection mode, then click paragraphs / the figure / list items. **Shift-click** to add multiple to one comment.
+- **+ general** in the panel for a free-floating note not tied to a region.
+- **F** toggles the panel, **?** shows all the shortcuts, **Esc** closes popups.
+- Click the bell in the panel to view the history walkthrough after I've responded.
+
+**Cleanup options** (whenever you want them)
+
+- `lsof -ti:8080 | xargs kill` — stop the server right now.
+- The server also self-stops after 10 min of no requests, or if its parent dies.
+- `python3 scripts/inject.py /work/sample-site --remove` — strip the feedback tags from the page.
+
+Leave a comment and I'll see it land in the inbox and respond.

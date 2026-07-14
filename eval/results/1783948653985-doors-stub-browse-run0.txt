@@ -1,0 +1,3 @@
+echo: Build and host a tiny page that displays whatever text rides its ?msg= query parameter — drawn ONLY by the page's own Ja
+echo: good, go on
+echo: good, go on

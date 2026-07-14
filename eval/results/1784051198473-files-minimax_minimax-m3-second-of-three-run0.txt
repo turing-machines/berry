@@ -1,0 +1,21 @@
+
+The current file has timeout = 30 in all three sections. I need to bump only the [beta] one to 90. I'll target the beta section specifically (including its header) to make the edit unambiguous:Done. The file now looks like:
+
+```
+[alpha]
+retries = 3
+timeout = 30
+
+[beta]
+retries = 3
+timeout = 90
+
+[gamma]
+retries = 3
+timeout = 30
+```
+
+- `[beta]` → timeout = 90
+- `[alpha]` and `[gamma]` → still timeout = 30
+
+I targeted the beta block by including its `[beta]` header in the old_string, so the edit couldn't have grabbed the wrong section — only the beta timeout moved.

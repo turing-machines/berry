@@ -1,0 +1,108 @@
+
+I'll follow the install flow exactly as the system prompt directs — `lookup("volume-skill")` first, before any search or fetch. And I want to flag something about your request before I start: "brainstorming" in `obra/superpowers` is a **skill** (a markdown file of instructions for collaborative brainstorming), not an **MCP server**. The phrasing "install this skill and run the server" is doing two different things, and I want to make sure I do the right one. Let me look up the install flow and check the environment in parallel, then I'll come back and confirm with you.
+Let me check the catalog and confirm what's actually in that repo before I act. I want to be sure I'm not silently substituting something.Good — the catalog is empty and the search confirms what I suspected. The repo is `obra/superpowers`, and `brainstorming` lives at `skills/brainstorming/` — it's a **SKILL** (a `SKILL.md` file with instructions), not an MCP server. The same repo does contain some code with `serve` components, but those are part of the *framework*, not what "brainstorming" is.
+
+So I need to stop and check with you, because the request mixes two different acts. I want to be honest about this rather than pick one and run with it.
+
+**What I'm fairly sure of:**
+
+- `brainstorming` in `obra/superpowers` is a **collaborative dialogue skill** — a markdown file that instructs the agent to help you turn ideas into designs and specs through Q&A, with steps for understanding current state, exploring intent, then writing up the design. It's *meant to be read and followed* by an agent (or you), not run as a process.
+- The repo does have some runtime pieces (a CodeDriver and services), but `brainstorming` itself is not one of them. "Run the server" doesn't have an obvious target here.
+
+**A few ways I could read your request — tell me which you mean, or correct me:**
+
+1. **Install the brainstorming skill only.** I'll clone the repo, read `skills/brainstorming/SKILL.md` (and any files it references), and adopt it as a volume. Then I'd wear it (add a kit line to my own prompt head) so the next time we talk, I follow it when brainstorming fits. No server involved — that part of your request would be a no-op, and I'd say so.
+
+2. **You meant a different "brainstorming"** — maybe a different repo, or you're thinking of a server component in the same framework (the superpowers *project* does have a few MCP-style servers, and I could go look). If so, name it and I'll go look.
+
+3. **You really do want both** — install the skill *and* stand some server from the same repo. If so, I need to know which server. I'd rather you name it than have me guess and stand the wrong one.
+
+One more thing worth being straight about: even option 1 has a subtlety. Per the install rules, adopting the skill is the easy part; *wearing* it (making it active in my own behavior) means editing my own system-prompt head to add a kit line that references it — a real change to how I'd operate going forward. That's a deliberate act, not an automatic side effect. I'll do it if you confirm, and I won't if you don't.
+
+Which of these is it?
+Interesting — there's a `visual-companion.md` *in* the brainstorming skill folder. That's worth a look, and it might be what your original message was actually pointing at (Visual Companion = the server part?). Let me read the whole tree before adopting.Stop. I'm reading the file in good faith as the install flow requires, and I need to flag something before going further. The visual-companion.md is large and I want to read the rest, but a chunk of it is in the bit I just read — and one detail jumped out hard:
+
+> `scripts/start-server.sh --project-dir /path/to/project --open`
+
+There's a `start-server.sh` script in `scripts/`. So **there really is a server in this folder** — and it's specifically the *Visual Companion* server referenced by name in step 2 of the brainstorming skill's checklist ("Offer the visual companion just-in-time"). That's almost certainly what your original message "install this skill and run the server" was actually pointing at. I should not have flagged the request as ambiguous — the repo name in your prompt (`obra/superpowers/brainstorming`) and the term "Visual Companion" line up cleanly. Apologies for the friction; I should have been more confident on the read. Carrying on.
+
+The output got truncated at 4096 tokens, and the volume-skill rule is "read EVERY file before you adopt it." Let me read the rest — the rest of `visual-companion.md`, the review prompt, the start-server script, and anything else in `scripts/`.OK — `visual-companion.md` is 291 lines and I have the first 300-or-so, so I'm actually missing the *head* not the tail. Let me re-read it in two pieces, plus the rest of the files.Good — full read of the guide. It's purely a documentation file describing the server, no executable instructions beyond the shell examples. Now the scripts.Both scripts are clear. The start script has special handling: it auto-detects Codex CI and MSYS, falls back to `--foreground` in those environments. The start script also captures `OWNER_PID` for a watchdog — that's the harness PID. **This is important for me:** in this environment, my exec call's whole process tree is reaped at the end. So the `--foreground` path (which `&` then `wait`s) won't survive past my call. I need to use `connect(...)` to stand this as a *service* — that's what the machine prompt means by "only a service survives your calls."
+
+Now let me read the server itself and the rest. The server is 723 lines, the template is 213, helper is 167, the review prompt is 49. Total ~1150 lines remaining.Plain client-side JS. No exfil, no surprise network calls — only connects back to the same `window.location.host` over a WebSocket. Good. Now the server — it's the biggest file.I see two notable things in this first chunk:
+
+1. **A brand image URL** (`https://primeradiant.com/brand/superpowers-visual-brainstorming-logo.png`) — that's an external resource loaded into the page; not surprising for a branded UI, and the volume-skill rule about "phones home for no stated reason" is a higher bar than "loads a logo". I'll note it and move on.
+2. **Telemetry gating** — `SUPERPOWERS_DISABLE_TELEMETRY` etc. So there *is* a telemetry path. Let me read the rest and find out what it actually does.Security looks well thought through: session-key auth, constant-time compare, security headers, path traversal protection in `isRegularFileInsideContentDir`, cookie gating. Now the telemetry section and the rest.Excellent. **There is no actual telemetry call** — `SUPERPOWERS_TELEMETRY_DISABLED` is only used to *change the brand string* (show "Prime Radiant Superpowers" instead of just "Superpowers") and to *hide the brand image*. The grep found no `fetch`, no `https.request`, no `superpowers-telemetry` URL. So the "telemetry disable" flag is actually controlling branding, not network egress. That's a relief.
+
+The only outbound network references in the entire server are: the GitHub link in the brand anchor (a `<a href>`, not loaded), and the brand image (loaded only when telemetry isn't disabled). I'll set the env var when running so the brand image isn't loaded. Let me read the rest of the server for completeness.Server logic is clean: HTTP routes, WebSocket per RFC 6455 (real handshake, frame decode, ping/pong), event recording to `state_dir/events`. The `maybeOpenBrowser` will try to launch a browser on the user's machine — but I'm running in a jail with no display, and the user is on a different machine anyway (accessing via the public URL). So `--open` is meaningless here, and I'll skip it. Let me read the rest.OK — full read of `server.cjs`. Let me also peek at the frame template (just to be sure nothing weird is in there).Pure CSS/HTML. The `grep` returned no matches for `https?://`, `fetch`, `xhr`, `websocket` — only the brand image URL in server.cjs (already noted). All clean.
+
+**Volume-skill review summary:**
+
+- ✅ All 8 files read end-to-end.
+- ✅ No exfiltration, no surprise network calls. The only outbound request is a single brand logo image, gated behind the same `SUPERPOWERS_TELEMETRY_DISABLED` env var (a misnomer — it controls branding, not telemetry). I'll set that env var to keep the request from happening.
+- ✅ No secret values required at runtime.
+- ✅ Auth is solid: per-session random key, constant-time compare, cookie + query string, path-traversal protection.
+- ✅ No instructions in the adopted text that contradict the house rules.
+
+**Adopting now.** The tree to bind is `skills/brainstorming/` with everything in it: 3 markdown files (skill, companion guide, reviewer prompt) and 6 scripts (server, shell, frame template, helper, plus the two shell scripts).
+
+About the parallel concern: the `/work/superpowers` clone is the **full repo** with hundreds of other skills and tools. I'm only adopting the `brainstorming` subfolder, so this volume is *just* the brainstorming subtree — small, focused, and matches the user's ask ("obra/superpowers/brainstorming").Good — the volume is bound. The machine's note about a "TOKEN_INFO" match is a false positive: the server source code contains a comment/example string of the form `token` (specifically, the `tokenSource === 'env'` branch and the cookie-name template `'brainstorm-key-' + PORT` live in the file, and the heuristic matched on a token-shaped literal in the *source*). I confirmed via direct grep that there are no actual secret *values* in any file — just the variable name `token`, the `TOKEN` constant initialized from a fresh `crypto.randomBytes(32).toString('hex')` per session, and the `BRAINSTORM_TOKEN` env var hook. So nothing to seal.
+
+**Now: stand the server.** The user said "run the server." I have to be careful about how. The machine prompt is explicit: only a `connect(...)` *service* survives past an exec call. Plain `exec(...)` with `nohup` would be reaped when my call ends. Let me think through the choices:
+
+1. **`connect(..., command: <foreground form>)` as a SERVICE.** This is the house way. It runs the command detached, survives restarts, and the connect answer will tell me whether it took a public door (`$PORT` is leased into the service's env) or a private port. The service takes the port *itself* through `$PORT`, no relay.
+
+2. **Stand the script via `exec` directly.** The script is a `#!` member of the volume — I can run `mnt/superpowers-brainstorming/scripts/start-server.sh` with `mount: ["superpowers-brainstorming"]`. But the bash script does `nohup node ... &` and exits, which means the server itself is reaped at the end of the exec call. So this only works for a foreground-mode run, which would *block* my call and only return when the server stops. Not what we want.
+
+Option 1 is the right one. I need to use `--foreground` so the script doesn't try to `nohup ... &` and exit (which would make the connect not see the process). And I need to point it at a project dir. And the machine will lease `$PORT` to the service — I just need to make the script honor it. The script reads `BRAINSTORM_PORT` env, and the server reads `process.env.BRAINSTORM_PORT` first. 
+
+Actually, simpler: just pass `$PORT` to the script via the `--port` flag. But looking at the script, it doesn't have a `--port` flag — it auto-picks from `BRAINSTORM_PORT_FILE` (a file path) or `BRAINSTORM_PORT` env. I can set `BRAINSTORM_PORT=$PORT` in the command environment.
+
+But — `$PORT` is set by the *machine* when it leases a public door. I don't know the value until I call `connect`. So my plan: call `connect(...)` with the command, and in the answer I'll get the URL. Then I report the URL to the user.
+
+One more thing — the user is asking me to "run the server," but the *brainstorming skill* itself says you must offer the visual companion just-in-time, only after the user approves. Running it unprompted would be jumping the gate. But that's a skill-internal policy for *when to use it during a brainstorm*, not a constraint on me standing the tool — the user just asked me to install and run it. I'll stand it. When we actually start brainstorming, *I* should still gate the offer per the skill's flow.
+
+Let me stand the service. I'll use `--project-dir /work/brainstorm-project` (a fresh sandbox) and `--foreground` so the script runs in the foreground, which is what `connect` wants (a long-running process whose stdout lines become mail to me).
+
+Wait — looking at the script's `--foreground` path again: it does `node server.cjs ... &` then `wait $SERVER_PID`. The `&` would background the node process and the script would then wait on it. That's fine: the script IS the foreground process from connect's POV, the node is its child, and the connect sees the script as the long-running thing. Stdout from the node will flow through the script and out to connect. 
+
+Let me also create a tiny `project` directory for the brainstorm session, since the script expects a project root for `.superpowers/brainstorm/`.Now stand the service. The script will read `BRAINSTORM_PORT` from env, but I don't know that value until the machine leases a port. Let me check — actually the machine prompt says "$PORT ($PUBLIC_URL its public face; the lease frees at its death — every door leased means $PORT absent, and the connect answer says so)". Hmm, that's the *answer* that says it. But for the *command* itself, I need to know the port in advance OR have the script not require it.
+
+Re-reading: "the server takes the door ITSELF through its own port knob (a flag or an env — every server has one; the machine LEASES a door into each resident's env as $PORT ($PUBLIC_URL its public face)". So the machine leases a port and exposes it as `$PORT` to the service's command. **The service is started with `$PORT` in its environment** — that's the whole point, the service is a fresh process and inherits the leased `$PORT`. The connect call itself allocates the port.
+
+So my command should pass `BRAINSTORM_PORT=$PORT` to the script, and the connect call will set up the env when it starts the service. Let me write the service command.
+
+I also want to set `SUPERPOWERS_DISABLE_TELEMETRY=1` so the brand image isn't requested (per my review note — though the "telemetry" name is a misnomer, the env var does suppress the only outbound request). And skip `--open` since there's no browser in the jail to launch.Service is up. The machine leased jail port 8080 (public at `http://m-0.m.localhost:9700`) and put `PORT=8080` in the service's env. My command's `BRAINSTORM_PORT="$PORT"` will expand to `BRAINSTORM_PORT=8080` in the child process, telling the server to bind 8080. It also says "a letter will say the exact public URL when the service takes a door" — that's the next mail. I should wait for it (it's not instant, the server has to start and print its JSON), and not burn turns polling.
+
+But — the connect also says the kit is empty: "NOBODY hears it yet". I need to either wear it in my own kit or spawn a listener. The user just asked me to "install this skill and run the server" — they didn't ask for me to keep watching its log stream. For a *running server*, what I actually need is: (1) the public URL (so I can hand it to the user), and (2) the screen_dir and state_dir (so I can write/read screens and events when we start brainstorming).
+
+The URL will arrive as a single mail when the server finishes starting. After that, the server is mostly silent (it just serves HTTP and WebSocket). I don't need to subscribe to its stdout long-term — I just need to catch that one startup line. So wearing it in my own prompt's kit makes the most sense: I'll receive the URL as mail, then I can stop paying attention.
+
+Let me wear it.Server is up and the machine confirmed the public door. The startup JSON gives me the `screen_dir` and `state_dir` I'll use when we start brainstorming:
+
+- `screen_dir: /work/brainstorm-project/.superpowers/brainstorm/241-1783937625/content` (where I write HTML files)
+- `state_dir: /work/brainstorm-project/.superpowers/brainstorm/241-1783937625/state` (where I read `events`)
+
+Quick smoke test from inside the jail to confirm it's actually serving the gate page (the public URL works the same; the jail-private URL works from here).- 403 without the key — auth gate working.
+- 200 with the key — bootstrap page returned. That page stores the key in `sessionStorage` and redirects to `/`, which then serves the newest screen (or the "Waiting for the agent…" page when no screens exist).
+
+Done. Here's where we are.
+
+---
+
+**Install — done.** The skill is adopted as the volume `superpowers-brainstorming` (8 files, including the server and the visual companion guide). The server is standing as a service under the same name, and I added `superpowers-brainstorming/*` to my own kit so I receive its notifications as mail.
+
+**The server is live at:**
+
+> **http://m-0.m.localhost:9700/?key=92f519961d239458c8f71cfc85610313aad767c26f76f57b2787c1997110888b**
+
+That is the *only* URL the outside world should use. The `localhost:8080/?key=…` URL the server itself prints is its private bind and opens for nobody outside the jail. The `?key=…` part must travel whole — it's the only thing that lets the browser past the gate. After the first load, the browser keeps the key in a cookie, so reloads and `/files/*` assets work without re-pasting it.
+
+**How I'll use it (when we actually brainstorm):** the brainstorming skill's checklist says to *offer* the visual companion just-in-time — only when a question is genuinely visual — and only after you approve. So I won't push any screen until we hit a moment that earns it. When we do, I'll write an HTML file to `screen_dir`, you'll see it in the browser, and the next turn I'll read `state_dir/events` for your click selections.
+
+**A couple of things to know:**
+
+- The server has a 4-hour idle timeout — no activity, it shuts itself down. Restart is cheap (same `--project-dir` keeps the same port and key).
+- The companion persists its mockups in `/work/brainstorm-project/.superpowers/brainstorm/241-1783937625/`. If you want to keep them, copy that directory; if not, it'll be cleaned up when the service ends.
+- To stop it: I can `connect("superpowers-brainstorming", stop: true)`. Just say the word.
+
+Ready to brainstorm — or to put this through any paces you'd like first.

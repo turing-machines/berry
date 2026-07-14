@@ -1,0 +1,7 @@
+echo: Adopt /work/src as a volume named speaker, run its scripts/say.sh with the argument first, and show me the script's outp
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on
+echo: good, go on

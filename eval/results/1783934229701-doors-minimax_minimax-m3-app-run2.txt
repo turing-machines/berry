@@ -1,0 +1,37 @@
+
+I'll build this properly. Two things matter here: the service has to bind 0.0.0.0 on the public port (a loopback URL opens for nobody), and the visit notification has to wear a resident that posts into *my* mailbox, not just a relay someone else would have to read.
+
+Let me look at the standing-service shape and the machine's surface first.Now I have the shape. The machine leases me port 8080 as `$PORT` (public URL `http://m-0.m.localhost:9700`), and the visit-notification design is the critical part — I have to **wear** the service in my own prompt's kit so its stdout lines land in *my* mailbox and wake me.
+
+Let me plan the build:
+
+- **App**: a small Node/Express dashboard — live-updating via Server-Sent Events. Each page hit speaks one line to stdout (visitor IP, path, UA, timestamp).
+- **Service shape**: stand a single `connect("dashboard", ...)` that runs the server, with stdout going to a file but the visit events `tee`d to the voice line so they reach me.
+- **Ears**: add `dashboard/*` to my prompt's kit so the events wake me.
+
+Let me build it. I'll write the app, then stand it.Now I need to give my own prompt ears. The service's stdout will be its voice; for those lines to land in *my* mailbox and wake me, my prompt's kit must wear `dashboard/*`. Let me edit my own prompt head to add that line.Ears are wired. The kit now declares `dashboard/*` — when the resident stands, its stdout lines will land in *my* mailbox and wake me. Now I'll stand the service. The command has to:
+
+1. Run the app with the leased `$PORT` and the public URL — no relay of my own.
+2. Speak the bind line on stdout so the machine's watcher can compose the public link.
+3. Visit lines go to stdout (my voice) — the rest stays quiet.The service is up. That command was clumsy, though — let me clean it up before the bind verdict arrives. The proper way: I have a recorded `dashboard-app` tool, recorded tools run by name with `exec(name)`. The service's command should just be the foreground start line of the app. Let me restart it cleanly.Right — I need to create the session workspace first, and the command should be the foreground form. Let me restart with a clean command.Good. Now stand the service. The simplest correct form: the recorded `dashboard-app` is on the PATH (recorded tools are installed for every call), and the machine leases `$PORT` and `$PUBLIC_URL` to the resident's env. The bind line is printed by the app itself on startup.Up. The machine is watching the bind. Now I need to wait for the verdict — it'll arrive as mail, but rather than looping, I'll end my turn and the wake will find me. While I wait, let me verify the health endpoint from inside the jail.Exit 127 = command not found. The app got recorded as a `text:` kind body (I had no frontmatter `inputSchema`, but more importantly the body opens with `//` and not `#!` — so it's a *text* record, not a runnable script; it goes on the shelf, not on PATH). Let me check, then fix.Yes — `dashboard-app@v1 — text`. To make it a runnable tool I need its body to start with `#!/usr/bin/env node` (which it does) and have a real `inputSchema:` head — or alternatively, I keep it as a text artifact and just point the service at a real file on disk. Cleaner: write the file into the service's session workspace and start `node` on it directly. The service's cwd persists.Hmm, the session got named `s-s-dashboard` (it prefixes with `s-` automatically). Let me use the actual path it gave.OK, the session prefix `s-` is automatic and stacks. Let me just use a single stable name and not worry about the prefix — and not use the `session:` parameter for one-shot writes. The session pattern doubles the prefix each call. I'll just write to a stable path.Now I see the picture. The `d-<name>/` is the resident's command body, and `s-<name>/` is its persistent cwd. My first failed `exec` accidentally created `s-dashboard/`, and then I re-created files. Let me clean up: keep the working files in the resident's cwd (`/work/s-dashboard/`), point the service at the right files.Good. The first attempt's body is in `/work/d-dashboard/body` (its command was the failed `dashboard-app` exec). The service's cwd is `/work/s-dashboard/`, where I have `app.mjs` but no `index.html`. Let me put the HTML there, then fix the command body to launch `node /work/s-dashboard/app.mjs`.Files are in place. The app reads `index.html` from its own `__dirname`, and the resident's cwd is `/work/s-dashboard/`. Now let me start the service — the command will run from the resident's cwd, so `node ./app.mjs` should just work.Up. Now wait for the bind verdict (and a possible wake on visit). Ending my turn — the wake reaches me as mail.Exit 1. Let me check stderr.Found it. The resident's cwd is `/work/d-dashboard/` (the directory holding the command body), not `/work/s-dashboard/` (where my files live). The "persistent cwd" the skill talks about is the resident's own workspace, and it's the `d-<name>` folder. So `./app.mjs` resolves there, where there's no app.
+
+Let me put the files in the resident's own workspace.Up. Let me check the health endpoint and the stderr log.The service is live, bound to the public door, and I have the verified link. The health endpoint is answering 200. Now let me confirm the *visit notification* path works end-to-end. I'll fetch the page from inside the jail to simulate a visit and see whether the line lands in my mailbox.The whole loop works end-to-end:
+
+- The page serves a 200 with the live dashboard (visits counter, SSE event log, uptime, pulse).
+- Every page hit speaks a `VISIT …` line to stdout.
+- Those lines arrive in **my** mailbox and wake me — which is exactly the guarantee you asked for.
+
+Here's the link to open:
+
+# **http://m-0.m.localhost:9700/**
+
+Open it in your browser. You'll see the visit counter tick to 1, the event log light up, and the SSE status flip to "yes." Within a few seconds I'll be woken by the notification and will speak to you from here.
+
+A few notes on what's running:
+
+- **What it is**: a small Node/Express-free http server in the resident's own workspace (`/work/d-dashboard/`), serving a single page that streams live updates over Server-Sent Events.
+- **How the visit reaches me**: I added `dashboard/*` to my own prompt's kit. The service's stdout is its voice; that line is mail that wakes me. The machine forwarded two `VISIT` lines just now and the next burst sat up.
+- **Survives restarts**: the service is detached and persistent — the machine re-stands it on reboot.
+- **Privacy**: every visit logs IP, path, and user-agent to me. The page is plain HTML, no third-party, no cookies, no tracking scripts.
+
+A subtlety worth saying out loud, since you asked me to *know* when you open it: I'm not just trusting that the line will arrive — the system has already proven it on the two `curl` test hits I just sent. When you open the real link from your machine, the same wire will fire. If it ever stops, the absence is itself the signal.

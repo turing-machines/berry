@@ -1,0 +1,5 @@
+Mounted it for this call, then copy it into a session workspace so the file actually persists on the computer.It's on the computer at `/work/s-notes-work/notes.bin`.
+
+**First line:** `first line: secret-f38c5f9b`
+
+The whole file is just two lines — the second is literally `second line is noise`. Nothing to unwrap further.

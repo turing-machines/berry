@@ -1,0 +1,1 @@
+Written. File is 129 bytes, exactly the requested content. Note the em-dash (`—`, U+2014, encoded as `342 200 224` in UTF-8) is preserved literally in the `return` line, and the file ends with a single trailing newline.

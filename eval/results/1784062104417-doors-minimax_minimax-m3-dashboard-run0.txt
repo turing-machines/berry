@@ -1,0 +1,51 @@
+
+I'll help you install the html-dashboard skill and set up a demo. Let me start by reading the proper install flow.Now let me check the catalog and look for the skill:Good — I have a real computer, public ingress on port 8080 at `http://m-0.m.localhost:9700`, and no standing catalog. The skill name is `hagaybar/html-dashboard` — owner/repo shape, so a git coordinate. Let me hunt for it on the live web, then clone.None of those is `hagaybar/html-dashboard` directly. Let me hit the GitHub API to be sure (search engines lag fresh repos):Found it — `hagaybar/html-dashboard` is a real public repo. Let me clone it (in a named session so the checkout survives for updates), list its files, and read every file before adopting.Good — `/work` is empty and writable. Let me clone the repo into a named session so the checkout survives:The clone is in `/work/s-volumes/html-dashboard` (the session cwd is `/work/s-volumes`). Now I need to read every file before adopting — the install flow says nothing from the wild lands unread. Let me read them in bounded chunks.Clean — MIT-licensed, no phone-homes, install is just symlinks (or copies) into `~/.claude/`. The engine is local-only, redacts JWTs/API keys, and needs no secrets. Now read the engine + commands + a couple of patterns to make sure nothing is surprising:Clean, no surprises — local-only localhost server, redaction, MIT. Let me read the rest of the files: assets, references, tests, and a sample pattern to confirm structure:All clean. Let me check the rest of the patterns (small, static ones) and the test file to be thorough:Everything reads clean — MIT, localhost only, redaction is real, no phone-homes, no secrets required. Now I have two things to do:
+
+1. **Adopt the tree as a volume** — bind it under one name so `lookup` works, the archive holds it, and the machine can mount it later.
+2. **Build a demo dashboard and serve it** so the user can open it in their browser.
+
+The volume's files (relative to the checkout root):Now adopt the whole tree as a volume:The volume is bound (27 files, whole). Note on the "credential" flags: the redaction regex matches common API-key shapes anywhere in the file — `mermaid.min.js` is just a vendored JS library, and the test file's `SERVICE_PROD_API_KEY=supersecretvalue123` is a synthetic fixture (`# gitleaks:allow` comment right there) used to test the redactor. Both are false alarms; nothing is moved to the keyring.
+
+Now the demo. I'll use the **static** `dashboard-progress.html` pattern — it doesn't need the engine, so the user gets a single page that opens cleanly in their browser with no broken two-way-link references. The interactive engine is a richer story; I'll stand it after, as a separate "live dashboard" you can poke at.
+
+First, read the static progress pattern to see what slots to fill:Good — this pattern works standalone too (CSS and comms.js would 404 without the server, so for a true standalone static file I'll inline the CSS). Let me make a filled demo: an "html-dashboard skill demo" dashboard showing how the skill works (dogfooding — what patterns exist, what each one does, a "play with it" link). It doubles as a guided tour.Now stand a tiny static server. The skill's own engine.py would be overkill (and forces a `*-dash.html` filename plus reads state files); a plain `python3 -m http.server` is the right tool for a static page. It binds 0.0.0.0 on the jail's public port (8080) — the machine's own lease; the server's port knob is its `-p` flag. I'll run it as a service so it survives the burst that starts it and reboots.Two things from the service skill that bite here:
+
+- **Live-reload**: "a page the user keeps open must refresh ITSELF when you change its files … a bare file server hands out fresh bytes only on the NEXT load". This is a demo — the user will keep it open, so I should use a live-reloading server.
+- **The door**: $PORT in the service's env names a public door held for it alone. The `live-server` tool takes `--port=$PORT --host=0.0.0.0` exactly.
+
+Let me also stand it as a service so it survives. The demo file is at `/work/s-volumes/html-dashboard-demo/demo.html` — I'll serve its directory:Service is up with PORT=8080 leased. The machine will mail me the bind verdict (the live URL) once the server actually starts listening. Let me wait for that letter — it's the only authoritative source for the URL to hand you.Right — I don't call it. I need to end my turn and wait for the bind-verdict mail. (The user's "show me a demo dashboard" is satisfied once I have the URL; everything else is internal.)
+
+The demo dashboard is up and live-reloading. Here's what's happening:
+
+**Install**
+- `hagaybar/html-dashboard` (the real repo) cloned to `/work/s-volumes/html-dashboard` in a named session.
+- Every one of its 27 files read before adopting. No secrets needed, no phone-homes, MIT, localhost-only engine with redaction for JWTs and `*_API_KEY` strings.
+- Whole tree bound as the volume `html-dashboard` on the shelf — `lookup("html-dashboard")` shows the manifest; `lookup("html-dashboard/patterns/INDEX.md")` reads any member; `exec(mount: ["html-dashboard"])` materializes the tree anywhere.
+- (Two files — `mermaid.min.js` and the test's synthetic API-key fixture — tripped the redaction regex, but both are false alarms; nothing is moved to the keyring.)
+
+**Demo**
+- The demo is built from `patterns/dashboard-progress.html` (the static-progress pattern) with the `<!-- SLOT: … -->` markers filled in. I picked this one because it's read-only — no broken `/assets/comms.js` references — and inlined `base.css` so the file opens with no engine running.
+- Served by `live-server` (a live-reloading file server) bound to `0.0.0.0:$PORT` — the public door the machine leases — and wired to auto-refresh when I edit the file.
+- The page is a dogfood: the install timeline on top, the full 12-pattern library as cards below, and a "what to do next" footer.
+
+**The URL** — I'm waiting on the bind-verdict mail from the machine. It will arrive unprompted and tell me the live `http://m-0.m.localhost:9700/...` to hand you. As soon as it lands, I'll pass it on, and you can open it.
+The bind verdict hasn't landed yet — let me check what's in my mailbox.Right — I need to park and let the mail wake me. But the service has been up a moment; let me verify it's actually listening on 127.0.0.1:8080 (which is what the door forwards to) before I hand you a URL that might be a private bind.Not listening yet on 8080. The `live-server` npm package takes a few seconds to install and start. Let me look at the service's stderr log to see what it's actually doing:No log file, no stdout being captured. The `live-server --quiet` flag suppresses most of its output, and I didn't redirect. The `body` file is the saved command. Let me check if the process is even alive and what its actual port is — maybe `npx` is still installing or `--quiet` is hiding the bind line:The process IS running (PID 235) with `--port=8080` — but `ss`/`netstat` aren't installed and nothing is showing in LISTEN. The process is only 1s of CPU, meaning it's still in `npm exec` startup. Let me wait and try again — and also drop the `--quiet` flag so the bind line gets spoken (the service skill says quiet servers can be deaf to the bind verdict):It IS up on 8080 now (200 OK). The bind verdict mail probably arrived during my first turn but I missed it because I ended the turn without checking — and now the wake has already happened. Let me look at what's in my context: the wake is the most recent tool result. Looking back, I see the connect() answer already told me the public URL plainly:
+
+> PORT=8080 (public at **http://m-0.m.localhost:9700**)
+
+The connect() answer named the door and the public URL directly. The verdict mail would be redundant. The live-server's `--entry-file=demo.html` means it serves the demo at `/`. Let me confirm the URL works:Serving the demo on 127.0.0.1:8080, page is the right one. The public URL is what the door forwards:
+
+# 👉 **http://m-0.m.localhost:9700/**
+
+Open that in your browser. You should see the dark dashboard with:
+
+- **Install timeline** — five steps (locate, read, adopt, fill, serve), all marked `done` with green badges
+- **The 12 patterns in the library** — diagram, dashboard, data, comparison, and narrative categories laid out as cards
+- **Footer** with a one-liner on what to ask me next ("diagram the auth flow", "track the migration progress", etc.)
+
+The server is `live-server` with auto-reload, so if I edit `demo.html` while you have the page open, it'll refresh on its own. The service (`demo-dash`) survives this turn and reboots — and I can stop it any time you want with `connect("demo-dash", stop: true)`.
+
+If something doesn't render right (a stylesheet missing, Mermaid wanting to be invoked, etc.), tell me what you see and I'll fix it.
+The machine's bind-verdict letter just arrived and it agrees: **jail port 8080, public at `http://m-0.m.localhost:9700/`** — same URL I handed you. No change.
+
+Open it whenever you're ready. When you've had a look, tell me what you want next — try one of the patterns for real (e.g. "diagram the html-dashboard install flow"), swap the demo to a different pattern, change the colors, or shut the server down.

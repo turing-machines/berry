@@ -1,0 +1,9 @@
+Got it — every line ends with a plain LF (the `$` from `cat -A` confirms it), and the file is 160 bytes. Now the targeted swap:Done — `/work/seed/app.py` now reads:
+
+```python
+def greet(name):
+    message = "Hello, " + name.upper()
+    return message
+```
+
+Everything else is untouched: same LF line endings, same blank-line layout, same surrounding code. The file grew from 160 → 168 bytes — exactly the 8-byte delta of replacing `hello, ` (7 chars) with `Hello, ` + `.upper()` (14 chars: 8 for the new prefix + 6 for `.upper()`). Quick sanity check:`Hello, WORLD` — exactly as you wanted.
