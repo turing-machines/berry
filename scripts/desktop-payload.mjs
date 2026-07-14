@@ -27,7 +27,9 @@ rmSync(OUT, { recursive: true, force: true });
 mkdirSync(join(OUT, 'src'), { recursive: true });
 
 // 1) the machine's source — the planes that run, nothing that only develops
-for (const dir of ['core', 'adapters', 'machine', 'actors', 'cmd', 'sdk', 'docs', 'infra']) {
+// (boot/ is the machine's boot volume — machine/boot.ts scandirs it at
+// import time, so a payload without it crash-loops the installed service)
+for (const dir of ['core', 'adapters', 'machine', 'actors', 'cmd', 'sdk', 'docs', 'infra', 'boot']) {
     cpSync(join(ROOT, dir), join(OUT, 'src', dir), { recursive: true });
 }
 for (const file of ['package.json', 'package-lock.json', 'README.md', 'SECURITY.md']) {
