@@ -8,6 +8,13 @@ name: ratchet-embed
 services:
   embed:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-latest
+    # TEI publishes no linux/arm64 image under ANY tag (checked against
+    # ghcr's manifest lists) — on Apple Silicon the pull dies with "no
+    # matching manifest for linux/arm64/v8". Pinning the platform runs
+    # the amd64 build under Docker Desktop's Rosetta translation, which
+    # is fast enough for a 0.6B CPU embedder serving a handful of snipped
+    # texts; native amd64 hosts are unaffected by the pin.
+    platform: linux/amd64
     container_name: ratchet-embed
     # max-batch-tokens is CPU-sized: TEI warms up with one max-batch
     # forward pass — the default 16384 takes a 0.6B model minutes of
