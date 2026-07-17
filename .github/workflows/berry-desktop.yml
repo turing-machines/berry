@@ -1,0 +1,79 @@
+# Berry desktop — three installers from one commit: dmg (macOS),
+# AppImage/deb (Linux), NSIS exe (Windows). Each runner assembles its
+# own payload (its Node runtime differs; the machine's source and the
+# prebuilt window do not) and hands it to electron-builder. Unsigned on
+# purpose for now: Windows shows SmartScreen's "run anyway", macOS
+# needs right-click → Open — signing is a release-process decision, not
+# a build one.
+name: berry-desktop
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: macos-latest
+            platform: darwin
+          - os: windows-latest
+            platform: win32
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # the machine's own gates first — a red repo ships nothing
+      - run: npm ci
+      - run: npm run check
+      - run: npm run typecheck
+
+      # the window, prebuilt once per runner (pure JS — identical output,
+      # but each runner needs it locally for its payload)
+      - run: npm install --no-audit --no-fund
+        working-directory: app
+      - run: npx expo export --platform web --output-dir dist
+        working-directory: app
+        env:
+          CI: '1'
+
+      - run: node scripts/desktop-payload.mjs --platform=${{ matrix.platform }}
+
+      - run: npm install --no-audit --no-fund
+        working-directory: desktop
+      - run: npx electron-builder --publish never
+        working-directory: desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: berry-${{ matrix.platform }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+            desktop/dist/*.exe
+          if-no-files-found: error
+
+  # a tag becomes a Release carrying all three installers
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: installers/*

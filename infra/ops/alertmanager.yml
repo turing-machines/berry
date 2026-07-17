@@ -1,0 +1,16 @@
+# Where a page lands — the operator fills ONE receiver and the routes
+# stay boring. The webhook form fits anything (Slack, Telegram bots,
+# ntfy.sh, PagerDuty's v2 events bridge); mail needs an SMTP block.
+route:
+  receiver: operator
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: operator
+    webhook_configs:
+      # replace with a live hook (ntfy.sh/<topic> is the zero-infra
+      # option: `curl -d hi ntfy.sh/<topic>` proves it end to end)
+      - url: 'https://ntfy.sh/replace-me-berry-ops'

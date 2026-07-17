@@ -1,0 +1,29 @@
+# The machine's own Postgres — infrastructure from scratch, no tenancy
+# in anyone else's server (the reference stack's RFC-0042 move). One
+# container, one named volume, two databases: ratchet (the enterprise
+# store's, when STORE points here) and ratchet_auth (identity's own —
+# Better Auth owns its schema there; the archive and identity never
+# share tables). 5434 on purpose: 5432 is the OS's habit, 5433 the
+# reference stack's.
+#   npm run pg:up / npm run pg:down
+name: ratchet-pg
+services:
+  pg:
+    image: postgres:17
+    container_name: ratchet-pg
+    environment:
+      POSTGRES_USER: ratchet
+      POSTGRES_PASSWORD: ratchet_dev
+      POSTGRES_DB: ratchet
+    ports:
+      - '127.0.0.1:5434:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ratchet -d ratchet']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  pgdata:

@@ -1,0 +1,4 @@
+# Linguist reads a node shebang before the extension, so an entry
+# point opening with #!/usr/bin/env node counts as JavaScript — the
+# cmd/ scripts all open with one. Say it once: a .ts file is TypeScript.
+*.ts linguist-language=TypeScript
