@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "ratchet",
+    "slug": "ratchet",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": true },
+    "android": { "predictiveBackGestureEnabled": false },
+    "plugins": ["expo-secure-store"]
+  }
+}

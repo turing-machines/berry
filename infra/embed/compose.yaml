@@ -1,0 +1,29 @@
+# The machine's own embedder (the reference stack's named swap) —
+# text-embeddings-inference on CPU, serving :8600. The model id keys
+# every vector (the embedder's id IS part of every address — foreign-
+# space vectors never serve), so what runs here must match what the
+# archive was addressed with.
+#   npm run embed:up / npm run embed:down
+name: ratchet-embed
+services:
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-latest
+    container_name: ratchet-embed
+    # max-batch-tokens is CPU-sized: TEI warms up with one max-batch
+    # forward pass — the default 16384 takes a 0.6B model minutes of
+    # cold spin; the machine embeds a handful of texts at a time anyway.
+    command: --model-id Qwen/Qwen3-Embedding-0.6B --port 80 --max-batch-tokens 2048 --auto-truncate
+    ports:
+      - '127.0.0.1:8600:80'
+    volumes:
+      - embedcache:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf http://localhost:80/health || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      # The first boot downloads weights and warms the model — don't
+      # count those minutes against the retries.
+      start_period: 600s
+volumes:
+  embedcache:

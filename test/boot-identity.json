@@ -1,0 +1,19 @@
+{
+  "browser-skill/1": "9b71c95efefac5dbbe2f9e94ac8e2e54dcaf158ef955a2d6ccc647dd9d10c8fb",
+  "browser/1": "8bff69f0b3dadede001bb7458c5aa97fca17132adea2646cfbab95ae4a087531",
+  "build-skill/1": "ba61e3f856e1a10d54d59a1d64135e635cd2c94b7b9714090c98c5f93eebe0f2",
+  "catalogs/1": "336a04d0e4cb556ebaeb426c2551beedfaddcac2ff01690a5065ba6c9884d9c8",
+  "compact/1": "b6eaa54077c563114eb1b4315edf576d690efe2c851b683d89b6e79143823ce6",
+  "fetch-url/1": "5c55a3755feb9ce60f32062091462b3ebba56edda165387f25d25420f74f5637",
+  "file-edit/1": "21c7eb36248c3dd03d090485b29357caaf14d8b8ac3c1e37cad5e4287ab7f0db",
+  "file-write/1": "8c0796dcf747683781bb3c5673ff762704716b4c9ea388b0f27cf49d139565d0",
+  "fleet-skill/1": "3291b2d2ff15db57c562491750d31de0f9e88078442dedbff744b4ef95a37950",
+  "init/1": "03c17bfefedb92fab7846f905c9178e239e6fdca6f189ea22ce48967b48d1cef",
+  "mcp-server-skill/1": "439b9270d8fdc382a0b7c78555dd0b0da1fa2bfe066aa1853ce1da7f7568f42d",
+  "service-skill/1": "a1a4da500c5ca69b2c8dba5ce2f8f5c02c77d57bffdb75bfc6ef12d6bbbe2701",
+  "skill-format/1": "8af2b148cd0fc12f33b9332741017143543b4a37fdff6178c9afca0dbb465495",
+  "tool-skill/1": "e00f61f5ac0151334ac9ece54e5a19557701b9976af55a9e788bcda9a24e284d",
+  "volume-skill/1": "4d807843e847e5d1ad6517fda27435c513f24e1ebfad0481a1fd4965a9aa94f7",
+  "web-search/1": "b4ce922dac5a689430927e6b6726af3d41ce3713c99484e8388944825f2f3392",
+  "welcome-skill/1": "08bf12c71b01ff0713caf5ed5ec0896f8a7d3ef24012dc8998e8303e09889f16"
+}

@@ -1,0 +1,51 @@
+# The lever triggers (cloud/SCALING.md), as alert rules instead of
+# folklore: each rule names what fires, why it matters, and which
+# lever moves up the list when it does.
+groups:
+  - name: ratchet
+    rules:
+      - alert: FleetDown
+        expr: up{job="fleet"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: 'the fleet does not answer — no routing, total outage'
+
+      - alert: EmbedderDown
+        expr: up{job="embed"} == 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: 'the shared embedder is down — recall and pin degrade silently on every machine until it returns'
+
+      - alert: WakeP95High
+        expr: ratchet_fleet_wake_ms{quantile="0.95"} > 5000
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: 'wake p95 crossed 5 s — checkpointed wake (SCALING lever 3) moves up the list'
+
+      - alert: PodDown
+        expr: ratchet_fleet_pod_up == 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: 'pod {{ $labels.pod }} does not answer its stats door — a respawn loop or a wedged shard'
+
+      - alert: PodRssNearCap
+        # the heap cap is the pod's death line — past ~90% the next
+        # allocation spike buries the shard and every machine on it
+        expr: ratchet_fleet_pod_heap_cap_mb > 0 and ratchet_fleet_pod_rss_mb > 0.9 * ratchet_fleet_pod_heap_cap_mb
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: 'pod {{ $labels.pod }} RSS is within 10% of its heap cap — rebalance K or raise FLEET_POD_HEAP_MB'
+
+      - alert: DiskFilling
+        # the journals' medium: a full disk takes every archive write
+        # down with it — act with headroom
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes) < 0.15
+        for: 15m
+        labels: { severity: page }
+        annotations:
+          summary: 'the host disk is below 15% free — journals only grow; add volume or archive old lives'

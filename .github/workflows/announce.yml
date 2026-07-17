@@ -1,0 +1,27 @@
+# The doorbell: a published snapshot tells the cloud half to restage.
+# The pipeline itself lives in berry-cloud (the commercial half owns
+# its boxes and secrets); this workflow only rings. A fork without the
+# token skips silently — there is nothing here for it to deploy.
+name: announce
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  ring:
+    runs-on: ubuntu-latest
+    steps:
+      - name: dispatch the cloud deploy
+        env:
+          TOKEN: ${{ secrets.CLOUD_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo 'no CLOUD_DISPATCH_TOKEN — a fork, nothing to ring'
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "authorization: Bearer $TOKEN" \
+            -H "accept: application/vnd.github+json" \
+            https://api.github.com/repos/turing-machines/berry-cloud/dispatches \
+            -d '{"event_type":"berry-published"}'

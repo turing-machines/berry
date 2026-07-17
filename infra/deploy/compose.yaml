@@ -1,0 +1,85 @@
+# The production stack — the same composition the tests prove, frozen.
+# The operator's whole surface is ./.env (copy env.example, fill the
+# blanks, chmod 600). TLS is the front proxy's job, deliberately
+# (SECURITY.md). Simpler than the reference stack on purpose: no auth
+# service by default (a single operator's machine speaks bearer
+# tokens; cmd/auth.js is its own service and AUTH_URL in .env arms
+# accounts when a deployment needs them), no separate database by
+# default — the journal is a file in a volume, and STORE=postgres://…
+# is one line away when the scale calls.
+#
+#   cp env.example .env
+#   docker compose -f infra/deploy/compose.yaml up -d --build
+name: ratchet
+
+# Bounded container logs: docker's default json-file driver never
+# rotates, and an unbounded log is a full disk that takes the journal
+# with it.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: '20m', max-file: '5' }
+
+services:
+  serve:
+    build:
+      context: ../..
+    image: ratchet-machine
+    command: ["cmd/serve.js"]
+    env_file: .env
+    environment:
+      STORE: /data/archive.jsonl
+      SCHEDULE: /data/intents.jsonl
+      TASKS: /data/tasks.jsonl
+      JUDGE: /data/verdicts.jsonl
+      EMBED_URL: http://embed:80/embed
+      LOG: json
+      HOST: 0.0.0.0
+      # the jail cannot nest here without privileged docker — the
+      # container itself is the wall; a host deployment sets COMPUTER=docker
+      COMPUTER: host
+    ports:
+      - '9420:9420'
+    volumes:
+      - ratchetdata:/data
+    depends_on:
+      embed:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://localhost:9420/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    restart: unless-stopped
+    logging: *logging
+
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    command: ['--model-id', 'Qwen/Qwen3-Embedding-0.6B', '--port', '80']
+    volumes:
+      - teicache:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf http://localhost:80/health || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+    logging: *logging
+
+  backup:
+    # the postgres image carries pg_dump — BACKUP_PG_URLS dumps ride
+    # beside the tars (alpine would tar but silently skip the money)
+    image: postgres:17-alpine
+    entrypoint: ['/bin/sh', '/backup.sh']
+    environment:
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_PG_URLS: ${BACKUP_PG_URLS:-}
+    volumes:
+      - ratchetdata:/data:ro
+      - ../backup/backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  ratchetdata:
+  teicache:

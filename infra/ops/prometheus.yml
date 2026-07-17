@@ -1,0 +1,33 @@
+# The scrape map: the fleet's ops eye, TEI's own exporter, the host.
+# The fleet door is walled by FLEET_TOKEN — the bearer rides from the
+# fleet-token file (up.sh writes it from .env; never inline a secret
+# in a config a repo may catch).
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:9910']
+
+scrape_configs:
+  - job_name: fleet
+    metrics_path: /fleet/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/fleet-token
+    static_configs:
+      - targets: ['127.0.0.1:9700']
+
+  - job_name: embed
+    # TEI ships its own exporter on its serving port
+    static_configs:
+      - targets: ['127.0.0.1:8600']
+
+  - job_name: node
+    static_configs:
+      - targets: ['127.0.0.1:9911']
