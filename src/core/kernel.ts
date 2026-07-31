@@ -1,0 +1,536 @@
+import type { Block, Hash } from './block.ts'
+import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
+import { bodyOf, foldImage, REGIONS, toolsOf, type Descriptor } from './image.ts'
+import type {
+  BlobStore,
+  Call,
+  Peripheral,
+  Model,
+  Redactor,
+  StepInput,
+  ToolDecl,
+  Trace,
+} from './ports.ts'
+import { Branch, Tape } from './tape.ts'
+import { BUDGETS, clip, stringify, substitute, transcript, tryParse, type Budgets } from './view.ts'
+
+/**
+ * The kernel: the five gates, tool dispatch, the calling convention, and the
+ * step loop. Pure orchestration over the ports — no platform APIs.
+ *
+ * Rust: struct Machine<P: Model, X: Peripheral> { tape, model, … }.
+ */
+
+/**
+ * The calling convention, stated to every callee. Not policy — the ABI of
+ * being called: a reply without tool calls ends the call, and its text is
+ * what merges back to the caller. It lives here, not on the tape, because it
+ * is the prose form of what the loop below mechanically does (§6).
+ */
+const CALL_PROTOCOL = `[machine protocol] You are running as a tool on the machine's tape. A reply
+without tool calls ENDS this call, and its text merges back to the caller as
+your entire result. If the job needs your tools, call them now — a reply that
+only announces a plan delivers that announcement as the result.`
+
+/**
+ * A fault: the machine refusing an act, as control flow. Dispatch catches it
+ * and appends a result block with { fault: true } — the #GP analog (§6);
+ * fault-ness is a field on the block, never a prefix to sniff.
+ */
+class Fault extends Error {}
+function fault(message: string): never {
+  throw new Fault(message)
+}
+
+/** The five gates: the operations no model can perform for itself. */
+const GATES: ToolDecl[] = [
+  {
+    name: 'ref',
+    description:
+      'Bind a durable name to a block so it outlives the context window. Without "at", names your last message.',
+    params: {
+      name: { description: 'the durable name' },
+      at: {
+        description: 'block hash or existing name; defaults to your last message',
+        optional: true,
+      },
+    },
+  },
+  {
+    name: 'read',
+    description:
+      'Read any block on the tape by name or hash, however far outside the window. Long content comes in pages: continue with "from".',
+    params: {
+      addr: { description: 'a durable name, the name of a mounted tool, or a block hash' },
+      depth: {
+        description: 'how many ancestor blocks to include as well',
+        kind: 'number',
+        optional: true,
+      },
+      from: {
+        description: 'character offset to continue a long block from',
+        kind: 'number',
+        optional: true,
+      },
+    },
+  },
+  {
+    name: 'mount',
+    description:
+      'Change your own fixed part: define or remove a tool (region "tools"), or amend your system prompt (region "prompt").',
+    params: {
+      region: { description: 'which region', enum: REGIONS },
+      key: { description: 'entry name, e.g. the tool name' },
+      value: {
+        description:
+          'the entry; omit it to remove the key. For tools: {description, params, tools, body}',
+        kind: 'object',
+        optional: true,
+      },
+    },
+  },
+  {
+    name: 'put',
+    description:
+      "Put a peripheral file's bytes on the tape as a data block — they move without passing through you. Your own text needs no put: it is already on the tape; ref names it.",
+    params: {
+      file: { description: 'the peripheral file path to store' },
+      name: { description: 'a durable name to bind to the stored block', optional: true },
+      media: { description: 'media type, e.g. text/markdown or image/png', optional: true },
+    },
+  },
+  {
+    name: 'export',
+    description: "Write a block's bytes from the tape to a peripheral file.",
+    params: {
+      addr: { description: 'a durable name or a block hash' },
+      file: { description: 'the peripheral file path to write to' },
+    },
+  },
+]
+
+const GATE_NAMES: ReadonlySet<string> = new Set(GATES.map((g) => g.name))
+
+// Descriptors are written by a model, so their shape is a convention, not a
+// guarantee. Read them charitably: a malformed field means "absent".
+const fields = (v: unknown): Record<string, string> =>
+  v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as object).map(([k, d]) => [k, String(d)]))
+    : {}
+
+/** A mounted descriptor rendered as a neutral tool declaration. */
+const decl = (name: string, d: Descriptor): ToolDecl => ({
+  name,
+  description: String(d.description ?? ''),
+  params: Object.fromEntries(
+    Object.entries(fields(d.params)).map(([p, description]) => [p, { description }]),
+  ),
+})
+
+/**
+ * What a step may call: its gates and its descriptor table. Declared and
+ * dispatched from one set — what the model sees named is exactly what
+ * resolves, at the view and at the call alike.
+ */
+type Table = { gates: ToolDecl[]; tools: Record<string, Descriptor> }
+
+export type MachineDeps = {
+  tape: Tape
+  blobs: BlobStore
+  model: Model
+  peripheral: Peripheral
+  redact?: Redactor
+  trace?: Trace
+  budgets?: Partial<Budgets>
+}
+
+export class Machine {
+  readonly tape: Tape
+  /** The main line: the branch the machine resumes and the outside steps. */
+  readonly main: Branch
+  /** Bytes beside the tape; data blocks reference into it. */
+  readonly blobs: BlobStore
+  private readonly model: Model
+  private readonly peripheral: Peripheral
+  private readonly redact: Redactor
+  private readonly trace: Trace
+  private readonly budgets: Budgets
+
+  constructor(deps: MachineDeps) {
+    this.tape = deps.tape
+    this.blobs = deps.blobs
+    this.model = deps.model
+    this.peripheral = deps.peripheral
+    this.redact = deps.redact ?? ((t) => t)
+    this.trace = deps.trace ?? {}
+    this.budgets = { ...BUDGETS, ...deps.budgets }
+    // Resume where main stood — from the ref table; a fresh tape starts empty.
+    this.main = new Branch(deps.tape, deps.tape.refs.get('main'), 'main')
+
+    // Step provenance (§2): which model acts is machine configuration —
+    // recorded on the tape when it changes, never per block. A block's
+    // provenance is the nearest config/model entry up its chain; the image
+    // ignores the region, the tape remembers it.
+    const cfg = { id: deps.model.id, ...(deps.model.config ?? {}) }
+    let prior: unknown
+    for (const b of this.tape.chain(this.main.tip)) {
+      if (b.type === 'mount' && b.payload?.region === 'config' && b.payload?.key === 'model') {
+        prior = b.payload.value
+        break
+      }
+    }
+    if (JSON.stringify(prior) !== JSON.stringify(cfg))
+      this.main.append('mount', { region: 'config', key: 'model', value: cfg }, 'kernel')
+  }
+
+  /**
+   * One turn of an agent on a branch: step until it answers with text and no
+   * calls. The image is refolded every step — a tool mounted this turn is
+   * callable on the very next step.
+   */
+  async turn(by = 'berry', branch: Branch = this.main): Promise<string> {
+    const table = (at?: Hash) => ({
+      gates: GATES,
+      tools: foldImage(this.tape, at ?? branch.tip).tools,
+    })
+    try {
+      return await this.loop(
+        branch,
+        by,
+        this.budgets.turnSteps,
+        0,
+        () => {
+          const img = foldImage(this.tape, branch.tip)
+          return {
+            system: [...img.prompt.values()].join('\n\n'),
+            tools: [...GATES, ...Object.entries(img.tools).map(([n, d]) => decl(n, d))],
+            transcript: transcript(this.tape, branch.tip, by, this.budgets),
+          }
+        },
+        table,
+      )
+    } catch (e: any) {
+      // A turn that dies leaves its trace: the abort is a block, not a lost
+      // return value — the tape is the only output channel there is (§7).
+      const message = e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))
+      branch.append('user', `fault: ${message}`, 'kernel')
+      if (e instanceof Fault) return `fault: ${message}`
+      throw e
+    }
+  }
+
+  /** The step loop shared by turns and called tools; only the view differs. */
+  private async loop(
+    branch: Branch,
+    owner: string,
+    steps: number,
+    depth: number,
+    view: () => StepInput,
+    table: (at?: Hash) => Table,
+  ): Promise<string> {
+    for (let i = 0; i < steps; i++) {
+      const input = view()
+      this.trace.step?.(i + 1, input)
+      const { text, calls } = await this.model.complete(input)
+
+      if (text.trim()) branch.append('assistant', text.trim(), owner)
+      if (!calls.length) return text || '(empty)'
+
+      // Gates are ordered acts on the machine: they run before the batch
+      // fans out, in emission order among themselves (§6). Tool calls then
+      // fan out: each branches, runs concurrently, and merges back as it
+      // completes.
+      for (const c of calls) {
+        if (GATE_NAMES.has(c.tool)) await this.dispatch(c, branch, owner, depth, table)
+      }
+      await Promise.all(
+        calls
+          .filter((c) => !GATE_NAMES.has(c.tool))
+          .map((c) => this.dispatch(c, branch, owner, depth, table)),
+      )
+    }
+    return fault('step budget exceeded')
+  }
+
+  /**
+   * The calling convention: the call site lands on the caller's line, the
+   * callee steps on a branch forked there, and the result merges back — a
+   * block whose first parent is the caller's line, second the callee's tip.
+   */
+  private async dispatch(
+    call: Call,
+    caller: Branch,
+    by: string,
+    depth: number,
+    table: (at?: Hash) => Table,
+  ): Promise<string> {
+    const args = (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>
+    const site = caller.append('call', { id: call.id, name: call.tool, args: call.args }, by)
+    this.trace.call?.(depth, call.tool, args)
+
+    let out = ''
+    let isFault = false
+    let callee: Branch | undefined
+
+    try {
+      const t = table(site.hash)
+      if (t.gates.some((g) => g.name === call.tool)) {
+        out = await this.gate(call.tool, args, caller, by)
+      } else if (depth >= this.budgets.depth) {
+        fault('call nesting too deep')
+      } else {
+        const d = t.tools[call.tool]
+        const body = d && bodyOf(d)
+        if (!d) {
+          fault(
+            `no tool named "${call.tool}". Callable here: ${
+              [...t.gates.map((g) => g.name), ...Object.keys(t.tools)].join(', ') || '(none)'
+            }`,
+          )
+        } else if (!body) {
+          fault(
+            `tool "${call.tool}" has no body — its descriptor is malformed; mount it again with a "body" field`,
+          )
+        } else if (body.startsWith('#!')) {
+          // A code body runs on the peripheral computer: no steps of its own,
+          // nothing to merge — the result is a plain block on the caller's
+          // line. Foreign text; it passes the redactor before the tape.
+          out = this.redact(await this.peripheral.run(call.tool, body, args))
+        } else {
+          callee = caller.fork(site.hash)
+          out = await this.runPrompt(call.tool, d, body, args, callee, site.hash, t.tools, by, depth)
+        }
+      }
+    } catch (e: any) {
+      isFault = true
+      out = `fault: ${e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))}`
+      // A callee that died mid-flight did not die in vain: its branch is on
+      // the tape, and the fault says where — or the work would be findable
+      // only by someone who already knows the merge topology.
+      if (callee?.tip)
+        out += ` — the callee's work so far survives on its branch: read("${callee.tip}", {depth: 30}) walks it newest-first`
+    }
+
+    const payload: Record<string, unknown> = { id: call.id, name: call.tool, output: out }
+    if (isFault) payload.fault = true
+    callee?.tip
+      ? caller.merge('result', payload, by, callee.tip)
+      : caller.append('result', payload, by)
+    this.trace.result?.(depth, out)
+    return out
+  }
+
+  /** A prompt body runs on the language processor, on its own branch. */
+  private runPrompt(
+    name: string,
+    d: Descriptor,
+    body: string,
+    args: Record<string, unknown>,
+    callee: Branch,
+    site: Hash,
+    callerTools: Record<string, Descriptor>,
+    by: string,
+    depth: number,
+  ): Promise<string> {
+    callee.append('user', stringify(args), by) // the args block seeding the branch
+
+    // The callee's table — the LDT switch (§6): the tools its descriptor
+    // grants, resolved against the caller's table at the call site, plus
+    // whatever the callee itself mounts on its own branch — gates included,
+    // by listing them. Declared and callable are one set; the caller's wider
+    // image stays readable through the tape, never callable.
+    const grants = toolsOf(d)
+    const gates = GATES.filter((g) => grants.includes(g.name))
+    const granted: Record<string, Descriptor> = {}
+    for (const t of grants) if (callerTools[t]) granted[t] = callerTools[t]!
+    const table = (at?: Hash) => ({
+      gates,
+      tools: foldImage(this.tape, at ?? callee.tip, site, { prompt: new Map(), tools: { ...granted } })
+        .tools,
+    })
+
+    return this.loop(
+      callee,
+      name,
+      this.budgets.toolSteps,
+      depth + 1,
+      () => {
+        const t = table(callee.tip)
+        return {
+          system: `${substitute(body, args)}\n\n${CALL_PROTOCOL}`,
+          tools: [...t.gates, ...Object.entries(t.tools).map(([n, dd]) => decl(n, dd))],
+          // Isolated view: the walk stops at the call site, so the callee sees
+          // args and its own steps — not the caller's context. A policy, not
+          // architecture (§6 of the concept).
+          transcript: transcript(this.tape, callee.tip, name, this.budgets, site),
+        }
+      },
+      table,
+    )
+  }
+
+  // ── gates ──────────────────────────────────────────────────────────────────
+
+  private async gate(name: string, args: any, branch: Branch, by: string): Promise<string> {
+    if (name === 'mount') {
+      if (!(REGIONS as readonly string[]).includes(String(args.region)))
+        fault(
+          `no region "${args.region}" — the image has regions ${REGIONS.map((r) => `"${r}"`).join(', ')}`,
+        )
+      if (typeof args.key !== 'string' || !args.key) fault('mount needs "key" — the entry name')
+      const raw = typeof args.value === 'string' ? tryParse(args.value) : (args.value ?? null)
+      // Providers force "value" to be an object, so a model that means null
+      // can only say {} — read the empty object as the removal it intends.
+      const value =
+        raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0
+          ? null
+          : raw
+      // A tools entry the image cannot read must not exist: the act gate is
+      // where the illegal state dies, not the dispatch that trips over it.
+      if (
+        args.region === 'tools' &&
+        value !== null &&
+        (typeof value !== 'object' || Array.isArray(value))
+      )
+        fault(
+          `a tools entry must be a JSON object descriptor ({description, params, tools, body}) — got ${
+            typeof value === 'string' ? 'a string that does not parse as JSON (check for unescaped newlines or quotes in the body)' : `${typeof value}`
+          }. Pass "value" as an object.`,
+        )
+      const b = branch.append('mount', { region: args.region, key: args.key, value }, by)
+      return value === null
+        ? `unmounted ${args.region}/${args.key}`
+        : `mounted ${args.region}/${args.key} → ${b.hash}`
+    }
+
+    if (name === 'ref') {
+      if (typeof args.name !== 'string' || !args.name)
+        fault('ref needs "name" — the durable name to bind')
+      let at: Hash | undefined
+      if (args.at != null && String(args.at) !== '') {
+        // An explicit target that does not resolve is a mistake to surface,
+        // never something to paper over with a guess.
+        at = this.resolve(String(args.at), branch.tip)
+        if (!at)
+          fault(
+            `nothing named "${args.at}" — pass a durable name, a mounted key, or a block hash; omit "at" to name your last message`,
+          )
+      } else {
+        for (const b of this.tape.chain(branch.tip)) {
+          if (b.type === 'assistant' && b.by === by) {
+            at = b.hash
+            break
+          }
+        }
+        at ??= branch.tip
+        if (!at) fault('nothing to name yet')
+      }
+      branch.append('ref', { name: args.name, at }, by)
+      return `${args.name} → ${at}`
+    }
+
+    if (name === 'read') {
+      const hash = this.resolve(String(args.addr ?? ''), branch.tip)
+      if (!hash) {
+        // A gate is callable but is not tape content — say so, or the model
+        // concludes the gate does not exist at all.
+        if (GATE_NAMES.has(String(args.addr)))
+          fault(
+            `"${args.addr}" is a gate — part of the machine, not tape content. It is always callable; there is nothing to read.`,
+          )
+        const img = foldImage(this.tape, branch.tip)
+        fault(
+          `nothing named "${args.addr}". Known names: ${
+            [...this.tape.refs.keys(), ...Object.keys(img.tools)].join(', ') || '(none)'
+          }. The gates (${[...GATE_NAMES].join(', ')}) are always callable.`,
+        )
+      }
+      const out: string[] = []
+      const depth = Math.max(0, Number(args.depth ?? 0))
+      let i = 0
+      for (const b of this.tape.chain(hash)) {
+        if (i++ > depth) break
+        out.push(
+          b.type === 'data'
+            ? this.showData(b)
+            : `[${b.hash} ${b.type} by ${b.by}]\n${stringify(b.payload)}`,
+        )
+      }
+      // Paged: a read's result must itself fit the window clip, or reading a
+      // long block would only mint another long block to clip — wrappers all
+      // the way down. The page size leaves room for the frame around it.
+      const whole = out.join('\n\n')
+      const from = Math.max(0, Number(args.from ?? 0))
+      const page = Math.max(1, this.budgets.block - 200)
+      const slice = whole.slice(from, from + page)
+      return from + page < whole.length
+        ? `${slice}\n… [${whole.length - from - page} chars left — read("${args.addr}", {from: ${from + page}}) continues]`
+        : slice || '(empty)'
+    }
+
+    // put/export: the machine's DMA — bytes cross between the peripheral and
+    // the tape without passing through a model's context. The tape block
+    // carries only a reference; the bytes live in the blob store beside it.
+
+    if (name === 'put') {
+      if (typeof args.file !== 'string' || !args.file)
+        fault('put needs "file" — a peripheral path. Your own text is already on the tape; ref names it.')
+      const loaded = await this.peripheral.load(args.file)
+      const { blob, size } = this.blobs.save(loaded.data)
+      const media = typeof args.media === 'string' && args.media ? args.media : loaded.media
+      const b = branch.append('data', media ? { blob, size, media } : { blob, size }, by)
+      if (typeof args.name === 'string' && args.name) {
+        branch.append('ref', { name: args.name, at: b.hash }, by)
+        return `put ${size} bytes → ${b.hash} (named ${args.name})`
+      }
+      return `put ${size} bytes → ${b.hash}`
+    }
+
+    if (name === 'export') {
+      const hash = this.resolve(String(args.addr ?? ''), branch.tip)
+      if (!hash) fault(`nothing named "${args.addr}"`)
+      if (typeof args.file !== 'string' || !args.file)
+        fault('export needs "file" — a peripheral path to write to. To look at content, use read.')
+      const b = this.tape.get(hash)!
+      const data =
+        b.type === 'data'
+          ? this.blobs.load(String(b.payload?.blob ?? ''))
+          : toBase64(utf8Encode(stringify(b.payload)))
+      if (data === undefined) fault(`blob of ${b.hash} is missing from the blob store`)
+      return `wrote ${await this.peripheral.store(args.file, data)} bytes → ${args.file}`
+    }
+
+    return fault(`unknown gate ${name}`)
+  }
+
+  /** Data blocks hold a reference; read shows the text behind it, or the size. */
+  private showData(b: Block): string {
+    const { blob, size, media } = b.payload as { blob?: string; size?: number; media?: string }
+    const head = `[${b.hash} data by ${b.by}] ${size ?? '?'} bytes${media ? ` (${media})` : ''}`
+    const data = this.blobs.load(String(blob ?? ''))
+    if (data === undefined) return `${head} — blob missing`
+    const text = utf8Decode(fromBase64(data))
+    // Blob bytes are stored bit-exact, but decoded text is about to become
+    // a block — the one core path where foreign text enters the tape.
+    return text !== null
+      ? `${head}\n${clip(this.redact(text), b.hash, this.budgets.block)}`
+      : `${head} — binary; export(addr, file) writes it to the peripheral`
+  }
+
+  /**
+   * An address is a durable name, the key of something mounted on this line,
+   * or a block hash. Mounted keys resolve along the branch's own first-parent
+   * chain — nearest first, local shadows global (§6); a key whose nearest
+   * mount is a revocation is absent, though its blocks stay reachable by hash.
+   */
+  private resolve(addr: string, tip: Hash | undefined): Hash | undefined {
+    if (!addr) return undefined
+    const named = this.tape.refs.get(addr)
+    if (named) return named
+    for (const b of this.tape.chain(tip)) {
+      if (b.type === 'mount' && b.payload?.key === addr)
+        return b.payload?.value != null ? b.hash : undefined
+    }
+    return this.tape.get(addr)?.hash
+  }
+}

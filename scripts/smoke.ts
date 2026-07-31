@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { FsBlobStore } from '../src/adapters/blobs.ts'
+import { redact } from '../src/adapters/env.ts'
+import { JsonlStore } from '../src/adapters/jsonl-store.ts'
+import { FsRefStore } from '../src/adapters/refs.ts'
+import { sha256 } from '../src/adapters/sha256.ts'
+import { ShellPeripheral } from '../src/adapters/shell.ts'
+import { boot } from '../src/core/genesis.ts'
+import { foldImage } from '../src/core/image.ts'
+import { Machine } from '../src/core/kernel.ts'
+import type { Model, StepInput, StepOutput } from '../src/core/ports.ts'
+import { Tape } from '../src/core/tape.ts'
+
+/**
+ * The machine run offline: a scripted processor instead of a provider.
+ * Proves the call convention — call sites on the caller's line, callees on
+ * forked branches stepping in parallel, results merging back with the callee
+ * tip as second parent, and no mount leaking across a merge.
+ */
+
+const script = (steps: StepOutput[]) => {
+  let i = 0
+  return () => {
+    assert.ok(i < steps.length, 'script exhausted')
+    return steps[i++]!
+  }
+}
+
+const call = (id: string, tool: string, args: unknown) => ({
+  id,
+  tool,
+  args: JSON.stringify(args),
+})
+
+const mainScript = script([
+  {
+    text: '',
+    calls: [
+      call('m1', 'mount', {
+        region: 'tools',
+        key: 'echo',
+        value: {
+          description: 'echo a value, slowly',
+          params: { a: 'the value' },
+          body: '#!/bin/sh\nsleep 0.4\necho "out:$A"',
+        },
+      }),
+      call('m2', 'mount', {
+        region: 'tools',
+        key: 'poet',
+        value: {
+          description: 'write a verse',
+          params: { topic: 'the theme' },
+          // Gates are granted like any tool (§6): a callee calls only what
+          // its descriptor lists plus what it mounts on its own branch.
+          tools: ['ref', 'mount'],
+          body: 'You are a poet writing about ${topic}.',
+        },
+      }),
+    ],
+  },
+  {
+    text: 'branching out',
+    calls: [
+      call('e1', 'echo', { a: '1' }),
+      call('e2', 'echo', { a: '2' }),
+      call('p1', 'poet', { topic: 'sea' }),
+    ],
+  },
+  { text: '', calls: [call('r1', 'ref', { name: 'answer' })] },
+  {
+    text: '',
+    calls: [
+      call('b1', 'put', { file: 'note.txt', name: 'note' }),
+      call('b2', 'put', { file: 'src.bin', name: 'bin' }),
+      call('b3', 'put', { file: 'leak.txt', name: 'leak' }),
+    ],
+  },
+  {
+    text: '',
+    calls: [
+      call('g1', 'read', { addr: 'note' }),
+      call('g2', 'export', { addr: 'bin', file: 'out.bin' }),
+      call('g3', 'read', { addr: 'leak' }),
+    ],
+  },
+  // Providers force mount.value to be an object, so removal arrives as {}.
+  { text: '', calls: [call('m3', 'mount', { region: 'tools', key: 'echo', value: {} })] },
+  { text: 'done', calls: [] },
+])
+
+const poetScript = script([
+  // The callee mounts a tool on its own branch: it must not leak to the caller.
+  { text: '', calls: [call('s1', 'mount', { region: 'tools', key: 'secret', value: { body: 'x' } })] },
+  { text: 'a verse about the sea', calls: [] },
+])
+
+const model: Model = {
+  id: 'scripted',
+  async complete(input: StepInput): Promise<StepOutput> {
+    if (input.system.includes('You are berry')) return mainScript()
+    if (input.system.startsWith('You are a poet')) {
+      // A gate listed in the descriptor is declared to the callee.
+      assert.ok(input.tools.some((t) => t.name === 'ref'), 'poet holds the ref gate')
+      return poetScript()
+    }
+    throw new Error(`unexpected system prompt: ${input.system.slice(0, 60)}`)
+  },
+}
+
+// ── a fresh machine ──────────────────────────────────────────────────────────
+
+const dir = mkdtempSync(join(tmpdir(), 'berry-smoke-'))
+const file = join(dir, 'tape.jsonl')
+
+// Files on the peripheral, for the put/export DMA roundtrip.
+const work = join(dir, '.berry', 'work')
+mkdirSync(work, { recursive: true })
+const srcBytes = Buffer.from(Array.from({ length: 512 }, (_, i) => i % 256))
+writeFileSync(join(work, 'src.bin'), srcBytes)
+writeFileSync(join(work, 'note.txt'), 'hello, tape')
+
+// A secret in the environment, leaked into a file: bytes must survive the
+// DMA bit-exact, but the value must never surface as tape text.
+const SECRET = 'sk-smoke-supersecret-42'
+process.env.SMOKE_API_KEY = SECRET
+writeFileSync(join(work, 'leak.txt'), `token=${SECRET}\n`)
+
+const tape = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+const machine = new Machine({
+  tape,
+  blobs: new FsBlobStore(file + '.blobs'),
+  model,
+  peripheral: new ShellPeripheral(join(dir, '.berry')),
+  redact,
+})
+
+const seeded = boot(machine.main)
+assert.ok(seeded >= 2, 'genesis seeds the system prompt, bash')
+
+machine.main.append('user', 'go', 'user')
+
+const started = Date.now()
+const answer = await machine.turn()
+const elapsed = Date.now() - started
+
+assert.equal(answer, 'done')
+
+// ── parallelism: two 0.4s code tools and a prompt tool in one batch ─────────
+assert.ok(elapsed < 750, `parallel batch took ${elapsed}ms — calls ran sequentially?`)
+
+// ── topology ─────────────────────────────────────────────────────────────────
+
+const calls = tape.blocks.filter((b) => b.type === 'call')
+const results = tape.blocks.filter((b) => b.type === 'result')
+const byId = (id: string) => ({
+  call: calls.find((b) => b.payload.id === id)!,
+  result: results.find((b) => b.payload.id === id)!,
+})
+
+// All call sites of the batch precede all of its results in file order.
+const order = tape.blocks.map((b) => b.hash)
+for (const id of ['e1', 'e2', 'p1']) {
+  const { call: site, result } = byId(id)
+  assert.ok(order.indexOf(site.hash) < order.indexOf(result.hash))
+}
+const lastSite = Math.max(...['e1', 'e2', 'p1'].map((id) => order.indexOf(byId(id).call.hash)))
+const firstResult = Math.min(...['e1', 'e2', 'p1'].map((id) => order.indexOf(byId(id).result.hash)))
+assert.ok(lastSite < firstResult, 'batch fanned out before any result landed')
+
+// Code tools return on the caller's line: one parent, output intact.
+for (const [id, expected] of [['e1', 'out:1'], ['e2', 'out:2']] as const) {
+  const { result } = byId(id)
+  assert.equal(result.parents.length, 1)
+  assert.equal(String(result.payload.output).trim(), expected)
+}
+
+// The prompt tool merged a real branch: first parent the caller's line,
+// second the callee's tip, and the callee's chain leads back to the call site.
+const poet = byId('p1')
+assert.equal(poet.result.parents.length, 2)
+assert.equal(poet.result.payload.output, 'a verse about the sea')
+const calleeTip = poet.result.parents[1]!
+assert.equal(tape.get(calleeTip)!.by, 'poet')
+const calleeChain = [...tape.chain(calleeTip)].map((b) => b.hash)
+assert.ok(calleeChain.includes(poet.call.hash), 'callee chain reaches its call site')
+assert.ok(!calleeChain.includes(poet.result.hash), 'callee chain does not contain the merge')
+
+// ── images: inheritance down, no leak back ───────────────────────────────────
+
+const mainImage = foldImage(tape, machine.main.tip)
+assert.ok(mainImage.tools['poet'] && mainImage.tools['bash'])
+assert.ok(!mainImage.tools['echo'], 'mounting {} removes the key — the provider-shaped null')
+assert.ok(!mainImage.tools['secret'], 'a callee mount must die with its branch')
+
+const calleeImage = foldImage(tape, calleeTip)
+assert.ok(calleeImage.tools['secret'], 'the callee sees its own mount')
+assert.ok(calleeImage.tools['echo'], 'the callee inherits the image at its fork point')
+
+// ── refs ─────────────────────────────────────────────────────────────────────
+
+const named = tape.refs.get('answer')
+assert.ok(named)
+assert.equal(String(tape.get(named!)!.payload), 'branching out')
+
+// ── put/export: the DMA roundtrip ───────────────────────────────────────────────
+
+// A text data block: read decodes the blob behind the reference.
+assert.ok(byId('g1').result.payload.output.includes('hello, tape'))
+const note = tape.get(tape.refs.get('note')!)!
+assert.equal(note.type, 'data')
+assert.equal(note.payload.size, 11)
+
+// Reading a blob that holds a secret: the bytes stay raw in the blob store,
+// but the text that becomes a block passes the redactor.
+assert.ok(byId('g3').result.payload.output.includes('$SMOKE_API_KEY'), 'secret value replaced by name')
+assert.ok(!readFileSync(file, 'utf8').includes(SECRET), 'no secret value anywhere on the tape')
+const leak = tape.get(tape.refs.get('leak')!)!
+assert.ok(readFileSync(join(file + '.blobs', leak.payload.blob), 'utf8').includes(SECRET), 'blob bytes stay bit-exact')
+
+// A binary data block: export writes it back bit-exact.
+const bin = tape.get(tape.refs.get('bin')!)!
+assert.equal(bin.payload.size, 512)
+assert.ok(readFileSync(join(work, 'out.bin')).equals(srcBytes), 'binary roundtrip is bit-exact')
+
+// The tape file carries references, not bytes: blobs live beside it.
+assert.ok(/^[0-9a-f]{64}$/.test(bin.payload.blob), 'a data block references its blob by hash')
+assert.ok(readFileSync(join(file + '.blobs', bin.payload.blob)).equals(srcBytes))
+assert.ok(!readFileSync(file, 'utf8').includes(srcBytes.toString('base64')), 'no base64 in the tape file')
+
+// ── persistence: reload and land on the same machine ─────────────────────────
+
+const reloaded = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+assert.equal(reloaded.refs.get('main'), machine.main.tip, 'main resumes from the ref table')
+assert.deepEqual([...reloaded.refs].sort(), [...tape.refs].sort())
+assert.deepEqual(
+  Object.keys(foldImage(reloaded, reloaded.refs.get('main')).tools).sort(),
+  Object.keys(mainImage.tools).sort(),
+)
+
+// ── genesis idempotence: load-bearing on every restart ───────────────────────
+
+assert.equal(boot(machine.main), 0, 'a second boot writes nothing')
+machine.main.append('mount', { region: 'prompt', key: 'system', value: 'my own law' }, 'boot')
+assert.equal(boot(machine.main), 0, 'what the machine amended is never overwritten')
+
+// ── the compositor's derivation: screens fall out of the DAG ─────────────────
+
+// The client derives screens purely from parents[]; pin the seams here, on a
+// real tape. (Dynamic import: the app project types itself.)
+const appScreens = '../app/src/screens.ts'
+const { screensOf } = (await import(appScreens)) as {
+  screensOf: (blocks: unknown[]) => {
+    all: Map<string, { tool: string; parent: string; done: boolean }>
+    rows: Map<string, Array<{ by: string }>>
+  }
+}
+const scr = screensOf(tape.blocks as unknown[])
+const poetScreen = [...scr.all.values()].find((w) => w.tool === 'poet')
+assert.ok(poetScreen, 'a prompt-bodied call is a screen of its own')
+assert.equal(poetScreen!.parent, 'main')
+assert.ok(poetScreen!.done, 'the merge completes the screen')
+assert.ok(![...scr.all.values()].some((w) => w.tool === 'echo'), 'code tools spawn no screen')
+assert.ok(!scr.rows.get('main')!.some((b) => b.by === 'poet'), 'branch blocks stay off the root')
+
+rmSync(dir, { recursive: true, force: true })
+console.log(`smoke: ok (${tape.blocks.length} blocks, batch of 3 in ${elapsed}ms)`)

@@ -1,0 +1,121 @@
+import { createInterface } from 'node:readline/promises'
+
+import WebSocket from 'ws'
+
+/**
+ * A terminal chat over the port. The CLI is a client like any other display:
+ * it watches the tape through the kernel's port and appends through it —
+ * never a second writer on the tape file (one kernel per tape).
+ */
+
+type Block = { hash: string; type: string; payload: any; by: string }
+type Tool = { name: string; description: string; kind: string }
+
+const PORT = Number(process.env.BERRY_PORT ?? 7777)
+const URL = process.env.BERRY_URL ?? `ws://localhost:${PORT}`
+
+const dim = (s: string) => `\x1b[2m${s}\x1b[0m`
+const short = (v: unknown, n: number) =>
+  String(typeof v === 'string' ? v : JSON.stringify(v))
+    .replace(/\s+/g, ' ')
+    .slice(0, n)
+
+const blocks: Block[] = []
+let tools: Tool[] = []
+let names: Record<string, string> = {}
+let model = ''
+
+let onIdle: (() => void) | undefined
+let onState: (() => void) | undefined
+
+const ws = new WebSocket(URL)
+ws.on('error', () => {
+  console.error(`no machine at ${URL} — start one: npm run dev (or npm run server)`)
+  process.exit(1)
+})
+ws.on('close', () => {
+  console.error(dim('the machine went away'))
+  process.exit(1)
+})
+
+ws.on('message', (raw) => {
+  const msg = JSON.parse(String(raw))
+  if (msg.type === 'state') {
+    model = msg.model
+    tools = msg.tools
+    names = msg.names ?? {}
+    if (msg.history) blocks.splice(0, blocks.length, ...msg.history)
+    onState?.()
+  } else if (msg.type === 'block') {
+    blocks.push(msg.block)
+    print(msg.block)
+  } else if (msg.type === 'error') {
+    console.error(`\x1b[31m${msg.message}\x1b[0m`)
+    onIdle?.()
+  } else if (msg.type === 'idle') onIdle?.()
+})
+
+function print(b: Block) {
+  if (b.type === 'assistant') {
+    const byline = b.by === 'berry' || b.by === 'boot' ? '' : dim(`[${b.by}] `)
+    console.log(`\n${byline}${String(b.payload).trim()}\n`)
+  } else if (b.type === 'call')
+    console.log(dim(`  → ${b.payload.name}(${short(b.payload.args, 60)})`))
+  else if (b.type === 'result') console.log(dim(`  ← ${short(b.payload.output, 100)}`))
+  else if (b.type === 'mount') console.log(dim(`  ⊕ ${b.payload.region}/${b.payload.key}`))
+  else if (b.type === 'ref') console.log(dim(`  ⊗ ${b.payload.name} → ${b.payload.at}`))
+}
+
+await new Promise<void>((resolve) => (onState = resolve))
+onState = undefined
+
+console.log(
+  `\x1b[1mberry\x1b[0m — a language computer  ` +
+    dim(`[${model}]  ${blocks.length} blocks replayed, ${tools.length} mounted tools`) +
+    `\n` +
+    dim(`.tools  .names  .tape  .exit`) +
+    `\n`,
+)
+
+const rl = createInterface({ input: process.stdin, output: process.stdout })
+
+for (;;) {
+  const line = (await rl.question('\x1b[1m> \x1b[0m')).trim()
+  if (!line) continue
+
+  if (line === '.exit') break
+  if (line === '.tools') {
+    console.log(
+      tools.length
+        ? tools.map((t) => `  ${t.name} — ${t.description} [${t.kind}]`).join('\n')
+        : '  (none — ask the machine to build some)',
+    )
+    continue
+  }
+  if (line === '.names') {
+    const entries = Object.entries(names)
+    console.log(entries.length ? entries.map(([k, v]) => `  ${k} → ${v}`).join('\n') : '  (none)')
+    continue
+  }
+  if (line === '.tape') {
+    console.log(
+      blocks
+        .slice(-20)
+        .map(
+          (b) =>
+            `  ${b.hash} ${b.type.padEnd(9)} ${b.by.padEnd(10)} ${short(b.payload, 90)}`,
+        )
+        .join('\n'),
+    )
+    continue
+  }
+
+  const turn = new Promise<void>((resolve) => (onIdle = resolve))
+  ws.send(JSON.stringify({ type: 'say', text: line }))
+  await turn
+  onIdle = undefined
+}
+
+rl.close()
+ws.close()
+process.exit(0)

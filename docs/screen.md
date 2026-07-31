@@ -1,0 +1,241 @@
+# The screen — tape-mapped generative UI
+
+*Design note for the screen layer. Extends §7 of [concept.md](concept.md);
+nothing here touches the waist. Market survey: July 2026.*
+
+## 1. What the market settled on
+
+Generative UI stopped being a per-framework feature in 2026 and settled into
+layers, with a détente between the two big camps:
+
+- **MCP Apps** (`io.modelcontextprotocol/ui`, ratified 2026-01-26, Linux
+  Foundation) — *developer-authored* HTML mini-apps in sandboxed iframes,
+  JSON-RPC over postMessage. The standard for third-party UI inside chat
+  hosts; ChatGPT, Claude, Goose, VS Code all ship it. Web-only payload.
+- **A2UI** (Google, v0.9, v1.0 RC) — *agent-composed* UI as data: a flat JSON
+  component list with id references plus a separate data model, streamed as
+  JSONL, validated against a **client-owned catalog**. No code execution at
+  all. Renderers: Lit, Angular, Flutter, React; SwiftUI/Compose on roadmap.
+- **AG-UI** (CopilotKit) — the agent↔frontend event transport the formats
+  ride on. Adopted by LangGraph, CrewAI, ADK, Microsoft Agent Framework, AWS.
+- The consensus rule of thumb: *"MCP Apps when the developer owns the app;
+  A2UI when the agent composes the interface."* The winning pattern for
+  agent-composed UI is **constrained authorship**: the model emits a flat
+  declarative tree over a catalog the client owns (A2UI, Vercel json-render,
+  Open-JSON-UI all converged on this shape independently). Model-authored raw
+  HTML survives only inside sandboxes (Claude Artifacts, Gemini Dynamic View)
+  — it works but costs ~100x more output tokens than component composition
+  and cannot reach native or terminal screens.
+
+Berry's position follows from its system prompt: the machine composes
+interfaces, so **the payload is data over a catalog — the A2UI shape — with
+sandboxed HTML as a browser-only escape hatch**. We adopt the shape, not (yet)
+a dependency: v1.0 of A2UI is still an RC, and Berry's surface payload is a
+deliberate subset that can become literal A2UI when it freezes.
+
+## 2. The tape contract
+
+Everything below is convention above the waist — refs, blocks, and steps the
+kernel already has. No new gate, no new block type.
+
+**A surface is self-declaring content.** An interface is a block whose
+payload says so itself — a full HTML page or a `{"surface"}` spec. The
+newest such block on a line *is* that line's screen; producing one is the
+whole act of showing it. `ref("screen")` **pins** a particular block
+instead — the way to bring an older artifact back. A pin always
+materializes: a page as a page, a data block by its media, prose as plain
+text — an explicit act must never succeed into silence, so a fumbled pin
+shows what it hit instead of hiding it. Content over ceremony: there is no
+naming ritual to get wrong, which removes an entire class of model
+sequencing errors by construction.
+
+**A display is an observer of that ref.** Displays already watch the tape
+through the port (§7: output is reading). When the `screen` name moves, a
+display resolves the block it points to and materializes it however it can.
+The tape stays the single source of truth; a display holds no UI state that
+is not derivable from the tape.
+
+**Input is an external step.** A user action on a rendered surface returns to
+the machine as a user block — a JSON object with an `"action"` field, posted
+through the same admission path as chat. The system prompt teaches the machine
+to read such messages as screen events, not prose. This is the A2UI action
+loop expressed as tape I/O.
+
+**History is free.** Old surfaces are old blocks: any past interface can be
+re-shown by moving the ref back, diffed, or branched — the same way as any
+other tape content. Nothing is ever lost.
+
+## 3. Payload conventions
+
+A display decides how to render a surface block by looking at it:
+
+| Payload | Rendered as | Displays |
+|---|---|---|
+| JSON with a `"surface"` envelope | component tree over the display's catalog | all |
+| a full HTML page (`<!doctype`/`<html`) | sandboxed iframe / WebView | browser-class only |
+| anything else (text, markdown) | plain text | all |
+| `data` block | by its `media` type | capability-dependent |
+
+The `"surface"` spec is a flat adjacency list — the LLM-friendly shape every
+mainstream format converged on (streaming-safe, order-free, patchable):
+
+```json
+{"surface": {
+  "root": "main",
+  "components": [
+    {"id": "main", "type": "column", "children": ["title", "refresh"], "gap": 12},
+    {"id": "title", "type": "text", "text": "Sales today", "size": "title"},
+    {"id": "refresh", "type": "button", "label": "Refresh", "action": {"name": "refresh"}}
+  ]
+}}
+```
+
+Rules a renderer enforces (data, not code — the A2UI security model):
+
+- components are validated against the display's catalog; an unknown type
+  renders as a labeled placeholder, never breaks the surface;
+- children are referenced by id; cycles are cut by a visited set;
+- interactivity is **named intents only** (`action`), round-tripped to the
+  machine; no scripts, no eval, no expressions in v1;
+- HTML payloads render exclusively inside a sandbox (iframe `sandbox`
+  attribute on web; a WebView with injected CSP on native) and communicate
+  only via postMessage → action events. Terminal and GL screens simply do not
+  render them.
+
+## 4. Displays are devices
+
+Per §7, a device is description blocks plus a driver. A display's
+*description* is its **catalog** — which component types and payload kinds it
+renders; its *driver* is the renderer. The taxonomy this design must carry:
+
+| Display | Catalog | Driver |
+|---|---|---|
+| terminal (`main.ts`) | text only | print; show a pointer for rich payloads |
+| Expo app (web + iOS/Android) | the v1 catalog below + sandboxed HTML on web | JSON tree → React Native components |
+| future: native GUI / GL | its own primitives (scene nodes, draw lists) | a peripheral process observing the same ref |
+
+v1 catalog of the Expo screen: `column`, `row`, `card`, `text`, `button`,
+`textfield`, `image`, `divider`, `badge`, `progress`, `spacer`, `list`.
+
+Catalogs live where the concept points: **on the tape, published by the
+port, authored by the display**. A display announces itself when it attaches
+(`{type: "display", kind, catalog}`) — its vocabulary and its viewport,
+bucketed so window-dragging never spams the permanent tape — and the port
+publishes the announcement, redacted and size-capped, as the `displays`
+entry of the prompt region. The vocabulary's single source is the renderer
+that implements it (`surface.tsx` exports the catalog beside the switch);
+the port asserts nothing on a display's behalf, so a terminal attaching
+teaches the machine nothing it cannot do. The machine reads what its
+screens render instead of guessing, and the system prompt teaches the
+mechanism only, never the vocabulary. The entry also names `/blob/<hash>`:
+every data block on the tape is addressable from the display plane, so a
+page can use assets the machine `put` on the tape — textures and images
+that outlive the outside world.
+
+## 5. Every line has a screen; the client is a compositor
+
+§7's definition, taken literally: a screen is a projection of the tape.
+A transcript is a projection; a drawn surface is a projection; so both are
+faces of the same thing, and "window" is not an entity of this architecture
+— at most it is the frame the compositor draws around a screen. The
+vocabulary is two words: a **display** is hardware that materializes
+projections (§4); a **screen** is the projection of one line of the tape.
+
+- **berry's line is the root screen** — the chat and the surface berry
+  draws, two faces of one screen. A wide display composes them side by
+  side behind the draggable separator; a narrow one lets the drawing take
+  the front, the transcript a toggle away. The composer stays under both —
+  the shell of the language computer.
+- **Every prompt-bodied call forks a line, and that line is a screen**,
+  titled by the tool. In the caller's transcript the call renders as a
+  **chip** — pressing it opens the screen beside the root (over it, on
+  narrow displays; the separator drags). A **taskbar** lists screens,
+  running first.
+- **The transcript is the default projection; a drawing takes the front.**
+  The newest self-declaring interface a line produces becomes its screen's
+  face (a newer `screen/<name>` ref can pin another), and the transcript
+  stays one toggle away (the log view) — an OS shows an app's UI, not its
+  stdout. Action events carry a `"screen"` field naming the surface they
+  came from.
+- **Screens spawn screens.** An agent calling an agent forks again; the chip
+  appears in the parent's transcript, and the title bar is a breadcrumb of
+  the spawn path, "berry" at the root. The call stack is the topology of the
+  DAG, and the breadcrumb renders that topology, literally.
+- **A merge completes the screen.** The result lands in the caller's
+  transcript; the screen stays on the tape, reopenable forever — screens are
+  history, not ephemera.
+
+The client derives all of it from `parents[]`, with no kernel support: a
+block belongs to the line of its first parent; the one seam is the **branch
+seed** — a `user`-typed args block whose author is not the outside user and
+whose first parent is a `call` block — which opens a line; a `result`
+carrying that call's id completes it. When the replayed tail clips a branch,
+the display **backfills**: missing first-parents of agent-owned blocks (and
+of seeds) are fetched by hash through the port until the line reaches its
+call site — the main line's own past is deliberately excluded, that is what
+paging is for. Code-bodied calls (`bash` and friends) run on the peripheral
+without a branch and correctly stay inline — not every tool deserves a
+screen, exactly as not every process gets a terminal.
+
+### The port protocol
+
+What a display speaks with the kernel — the whole of it:
+
+| Channel | Shape |
+|---|---|
+| ws → client on connect | `state`: model, block count, tools, names, `history` (recent tail), `historyStart` (its tape index) |
+| ws → client, live | `block`: the block plus `i`, its tape index; `busy` / `idle`; `error` |
+| client → ws | `say`: a user message (the port redacts and appends it) |
+| client → ws | `display`: the display's announcement — kind and catalog text; the port publishes it as the `displays` prompt entry |
+| `GET /state` | the state without history |
+| `GET /block/<hash>` | `{block, i}` — one block with its index |
+| `GET /blocks?before=<hash>&n=` | `{blocks, start, done}` — a page of older history; `done` means genesis reached |
+| `GET /blob/<hash>` | a data block's raw bytes with its media type — tape-hosted assets for pages |
+
+Indices order everything: pages loaded backwards, live appends, and blocks
+fetched by hash all slot into one projection regardless of arrival order.
+
+### The tape viewer
+
+The client's built-in explorer — the machine's own git log, distilled from
+the practices of commit-graph clients, block explorers, and agent-trace
+viewers: a virtualized list in tape order with a lane rail for branch depth
+(list-first, never a canvas); typed one-line summaries with monospace
+hashes that copy on press; facet chips by block type plus payload search; a
+detail drawer that keeps the list in place, showing the full payload and —
+what content-addressed explorers cannot do — parents *and* children as
+navigable links; ref names as chips on their target rows; live-tail with
+the same jump-back button, paging back to "— genesis —".
+
+The terminal driver shows the same structure as indentation (its trace
+prefixes nested calls) — a compositor degraded to one dimension.
+
+## 6. What stays out
+
+- **No UI protocol in the kernel** (§11). The kernel gained nothing here: a
+  surface is a ref, a spec is a block, an action is a step.
+- **No streaming machinery** in v1: a surface arrives as one block. The flat
+  list is already the streaming-safe shape; JSONL partial rendering is a view
+  concern for later, not architecture.
+- **No data-binding language** in v1: data is inlined in the tree. A2UI's
+  JSON-Pointer binding and metadata-over-data cost optimization are the
+  documented upgrade path once surfaces get large.
+- **No third-party dependencies** in the renderer: the v1 catalog is ~a dozen
+  React Native primitives. If the surface spec becomes literal A2UI at v1.0,
+  official renderers become drop-in candidates — that is the point of
+  adopting the shape now.
+
+## 7. Evolution map
+
+1. **v1 (this design):** the `screen` ref plus per-line `screen/<name>`
+   surfaces; Expo renderer with the catalog above; HTML hatch on web via
+   sandboxed iframe; actions as JSON user messages; line screens with a
+   taskbar, breadcrumbs, and a draggable separator.
+2. Data model separation and patch updates (A2UI `updateDataModel` shape) —
+   cheaper updates for live surfaces.
+3. Native WebView escape hatch (react-native-webview, injected CSP) and, if
+   hosting third-party MCP servers ever matters, an MCP Apps bridge on
+   browser-class screens.
+4. A GL/native peripheral display: same contract — self-declaring content,
+   a port-published catalog of its own — the proof that the base was laid
+   right. (Display-published catalogs shipped: the port mounts `displays`.)

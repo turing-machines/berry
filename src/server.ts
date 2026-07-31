@@ -1,0 +1,202 @@
+import { createServer } from 'node:http'
+import { WebSocketServer, type WebSocket } from 'ws'
+
+import { redact } from './adapters/env.ts'
+import { foldImage, isCode } from './core/image.ts'
+import { createBerry } from './wiring.ts'
+
+/**
+ * The port: the machine's ref opened to the outside.
+ * Clients do not "call" the machine — they watch the tape and append to it.
+ */
+
+const PORT = Number(process.env.BERRY_PORT ?? 7777)
+const { machine, tape, model, seeded } = createBerry()
+
+if (seeded) console.log(`genesis: ${seeded} entries written`)
+
+const clients = new Set<WebSocket>()
+const send = (ws: WebSocket, msg: unknown) => {
+  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
+}
+const broadcast = (msg: unknown) => clients.forEach((ws) => send(ws, msg))
+
+// Every block travels with its tape index, so a display can slot pages,
+// live appends, and single fetched blocks into one ordered projection.
+// The position table keeps hash lookups O(1) as the tape grows.
+const position = new Map(tape.blocks.map((b, i) => [b.hash, i]))
+tape.onAppend = (block) => {
+  position.set(block.hash, tape.blocks.length - 1)
+  broadcast({ type: 'block', block, i: tape.blocks.length - 1 })
+}
+
+const state = () => {
+  const img = foldImage(tape, machine.main.tip)
+  return {
+    type: 'state' as const,
+    model,
+    blocks: tape.blocks.length,
+    tools: Object.entries(img.tools).map(([name, d]) => ({
+      name,
+      description: d.description ?? '',
+      kind: isCode(d) ? ('code' as const) : ('prompt' as const),
+    })),
+    names: Object.fromEntries(tape.refs),
+  }
+}
+
+/**
+ * Displays exist on the tape (§7: a device is description blocks plus a
+ * driver): a display announces its own catalog when it attaches — kind,
+ * vocabulary, viewport — and the port publishes the announcement, redacted
+ * and size-capped, as the `displays` entry of the prompt region. The
+ * vocabulary's single source is the renderer that implements it; the port
+ * asserts nothing on a display's behalf, so a terminal teaches nothing.
+ */
+let announced: string | undefined
+
+function attachDisplay() {
+  if (!announced || busy) return // the end of the running turn will catch up
+  const img = foldImage(tape, machine.main.tip)
+  if (img.prompt.get('displays') === announced) return
+  machine.main.append('mount', { region: 'prompt', key: 'displays', value: announced }, 'port')
+}
+
+/**
+ * Single task, shared memory: one turn runs at a time — but words spoken
+ * while the machine works wait in a bounded inbox instead of bouncing off.
+ * Busy is a state the port reports, not a door it slams.
+ */
+let busy = false
+const inbox: string[] = []
+
+async function work() {
+  if (busy) return
+  busy = true
+  broadcast({ type: 'busy' })
+  while (inbox.length) {
+    // The port's admission duty: a pasted credential must not reach the tape.
+    machine.main.append('user', redact(inbox.shift()!), 'user')
+    try {
+      await machine.turn()
+    } catch (e: any) {
+      broadcast({ type: 'error', message: String(e?.message ?? e) })
+    }
+    broadcast(state())
+  }
+  busy = false
+  attachDisplay()
+  broadcast({ type: 'idle' })
+}
+
+const http = createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  if (req.url === '/state') {
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify(state()))
+    return
+  }
+  // Older history, paged: the tail replay covers the recent stretch, and a
+  // display reaches further back page by page as the reader scrolls.
+  const page = req.url?.match(/^\/blocks\?before=([0-9a-f]+)(?:&n=(\d+))?$/)
+  if (page) {
+    res.setHeader('Content-Type', 'application/json')
+    const i = position.get(page[1]!) ?? -1
+    if (i < 0) {
+      res.statusCode = 404
+      res.end('{"blocks":[],"done":true}')
+      return
+    }
+    const n = Math.min(500, Number(page[2] ?? 200))
+    const start = Math.max(0, i - n)
+    res.end(JSON.stringify({ blocks: tape.blocks.slice(start, i), start, done: start === 0 }))
+    return
+  }
+
+  // The tape's bytes, addressable from the display plane: a page a model
+  // draws can reference a data block it put on the tape — assets outlive
+  // the outside world.
+  const blob = req.url?.match(/^\/blob\/([0-9a-f]+)$/)
+  if (blob) {
+    const b = tape.get(blob[1]!)
+    const data = b?.type === 'data' ? machine.blobs.load(String(b.payload?.blob ?? '')) : undefined
+    if (data === undefined) {
+      res.statusCode = 404
+      res.end()
+      return
+    }
+    res.setHeader('Content-Type', String(b!.payload?.media ?? 'application/octet-stream'))
+    res.end(Buffer.from(data, 'base64'))
+    return
+  }
+
+  // Displays resolve blocks that fell outside the replayed tail — surface
+  // refs, and the parents that stitch clipped branches back together.
+  const block = req.url?.match(/^\/block\/([0-9a-f]+)$/)
+  if (block) {
+    const i = position.get(block[1]!) ?? -1
+    res.setHeader('Content-Type', 'application/json')
+    if (i < 0) {
+      res.statusCode = 404
+      res.end('{}')
+      return
+    }
+    res.end(JSON.stringify({ block: tape.blocks[i], i }))
+    return
+  }
+  res.end('berry\n')
+})
+
+const wss = new WebSocketServer({ server: http })
+
+wss.on('connection', (ws) => {
+  clients.add(ws)
+  // The client is a projection of the tape: it replays the recent tail, then
+  // watches it grow. (The model's own window is a different, narrower view.)
+  const history = tape.blocks.slice(-300)
+  send(ws, { ...state(), history, historyStart: tape.blocks.length - history.length })
+  send(ws, { type: busy ? 'busy' : 'idle' })
+
+  ws.on('message', async (raw) => {
+    let msg: any
+    try {
+      msg = JSON.parse(String(raw))
+    } catch {
+      return
+    }
+
+    if (msg.type === 'display') {
+      // The port's admission duty applies to announcements too: redact, cap.
+      if (typeof msg.catalog === 'string' && msg.catalog.trim() && msg.catalog.length <= 4000)
+        announced = redact(msg.catalog)
+      attachDisplay()
+      return
+    }
+    if (msg.type !== 'say' || typeof msg.text !== 'string' || !msg.text.trim()) return
+    if (inbox.length >= 8)
+      return send(ws, { type: 'error', message: 'the inbox is full — the machine is far behind' })
+
+    inbox.push(msg.text.trim())
+    void work()
+  })
+
+  ws.on('close', () => clients.delete(ws))
+  ws.on('error', () => clients.delete(ws))
+})
+
+http.listen(PORT, () => {
+  const s = state()
+  console.log(
+    `berry listening on :${PORT}  [${s.model}]  ${s.blocks} blocks, ${s.tools.length} mounted tools`,
+  )
+})
+
+const shutdown = () => {
+  console.log('\nberry stopping')
+  clients.forEach((ws) => ws.close())
+  wss.close()
+  http.close(() => process.exit(0))
+  setTimeout(() => process.exit(0), 1000).unref()
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)

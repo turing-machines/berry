@@ -1,0 +1,5 @@
+node_modules/
+.env
+tape.jsonl*
+.berry/
+eval/runs/

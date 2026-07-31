@@ -1,0 +1,72 @@
+import { join } from 'node:path'
+
+import { FsBlobStore } from './adapters/blobs.ts'
+import { redact } from './adapters/env.ts'
+import { JsonlStore } from './adapters/jsonl-store.ts'
+import { lockTape } from './adapters/lock.ts'
+import { FsRefStore } from './adapters/refs.ts'
+import { OpenRouterProvider } from './adapters/openrouter.ts'
+import { sha256 } from './adapters/sha256.ts'
+import { ShellPeripheral } from './adapters/shell.ts'
+import { boot } from './core/genesis.ts'
+import { Machine } from './core/kernel.ts'
+import type { StepInput, Trace } from './core/ports.ts'
+import { Tape } from './core/tape.ts'
+import { stringify } from './core/view.ts'
+
+/**
+ * The composition root: the one place that knows which adapter fills which
+ * port. Everything above it sees only the core.
+ */
+
+const dim = (s: string) => `\x1b[2m${s}\x1b[0m`
+
+const summarize = (args: Record<string, unknown>) =>
+  Object.entries(args)
+    .map(([k, v]) => `${k}: ${String(stringify(v)).replace(/\s+/g, ' ').slice(0, 40)}`)
+    .join(', ')
+
+export const consoleTrace: Trace = {
+  step(i: number, input: StepInput) {
+    const size = Math.round(JSON.stringify(input).length / 1024)
+    console.log(dim(`  [step ${i}: ${input.transcript.length} items, ${size}KB]`))
+  },
+  call(depth: number, tool: string, args: Record<string, unknown>) {
+    console.log(dim(`  ${'  '.repeat(depth)}→ ${tool}(${summarize(args)})`))
+  },
+  result(depth: number, output: string) {
+    console.log(dim(`  ${'  '.repeat(depth)}← ${output.replace(/\s+/g, ' ').slice(0, 100)}`))
+  },
+}
+
+export type Berry = {
+  machine: Machine
+  tape: Tape
+  model: string
+  seeded: number
+}
+
+export function createBerry(
+  opts: { tapeFile?: string; workRoot?: string; quiet?: boolean } = {},
+): Berry {
+  const file = opts.tapeFile ?? process.env.BERRY_TAPE ?? join(process.cwd(), 'tape.jsonl')
+
+  // One kernel per tape; every other process talks through the port.
+  lockTape(file)
+
+  const tape = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+  const model = new OpenRouterProvider()
+  const machine = new Machine({
+    tape,
+    blobs: new FsBlobStore(file + '.blobs'),
+    model,
+    peripheral: new ShellPeripheral(opts.workRoot),
+    redact,
+    trace: opts.quiet ? {} : consoleTrace,
+  })
+
+  // The reset vector. Everything after this, the machine grows itself.
+  const seeded = boot(machine.main)
+
+  return { machine, tape, model: model.id, seeded }
+}
