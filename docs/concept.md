@@ -8,7 +8,9 @@ decision is checked against it, and it changes only deliberately.*
 Berry is a **language computer** — a new kind of computer whose processor is a
 model, whose memory is a tape of immutable blocks, and whose only instruction
 is a step. Everything outside of it — the classical computer, the operating
-system, the network — is peripheral hardware, not part of the machine.
+system, the network — is peripheral hardware, not part of the machine. The
+geometry is radial: models at the center, the classical world at the
+periphery, and every connection between them runs through the tape.
 
 The machine is defined by a deliberately minimal core — a **thin waist**, in
 the sense of the IP layer in networking: small enough to stay unchanged for
@@ -34,10 +36,12 @@ Ref     The only mutable thing.
 
 Model   Everything that acts.
         A mapping from context to blocks. "Model" is meant mathematically —
-        a mapping — not "a neural network". One axis spans them all:
-          - stochastic models    (LLMs, voice models, ...)
-          - deterministic models (programs, scripts; the degenerate case —
-            temperature zero, an exact function)
+        a mapping — not "a neural network". One kind, at the center: the
+        machine's intelligence — sampled or exact (temperature zero);
+        determinism is a property of a model, never what makes something
+        one. Programs and scripts are NOT models: they are instruments of
+        the peripheral classical computer, operated through steps the way
+        put/get move bytes. Only models act; the periphery is operated.
 
 Step    The only event.
         (model, view over a ref) → new blocks appended, ref advanced.
@@ -104,10 +108,14 @@ window — follows the first-parent chain, which is linear by construction.
 
 ## 4. Models
 
-A "tool" is **a role, not a kind**. Tool-ness is relational: a tool is a model
-that another model invoked in a given step. The same model is an agent in one
-step, a tool in another, a judge in a third. A human is a model too — when an
-agent writes a question for the user, the human is at that moment its tool.
+A "tool" is **a role, not a kind**. Tool-ness is relational: a tool is
+whatever a model invoked in a given step — another model, a peripheral
+instrument, a human reached through a port. The same model is an agent in one
+step, a tool in another, a judge in a third. But only models act: an
+instrument is operated, and a human is an external actor (boundary axiom 2),
+opaque to the machine, answering through the tape. When an agent writes a
+question for the user, the user plays the tool's role from the periphery —
+a role, still not a kind.
 
 This is the opposite geometry of "everything is a tool" — the geometry of
 function-calling APIs and manifest-driven agent frameworks, where a privileged
@@ -129,11 +137,12 @@ The manifest hardcode dissolves accordingly:
 
 Model sampling is non-deterministic. Content addressing is unaffected (blocks
 hash what was actually produced), but step memoization is not free:
-**memoization requires purity, not just determinism**. A stochastic model does
-not cache. Neither does an effectful one: a shell command reading the network
-or the clock is deterministic in binding yet is not a function of its view.
-Only pure models — exact functions of the view — memoize. Step provenance
-honestly records sampling parameters.
+**memoization requires purity, not just determinism**. A sampled model does
+not cache. Neither does an effectful instrument: a shell command reading the
+network or the clock is deterministic in binding yet is not a function of its
+view. Only pure mappings — exact functions of the view, a model at
+temperature zero or a pure instrument — memoize. Step provenance honestly
+records sampling parameters.
 
 ### Realtime / live models
 
@@ -193,11 +202,12 @@ policies live above the waist.
 ### A tool is a block; its body names its interpreter
 
 In Unix, a script's shebang line names its interpreter. In Berry, a tool's
-body carries a **model binding**: a natural-language body binds (by
-system-prompt default) to an LLM; a `#!python3` body binds to the
-deterministic model "python3" running on the peripheral classical computer.
-Executing a tool is a step whose view includes the tool, performed by the
-bound model. A prompt is simply a script whose interpreter is an LLM.
+body carries a **binding**: a natural-language body binds (by
+system-prompt default) to a model; a `#!python3` body binds to the
+peripheral instrument "python3" — an interpreter on the classical computer.
+Executing a tool is a step whose view includes the tool — performed by the
+bound model, or handed to the named instrument. A prompt is simply a script
+whose interpreter is an LLM.
 
 The interpreter may be named bare (`#!python3`) or by path (`#!/bin/bash`) —
 the machine resolves it. The entry point at boot is the same mechanism and
@@ -232,6 +242,10 @@ When model A invokes tool T:
    call result: a block whose first parent is the caller's line and whose
    second is the callee's tip (§3).
 
+A code body is the degenerate call: a peripheral instrument has no steps of
+its own, so nothing branches and nothing merges — its result lands directly
+on the caller's line, one parent. Operated, not stepped (§2).
+
 The call stack is therefore not a runtime structure — it is the topology of the
 DAG. Every call tree is fully materialized on the tape: auditable, resumable,
 cacheable, and branchable mid-call.
@@ -246,8 +260,8 @@ Only the tools whose descriptors are present in a step's image are active in
 that step. This deliberately reproduces the descriptor-table discipline of the
 PC architecture (GDT/LDT), with tape semantics:
 
-- A **descriptor** is an entry describing a callable model: name, interface,
-  model binding.
+- A **descriptor** is an entry describing a callable: name, interface, and
+  its binding — a model or a peripheral instrument.
 - The **descriptor table of a step** is not a maintained data structure — it
   is the set of descriptors its image projects.
 - The **global table** (the GDT analog) is what genesis mounted: the hardware
@@ -340,9 +354,10 @@ kernel itself.
 
 Two kinds of built-in tools, not to be confused:
 
-- **Peripheral tools** — ordinary deterministic models running on the classical
-  computer (a shell, an interpreter). They live in the hardware inventory;
-  their effects are outside the machine, and results return as blocks.
+- **Peripheral instruments** — programs running on the classical computer (a
+  shell, an interpreter). Not models: the machine operates them, radially,
+  and their effects are outside it; results return as blocks. They live in
+  the hardware inventory.
 - **Kernel tools (gates)** — operations on the waist primitives themselves:
   naming, tape access, image mounting. Implemented by the kernel, exposed as
   descriptors so that models invoke them exactly like any other tool.
@@ -351,7 +366,8 @@ Admission to the gate table carries a test stricter than the purity test: a
 gate is justified **only if no model could implement it** — only operations
 whose effect is on the tape, refs, the image, or the initiation of steps
 qualify. (The last admits no gate today: it is the door held open for a
-detached call — §14.) Everything else must be a model.
+detached call — §14.) Everything else must be a model or a peripheral
+instrument — content on the tape, never kernel.
 
 #### One instruction, five gates
 
@@ -444,7 +460,7 @@ outright:
 - **`key`** — the name used for resolution and shadowing.
 - **`value`** — opaque in content, but not in silhouette. To run and route a
   tool the kernel reads four fields of it, no more: the body's first line
-  (the model binding, per the system prompt's dispatch rule), and
+  (the binding, per the system prompt's dispatch rule), and
   `description`, `params`, `tools` — reduced to a neutral declaration that
   the driver renders into the provider's wire format. A malformed field
   reads as absent; anything else in the value passes untouched.
@@ -470,7 +486,7 @@ conventions:
 | Composition pattern | Berry expression |
 |---|---|
 | entry-point tool invoked at start | genesis; the reset vector steps `boot` |
-| prompt body / code body | model binding: LLM / deterministic model |
+| prompt body / code body | body binding: a model / a peripheral instrument |
 | a tool's list of callable tools | descriptors in the image; call = branch + step + merge |
 | parameters and `${x}` substitution | args in the callee's seed; substitution is a view convention |
 | chained tools (agent → search → page reader) | nested branch/merge; depth unbounded |
@@ -482,7 +498,7 @@ conventions:
 | credentials fetched before a tool runs | credential entries mounted before the tool's first step |
 | daemon tools (long-running servers) | external source with internal state, committing blocks (§4) |
 | remote tools imported by URL | an importer model reads a source and mounts tools |
-| built-in system tools | deterministic models in the hardware inventory (genesis) |
+| built-in system tools | peripheral instruments in the hardware inventory (genesis) |
 | global tools / global model defaults | system-prompt conventions in genesis |
 | input/output filters | interposed steps |
 
@@ -633,8 +649,9 @@ model writes the call itself — the analog of typing a shell command).
 
 **Everything creatable is runnable — with one condition.** An LLM emits text;
 code is text; so the machine can create everything it can run. Text executes in
-exactly two ways: as a prompt (stochastic model) or as code (deterministic
-model), and the condition is that the interpreter named by the body must exist.
+exactly two ways: as a prompt (a model runs it) or as code (a peripheral
+instrument runs it), and the condition is that the interpreter named by the
+body must exist.
 Hence a minimality claim: **one LLM plus one shell is a complete inventory** —
 through the shell, the machine installs new interpreters on the peripheral
 computer, mounts descriptors for them, and thereby extends the class of text it
@@ -653,8 +670,8 @@ machine itself, like the syscall table of an OS.)
    — a new distribution of the machine.
 
 **Compilation is prompt-to-code.** On a language computer, compiling a tool
-means rewriting its body from prompt to code — from a stochastic binding to a
-deterministic one — and the machine does this itself. The engineering
+means rewriting its body from prompt to code — crystallizing the center's
+intelligence into a peripheral mechanism — and the machine does this itself. The engineering
 discipline of the machine: prototype as a prompt, harden into code, verify by
 running both on branches and merging the judgment. The gains are the classical
 ones: determinism, cacheability, speed.
@@ -696,7 +713,7 @@ Berry deliberately steals the best parts of:
 - **Lisp** — code is data; Berry's `eval` is the step, and `mount` is the
   boundary that makes it explicit;
 - **the Unix/Plan 9 discipline** — "everything is a file" becomes "everything
-  is a block"; the shebang becomes the model binding;
+  is a block"; the shebang becomes the binding;
 - **x86 protected mode** — descriptor tables, call gates, the NX bit;
 - **the IP narrow waist** — a core small enough to never change;
 - **Forth** — boots from a tiny word set and defines its own vocabulary; the

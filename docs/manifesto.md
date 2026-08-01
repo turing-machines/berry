@@ -23,11 +23,11 @@ amnesiac with a notepad.
 ## Everything that exists is a block; everything that acts is a model
 
 Two nouns suffice. Messages, tools, skills, interfaces, images — blocks.
-Language models, programs, scripts — models, distinguished only as
-stochastic or deterministic. "Tool" is a role, not a kind: the same model is
-an agent in one step and a tool in the next. There is no privileged center
-and no manifest — what a step may call is data on the tape, resolved at run
-time.
+Everything that acts — a model, at the center; programs and scripts are
+instruments of the periphery, operated, never acting. "Tool" is a role, not
+a kind: the same model is an agent in one step and a tool in the next. There
+is no privileged center among models and no manifest — what a step may call
+is data on the tape, resolved at run time.
 
 ## Capabilities are grown, not shipped
 
