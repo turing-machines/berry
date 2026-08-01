@@ -71,6 +71,13 @@ export type TranscriptItem =
   | { kind: 'agent'; text: string }
   | { kind: 'call'; id: string; tool: string; args: string }
   | { kind: 'result'; id: string; tool: string; output: string }
+  /**
+   * A data block in the window: the text head always; media and the blob
+   * address when known. The kernel fills `bytes` (base64, memory only) for
+   * the modalities the model declares — the step carries the pixels, the
+   * tape only ever carries the address.
+   */
+  | { kind: 'data'; text: string; media?: string; blob?: string; bytes?: string }
 
 export type StepInput = {
   system: string
@@ -86,6 +93,8 @@ export interface Model {
   readonly id: string
   /** Sampling parameters the driver applies — recorded on the tape as provenance. */
   readonly config?: Record<string, unknown>
+  /** Media-type prefixes the model natively accepts ("image/", "audio/"); absent = text only. */
+  readonly modalities?: string[]
   complete(input: StepInput): Promise<StepOutput>
 }
 

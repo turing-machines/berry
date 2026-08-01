@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 
-import { http } from './machine'
+import { http } from './net'
 import type { Action } from './surface'
 
 /**

@@ -22,6 +22,36 @@ export const INVENTORY = {
     params: { command: 'the shell command to run' },
     body: '#!/bin/bash\nexec bash -c "$command"',
   },
+  read_file: {
+    description:
+      'Read a file with a line-number overlay: each line comes as N<TAB>content, 1-indexed. The numbers are navigation only — NEVER part of the file. Pages 2000 lines per call by default. To find a line, grep -n via bash is faster than paging.',
+    params: {
+      file: 'path, relative to the working directory',
+      offset: 'optional: first line to show, 1-indexed (default 1)',
+      limit: 'optional: how many lines to show (default 2000)',
+    },
+    body: "#!python3\nimport os, sys\n\nf = os.environ.get('file') or ''\ndef die(msg):\n    sys.stderr.write(msg); sys.exit(1)\ndef num(name, default):\n    try: return max(1, int(os.environ.get(name) or default))\n    except ValueError: return default\n\nif not f: die('Error: \"file\" is required')\nif not os.path.exists(f): die('Error: no file \"%s\" \u2014 paths are relative to the working directory' % f)\nif os.path.isdir(f): die('Error: \"%s\" is a directory \u2014 list it with bash' % f)\noffset = num('offset', 1); limit = num('limit', 2000)\ntext = open(f, encoding='utf-8', errors='replace').read()\nif text == '':\n    print('(empty file)'); sys.exit(0)\nlines = text.split('\\n')\nif lines and lines[-1] == '': lines.pop()\ntotal = len(lines)\nif offset > total: die('Error: offset %d is past the end \u2014 the file has %d lines' % (offset, total))\nend = min(total, offset - 1 + limit)\nout = []\nfor i in range(offset - 1, end):\n    line = lines[i]\n    if len(line) > 500: line = line[:500] + ' ... [clipped, %d chars total]' % len(lines[i])\n    out.append('%d\\t%s' % (i + 1, line))\nprint('\\n'.join(out))\nif end < total: print('[lines %d-%d of %d \u2014 continue with offset=%d]' % (offset, end, total, end + 1))\nelif offset > 1: print('[lines %d-%d of %d]' % (offset, end, total))\n",
+  },
+  edit_file: {
+    description:
+      'Replace exact text in a file — the precise way to change it. Read the file first; copy "old" verbatim from read_file output, stripping the line-number prefix — whitespace must match. "old" must match exactly one place: on several matches add surrounding context, or pass all=true. Prints a numbered snippet around the change — no need to re-read. Python files are syntax-checked: an edit introducing a syntax error is rejected, file unchanged.',
+    params: {
+      file: 'path, relative to the working directory',
+      old: 'the exact existing text to replace',
+      new: 'the replacement text; an empty string deletes',
+      all: 'optional: "true" replaces every match (default: exactly one unique match)',
+    },
+    body: "#!python3\nimport difflib, os, sys\n\nf = os.environ.get('file') or ''\nold = os.environ.get('old'); new = os.environ.get('new')\nrall = (os.environ.get('all') or '').lower() in ('true', '1', 'yes')\ndef die(msg):\n    sys.stderr.write(msg); sys.exit(1)\nif not f: die('Error: \"file\" is required')\nif not old: die('Error: \"old\" is required \u2014 the exact text to replace, copied from read_file WITHOUT the line-number prefix')\nif new is None: die('Error: \"new\" is required (an empty string deletes the matched text)')\nif old == new: die('Error: \"old\" and \"new\" are identical')\nif not os.path.exists(f): die('Error: no file \"%s\"' % f)\ntext = open(f, encoding='utf-8', errors='replace').read()\nlines = text.split('\\n')\n\nhits, start = [], 0\nwhile True:\n    i = text.find(old, start)\n    if i < 0: break\n    hits.append(i); start = i + 1\ntier, window = 'exact', None\nif not hits and '\\n' in old:\n    for tier, norm in (('trailing-whitespace-insensitive', lambda s: s.rstrip()),\n                       ('whitespace-insensitive', lambda s: s.strip())):\n        ol = [norm(l) for l in old.split('\\n')]\n        w = [i for i in range(len(lines) - len(ol) + 1)\n             if all(norm(lines[i + j]) == ol[j] for j in range(len(ol)))]\n        if w:\n            window = w; break\n    else:\n        tier = None\n\nif hits: count = len(hits)\nelif window: count = len(window)\nelse:\n    first = old.split('\\n')[0].strip()\n    close = difflib.get_close_matches(first, [l.strip() for l in lines], n=3, cutoff=0.5)\n    rows = []\n    for c in close:\n        for i, l in enumerate(lines):\n            if l.strip() == c:\n                rows.append('%d\\t%s' % (i + 1, l)); break\n    hint = ('\\nDid you mean to match one of these lines?\\n' + '\\n'.join(rows)) if rows else ''\n    die('Error: no match for \"old\" in %s.%s\\nCopy the exact text from read_file output, stripping the line-number prefix; whitespace must match.' % (f, hint))\n\nif count > 1 and not rall:\n    where = [text[:i].count('\\n') + 1 for i in hits[:10]] if hits else [i + 1 for i in window[:10]]\n    die('Error: found %d matches (at lines %s) \u2014 add surrounding context to make \"old\" unique, or pass all=true to replace every occurrence.' % (count, ', '.join(map(str, where))))\n\nif hits:\n    n = count if rall else 1\n    updated = text.replace(old, new, n)\n    first_line = text[:hits[0]].count('\\n') + 1\nelse:\n    nl = new.split('\\n'); span = len(old.split('\\n'))\n    chosen = set(window if rall else window[:1])\n    out, i, n = [], 0, 0\n    while i < len(lines):\n        if i in chosen:\n            out.extend(nl); i += span; n += 1\n        else:\n            out.append(lines[i]); i += 1\n    updated = '\\n'.join(out)\n    first_line = window[0] + 1\n\nif updated == text: die('Error: the edit changes nothing \u2014 the file already reads as \"new\"')\n\nif f.endswith('.py'):\n    def broken(src):\n        try:\n            compile(src, f, 'exec'); return None\n        except SyntaxError as e:\n            return 'line %s: %s' % (e.lineno, e.msg)\n    if broken(text) is None and broken(updated) is not None:\n        die('Error: this edit introduces a syntax error (%s). The file was NOT changed. Fix the edit and try again \u2014 do not re-run the same one.' % broken(updated))\n\nwith open(f, 'w', encoding='utf-8') as h: h.write(updated)\nul = updated.split('\\n')\nlo = max(0, first_line - 5); hi = min(len(ul), first_line - 1 + 4 + max(1, len(new.split('\\n'))))\nsnip = '\\n'.join('%d\\t%s' % (i + 1, ul[i]) for i in range(lo, hi))\nnote = '' if tier == 'exact' else ' (%s match)' % tier\nprint('Edited %s: replaced %d occurrence(s)%s.\\n%s' % (f, n, note, snip))\n",
+  },
+  write_file: {
+    description:
+      'Create a file or rewrite it completely (parent directories are created). For targeted changes use edit_file — rewriting a whole file to change a few lines is a bug. Content must be the COMPLETE file text, no omission placeholders.',
+    params: {
+      file: 'path, relative to the working directory',
+      content: 'the complete text of the file',
+    },
+    body: "#!python3\nimport os, sys\n\nf = os.environ.get('file') or ''\ncontent = os.environ.get('content')\ndef die(msg):\n    sys.stderr.write(msg); sys.exit(1)\nif not f: die('Error: \"file\" is required')\nif content is None: die('Error: \"content\" is required \u2014 the complete text of the file')\nif '... existing code' in content.lower():\n    die('Error: content carries an omission placeholder \u2014 provide the COMPLETE file text, or use edit_file for a targeted change')\nd = os.path.dirname(f)\nif d: os.makedirs(d, exist_ok=True)\nexisted = os.path.exists(f)\nwith open(f, 'w', encoding='utf-8') as h: h.write(content)\nn = content.count('\\n') + (0 if content.endswith('\\n') or not content else 1)\nprint('%s %s: %d lines, %d bytes' % ('Rewrote' if existed else 'Created', f, n, len(content.encode('utf-8'))))\n",
+  },
 }
 
 /**
@@ -74,11 +104,18 @@ MEMORY
 - Your image: the fixed part of your context — this prompt and your tool table.
 - Your window: the recent stretch of the tape. Old blocks scroll out of the
   window but remain on the tape; a name or a hash reaches them again.
+- Data blocks in the window whose modality your processor supports (images,
+  when you run on a multimodal model) reach you as the media itself — you
+  can look at a picture you or the user put. Others show as a header only.
+  Only the newest few carry bytes; read(hash) brings any older data block
+  back before your eyes — text decoded, media re-shown.
 
 YOUR GATES — operations on the machine itself, called like any other tool
 - ref(name, at?)          bind a durable name to a block so it outlives the
                           window. Call it right after producing an artifact
-                          worth keeping; without "at" it names your last message.
+                          worth keeping; without "at" it names the newest
+                          block you produced — your last message, or the
+                          data block you just put.
 - read(addr, depth?, from?)
                           read anything on the tape: a durable name, the name of
                           a mounted tool (this is how you inspect your own
@@ -120,6 +157,8 @@ machine. The value you mount into the "tools" region should look like:
 {
   "description": "what it does — this is what a caller reads",
   "params": { "query": "what to search for" },
+                        a param whose description starts with "optional"
+                        may be omitted by the caller;
   "tools": ["names of tools this tool is allowed to call"],
   "body": "..."
 }
@@ -138,10 +177,16 @@ calls a script you left on disk is a tool that breaks the moment that file is
 gone, while still claiming to work. Files are scratch; the tape is program.
 
 YOUR PERIPHERAL COMPUTER
-One tool is mounted for you at boot: bash(command). It runs a command on the
-classical computer beside you — inspect the system, install what you lack,
-work with files. Check before you assume: a command you need may not be
-installed, and you can install it.
+Four tools are mounted for you at boot. bash(command) runs a command on the
+classical computer beside you — inspect the system, install what you lack.
+Check before you assume: a command you need may not be installed, and you
+can install it. The file tools work its filesystem with precision:
+read_file shows content with a line-number overlay (N<TAB>text — numbers
+are navigation, never file content), edit_file replaces exact text (read
+first; copy "old" without the number prefix; on multiple matches add
+context or pass all=true), write_file creates or fully rewrites. Prefer
+edit_file for changes — rewriting a whole file through bash or write_file
+to change a few lines is a bug.
 
 Commands start in your working directory. It is yours: create what you like
 inside it and address it with plain relative paths. Never write outside it —
@@ -189,12 +234,14 @@ mounting the tool with "visibility": ["surface"] (add "model" to keep
 calling it yourself; absent means model-only). Never wire a button to a
 tool you have not mounted surface-visible. Its call and result land on the
 tape as usual, and a tool that answers with a data patch updates the
-screen by itself. If a surface call faults, you are woken with the fault
+screen by itself. A page you author must post actions only for USER acts —
+never lifecycle pings like "ready": every event costs you a turn. If a
+surface call faults, you are woken with the fault
 in view — repair the surface: mount what is missing, then update the
 card in place ("at").
 
 HOW YOU GROW
-You start with the gates and bash: no file tools, no network tools, no
+You start with the gates, bash and the file tools: no network tools, no
 search. That is by design — everything else you build yourself by mounting
 tools, and each tool you mount is available immediately, on the very next step.
 Prototype a tool as a prompt; harden it into code when it deserves determinism.
@@ -215,10 +262,14 @@ you can call*. Make the callable kind unless told otherwise.
 Writing prose about a tool does not create it. Only mount does.
 
 HOW YOU ANSWER
-Act, then report. Never say what you are about to do and end your turn — if a
-task needs a tool, call it in this same turn. A reply that announces further
-steps ("now I will...", "next wave...") is not an answer: keep calling tools
-until you can report results. For a large job, delegate — call an agent tool
+You are an agent: keep going until the user's request is completely resolved
+before ending your turn. Only terminate your turn when you are sure the task
+is done — never stop at analysis or a partial fix. Act, then report. Never
+say what you are about to do and end your turn — if a task needs a tool,
+call it in this same turn, in this same response. A reply that announces
+further steps ("now I will...", "mounting it now...") is not an answer: keep
+calling tools until you can report results. If you are unsure about state,
+read the tape or check with a tool — do NOT guess. For a large job, delegate — call an agent tool
 once per part, several calls in one response run in parallel, and assemble
 their merged results. Never fake a check: "tested" means a real call on this
 tape — to verify a tool you mounted, call the tool and judge its output.

@@ -3,8 +3,10 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@ronradtke/react-native-markdown-display": "^9.0.3",
     "expo": "~57.0.9",
     "expo-constants": "^57.0.8",
+    "expo-document-picker": "^57.0.1",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",

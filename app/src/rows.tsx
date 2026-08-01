@@ -1,8 +1,12 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { memo } from 'react'
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
+import { http } from './net'
+import { Md } from './markdown'
 import type { Screen } from './screens'
 import { SurfaceCard, type Action } from './surface'
+import Thumb from './thumb'
 import { C, mono } from './theme'
 
 /**
@@ -10,17 +14,19 @@ import { C, mono } from './theme'
  * main line) and every line's screen — a transcript is the default
  * projection of any line.
  */
-export function Row({
+function RowBody({
   block,
   spec,
   card,
   patch,
   patches,
   version,
+  run,
   prose,
   screen,
   onOpen,
   onAction,
+  onView,
 }: {
   block: Block
   /** This block is a surface spec: it renders on a screen's face, not here. */
@@ -33,6 +39,8 @@ export function Row({
   patches?: Record<string, unknown>[]
   /** The card's newest in-place update — rendered instead of the original. */
   version?: Block
+  /** A run of consecutive data blocks starting here: rendered as tiles. */
+  run?: Block[]
   /** The screen this call spawned, if it spawned one. */
   screen?: Screen
   onOpen: (id: string) => void
@@ -40,10 +48,15 @@ export function Row({
   prose?: string
   /** Where a card's intent goes; the caller stamps the provenance. */
   onAction?: (a: Action, data?: Record<string, unknown>) => void
+  /** Opens the data viewer on a tapped tile. */
+  onView?: (b: Block) => void
 }) {
+  if (run?.length) return <Tiles run={run} mine={block.by === 'user'} onView={onView} />
+  if (block.type === 'data') return null
+
   const caption = prose ? (
     <View style={[s.bubble, s.assistant]}>
-      <Text style={s.text}>{prose}</Text>
+      <Md>{prose}</Md>
     </View>
   ) : null
 
@@ -87,7 +100,7 @@ export function Row({
         {block.by !== 'berry' && block.by !== 'boot' && (
           <Text style={s.byline}>{block.by}</Text>
         )}
-        <Text style={s.text}>{String(block.payload).trim()}</Text>
+        <Md>{String(block.payload).trim()}</Md>
       </View>
     )
 
@@ -129,6 +142,80 @@ export function Row({
     )
 
   return null
+}
+
+/**
+ * The stone-house contract: a row re-renders only when what it SHOWS
+ * changes. Blocks are immutable (content-addressed), so hash equality
+ * covers the block itself; the derived props compare by value; handler
+ * identities are ignored — they change every render and mean the same.
+ */
+type RowProps = Parameters<typeof RowBody>[0]
+export const Row = memo(RowBody, (a: RowProps, b: RowProps) =>
+  a.block.hash === b.block.hash &&
+  a.spec === b.spec &&
+  a.card === b.card &&
+  a.patch === b.patch &&
+  a.prose === b.prose &&
+  a.version?.hash === b.version?.hash &&
+  (a.run?.map((x) => x.hash).join() ?? '') === (b.run?.map((x) => x.hash).join() ?? '') &&
+  JSON.stringify(a.patches ?? null) === JSON.stringify(b.patches ?? null) &&
+  a.screen?.done === b.screen?.done &&
+  a.screen?.tool === b.screen?.tool,
+)
+
+/**
+ * Attachments as tiles: a run of consecutive data blocks by one author is
+ * one container — image blocks show themselves, the rest show kind and
+ * size. Tap opens the bytes. The user's run sits right, like their words.
+ */
+function Tiles({
+  run,
+  mine,
+  onView,
+}: {
+  run: Block[]
+  mine: boolean
+  onView?: (b: Block) => void
+}) {
+  return (
+    <View style={[s.tiles, mine && s.tilesMine]}>
+      {run.map((b) => {
+        const media = String(b.payload?.media ?? '')
+        const name = String(b.payload?.name ?? '')
+        const kb = Math.max(1, Math.round(Number(b.payload?.size ?? 0) / 1024))
+        const url = `${http()}/blob/${b.hash}`
+        // One visual attachment stands alone at its natural aspect; a set
+        // packs into square tiles.
+        const hero =
+          run.length === 1 && (media.startsWith('image/') || media.startsWith('video/'))
+        return (
+          <Pressable
+            key={b.hash}
+            onPress={() => (onView ? onView(b) : Linking.openURL(url))}
+            style={({ pressed }) => [!hero && s.tile, pressed && { opacity: 0.8 }]}
+          >
+            {media.startsWith('image/') || media.startsWith('video/') ? (
+              <Thumb url={url} media={media} hero={hero} />
+            ) : (
+              <View style={[s.tileImg, s.tileDoc]}>
+                {media.startsWith('audio/') && <Text style={s.tilePlay}>♪</Text>}
+                <Text style={s.tileExt}>
+                  {(name.split('.').pop() || media.split('/')[1] || 'bin').toUpperCase().slice(0, 4)}
+                </Text>
+                <Text style={s.tileKb}>{kb} KB</Text>
+              </View>
+            )}
+            {!!name && (
+              <Text style={[s.tileName, hero && s.tileNameHero]} numberOfLines={1}>
+                {name}
+              </Text>
+            )}
+          </Pressable>
+        )
+      })}
+    </View>
+  )
 }
 
 /**
@@ -191,4 +278,22 @@ const s = StyleSheet.create({
   chipOpen: { color: C.accent, fontSize: 13 },
 
   stack: { gap: 6 },
+
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, maxWidth: '92%', alignSelf: 'flex-start' },
+  tilesMine: { alignSelf: 'flex-end', justifyContent: 'flex-end' },
+  tile: { width: 128 },
+  tileImg: {
+    width: 128,
+    height: 128,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+    backgroundColor: C.surface,
+  },
+  tileDoc: { alignItems: 'center', justifyContent: 'center', gap: 2 },
+  tileExt: { color: C.accent, fontSize: 12, fontWeight: '700', fontFamily: mono },
+  tilePlay: { color: C.dim, fontSize: 18, marginBottom: 2 },
+  tileKb: { color: C.dim, fontSize: 10 },
+  tileName: { color: C.dim, fontSize: 11, marginTop: 3, textAlign: 'center' },
+  tileNameHero: { textAlign: 'left', marginTop: 5 },
 })

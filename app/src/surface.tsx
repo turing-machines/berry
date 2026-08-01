@@ -10,7 +10,8 @@ import {
 } from 'react-native'
 
 import HtmlSurface from './html-surface'
-import { http, type Block } from './machine'
+import type { Block } from './machine'
+import { http } from './net'
 import { C, mono } from './theme'
 
 /**

@@ -16,6 +16,9 @@ import type { Peripheral } from '../core/ports.ts'
 
 const exec = promisify(execFile)
 
+/** A code body's execution budget; a kill for overrunning it names it. */
+const EXEC_TIMEOUT_MS = 120_000
+
 /** put/export move at most this many raw bytes in one block. */
 const DMA_LIMIT = 4 << 20
 
@@ -85,14 +88,18 @@ export class ShellPeripheral implements Peripheral {
     for (const [k, v] of Object.entries(args)) {
       const value = typeof v === 'string' ? v : JSON.stringify(v)
       env[k] = value
-      env[k.toUpperCase()] = value
+      // The uppercase alias must never clobber an inherited system variable:
+      // a param named "path" would overwrite PATH and break interpreter
+      // resolution for this and every following run.
+      const upper = k.toUpperCase()
+      if (upper === k || !(upper in process.env)) env[upper] = value
     }
 
     try {
       const { stdout, stderr } = await exec(interpreter, [...flags, file], {
         env,
         cwd: this.work,
-        timeout: 120_000,
+        timeout: EXEC_TIMEOUT_MS,
         maxBuffer: 8 << 20,
       })
       return this.clean(stdout || stderr || '(no output)').slice(0, 40_000)
@@ -101,7 +108,21 @@ export class ShellPeripheral implements Peripheral {
         throw new Error(
           `interpreter "${interpreter}" is not installed — install it with bash, or write the tool for one that is`,
         )
-      throw new Error(this.clean(String(e.stderr || e.message)).slice(0, 8_000))
+      // A failure must name its cause — a silent fault sends the machine
+      // debugging phantoms. Say how it died (timeout, signal, exit code) and
+      // show whatever it managed to print on either stream before dying.
+      const why = e?.killed
+        ? `killed after the ${EXEC_TIMEOUT_MS / 1000}s budget — the process hung or overran it`
+        : e?.signal
+          ? `killed by signal ${e.signal}`
+          : `exit code ${e?.code ?? '?'}`
+      const said = [e?.stdout, e?.stderr].filter(Boolean).join('\n---\n').trim()
+      throw new Error(
+        this.clean(`${why}${said ? `\n${said}` : ' — the process produced no output at all'}`).slice(
+          0,
+          8_000,
+        ),
+      )
     }
   }
 

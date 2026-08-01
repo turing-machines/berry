@@ -9,6 +9,7 @@ import type {
   Redactor,
   StepInput,
   ToolDecl,
+  TranscriptItem,
   Trace,
 } from './ports.ts'
 import { Branch, Tape } from './tape.ts'
@@ -47,11 +48,11 @@ const GATES: ToolDecl[] = [
   {
     name: 'ref',
     description:
-      'Bind a durable name to a block so it outlives the context window. Without "at", names your last message.',
+      'Bind a durable name to a block so it outlives the context window. Without "at", names the newest block you produced — your last message, or the data you just put.',
     params: {
       name: { description: 'the durable name' },
       at: {
-        description: 'block hash or existing name; defaults to your last message',
+        description: 'optional: block hash or existing name; defaults to the newest block you produced',
         optional: true,
       },
     },
@@ -59,7 +60,7 @@ const GATES: ToolDecl[] = [
   {
     name: 'read',
     description:
-      'Read any block on the tape by name or hash, however far outside the window. Long content comes in pages: continue with "from".',
+      'Read any block on the tape by name or hash, however far outside the window. Long content comes in pages: continue with "from". Reading a data block also brings its bytes back before your eyes, when your processor supports the modality.',
     params: {
       addr: { description: 'a durable name, the name of a mounted tool, or a block hash' },
       depth: {
@@ -118,12 +119,22 @@ const fields = (v: unknown): Record<string, string> =>
     ? Object.fromEntries(Object.entries(v as object).map(([k, d]) => [k, String(d)]))
     : {}
 
-/** A mounted descriptor rendered as a neutral tool declaration. */
+/**
+ * A mounted descriptor rendered as a neutral tool declaration. Optionality
+ * is a convention read from the text, not a schema field: a param whose
+ * description starts with "optional" may be omitted by the caller.
+ */
 const decl = (name: string, d: Descriptor): ToolDecl => ({
   name,
   description: String(d.description ?? ''),
   params: Object.fromEntries(
-    Object.entries(fields(d.params)).map(([p, description]) => [p, { description }]),
+    Object.entries(fields(d.params)).map(([p, description]) => [
+      p,
+      {
+        description,
+        ...(description.trim().toLowerCase().startsWith('optional') ? { optional: true } : {}),
+      },
+    ]),
   ),
 })
 
@@ -155,6 +166,8 @@ export class Machine {
   private readonly redact: Redactor
   private readonly trace: Trace
   private readonly budgets: Budgets
+  /** Data blocks read this turn: read IS the act of refocusing the eye. */
+  private readonly focus = new Set<Hash>()
 
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
@@ -189,6 +202,7 @@ export class Machine {
    * callable on the very next step.
    */
   async turn(by = 'berry', branch: Branch = this.main): Promise<string> {
+    this.focus.clear()
     const table = (at?: Hash) => ({
       gates: GATES,
       tools: foldImage(this.tape, at ?? branch.tip).tools,
@@ -209,7 +223,7 @@ export class Machine {
                 .filter(([, d]) => visibleTo(d, 'model'))
                 .map(([n, d]) => decl(n, d)),
             ],
-            transcript: transcript(this.tape, branch.tip, by, this.budgets),
+            transcript: this.sight(transcript(this.tape, branch.tip, by, this.budgets)),
           }
         },
         table,
@@ -241,6 +255,56 @@ export class Machine {
       args: JSON.stringify(args ?? {}),
     }
     return this.dispatch(call, this.main, 'port', 0, table, 'surface')
+  }
+
+  /**
+   * Sight: materialize the newest data blocks of the window as bytes, for
+   * the modalities the model declares. The tape carries the address; the
+   * step carries the pixels — memory only, never a second copy on the tape.
+   * Modality is capability, not policy: an unsupported or over-budget block
+   * stays a text head, exactly what a text-only model sees.
+   */
+  private sight(items: TranscriptItem[]): TranscriptItem[] {
+    const supports = this.model.modalities ?? []
+    if (!supports.length) return items
+    let left = this.budgets.mediaItems
+    // Bytes the model asked for (read) outrank bytes that merely scrolled
+    // by — a reread data block re-enters the eye even from far off-window.
+    const seen = new Set<string>()
+    for (const hash of [...this.focus].reverse()) {
+      if (left <= 0) break
+      const b = this.tape.get(hash)
+      if (b?.type !== 'data') continue
+      const { blob, size, media, name } = b.payload as {
+        blob?: string
+        size?: number
+        media?: string
+        name?: string
+      }
+      if (!media || !blob || !supports.some((p) => media.startsWith(p))) continue
+      const bytes = this.blobs.load(blob)
+      if (!bytes) continue
+      seen.add(blob)
+      items.push({
+        kind: 'data',
+        text: `[${hash} data by ${b.by}] ${size ?? '?'} bytes (${media})${name ? ` ${name}` : ''} — reread, in view`,
+        media,
+        blob,
+        bytes,
+      })
+      left--
+    }
+    for (let i = items.length - 1; i >= 0 && left > 0; i--) {
+      const it = items[i]!
+      if (it.kind !== 'data' || !it.media || !it.blob || it.bytes) continue
+      if (seen.has(it.blob) || !supports.some((p) => it.media!.startsWith(p))) continue
+      const bytes = this.blobs.load(it.blob)
+      if (bytes) {
+        items[i] = { ...it, bytes }
+        left--
+      }
+    }
+    return items
   }
 
   /** The step loop shared by turns and called tools; only the view differs. */
@@ -398,7 +462,7 @@ export class Machine {
           // Isolated view: the walk stops at the call site, so the callee sees
           // args and its own steps — not the caller's context. A policy, not
           // architecture (§6 of the concept).
-          transcript: transcript(this.tape, callee.tip, name, this.budgets, site),
+          transcript: this.sight(transcript(this.tape, callee.tip, name, this.budgets, site)),
         }
       },
       table,
@@ -449,11 +513,15 @@ export class Machine {
         at = this.resolve(String(args.at), branch.tip)
         if (!at)
           fault(
-            `nothing named "${args.at}" — pass a durable name, a mounted key, or a block hash; omit "at" to name your last message`,
+            `nothing named "${args.at}" — pass a durable name, a mounted key, or a block hash; omit "at" to name the newest block you produced`,
           )
       } else {
+        // The intent of a bare ref is "name what I just produced" — and the
+        // artifact is a data block when it was just put, not the message
+        // announcing it. Content blocks only: calls and results are the
+        // calling convention's plumbing, never the referent.
         for (const b of this.tape.chain(branch.tip)) {
-          if (b.type === 'assistant' && b.by === by) {
+          if ((b.type === 'assistant' || b.type === 'data') && b.by === by) {
             at = b.hash
             break
           }
@@ -467,6 +535,7 @@ export class Machine {
 
     if (name === 'read') {
       const hash = this.resolve(String(args.addr ?? ''), branch.tip)
+      if (hash && this.tape.get(hash)?.type === 'data') this.focus.add(hash)
       if (!hash) {
         // A gate is callable but is not tape content — say so, or the model
         // concludes the gate does not exist at all.
@@ -514,7 +583,10 @@ export class Machine {
       const loaded = await this.peripheral.load(args.file)
       const { blob, size } = this.blobs.save(loaded.data)
       const media = typeof args.media === 'string' && args.media ? args.media : loaded.media
-      const b = branch.append('data', media ? { blob, size, media } : { blob, size }, by)
+      const payload: Record<string, unknown> = { blob, size }
+      if (media) payload.media = media
+      payload.name = String(args.file).split('/').pop()
+      const b = branch.append('data', payload, by)
       if (typeof args.name === 'string' && args.name) {
         branch.append('ref', { name: args.name, at: b.hash }, by)
         return `put ${size} bytes → ${b.hash} (named ${args.name})`

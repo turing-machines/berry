@@ -1,8 +1,8 @@
-import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Dimensions } from 'react-native'
 
 import { catalogText } from './catalog'
+import { endpoint, http } from './net'
 
 export type Block = {
   hash: string
@@ -14,22 +14,7 @@ export type Block = {
 
 export type Tool = { name: string; description: string; kind: 'code' | 'prompt' }
 
-/** The port: where this machine's tape is exposed. */
-function endpoint(): string {
-  const override = process.env.EXPO_PUBLIC_BERRY_URL
-  if (override) return override
 
-  // On web, the page is already served from the machine's host.
-  const location = (globalThis as any).location
-  if (location?.hostname) return `ws://${location.hostname}:7777`
-
-  const hostUri =
-    (Constants.expoConfig as any)?.hostUri ?? (Constants as any).expoGoConfig?.debuggerHost ?? ''
-  const host = String(hostUri).split(':')[0] || 'localhost'
-  return `ws://${host}:7777`
-}
-
-export const http = () => endpoint().replace(/^ws/, 'http')
 
 export function useMachine() {
   /**
@@ -178,7 +163,8 @@ export function useMachine() {
       setOldest(start)
       if (done) setExhausted(true)
     } catch {
-      /* the machine will still be there on the next scroll */
+      // Not silent: the reader deserves to know the tape did not unroll.
+      setError('history paging failed — scroll again to retry')
     } finally {
       loading.current = false
     }
@@ -209,7 +195,10 @@ export function useMachine() {
           if (v?.block?.hash && typeof v.i === 'number') add([[v.i, v.block]])
           else unreachable.current.add(hash)
         })
-        .catch(() => unreachable.current.add(hash))
+        .catch(() => {
+          unreachable.current.add(hash)
+          setError('a block failed to load — some history may be clipped')
+        })
         .finally(() => inflight.current.delete(hash))
     }
   }, [blocks, byHash, add, MAIN_OWNERS])
@@ -226,7 +215,10 @@ export function useMachine() {
           if (v?.block?.hash && typeof v.i === 'number') add([[v.i, v.block]])
           else unreachable.current.add(hash)
         })
-        .catch(() => unreachable.current.add(hash))
+        .catch(() => {
+          unreachable.current.add(hash)
+          setError('a block failed to load')
+        })
         .finally(() => inflight.current.delete(hash))
     },
     [byHash, add],
@@ -241,7 +233,7 @@ export function useMachine() {
     fetch(`${http()}/block/${screenHash}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((v) => v?.block?.hash && typeof v.i === 'number' && add([[v.i, v.block]]))
-      .catch(() => {})
+      .catch(() => setError('the pinned screen block failed to load'))
       .finally(() => inflight.current.delete(screenHash))
   }, [screenHash, screen, add])
 

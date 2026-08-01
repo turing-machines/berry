@@ -90,3 +90,18 @@ export function screensOf(blocks: Block[]): Screens {
 
   return { all, rows }
 }
+
+/**
+ * A run of consecutive data blocks by one author is one tile container;
+ * only its first block renders, the rest fold in.
+ */
+export function dataRun(rows: Block[], index: number): Block[] | undefined {
+  const b = rows[index]
+  if (b?.type !== 'data') return undefined
+  const prev = rows[index - 1]
+  if (prev?.type === 'data' && prev.by === b.by) return undefined
+  const run: Block[] = []
+  for (let k = index; k < rows.length && rows[k]!.type === 'data' && rows[k]!.by === b.by; k++)
+    run.push(rows[k]!)
+  return run
+}

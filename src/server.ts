@@ -55,10 +55,18 @@ const state = () => {
  */
 let announced: string | undefined
 
+/**
+ * Geometry is volatile; capability is what the tape remembers. Window sizes
+ * wobble across page loads, scrollbars and reconnects — comparing them
+ * verbatim would mint a permanent mount block per wiggle.
+ */
+const sansViewport = (t: string) => t.replace(/viewport ≈\d+×\d+/g, 'viewport ≈?×?')
+
 function attachDisplay() {
   if (!announced || busy) return // the end of the running turn will catch up
   const img = foldImage(tape, machine.main.tip)
-  if (img.system.get('displays') === announced) return
+  const current = img.system.get('displays')
+  if (current !== undefined && sansViewport(current) === sansViewport(announced)) return
   machine.main.append('mount', { region: 'system', key: 'displays', value: announced }, 'port')
 }
 
@@ -95,7 +103,8 @@ async function work() {
   while (inbox.length) {
     // The port's admission duty: a pasted credential must not reach the tape.
     const text = redact(inbox.shift()!)
-    machine.main.append('user', text, 'user')
+    // An empty say is a wake without words — attachments alone start a turn.
+    if (text.trim()) machine.main.append('user', text, 'user')
     try {
       const call = surfaceCall(text)
       if (call) {
@@ -119,6 +128,14 @@ async function work() {
 
 const http = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', '*')
+  // The preflight a browser sends before a cross-origin POST with a body.
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204
+    res.end()
+    return
+  }
   if (req.url === '/state') {
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify(state()))
@@ -144,6 +161,37 @@ const http = createServer((req, res) => {
   // The tape's bytes, addressable from the display plane: a page a model
   // draws can reference a data block it put on the tape — assets outlive
   // the outside world.
+  // Attachments: the outside puts bytes on the tape the same way the machine
+  // does — a data block referencing the blob store; the model's sight and the
+  // display tiles pick it up from there. One path, both directions.
+  const up = req.url?.match(/^\/put\?(.*)$/)
+  if (req.method === 'POST' && up) {
+    const q = new URLSearchParams(up[1]!)
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on('data', (c: Buffer) => {
+      size += c.length
+      if (size <= 64 << 20) chunks.push(c)
+    })
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json')
+      if (size > 64 << 20) {
+        res.statusCode = 413
+        res.end('{"error":"over the 64 MiB upload limit"}')
+        return
+      }
+      const { blob, size: n } = machine.blobs.save(Buffer.concat(chunks).toString('base64'))
+      const payload: Record<string, unknown> = { blob, size: n }
+      const media = q.get('media')
+      const name = q.get('name')
+      if (media) payload.media = media
+      if (name) payload.name = name
+      const b = machine.main.append('data', payload, 'user')
+      res.end(JSON.stringify({ hash: b.hash }))
+    })
+    return
+  }
+
   const blob = req.url?.match(/^\/blob\/([0-9a-f]+)$/)
   if (blob) {
     const b = tape.get(blob[1]!)
@@ -200,7 +248,7 @@ wss.on('connection', (ws) => {
       attachDisplay()
       return
     }
-    if (msg.type !== 'say' || typeof msg.text !== 'string' || !msg.text.trim()) return
+    if (msg.type !== 'say' || typeof msg.text !== 'string') return
     if (inbox.length >= 8)
       return send(ws, { type: 'error', message: 'the inbox is full — the machine is far behind' })
 

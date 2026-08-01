@@ -9,8 +9,9 @@ import { JsonlStore } from '../src/adapters/jsonl-store.ts'
 import { FsRefStore } from '../src/adapters/refs.ts'
 import { sha256 } from '../src/adapters/sha256.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
-import { boot } from '../src/core/genesis.ts'
+import { boot, INVENTORY } from '../src/core/genesis.ts'
 import { foldImage } from '../src/core/image.ts'
+import { BUDGETS, transcript } from '../src/core/view.ts'
 import { Machine } from '../src/core/kernel.ts'
 import type { Model, StepInput, StepOutput } from '../src/core/ports.ts'
 import { Tape } from '../src/core/tape.ts'
@@ -99,9 +100,15 @@ const poetScript = script([
   { text: 'a verse about the sea', calls: [] },
 ])
 
+let sawBytes = false
 const model: Model = {
   id: 'scripted',
+  // The scripted processor declares sight: a put text file must reach a
+  // later step as bytes, not just a header.
+  modalities: ['text/'],
   async complete(input: StepInput): Promise<StepOutput> {
+    for (const it of input.transcript)
+      if (it.kind === 'data' && it.bytes && it.media === 'text/plain') sawBytes = true
     if (input.system.includes('You are berry')) return mainScript()
     if (input.system.startsWith('You are a poet')) {
       // A gate listed in the descriptor is declared to the callee.
@@ -149,6 +156,17 @@ const answer = await machine.turn()
 const elapsed = Date.now() - started
 
 assert.equal(answer, 'done')
+assert.ok(sawBytes, 'a supported data block reaches the step as the media itself')
+
+// An OUTSIDE data block (a user attachment) is conversation too: it must
+// enter the owner's transcript, not be filtered as a foreign act.
+machine.main.append('data', { blob: 'f'.repeat(64), size: 3, media: 'image/png', name: 'cat.png' }, 'user')
+assert.ok(
+  transcript(tape, machine.main.tip, 'berry', BUDGETS).some(
+    (it) => it.kind === 'data' && /cat\.png/.test(it.text),
+  ),
+  'a user attachment enters the transcript',
+)
 
 // ── parallelism: two 0.4s code tools and a prompt tool in one batch ─────────
 assert.ok(elapsed < 750, `parallel batch took ${elapsed}ms — calls ran sequentially?`)
@@ -264,6 +282,44 @@ assert.match(
   await machine.invoke('bash', { command: 'true' }),
   /fault:.*surface/,
   'a model-only tool refuses screen events',
+)
+
+// ── file tools: the edit contract, exercised on the real peripheral ──────────
+
+const aci = new ShellPeripheral(join(dir, 'aci'))
+const inv = INVENTORY as Record<string, { body: string }>
+await aci.run('write_file', inv.write_file!.body, {
+  file: 'a.py',
+  content: 'def f():\n    return 1\n\ndef g():\n    return 1\n',
+})
+assert.match(await aci.run('read_file', inv.read_file!.body, { file: 'a.py' }), /1\tdef f/)
+await assert.rejects(
+  aci.run('edit_file', inv.edit_file!.body, { file: 'a.py', old: '    return 1', new: 'x' }),
+  /found 2 matches.*lines 2, 5/s,
+  'ambiguity names the collisions',
+)
+assert.match(
+  await aci.run('edit_file', inv.edit_file!.body, {
+    file: 'a.py',
+    old: 'def f():\n    return 1',
+    new: 'def f():\n    return 2',
+  }),
+  /replaced 1 occurrence.*2\tdef f|replaced 1 occurrence/s,
+  'a unique edit lands and shows a snippet',
+)
+await assert.rejects(
+  aci.run('edit_file', inv.edit_file!.body, {
+    file: 'a.py',
+    old: 'def g():',
+    new: 'def g(:',
+  }),
+  /syntax error.*NOT changed/s,
+  'the lint gate rejects without applying',
+)
+await assert.rejects(
+  aci.run('edit_file', inv.edit_file!.body, { file: 'a.py', old: 'def h():', new: 'x' }),
+  /no match.*Did you mean/s,
+  'a miss offers the nearest real lines',
 )
 
 // ── the compositor's derivation: screens fall out of the DAG ─────────────────

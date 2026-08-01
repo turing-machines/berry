@@ -1,8 +1,10 @@
+import * as DocumentPicker from 'expo-document-picker'
 import { StatusBar } from 'expo-status-bar'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   PanResponder,
   Platform,
@@ -15,10 +17,13 @@ import {
   View,
 } from 'react-native'
 
+import { Feed, type FeedHandle } from './src/feed'
 import { useMachine, type Block } from './src/machine'
+import Viewer from './src/viewer'
+import { http } from './src/net'
 import { Row } from './src/rows'
 import { ScreenPanel } from './src/screen-panel'
-import { isSurfaceName, screensOf } from './src/screens'
+import { dataRun, isSurfaceName, screensOf } from './src/screens'
 import Surface, {
   inline,
   patchOf,
@@ -59,7 +64,7 @@ export default function App() {
   const [front, setFront] = useState<'screen' | 'chat'>('chat')
   const [showTape, setShowTape] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
-  const list = useRef<FlatList<Block>>(null)
+  const feed = useRef<FeedHandle>(null)
   const input = useRef<TextInput>(null)
   // A screen beside the root needs the width; below it, over it.
   const winW = useWindowDimensions().width
@@ -218,11 +223,6 @@ export default function App() {
         : undefined,
     [surface, screens],
   )
-  // Follow the tape only while the reader is already at the bottom; someone
-  // scrolled up is reading, and must not be yanked away. `away` mirrors it
-  // as state, so the jump-back button can render.
-  const following = useRef(true)
-  const [away, setAway] = useState(false)
 
   const s = useMemo(() => makeStyles(C), [])
 
@@ -231,47 +231,73 @@ export default function App() {
    * not been measured into yet, which lands short; an absurd offset is clamped
    * to the true maximum by the platform, so it lands exactly.
    */
-  const pin = useCallback(() => {
-    const l = list.current
-    if (!l) return
-    l.scrollToOffset({ offset: 1e7, animated: false })
-    requestAnimationFrame(() => l.scrollToOffset({ offset: 1e7, animated: false }))
-  }, [])
 
-  const send = () => {
+  // Attachments wait in the tray as tiles until send; each becomes a data
+  // block on the tape (POST /put), then the words follow — or an empty say
+  // wakes the machine when the attachments are the whole message.
+  const [tray, setTray] = useState<
+    Array<{ id: string; name: string; media: string; uri: string; size: number }>
+  >([])
+  const [sending, setSending] = useState(false)
+  const [trayError, setTrayError] = useState<string | null>(null)
+  // The data viewer: any tapped tile opens here — one global overlay.
+  const [viewing, setViewing] = useState<Block | null>(null)
+
+  const pick = async () => {
+    let res
+    try {
+      res = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
+    } catch (e: any) {
+      setTrayError(`file picker failed: ${String(e?.message ?? e)}`)
+      return
+    }
+    if (res.canceled) return
+    setTrayError(null)
+    setTray((t) => [
+      ...t,
+      ...res.assets.map((a) => ({
+        id: `${a.uri}:${a.name}`,
+        name: a.name,
+        media: a.mimeType ?? 'application/octet-stream',
+        uri: a.uri,
+        size: a.size ?? 0,
+      })),
+    ])
+    requestAnimationFrame(() => input.current?.focus())
+  }
+
+  const send = async () => {
     const text = draft.trim()
-    if (!text || busy || !connected) return
+    if ((!text && !tray.length) || busy || !connected || sending) return
+    if (tray.length) {
+      setSending(true)
+      setTrayError(null)
+      try {
+        for (const a of tray) {
+          const bytes = await (await fetch(a.uri)).blob()
+          const r = await fetch(
+            `${http()}/put?media=${encodeURIComponent(a.media)}&name=${encodeURIComponent(a.name)}`,
+            { method: 'POST', body: bytes },
+          )
+          if (!r.ok)
+            throw new Error(`${a.name}: ${(await r.json().catch(() => null))?.error ?? r.status}`)
+        }
+      } catch (e: any) {
+        // The tray stays: nothing was silently dropped, the words not sent.
+        setTrayError(String(e?.message ?? e))
+        setSending(false)
+        return
+      }
+      setSending(false)
+      setTray([])
+    }
     say(text)
     setDraft('')
-    following.current = true // your own message always brings you back down
-    setAway(false)
-    pin()
+    feed.current?.jump() // your own message always brings you back down
     // The composer keeps the focus: you are mid-conversation, not done with it.
     requestAnimationFrame(() => input.current?.focus())
   }
 
-  const onScroll = (e: any) => {
-    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent
-    const f = contentOffset.y + layoutMeasurement.height >= contentSize.height - 48
-    following.current = f
-    setAway((a) => (a === !f ? a : !f))
-  }
-
-  // Opening the page drops you at the end of the tape, where the machine is
-  // now. The list measures itself in stages, so pin again as it settles —
-  // fire-and-forget on purpose: a cleanup here would be run on every new
-  // block and cancel the very re-pins that make landing at the end reliable.
-  // History paging stays quiet until the anchor has settled.
-  const anchored = useRef(false)
-  const anchorSettled = useRef(false)
-  useEffect(() => {
-    if (anchored.current || blocks.length === 0) return
-    anchored.current = true
-    following.current = true
-    pin()
-    for (const ms of [150, 400, 900]) setTimeout(pin, ms)
-    setTimeout(() => (anchorSettled.current = true), 1200)
-  }, [blocks.length, pin])
 
   // Enter sends. Ctrl/Cmd/Shift+Enter breaks the line.
   const onKeyPress = (e: any) => {
@@ -282,7 +308,7 @@ export default function App() {
     else send()
   }
 
-  const idle = busy || !connected || !draft.trim()
+  const idle = busy || !connected || sending || (!draft.trim() && !tray.length)
   const screenFront = !!surface && front === 'screen'
   // Where the surface lives: beside the chat (wide; an opened sub-screen
   // takes the slot), or in place of the transcript (narrow).
@@ -291,6 +317,7 @@ export default function App() {
 
   return (
     <View style={s.root}>
+      {viewing && <Viewer block={viewing} onClose={() => setViewing(null)} />}
       <StatusBar style="dark" />
 
       <View style={s.header}>
@@ -385,11 +412,11 @@ export default function App() {
             </View>
           </View>
         ) : (
-        <FlatList
-          ref={list}
+        <Feed
+          ref={feed}
           data={root}
-          keyExtractor={(b) => b.hash}
-          renderItem={({ item }) => {
+          keyExtractor={(b: Block) => b.hash}
+          renderItem={({ item, index }) => {
             const spec =
               (item.type === 'assistant' && (specHashes.has(item.hash) || renderable(item))) ||
               !!updateOf(item)
@@ -403,32 +430,23 @@ export default function App() {
                 patch={patch}
                 patches={card ? patchesFor(root, item.hash) : undefined}
                 version={card ? versionFor(root, item.hash) : undefined}
+                run={dataRun(root, index)}
                 prose={spec || card || patch ? proseOf(item) : undefined}
                 onAction={(a, d) => act(a, 'screen', item.hash, d)}
                 screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
                 onOpen={setOpen}
+                onView={setViewing}
               />
             )
           }}
+          onOlder={loadOlder}
           contentContainerStyle={s.listContent}
-          onScroll={onScroll}
-          scrollEventThrottle={64}
-          onLayout={() => following.current && pin()}
-          // Unanimated: each block would otherwise queue its own scroll and the
-          // list would twitch its way down while the machine works.
-          onContentSizeChange={() => following.current && pin()}
-          // The tape unrolls as the reader nears its start; prepended pages
-          // must not move what the reader is looking at, and never before
-          // the opening anchor has settled at the end.
-          onStartReached={() => anchorSettled.current && loadOlder()}
-          onStartReachedThreshold={0.6}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          ListHeaderComponent={
+          header={
             blocks.length === 0 ? null : (
               <Text style={s.older}>{exhausted ? '— genesis —' : '· · ·'}</Text>
             )
           }
-          ListEmptyComponent={
+          empty={
             <Text style={s.empty}>
               berry boots with five gates and one peripheral computer.{'\n'}
               Everything else it can do, you grow from here.
@@ -437,18 +455,6 @@ export default function App() {
         />
         )}
 
-        {!surfaceOver && away && (
-          <Pressable
-            onPress={() => {
-              following.current = true
-              setAway(false)
-              pin()
-            }}
-            style={({ pressed }) => [s.jump, pressed && { opacity: 0.7 }]}
-          >
-            <Text style={s.jumpText}>↓</Text>
-          </Pressable>
-        )}
 
         {/* Fixed height: the strip must never resize the list under the reader. */}
         <View style={[s.center, s.status]}>
@@ -465,7 +471,46 @@ export default function App() {
         </View>
 
         <View style={s.composerBar}>
+          {tray.length > 0 && (
+            <View style={[s.center, s.tray]}>
+              {tray.map((a) => (
+                <View key={a.id} style={s.trayTile}>
+                  {a.media.startsWith('image/') ? (
+                    <Image source={{ uri: a.uri }} style={s.trayImg} resizeMode="cover" />
+                  ) : (
+                    <View style={[s.trayImg, s.trayDoc]}>
+                      <Text style={s.trayExt}>
+                        {(a.name.split('.').pop() ?? 'file').toUpperCase().slice(0, 4)}
+                      </Text>
+                    </View>
+                  )}
+                  <Text style={s.trayName} numberOfLines={1}>
+                    {a.name}
+                  </Text>
+                  <Pressable
+                    onPress={() => setTray((t) => t.filter((x) => x.id !== a.id))}
+                    hitSlop={6}
+                    style={s.trayX}
+                  >
+                    <Text style={s.trayXText}>✕</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          )}
+          {trayError && (
+            <View style={[s.center]}>
+              <Text style={s.trayError}>{trayError}</Text>
+            </View>
+          )}
           <View style={[s.center, s.composer]}>
+            <Pressable
+              onPress={pick}
+              disabled={!connected || sending}
+              style={({ pressed }) => [s.attach, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={s.attachText}>+</Text>
+            </Pressable>
             <TextInput
               ref={input}
               style={s.input}
@@ -516,6 +561,7 @@ export default function App() {
               onOpen={setOpen}
               onClose={() => setOpen(null)}
               onAction={act}
+            onView={setViewing}
               onOlder={loadOlder}
             />
           </View>
@@ -533,6 +579,7 @@ export default function App() {
             onOpen={setOpen}
             onClose={() => setOpen(null)}
             onAction={act}
+            onView={setViewing}
             onOlder={loadOlder}
           />
         </View>
@@ -657,6 +704,43 @@ function makeStyles(C: Palette) {
     error: { color: C.down, fontSize: 12, fontFamily: mono, flex: 1 },
 
     composerBar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
+    tray: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingTop: 12 },
+    trayTile: { width: 72 },
+    trayImg: {
+      width: 72,
+      height: 72,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surface,
+    },
+    trayDoc: { alignItems: 'center', justifyContent: 'center' },
+    trayExt: { color: C.accent, fontSize: 11, fontWeight: '700', fontFamily: mono },
+    trayName: { color: C.dim, fontSize: 10.5, marginTop: 3, textAlign: 'center' },
+    trayX: {
+      position: 'absolute',
+      top: -6,
+      right: -6,
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: 'rgba(20,24,31,0.75)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    trayXText: { color: '#ffffff', fontSize: 10, fontWeight: '700' },
+    trayError: { color: C.down, fontSize: 12, paddingTop: 8 },
+    attach: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    attachText: { color: C.accent, fontSize: 20, lineHeight: 22, fontWeight: '600' },
     composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 12 },
     input: {
       flex: 1,

@@ -13,6 +13,7 @@ import type { TapeReader, TranscriptItem } from './ports.ts'
 export type Budgets = {
   window: number // total transcript budget, characters
   block: number // single block budget before clipping
+  mediaItems: number // newest data blocks materialized as bytes for the model
   turnSteps: number // steps a turn may take
   toolSteps: number // steps a called tool may take
   depth: number // call nesting
@@ -21,6 +22,7 @@ export type Budgets = {
 export const BUDGETS: Budgets = {
   window: 60_000,
   block: 4_000,
+  mediaItems: 3,
   turnSteps: 24,
   toolSteps: 64,
   depth: 4,
@@ -42,7 +44,21 @@ const item = (b: Block, budget: number): TranscriptItem | null => {
     const { id, name, output } = b.payload as { id: string; name: string; output: string }
     return { kind: 'result', id, tool: name, output: clip(String(output), b.hash, budget) }
   }
-  return null // mount, ref, and data blocks are acts and bytes, not conversation
+  if (b.type === 'data') {
+    const { blob, size, media, name } = b.payload as {
+      blob?: string
+      size?: number
+      media?: string
+      name?: string
+    }
+    return {
+      kind: 'data',
+      text: `[${b.hash} data by ${b.by}] ${size ?? '?'} bytes${media ? ` (${media})` : ''}${name ? ` ${name}` : ''}`,
+      ...(media ? { media } : {}),
+      ...(blob ? { blob } : {}),
+    }
+  }
+  return null // mount and ref blocks are acts, not conversation
 }
 
 /**
@@ -63,7 +79,9 @@ export function transcript(
 
   for (const b of tape.chain(tip)) {
     if (b.hash === stop) break
-    if (b.by !== owner && b.type !== 'user') continue
+    // Outside input is the owner's to see: words (user) and bytes (data)
+    // alike — an uploaded attachment is conversation, whoever put it.
+    if (b.by !== owner && b.type !== 'user' && b.type !== 'data') continue
     const it = item(b, budgets.block)
     if (!it) continue
     const size = JSON.stringify(it).length

@@ -16,10 +16,41 @@ import type {
  * class and the machine runs on a different provider.
  */
 
+type WirePart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'input_audio'; input_audio: { data: string; format: string } }
+
 type WireMsg =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | WirePart[] }
   | { role: 'assistant'; content?: string | null; tool_calls?: WireCall[] }
   | { role: 'tool'; tool_call_id: string; content: string }
+
+/**
+ * A data block enters the wire as the modality itself when the kernel sent
+ * bytes along — one switch to extend per modality. Without bytes (a text-only
+ * model, an unsupported type, over budget) the text head speaks for it.
+ */
+const mediaMsg = (it: TranscriptItem & { kind: 'data' }): WireMsg => {
+  if (it.bytes && it.media?.startsWith('image/'))
+    return {
+      role: 'user',
+      content: [
+        { type: 'text', text: it.text },
+        { type: 'image_url', image_url: { url: `data:${it.media};base64,${it.bytes}` } },
+      ],
+    }
+  if (it.bytes && it.media?.startsWith('audio/'))
+    return {
+      role: 'user',
+      content: [
+        { type: 'text', text: it.text },
+        { type: 'input_audio', input_audio: { data: it.bytes, format: it.media.split('/')[1] ?? 'wav' } },
+      ],
+    }
+  return { role: 'user', content: it.text }
+}
 
 type WireCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
 
@@ -81,6 +112,7 @@ function messages(input: StepInput): WireMsg[] {
     flush()
     if (it.kind === 'user') out.push({ role: 'user', content: it.text })
     else if (it.kind === 'agent') out.push({ role: 'assistant', content: it.text })
+    else if (it.kind === 'data') out.push(mediaMsg(it))
     // results were consumed by flush(), keyed by id
   }
   flush()
@@ -89,9 +121,45 @@ function messages(input: StepInput): WireMsg[] {
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 
+/**
+ * Per-model wire tuning: every family carries its own sampling and
+ * reasoning contract, and sending another family's knobs is how graves get
+ * dug — a fixed-sampling model errors on temperature, a thinking model
+ * starves without output headroom (reasoning and content share the budget,
+ * and what gets truncated is the tool call), a mis-splitting one eats the
+ * answer's first characters unless reasoning is kept off the wire. First
+ * matching prefix wins; the resolved tuning IS the model's config, so the
+ * kernel records the actual wire parameters as tape provenance.
+ */
+const TUNING: Array<
+  [prefix: string, tuning: Record<string, unknown>, modalities: string[]]
+> = [
+  // kimi k3+: sampling fixed server-side (temperature 1.0, top_p 0.95 —
+  // other values are errors); tool calls are emitted from inside the
+  // reasoning stream — never exclude reasoning; needs headroom. Multimodal.
+  ['moonshotai/kimi', { max_tokens: 32_000 }, ['image/']],
+  // minimax: mis-splits the think/content boundary and eats the answer's
+  // first characters unless reasoning is excluded from the response.
+  ['minimax/', { temperature: 0.3, reasoning: { exclude: true } }, []],
+  // claude via openrouter: classic knobs; thinking stays provider-managed.
+  ['anthropic/', { temperature: 0.3, max_tokens: 16_000 }, ['image/']],
+  // gpt reasoning models ignore temperature; give agentic headroom.
+  ['openai/gpt-5', { max_tokens: 16_000 }, ['image/']],
+  ['google/gemini', { temperature: 0.3 }, ['image/', 'audio/']],
+]
+
+const DEFAULT_TUNING: [Record<string, unknown>, string[]] = [{ temperature: 0.3 }, []]
+
+const modelFor = (id: string): [Record<string, unknown>, string[]] => {
+  const hit = TUNING.find(([prefix]) => id.startsWith(prefix))
+  return hit ? [hit[1], hit[2]] : DEFAULT_TUNING
+}
+
 export class OpenRouterProvider implements Model {
-  readonly id = process.env.BERRY_MODEL ?? 'minimax/minimax-m3'
-  readonly config = { temperature: 0.3 }
+  readonly id = process.env.BERRY_MODEL ?? 'moonshotai/kimi-k3'
+  readonly config = modelFor(this.id)[0]
+  /** What the model natively sees beyond text — the kernel's sight budget keys on this. */
+  readonly modalities = modelFor(this.id)[1]
   private readonly key = process.env.OPENROUTER_API_KEY
 
   async complete(input: StepInput): Promise<StepOutput> {
@@ -117,8 +185,15 @@ export class OpenRouterProvider implements Model {
     const data = (await res.json()) as any
     if (data.error) throw new Error(`${this.id}: ${JSON.stringify(data.error)}`)
 
-    const msg = data.choices?.[0]?.message
+    const choice = data.choices?.[0]
+    const msg = choice?.message
     if (!msg) throw new Error(`${this.id}: empty response ${JSON.stringify(data).slice(0, 400)}`)
+    // A turn truncated at the token limit before any tool call looks exactly
+    // like laziness — the preamble made it out, the call did not. Name it.
+    if (choice.finish_reason === 'length' && !msg.tool_calls?.length)
+      throw new Error(
+        `${this.id}: response truncated at the token limit before any tool call — raise max_tokens`,
+      )
 
     return {
       text: msg.content ?? '',

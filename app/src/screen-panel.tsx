@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
+import { Feed } from './feed'
 import { Row } from './rows'
 import Surface, {
   inline,
@@ -14,7 +15,7 @@ import Surface, {
   type Action,
 } from './surface'
 import { C, mono } from './theme'
-import { isSurfaceName, type Screens } from './screens'
+import { dataRun, isSurfaceName, type Screens } from './screens'
 
 /**
  * One line's screen, composited beside berry's. If the line's owner drew a
@@ -31,6 +32,7 @@ export function ScreenPanel({
   onOpen,
   onClose,
   onAction,
+  onView,
   onOlder,
 }: {
   screens: Screens
@@ -40,13 +42,11 @@ export function ScreenPanel({
   onOpen: (id: string) => void
   onClose: () => void
   onAction: (a: Action, screen: string, at?: string, data?: Record<string, unknown>) => void
+  onView?: (b: Block) => void
   onOlder: () => void
 }) {
   const scr = screens.all.get(id)
   const rows = screens.rows.get(id) ?? []
-  const list = useRef<FlatList<Block>>(null)
-  const following = useRef(true)
-  const [away, setAway] = useState(false)
 
   const path: { id: string; tool: string }[] = []
   for (let w = scr; w; w = screens.all.get(w.parent)) path.unshift(w)
@@ -117,11 +117,10 @@ export function ScreenPanel({
           />
         </View>
       ) : (
-        <FlatList
-          ref={list}
+        <Feed
           data={rows}
-          keyExtractor={(b) => b.hash}
-          renderItem={({ item }) => {
+          keyExtractor={(b: Block) => b.hash}
+          renderItem={({ item, index }) => {
             const spec =
               (item.type === 'assistant' && (specHashes.has(item.hash) || renderable(item))) ||
               !!updateOf(item)
@@ -135,42 +134,20 @@ export function ScreenPanel({
                 patch={patch}
                 patches={card ? patchesFor(rows, item.hash) : undefined}
                 version={card ? versionFor(rows, item.hash) : undefined}
+                run={dataRun(rows, index)}
                 prose={spec || card || patch ? proseOf(item) : undefined}
                 onAction={(a, d) => onAction(a, `screen/${scr?.tool ?? ''}`, item.hash, d)}
                 screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
                 onOpen={onOpen}
+                onView={onView}
               />
             )
           }}
+          onOlder={onOlder}
           contentContainerStyle={s.content}
-          onScroll={(e) => {
-            const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent
-            const f = contentOffset.y + layoutMeasurement.height >= contentSize.height - 48
-            following.current = f
-            setAway((a) => (a === !f ? a : !f))
-          }}
-          scrollEventThrottle={64}
-          onContentSizeChange={() =>
-            following.current && list.current?.scrollToEnd({ animated: false })
-          }
-          onStartReached={onOlder}
-          onStartReachedThreshold={0.6}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         />
       )}
 
-      {!drawing && away && (
-        <Pressable
-          onPress={() => {
-            following.current = true
-            setAway(false)
-            list.current?.scrollToEnd({ animated: false })
-          }}
-          style={({ pressed }) => [s.jump, pressed && { opacity: 0.7 }]}
-        >
-          <Text style={s.jumpText}>↓</Text>
-        </Pressable>
-      )}
     </View>
   )
 }

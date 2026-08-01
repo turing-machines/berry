@@ -11,6 +11,7 @@ import {
 
 import type { Block } from './machine'
 import type { Screens } from './screens'
+import { Feed, type FeedHandle } from './feed'
 import { C, mono } from './theme'
 
 /**
@@ -77,9 +78,7 @@ export function TapeView({
   const [selected, setSelected] = useState<string | null>(null)
   const [types, setTypes] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
-  const list = useRef<FlatList<Block>>(null)
-  const following = useRef(true)
-  const [away, setAway] = useState(false)
+  const feed = useRef<FeedHandle>(null)
 
   // Which line each block lives on, and how deep — the lane rail.
   const lane = useMemo(() => {
@@ -144,8 +143,7 @@ export function TapeView({
       const b = byHash.get(hash)
       if (!b) return fetchBlock(hash)
       const i = filtered.indexOf(b)
-      if (i >= 0)
-        list.current?.scrollToIndex({ index: i, viewPosition: 0.4, animated: false })
+      if (i >= 0) feed.current?.scrollToIndex(i)
     },
     [byHash, filtered, fetchBlock],
   )
@@ -235,30 +233,10 @@ export function TapeView({
       </View>
 
       <View style={s.split}>
-        <FlatList
-          ref={list}
-          style={s.flex}
+        <Feed
+          ref={feed}
           data={filtered}
-          keyExtractor={(b) => b.hash}
-          onStartReached={() => live && loadOlder()}
-          onStartReachedThreshold={0.5}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          onScroll={(e) => {
-            const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent
-            const f = contentOffset.y + layoutMeasurement.height >= contentSize.height - 48
-            following.current = f
-            setAway((a) => (a === !f ? a : !f))
-          }}
-          scrollEventThrottle={64}
-          onContentSizeChange={() =>
-            live && following.current && list.current?.scrollToEnd({ animated: false })
-          }
-          onScrollToIndexFailed={({ index }) =>
-            list.current?.scrollToOffset({ offset: index * 40, animated: false })
-          }
-          ListHeaderComponent={
-            <Text style={s.older}>{exhausted ? '— genesis —' : live ? '· · ·' : `filtered: ${filtered.length} of ${blocks.length} loaded`}</Text>
-          }
+          keyExtractor={(b: Block) => b.hash}
           renderItem={({ item: b }) => {
             const l = lane.get(b.hash)
             const t = TYPE[b.type] ?? { mark: '?', color: C.dim }
@@ -283,24 +261,17 @@ export function TapeView({
               </Pressable>
             )
           }}
+          header={
+            <Text style={s.older}>{exhausted ? '— genesis —' : live ? '· · ·' : `filtered: ${filtered.length} of ${blocks.length} loaded`}</Text>
+          }
+          onOlder={() => live && loadOlder()}
+          follow={live}
         />
         {wide && drawer}
       </View>
 
       {!wide && sel && <View style={s.overlay}>{drawer}</View>}
 
-      {away && live && (
-        <Pressable
-          onPress={() => {
-            following.current = true
-            setAway(false)
-            list.current?.scrollToEnd({ animated: false })
-          }}
-          style={({ pressed }) => [s.jump, pressed && { opacity: 0.7 }]}
-        >
-          <Text style={s.jumpText}>↓</Text>
-        </Pressable>
-      )}
     </View>
   )
 }

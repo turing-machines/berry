@@ -245,6 +245,7 @@ What a display speaks with the kernel — the whole of it:
 | `GET /block/<hash>` | `{block, i}` — one block with its index |
 | `GET /blocks?before=<hash>&n=` | `{blocks, start, done}` — a page of older history; `done` means genesis reached |
 | `GET /blob/<hash>` | a data block's raw bytes with its media type — tape-hosted assets for pages |
+| `POST /put?media=&name=` | body bytes (≤4 MiB) → a data block by `user`: attachments enter the tape here, the same shape the machine's own `put` writes; an empty `say` after them wakes the machine without words |
 
 Indices order everything: pages loaded backwards, live appends, and blocks
 fetched by hash all slot into one projection regardless of arrival order.
