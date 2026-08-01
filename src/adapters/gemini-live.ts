@@ -338,6 +338,12 @@ export function geminiVoice(connect: GeminiConnect = sdkConnect): Voice | undefi
             return safely(() =>
               active?.sendClientContent({ turns: [{ role: 'user', parts: [{ text: input.text }] }], turnComplete: true }),
             )
+          // A note is context alone: turnComplete false adds it without
+          // triggering a generation — the next turn reads it.
+          if (input.kind === 'note')
+            return safely(() =>
+              active?.sendClientContent({ turns: [{ role: 'user', parts: [{ text: input.text }] }], turnComplete: false }),
+            )
           if (input.kind === 'answer') {
             if (cancelled.has(input.id)) return // revoked by barge-in — never answered
             const held = asked.get(input.id) ?? { name: input.name ?? input.id }

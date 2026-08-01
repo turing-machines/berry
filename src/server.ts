@@ -84,13 +84,7 @@ function attachDisplay() {
  * someone waits to relay the reply, where it goes.
  */
 let busy = false
-type Job = {
-  text: string
-  by: string
-  /** Another line's tip: the words merge onto main carrying their origin. */
-  from?: string
-  deliver?: (out: string, at?: string) => void
-}
+type Job = { text: string; by: string; deliver?: (out: string, at?: string) => void }
 const inbox: Job[] = []
 
 /** The one admission path into the mailbox; false when the inbox is full. */
@@ -127,11 +121,10 @@ async function work() {
     const job = inbox.shift()!
     // The port's admission duty: a pasted credential must not reach the tape.
     const text = redact(job.text)
-    // An empty say is a wake without words — attachments alone start a turn.
-    if (text.trim())
-      job.from
-        ? machine.main.merge('user', text, job.by, job.from)
-        : machine.main.append('user', text, job.by)
+    // An empty say is a wake without words: attachments alone start a turn,
+    // and the voice's asks land on the tape at the act (src/voice.ts) — the
+    // job then only schedules the turn that answers them.
+    if (text.trim()) machine.main.append('user', text, job.by)
     let out = ''
     try {
       const call = job.by === 'user' ? surfaceCall(text) : null

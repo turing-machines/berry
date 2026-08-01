@@ -58,6 +58,8 @@ export type VoiceEvent =
 export type VoiceInput =
   | { kind: 'audio'; data: Uint8Array }
   | { kind: 'text'; text: string }
+  /** Context without generation: the session reads it on its next turn. */
+  | { kind: 'note'; text: string }
   | { kind: 'answer'; id: string; name?: string; text: string }
   | { kind: 'cut'; item: string }
 
@@ -119,14 +121,15 @@ your first act of that very turn, before any word — a spoken promise hands
 nothing. Never dictate content aloud and never tell the caller to do it
 themselves.
 
-Until a report arrives you know NOTHING of the handed work — neither its
-progress nor its findings: asked, say you are still on it; never invent a
-status and never present content you have not received. When the machine
-reports back you will see a line marked for your eyes: tell the caller the
-substance briefly, in your own spoken words — once; never repeat a report
-you have already told. The full text sits in the chat either way. A
-dropped line resumes where it broke: never restart, never re-introduce
-yourself.`
+A line marked [machine state] is the tape's own record of handed work —
+the WHOLE truth. Work not listed there was NEVER handed, whatever you
+remember saying: if the caller asked for it, hand it now instead of
+arguing. Work listed as running is running, and that is ALL you know of
+it: never invent progress or findings. When the machine reports back you
+will see a line marked for your eyes: tell the caller the substance
+briefly, in your own spoken words — once; never repeat a report you have
+already told. The full text sits in the chat either way. A dropped line
+resumes where it broke: never restart, never re-introduce yourself.`
 
 const TASK: VoiceTool = {
   name: 'task',
@@ -165,8 +168,6 @@ const frame = (item: string, data: Uint8Array): Uint8Array => {
 export type VoiceJob = {
   text: string
   by: string
-  /** The call line's tip: the ask merges onto main carrying its origin. */
-  from?: Hash
   /** Receives the turn's reply and the main-line block it can be merged from. */
   deliver?: (out: string, at?: Hash) => void
 }
@@ -260,6 +261,26 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
     }
     const wall = setTimeout(() => end('worn', 'the call outlived its patience wall'), CALL_MS)
 
+    // THE SESSION IS A DISPLAY: it holds no machine-state belief the tape
+    // did not produce. A realtime model asked about work it never handed
+    // confabulates from silence — so the organ keeps the silence filled: a
+    // [machine state] note, derived from the tape's own acts, enters the
+    // session's context on every change. The registry below mirrors blocks
+    // already landed — state the tape can rebuild, kept only for cheap
+    // rendering.
+    const hands: Array<{ text: string; state: 'running' | 'reported' }> = []
+    const note = () => {
+      const open = hands.filter((h) => h.state === 'running')
+      const told = hands.filter((h) => h.state === 'reported').length
+      session?.send({
+        kind: 'note',
+        text:
+          `[machine state — the tape's record of handed work; the WHOLE truth: work not listed was never handed, whatever you remember] ` +
+          `running: ${open.length ? open.map((h) => `"${h.text}"`).join('; ') : '(nothing)'}` +
+          (told ? `; already reported and told: ${told}` : ''),
+      })
+    }
+
     // Machine reports wait while speech is open: a dress sent mid-generation
     // cancels the answer it interrupts (the proven scar) — one report speaks
     // per turn close, and an idle line speaks it at once.
@@ -279,7 +300,12 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
         const report = `[report] ${clipped}`
         at ? line.merge('user', report, 'berry', at) : line.append('user', report, 'berry')
       }
+      // Turns answer hands in mailbox order: the oldest running hand is the
+      // one this reply reports.
+      const oldest = hands.find((h) => h.state === 'running')
+      if (oldest) oldest.state = 'reported'
       if (ended) return
+      note()
       dresses.push(
         `[machine report — for your eyes: tell the caller the substance briefly, in their own language, in your own spoken words, once — never repeat a report already told] ${clipped}`,
       )
@@ -323,18 +349,24 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
             session?.send({ kind: 'answer', id: e.id, name: e.name, text: 'nothing handed — task needs "text"' })
             return
           }
-          // The hand: the ask merges onto main through the port's inbox —
-          // an externally initiated step whose second parent names the call
-          // moment it came from; the reply comes back through deliver.
-          const taken = enqueue({ text: `[voice] ${text}`, by: 'voice', from: line.tip, deliver })
+          // THE ACT LANDS NOW (§7: input is an externally initiated step —
+          // the append happens at initiation). An ask queued only in process
+          // memory would be an act a crash loses silently, and one the tape
+          // — the arbiter every watcher trusts — rightly denies ever
+          // happened. The block is written here; only the turn that answers
+          // it waits in the mailbox.
+          const ask = machine.main.merge('user', `[voice] ${text}`, 'voice', line.tip!)
+          hands.push({ text: text.length > 80 ? `${text.slice(0, 80)}…` : text, state: 'running' })
+          const taken = enqueue({ text: '', by: 'voice', deliver })
           session?.send({
             kind: 'answer',
             id: e.id,
             name: e.name,
             text: taken
-              ? 'handed — the machine works beside the call and you will see its report; keep talking'
-              : 'the machine is far behind — its inbox is full; try again in a moment',
+              ? `handed and on the tape (${ask.hash.slice(0, 8)}) — the machine works beside the call; you will see its report`
+              : `handed and on the tape (${ask.hash.slice(0, 8)}) — the machine is far behind; it reaches the ask when it catches up`,
           })
+          note()
         } else if (e.kind === 'fault') {
           say({ type: 'fault', message: e.message })
         }

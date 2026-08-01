@@ -61,9 +61,7 @@ const drain = async () => {
   while (queue.length) {
     const job = queue.shift()!
     const text = redact(job.text)
-    job.from
-      ? machine.main.merge('user', text, job.by, job.from)
-      : machine.main.append('user', text, job.by)
+    if (text.trim()) machine.main.append('user', text, job.by)
     const out = await machine.turn()
     job.deliver?.(out, machine.main.tip)
   }
@@ -185,13 +183,19 @@ assert.equal(tape.blocks.length, before, 'frames never become blocks')
 wires.event({ kind: 'cut', item: 't2' })
 assert.ok(jsonSent().some((m) => m.type === 'cut' && m.item === 't2'), 'barge-in reaches the far end')
 
-// The hand: the ask merges onto main, the machine works there, the reply
-// merges back onto the line and is dressed to be spoken.
+// The hand: the ACT lands on the tape at the moment it happens — before
+// any turn runs — then the machine works on main, the reply merges back
+// onto the line and is dressed to be spoken.
 wires.event({ kind: 'ask', id: 'a1', name: 'task', input: { text: 'build a site' } })
-const answer = sessionSent.find((i) => i.kind === 'answer')
-assert.ok(answer && answer.kind === 'answer' && answer.text.includes('handed'), 'the hand is acknowledged at once')
-await sleep(50)
 const ask = tape.blocks.find((b) => b.type === 'user' && b.by === 'voice')!
+assert.ok(ask, 'the act is on the tape synchronously with the hand, not when the mailbox reaches it')
+const answer = sessionSent.find((i) => i.kind === 'answer')
+assert.ok(answer && answer.kind === 'answer' && answer.text.includes('on the tape'), 'the ack names the landed act')
+assert.ok(
+  sessionSent.some((i) => i.kind === 'note' && i.text.includes('"build a site"')),
+  'the machine-state note fills the session view at the act',
+)
+await sleep(50)
 assert.ok(String(ask.payload).startsWith('[voice] build a site'), 'the ask lands marked, by the voice')
 assert.equal(ask.parents.length, 2, 'the ask is a merge: main continues, the call moment attaches')
 assert.ok(!onLine(ask.hash), 'the ask sits on main')
@@ -204,6 +208,11 @@ assert.ok(onLine(report.hash), 'the report sits on the call line')
 assert.equal(report.parents[1], worked.hash, 'its second parent is the machine reply it relays')
 const dress = sessionSent.find((i) => i.kind === 'text')
 assert.ok(dress && dress.kind === 'text' && dress.text.includes('the site stands'), 'the reply is dressed back')
+const lastNote = sessionSent.filter((i) => i.kind === 'note').at(-1)!
+assert.ok(
+  lastNote.kind === 'note' && lastNote.text.includes('running: (nothing)') && lastNote.text.includes('reported'),
+  'the state note follows the tape: the hand moved from running to reported',
+)
 
 // A report never interrupts open speech: it waits for the turn to close.
 wires.event({ kind: 'turn', open: true })
@@ -299,6 +308,11 @@ const audioCount = events.filter((e) => e.kind === 'audio').length
 wire().cb.onmessage({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAA=' } }] } } })
 assert.equal(events.filter((e) => e.kind === 'audio').length, audioCount, 'a cut item plays no further frames')
 wire().cb.onmessage({ serverContent: { turnComplete: true } })
+
+// A note is context without generation: turnComplete stays false.
+session.send({ kind: 'note', text: '[machine state] running: (nothing)' })
+const noted = wire().sent.filter(([k]) => k === 'content').at(-1)!
+assert.equal(noted[1].turnComplete, false, 'a note never triggers a generation')
 
 // The mic coalesces: small chunks hold, the batch flushes as one message.
 session.send({ kind: 'audio', data: new Uint8Array(500) })

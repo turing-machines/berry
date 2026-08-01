@@ -40,12 +40,26 @@ streaming machinery. The laws:
   main is the machine. No heuristics, just geometry.
 - **The two lines talk only by merge-messages.** Work handed by the voice
   is a `user` block `[voice] …` by `voice` merged onto main, second parent
-  the call line's tip — an externally initiated step through the port's
-  own inbox, serialized with typed messages by the kernel's mailbox. The
-  turn's reply is a `user` block `[report] …` by `berry` merged back onto
-  the call line, second parent the reply on main — words addressed to the
-  line's owner, then dressed into the session and spoken. The DAG records
-  the cross-talk in both directions.
+  the call line's tip — an externally initiated step. The turn's reply is
+  a `user` block `[report] …` by `berry` merged back onto the call line,
+  second parent the reply on main — words addressed to the line's owner,
+  then dressed into the session and spoken. The DAG records the cross-talk
+  in both directions.
+- **An act lands at the act, not at the answer.** The ask's block is
+  written the moment the hand happens; only the turn that answers it waits
+  in the mailbox. An ask held in process memory would be an act a crash
+  loses silently — and one the tape, the arbiter every watcher trusts,
+  rightly denies ever happened. §7's words taken literally: input is an
+  externally initiated step, and the append is the initiation.
+- **The session is a display.** It holds no machine-state belief the tape
+  did not produce: a `[machine state]` note — the open and reported hands,
+  derived from the tape's own blocks — enters the session's context on
+  every change, as context without generation. A realtime model asked
+  about work it never handed confabulates from silence; the organ keeps
+  the silence filled, so the truth is in view instead of in belief. This
+  is screen.md's display law applied to the last non-conforming component,
+  and it kills the confabulation class the way §5's image does for every
+  other processor: truth in front of the eyes, every step.
 - **Hang completes the screen.** A `result` on main, second parent the
   call line's tip — the call folds back the way every callee does. The
   line lives on by its name (`voice@<site>`); past calls are history, not
@@ -119,6 +133,14 @@ path already paid for — the first Berry build included:
   voice is told to relay a report once and to invent neither status nor
   findings while it waits — the observed failure is a realtime model
   narrating news it never received.
+- **A promise is not a hand.** Observed live: the voice told the caller
+  "working on it", insisted it had handed the task when challenged — and
+  no act existed on the tape. The predecessor of this design policed the
+  failure with a forced machine-check and a no-op tool to answer it;
+  Berry's cure is the display law above — the `[machine state]` note makes
+  "was it handed?" a thing the voice reads, not remembers. The prompt's
+  half: work absent from the state line was never handed, whatever the
+  voice remembers saying — hand it now instead of arguing.
 - **The witness drifts; the ear does not.** ASR occasionally transcribes
   an utterance in the wrong script entirely while the model still
   understands the audio and acts correctly. The drifted witness lands on
