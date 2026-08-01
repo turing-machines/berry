@@ -49,7 +49,7 @@ const state = () => {
  * Displays exist on the tape (§7: a device is description blocks plus a
  * driver): a display announces its own catalog when it attaches — kind,
  * vocabulary, viewport — and the port publishes the announcement, redacted
- * and size-capped, as the `displays` entry of the prompt region. The
+ * and size-capped, as the `displays` entry of the system region. The
  * vocabulary's single source is the renderer that implements it; the port
  * asserts nothing on a display's behalf, so a terminal teaches nothing.
  */
@@ -58,8 +58,8 @@ let announced: string | undefined
 function attachDisplay() {
   if (!announced || busy) return // the end of the running turn will catch up
   const img = foldImage(tape, machine.main.tip)
-  if (img.prompt.get('displays') === announced) return
-  machine.main.append('mount', { region: 'prompt', key: 'displays', value: announced }, 'port')
+  if (img.system.get('displays') === announced) return
+  machine.main.append('mount', { region: 'system', key: 'displays', value: announced }, 'port')
 }
 
 /**
@@ -70,15 +70,43 @@ function attachDisplay() {
 let busy = false
 const inbox: string[] = []
 
+/**
+ * A screen event whose action names a tool runs on the port's thread — no
+ * model step (screen.md §3). Its args: the event's user data, overridden by
+ * the action's explicit "args".
+ */
+function surfaceCall(text: string): { name: string; args: Record<string, unknown> } | null {
+  try {
+    const j = JSON.parse(text)
+    const a = j?.action
+    if (!a || typeof a.call !== 'string') return null
+    const data = j.data && typeof j.data === 'object' ? j.data : {}
+    const args = a.args && typeof a.args === 'object' ? a.args : {}
+    return { name: a.call, args: { ...data, ...args } }
+  } catch {
+    return null
+  }
+}
+
 async function work() {
   if (busy) return
   busy = true
   broadcast({ type: 'busy' })
   while (inbox.length) {
     // The port's admission duty: a pasted credential must not reach the tape.
-    machine.main.append('user', redact(inbox.shift()!), 'user')
+    const text = redact(inbox.shift()!)
+    machine.main.append('user', text, 'user')
     try {
-      await machine.turn()
+      const call = surfaceCall(text)
+      if (call) {
+        // A surface call runs without a model step — unless it faults: a
+        // broken button is the machine's problem, so the fault wakes it to
+        // repair the surface (mount the tool, send an update).
+        const out = await machine.invoke(call.name, call.args)
+        if (out.startsWith('fault:')) await machine.turn()
+      } else {
+        await machine.turn()
+      }
     } catch (e: any) {
       broadcast({ type: 'error', message: String(e?.message ?? e) })
     }

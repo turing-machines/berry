@@ -19,7 +19,16 @@ import { useMachine, type Block } from './src/machine'
 import { Row } from './src/rows'
 import { ScreenPanel } from './src/screen-panel'
 import { isSurfaceName, screensOf } from './src/screens'
-import Surface, { renderable, type Action } from './src/surface'
+import Surface, {
+  inline,
+  patchOf,
+  patchesFor,
+  updateOf,
+  versionFor,
+  proseOf,
+  renderable,
+  type Action,
+} from './src/surface'
 import { TapeView } from './src/tape-view'
 import { C, mono, type Palette } from './src/theme'
 
@@ -185,10 +194,29 @@ export default function App() {
     if (surface) setFront('screen')
   }, [surface?.block.hash])
 
-  // A screen event names the surface it came from; the machine reads both.
+  // A screen event names the surface it came from; an inline card adds the
+  // hash of its block — content addressing is the message scoping here —
+  // and any event carries the data the user changed on the surface.
   const act = useCallback(
-    (a: Action, surface = 'screen') => say(JSON.stringify({ action: a, screen: surface })),
+    (a: Action, surface = 'screen', at?: string, data?: Record<string, unknown>) =>
+      say(
+        JSON.stringify({
+          action: a,
+          screen: surface,
+          ...(at ? { at } : {}),
+          ...(data ? { data } : {}),
+        }),
+      ),
     [say],
+  )
+
+  // The face's data: patches on berry's line past the face block.
+  const facePatches = useMemo(
+    () =>
+      surface
+        ? patchesFor(screens.rows.get('main') ?? [], surface.block.hash, true)
+        : undefined,
+    [surface, screens],
   )
   // Follow the tape only while the reader is already at the bottom; someone
   // scrolled up is reading, and must not be yanked away. `away` mirrors it
@@ -353,7 +381,7 @@ export default function App() {
         {surfaceOver ? (
           <View style={s.screenFront}>
             <View style={[s.center, s.flex]}>
-              <Surface block={surface!.block} pinned={surface!.pinned} onAction={act} />
+              <Surface block={versionFor(root, surface!.block.hash) ?? surface!.block} pinned={surface!.pinned} patches={facePatches} onAction={(a, d) => act(a, 'screen', undefined, d)} />
             </View>
           </View>
         ) : (
@@ -361,16 +389,27 @@ export default function App() {
           ref={list}
           data={root}
           keyExtractor={(b) => b.hash}
-          renderItem={({ item }) => (
-            <Row
-              block={item}
-              spec={
-                item.type === 'assistant' && (specHashes.has(item.hash) || renderable(item))
-              }
-              screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
-              onOpen={setOpen}
-            />
-          )}
+          renderItem={({ item }) => {
+            const spec =
+              (item.type === 'assistant' && (specHashes.has(item.hash) || renderable(item))) ||
+              !!updateOf(item)
+            const card = !spec && inline(item)
+            const patch = !spec && !card && !!patchOf(item)
+            return (
+              <Row
+                block={item}
+                spec={spec}
+                card={card}
+                patch={patch}
+                patches={card ? patchesFor(root, item.hash) : undefined}
+                version={card ? versionFor(root, item.hash) : undefined}
+                prose={spec || card || patch ? proseOf(item) : undefined}
+                onAction={(a, d) => act(a, 'screen', item.hash, d)}
+                screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
+                onOpen={setOpen}
+              />
+            )
+          }}
           contentContainerStyle={s.listContent}
           onScroll={onScroll}
           scrollEventThrottle={64}
@@ -458,7 +497,7 @@ export default function App() {
             <View style={s.handleBar} />
           </View>
           <View style={[s.side, { width: sideWidth }]}>
-            <Surface block={surface!.block} pinned={surface!.pinned} onAction={act} />
+            <Surface block={versionFor(root, surface!.block.hash) ?? surface!.block} pinned={surface!.pinned} patches={facePatches} onAction={(a, d) => act(a, 'screen', undefined, d)} />
           </View>
         </>
       )}

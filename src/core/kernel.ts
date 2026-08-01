@@ -1,6 +1,6 @@
 import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
-import { bodyOf, foldImage, REGIONS, toolsOf, type Descriptor } from './image.ts'
+import { bodyOf, foldImage, REGIONS, toolsOf, visibleTo, type Descriptor } from './image.ts'
 import type {
   BlobStore,
   Call,
@@ -77,7 +77,7 @@ const GATES: ToolDecl[] = [
   {
     name: 'mount',
     description:
-      'Change your own fixed part: define or remove a tool (region "tools"), or amend your system prompt (region "prompt").',
+      'Change your own fixed part: define or remove a tool (region "tools"), or amend your standing instructions (region "system").',
     params: {
       region: { description: 'which region', enum: REGIONS },
       key: { description: 'entry name, e.g. the tool name' },
@@ -202,8 +202,13 @@ export class Machine {
         () => {
           const img = foldImage(this.tape, branch.tip)
           return {
-            system: [...img.prompt.values()].join('\n\n'),
-            tools: [...GATES, ...Object.entries(img.tools).map(([n, d]) => decl(n, d))],
+            system: [...img.system.values()].join('\n\n'),
+            tools: [
+              ...GATES,
+              ...Object.entries(img.tools)
+                .filter(([, d]) => visibleTo(d, 'model'))
+                .map(([n, d]) => decl(n, d)),
+            ],
             transcript: transcript(this.tape, branch.tip, by, this.budgets),
           }
         },
@@ -217,6 +222,25 @@ export class Machine {
       if (e instanceof Fault) return `fault: ${message}`
       throw e
     }
+  }
+
+  /**
+   * A screen event calls a tool: the periphery's DMA into dispatch — no model
+   * step runs. Admitted only for tools whose visibility includes "surface";
+   * gates are never surface-callable. The call and its result land on the
+   * main line like any other (screen.md §3).
+   */
+  async invoke(name: string, args: Record<string, unknown>): Promise<string> {
+    const table = (at?: Hash) => ({
+      gates: [],
+      tools: foldImage(this.tape, at ?? this.main.tip).tools,
+    })
+    const call: Call = {
+      id: `srf_${this.tape.blocks.length.toString(36)}`,
+      tool: name,
+      args: JSON.stringify(args ?? {}),
+    }
+    return this.dispatch(call, this.main, 'port', 0, table, 'surface')
   }
 
   /** The step loop shared by turns and called tools; only the view differs. */
@@ -263,6 +287,7 @@ export class Machine {
     by: string,
     depth: number,
     table: (at?: Hash) => Table,
+    origin: 'model' | 'surface' = 'model',
   ): Promise<string> {
     const args = (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>
     const site = caller.append('call', { id: call.id, name: call.tool, args: call.args }, by)
@@ -286,6 +311,12 @@ export class Machine {
             `no tool named "${call.tool}". Callable here: ${
               [...t.gates.map((g) => g.name), ...Object.keys(t.tools)].join(', ') || '(none)'
             }`,
+          )
+        } else if (!visibleTo(d, origin)) {
+          fault(
+            origin === 'model'
+              ? `tool "${call.tool}" answers screen events only — its visibility does not include "model"`
+              : `tool "${call.tool}" is not surface-callable — a screen event may call only tools whose visibility includes "surface"`,
           )
         } else if (!body) {
           fault(
@@ -345,7 +376,7 @@ export class Machine {
     for (const t of grants) if (callerTools[t]) granted[t] = callerTools[t]!
     const table = (at?: Hash) => ({
       gates,
-      tools: foldImage(this.tape, at ?? callee.tip, site, { prompt: new Map(), tools: { ...granted } })
+      tools: foldImage(this.tape, at ?? callee.tip, site, { system: new Map(), tools: { ...granted } })
         .tools,
     })
 
@@ -358,7 +389,12 @@ export class Machine {
         const t = table(callee.tip)
         return {
           system: `${substitute(body, args)}\n\n${CALL_PROTOCOL}`,
-          tools: [...t.gates, ...Object.entries(t.tools).map(([n, dd]) => decl(n, dd))],
+          tools: [
+            ...t.gates,
+            ...Object.entries(t.tools)
+              .filter(([, dd]) => visibleTo(dd, 'model'))
+              .map(([n, dd]) => decl(n, dd)),
+          ],
           // Isolated view: the walk stops at the call site, so the callee sees
           // args and its own steps — not the caller's context. A policy, not
           // architecture (§6 of the concept).

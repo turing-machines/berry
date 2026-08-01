@@ -22,7 +22,13 @@ export type Descriptor = {
   params?: Record<string, string>
   tools?: string[]
   body?: string
+  /** Who may call it: "model" (a step) and/or "surface" (a screen event). Absent = model only. */
+  visibility?: string[]
 }
+
+/** Visibility read charitably: a malformed field means the default — model only. */
+export const visibleTo = (d: Descriptor, role: 'model' | 'surface'): boolean =>
+  Array.isArray(d.visibility) ? d.visibility.map(String).includes(role) : role === 'model'
 
 /** The body, if the descriptor has a usable one. */
 export const bodyOf = (d: Descriptor): string | undefined =>
@@ -47,17 +53,17 @@ export const toolsOf = (d: Descriptor): string[] => {
 export const isCode = (d: Descriptor): boolean => bodyOf(d)?.startsWith('#!') ?? false
 
 /** The regions the image holds today; mount admits only these. */
-export const REGIONS = ['prompt', 'tools'] as const
+export const REGIONS = ['system', 'tools'] as const
 
 export type Image = {
-  /** Region "prompt": standing instructions, in the order first mounted. */
-  prompt: Map<string, string>
+  /** Region "system": the entries joined into the system role, in the order first mounted. */
+  system: Map<string, string>
   /** Region "tools": the descriptor table this point of the tape projects. */
   tools: Record<string, Descriptor>
 }
 
 export function foldImage(tape: TapeReader, tip?: Hash, stop?: Hash, into?: Image): Image {
-  const img: Image = into ?? { prompt: new Map(), tools: {} }
+  const img: Image = into ?? { system: new Map(), tools: {} }
 
   const line: Block[] = []
   for (const b of tape.chain(tip)) {
@@ -72,9 +78,9 @@ export function foldImage(tape: TapeReader, tip?: Hash, stop?: Hash, into?: Imag
       key: string
       value: unknown
     }
-    if (region === 'prompt') {
-      if (value == null) img.prompt.delete(key)
-      else img.prompt.set(key, String(value))
+    if (region === 'system') {
+      if (value == null) img.system.delete(key)
+      else img.system.set(key, String(value))
     } else if (region === 'tools') {
       // Only entries the machine can read enter the table: a non-object
       // (a string of unparsed JSON on an old tape) is not a descriptor,

@@ -76,7 +76,7 @@ which *is* the call.
 |---|---|
 | `ref(name, at?)` | How is anything kept? A name that outlives the context window. |
 | `read(addr, depth?, from?)` | How is anything recovered? Any block by durable name, by the name of a mounted tool — that is how the machine inspects its own program — or by hash. Long content comes in pages. |
-| `mount(region, key, value)` | How does the machine change itself? Define a tool in the `tools` region, or add standing instructions in the `prompt` region. |
+| `mount(region, key, value)` | How does the machine change itself? Define a tool in the `tools` region, or add standing instructions in the `system` region. |
 | `put(file, name?, media?)` | How do bytes get onto the tape? A peripheral file's bytes move to a content-addressed blob store beside the tape — never through the model. |
 | `export(addr, file)` | How do bytes leave the tape? Written back to a peripheral file. |
 

@@ -152,21 +152,23 @@ periodically commits blocks to the tape** — like a journaling filesystem. The
 tape remains the single source of truth, while admitting that uncommitted
 state exists between commits. No streaming machinery enters the waist.
 
-## 5. The image: fixed regions and a moving window
+## 5. The image and the window
 
-A step does not see "the tape". It sees an **image** — a small set of named
-**regions**, each holding blocks. The segmentation is not an aesthetic choice:
-it is the shape the processor's own interface demands, the way a CPU has code,
-data and stack segments.
+A step does not see "the tape". It sees two things: an **image** — the fixed
+part of its context, a small set of named **regions**, each holding entries —
+and a **window** — the moving part, the recent stretch of the tape. The
+segmentation is not an aesthetic choice: it is the shape the processor's own
+interface demands, the way a CPU has code, data and stack segments.
 
 | Region | Holds | How it changes |
 |---|---|---|
-| `prompt` | standing instructions — the system prompt and anything added to it | only by an explicit act |
+| `system` | standing instructions — the entries joined, in mount order, into the system role | only by an explicit act |
 | `tools` | the descriptor table | only by an explicit act |
-| `window` | the moving part: the recent stretch of the tape | continuously, as the tape grows |
 
 More regions may be added later (pinned artifacts, working memory); the set is
-open, and the kernel treats them uniformly.
+open, and the kernel treats them uniformly. The window is not a region: the
+image is folded from mounts, the window is produced by the view (below) —
+different mechanisms, different owners.
 
 Two properties follow, and they are the whole design:
 
@@ -184,6 +186,18 @@ gives a branch its *view* — prompt and visibility. What a **called** tool may
 switching contexts costs nothing here — there is no processor time to contend
 for — branches with their own prompts and their own descriptor tables are
 cheap, numerous, and freely concurrent.
+
+**The image has an exact industrial shadow.** Serialized by a model's chat
+template, the image becomes the *prefix* — the byte-stable head of the
+context that inference engines hash and reuse; materialized by an engine, the
+prefix becomes the *KV cache*. Tape → image → prefix → KV: one thing at four
+levels, and only the first is the source of truth — each level below is a
+discardable projection of the one above. The image/window boundary is
+likewise the natural cache breakpoint: serving APIs already serialize the
+fixed part first (tools, then system, then messages) precisely so the moving
+part cannot invalidate it, and engines address a prefix the way the tape
+addresses a branch — by a hash chain in which every block's hash covers the
+whole prefix behind it.
 
 ### The window is bounded; the tape is not
 
@@ -492,7 +506,7 @@ conventions:
 | chained tools (agent → search → page reader) | nested branch/merge; depth unbounded |
 | recursion (a tool calling itself) | a branch may be seeded with the same tool; call depth = branch depth |
 | fan-out (map over items, then reduce) | parallel branches, merged (§9) |
-| shared prompt context across tools | entries mounted in the `prompt` region |
+| shared prompt context across tools | entries mounted in the `system` region |
 | interactive chat mode | reactive rule-of-life; the human steps the branch from outside |
 | agent handoff | subsequent steps bind a different model and instructions |
 | credentials fetched before a tool runs | credential entries mounted before the tool's first step |
@@ -595,8 +609,9 @@ A pleasant consequence of content addressing: **machine identity is the hash
 of the genesis it was born from** — the entries as first written onto its
 tape. (A derived quantity: the tape determines it, nothing computes it yet.) Idempotent additions picked up later extend the firmware without
 changing identity; a machine born from a revised genesis is a different
-machine. A tape snapshot is a machine image (as in Smalltalk); different
-genesis entries are different distributions.
+machine. A tape snapshot carries the whole machine, the way a Smalltalk image
+does — "image" itself is reserved for §5; different genesis entries are
+different distributions.
 
 ### The boot tool table
 

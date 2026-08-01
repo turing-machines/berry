@@ -40,8 +40,9 @@ kernel already has. No new gate, no new block type.
 
 **A surface is self-declaring content.** An interface is a block whose
 payload says so itself — a full HTML page or a `{"surface"}` spec. The
-newest such block on a line *is* that line's screen; producing one is the
-whole act of showing it. `ref("screen")` **pins** a particular block
+newest such block on a line *is* that line's screen — a page always, a spec
+when it asks for the pane (`"placement": "screen"`, §3; by default a spec
+is a card in the transcript); producing one is the whole act of showing it. `ref("screen")` **pins** a particular block
 instead — the way to bring an older artifact back. A pin always
 materializes: a page as a page, a data block by its media, prose as plain
 text — an explicit act must never succeed into silence, so a fumbled pin
@@ -94,13 +95,65 @@ Rules a renderer enforces (data, not code — the A2UI security model):
 
 - components are validated against the display's catalog; an unknown type
   renders as a labeled placeholder, never breaks the surface;
-- children are referenced by id; cycles are cut by a visited set;
+- children are referenced by id; cycles are cut by a visited set; a dangling
+  id renders as a placeholder, and a root that names no component degrades
+  to the forest of unreferenced components — an interface never renders as
+  silence;
 - interactivity is **named intents only** (`action`), round-tripped to the
   machine; no scripts, no eval, no expressions in v1;
 - HTML payloads render exclusively inside a sandbox (iframe `sandbox`
   attribute on web; a WebView with injected CSP on native) and communicate
   only via postMessage → action events. Terminal and GL screens simply do not
   render them.
+
+**Placement.** A spec renders as a card at its message's place in the
+transcript — **the default, matching both the model's prior ("my answer
+shows in the chat") and the industry's ("every app initially appears
+inline")**. Taking the line's face is the explicit act: `"placement":
+"screen"` inside the surface object, next to `root` — for dashboards and
+big artifacts. HTML always takes the face, never the chat. The session's
+hard lesson, promoted to law: a default that fights the model's prior is a
+standing bug factory — the model's natural emission must do the natural
+thing. Action events from a
+card carry `"at"` — the hash of the card's block — beside `"action"` and
+`"screen"`. Content addressing is the message scoping other stacks build
+session machinery for: any card in the scrollback stays live, because its
+identity is its block. A page becomes an interface only as the entire
+message (one markdown fence is tolerated); prose around a page is a
+quotation and stays text. A spec, by contrast, may ride with prose — models
+caption their artifacts, and fighting that prior loses: exactly one fenced
+`{"surface"}` in a message renders (face or card per its placement), and
+the surrounding words stay in the transcript as its caption. Two fenced
+specs in one message is a discussion, not an interface — both stay text.
+Nested component objects inside `children` are read charitably and
+flattened; ids remain the canonical form.
+
+**Data, bound and patched.** A spec may carry `"data"` beside
+`"components"`, and any component property may be `{"path": "/a/b"}` — a
+JSON Pointer into that data, resolved at render (the A2UI binding model;
+literals stay legal everywhere). A later block `{"surface": {"at": <hash>,
+"data": {...}}}` — no components — is a **merge patch** (RFC 7386: objects
+merge deep, `null` deletes) feeding the surface it names; without `at` it
+feeds the line's current face. The transcript shows it as `⊕ data updated`;
+the surface re-renders in place, nothing is redrawn. Inputs write into the
+data at their `"path"` (default `/<component id>`), and **every action
+event carries `"data"`** — the overlay of what the user changed — beside
+`action`, `screen`, `at`: Action.Submit semantics with no wiring. A full
+spec carrying `"at"` is an **update**: it replaces the surface at that
+block in place — face or card — and shows in the transcript as
+`⊕ screen updated`; a surface-called tool may return one, or a patch, and
+the screen follows.
+
+**Surface-called tools.** A descriptor may declare `"visibility": ["model",
+"surface"]`; absent means model-only. A tool visible to `surface` answers
+screen events directly: an event whose action is `{"call": "name", "args":
+{...}}` is executed by the port through the kernel's dispatch — no model
+step runs, the call and result land on the main line, and args are the
+event's `data` overridden by explicit `args`. Gates are never
+surface-callable. A tool not visible to `model` is projected by the image
+but neither declared to nor callable from a step — the MCP Apps visibility
+split, expressed as a descriptor field. A surface tool that answers with a
+data patch is a surface that updates itself without spending a model step.
 
 ## 4. Displays are devices
 
@@ -122,7 +175,7 @@ port, authored by the display**. A display announces itself when it attaches
 (`{type: "display", kind, catalog}`) — its vocabulary and its viewport,
 bucketed so window-dragging never spams the permanent tape — and the port
 publishes the announcement, redacted and size-capped, as the `displays`
-entry of the prompt region. The vocabulary's single source is the renderer
+entry of the system region. The vocabulary's single source is the renderer
 that implements it (`surface.tsx` exports the catalog beside the switch);
 the port asserts nothing on a display's behalf, so a terminal attaching
 teaches the machine nothing it cannot do. The machine reads what its
@@ -156,7 +209,8 @@ projections (§4); a **screen** is the projection of one line of the tape.
   face (a newer `screen/<name>` ref can pin another), and the transcript
   stays one toggle away (the log view) — an OS shows an app's UI, not its
   stdout. Action events carry a `"screen"` field naming the surface they
-  came from.
+  came from — and `"at"`, the block hash, when they come from an inline
+  card (§3).
 - **Screens spawn screens.** An agent calling an agent forks again; the chip
   appears in the parent's transcript, and the title bar is a breadcrumb of
   the spawn path, "berry" at the root. The call stack is the topology of the
@@ -186,7 +240,7 @@ What a display speaks with the kernel — the whole of it:
 | ws → client on connect | `state`: model, block count, tools, names, `history` (recent tail), `historyStart` (its tape index) |
 | ws → client, live | `block`: the block plus `i`, its tape index; `busy` / `idle`; `error` |
 | client → ws | `say`: a user message (the port redacts and appends it) |
-| client → ws | `display`: the display's announcement — kind and catalog text; the port publishes it as the `displays` prompt entry |
+| client → ws | `display`: the display's announcement — kind and catalog text; the port publishes it as the `displays` system entry |
 | `GET /state` | the state without history |
 | `GET /block/<hash>` | `{block, i}` — one block with its index |
 | `GET /blocks?before=<hash>&n=` | `{blocks, start, done}` — a page of older history; `done` means genesis reached |
@@ -213,13 +267,12 @@ prefixes nested calls) — a compositor degraded to one dimension.
 ## 6. What stays out
 
 - **No UI protocol in the kernel** (§11). The kernel gained nothing here: a
-  surface is a ref, a spec is a block, an action is a step.
+  surface is a ref, a spec is a block, an action is a step — and a
+  surface-called tool is the same dispatch entered from the port.
 - **No streaming machinery** in v1: a surface arrives as one block. The flat
   list is already the streaming-safe shape; JSONL partial rendering is a view
-  concern for later, not architecture.
-- **No data-binding language** in v1: data is inlined in the tree. A2UI's
-  JSON-Pointer binding and metadata-over-data cost optimization are the
-  documented upgrade path once surfaces get large.
+  concern for later, not architecture. Data patches already cover the live
+  case: what streams is data, not trees.
 - **No third-party dependencies** in the renderer: the v1 catalog is ~a dozen
   React Native primitives. If the surface spec becomes literal A2UI at v1.0,
   official renderers become drop-in candidates — that is the point of
@@ -227,15 +280,16 @@ prefixes nested calls) — a compositor degraded to one dimension.
 
 ## 7. Evolution map
 
-1. **v1 (this design):** the `screen` ref plus per-line `screen/<name>`
-   surfaces; Expo renderer with the catalog above; HTML hatch on web via
-   sandboxed iframe; actions as JSON user messages; line screens with a
-   taskbar, breadcrumbs, and a draggable separator.
-2. Data model separation and patch updates (A2UI `updateDataModel` shape) —
-   cheaper updates for live surfaces.
-3. Native WebView escape hatch (react-native-webview, injected CSP) and, if
+1. **v1 (this design, shipped):** the `screen` ref plus per-line
+   `screen/<name>` surfaces; Expo renderer with the catalog above; HTML
+   hatch on web via sandboxed iframe; actions as JSON user messages; inline
+   cards (`placement`) with block-hash provenance; the data model with
+   JSON-Pointer binding, merge patches, and the input overlay on events;
+   surface-visible tools run by the port; line screens with a taskbar,
+   breadcrumbs, and a draggable separator.
+2. Native WebView escape hatch (react-native-webview, injected CSP) and, if
    hosting third-party MCP servers ever matters, an MCP Apps bridge on
    browser-class screens.
-4. A GL/native peripheral display: same contract — self-declaring content,
+3. A GL/native peripheral display: same contract — self-declaring content,
    a port-published catalog of its own — the proof that the base was laid
    right. (Display-published catalogs shipped: the port mounts `displays`.)

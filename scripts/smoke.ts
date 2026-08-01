@@ -245,8 +245,26 @@ assert.deepEqual(
 // ── genesis idempotence: load-bearing on every restart ───────────────────────
 
 assert.equal(boot(machine.main), 0, 'a second boot writes nothing')
-machine.main.append('mount', { region: 'prompt', key: 'system', value: 'my own law' }, 'boot')
+machine.main.append('mount', { region: 'system', key: 'core', value: 'my own law' }, 'boot')
 assert.equal(boot(machine.main), 0, 'what the machine amended is never overwritten')
+
+// ── surface-visible tools: a screen event calls, no model step ───────────────
+
+machine.main.append(
+  'mount',
+  {
+    region: 'tools',
+    key: 'ping',
+    value: { description: 'pong', visibility: ['surface'], body: '#!/bin/bash\necho pong' },
+  },
+  'boot',
+)
+assert.match(await machine.invoke('ping', {}), /pong/, 'the periphery calls a surface tool')
+assert.match(
+  await machine.invoke('bash', { command: 'true' }),
+  /fault:.*surface/,
+  'a model-only tool refuses screen events',
+)
 
 // ── the compositor's derivation: screens fall out of the DAG ─────────────────
 

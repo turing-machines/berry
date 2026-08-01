@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
 import type { Screen } from './screens'
+import { SurfaceCard, type Action } from './surface'
 import { C, mono } from './theme'
 
 /**
@@ -12,17 +13,63 @@ import { C, mono } from './theme'
 export function Row({
   block,
   spec,
+  card,
+  patch,
+  patches,
+  version,
+  prose,
   screen,
   onOpen,
+  onAction,
 }: {
   block: Block
   /** This block is a surface spec: it renders on a screen's face, not here. */
   spec: boolean
+  /** This block is an inline card: the spec renders here, at its place. */
+  card?: boolean
+  /** This block is a data patch: it feeds a surface, it is not prose. */
+  patch?: boolean
+  /** Data patches addressed to this card, in tape order. */
+  patches?: Record<string, unknown>[]
+  /** The card's newest in-place update — rendered instead of the original. */
+  version?: Block
   /** The screen this call spawned, if it spawned one. */
   screen?: Screen
   onOpen: (id: string) => void
+  /** The caption that rode with a spec or patch — the model's words stay a bubble. */
+  prose?: string
+  /** Where a card's intent goes; the caller stamps the provenance. */
+  onAction?: (a: Action, data?: Record<string, unknown>) => void
 }) {
-  if (spec) return <Text style={[s.trace, { color: C.accent }]}>{'⊕ screen updated'}</Text>
+  const caption = prose ? (
+    <View style={[s.bubble, s.assistant]}>
+      <Text style={s.text}>{prose}</Text>
+    </View>
+  ) : null
+
+  if (spec)
+    return (
+      <View style={s.stack}>
+        {caption}
+        <Text style={[s.trace, { color: C.accent }]}>{'⊕ screen updated'}</Text>
+      </View>
+    )
+
+  if (patch)
+    return (
+      <View style={s.stack}>
+        {caption}
+        <Text style={[s.trace, { color: C.accent }]}>{'⊕ data updated'}</Text>
+      </View>
+    )
+
+  if (card && onAction)
+    return (
+      <View style={s.stack}>
+        {caption}
+        <SurfaceCard block={version ?? block} patches={patches} onAction={onAction} />
+      </View>
+    )
 
   if (screen && block.type === 'call') return <ScreenChip screen={screen} onOpen={onOpen} />
 
@@ -142,4 +189,6 @@ const s = StyleSheet.create({
   chipName: { color: C.text, fontSize: 13, fontWeight: '600', fontFamily: mono },
   chipStatus: { color: C.dim, fontSize: 12 },
   chipOpen: { color: C.accent, fontSize: 13 },
+
+  stack: { gap: 6 },
 })

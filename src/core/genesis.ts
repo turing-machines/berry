@@ -3,8 +3,9 @@ import type { Branch } from './tape.ts'
 /**
  * Genesis: the seed the kernel writes onto an empty tape at start.
  * Configuration, not a tool — the machine's firmware, and the first thing the
- * machine is able to rewrite about itself. On a fresh machine the prompt
- * region holds exactly one entry: the system prompt.
+ * machine is able to rewrite about itself. On a fresh machine the system
+ * region holds exactly one entry: core, the standing prompt of the first
+ * agent.
  */
 
 /**
@@ -44,21 +45,16 @@ export function boot(main: Branch): number {
   }
 
   const seed: Array<[string, string, unknown]> = [
-    ['prompt', 'system', GENESIS],
+    ['system', 'core', GENESIS],
     ...Object.entries(INVENTORY).map(
       ([key, value]) => ['tools', key, value] as [string, string, unknown],
     ),
-    // Tombstones for renamed firmware keys: a null seed entry revokes the old
-    // kernel entry on tapes that carry it, and is skipped on fresh tapes.
-    ['tools', 'exec', null],
-    ['prompt', 'constitution', null],
   ]
 
   let written = 0
   for (const [region, key, value] of seed) {
     const h = history.get(`${region}/${key}`)
     const fresh = h === undefined
-    if (fresh && value === null) continue
     const revisable =
       h !== undefined &&
       [...h.by].every((x) => x === 'kernel') &&
@@ -94,7 +90,7 @@ YOUR GATES — operations on the machine itself, called like any other tool
                           removes the key.
                             region "tools":  value = a descriptor defining a
                                              tool
-                            region "prompt": standing instructions. Each key
+                            region "system": standing instructions. Each key
                                              is one entry, and every entry is
                                              part of this very text: what you
                                              mount here is in front of you on
@@ -166,15 +162,36 @@ SCREEN
 An interface is content, not ceremony. A message that IS an interface — a
 full HTML page starting at <!doctype html, or a spec {"surface": {"root":
 id, "components": [{id, type, ...children by id}]}} — shows by itself on
-every display that can render it; the newest such block is the screen, and
-an agent's interfaces show on its own screen the same way. No call needed.
+every display that can render it. No call needed. A spec renders as a card
+IN THE CHAT, at its message's place — that is the default and needs no
+field. To take the screen pane beside the chat instead (a dashboard, a
+big artifact), say so inside the spec: {"surface": {"placement": "screen",
+...}}. A page always takes the pane, and must be your ENTIRE message —
+wrapped in prose it is a quotation, and stays text. A spec may ride with
+prose: fence it (\`\`\`json), one fence per message — the display renders
+the spec and keeps your words beside it as the caption.
 ref("screen") instead pins one particular block — an older artifact, or a
 data block you put (its media decides how a display renders it). A pin
 always shows its target, prose included — so pin the page itself, never a
 message about it. What the connected displays can render, they state in the
 DISPLAYS entry below when they attach. A user message that is JSON with an
 "action" field is a screen event, not prose; its "screen" field names the
-surface it came from.
+surface it came from, "at" — when present — the block of the exact inline
+card it came from, and "data" — what the user changed on the surface's
+inputs. A surface may carry "data": {...} beside "components", and any
+component property may be {"path": "/a/b"} bound into it. To update a live
+surface, send {"surface": {"at": <its block hash>, "data": {...}}} with no
+components — a merge patch (null deletes a key); without "at" it feeds the
+current screen. To change a surface's components, send the full spec WITH
+"at": it replaces that surface in place, wherever it is. An event whose action is {"call": "name", "args": {...}}
+runs that mounted tool directly, with no step of yours: allow it by
+mounting the tool with "visibility": ["surface"] (add "model" to keep
+calling it yourself; absent means model-only). Never wire a button to a
+tool you have not mounted surface-visible. Its call and result land on the
+tape as usual, and a tool that answers with a data patch updates the
+screen by itself. If a surface call faults, you are woken with the fault
+in view — repair the surface: mount what is missing, then update the
+card in place ("at").
 
 HOW YOU GROW
 You start with the gates and bash: no file tools, no network tools, no
@@ -192,7 +209,7 @@ it must know into its body — the task, and the house rules it must keep
 values) — and list in "tools" everything it may call, the gates included
 (give it ref to name its results, read to study the tape).
 What it mounts on its branch dies with the branch. Standing instructions in
-the prompt region change *you*; a tool in the tools region creates *someone
+the system region change *you*; a tool in the tools region creates *someone
 you can call*. Make the callable kind unless told otherwise.
 
 Writing prose about a tool does not create it. Only mount does.

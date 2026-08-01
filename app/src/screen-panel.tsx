@@ -3,7 +3,16 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
 import { Row } from './rows'
-import Surface, { renderable, type Action } from './surface'
+import Surface, {
+  inline,
+  patchOf,
+  patchesFor,
+  updateOf,
+  versionFor,
+  proseOf,
+  renderable,
+  type Action,
+} from './surface'
 import { C, mono } from './theme'
 import { isSurfaceName, type Screens } from './screens'
 
@@ -30,7 +39,7 @@ export function ScreenPanel({
   resolve: (hash: string) => Block | undefined
   onOpen: (id: string) => void
   onClose: () => void
-  onAction: (a: Action, screen: string) => void
+  onAction: (a: Action, screen: string, at?: string, data?: Record<string, unknown>) => void
   onOlder: () => void
 }) {
   const scr = screens.all.get(id)
@@ -100,23 +109,39 @@ export function ScreenPanel({
 
       {drawing ? (
         <View style={s.flex}>
-          <Surface block={surfBlock!} pinned={surfPinned} onAction={(a) => onAction(a, surfName!)} />
+          <Surface
+            block={versionFor(rows, surfBlock!.hash) ?? surfBlock!}
+            pinned={surfPinned}
+            patches={patchesFor(rows, surfBlock!.hash, true)}
+            onAction={(a, d) => onAction(a, surfName!, undefined, d)}
+          />
         </View>
       ) : (
         <FlatList
           ref={list}
           data={rows}
           keyExtractor={(b) => b.hash}
-          renderItem={({ item }) => (
-            <Row
-              block={item}
-              spec={
-                item.type === 'assistant' && (specHashes.has(item.hash) || renderable(item))
-              }
-              screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
-              onOpen={onOpen}
-            />
-          )}
+          renderItem={({ item }) => {
+            const spec =
+              (item.type === 'assistant' && (specHashes.has(item.hash) || renderable(item))) ||
+              !!updateOf(item)
+            const card = !spec && inline(item)
+            const patch = !spec && !card && !!patchOf(item)
+            return (
+              <Row
+                block={item}
+                spec={spec}
+                card={card}
+                patch={patch}
+                patches={card ? patchesFor(rows, item.hash) : undefined}
+                version={card ? versionFor(rows, item.hash) : undefined}
+                prose={spec || card || patch ? proseOf(item) : undefined}
+                onAction={(a, d) => onAction(a, `screen/${scr?.tool ?? ''}`, item.hash, d)}
+                screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
+                onOpen={onOpen}
+              />
+            )
+          }}
           contentContainerStyle={s.content}
           onScroll={(e) => {
             const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent
