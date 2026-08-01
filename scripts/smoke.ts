@@ -260,10 +260,29 @@ assert.deepEqual(
   Object.keys(mainImage.tools).sort(),
 )
 
+// ── the frozen address: canonical, domain-tagged, I-JSON-guarded ─────────────
+
+// RFC 8785 key order survives integer-like keys (the ECMAScript re-ordering
+// trap): insertion order must not matter, and "10" sorts before "2".
+assert.equal(
+  sha256({ type: 'user', payload: { '10': 'a', '2': 'b', x: 1 }, by: 'user', parents: [] }),
+  sha256({ type: 'user', payload: { x: 1, '2': 'b', '10': 'a' }, by: 'user', parents: [] }),
+)
+// The conformance vector pinned in docs/block.md §4: any implementation of
+// "sha256-jcs" must reproduce this address exactly.
+assert.equal(
+  sha256({ type: 'user', payload: 'hello', by: 'user', parents: [] }),
+  '95e5dcf4b1bc2a5b088ebde80e471211f28f6a4cc846077720825062ff380a89',
+)
+// The I-JSON write guard: a payload that would hash one way and store another
+// is refused at the cause — never discovered at the next load.
+assert.throws(() => tape.append('user', { when: new Date() }, 'user', []), /instance/)
+assert.throws(() => tape.append('user', { n: NaN }, 'user', []), /JSON number/)
+
 // ── genesis idempotence: load-bearing on every restart ───────────────────────
 
 assert.equal(boot(machine.main), 0, 'a second boot writes nothing')
-machine.main.append('mount', { region: 'system', key: 'core', value: 'my own law' }, 'boot')
+machine.main.append('mount', { region: 'system', key: 'core', value: 'my own law' }, 'berry')
 assert.equal(boot(machine.main), 0, 'what the machine amended is never overwritten')
 
 // ── surface-visible tools: a screen event calls, no model step ───────────────
@@ -275,7 +294,7 @@ machine.main.append(
     key: 'ping',
     value: { description: 'pong', visibility: ['surface'], body: '#!/bin/bash\necho pong' },
   },
-  'boot',
+  'berry',
 )
 assert.match(await machine.invoke('ping', {}), /pong/, 'the periphery calls a surface tool')
 assert.match(

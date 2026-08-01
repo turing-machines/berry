@@ -175,7 +175,7 @@ export function useMachine() {
   // its call site and no screen is ever "lost". The main line's own past is
   // deliberately excluded — that is what paging is for; without this rule
   // the cascade would crawl the whole tape back to genesis.
-  const MAIN_OWNERS = useMemo(() => new Set(['user', 'berry', 'boot', 'kernel']), [])
+  const MAIN_OWNERS = useMemo(() => new Set(['user', 'berry', 'kernel', 'port']), [])
   const unreachable = useRef(new Set<string>())
   const inflight = useRef(new Set<string>())
   useEffect(() => {

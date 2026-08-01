@@ -6,17 +6,19 @@
 export type Hash = string
 
 export type BlockType =
-  | 'user' // input from the outside
+  | 'user' // addressed to the line's owner: outside words, a call's args seed, or the kernel's fault report — authorship is in `by`
   | 'assistant' // what a model produced
   | 'call' // a tool invocation
   | 'result' // what the invocation returned; two parents when it merges a branch
   | 'mount' // an entry for a region of the image
   | 'ref' // a durable name bound to a block
-  | 'data' // raw bytes (base64) put on the tape; never enters a window
+  | 'data' // a reference to raw bytes in the blob store; never enters a window
 
 /**
- * What gets addressed. Field order is part of the address: the hash is taken
- * over the serialized body exactly as laid out here.
+ * What gets addressed. The address is canonical — key order is free: the hash
+ * covers the canonically serialized header, which commits to the payload by
+ * the payload's own canonical hash. The exact preimage is frozen in
+ * docs/block.md.
  */
 export type BlockBody = {
   type: BlockType

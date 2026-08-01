@@ -73,9 +73,8 @@ export function screensOf(blocks: Block[]): Screens {
     let where = p ? home.get(p) : 'main'
     if (where === undefined) {
       // The replayed tail was clipped mid-line: group strays by author so
-      // they land on a screen instead of littering berry's own. 'boot' is
-      // the owner name of tapes from before the agent was named berry.
-      const owner = b.by === 'user' || b.by === 'berry' || b.by === 'boot' || b.by === 'kernel'
+      // they land on a screen instead of littering berry's own.
+      const owner = b.by === 'user' || b.by === 'berry' || b.by === 'kernel' || b.by === 'port'
       where = owner ? 'main' : `lost:${b.by}`
       if (!owner && !all.has(where))
         all.set(where, { id: where, tool: b.by, parent: 'main', done: false })

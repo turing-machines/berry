@@ -96,10 +96,8 @@ function RowBody({
   if (block.type === 'assistant')
     return (
       <View style={[s.bubble, s.assistant]}>
-        {/* berry speaks unsigned; 'boot' is berry on tapes from before the name. */}
-        {block.by !== 'berry' && block.by !== 'boot' && (
-          <Text style={s.byline}>{block.by}</Text>
-        )}
+        {/* berry speaks unsigned. */}
+        {block.by !== 'berry' && <Text style={s.byline}>{block.by}</Text>}
         <Md>{String(block.payload).trim()}</Md>
       </View>
     )

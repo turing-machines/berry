@@ -57,7 +57,7 @@ ws.on('message', (raw) => {
 
 function print(b: Block) {
   if (b.type === 'assistant') {
-    const byline = b.by === 'berry' || b.by === 'boot' ? '' : dim(`[${b.by}] `)
+    const byline = b.by === 'berry' ? '' : dim(`[${b.by}] `)
     console.log(`\n${byline}${String(b.payload).trim()}\n`)
   } else if (b.type === 'call')
     console.log(dim(`  → ${b.payload.name}(${short(b.payload.args, 60)})`))

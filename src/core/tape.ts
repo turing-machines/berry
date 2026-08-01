@@ -2,6 +2,43 @@ import type { Block, BlockBody, BlockType, Hash } from './block.ts'
 import type { Address, BlockStore, RefStore, TapeReader } from './ports.ts'
 
 /**
+ * The writer's I-JSON guard (docs/block.md §4): what the address hashes, the
+ * store writes, and every language reproduces must be one value. A class
+ * instance (Date, Buffer — anything with toJSON) would hash one way and
+ * store another; a lone surrogate has no Unicode encoding; NaN/Infinity have
+ * no JSON form. Refusing them at append keeps the failure at its cause —
+ * not at the next load, where it would poison the whole tape.
+ */
+function assertJson(v: unknown, path: string): void {
+  if (v === null || typeof v === 'boolean') return
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) throw new Error(`${path} is ${v} — not a JSON number`)
+    return
+  }
+  if (typeof v === 'string') {
+    if (!v.isWellFormed()) throw new Error(`${path} holds a lone surrogate — not expressible as Unicode`)
+    return
+  }
+  if (Array.isArray(v)) {
+    v.forEach((x, i) => assertJson(x, `${path}[${i}]`))
+    return
+  }
+  if (typeof v === 'object') {
+    const proto = Object.getPrototypeOf(v)
+    if (proto !== Object.prototype && proto !== null)
+      throw new Error(`${path} is a ${(v as object).constructor?.name ?? 'class'} instance — not plain JSON`)
+    for (const [k, x] of Object.entries(v)) {
+      if (!k.isWellFormed()) throw new Error(`${path} has a key with a lone surrogate`)
+      if (x !== undefined) assertJson(x, `${path}.${k}`) // undefined: dropped by JSON, consistently
+    }
+    return
+  }
+  throw new Error(`${path} is a ${typeof v} — not a JSON value`)
+}
+
+const HEX64 = /^[0-9a-f]{64}$/
+
+/**
  * The tape: append-only, content-addressed, never loses anything. A Merkle
  * DAG: blocks may have several parents, and the first parent is always the
  * continuation of the block's own branch (§3 of the concept).
@@ -29,6 +66,19 @@ export class Tape implements TapeReader {
     this.address = address
     this.refStore = refStore
     for (const b of store.load()) {
+      // A verified hash proves self-consistency, not well-formedness: a
+      // hostile line can hash correctly over a malformed body (type: 42,
+      // parents: null) and crash a walk later. Refuse the shape first.
+      if (
+        typeof b?.hash !== 'string' ||
+        !HEX64.test(b.hash) ||
+        typeof b.type !== 'string' ||
+        typeof b.by !== 'string' ||
+        b.payload === undefined ||
+        !Array.isArray(b.parents) ||
+        b.parents.some((p) => typeof p !== 'string' || !HEX64.test(p))
+      )
+        throw new Error(`tape corrupt: a line is not a well-formed block`)
       // The tape is content-addressed or it is nothing: every block must
       // still hash to its content, or the Merkle claims are decoration.
       const body: BlockBody = { type: b.type, payload: b.payload, by: b.by, parents: b.parents }
@@ -56,7 +106,8 @@ export class Tape implements TapeReader {
    * tip of the branch this block continues — use a Branch, which enforces it.
    */
   append(type: BlockType, payload: any, by: string, parents: Hash[]): Block {
-    const body = { type, payload, by, parents } // field order is part of the address
+    assertJson(payload, 'payload')
+    const body = { type, payload, by, parents }
     const block: Block = { hash: this.address(body), ...body }
     this.index(block)
     if (type === 'ref') this.persistRefs()
@@ -79,16 +130,20 @@ export class Tape implements TapeReader {
   }
 
   private index(b: Block): void {
-    const prior = this.byHash.get(b.hash)
-    if (prior) {
-      if (JSON.stringify(prior) === JSON.stringify(b)) return // idempotent replay
-      throw new Error(`hash collision at ${b.hash} — the address must widen before this tape can grow`)
-    }
+    // Equal address = same canonical content: the address commits to the
+    // whole body, so a full-width match IS the idempotent replay — a byte
+    // comparison would falsely refuse a legally re-serialized copy
+    // (stored key order is free, docs/block.md §7).
+    if (this.byHash.has(b.hash)) return
     this.blocks.push(b)
     this.byHash.set(b.hash, b)
     // During load this only fills the map; the sidecar overlays it after.
-    if (b.type === 'ref' && b.payload?.name != null && b.payload?.at != null)
-      this.refs.set(String(b.payload.name), String(b.payload.at))
+    // A ref target that is not on the tape names nothing — a hostile line
+    // must not point main at a hash no walk can reach.
+    if (b.type === 'ref' && b.payload?.name != null && b.payload?.at != null) {
+      const at = String(b.payload.at)
+      if (this.byHash.has(at)) this.refs.set(String(b.payload.name), at)
+    }
   }
 }
 

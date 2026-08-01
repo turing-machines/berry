@@ -28,7 +28,8 @@ Four primitives. Nothing else is part of the machine.
 ```
 Block   Everything that exists.
         Immutable, content-addressed (hash of content), has a type, a
-        payload, and parents[] — which makes the tape a Merkle DAG.
+        payload, provenance (by), and parents[] — which makes the tape a
+        Merkle DAG.
 
 Ref     The only mutable thing.
         A name pointing to a block hash. Branching is creating a new ref to
@@ -92,6 +93,11 @@ free:
   the machine can be traced to the steps that produced it.
 - **Free branches.** A branch is a new ref to an existing block, exactly like
   a git branch.
+
+The block's wire format — the five fields, the address function, the
+container — is frozen in [block.md](block.md): the field set never grows,
+unknown block types are inert content, and a change there is a new format,
+never a revision.
 
 **Nothing is ever lost.** A block that scrolls out of a context window is not
 deleted — it is on the tape forever, addressed by its hash. Scrolling out is a
@@ -473,17 +479,18 @@ outright:
   fixes the *shape of the image*, never the shape of a tool.
 - **`key`** — the name used for resolution and shadowing.
 - **`value`** — opaque in content, but not in silhouette. To run and route a
-  tool the kernel reads four fields of it, no more: the body's first line
-  (the binding, per the system prompt's dispatch rule), and
-  `description`, `params`, `tools` — reduced to a neutral declaration that
-  the driver renders into the provider's wire format. A malformed field
+  tool the kernel reads five fields of it, no more: the body's first line
+  (the binding, per the system prompt's dispatch rule), `description`,
+  `params`, `tools` — reduced to a neutral declaration that the driver
+  renders into the provider's wire format — and `visibility`, naming who may
+  call the entry: a model's step, a screen event, or both. A malformed field
   reads as absent; anything else in the value passes untouched.
 
 Hence a tool's fields exist in that shape because provider function-calling
 APIs demand a name, a description, and a parameter schema — and the *content*
 of every field is an agreement between the system prompt above the waist
 (which teaches the agent how to write entries) and the driver below it. The
-four field *names*, though, are part of the waist: an agent may deepen the
+five field *names*, though, are part of the waist: an agent may deepen the
 convention by amending the system prompt — what goes in a body, how params
 are phrased — but renaming the fields is a kernel change, and this document
 says so out loud rather than pretending the kernel never looks. The one
@@ -546,6 +553,13 @@ Derived vocabulary (defined terms, not primitives):
 - A **device** is a userland construct: description entries (its capabilities,
   like USB descriptors — just data) plus a **driver**, an ordinary model
   translating raw input blocks into meaningful ones.
+- A **board** is a branch grown for shared awareness — the classical
+  blackboard: many lines watch it, one line accretes it. Its writer is a
+  **scribe** — an ordinary driver model owning the ref, the blackboard
+  controller dissolved into a model — which serializes concurrent postings
+  and curates them. Postings reach readers as window content, never as image
+  entries: a board carries foreign text, and foreign text stays inert (§6).
+  Readers are granted a board explicitly — awareness is given, never leaked.
 - A **screen** is not "where results are printed"; it is a projection of the
   tape — a read model in event-sourcing terms — rendered through generative UI
   protocols. We adopt existing gen-UI work rather than inventing interface
@@ -742,6 +756,7 @@ The concept above is implemented; this is where each piece lives.
 
 | Concept | Implementation |
 |---|---|
+| the block wire format (frozen) | [block.md](block.md); the address in `src/adapters/sha256.ts`, the container in `src/adapters/jsonl-store.ts` |
 | the tape, refs, branches | `src/core/tape.ts` — a Merkle DAG in one JSONL file; Branch enforces the first-parent rule |
 | the image (regions, projection) | `src/core/image.ts` — folded along the first-parent chain |
 | the view (window budget, clipping) | `src/core/view.ts` |
@@ -754,7 +769,7 @@ The concept above is implemented; this is where each piece lives.
 | one writer per tape | `src/adapters/lock.ts` — a pid lock beside the tape; every other process goes through the port |
 | boundary redaction | the `Redactor` port — applied by the core where foreign text becomes a block, by the port to user input |
 | step provenance | the `config/model` entry the kernel writes when the wired model or its parameters change; a block's `by` names its actor (§2) |
-| faults | result blocks carrying `fault: true`; a turn that dies leaves a kernel-authored fault block on its line |
+| faults | result blocks carrying `fault: true`; a turn that dies leaves a kernel-authored fault report — a `user` block, words addressed to the line's owner — on its line |
 | a screen | `app/` — a chat client that is a projection of the tape, with a generative-UI surface ([screen.md](screen.md)) |
 
 The core is pure — no platform APIs, effects behind the ports — so it ports to

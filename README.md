@@ -4,9 +4,9 @@ A language computer. Its processor is a model, its memory is a tape of
 immutable blocks, and its only instruction is a step. Everything else — the
 classical computer, the network, the screen — is peripheral hardware.
 
-It boots into a single agent with five gates and one tool — `bash`, the
-peripheral computer. Every other tool it will ever have, you grow from the
-chat.
+It boots into a single agent with five gates and a four-tool inventory —
+`bash` plus the file tools over the peripheral computer. Every other tool it
+will ever have, you grow from the chat.
 
 See [docs/concept.md](docs/concept.md) for the architecture, and
 [docs/manifesto.md](docs/manifesto.md) for the canon it serves.
