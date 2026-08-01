@@ -60,6 +60,7 @@ export class Tape implements TapeReader {
   private readonly address: Address
   private readonly refStore: RefStore | undefined
   private readonly byHash = new Map<Hash, Block>()
+  private readonly at = new Map<Hash, number>()
 
   constructor(store: BlockStore, address: Address, refStore?: RefStore) {
     this.store = store
@@ -120,6 +121,11 @@ export class Tape implements TapeReader {
     return this.byHash.get(hash)
   }
 
+  /** A block's tape position — append order, the tape's own arrow of time. */
+  indexOf(hash: Hash): number | undefined {
+    return this.at.get(hash)
+  }
+
   /** Walk the first-parent chain from a block, newest first. */
   *chain(from?: Hash): Generator<Block> {
     let cur = from ? this.byHash.get(from) : undefined
@@ -137,6 +143,7 @@ export class Tape implements TapeReader {
     if (this.byHash.has(b.hash)) return
     this.blocks.push(b)
     this.byHash.set(b.hash, b)
+    this.at.set(b.hash, this.blocks.length - 1)
     // During load this only fills the map; the sidecar overlays it after.
     // A ref target that is not on the tape names nothing — a hostile line
     // must not point main at a hash no walk can reach.
@@ -169,13 +176,22 @@ export class Branch {
     if (name && tip) tape.setRef(name, tip)
   }
 
+  /**
+   * A named branch's head IS its ref (§2: the ref is the only mutable
+   * thing — an instance caching a second copy of it is how two handles on
+   * one name silently fork a line). Every handle reads the same head, so
+   * concurrent writers stay coherent by construction; re-pointing the ref
+   * is legitimately moving the branch (§9: any state is re-runnable).
+   * Unnamed branches (callees) keep the instance tip — they have no ref.
+   */
   get tip(): Hash | undefined {
-    return this._tip
+    return this.name ? (this.tape.refs.get(this.name) ?? this._tip) : this._tip
   }
 
   /** Extend this branch: the new block's first parent is the branch's tip. */
   append(type: BlockType, payload: any, by: string): Block {
-    const b = this.tape.append(type, payload, by, this._tip ? [this._tip] : [])
+    const tip = this.tip // through the getter: a named branch writes onto its ref's head
+    const b = this.tape.append(type, payload, by, tip ? [tip] : [])
     this.advance(b.hash)
     return b
   }
@@ -185,7 +201,8 @@ export class Branch {
    * continues), the second is the merged line's tip (content attached).
    */
   merge(type: BlockType, payload: any, by: string, from: Hash): Block {
-    const b = this.tape.append(type, payload, by, this._tip ? [this._tip, from] : [from])
+    const tip = this.tip
+    const b = this.tape.append(type, payload, by, tip ? [tip, from] : [from])
     this.advance(b.hash)
     return b
   }

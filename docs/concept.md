@@ -230,7 +230,10 @@ bound model, or handed to the named instrument. A prompt is simply a script
 whose interpreter is an LLM.
 
 The interpreter may be named bare (`#!python3`) or by path (`#!/bin/bash`) —
-the machine resolves it. The entry point at boot is the same mechanism and
+the machine resolves it. An attached device is an interpreter too: `#!voice`
+runs its body on the machine's speech hardware, the body being the standing
+instruction of the realtime model that takes the call — a prompt is a script
+whose interpreter is a model, whichever model that is. The entry point at boot is the same mechanism and
 nothing more: the reset vector steps `boot`, and genesis is a body that happens
 to be the seed prompt.
 
@@ -413,7 +416,7 @@ exactly one question the machine cannot otherwise answer.
 | `mount` | `region`, `key`, `value` → hash | Appends an entry into a region of the image from this point on; `null` removes. | **How does the fixed part change?** The only path from produced output back into the program — the von Neumann closure. |
 | `put` | `file`, `name?`, `media?` → hash | Appends a data block referencing a peripheral file's bytes. | **How do bytes get onto the tape?** A model's output is sampled and budget-bound; bytes need a path that cannot corrupt or truncate them. |
 | `export` | `addr`, `file` | Writes a data block's bytes back to a peripheral file. | **How do bytes leave the tape?** The inverse path, equally outside any model's context. |
-| `spawn` | `tool`, `args?`, `name?`, `deliver?` → name | Forks at the call site, seeds the args, binds the name, and steps the tool's bound model in the background; the final reply merges into `deliver` (default `main`; `none` for a silent job) as a message from the job and wakes that line. Prompt bodies only — a code body has no steps to detach. | **How does a step begin without a caller waiting?** Every other step is a call awaiting its merge, or an external act — the machine delegating to itself needs initiation without waiting: the step-initiation clause of the gate test, embodied. The call that returns a name instead of a result. |
+| `spawn` | `tool`, `args?`, `name?`, `deliver?` → name | Forks at the call site, seeds the args, binds the name, and steps the tool's bound model in the background; the final reply merges into `deliver` (default `main`; `none` for a silent job; any durable name delivers onto that line) as a message from the job — main wakes by a turn, any other line is left to its observers (§7). Prompt bodies only — a code body has no steps to detach. | **How does a step begin without a caller waiting?** Every other step is a call awaiting its merge, or an external act — the machine delegating to itself needs initiation without waiting: the step-initiation clause of the gate test, embodied. The call that returns a name instead of a result. |
 
 `put` and `export` pass the gate test by the same argument that admits them: they
 move bytes between the peripheral and the tape *without passing through a
@@ -605,9 +608,12 @@ Genesis has exactly three parts:
 3. **The rule of life** — what to do next: wait for an external step (reactive
    mode, a shell-machine) or run a loop (autonomous mode). The machine's
    "clock" is not a kernel primitive. Today this part is implicit: the seed
-   writes no rule-of-life entry, and the port supplies reactive mode — one
-   turn per external step. An autonomous machine would make it an explicit
-   genesis line.
+   writes no rule-of-life entry, and the port supplies reactive mode — a
+   turn whenever unseen input stands on the line. A turn is the machine
+   catching up with its line, not a response to one message: the machine
+   states what its latest turn saw, wakes carry no identity, and a wake
+   over a line already seen is a no-op. An autonomous machine would make
+   the rule an explicit genesis line.
 
 **Genesis is idempotent per entry.** An entry is written if its key has never
 been mounted — or if every mount of it so far was the kernel's own and the
@@ -766,11 +772,11 @@ The concept above is implemented; this is where each piece lives.
 | Concept | Implementation |
 |---|---|
 | the block wire format (frozen) | [block.md](block.md); the address in `src/adapters/sha256.ts`, the container in `src/adapters/jsonl-store.ts` |
-| the tape, refs, branches | `src/core/tape.ts` — a Merkle DAG in one JSONL file; Branch enforces the first-parent rule |
+| the tape, refs, branches | `src/core/tape.ts` — a Merkle DAG in one JSONL file; Branch enforces the first-parent rule, and a named branch's head IS its ref — many handles on one name cannot fork the line |
 | the image (regions, projection) | `src/core/image.ts` — folded along the first-parent chain |
 | the view (window budget, clipping) | `src/core/view.ts` |
 | gates, dispatch, the calling convention, the step loop | `src/core/kernel.ts` — calls branch, run in parallel, and merge back |
-| detached calls | the `spawn` gate in `src/core/kernel.ts` — named job branches stepping in the background; replies merge into main through the mailbox and wake it; jobs die with the process, their branches survive by name |
+| detached calls | the `spawn` gate in `src/core/kernel.ts` — named job branches stepping in the background; replies merge into their `deliver` line: main through the mailbox, waking a turn, or any named line for its observers (§7); jobs die with the process, their branches survive by name |
 | genesis: system prompt, inventory | `src/core/genesis.ts` |
 | the machine's ports (interfaces) | `src/core/ports.ts` — Model, Peripheral, BlockStore |
 | the model driver | `src/adapters/openrouter.ts` — one provider behind the Model port, swappable |
@@ -781,7 +787,7 @@ The concept above is implemented; this is where each piece lives.
 | step provenance | the `config/model` entry the kernel writes when the wired model or its parameters change; a block's `by` names its actor (§2) |
 | faults | result blocks carrying `fault: true`; a turn that dies leaves a kernel-authored fault report — a `user` block, words addressed to the line's owner — on its line |
 | a screen | `app/` — a chat client that is a projection of the tape, with a generative-UI surface ([screen.md](screen.md)) |
-| the voice | `src/voice.ts` and `src/adapters/gemini-live.ts` — a live speech device at the port: each call runs on its own line in the callee shape (so displays show it as a screen), utterances commit there, work crosses by merge-messages, frames never reach the tape ([voice.md](voice.md)) |
+| the voice | `src/voice.ts` and `src/adapters/gemini-live.ts` — a live speech device at the port: dialing is the `voice_call` tool (a `#!voice` body in genesis, run by the device bus of `src/adapters/devices.ts`), each call runs on its own line in the callee shape (so displays show it as a screen), utterances commit there, work crosses by merge-messages, frames never reach the tape ([voice.md](voice.md)) |
 
 The core is pure — no platform APIs, effects behind the ports — so it ports to
 another language (structs, traits, free functions) without redesign.

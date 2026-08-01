@@ -122,7 +122,8 @@ const GATES: ToolDecl[] = [
         optional: true,
       },
       deliver: {
-        description: 'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — read it by name',
+        description:
+          'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — read it by name; an existing line name delivers onto that line, for its observers',
         optional: true,
       },
     },
@@ -187,6 +188,14 @@ export class Machine {
   private readonly budgets: Budgets
   /** Data blocks read this turn: read IS the act of refocusing the eye. */
   private readonly focus = new Set<Hash>()
+  /**
+   * The newest main-line block the machine's latest turn had in view — set
+   * at every view build, so when a turn ends it names exactly what that
+   * turn saw. The reactive law reads it: a wake over a line already seen is
+   * a no-op, and input past `saw` is what earns another turn. Coverage is
+   * a fact the machine states, never something the outside re-derives.
+   */
+  saw?: Hash
   /** Detached jobs alive in this process, by name; their branches outlive them on the tape. */
   private readonly live = new Map<string, { branch: Branch; run: Promise<void> }>()
   /** Job replies awaiting the mailbox flush onto main. */
@@ -262,6 +271,7 @@ export class Machine {
         this.budgets.turnSteps,
         0,
         () => {
+          if (branch === this.main) this.saw = branch.tip
           const img = foldImage(this.tape, branch.tip)
           return {
             system: [...img.system.values()].join('\n\n'),
@@ -557,7 +567,11 @@ export class Machine {
         ? 'main'
         : args.deliver === 'none'
           ? null
-          : fault('deliver must be "main" or "none"')
+          : this.tape.refs.has(String(args.deliver))
+            ? String(args.deliver)
+            : fault(
+                `deliver must be "main", "none", or an existing line name — nothing is named "${args.deliver}"`,
+              )
     const raw = typeof args.args === 'string' ? tryParse(args.args) : args.args
     const jobArgs =
       raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
@@ -568,9 +582,11 @@ export class Machine {
     const run = this.runJob(name, d, body, jobArgs, branch, site, t.tools, by, deliver)
     this.live.set(name, { branch, run })
     return `spawned "${name}" — ${toolName} runs detached; read("${name}", {depth: 30}) watches it${
-      deliver
+      deliver === 'main'
         ? '; its reply will arrive as a message and wake this line'
-        : '; it delivers nowhere — read it by name when you need it'
+        : deliver
+          ? `; its reply will land on "${deliver}"`
+          : '; it delivers nowhere — read it by name when you need it'
     }`
   }
 
@@ -596,6 +612,18 @@ export class Machine {
     }
     this.live.delete(name)
     if (deliver === null) return
+    if (deliver !== 'main') {
+      // Delivery to a named line: the reply merges there as a message from
+      // the job, and the line's observers materialize it (§7 — output is
+      // reading). No model turn wakes; only main has a stepper to wake.
+      new Branch(this.tape, this.tape.refs.get(deliver), deliver).merge(
+        'user',
+        `[job ${name} ${died ? 'fault' : 'done'}] ${out}`,
+        name,
+        branch.tip!,
+      )
+      return
+    }
     this.jobInbox.push({
       text: `[job ${name} ${died ? 'fault' : 'done'}] ${out}`,
       by: name,

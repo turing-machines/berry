@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
 import { FsBlobStore } from './adapters/blobs.ts'
+import { DeviceBus, type DeviceRun } from './adapters/devices.ts'
 import { redact } from './adapters/env.ts'
 import { JsonlStore } from './adapters/jsonl-store.ts'
 import { lockTape } from './adapters/lock.ts'
@@ -44,6 +45,8 @@ export type Berry = {
   tape: Tape
   model: string
   seeded: number
+  /** The device bus registry: the port plugs hardware in here (hot-plug). */
+  devices: Map<string, DeviceRun>
 }
 
 export function createBerry(
@@ -56,11 +59,14 @@ export function createBerry(
 
   const tape = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
   const model = new OpenRouterProvider()
+  // The peripheral computer behind a device bus: a shebang naming attached
+  // hardware (the voice) runs on that device; everything else is the shell.
+  const devices = new Map<string, DeviceRun>()
   const machine = new Machine({
     tape,
     blobs: new FsBlobStore(file + '.blobs'),
     model,
-    peripheral: new ShellPeripheral(opts.workRoot),
+    peripheral: new DeviceBus(new ShellPeripheral(opts.workRoot), devices),
     redact,
     trace: opts.quiet ? {} : consoleTrace,
   })
@@ -68,5 +74,5 @@ export function createBerry(
   // The reset vector. Everything after this, the machine grows itself.
   const seeded = boot(machine.main)
 
-  return { machine, tape, model: model.id, seeded }
+  return { machine, tape, model: model.id, seeded, devices }
 }

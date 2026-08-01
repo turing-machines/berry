@@ -31,6 +31,8 @@ export function useMachine() {
   const [model, setModel] = useState('')
   /** The voice model carrying calls, when the machine has one (docs/voice.md). */
   const [voice, setVoice] = useState<string | null>(null)
+  /** The call device's ephemera: a ring stands, or a call is live. */
+  const [calling, setCalling] = useState<{ ringing: string | null; live: boolean } | null>(null)
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -71,6 +73,7 @@ export function useMachine() {
         if (msg.type === 'state') {
           setModel(msg.model)
           setVoice(msg.voice ?? null)
+          setCalling(msg.calling ?? null)
           setTools(msg.tools)
           setNames(msg.names ?? {})
           if (msg.history) {
@@ -260,6 +263,7 @@ export function useMachine() {
     names,
     model,
     voice,
+    calling,
     connected,
     busy,
     error,

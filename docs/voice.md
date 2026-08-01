@@ -31,6 +31,18 @@ streaming machinery. The laws:
   from the machine's working context; main's window is never spent on it.
   The first build ran the call on main itself and the braid of work steps
   and small talk that produced is why this law exists.
+- **Dialing is a tool; the persona is tape.** `voice_call` sits in the
+  genesis inventory with a code body whose interpreter is the "voice"
+  device on the peripheral bus (`#!voice`) and whose program is the
+  voice's standing instruction — the realtime model's image assembles
+  from the tape exactly as any model's does, and the machine revises its
+  own voice by mounting over the descriptor. The button is a surface call
+  of the same tool; the agent dials it in a step when asked — or when it
+  decides to call. Invoking it opens the line at once (the ring is tape
+  state: an incoming call on every display — ringtone, answer, decline)
+  and returns; the vendor session dials lazily at the pickup, an
+  unanswered ring folds back as a `missed` result, a refused one as
+  `declined`.
 - **Frames never become blocks.** Audio crosses the port plane as opaque
   PCM16 and dies there; only settled utterances — text — reach the tape.
   The tape stays a log of meaning, not a recording.
@@ -39,12 +51,37 @@ streaming machinery. The laws:
   `assistant` block by `voice` — on the call line. An `assistant` block on
   main is the machine. No heuristics, just geometry.
 - **The two lines talk only by merge-messages.** Work handed by the voice
-  is a `user` block `[voice] …` by `voice` merged onto main, second parent
-  the call line's tip — an externally initiated step. The turn's reply is
-  a `user` block `[report] …` by `berry` merged back onto the call line,
-  second parent the reply on main — words addressed to the line's owner,
-  then dressed into the session and spoken. The DAG records the cross-talk
-  in both directions.
+  is a `user` block `[voice → <line>] …` by `voice` merged onto main,
+  second parent the call line's tip — an externally initiated step, and
+  the arrow names the call line so the machine can aim `deliver` back at
+  it. Words back — the covering turn's `[report] …` by `berry`, a job's
+  delivery by its name — are `user` blocks merged onto the call line,
+  second parent what they relay. The DAG records the cross-talk in both
+  directions.
+- **A wake carries no identity; a report is earned by coverage.** A turn
+  is the machine catching up with its line: it runs only over input the
+  machine has not seen (the kernel states what each turn saw — `saw` —
+  and the port compares it with the tape's own order), so a second turn
+  re-describing finished work is unrepresentable, not deduplicated. Asks
+  wait as tape positions; the turn whose view passed them is their
+  covering turn, and it earns exactly one report — whose words are read
+  off the tape (the newest machine reply), never threaded through a
+  callback. Two asks in one breath: one turn, one report, one narration.
+- **The machine is the dispatcher; jobs are the workers.** A voice ask is
+  never worked inline on main: the machine mounts what the job needs,
+  spawns it with `deliver` aimed at the call line, and answers in one
+  short spoken line what it started. Several asks are several jobs on
+  their own lines — parallel by construction, each a screen with a chip —
+  and the conversation line stays free for the next word, typed or
+  spoken. Genesis teaches the discipline; the mechanism is `spawn`'s
+  `deliver` generalized to any named line, with the line's head derived
+  from its ref so concurrent writers cannot fork it.
+- **The organ is its line's observer.** §7 taken literally: output is
+  reading, and the session materializes its line the way a display plays
+  audio. Anything user-typed landing on the call line from beyond the call
+  — the port's report, a job's delivery, whoever wrote it — is dressed and
+  spoken through one path. There is no private delivery channel to the
+  voice; there is only the tape, watched.
 - **An act lands at the act, not at the answer.** The ask's block is
   written the moment the hand happens; only the turn that answers it waits
   in the mailbox. An ask held in process memory would be an act a crash
@@ -52,9 +89,9 @@ streaming machinery. The laws:
   rightly denies ever happened. §7's words taken literally: input is an
   externally initiated step, and the append is the initiation.
 - **The session is a display.** It holds no machine-state belief the tape
-  did not produce: a `[machine state]` note — the open and reported hands,
-  derived from the tape's own blocks — enters the session's context on
-  every change, as context without generation. A realtime model asked
+  did not produce: a `[machine state]` note — the asks handed and the
+  count of reports delivered, derived from the tape's own blocks — enters
+  the session's context on every change, as context without generation. A realtime model asked
   about work it never handed confabulates from silence; the organ keeps
   the silence filled, so the truth is in view instead of in belief. This
   is screen.md's display law applied to the last non-conforming component,
@@ -68,20 +105,30 @@ streaming machinery. The laws:
   the port mounts `config/voice` on the call line, change-gated like the
   kernel's own `config/model`. Mounts die with their line — nothing leaks.
 - **Real work never runs on the line.** A realtime model converses well
-  and works badly. The session holds exactly one tool, `task(text)` — the
-  hand that routes an ask to the machine. Genesis teaches the machine what
-  `[voice]` means: the reply will be spoken, so lead with short speakable
-  prose.
+  and works badly. The session holds exactly two tools: `task(text)` — the
+  hand that routes an ask to the machine — and `bye`, the farewell.
+  Genesis teaches the machine what `[voice]` means: the reply will be
+  spoken, so lead with short speakable prose.
+- **Goodbye is said, then the line closes.** The voice ends a finished
+  conversation itself: it says its farewell and calls `bye` in the same
+  turn. The organ marks the parting and, at that turn's close, sends the
+  one timing word the wire allows itself — `parting`; the client, owner of
+  the playback clock, hangs when the last scheduled words fall silent.
+  Nobody is cut mid-word, and no delivery-watermark machinery exists: the
+  knowledge lives where it already is. The end folds back as
+  `call ended (parted)`.
 
 ## 2. What lives where
 
 | Piece | Home |
 |---|---|
-| the organ: door, the call line, tape commits, the hand, the dress queue | `src/voice.ts` |
+| the `voice_call` tool: `#!voice` plus the persona | the genesis inventory, `src/core/genesis.ts` |
+| the device bus routing `#!voice` to the organ | `src/adapters/devices.ts`, wired in `src/wiring.ts` |
+| the organ: dial/ring, the door, tape commits, the hand, the dress queue | `src/voice.ts` |
 | the realtime dialect (vendor wire, swappable) | `src/adapters/gemini-live.ts` |
 | the door's mount and the shared inbox | `src/server.ts` — upgrade path `/voice` |
-| the client engine: mic, playback, captions | `app/src/voice.ts` |
-| the call strip and the header button | `app/App.tsx` |
+| the client engine: mic and playback | `app/src/voice.ts` |
+| the call strip, the incoming ring and the composer's phone button (captions read off the tape) | `app/App.tsx` |
 | what `[voice]` means to the machine | the genesis system prompt |
 
 The dialect is configured like the text driver, from the environment:
@@ -91,23 +138,31 @@ no voice — the port refuses the upgrade, the client never shows the button.
 
 ## 3. The wire
 
-One WebSocket at `/voice`, one call at a time. Binary is sound; JSON is
-control. All rates are the dialect's own (PCM16 mono; 16 kHz up, 24 kHz
-down for the current wire), announced at `ready` — the client captures at
-the wire's hear rate and lets the platform resample.
+One WebSocket at `/voice`, one call at a time. **The wire carries only
+what the tape cannot: sound and time.** Words never ride it — utterances
+are blocks, every display already watches the tape, and a caption is a
+projection of the call line, not a message. Binary is sound; the little
+JSON around it is transport lifecycle and playback timing. Rates are the
+dialect's own (PCM16 mono; 16 kHz up, 24 kHz down for the current wire),
+announced at `ready` — the client captures at the wire's hear rate and
+lets the platform resample.
 
 | Direction | Shape |
 |---|---|
 | client → machine | binary: raw PCM16 mic frames |
 | client → machine | `{type: "hang"}` |
-| machine → client | `{type: "ready", rate: {hear, speak}, model}` |
+| client → machine (HTTP) | `POST /voice/decline` — refuse the ring; it folds back as a `declined` result |
+| machine → client | `{type: "ready", rate: {hear, speak}}` |
 | machine → client | binary: `[1 byte item length][item utf8][PCM16]` — one speech frame |
-| machine → client | `{type: "heard", text}` / `{type: "spoke", item, text}` — captions |
 | machine → client | `{type: "cut", item}` — barge-in: stop that item's playback now |
+| machine → client | `{type: "parting"}` — the goodbye's last frames are relayed; hang when they fall silent |
 | machine → client | `{type: "fault", message}` / `{type: "refused", message}` / `{type: "closed", cause, message?}` |
 
-The client's `?lang=` rides the dial as the transcription hint, so one
-call's transcript never scatters across auto-detected languages.
+Attaching requires a standing ring: dialing is the `voice_call` tool's
+act, and a socket arriving with nothing ringing is refused. The language
+hint comes from the tool's own args; the client's `?lang=` is the
+fallback, so one call's transcript never scatters across auto-detected
+languages.
 
 ## 4. Scars carried over, on purpose
 
@@ -133,6 +188,15 @@ path already paid for — the first Berry build included:
   voice is told to relay a report once and to invent neither status nor
   findings while it waits — the observed failure is a realtime model
   narrating news it never received.
+- **One turn covers many hands.** The machine refolds its view every step,
+  so asks landing mid-turn are seen and dispatched by the turn already
+  running — observed live as a second wake turn re-describing finished
+  work, twice-dressed and twice-spoken, until the reactive law above made
+  the second turn unrepresentable. The honest residue: an ask landing
+  inside a turn's very last step is genuinely unseen and earns its own
+  turn — the design can only err toward answering, never toward dropping
+  an ask; genesis tells the machine an already-covered ask earns one
+  short confirming line.
 - **A promise is not a hand.** Observed live: the voice told the caller
   "working on it", insisted it had handed the task when challenged — and
   no act existed on the tape. The predecessor of this design policed the
@@ -159,15 +223,30 @@ path already paid for — the first Berry build included:
 - **No recording.** The tape keeps what was said, not how it sounded.
   If a recording is ever wanted, it is a `data` block put beside the tape
   like any other bytes — a policy above this design, not a hole in it.
-- **No working tools on the line.** The session's table is `task` alone;
-  the machine's own descriptor table never rides the call. The voice
-  persuades, the machine acts — through the one hand.
+- **No working tools on the line.** The session's table is `task` and
+  `bye` alone; the machine's own descriptor table never rides the call.
+  The voice persuades, the machine acts — through the one hand.
 - **No boards.** A call is point-to-point, and the mailbox shape — merge
   messages between two lines — covers it. Boards stay reserved for
-  genuinely shared awareness (many lines watching one); if the voice ever
-  needs ambient progress of running jobs, the path is generalizing
-  `spawn`'s `deliver` to name the call line, not a new construct.
+  genuinely shared awareness (many lines watching one); the voice's
+  ambient awareness of running work is `spawn`'s `deliver` naming the
+  call line — a parameter generalized, not a construct invented.
 - **No second transport.** The socket path is the reference; a
   peer-to-peer media path (echo cancellation that knows the played audio,
   jitter buffering for free) is a later adapter behind the same port, not
   a change to it.
+
+## 6. The endgame: the device leaves the port
+
+The organ runs inside the port process today — a colocation, not the
+architecture. screen.md already names the destination for every device:
+*a peripheral process observing the same ref*. The voice device's honest
+final form is exactly that — an external program that observes its call
+line through the port, appends to it through the port, and carries its
+own vendor wire and its own audio socket; the port then knows nothing of
+voice at all. What blocks the move is not the call but the machine: a
+generic "append to this line" for external actors needs the admission
+rule (concept.md §14, open question 3) to take shape. When it does, the
+voice, the GL display and every future organ become the same kind of
+thing — peripheral processes on one contract, with the tape as the only
+meeting point.

@@ -15,15 +15,11 @@ import { endpoint } from './net'
  * to resample on the way out. No sample-rate math lives here.
  */
 
-export type VoiceCaption = { readonly who: 'you' | 'machine'; readonly text: string }
-
 export type VoiceView = {
   readonly status: 'connecting' | 'live' | 'closed'
   readonly muted: boolean
   /** The machine's speech is sounding right now. */
   readonly speaking: boolean
-  /** The last captions, oldest first. */
-  readonly captions: readonly VoiceCaption[]
   /** When the line went live (epoch ms) — null before the media path carries. */
   readonly since: number | null
   /** How the call ended — null while it lives; 'hung' is the clean end. */
@@ -39,7 +35,45 @@ export type VoiceHandle = {
   hang(): void
 }
 
-const CAPTIONS_KEPT = 6
+/**
+ * The ringtone: a soft two-tone chime, synthesized — no asset, no network.
+ * Starts at once (the browser permitting) and repeats until stopped; the
+ * returned function stops it. Autoplay policy may keep it silent until the
+ * page has been touched — the overlay still shows the ring.
+ */
+export function ringtone(): () => void {
+  if (typeof AudioContext === 'undefined') return () => {}
+  const ctx = new AudioContext()
+  void ctx.resume().catch(() => {})
+  let stopped = false
+  const chime = () => {
+    if (stopped || ctx.state !== 'running') return
+    const t0 = ctx.currentTime
+    for (const [freq, at, dur] of [
+      [659.25, 0, 0.5],
+      [880, 0.4, 0.75],
+    ] as const) {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = freq
+      gain.gain.setValueAtTime(0, t0 + at)
+      gain.gain.linearRampToValueAtTime(0.16, t0 + at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(t0 + at)
+      osc.stop(t0 + at + dur + 0.05)
+    }
+  }
+  chime()
+  const timer = setInterval(chime, 2000)
+  return () => {
+    stopped = true
+    clearInterval(timer)
+    void ctx.close().catch(() => {})
+  }
+}
 
 export const voiceSupported = (): boolean =>
   typeof navigator !== 'undefined' &&
@@ -71,16 +105,11 @@ export function placeCall({ onChange }: { onChange: (view: VoiceView) => void })
   let status: VoiceView['status'] = 'connecting'
   let muted = false
   let speaking = false
-  let captions: VoiceCaption[] = []
   let since: number | null = null
   let cause: string | null = null
   let fault: string | null = null
-  const view = (): VoiceView => ({ status, muted, speaking, captions, since, cause, fault })
+  const view = (): VoiceView => ({ status, muted, speaking, since, cause, fault })
   const tell = () => onChange(view())
-  const caption = (who: 'you' | 'machine', text: string) => {
-    captions = [...captions, { who, text }].slice(-CAPTIONS_KEPT)
-    tell()
-  }
 
   let ws: WebSocket | null = null
   let mic: MediaStream | null = null
@@ -89,7 +118,24 @@ export function placeCall({ onChange }: { onChange: (view: VoiceView) => void })
   let out: AudioContext | null = null
   let speakRate = 24000
   let cursor = 0
+  // The machine said goodbye: hang when the last scheduled words fall
+  // silent — this end owns the playback clock, so this end knows when.
+  let parting = false
   const playing = new Map<string, AudioBufferSourceNode[]>()
+
+  const hangUp = () => {
+    try {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'hang' }))
+    } catch {
+      /* already down */
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) ended('hung')
+    try {
+      ws?.close()
+    } catch {
+      /* already down */
+    }
+  }
 
   const teardown = () => {
     if (processor) {
@@ -149,6 +195,7 @@ export function placeCall({ onChange }: { onChange: (view: VoiceView) => void })
           speaking = false
           tell()
         }
+        if (!playing.size && parting) hangUp()
       }
     }
     if (!speaking) {
@@ -170,6 +217,7 @@ export function placeCall({ onChange }: { onChange: (view: VoiceView) => void })
     playing.delete(item)
     cursor = out.currentTime // the queue collapses to now — the next words start fresh
     if (!playing.size) speaking = false
+    if (!playing.size && parting) hangUp()
     tell()
   }
 
@@ -253,8 +301,13 @@ export function placeCall({ onChange }: { onChange: (view: VoiceView) => void })
         })
       return
     }
-    if (msg.type === 'heard') return caption('you', String(msg.text ?? ''))
-    if (msg.type === 'spoke') return caption('machine', String(msg.text ?? ''))
+    // Words never ride this wire: utterances are blocks, and the display
+    // reads them from the tape like everything else. Sound and time only.
+    if (msg.type === 'parting') {
+      parting = true
+      if (!playing.size) hangUp()
+      return
+    }
     if (msg.type === 'cut') return cutPlayback(String(msg.item ?? ''))
     if (msg.type === 'fault') {
       fault = String(msg.message ?? 'wire fault')
@@ -277,19 +330,7 @@ export function placeCall({ onChange }: { onChange: (view: VoiceView) => void })
       for (const track of mic?.getAudioTracks() ?? []) track.enabled = !muted
       tell()
     },
-    hang() {
-      try {
-        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'hang' }))
-      } catch {
-        /* already down */
-      }
-      if (!ws || ws.readyState !== WebSocket.OPEN) ended('hung')
-      try {
-        ws?.close()
-      } catch {
-        /* already down */
-      }
-    },
+    hang: hangUp,
   }
 }
 
@@ -298,7 +339,9 @@ export function useVoice() {
   const [view, setView] = useState<VoiceView | null>(null)
   const held = useRef<VoiceHandle | null>(null)
 
-  const dial = useCallback(() => {
+  // Answering attaches the media path to a line that is already ringing on
+  // the tape — dialing itself is the voice_call tool's act, not the wire's.
+  const answer = useCallback(() => {
     if (held.current && held.current.view().status !== 'closed') return
     held.current = placeCall({ onChange: setView })
   }, [])
@@ -313,5 +356,5 @@ export function useVoice() {
   }, [view])
   useEffect(() => () => held.current?.hang(), [])
 
-  return { view, dial, hang, mute }
+  return { view, answer, hang, mute }
 }

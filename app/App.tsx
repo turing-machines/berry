@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -36,7 +37,7 @@ import Surface, {
 } from './src/surface'
 import { TapeView } from './src/tape-view'
 import { C, mono, type Palette } from './src/theme'
-import { useVoice, voiceSupported } from './src/voice'
+import { ringtone, useVoice, voiceSupported } from './src/voice'
 
 const COLUMN = 820
 
@@ -47,6 +48,7 @@ export default function App() {
     names,
     model,
     voice,
+    calling,
     connected,
     busy,
     error,
@@ -60,9 +62,49 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [showTools, setShowTools] = useState(false)
   // The voice call: one at a time, web-capability-gated (docs/voice.md).
+  // Dialing is the voice_call tool's act — the button is a surface call;
+  // this display then answers its own ring. A ring dialed by the machine
+  // (or another display) shows as an incoming call instead.
   const call = useVoice()
   const callable = connected && !!voice && voiceSupported()
-  const calling = !!call.view && call.view.status !== 'closed'
+  const attached = !!call.view && call.view.status !== 'closed'
+  const ringing = !attached && !!calling?.ringing
+  // Pressed here → answer own ring silently; rung from elsewhere (the
+  // machine itself, another display) → a real incoming call: ringtone and
+  // the full-screen ring card.
+  const [wantAttach, setWantAttach] = useState(false)
+  const dialTool = useCallback(() => {
+    setWantAttach(true)
+    const language =
+      typeof navigator !== 'undefined' && navigator.language ? navigator.language : undefined
+    say(JSON.stringify({ action: { call: 'voice_call', ...(language ? { args: { language } } : {}) } }))
+  }, [say])
+  useEffect(() => {
+    if (wantAttach && calling?.ringing && !call.view) {
+      setWantAttach(false)
+      call.answer()
+    }
+  }, [wantAttach, calling, call])
+  const declineCall = useCallback(() => {
+    void fetch(`${http()}/voice/decline`, { method: 'POST' }).catch(() => {})
+  }, [])
+  const incoming = ringing && !wantAttach
+  useEffect(() => {
+    if (!incoming) return
+    return ringtone()
+  }, [incoming])
+  const pulse = useRef(new Animated.Value(1)).current
+  useEffect(() => {
+    if (!incoming) return
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1.12, duration: 650, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 650, useNativeDriver: true }),
+      ]),
+    )
+    loop.start()
+    return () => loop.stop()
+  }, [incoming, pulse])
   // The root screen's two faces (screen.md §5). Wide displays compose them:
   // transcript left, the surface the machine drew right, behind the same
   // draggable separator the sub-screens use. Narrow displays alternate:
@@ -128,6 +170,22 @@ export default function App() {
   }, [derived, busy])
 
   const root = screens.rows.get('main') ?? []
+
+  // The call strip's caption is a projection of the tape — the call line's
+  // newest words. Nothing rides the voice wire but sound and time
+  // (docs/voice.md); the words arrive here as blocks, like everything else.
+  const callCaption = useMemo(() => {
+    if (!call.view) return null
+    const liveCall = [...derived.all.values()].reverse().find((s) => s.tool === 'voice')
+    if (!liveCall) return null
+    const rows = derived.rows.get(liveCall.id) ?? []
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const b = rows[i]!
+      if (b.type === 'assistant' && b.by === 'voice') return String(b.payload)
+      if (b.type === 'user' && b.by === 'user') return String(b.payload)
+    }
+    return null
+  }, [call.view, derived])
 
   // A screen that no longer exists (fresh tape, reconnect) must not stay open.
   useEffect(() => {
@@ -324,6 +382,39 @@ export default function App() {
   return (
     <View style={s.root}>
       {viewing && <Viewer block={viewing} onClose={() => setViewing(null)} />}
+      {incoming && (
+        <View style={s.ringOverlay}>
+          <View style={s.ringCard}>
+            <Animated.View style={[s.ringAvatar, { transform: [{ scale: pulse }] }]}>
+              <Text style={s.ringAvatarText}>✆</Text>
+            </Animated.View>
+            <Text style={s.ringTitle}>berry is calling</Text>
+            <Text style={s.ringSub} numberOfLines={1}>
+              {voice ?? 'voice'}
+            </Text>
+            <View style={s.ringRow}>
+              <View style={s.ringAction}>
+                <Pressable
+                  onPress={declineCall}
+                  style={({ pressed }) => [s.ringBtn, s.ringDecline, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={s.ringBtnText}>✕</Text>
+                </Pressable>
+                <Text style={s.ringLabel}>decline</Text>
+              </View>
+              <View style={s.ringAction}>
+                <Pressable
+                  onPress={() => call.answer()}
+                  style={({ pressed }) => [s.ringBtn, s.ringAnswer, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={s.ringBtnText}>✆</Text>
+                </Pressable>
+                <Text style={s.ringLabel}>answer</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      )}
       <StatusBar style="dark" />
 
       <View style={s.header}>
@@ -337,11 +428,6 @@ export default function App() {
             <Pressable onPress={() => setShowTape((v) => !v)} hitSlop={10}>
               <Text style={[s.toolCount, !showTape && { color: C.dim }]}>tape</Text>
             </Pressable>
-            {callable && (
-              <Pressable onPress={calling ? call.hang : call.dial} hitSlop={10}>
-                <Text style={[s.toolCount, !calling && { color: C.dim }]}>call</Text>
-              </Pressable>
-            )}
             {surface && (
               <Pressable
                 onPress={() => setFront((f) => (f === 'screen' ? 'chat' : 'screen'))}
@@ -501,7 +587,7 @@ export default function App() {
             <Text style={s.voiceText} numberOfLines={1}>
               {call.view.status === 'closed'
                 ? `call ended — ${call.view.fault ?? call.view.cause ?? 'closed'}`
-                : (call.view.captions.at(-1)?.text ??
+                : (callCaption ??
                   (call.view.status === 'live' ? 'on the line — speak' : 'calling…'))}
             </Text>
             {call.view.status !== 'closed' && (
@@ -553,34 +639,51 @@ export default function App() {
             </View>
           )}
           <View style={[s.center, s.composer]}>
-            <Pressable
-              onPress={pick}
-              disabled={!connected || sending}
-              style={({ pressed }) => [s.attach, pressed && { opacity: 0.6 }]}
-            >
-              <Text style={s.attachText}>+</Text>
-            </Pressable>
-            <TextInput
-              ref={input}
-              style={s.input}
-              value={draft}
-              onChangeText={setDraft}
-              placeholder={connected ? 'say something to the machine' : 'waiting for the machine…'}
-              placeholderTextColor={C.dim}
-              multiline
-              editable={connected}
-              autoFocus
-              submitBehavior="submit"
-              onSubmitEditing={send}
-              onKeyPress={onKeyPress}
-            />
-            <Pressable
-              onPress={send}
-              disabled={idle}
-              style={({ pressed }) => [s.send, idle && s.sendOff, pressed && { opacity: 0.7 }]}
-            >
-              <Text style={s.sendText}>↑</Text>
-            </Pressable>
+            {/* One field, everything inside — attach and the phone lead,
+                the words in the middle, send trails: the input's own row. */}
+            <View style={s.inputBox}>
+              <Pressable
+                onPress={pick}
+                disabled={!connected || sending}
+                style={({ pressed }) => [s.inputBtn, pressed && { opacity: 0.6 }]}
+              >
+                <Text style={s.attachText}>+</Text>
+              </Pressable>
+              {callable && (
+                <Pressable
+                  onPress={attached ? call.hang : ringing ? call.answer : dialTool}
+                  style={({ pressed }) => [
+                    s.inputBtn,
+                    ringing && s.phoneRing,
+                    attached && s.phoneLive,
+                    pressed && { opacity: 0.6 },
+                  ]}
+                >
+                  <Text style={[s.phoneText, (attached || ringing) && s.phoneTextOn]}>✆</Text>
+                </Pressable>
+              )}
+              <TextInput
+                ref={input}
+                style={s.input}
+                value={draft}
+                onChangeText={setDraft}
+                placeholder={connected ? 'say something to the machine' : 'waiting for the machine…'}
+                placeholderTextColor={C.dim}
+                multiline
+                editable={connected}
+                autoFocus
+                submitBehavior="submit"
+                onSubmitEditing={send}
+                onKeyPress={onKeyPress}
+              />
+              <Pressable
+                onPress={send}
+                disabled={idle}
+                style={({ pressed }) => [s.send, idle && s.sendOff, pressed && { opacity: 0.7 }]}
+              >
+                <Text style={[s.sendText, idle && s.sendTextOff]}>➤</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -754,6 +857,55 @@ function makeStyles(C: Palette) {
     voiceStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
     voiceText: { color: C.dim, fontSize: 12, fontFamily: mono, flex: 1 },
     voiceBtn: { color: C.accent, fontSize: 12, fontFamily: mono },
+    // The incoming call: a real ring — full-screen dim, a pulsing card, the
+    // green/red pair every caller knows. The ringtone plays beside it.
+    ringOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: 'rgba(18,22,28,0.45)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 60,
+    },
+    ringCard: {
+      width: 300,
+      borderRadius: 28,
+      backgroundColor: C.bg,
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingVertical: 30,
+      paddingHorizontal: 24,
+      alignItems: 'center',
+      gap: 4,
+    },
+    ringAvatar: {
+      width: 76,
+      height: 76,
+      borderRadius: 38,
+      backgroundColor: C.accent,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 12,
+    },
+    ringAvatarText: { color: '#ffffff', fontSize: 32 },
+    ringTitle: { color: C.text, fontSize: 18, fontWeight: '600' },
+    ringSub: { color: C.dim, fontSize: 12, fontFamily: mono },
+    ringRow: { flexDirection: 'row', gap: 48, marginTop: 22 },
+    ringAction: { alignItems: 'center', gap: 8 },
+    ringBtn: {
+      width: 58,
+      height: 58,
+      borderRadius: 29,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    ringAnswer: { backgroundColor: C.live },
+    ringDecline: { backgroundColor: C.down },
+    ringBtnText: { color: '#ffffff', fontSize: 24 },
+    ringLabel: { color: C.dim, fontSize: 12 },
 
     composerBar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
     tray: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingTop: 12 },
@@ -782,39 +934,67 @@ function makeStyles(C: Palette) {
     },
     trayXText: { color: '#ffffff', fontSize: 10, fontWeight: '700' },
     trayError: { color: C.down, fontSize: 12, paddingTop: 8 },
-    attach: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
+    composer: { flexDirection: 'row', padding: 12 },
+    // The field is the surface; every control sits inside it, bottom-aligned
+    // so multiline growth keeps the buttons anchored — the messaging-app
+    // grammar: quiet glyphs at rest, one filled circle to send.
+    inputBox: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 8,
+      backgroundColor: 'transparent',
       borderWidth: 1,
       borderColor: C.border,
-      backgroundColor: C.surface,
+      borderRadius: 26,
+      paddingHorizontal: 8,
+      paddingVertical: 8,
+    },
+    // Real buttons: raised off the field with their own contour, big enough
+    // to hit — round, white, outlined; the send is the one filled circle.
+    inputBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      borderWidth: 1.5,
+      borderColor: C.border,
+      backgroundColor: C.bg,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    attachText: { color: C.accent, fontSize: 20, lineHeight: 22, fontWeight: '600' },
-    composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 12 },
+    attachText: { color: C.accent, fontSize: 26, lineHeight: 28, fontWeight: '400' },
+    // The phone's color is its state — outlined at rest, green while it
+    // rings, red on the line — the one-glance grammar of every phone UI.
+    phoneRing: { backgroundColor: C.live, borderColor: C.live },
+    phoneLive: { backgroundColor: C.down, borderColor: C.down },
+    phoneText: { color: C.accent, fontSize: 21, lineHeight: 24 },
+    phoneTextOn: { color: '#ffffff' },
     input: {
       flex: 1,
       color: C.text,
-      fontSize: 15,
+      fontSize: 16,
       maxHeight: 120,
-      backgroundColor: C.surface,
-      borderWidth: 1,
-      borderColor: C.border,
-      borderRadius: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
+      paddingHorizontal: 8,
+      paddingVertical: 9,
     },
     send: {
       width: 40,
       height: 40,
       borderRadius: 20,
+      borderWidth: 1.5,
+      borderColor: C.accent,
       backgroundColor: C.accent,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    sendOff: { backgroundColor: C.border },
-    sendText: { color: C.onAccent, fontSize: 18, fontWeight: '700' },
+    sendOff: { backgroundColor: C.bg, borderColor: C.border },
+    sendText: {
+      color: C.onAccent,
+      fontSize: 18,
+      marginLeft: -2,
+      marginTop: 2,
+      transform: [{ rotate: '-45deg' }],
+    },
+    sendTextOff: { color: C.dim },
   })
 }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { WebSocket } from 'ws'
 
 import { FsBlobStore } from '../src/adapters/blobs.ts'
+import { DeviceBus, type DeviceRun } from '../src/adapters/devices.ts'
 import { redact } from '../src/adapters/env.ts'
 import { geminiVoice, type GeminiConnect } from '../src/adapters/gemini-live.ts'
 import { JsonlStore } from '../src/adapters/jsonl-store.ts'
@@ -30,40 +31,80 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 // ── a machine with a scripted processor ──────────────────────────────────────
 
-const replies = ['the site stands — built and served', 'the second report']
-let reply = 0
+const call = (id: string, tool: string, args: unknown) => ({ id, tool, args: JSON.stringify(args) })
+let lineName = '' // set once the dial opens the call line; the dispatcher aims deliver at it
+let mainSteps = 0
 const model: Model = {
   id: 'scripted',
   async complete(input: StepInput): Promise<StepOutput> {
+    if (input.system.startsWith('You are a poster finder'))
+      return { text: 'found three posters', calls: [] }
     assert.ok(input.system.includes('You are berry'), 'the task turn runs on the machine itself')
-    return { text: replies[reply++] ?? 'done', calls: [] }
+    mainSteps++
+    if (mainSteps === 1) return { text: 'the site stands — built and served', calls: [] }
+    if (mainSteps === 2) return { text: 'the second report', calls: [] }
+    if (mainSteps === 3)
+      // The dispatcher shape: mount the worker, spawn it with deliver aimed
+      // at the call line, then report the start in one line.
+      return {
+        text: '',
+        calls: [
+          call('m1', 'mount', {
+            region: 'tools',
+            key: 'poster',
+            value: { description: 'find posters', params: {}, body: 'You are a poster finder.' },
+          }),
+          call('s1', 'spawn', { tool: 'poster', name: 'posters', deliver: lineName }),
+        ],
+      }
+    if (mainSteps === 4) return { text: 'started the poster job', calls: [] }
+    return { text: 'both jobs dispatched', calls: [] }
   },
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-voice-smoke-'))
 const file = join(dir, 'tape.jsonl')
 const tape = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+const devices = new Map<string, DeviceRun>()
 const machine = new Machine({
   tape,
   blobs: new FsBlobStore(file + '.blobs'),
   model,
-  peripheral: new ShellPeripheral(join(dir, '.berry')),
+  peripheral: new DeviceBus(new ShellPeripheral(join(dir, '.berry')), devices),
   redact,
 })
 boot(machine.main)
 
-// The port's inbox, miniature: serialized jobs, merged asks, replies back.
+// The port's inbox, miniature — the reactive law included: wakes carry no
+// identity, and a turn is earned only by unseen input past machine.saw.
+let door!: ReturnType<typeof voiceDoor>
 const queue: VoiceJob[] = []
 let running = false
+const pending = () => {
+  const sawAt = machine.saw ? (tape.indexOf(machine.saw) ?? -1) : -1
+  for (const b of tape.chain(machine.main.tip)) {
+    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
+    if (b.type === 'user') return true
+  }
+  return false
+}
 const drain = async () => {
   if (running) return
   running = true
   while (queue.length) {
     const job = queue.shift()!
     const text = redact(job.text)
-    if (text.trim()) machine.main.append('user', text, job.by)
-    const out = await machine.turn()
-    job.deliver?.(out, machine.main.tip)
+    if (!text.trim()) {
+      while (queue.length && !queue[0]!.text.trim()) queue.shift()
+      if (!pending()) {
+        door.turned()
+        continue
+      }
+    } else {
+      machine.main.append('user', text, job.by)
+    }
+    await machine.turn()
+    door.turned()
   }
   running = false
 }
@@ -77,15 +118,23 @@ const enqueue = (job: VoiceJob) => {
 
 const sessionSent: VoiceInput[] = []
 let sessionClosed = false
+let connects = 0
 let wires!: VoiceWires
 const fakeVoice: Voice = {
   id: 'fake-live',
   voice: 'Kore',
   async connect(opts, w) {
-    assert.ok(opts.system.includes('voice of berry'), 'the voice reads its standing instruction')
-    assert.equal(opts.tools.length, 1)
-    assert.equal(opts.tools[0]!.name, 'task', 'the session holds exactly one hand')
-    assert.equal(opts.language, 'ru-RU', 'the caller language rides the dial')
+    connects++
+    assert.ok(
+      opts.system.includes('voice of berry'),
+      'the instruction is the tool body — the voice image assembles from the tape',
+    )
+    assert.deepEqual(
+      opts.tools.map((t) => t.name),
+      ['task', 'bye'],
+      'the session holds the hand and the farewell — nothing more',
+    )
+    assert.equal(opts.language, 'en-US', 'the dialed language rides from the tool args')
     wires = w
     return {
       rate: { hear: 16000, speak: 24000 },
@@ -123,19 +172,34 @@ const jsonSent = () => wsSent.filter((d): d is string => typeof d === 'string').
 
 process.env.SMOKE_VOICE_KEY = 'sk-voice-supersecret-77'
 
-const door = voiceDoor({ machine, voice: fakeVoice, redact, enqueue })
-door(fakeWs, new URL('http://berry/voice?lang=ru-RU'))
-await sleep(10)
+door = voiceDoor({ machine, voice: fakeVoice, redact, enqueue, changed: () => {} })
+devices.set('voice', door.dial)
+// The port feeds the organ every appended block — the observer's wire.
+tape.onAppend = (b) => door.onBlock(b)
 
-assert.ok(jsonSent().some((m) => m.type === 'ready' && m.rate.hear === 16000), 'ready announces the rates')
+// Dialing is a tool: the button is a surface call, the agent a step — one
+// path through the kernel's own dispatch to the voice device on the bus.
+// The ring opens the line on the tape; the vendor leg waits for the pickup.
+const rang = await machine.invoke('voice_call', { language: 'en-US' })
+assert.ok(rang.includes('ringing'), 'voice_call rings')
+assert.ok(door.status().ringing, 'the device says so')
+assert.equal(connects, 0, 'no vendor session burns while the call rings')
 
-// Dial opened the line in the callee shape: call site on main, named ref,
-// a seed whose first parent is the site, provenance on the line itself.
-const site = tape.blocks.find((b) => b.type === 'call' && b.by === 'port')!
+// The ring opened the line in the callee shape: call site on main, named
+// ref, a seed whose first parent is the site, provenance on the line.
+const site = tape.blocks.find(
+  (b) => b.type === 'call' && b.by === 'port' && b.payload?.name === 'voice',
+)!
 assert.ok(site, 'the call site lands on main')
-assert.equal(site.payload.name, 'voice')
-const lineName = `voice@${site.hash.slice(0, 12)}`
+lineName = `voice@${site.hash.slice(0, 12)}`
 assert.ok(tape.refs.has(lineName), 'the line is a named branch')
+
+// The pickup: a display attaches its media — only now the vendor dials.
+door.connection(fakeWs, new URL('http://berry/voice'))
+await sleep(10)
+assert.equal(connects, 1, 'the vendor leg dials at the pickup')
+assert.ok(door.status().live && !door.status().ringing, 'the ring became the call')
+assert.ok(jsonSent().some((m) => m.type === 'ready' && m.rate.hear === 16000), 'ready announces the rates')
 const seed = tape.blocks.find((b) => b.type === 'user' && b.by === 'port' && b.parents[0] === site.hash)!
 assert.ok(seed, 'the seed opens the screen: user-typed, not by the outside user, parented at the call')
 const voiceCfg = tape.blocks.find(
@@ -158,7 +222,7 @@ const onLine = (hash: string): boolean => {
 }
 
 // The caller speaks — with a secret in the words: the port's admission duty.
-wires.event({ kind: 'heard', text: 'привет, мой ключ sk-voice-supersecret-77' })
+wires.event({ kind: 'heard', text: 'hello, my key is sk-voice-supersecret-77' })
 const heard = tape.blocks.at(-1)!
 assert.equal(heard.type, 'user')
 assert.equal(heard.by, 'user')
@@ -167,7 +231,7 @@ assert.ok(!JSON.stringify(heard.payload).includes('supersecret'), 'a spoken secr
 
 // The voice speaks — mouth attribution is structural: by "voice", on the line.
 wires.event({ kind: 'turn', open: true })
-wires.event({ kind: 'spoke', item: 't1', text: 'привет!' })
+wires.event({ kind: 'spoke', item: 't1', text: 'hello there!' })
 wires.event({ kind: 'turn', open: false })
 const spoke = tape.blocks.at(-1)!
 assert.equal(spoke.type, 'assistant')
@@ -196,7 +260,10 @@ assert.ok(
   'the machine-state note fills the session view at the act',
 )
 await sleep(50)
-assert.ok(String(ask.payload).startsWith('[voice] build a site'), 'the ask lands marked, by the voice')
+assert.ok(
+  String(ask.payload).startsWith(`[voice → ${lineName}] build a site`),
+  'the ask lands marked, and the arrow names the call line for deliver',
+)
 assert.equal(ask.parents.length, 2, 'the ask is a merge: main continues, the call moment attaches')
 assert.ok(!onLine(ask.hash), 'the ask sits on main')
 assert.ok(onLine(ask.parents[1]!), 'its second parent names the call line')
@@ -210,8 +277,8 @@ const dress = sessionSent.find((i) => i.kind === 'text')
 assert.ok(dress && dress.kind === 'text' && dress.text.includes('the site stands'), 'the reply is dressed back')
 const lastNote = sessionSent.filter((i) => i.kind === 'note').at(-1)!
 assert.ok(
-  lastNote.kind === 'note' && lastNote.text.includes('running: (nothing)') && lastNote.text.includes('reported'),
-  'the state note follows the tape: the hand moved from running to reported',
+  lastNote.kind === 'note' && lastNote.text.includes('reports delivered: 1'),
+  'the state note follows the tape: the delivered report is counted',
 )
 
 // A report never interrupts open speech: it waits for the turn to close.
@@ -223,14 +290,86 @@ assert.equal(sessionSent.filter((i) => i.kind === 'text').length, dressed, 'the 
 wires.event({ kind: 'turn', open: false })
 assert.equal(sessionSent.filter((i) => i.kind === 'text').length, dressed + 1, 'the turn close speaks it')
 
+// Dispatch: the machine mounts the worker, spawns it with deliver aimed at
+// the call line, and reports the start; the job's reply lands on the line
+// by itself and the observer speaks it — no machine turn wakes for it.
+wires.event({ kind: 'ask', id: 'a3', name: 'task', input: { text: 'find posters' } })
+await sleep(50)
+// Each dress provokes a spoken generation; the scripted session mimes the
+// turns so the pump moves the queue the way a live wire would.
+wires.event({ kind: 'turn', open: true })
+wires.event({ kind: 'turn', open: false })
+await machine.settled()
+await sleep(10)
+wires.event({ kind: 'turn', open: true })
+wires.event({ kind: 'turn', open: false })
+assert.ok(
+  sessionSent.some((i) => i.kind === 'text' && i.text.includes('started the poster job')),
+  'the dispatch reply is spoken',
+)
+const jobReply = tape.blocks.find((b) => b.type === 'user' && b.by === 'posters')!
+assert.ok(jobReply, 'the job delivers onto the call line')
+assert.ok(onLine(jobReply.hash), 'the delivery sits on the call line')
+assert.equal(jobReply.parents.length, 2, 'a delivery merges: the line continues, the job attaches')
+assert.ok(String(jobReply.payload).includes('found three posters'))
+assert.ok(
+  sessionSent.some((i) => i.kind === 'text' && i.text.includes('found three posters')),
+  'the observer dresses the delivery to be spoken',
+)
+assert.equal(mainSteps, 4, 'the dispatch took two steps and the delivery woke no further turn')
+
+// The class-death proof: two asks in one breath earn ONE turn and ONE
+// report — wakes carry no identity, coverage is the machine's saw. A stale
+// wake over a seen line earns nothing at all.
+const reportsBefore = tape.blocks.filter(
+  (b) => b.type === 'user' && b.by === 'berry' && String(b.payload).startsWith('[report]'),
+).length
+wires.event({ kind: 'ask', id: 'a4', name: 'task', input: { text: 'news of the day' } })
+wires.event({ kind: 'ask', id: 'a5', name: 'task', input: { text: 'remind that document' } })
+await sleep(50)
+const reportsAfter = tape.blocks.filter(
+  (b) => b.type === 'user' && b.by === 'berry' && String(b.payload).startsWith('[report]'),
+).length
+assert.equal(mainSteps, 5, 'two asks in one breath earn one turn')
+assert.equal(reportsAfter, reportsBefore + 1, 'one covering turn, one report — never one per ask')
+enqueue({ text: '', by: 'voice' })
+await sleep(20)
+assert.equal(mainSteps, 5, 'a wake over a line already seen is a no-op')
+
 // The caller's mic crosses as opaque bytes.
 fire('message', Buffer.from([9, 9]), true)
 assert.ok(sessionSent.some((i) => i.kind === 'audio'), 'mic frames reach the session')
 
-// Hang: one author for the end; the screen completes on main.
+// The farewell: the voice says goodbye and calls bye in the same turn; the
+// parting rides the wire at the turn's close, and the far end — owner of
+// the playback clock — hangs when the last words fall silent.
+wires.event({ kind: 'turn', open: true })
+wires.event({ kind: 'ask', id: 'b1', name: 'bye', input: {} })
+const farewell = sessionSent.filter((i) => i.kind === 'answer').at(-1)!
+assert.ok(farewell.kind === 'answer' && farewell.text.includes('goodbye'), 'bye is acknowledged')
+assert.ok(!jsonSent().some((m) => m.type === 'parting'), 'the parting waits for the goodbye turn to close')
+wires.event({ kind: 'spoke', item: 't9', text: 'talk soon — bye!' })
+wires.event({ kind: 'turn', open: false })
+assert.ok(jsonSent().some((m) => m.type === 'parting'), 'the turn close sends the parting')
+
+// The client played the goodbye out and hangs; the screen completes on main.
 fire('message', Buffer.from(JSON.stringify({ type: 'hang' })), false)
 assert.ok(sessionClosed, 'hanging closes the vendor session')
-assert.ok(jsonSent().some((m) => m.type === 'closed' && m.cause === 'hung'), 'the end is said')
+assert.ok(jsonSent().some((m) => m.type === 'closed' && m.cause === 'parted'), 'the end is said as a parting')
+assert.ok(
+  jsonSent().every((m) => ['ready', 'cut', 'parting', 'closed', 'fault', 'refused'].includes(m.type)),
+  'the wire carries only what the tape cannot — sound and time, never words',
+)
+
+// A refused ring folds back as a declined result — the vendor never dialed.
+const rangAgain = await machine.invoke('voice_call', {})
+assert.ok(rangAgain.includes('ringing'), 'the machine can ring again after a call')
+door.decline()
+const declined = tape.blocks.at(-1)!
+assert.equal(declined.type, 'result')
+assert.ok(String(declined.payload.output).includes('declined'), 'the refusal is on the tape')
+assert.equal(connects, 1, 'a declined ring never dialed the vendor')
+assert.ok(!door.status().ringing, 'the ring is gone')
 const done = tape.blocks.find((b) => b.type === 'result' && b.payload?.id === site.payload.id)!
 assert.ok(done, 'a result completes the call screen')
 assert.equal(done.by, 'port')
@@ -265,15 +404,15 @@ assert.equal(dialect.id, 'gemini-test-live')
 const events: any[] = []
 const ends: Array<{ cause: string | null; message?: string }> = []
 const session = await dialect.connect(
-  { system: 'a scripted call', tools: [{ name: 'task', description: 'the hand', params: { type: 'object' } }], language: 'ru-RU' },
+  { system: 'a scripted call', tools: [{ name: 'task', description: 'the hand', params: { type: 'object' } }], language: 'en-US' },
   { event: (e) => events.push(e), close: (e) => ends.push(e) },
 )
 const wire = () => dials.at(-1)!
 
 // Incremental transcripts settle into utterances; audio wears the minted
 // item; a leaked text part on the audio wire is not speech.
-wire().cb.onmessage({ serverContent: { inputTranscription: { text: 'при' } } })
-wire().cb.onmessage({ serverContent: { inputTranscription: { text: 'вет' } } })
+wire().cb.onmessage({ serverContent: { inputTranscription: { text: 'hel' } } })
+wire().cb.onmessage({ serverContent: { inputTranscription: { text: 'lo' } } })
 wire().cb.onmessage({
   serverContent: {
     modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString('base64') } }, { text: '}' }] },
@@ -285,7 +424,7 @@ assert.deepEqual(
   ['heard', 'turn', 'audio'],
   'the world settles first, then the turn opens',
 )
-assert.equal(events[0].text, 'привет')
+assert.equal(events[0].text, 'hello')
 assert.equal(events[2].item, 't1')
 wire().cb.onmessage({ serverContent: { outputTranscription: { text: 'hej' }, turnComplete: true } })
 const said = events.find((e) => e.kind === 'spoke')

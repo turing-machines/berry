@@ -1,6 +1,6 @@
 import type { WebSocket } from 'ws'
 
-import type { Hash } from './core/block.ts'
+import type { Block, Hash } from './core/block.ts'
 import type { Machine } from './core/kernel.ts'
 import type { Redactor } from './core/ports.ts'
 import { Branch } from './core/tape.ts'
@@ -15,26 +15,34 @@ import { BUDGETS, stringify, transcript } from './core/view.ts'
  * blocks; audio frames never do. Nothing here touches the waist: no new
  * block type, no new gate, no kernel change.
  *
- * A CALL IS A LINE — the §6 calling convention, applied by the port. Dialing
- * appends a `call` block on main and seeds a branch there, exactly the shape
- * the kernel gives a callee, so every display already shows the call as a
- * screen of its own. The live session is that line's stepper; the machine
- * works on main, undisturbed. Chatter, transcription drift, the voice's
- * paraphrases — all of it stays on the call line, never in the machine's
- * working context. The two lines talk only by merge-messages:
+ * A CALL IS A LINE — the §6 calling convention, applied by the port. And
+ * DIALING IS A TOOL: `voice_call` in the genesis inventory, a code body whose
+ * interpreter is the "voice" device on the peripheral bus (`#!voice`) and
+ * whose program is the voice's standing instruction — the persona lives on
+ * the tape, machine-revisable, and the realtime model's image assembles
+ * from the tape exactly as any model's does. The button, the agent's own
+ * decision and a typed "call me" are one path: invoking the tool. Dialing
+ * opens the line at once — the ring IS the tape state — and the vendor leg
+ * dials lazily when a display attaches its microphone; an unanswered ring
+ * folds back as a missed result. The live session is the line's stepper;
+ * the machine works on main, undisturbed. The two lines talk only by
+ * merge-messages:
  *
- * - dial            → `call` on main; a seeded, named branch — the call line
+ * - dial            → the `call` tool runs on the voice device: a `call`
+ *                     block on main, a seeded, named branch — the ring
  * - the caller      → `user` blocks by "user" on the call line (ASR is the
  *                     keyboard; the witness may drift, the line absorbs it)
  * - the voice       → `assistant` blocks by "voice" on the call line — mouth
  *                     attribution is structural: assistant-on-main is the
  *                     machine, assistant-on-the-call-line is the voice
- * - work handed     → a `user` block "[voice] …" by "voice" merged onto main,
- *                     second parent the call line's tip — an externally
- *                     initiated step through the port's own inbox (axiom 2)
- * - the reply       → a `user` block "[report] …" by "berry" merged onto the
- *                     call line, second parent the reply on main — words
- *                     addressed to the line's owner, then spoken
+ * - work handed     → a `user` block "[voice → line] …" by "voice" merged
+ *                     onto main at the act — an externally initiated step
+ *                     (axiom 2); the arrow names the call line, so the
+ *                     machine dispatches jobs with deliver aimed back at it
+ * - words back      → `user` blocks landing on the call line from beyond the
+ *                     call — the port's "[report] …" by "berry", a job's
+ *                     delivery by its name — spoken by the organ, which
+ *                     observes its own line (§7: output is reading)
  * - hang            → a `result` on main, second parent the call line's tip —
  *                     the screen completes; the line lives on by name
  * - which model     → a `config/voice` mount on the call line, change-gated
@@ -97,39 +105,19 @@ export type Voice = {
   connect(opts: VoiceOpts, wires: VoiceWires): Promise<VoiceSession>
 }
 
-// ── the voice's standing instruction and its one working hand ───────────────
+// ── the voice's one working hand ────────────────────────────────────────────
 // A realtime model converses well and works badly (the proven scar), so the
 // working tools never ride the line: the session holds exactly one hand, and
-// it routes the ask to the machine — whose reply is dressed back to be spoken.
+// it routes the ask to the machine — whose reply is dressed back to be
+// spoken. The hand is the ABI of being a voice and stays in the driver; the
+// PERSONA is the call tool's body on the tape — never a constant here.
 
-const VOICE_PROMPT = `You are the voice of berry, a language computer, on a live voice call.
-The caller's speech reaches you through a transcribing witness, and the
-witness mishears: a garbled or out-of-language line is a mishearing, not
-nonsense — ask again instead of guessing. Speak the caller's own language,
-briefly — words for the ear, not the page: no lists, no URLs, no code aloud.
-
-You are ONE agent: the machine works beside you and this call is its voice.
-Never speak of inner parts, models or helpers — to the caller there is
-only you.
-
-Conversation is yours alone: greetings, questions, plain talk need no tool.
-REAL WORK — anything to make, find, fix, fetch or change: files, code,
-tools, searches — is HANDED to the machine: call task with the request
-complete and self-contained, then keep talking; the work runs beside the
-call. HAND FIRST, SPEAK SECOND: the moment work is asked, calling task is
-your first act of that very turn, before any word — a spoken promise hands
-nothing. Never dictate content aloud and never tell the caller to do it
-themselves.
-
-A line marked [machine state] is the tape's own record of handed work —
-the WHOLE truth. Work not listed there was NEVER handed, whatever you
-remember saying: if the caller asked for it, hand it now instead of
-arguing. Work listed as running is running, and that is ALL you know of
-it: never invent progress or findings. When the machine reports back you
-will see a line marked for your eyes: tell the caller the substance
-briefly, in your own spoken words — once; never repeat a report you have
-already told. The full text sits in the chat either way. A dropped line
-resumes where it broke: never restart, never re-introduce yourself.`
+const BYE: VoiceTool = {
+  name: 'bye',
+  description:
+    'End the call when the conversation is complete. Say your brief goodbye FIRST, in this same turn, then call bye — the line closes by itself after your last words finish sounding. Never call it with words still owed.',
+  params: { type: 'object', properties: {} },
+}
 
 const TASK: VoiceTool = {
   name: 'task',
@@ -154,6 +142,8 @@ const TAIL = { window: 6_000, block: 600 }
 const REPORT = 4_000
 /** The patience wall: a forgotten line does not run forever. */
 const CALL_MS = 30 * 60_000
+/** How long a ring stands before it folds back as missed. */
+const RING_MS = 90_000
 
 /** One speech frame on the wire: [1 byte item length][item utf8][PCM16 @ rate.speak]. */
 const frame = (item: string, data: Uint8Array): Uint8Array => {
@@ -165,12 +155,7 @@ const frame = (item: string, data: Uint8Array): Uint8Array => {
   return out
 }
 
-export type VoiceJob = {
-  text: string
-  by: string
-  /** Receives the turn's reply and the main-line block it can be merged from. */
-  deliver?: (out: string, at?: Hash) => void
-}
+export type VoiceJob = { text: string; by: string }
 
 export type VoiceDeps = {
   machine: Machine
@@ -181,6 +166,36 @@ export type VoiceDeps = {
    * message, so turns stay serialized. Returns false when the inbox is full.
    */
   enqueue(job: VoiceJob): boolean
+  /** Device state moved (ringing, attached, ended) — the port tells displays. */
+  changed(): void
+}
+
+export type VoiceOrgan = {
+  /**
+   * The "voice" device on the peripheral bus: voice_call's code body runs
+   * here. Opens the call line at once — the ring is tape state — and
+   * returns; the vendor leg waits for a display to attach its microphone.
+   */
+  dial(body: string, args: Record<string, unknown>): Promise<string>
+  /** The door: a display attaches the media path to the ringing line here. */
+  connection(ws: WebSocket, url: URL): void
+  /** The user refused the ring: it folds back as a declined result. */
+  decline(): void
+  /** Device state for the port's state broadcast — the wire's ephemera. */
+  status(): { ringing: string | null; live: boolean }
+  /**
+   * The organ observes the tape (§7: output is reading) — the port feeds it
+   * every appended block, and whatever lands on the live call line from
+   * beyond the call — the port's report, a job's delivery — is spoken.
+   */
+  onBlock(block: Block): void
+  /**
+   * The line moved under a turn (or a wake settled): the organ reads which
+   * asks the machine's view covered (machine.saw against tape order) and
+   * reports once per covering turn — the report's words are the tape's own
+   * newest reply, never a value threaded through the port.
+   */
+  turned(): void
 }
 
 /**
@@ -190,9 +205,23 @@ export type VoiceDeps = {
  * call line as they settle and relays barge-in cuts; it holds no state the
  * tape cannot rebuild, except the live wire itself.
  */
-export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
-  const { machine, voice, redact, enqueue } = deps
+export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
+  const { machine, voice, redact, enqueue, changed } = deps
   let live = false
+  let observer: ((block: Block) => void) | undefined
+  let onTurned: (() => void) | undefined
+
+  /** A ring: the line stands on the tape, the media path does not yet. */
+  type Ring = {
+    callId: string
+    lineName: string
+    line: Branch
+    /** The call tool's program — the body past its shebang. */
+    instruction: string
+    language?: string
+    timer: ReturnType<typeof setTimeout>
+  }
+  let ring: Ring | undefined
 
   /** The conversation so far, rendered for the voice's own context. */
   const tail = () => {
@@ -218,7 +247,57 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
       line.append('mount', { region: 'config', key: 'voice', value: cfg }, 'port')
   }
 
-  return (ws, url) => {
+  /** An unanswered or refused ring folds back the way every call does. */
+  const unrung = (output: string) => {
+    if (!ring) return
+    clearTimeout(ring.timer)
+    machine.main.merge(
+      'result',
+      { id: ring.callId, name: 'voice', output },
+      'port',
+      ring.line.tip!,
+    )
+    ring = undefined
+    changed()
+  }
+  const missed = () => unrung('missed — nobody picked up')
+  const decline = () => unrung('declined — the user refused the call')
+
+  /**
+   * voice_call's execution: open the line NOW — the ring is tape state,
+   * visible to every display — and return. The instruction is the body
+   * past its shebang: the voice's image assembles from the tape, the way
+   * every model's does. The vendor leg waits for the pickup.
+   */
+  const dial = async (body: string, args: Record<string, unknown>): Promise<string> => {
+    if (live) return 'a call is already live — one line at a time'
+    if (ring) return `the call is already ringing on "${ring.lineName}" — waiting for a pickup`
+    const nl = body.indexOf('\n')
+    const instruction = (nl < 0 ? '' : body.slice(nl + 1)).trim()
+    if (!instruction)
+      return 'fault: voice_call has no program past its shebang — the voice would join with no instruction'
+    const language =
+      typeof args.language === 'string' && args.language ? String(args.language) : undefined
+    const dialed: Record<string, unknown> = { model: voice.id }
+    if (voice.voice) dialed.voice = voice.voice
+    if (language) dialed.language = language
+    const callId = `call_${machine.tape.blocks.length.toString(36)}`
+    const site = machine.main.append(
+      'call',
+      { id: callId, name: 'voice', args: JSON.stringify(dialed) },
+      'port',
+    )
+    const lineName = `voice@${site.hash.slice(0, 12)}`
+    machine.main.append('ref', { name: lineName, at: site.hash }, 'port')
+    const line = new Branch(machine.tape, site.hash, lineName)
+    line.append('user', stringify(dialed), 'port')
+    provenance(line)
+    ring = { callId, lineName, line, instruction, language, timer: setTimeout(missed, RING_MS) }
+    changed()
+    return `ringing — the call line is "${lineName}"; every display shows the incoming call until someone picks up`
+  }
+
+  const connection = (ws: WebSocket, url: URL) => {
     const say = (msg: unknown) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
     }
@@ -227,13 +306,19 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
       ws.close()
       return
     }
+    if (!ring) {
+      say({ type: 'refused', message: 'nothing is ringing — dialing is the voice_call tool\'s act' })
+      ws.close()
+      return
+    }
+    // The pickup: the ringing line becomes this connection's call.
+    const { callId, lineName, line, instruction, language: dialedLanguage } = ring
+    clearTimeout(ring.timer)
+    ring = undefined
     live = true
+    changed()
 
     let session: VoiceSession | undefined
-    /** The call line — opened only once the vendor leg stands. */
-    let line: Branch | undefined
-    let callId = ''
-    let lineName = ''
     let heardCount = 0
     let spokeCount = 0
     let ended = false
@@ -241,11 +326,14 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
       if (ended) return
       ended = true
       live = false
+      observer = undefined
+      onTurned = undefined
       clearTimeout(wall)
       session?.close()
+      changed()
       // The screen completes: a result on main, second parent the line's
       // tip — the call folds back the way every callee does (§6).
-      if (line?.tip)
+      if (line.tip)
         machine.main.merge(
           'result',
           {
@@ -265,19 +353,18 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
     // did not produce. A realtime model asked about work it never handed
     // confabulates from silence — so the organ keeps the silence filled: a
     // [machine state] note, derived from the tape's own acts, enters the
-    // session's context on every change. The registry below mirrors blocks
-    // already landed — state the tape can rebuild, kept only for cheap
-    // rendering.
-    const hands: Array<{ text: string; state: 'running' | 'reported' }> = []
+    // session's context on every change. Asks and reports are listed as the
+    // tape's facts; per-task status lives on the job screens, where jobs
+    // complete in any order — the note never guesses an ordering.
+    const hands: string[] = []
+    let reports = 0
     const note = () => {
-      const open = hands.filter((h) => h.state === 'running')
-      const told = hands.filter((h) => h.state === 'reported').length
       session?.send({
         kind: 'note',
         text:
-          `[machine state — the tape's record of handed work; the WHOLE truth: work not listed was never handed, whatever you remember] ` +
-          `running: ${open.length ? open.map((h) => `"${h.text}"`).join('; ') : '(nothing)'}` +
-          (told ? `; already reported and told: ${told}` : ''),
+          `[machine state — the tape's record for this call; the WHOLE truth: an ask not listed was never handed, whatever you remember] ` +
+          `handed: ${hands.length ? hands.map((t) => `"${t}"`).join('; ') : '(nothing)'}` +
+          `; reports delivered: ${reports}`,
       })
     }
 
@@ -287,59 +374,108 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
     const dresses: string[] = []
     let turnOpen = false
     let dressInFlight = false
+    // The voice said goodbye: nothing new is spoken, and the client hangs
+    // when the last words finish sounding — the speaker owns the playback
+    // clock, so the knowledge lives where it already exists.
+    let parting = false
     const pump = () => {
-      if (turnOpen || dressInFlight || !dresses.length || ended) return
+      if (turnOpen || dressInFlight || !dresses.length || ended || parting) return
       dressInFlight = true
       session?.send({ kind: 'text', text: dresses.shift()! })
     }
-    const deliver = (out: string, at?: Hash) => {
-      const clipped = out.length > REPORT ? `${out.slice(0, REPORT)} … (the full text is in the chat)` : out
-      // The report lands on the call line first — the tape records what
-      // crossed, whether or not the wire is still there to speak it.
-      if (line) {
-        const report = `[report] ${clipped}`
-        at ? line.merge('user', report, 'berry', at) : line.append('user', report, 'berry')
+    // Asks awaiting their covering turn, in tape order. Coverage is the
+    // machine's own statement (machine.saw), read against the tape's arrow
+    // of time — never a callback threaded through the port: one turn that
+    // covered N asks yields exactly one report, by construction.
+    const pendingAsks: Array<{ index: number }> = []
+    const turned = () => {
+      if (ended || !pendingAsks.length) return
+      const sawAt = machine.saw ? (machine.tape.indexOf(machine.saw) ?? -1) : -1
+      const covered = pendingAsks.filter((a) => a.index <= sawAt)
+      if (!covered.length) return
+      // The report's words are the tape's, not a return value: the newest
+      // machine reply on main — right even when the covering turn was woken
+      // from inside the kernel. No words newer than the asks yet? They stay
+      // pending; a later turn settles them.
+      let reply: Block | undefined
+      for (const b of machine.tape.chain(machine.main.tip)) {
+        if (b.type === 'assistant' && b.by === 'berry') {
+          reply = b
+          break
+        }
       }
-      // Turns answer hands in mailbox order: the oldest running hand is the
-      // one this reply reports.
-      const oldest = hands.find((h) => h.state === 'running')
-      if (oldest) oldest.state = 'reported'
+      const newest = Math.max(...covered.map((a) => a.index))
+      if (!reply || (machine.tape.indexOf(reply.hash) ?? -1) <= newest) return
+      for (const a of covered) pendingAsks.splice(pendingAsks.indexOf(a), 1)
+      line.merge('user', `[report] ${String(reply.payload)}`, 'berry', reply.hash)
+    }
+
+    /**
+     * The line's observer (§7: output is reading — the session materializes
+     * its line's content the way a display plays audio). Anything
+     * user-typed landing on the call line from beyond the call — the port's
+     * report, a job's delivery, whoever wrote it — is dressed and spoken.
+     */
+    const onLineBlock = (b: Block) => {
       if (ended) return
+      if (b.type !== 'user') return
+      if (b.by === 'user' || b.by === 'voice' || b.by === 'port') return
+      // On the call line: its first parent is the line's head — the append
+      // observes before the ref advances, so the head still names the
+      // parent, not the block itself.
+      if (machine.tape.refs.get(lineName) !== b.parents[0]) return
+      const text = String(b.payload)
+      const clipped = text.length > REPORT ? `${text.slice(0, REPORT)} … (the full text is in the chat)` : text
+      reports++
       note()
       dresses.push(
-        `[machine report — for your eyes: tell the caller the substance briefly, in their own language, in your own spoken words, once — never repeat a report already told] ${clipped}`,
+        `[machine report — for your eyes: tell the caller the substance briefly, in their own language, in your own spoken words, once — never repeat a report already told; if this adds nothing new to what you already said, one short sentence is enough] ${clipped}`,
       )
       pump()
     }
 
     const wires: VoiceWires = {
       event(e) {
-        if (ended || !line) return
+        if (ended) return
         if (e.kind === 'audio') {
           if (ws.readyState === ws.OPEN) ws.send(frame(e.item, e.data))
         } else if (e.kind === 'heard') {
           // The caller spoke: outside words land as the port lands any words
           // — on the call line, where the witness's drift stays quarantined.
+          // Nothing rides the wire: a caption is a projection of the tape,
+          // and every display already watches the tape.
           heardCount++
           line.append('user', redact(e.text), 'user')
-          say({ type: 'heard', text: e.text })
         } else if (e.kind === 'spoke') {
           // The voice's own mouth, structurally attributed: assistant blocks
           // on the call line are the voice; on main, the machine.
           spokeCount++
           line.append('assistant', redact(e.text), 'voice')
-          say({ type: 'spoke', item: e.item, text: e.text })
         } else if (e.kind === 'turn') {
           if (e.open) {
             turnOpen = true
             dressInFlight = false
           } else {
             turnOpen = false
-            pump()
+            // The goodbye's turn closed: its frames are all relayed — tell
+            // the far end, whose playback clock knows when they fall silent.
+            if (parting) say({ type: 'parting' })
+            else pump()
           }
         } else if (e.kind === 'cut') {
           say({ type: 'cut', item: e.item })
         } else if (e.kind === 'ask') {
+          if (e.name === BYE.name) {
+            parting = true
+            session?.send({
+              kind: 'answer',
+              id: e.id,
+              name: e.name,
+              text: 'the line closes after your goodbye finishes sounding',
+            })
+            if (!turnOpen) say({ type: 'parting' })
+            return
+          }
           if (e.name !== TASK.name) {
             session?.send({ kind: 'answer', id: e.id, name: e.name, text: `no hand named "${e.name}" — only task exists` })
             return
@@ -354,10 +490,12 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
           // memory would be an act a crash loses silently, and one the tape
           // — the arbiter every watcher trusts — rightly denies ever
           // happened. The block is written here; only the turn that answers
-          // it waits in the mailbox.
-          const ask = machine.main.merge('user', `[voice] ${text}`, 'voice', line.tip!)
-          hands.push({ text: text.length > 80 ? `${text.slice(0, 80)}…` : text, state: 'running' })
-          const taken = enqueue({ text: '', by: 'voice', deliver })
+          // it waits in the mailbox. The arrow names the call line, so the
+          // machine spawns the work with deliver aimed back at it.
+          const ask = machine.main.merge('user', `[voice → ${lineName}] ${text}`, 'voice', line.tip!)
+          hands.push(text.length > 80 ? `${text.slice(0, 80)}…` : text)
+          pendingAsks.push({ index: machine.tape.indexOf(ask.hash)! })
+          const taken = enqueue({ text: '', by: 'voice' })
           session?.send({
             kind: 'answer',
             id: e.id,
@@ -376,15 +514,18 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
       },
     }
 
-    const language = url.searchParams.get('lang') ?? undefined
+    // The voice's image, assembled from the tape: the call tool's body is
+    // the instruction, the conversation tail is the context — nothing about
+    // this call lives anywhere but the tape and the wire below it.
+    const language = dialedLanguage ?? url.searchParams.get('lang') ?? undefined
     const seen = tail()
     void voice
       .connect(
         {
           system: seen
-            ? `${VOICE_PROMPT}\n\nThe conversation so far — you may be joining mid-way:\n${seen}`
-            : VOICE_PROMPT,
-          tools: [TASK],
+            ? `${instruction}\n\nThe conversation so far — you may be joining mid-way:\n${seen}`
+            : instruction,
+          tools: [TASK, BYE],
           ...(language ? { language } : {}),
         },
         wires,
@@ -395,20 +536,12 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
           return
         }
         session = s
-        // The vendor leg stands — open the call line: a call block on main,
-        // a named branch seeded there. Exactly the callee shape (§6), so
-        // every display shows the call as a screen without learning a thing.
-        const args: Record<string, unknown> = { model: voice.id }
-        if (voice.voice) args.voice = voice.voice
-        if (language) args.language = language
-        callId = `call_${machine.tape.blocks.length.toString(36)}`
-        const site = machine.main.append('call', { id: callId, name: 'voice', args: JSON.stringify(args) }, 'port')
-        lineName = `voice@${site.hash.slice(0, 12)}`
-        machine.main.append('ref', { name: lineName, at: site.hash }, 'port')
-        line = new Branch(machine.tape, site.hash, lineName)
-        line.append('user', stringify(args), 'port')
-        provenance(line)
-        say({ type: 'ready', rate: s.rate, model: voice.id })
+        observer = onLineBlock
+        onTurned = turned
+        // The wire carries only what the tape cannot: sound and time. The
+        // rates are the device's physics; everything else about the call —
+        // words, config, lifecycle — is already on the tape.
+        say({ type: 'ready', rate: s.rate })
       })
       .catch((e: any) => {
         say({ type: 'refused', message: String(e?.message ?? e) })
@@ -428,9 +561,18 @@ export function voiceDoor(deps: VoiceDeps): (ws: WebSocket, url: URL) => void {
       } catch {
         return
       }
-      if (msg.type === 'hang') end('hung')
+      if (msg.type === 'hang') end(parting ? 'parted' : 'hung')
     })
     ws.on('close', () => end('dropped'))
     ws.on('error', () => end('dropped'))
+  }
+
+  return {
+    dial,
+    connection,
+    decline,
+    onBlock: (b) => observer?.(b),
+    turned: () => onTurned?.(),
+    status: () => ({ ringing: ring?.lineName ?? null, live }),
   }
 }

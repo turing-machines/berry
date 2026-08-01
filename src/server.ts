@@ -13,7 +13,7 @@ import { createBerry } from './wiring.ts'
  */
 
 const PORT = Number(process.env.BERRY_PORT ?? 7777)
-const { machine, tape, model, seeded } = createBerry()
+const { machine, tape, model, seeded, devices } = createBerry()
 // The voice: a live speech device beside the port (docs/voice.md). Absent
 // without a key — a machine without a voice, not a broken one.
 const voice = geminiVoice()
@@ -28,11 +28,11 @@ const broadcast = (msg: unknown) => clients.forEach((ws) => send(ws, msg))
 
 // Every block travels with its tape index, so a display can slot pages,
 // live appends, and single fetched blocks into one ordered projection.
-// The position table keeps hash lookups O(1) as the tape grows.
-const position = new Map(tape.blocks.map((b, i) => [b.hash, i]))
 tape.onAppend = (block) => {
-  position.set(block.hash, tape.blocks.length - 1)
   broadcast({ type: 'block', block, i: tape.blocks.length - 1 })
+  // The voice observes the tape like any display (§7: output is reading):
+  // what lands on a live call line gets spoken.
+  organ?.onBlock(block)
 }
 
 const state = () => {
@@ -41,6 +41,9 @@ const state = () => {
     type: 'state' as const,
     model,
     voice: voice?.id ?? null,
+    // The wire's ephemera: whether a call rings or stands. Words and
+    // lifecycle live on the tape; this is device state, like busy/idle.
+    calling: organ?.status() ?? null,
     blocks: tape.blocks.length,
     tools: Object.entries(img.tools).map(([name, d]) => ({
       name,
@@ -84,7 +87,7 @@ function attachDisplay() {
  * someone waits to relay the reply, where it goes.
  */
 let busy = false
-type Job = { text: string; by: string; deliver?: (out: string, at?: string) => void }
+type Job = { text: string; by: string }
 const inbox: Job[] = []
 
 /** The one admission path into the mailbox; false when the inbox is full. */
@@ -93,6 +96,22 @@ const enqueue = (job: Job): boolean => {
   inbox.push(job)
   void work()
   return true
+}
+
+/**
+ * The reactive law: a turn catches the machine up with its line, so a turn
+ * is earned by unseen input — anything user-typed on main past what the
+ * machine's latest turn had in view (machine.saw). A wake over a line
+ * already seen is a no-op by construction: this is what makes "a second
+ * turn re-describing finished work" unrepresentable, not a thing deduped.
+ */
+const pending = (): boolean => {
+  const sawAt = machine.saw ? (tape.indexOf(machine.saw) ?? -1) : -1
+  for (const b of tape.chain(machine.main.tip)) {
+    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
+    if (b.type === 'user') return true
+  }
+  return false
 }
 
 /**
@@ -123,28 +142,35 @@ async function work() {
     const text = redact(job.text)
     // An empty say is a wake without words: attachments alone start a turn,
     // and the voice's asks land on the tape at the act (src/voice.ts) — the
-    // job then only schedules the turn that answers them.
-    if (text.trim()) machine.main.append('user', text, job.by)
-    let out = ''
+    // wake only schedules catching up. Wakes carry no identity: consecutive
+    // ones collapse, and a wake over a line already seen does nothing but
+    // let the organ settle its coverage.
+    if (!text.trim()) {
+      while (inbox.length && !inbox[0]!.text.trim()) inbox.shift()
+      if (!pending()) {
+        organ?.turned()
+        continue
+      }
+    } else {
+      machine.main.append('user', text, job.by)
+    }
     try {
       const call = job.by === 'user' ? surfaceCall(text) : null
       if (call) {
         // A surface call runs without a model step — unless it faults: a
         // broken button is the machine's problem, so the fault wakes it to
         // repair the surface (mount the tool, send an update).
-        out = await machine.invoke(call.name, call.args)
-        if (out.startsWith('fault:')) out = await machine.turn()
+        const out = await machine.invoke(call.name, call.args)
+        if (out.startsWith('fault:')) await machine.turn()
       } else {
-        out = await machine.turn()
+        await machine.turn()
       }
     } catch (e: any) {
-      out = `fault: ${String(e?.message ?? e)}`
       broadcast({ type: 'error', message: String(e?.message ?? e) })
     }
-    // Whoever waits to relay the reply gets it — faults included: a caller
-    // told "something broke" beats a caller left hanging. The tip names the
-    // reply's block, so the relay can merge from it.
-    job.deliver?.(out, machine.main.tip)
+    // The turn moved the line: the organ settles which asks it covered and
+    // reports once — the report's words are the tape's own newest reply.
+    organ?.turned()
     broadcast(state())
   }
   busy = false
@@ -167,12 +193,20 @@ const http = createServer((req, res) => {
     res.end(JSON.stringify(state()))
     return
   }
+  // The user refuses a ring: device control, the wire's ephemera — the
+  // refusal itself lands on the tape as the call's declined result.
+  if (req.method === 'POST' && req.url === '/voice/decline') {
+    organ?.decline()
+    res.setHeader('Content-Type', 'application/json')
+    res.end('{}')
+    return
+  }
   // Older history, paged: the tail replay covers the recent stretch, and a
   // display reaches further back page by page as the reader scrolls.
   const page = req.url?.match(/^\/blocks\?before=([0-9a-f]+)(?:&n=(\d+))?$/)
   if (page) {
     res.setHeader('Content-Type', 'application/json')
-    const i = position.get(page[1]!) ?? -1
+    const i = tape.indexOf(page[1]!) ?? -1
     if (i < 0) {
       res.statusCode = 404
       res.end('{"blocks":[],"done":true}')
@@ -236,7 +270,7 @@ const http = createServer((req, res) => {
   // refs, and the parents that stitch clipped branches back together.
   const block = req.url?.match(/^\/block\/([0-9a-f]+)$/)
   if (block) {
-    const i = position.get(block[1]!) ?? -1
+    const i = tape.indexOf(block[1]!) ?? -1
     res.setHeader('Content-Type', 'application/json')
     if (i < 0) {
       res.statusCode = 404
@@ -256,16 +290,20 @@ const http = createServer((req, res) => {
  */
 const wss = new WebSocketServer({ noServer: true })
 const voiceWss = new WebSocketServer({ noServer: true })
-const onVoice = voice ? voiceDoor({ machine, voice, redact, enqueue }) : undefined
+const organ = voice
+  ? voiceDoor({ machine, voice, redact, enqueue, changed: () => broadcast(state()) })
+  : undefined
+// The voice attaches to the device bus: voice_call's #!voice body runs here.
+if (organ) devices.set('voice', organ.dial)
 
 http.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://berry')
   if (url.pathname === '/voice') {
-    if (!onVoice) {
+    if (!organ) {
       socket.destroy()
       return
     }
-    voiceWss.handleUpgrade(req, socket, head, (ws) => onVoice(ws, url))
+    voiceWss.handleUpgrade(req, socket, head, (ws) => organ.connection(ws, url))
     return
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
