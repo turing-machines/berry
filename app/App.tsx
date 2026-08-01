@@ -36,6 +36,7 @@ import Surface, {
 } from './src/surface'
 import { TapeView } from './src/tape-view'
 import { C, mono, type Palette } from './src/theme'
+import { useVoice, voiceSupported } from './src/voice'
 
 const COLUMN = 820
 
@@ -45,6 +46,7 @@ export default function App() {
     tools,
     names,
     model,
+    voice,
     connected,
     busy,
     error,
@@ -57,6 +59,10 @@ export default function App() {
   } = useMachine()
   const [draft, setDraft] = useState('')
   const [showTools, setShowTools] = useState(false)
+  // The voice call: one at a time, web-capability-gated (docs/voice.md).
+  const call = useVoice()
+  const callable = connected && !!voice && voiceSupported()
+  const calling = !!call.view && call.view.status !== 'closed'
   // The root screen's two faces (screen.md §5). Wide displays compose them:
   // transcript left, the surface the machine drew right, behind the same
   // draggable separator the sub-screens use. Narrow displays alternate:
@@ -331,6 +337,11 @@ export default function App() {
             <Pressable onPress={() => setShowTape((v) => !v)} hitSlop={10}>
               <Text style={[s.toolCount, !showTape && { color: C.dim }]}>tape</Text>
             </Pressable>
+            {callable && (
+              <Pressable onPress={calling ? call.hang : call.dial} hitSlop={10}>
+                <Text style={[s.toolCount, !calling && { color: C.dim }]}>call</Text>
+              </Pressable>
+            )}
             {surface && (
               <Pressable
                 onPress={() => setFront((f) => (f === 'screen' ? 'chat' : 'screen'))}
@@ -469,6 +480,44 @@ export default function App() {
             </>
           ) : null}
         </View>
+
+        {call.view && (
+          <View style={[s.center, s.voiceStrip]}>
+            <View
+              style={[
+                s.dot,
+                {
+                  backgroundColor:
+                    call.view.status === 'live'
+                      ? call.view.speaking
+                        ? C.accent
+                        : C.live
+                      : call.view.status === 'connecting'
+                        ? C.dim
+                        : C.down,
+                },
+              ]}
+            />
+            <Text style={s.voiceText} numberOfLines={1}>
+              {call.view.status === 'closed'
+                ? `call ended — ${call.view.fault ?? call.view.cause ?? 'closed'}`
+                : (call.view.captions.at(-1)?.text ??
+                  (call.view.status === 'live' ? 'on the line — speak' : 'calling…'))}
+            </Text>
+            {call.view.status !== 'closed' && (
+              <>
+                <Pressable onPress={() => call.mute()} hitSlop={8}>
+                  <Text style={[s.voiceBtn, call.view.muted && { color: C.down }]}>
+                    {call.view.muted ? 'muted' : 'mute'}
+                  </Text>
+                </Pressable>
+                <Pressable onPress={() => call.hang()} hitSlop={8}>
+                  <Text style={[s.voiceBtn, { color: C.down }]}>hang up</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        )}
 
         <View style={s.composerBar}>
           {tray.length > 0 && (
@@ -702,6 +751,9 @@ function makeStyles(C: Palette) {
     },
     busyText: { color: C.dim, fontSize: 12, fontFamily: mono },
     error: { color: C.down, fontSize: 12, fontFamily: mono, flex: 1 },
+    voiceStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+    voiceText: { color: C.dim, fontSize: 12, fontFamily: mono, flex: 1 },
+    voiceBtn: { color: C.accent, fontSize: 12, fontFamily: mono },
 
     composerBar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
     tray: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingTop: 12 },

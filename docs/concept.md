@@ -781,6 +781,7 @@ The concept above is implemented; this is where each piece lives.
 | step provenance | the `config/model` entry the kernel writes when the wired model or its parameters change; a block's `by` names its actor (§2) |
 | faults | result blocks carrying `fault: true`; a turn that dies leaves a kernel-authored fault report — a `user` block, words addressed to the line's owner — on its line |
 | a screen | `app/` — a chat client that is a projection of the tape, with a generative-UI surface ([screen.md](screen.md)) |
+| the voice | `src/voice.ts` and `src/adapters/gemini-live.ts` — a live speech device at the port: each call runs on its own line in the callee shape (so displays show it as a screen), utterances commit there, work crosses by merge-messages, frames never reach the tape ([voice.md](voice.md)) |
 
 The core is pure — no platform APIs, effects behind the ports — so it ports to
 another language (structs, traits, free functions) without redesign.

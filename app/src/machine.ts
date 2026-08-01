@@ -29,6 +29,8 @@ export function useMachine() {
   const [tools, setTools] = useState<Tool[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
   const [model, setModel] = useState('')
+  /** The voice model carrying calls, when the machine has one (docs/voice.md). */
+  const [voice, setVoice] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -68,6 +70,7 @@ export function useMachine() {
         const msg = JSON.parse(String(event.data))
         if (msg.type === 'state') {
           setModel(msg.model)
+          setVoice(msg.voice ?? null)
           setTools(msg.tools)
           setNames(msg.names ?? {})
           if (msg.history) {
@@ -170,21 +173,35 @@ export function useMachine() {
     }
   }, [add])
 
-  // Backfill stitches BRANCHES, not history: the parent of an agent-owned
+  // Backfill stitches BRANCHES, not history: the parent of a branch-owned
   // block (or of a branch seed) is fetched by hash so a clipped line finds
   // its call site and no screen is ever "lost". The main line's own past is
   // deliberately excluded — that is what paging is for; without this rule
   // the cascade would crawl the whole tape back to genesis.
+  //
+  // A line may interleave user-typed blocks that look exactly like main's
+  // own (the call line's heard words are by "user"; a merged ask on main is
+  // by "voice") — authorship alone cannot place them. So the walk keeps
+  // provenance: only an unmistakably-branch block (non-user-typed, by a
+  // non-main actor) EXTENDS the walk (`stitched` marks the parents it
+  // claims); a user-typed block fetches one hop and claims nothing; a call
+  // block is the terminal — the site's own past is main's again.
   const MAIN_OWNERS = useMemo(() => new Set(['user', 'berry', 'kernel', 'port']), [])
   const unreachable = useRef(new Set<string>())
   const inflight = useRef(new Set<string>())
+  const stitched = useRef(new Set<string>())
   useEffect(() => {
     const missing: string[] = []
     for (const b of blocks) {
-      if (MAIN_OWNERS.has(b.by) && !(b.type === 'user' && b.by !== 'user')) continue
+      const branch = !MAIN_OWNERS.has(b.by) && b.type !== 'user'
+      const walked = stitched.current.has(b.hash) && b.type !== 'call'
+      const seedish = b.type === 'user' && b.by !== 'user'
+      if (!branch && !walked && !seedish) continue
       const p = b.parents[0]
-      if (p && !byHash.has(p) && !unreachable.current.has(p) && !inflight.current.has(p))
+      if (p && !byHash.has(p) && !unreachable.current.has(p) && !inflight.current.has(p)) {
+        if (branch || walked) stitched.current.add(p)
         missing.push(p)
+      }
       if (missing.length >= 24) break
     }
     for (const hash of missing) {
@@ -242,6 +259,7 @@ export function useMachine() {
     tools,
     names,
     model,
+    voice,
     connected,
     busy,
     error,

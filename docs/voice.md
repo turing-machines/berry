@@ -1,0 +1,151 @@
+# The voice — a live speech device
+
+*Design note for the voice layer. Extends §4, §6 and §7 of
+[concept.md](concept.md); nothing here touches the waist.*
+
+## 1. The shape of the thing
+
+One audio path: **a call**. A realtime speech-to-speech model carries it —
+hearing, answering and speaking in a single vendor session; there is no
+separate transcription service and no separate synthesis service to
+orchestrate. The concept already reserved the seat (§4, realtime / live
+models):
+
+> A live voice session is a stream, not a discrete read-context-append-block
+> cycle. Berry treats it as an external source with internal state that
+> periodically commits blocks to the tape.
+
+So the call is a **device** in the §7 sense — a driver below the waist,
+description in prose — and an **external actor** in the boundary-axiom
+sense: opaque to the machine, present on the tape only through the blocks
+it commits. The kernel gained nothing: no new block type, no new gate, no
+streaming machinery. The laws:
+
+- **A call is a line.** Dialing applies the §6 calling convention from the
+  port's side: a `call` block lands on main, a named branch is seeded
+  there — exactly the callee shape — and the live session is that line's
+  stepper. Because the shape is the callee's, every display already shows
+  the call as a screen of its own, chip, taskbar entry and all, without
+  learning anything new. Chatter, the transcription witness's drift, the
+  voice's paraphrases — all of it stays on the call line, quarantined
+  from the machine's working context; main's window is never spent on it.
+  The first build ran the call on main itself and the braid of work steps
+  and small talk that produced is why this law exists.
+- **Frames never become blocks.** Audio crosses the port plane as opaque
+  PCM16 and dies there; only settled utterances — text — reach the tape.
+  The tape stays a log of meaning, not a recording.
+- **Mouth attribution is structural.** The caller's utterance lands as a
+  `user` block by `user` (ASR is the keyboard); the voice's reply as an
+  `assistant` block by `voice` — on the call line. An `assistant` block on
+  main is the machine. No heuristics, just geometry.
+- **The two lines talk only by merge-messages.** Work handed by the voice
+  is a `user` block `[voice] …` by `voice` merged onto main, second parent
+  the call line's tip — an externally initiated step through the port's
+  own inbox, serialized with typed messages by the kernel's mailbox. The
+  turn's reply is a `user` block `[report] …` by `berry` merged back onto
+  the call line, second parent the reply on main — words addressed to the
+  line's owner, then dressed into the session and spoken. The DAG records
+  the cross-talk in both directions.
+- **Hang completes the screen.** A `result` on main, second parent the
+  call line's tip — the call folds back the way every callee does. The
+  line lives on by its name (`voice@<site>`); past calls are history, not
+  ephemera, and a curious machine can `read` them.
+- **Provenance is scoped to the line.** Which model spoke is configuration:
+  the port mounts `config/voice` on the call line, change-gated like the
+  kernel's own `config/model`. Mounts die with their line — nothing leaks.
+- **Real work never runs on the line.** A realtime model converses well
+  and works badly. The session holds exactly one tool, `task(text)` — the
+  hand that routes an ask to the machine. Genesis teaches the machine what
+  `[voice]` means: the reply will be spoken, so lead with short speakable
+  prose.
+
+## 2. What lives where
+
+| Piece | Home |
+|---|---|
+| the organ: door, the call line, tape commits, the hand, the dress queue | `src/voice.ts` |
+| the realtime dialect (vendor wire, swappable) | `src/adapters/gemini-live.ts` |
+| the door's mount and the shared inbox | `src/server.ts` — upgrade path `/voice` |
+| the client engine: mic, playback, captions | `app/src/voice.ts` |
+| the call strip and the header button | `app/App.tsx` |
+| what `[voice]` means to the machine | the genesis system prompt |
+
+The dialect is configured like the text driver, from the environment:
+`GEMINI_API_KEY` enables the voice, `BERRY_VOICE_MODEL` and `BERRY_VOICE`
+tune the model and its vendor voice. Without a key the machine simply has
+no voice — the port refuses the upgrade, the client never shows the button.
+
+## 3. The wire
+
+One WebSocket at `/voice`, one call at a time. Binary is sound; JSON is
+control. All rates are the dialect's own (PCM16 mono; 16 kHz up, 24 kHz
+down for the current wire), announced at `ready` — the client captures at
+the wire's hear rate and lets the platform resample.
+
+| Direction | Shape |
+|---|---|
+| client → machine | binary: raw PCM16 mic frames |
+| client → machine | `{type: "hang"}` |
+| machine → client | `{type: "ready", rate: {hear, speak}, model}` |
+| machine → client | binary: `[1 byte item length][item utf8][PCM16]` — one speech frame |
+| machine → client | `{type: "heard", text}` / `{type: "spoke", item, text}` — captions |
+| machine → client | `{type: "cut", item}` — barge-in: stop that item's playback now |
+| machine → client | `{type: "fault", message}` / `{type: "refused", message}` / `{type: "closed", cause, message?}` |
+
+The client's `?lang=` rides the dial as the transcription hint, so one
+call's transcript never scatters across auto-detected languages.
+
+## 4. Scars carried over, on purpose
+
+The dialect and the organ keep the lessons working implementations of this
+path already paid for — the first Berry build included:
+
+- **The wire is mortal; the call is not.** The vendor caps a session's
+  duration; resumption handles flow from the first dial, and a go-away
+  rotates the wire — a fresh session resumed in place, invisible above.
+- **Utterances, never keystrokes.** Transcription arrives incrementally;
+  the adapter settles it (a quiet timer for the caller's side, the turn
+  boundary for the machine's) and emits whole utterances.
+- **The spoken word has one witness.** Output transcription alone is the
+  transcript; a text part on an audio wire is a leak — observed as stray
+  JSON fragments after tool responses, and as duplicates of the
+  transcription — and never enters it.
+- **Cut is honest but local.** This wire has no truncate: a barge-in stops
+  the item's remaining frames at the adapter and the client kills its
+  scheduled tail, but the vendor may still believe it said the rest.
+- **A report waits for the turn to close.** A dress sent mid-generation
+  cancels the answer it interrupts; the organ queues machine reports and
+  speaks one per turn boundary — an idle line speaks it at once. The
+  voice is told to relay a report once and to invent neither status nor
+  findings while it waits — the observed failure is a realtime model
+  narrating news it never received.
+- **The witness drifts; the ear does not.** ASR occasionally transcribes
+  an utterance in the wrong script entirely while the model still
+  understands the audio and acts correctly. The drifted witness lands on
+  the call line as it was heard — and stays off main by construction.
+- **Mute keeps the track flowing silence**, so server VAD never reads mute
+  as a dead line. Echo cancellation is the browser's, at capture.
+- **The mic opens with the dial**, so permission and device spin-up ride
+  the same seconds the vendor leg takes — the caller's first words are not
+  lost to a path still negotiating.
+
+## 5. What stays out
+
+- **No streaming in the waist** (§4). The kernel never sees a frame, a
+  rate, or a session; the organ commits ordinary blocks through ordinary
+  appends and merges.
+- **No recording.** The tape keeps what was said, not how it sounded.
+  If a recording is ever wanted, it is a `data` block put beside the tape
+  like any other bytes — a policy above this design, not a hole in it.
+- **No working tools on the line.** The session's table is `task` alone;
+  the machine's own descriptor table never rides the call. The voice
+  persuades, the machine acts — through the one hand.
+- **No boards.** A call is point-to-point, and the mailbox shape — merge
+  messages between two lines — covers it. Boards stay reserved for
+  genuinely shared awareness (many lines watching one); if the voice ever
+  needs ambient progress of running jobs, the path is generalizing
+  `spawn`'s `deliver` to name the call line, not a new construct.
+- **No second transport.** The socket path is the reference; a
+  peer-to-peer media path (echo cancellation that knows the played audio,
+  jitter buffering for free) is a later adapter behind the same port, not
+  a change to it.

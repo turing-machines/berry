@@ -2,7 +2,9 @@ import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 
 import { redact } from './adapters/env.ts'
+import { geminiVoice } from './adapters/gemini-live.ts'
 import { foldImage, isCode } from './core/image.ts'
+import { voiceDoor } from './voice.ts'
 import { createBerry } from './wiring.ts'
 
 /**
@@ -12,6 +14,9 @@ import { createBerry } from './wiring.ts'
 
 const PORT = Number(process.env.BERRY_PORT ?? 7777)
 const { machine, tape, model, seeded } = createBerry()
+// The voice: a live speech device beside the port (docs/voice.md). Absent
+// without a key — a machine without a voice, not a broken one.
+const voice = geminiVoice()
 
 if (seeded) console.log(`genesis: ${seeded} entries written`)
 
@@ -35,6 +40,7 @@ const state = () => {
   return {
     type: 'state' as const,
     model,
+    voice: voice?.id ?? null,
     blocks: tape.blocks.length,
     tools: Object.entries(img.tools).map(([name, d]) => ({
       name,
@@ -73,10 +79,27 @@ function attachDisplay() {
 /**
  * Single task, shared memory: one turn runs at a time — but words spoken
  * while the machine works wait in a bounded inbox instead of bouncing off.
- * Busy is a state the port reports, not a door it slams.
+ * Busy is a state the port reports, not a door it slams. A job carries who
+ * speaks (typed words by "user", a voice-handed task by "voice") and, when
+ * someone waits to relay the reply, where it goes.
  */
 let busy = false
-const inbox: string[] = []
+type Job = {
+  text: string
+  by: string
+  /** Another line's tip: the words merge onto main carrying their origin. */
+  from?: string
+  deliver?: (out: string, at?: string) => void
+}
+const inbox: Job[] = []
+
+/** The one admission path into the mailbox; false when the inbox is full. */
+const enqueue = (job: Job): boolean => {
+  if (inbox.length >= 8) return false
+  inbox.push(job)
+  void work()
+  return true
+}
 
 /**
  * A screen event whose action names a tool runs on the port's thread — no
@@ -101,24 +124,34 @@ async function work() {
   busy = true
   broadcast({ type: 'busy' })
   while (inbox.length) {
+    const job = inbox.shift()!
     // The port's admission duty: a pasted credential must not reach the tape.
-    const text = redact(inbox.shift()!)
+    const text = redact(job.text)
     // An empty say is a wake without words — attachments alone start a turn.
-    if (text.trim()) machine.main.append('user', text, 'user')
+    if (text.trim())
+      job.from
+        ? machine.main.merge('user', text, job.by, job.from)
+        : machine.main.append('user', text, job.by)
+    let out = ''
     try {
-      const call = surfaceCall(text)
+      const call = job.by === 'user' ? surfaceCall(text) : null
       if (call) {
         // A surface call runs without a model step — unless it faults: a
         // broken button is the machine's problem, so the fault wakes it to
         // repair the surface (mount the tool, send an update).
-        const out = await machine.invoke(call.name, call.args)
-        if (out.startsWith('fault:')) await machine.turn()
+        out = await machine.invoke(call.name, call.args)
+        if (out.startsWith('fault:')) out = await machine.turn()
       } else {
-        await machine.turn()
+        out = await machine.turn()
       }
     } catch (e: any) {
+      out = `fault: ${String(e?.message ?? e)}`
       broadcast({ type: 'error', message: String(e?.message ?? e) })
     }
+    // Whoever waits to relay the reply gets it — faults included: a caller
+    // told "something broke" beats a caller left hanging. The tip names the
+    // reply's block, so the relay can merge from it.
+    job.deliver?.(out, machine.main.tip)
     broadcast(state())
   }
   busy = false
@@ -223,7 +256,27 @@ const http = createServer((req, res) => {
   res.end('berry\n')
 })
 
-const wss = new WebSocketServer({ server: http })
+/**
+ * Two doors on one socket server: displays watch the tape at the root, a
+ * call carries speech at /voice. The voice door exists only when a voice
+ * model is configured; without one the path refuses the upgrade.
+ */
+const wss = new WebSocketServer({ noServer: true })
+const voiceWss = new WebSocketServer({ noServer: true })
+const onVoice = voice ? voiceDoor({ machine, voice, redact, enqueue }) : undefined
+
+http.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url ?? '/', 'http://berry')
+  if (url.pathname === '/voice') {
+    if (!onVoice) {
+      socket.destroy()
+      return
+    }
+    voiceWss.handleUpgrade(req, socket, head, (ws) => onVoice(ws, url))
+    return
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
+})
 
 wss.on('connection', (ws) => {
   clients.add(ws)
@@ -249,11 +302,8 @@ wss.on('connection', (ws) => {
       return
     }
     if (msg.type !== 'say' || typeof msg.text !== 'string') return
-    if (inbox.length >= 8)
-      return send(ws, { type: 'error', message: 'the inbox is full — the machine is far behind' })
-
-    inbox.push(msg.text.trim())
-    void work()
+    if (!enqueue({ text: msg.text.trim(), by: 'user' }))
+      send(ws, { type: 'error', message: 'the inbox is full — the machine is far behind' })
   })
 
   ws.on('close', () => clients.delete(ws))
@@ -270,6 +320,8 @@ http.listen(PORT, () => {
 const shutdown = () => {
   console.log('\nberry stopping')
   clients.forEach((ws) => ws.close())
+  voiceWss.clients.forEach((ws) => ws.close())
+  voiceWss.close()
   wss.close()
   http.close(() => process.exit(0))
   setTimeout(() => process.exit(0), 1000).unref()

@@ -11,7 +11,7 @@
     "app": "npm --prefix app run start",
     "cli": "node --env-file=.env src/main.ts",
     "setup": "npm install && npm --prefix app install",
-    "smoke": "node scripts/smoke.ts",
+    "smoke": "node scripts/smoke.ts && node scripts/voice-smoke.ts",
     "eval": "node --env-file=.env eval/scenario.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -21,6 +21,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@google/genai": "^2.15.0",
     "ws": "^8.21.1"
   }
 }
