@@ -16,8 +16,10 @@ import { Branch, Tape } from './tape.ts'
 import { BUDGETS, clip, stringify, substitute, transcript, tryParse, type Budgets } from './view.ts'
 
 /**
- * The kernel: the five gates, tool dispatch, the calling convention, and the
- * step loop. Pure orchestration over the ports — no platform APIs.
+ * The kernel: the six gates, tool dispatch, the calling convention, the step
+ * loop, and the mailbox — turns and job deliveries on the machine's line run
+ * one at a time, in arrival order (§10, §14). Pure orchestration over the
+ * ports — no platform APIs.
  *
  * Rust: struct Machine<P: Model, X: Peripheral> { tape, model, … }.
  */
@@ -108,6 +110,23 @@ const GATES: ToolDecl[] = [
       file: { description: 'the peripheral file path to write to' },
     },
   },
+  {
+    name: 'spawn',
+    description:
+      'Start a mounted agent in the background and return at once. The job runs on its own named branch — read(name) watches it live — and when it finishes, its reply arrives as a message and wakes this line. Prompt bodies only: code runs synchronously.',
+    params: {
+      tool: { description: 'the mounted tool to run — a prompt body' },
+      args: { description: 'optional: the arguments object for the tool', kind: 'object', optional: true },
+      name: {
+        description: 'optional: a durable name for the job; defaults to the tool at this call site',
+        optional: true,
+      },
+      deliver: {
+        description: 'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — read it by name',
+        optional: true,
+      },
+    },
+  },
 ]
 
 const GATE_NAMES: ReadonlySet<string> = new Set(GATES.map((g) => g.name))
@@ -168,6 +187,17 @@ export class Machine {
   private readonly budgets: Budgets
   /** Data blocks read this turn: read IS the act of refocusing the eye. */
   private readonly focus = new Set<Hash>()
+  /** Detached jobs alive in this process, by name; their branches outlive them on the tape. */
+  private readonly live = new Map<string, { branch: Branch; run: Promise<void> }>()
+  /** Job replies awaiting the mailbox flush onto main. */
+  private readonly jobInbox: Array<{ text: string; by: string; from: Hash }> = []
+  private flushQueued = false
+  /**
+   * The mailbox: turns and deliveries on the machine's line run one at a
+   * time, in arrival order — the kernel's guarantee about ref advancement
+   * (§10, §14): serialize, never race. Steps are too expensive to retry.
+   */
+  private chain: Promise<unknown> = Promise.resolve()
 
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
@@ -196,12 +226,30 @@ export class Machine {
       this.main.append('mount', { region: 'config', key: 'model', value: cfg }, 'kernel')
   }
 
+  /** Runs work in the mailbox: after everything queued so far, failures contained. */
+  private queued<T>(work: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(work, work)
+    this.chain = p.then(
+      () => undefined,
+      () => undefined,
+    )
+    return p
+  }
+
   /**
    * One turn of an agent on a branch: step until it answers with text and no
-   * calls. The image is refolded every step — a tool mounted this turn is
-   * callable on the very next step.
+   * calls. Turns on the machine's line go through the mailbox — one at a
+   * time with job deliveries, in arrival order.
    */
   async turn(by = 'berry', branch: Branch = this.main): Promise<string> {
+    return branch === this.main ? this.queued(() => this.turnRaw(by, branch)) : this.turnRaw(by, branch)
+  }
+
+  /**
+   * The turn body. The image is refolded every step — a tool mounted this
+   * turn is callable on the very next step.
+   */
+  private async turnRaw(by: string, branch: Branch): Promise<string> {
     this.focus.clear()
     const table = (at?: Hash) => ({
       gates: GATES,
@@ -254,7 +302,7 @@ export class Machine {
       tool: name,
       args: JSON.stringify(args ?? {}),
     }
-    return this.dispatch(call, this.main, 'port', 0, table, 'surface')
+    return this.queued(() => this.dispatch(call, this.main, 'port', 0, table, 'surface'))
   }
 
   /**
@@ -363,7 +411,9 @@ export class Machine {
 
     try {
       const t = table(site.hash)
-      if (t.gates.some((g) => g.name === call.tool)) {
+      if (call.tool === 'spawn' && t.gates.some((g) => g.name === 'spawn')) {
+        out = this.spawn(args, caller, by, site.hash, t)
+      } else if (t.gates.some((g) => g.name === call.tool)) {
         out = await this.gate(call.tool, args, caller, by)
       } else if (depth >= this.budgets.depth) {
         fault('call nesting too deep')
@@ -467,6 +517,108 @@ export class Machine {
       },
       table,
     )
+  }
+
+  // ── the sixth gate: spawn — the detached call ──────────────────────────────
+
+  /**
+   * The detached call (§6): fork at the site, seed the args, bind the name,
+   * and step the callee in the background — the call that returns a name
+   * instead of a result. Resolution and grants are the caller's own table,
+   * so spawning amplifies no authority; the reply arrives later through the
+   * mailbox as a message from the job.
+   */
+  private spawn(
+    args: Record<string, unknown>,
+    caller: Branch,
+    by: string,
+    site: Hash,
+    t: Table,
+  ): string {
+    const toolName = String(args.tool ?? '')
+    const d = t.tools[toolName]
+    const body = d && bodyOf(d)
+    if (!d)
+      fault(
+        `no tool named "${toolName}" to spawn. Spawnable here: ${Object.keys(t.tools).join(', ') || '(none)'}`,
+      )
+    if (!body) fault(`tool "${toolName}" has no body — mount it again with a "body" field`)
+    if (body.startsWith('#!'))
+      fault(
+        `"${toolName}" is a code body — it has no steps to detach (§6). Call it directly, or background it on the peripheral itself.`,
+      )
+    if (this.live.size >= this.budgets.jobs)
+      fault(`the job table is full (${this.live.size} running) — wait for a reply, or spawn less at once`)
+    const name =
+      typeof args.name === 'string' && args.name ? args.name : `${toolName}@${site.slice(0, 12)}`
+    if (this.tape.refs.has(name)) fault(`"${name}" is already bound — pick a fresh job name`)
+    const deliver =
+      args.deliver == null || args.deliver === 'main'
+        ? 'main'
+        : args.deliver === 'none'
+          ? null
+          : fault('deliver must be "main" or "none"')
+    const raw = typeof args.args === 'string' ? tryParse(args.args) : args.args
+    const jobArgs =
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+
+    // Creating the branch is ref; initiating its steps is this gate's act.
+    const branch = new Branch(this.tape, site, name)
+    caller.append('ref', { name, at: site }, by)
+    const run = this.runJob(name, d, body, jobArgs, branch, site, t.tools, by, deliver)
+    this.live.set(name, { branch, run })
+    return `spawned "${name}" — ${toolName} runs detached; read("${name}", {depth: 30}) watches it${
+      deliver
+        ? '; its reply will arrive as a message and wake this line'
+        : '; it delivers nowhere — read it by name when you need it'
+    }`
+  }
+
+  /** A job's life: the callee loop, then delivery — never a thrown escape. */
+  private async runJob(
+    name: string,
+    d: Descriptor,
+    body: string,
+    args: Record<string, unknown>,
+    branch: Branch,
+    site: Hash,
+    callerTools: Record<string, Descriptor>,
+    by: string,
+    deliver: string | null,
+  ): Promise<void> {
+    let out: string
+    let died = false
+    try {
+      out = await this.runPrompt(name, d, body, args, branch, site, callerTools, by, 0)
+    } catch (e: any) {
+      died = true
+      out = `fault: ${e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))}`
+    }
+    this.live.delete(name)
+    if (deliver === null) return
+    this.jobInbox.push({
+      text: `[job ${name} ${died ? 'fault' : 'done'}] ${out}`,
+      by: name,
+      from: branch.tip!,
+    })
+    if (this.flushQueued) return
+    this.flushQueued = true
+    // One flush merges every pending reply, then a single turn wakes the
+    // owner with all of them in view — a hundred completions, few turns.
+    void this.queued(async () => {
+      this.flushQueued = false
+      for (const m of this.jobInbox.splice(0)) this.main.merge('user', m.text, m.by, m.from)
+      await this.turnRaw('berry', this.main)
+    }).catch(() => {}) // a wake that dies has left its fault block on the line
+  }
+
+  /** Quiescence: resolves when no job runs and the mailbox is drained. */
+  async settled(): Promise<void> {
+    while (this.live.size || this.jobInbox.length || this.flushQueued) {
+      await Promise.all([...this.live.values()].map((j) => j.run))
+      await this.chain
+    }
+    await this.chain
   }
 
   // ── gates ──────────────────────────────────────────────────────────────────

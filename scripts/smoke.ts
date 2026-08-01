@@ -92,6 +92,17 @@ const mainScript = script([
   // Providers force mount.value to be an object, so removal arrives as {}.
   { text: '', calls: [call('m3', 'mount', { region: 'tools', key: 'echo', value: {} })] },
   { text: 'done', calls: [] },
+  // The detached call: spawn returns at once; the reply arrives as a message.
+  {
+    text: '',
+    calls: [
+      call('sp1', 'spawn', { tool: 'poet', args: { topic: 'stars' }, name: 'star-job' }),
+      call('sp2', 'spawn', { tool: 'bash', args: { command: 'true' } }),
+      call('sp3', 'spawn', { tool: 'poet', args: { topic: 'silence' }, name: 'quiet-job', deliver: 'none' }),
+    ],
+  },
+  { text: 'spawned', calls: [] },
+  { text: 'the verse arrived', calls: [] }, // the wake turn: one flush delivered the reply
 ])
 
 const poetScript = script([
@@ -109,10 +120,14 @@ const model: Model = {
   async complete(input: StepInput): Promise<StepOutput> {
     for (const it of input.transcript)
       if (it.kind === 'data' && it.bytes && it.media === 'text/plain') sawBytes = true
-    if (input.system.includes('You are berry')) return mainScript()
+    // The idempotence test below amends system/core to 'my own law' — still main.
+    if (input.system.includes('You are berry') || input.system.includes('my own law'))
+      return mainScript()
     if (input.system.startsWith('You are a poet')) {
       // A gate listed in the descriptor is declared to the callee.
       assert.ok(input.tools.some((t) => t.name === 'ref'), 'poet holds the ref gate')
+      if (input.system.includes('about stars')) return { text: 'a verse about stars', calls: [] }
+      if (input.system.includes('about silence')) return { text: 'a verse about silence', calls: [] }
       return poetScript()
     }
     throw new Error(`unexpected system prompt: ${input.system.slice(0, 60)}`)
@@ -359,6 +374,54 @@ assert.equal(poetScreen!.parent, 'main')
 assert.ok(poetScreen!.done, 'the merge completes the screen')
 assert.ok(![...scr.all.values()].some((w) => w.tool === 'echo'), 'code tools spawn no screen')
 assert.ok(!scr.rows.get('main')!.some((b) => b.by === 'poet'), 'branch blocks stay off the root')
+
+// ── the sixth gate: spawn — the detached call ────────────────────────────────
+
+machine.main.append('user', 'now spawn', 'user')
+await machine.turn()
+
+const find = (id: string) => ({
+  call: tape.blocks.find((b) => b.type === 'call' && b.payload.id === id)!,
+  result: tape.blocks.find((b) => b.type === 'result' && b.payload.id === id)!,
+})
+
+// The ack: one parent on the caller's line — a name instead of a result.
+const sp1 = find('sp1')
+assert.match(sp1.result.payload.output, /spawned "star-job"/)
+assert.equal(sp1.result.parents.length, 1)
+assert.ok(tape.refs.get('star-job'), 'the job is named at birth')
+
+// A code body has no steps to detach.
+const sp2 = find('sp2')
+assert.equal(sp2.result.payload.fault, true)
+assert.match(sp2.result.payload.output, /code body/)
+
+await machine.settled()
+
+// The delivery: a message from the job, merging its branch into main.
+const delivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'star-job')!
+assert.ok(delivery, 'the reply arrives as a message')
+assert.equal(delivery.parents.length, 2, 'the delivery merges the job branch')
+assert.match(String(delivery.payload), /\[job star-job done\] a verse about stars/)
+const jobChain = [...tape.chain(delivery.parents[1]!)].map((b) => b.hash)
+assert.ok(jobChain.includes(sp1.call.hash), 'the job branch roots at its call site')
+
+// The wake: the owner turned on the delivery.
+const lastSaid = [...tape.chain(machine.main.tip)].find(
+  (b) => b.type === 'assistant' && b.by === 'berry',
+)!
+assert.equal(String(lastSaid.payload), 'the verse arrived')
+
+// The silent job: no delivery — its verse lives on its branch, by name.
+assert.ok(
+  !tape.blocks.some((b) => b.type === 'user' && b.by === 'quiet-job'),
+  'deliver "none" stays silent',
+)
+assert.ok(
+  [...tape.chain(tape.refs.get('quiet-job')!)].some((b) =>
+    String(b.payload).includes('a verse about silence'),
+  ),
+)
 
 rmSync(dir, { recursive: true, force: true })
 console.log(`smoke: ok (${tape.blocks.length} blocks, batch of 3 in ${elapsed}ms)`)

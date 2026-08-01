@@ -385,11 +385,11 @@ Two kinds of built-in tools, not to be confused:
 Admission to the gate table carries a test stricter than the purity test: a
 gate is justified **only if no model could implement it** — only operations
 whose effect is on the tape, refs, the image, or the initiation of steps
-qualify. (The last admits no gate today: it is the door held open for a
-detached call — §14.) Everything else must be a model or a peripheral
-instrument — content on the tape, never kernel.
+qualify. (That clause admits exactly one gate: `spawn` — the detached call.)
+Everything else must be a model or a peripheral instrument — content on the
+tape, never kernel.
 
-#### One instruction, five gates
+#### One instruction, six gates
 
 **The instruction is the call, and it is not a tool.** A model invokes a tool
 by naming it — provider-native function calling is the surface syntax — and the
@@ -402,9 +402,9 @@ reached through it. Within one response, gates run first — in emission order
 among themselves — and the remaining calls then fan out in parallel: an act
 on the machine precedes the batch it shapes.
 
-Five gates remain — the operations no model can perform. Three govern names
-and the image; two are the machine's DMA. Each answers exactly one question
-the machine cannot otherwise answer.
+Six gates remain — the operations no model can perform. Three govern names
+and the image; two are the machine's DMA; one initiates steps. Each answers
+exactly one question the machine cannot otherwise answer.
 
 | Gate | Parameters | What it does | The question it answers |
 |---|---|---|---|
@@ -413,6 +413,7 @@ the machine cannot otherwise answer.
 | `mount` | `region`, `key`, `value` → hash | Appends an entry into a region of the image from this point on; `null` removes. | **How does the fixed part change?** The only path from produced output back into the program — the von Neumann closure. |
 | `put` | `file`, `name?`, `media?` → hash | Appends a data block referencing a peripheral file's bytes. | **How do bytes get onto the tape?** A model's output is sampled and budget-bound; bytes need a path that cannot corrupt or truncate them. |
 | `export` | `addr`, `file` | Writes a data block's bytes back to a peripheral file. | **How do bytes leave the tape?** The inverse path, equally outside any model's context. |
+| `spawn` | `tool`, `args?`, `name?`, `deliver?` → name | Forks at the call site, seeds the args, binds the name, and steps the tool's bound model in the background; the final reply merges into `deliver` (default `main`; `none` for a silent job) as a message from the job and wakes that line. Prompt bodies only — a code body has no steps to detach. | **How does a step begin without a caller waiting?** Every other step is a call awaiting its merge, or an external act — the machine delegating to itself needs initiation without waiting: the step-initiation clause of the gate test, embodied. The call that returns a name instead of a result. |
 
 `put` and `export` pass the gate test by the same argument that admits them: they
 move bytes between the peripheral and the tape *without passing through a
@@ -457,11 +458,15 @@ Everything previously named is **sugar or convention**, defined on the tape:
   step ends without further requests;
 - history queries = `read` with depth; watch = polling `read`, or an external
   subscriber (boundary axiom 1);
-- spawn decomposes: creating the branch is `ref`, but *initiating its step*
-  is no composition of gates — steps come only from the call (synchronous)
-  or from outside (boundary axiom 2; the machine's own peripheral poking its
-  port is a legal outside). A call that does not await its merge — the
-  detached call — is the one piece still requiring a kernel decision (§14).
+- the detached call is `spawn`, a gate and not a composition: creating the
+  branch is `ref`-like and seeding it is an append, but *initiating the
+  callee's steps without awaiting the merge* is exactly the step-initiation
+  clause. Completion is a delivery through the mailbox: the job's final
+  reply merges into its `deliver` line as a message from the job — a `user`
+  block, words addressed to the line's owner, its second parent the job's
+  tip — and wakes that line. Steps otherwise come only from the call
+  (synchronous) or from outside (boundary axiom 2; the machine's own
+  peripheral poking its port is a legal outside).
 
 This is the microkernel discipline: the kernel provides mechanism — steps,
 names, regions — and all policy (scheduling, supervision, window sliding, every
@@ -636,14 +641,15 @@ connection (which LLM, through which driver and endpoint), the seed itself, and
 the open ports with their admission rules.
 
 The **tool level** — what actually sticks out of the `tools` region the moment
-the machine starts — is six entries: the five gates, plus one peripheral
-model so the machine can reach the world at all.
+the machine starts — is the six gates, plus the four-tool inventory over the
+peripheral computer so the machine can reach the world at all.
 
 | Tool | What it does | Why at boot |
 |---|---|---|
 | `ref` | Binds a durable name to a block. | Keeping: an artifact handle that outlives the window; a branch when stepped. |
 | `read` | Returns block content, or a walk of its history. | Recovering: reach anything on the tape, including the machine's own tools. |
 | `mount` | Installs an entry into a region of the image. | Growth: defining tools, revoking them, amending the system prompt. |
+| `spawn` | Starts a mounted agent in the background; its reply arrives later as a message. | Delegation without waiting: parallel variants, daemons, long jobs. |
 | `put` / `export` | Move raw bytes between the peripheral and the tape. | DMA: files and artifacts persist as tape, not as disk state. |
 | `bash` | Runs a command on the peripheral classical computer. | The growth lever: inspect the system, install interpreters, work with files — an entire standard library collapses into this one tool at boot. |
 
@@ -714,7 +720,10 @@ or discarded; any historical state is re-runnable.
 
 Branches enable parallel steps on independent lines; merge-as-step reconciles
 them. This is a DVCS-like concurrency model: cheap speculative branches,
-semantic merges, no shared mutable state anywhere except refs.
+semantic merges, no shared mutable state anywhere except refs. Within one
+machine the kernel adds the mailbox guarantee: the machine's line has one
+stepper at a time — turns and job deliveries queue in arrival order,
+serialized, never raced (§14).
 
 ## 11. Non-goals of the waist
 
@@ -761,6 +770,7 @@ The concept above is implemented; this is where each piece lives.
 | the image (regions, projection) | `src/core/image.ts` — folded along the first-parent chain |
 | the view (window budget, clipping) | `src/core/view.ts` |
 | gates, dispatch, the calling convention, the step loop | `src/core/kernel.ts` — calls branch, run in parallel, and merge back |
+| detached calls | the `spawn` gate in `src/core/kernel.ts` — named job branches stepping in the background; replies merge into main through the mailbox and wake it; jobs die with the process, their branches survive by name |
 | genesis: system prompt, inventory | `src/core/genesis.ts` |
 | the machine's ports (interfaces) | `src/core/ports.ts` — Model, Peripheral, BlockStore |
 | the model driver | `src/adapters/openrouter.ts` — one provider behind the Model port, swappable |
@@ -778,11 +788,11 @@ another language (structs, traits, free functions) without redesign.
 Not yet built, in rough order of interest: a `policy` region making the window
 programmable from inside the machine — including a start-stable window that
 realizes the §3 caching property (today's view slides every step, so provider
-prompt caching is not yet realized); the **detached call** — a spawn that does
-not await its merge, with watch over its ref (the calling convention already
-branches and merges beneath every call; the gate test holds the door — §6,
-§14); admission rules for ports — today's rule is that anyone reaching the
-open port may step it; compaction as a step.
+prompt caching is not yet realized); admission rules for ports — today's rule
+is that anyone reaching the open port may step it; compaction as a step;
+job supervision — a job dies with the process while its branch survives by
+name, and a supervisor that finds stalled jobs and re-spawns them is policy
+above the waist, built from `read` and `spawn`.
 
 ## 14. Open questions
 
@@ -794,14 +804,18 @@ open port may step it; compaction as a step.
    that keeps agents from stuffing the image.
 3. **Admission rule shape.** Stated as existing; its actual form (per-ref ACLs?
    capability entries?) is undecided.
-4. **Step scheduling.** When several models could step concurrently on
-   branches, what does the kernel guarantee about ref advancement (CAS on
-   refs?). The detached call (§6, §13) lands here: it is admissible under the
-   gate test's step-initiation clause, and blocked only by this question.
-5. **The gate table.** Five gates (three for names and the image, the
-   put/export DMA pair) plus the call instruction is a proposal validated by one
-   implementation; every future candidate must pass the gate test — provably
-   impossible to implement as a model.
+4. **Step scheduling — settled for one machine.** The kernel serializes: the
+   machine's line has a single stepper, and turns and job deliveries on it
+   queue in arrival order — an actor's mailbox, not optimistic CAS, because
+   steps are too expensive to retry and a queue is deterministic and
+   auditable. A job's branch has one stepper by construction: its own loop.
+   This unblocked the detached call (`spawn`, §6). Still open: the
+   multi-process shape — one writer per tape remains law, and cross-machine
+   initiation stays with the ports.
+5. **The gate table.** Six gates (three for names and the image, the
+   put/export DMA pair, spawn for step initiation) plus the call instruction
+   is a proposal validated by one implementation; every future candidate must
+   pass the gate test — provably impossible to implement as a model.
 6. **The system prompt’s text.** The most important page of prose in the
    project, and the one most worth revising as the machine is used: it carries
    the entry convention, the dispatch rule, and the machine's manners.
