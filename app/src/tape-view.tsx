@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  FlatList,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,44 +13,19 @@ import type { Block } from './machine'
 import type { Screens } from './screens'
 import { Feed, type FeedHandle } from './feed'
 import { http } from './net'
+import { TapeGraph, type TapeGraphHandle } from './tape-graph'
+import { TYPE, laneColor, oneLine, summary } from './tape-glyphs'
 import { C, mono } from './theme'
 
 /**
- * The tape viewer: the machine's own git log. List-first with a narrow lane
- * rail (never a canvas), monospace hashes that copy and navigate, a detail
- * drawer that keeps the list in place, and parent/child links both ways —
- * the tape has real parents, so it can do what content-addressed explorers
- * cannot. Typed summaries first, raw payload one press away.
+ * The tape viewer: the machine's own git log, in two projections of one
+ * tape — the list (typed rows with a narrow lane rail) and the graph (the
+ * same DAG as a pannable, zoomable map with real parent arrows). Monospace
+ * hashes that copy and navigate, a detail drawer that keeps the view in
+ * place, and parent/child links both ways — the tape has real parents, so
+ * it can do what content-addressed explorers cannot. Typed summaries
+ * first, raw payload one press away.
  */
-
-const TYPE: Record<string, { mark: string; color: string }> = {
-  user: { mark: 'U', color: '#2f6fd0' },
-  assistant: { mark: 'A', color: '#15803d' },
-  call: { mark: '→', color: '#0e7490' },
-  result: { mark: '←', color: '#64748b' },
-  set: { mark: '⊕', color: '#7c3aed' },
-  ref: { mark: '⊗', color: '#c2410c' },
-  data: { mark: 'D', color: '#b91c1c' },
-}
-
-const LANES = ['#0e7490', '#7c3aed', '#c2410c', '#15803d', '#b91c1c', '#2f6fd0']
-
-const oneLine = (v: unknown, n: number) =>
-  String(typeof v === 'string' ? v : JSON.stringify(v))
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, n)
-
-function summary(b: Block): string {
-  const p = b.payload
-  if (b.type === 'call') return `${p?.name}(${oneLine(p?.args ?? '', 70)})`
-  if (b.type === 'result') return `${p?.name} ← ${oneLine(p?.output ?? '', 70)}`
-  if (b.type === 'set')
-    return `${p?.key}${p?.value == null ? ' (cleared)' : ''}`
-  if (b.type === 'ref') return `${p?.name} → ${String(p?.at ?? '').slice(0, 8)}`
-  if (b.type === 'data') return `${p?.media ?? 'bytes'}, ${p?.size ?? '?'} b`
-  return oneLine(p, 90)
-}
 
 const copy = (text: string) => {
   const c = (globalThis as any).navigator?.clipboard
@@ -79,17 +54,37 @@ export function TapeView({
   const [selected, setSelected] = useState<string | null>(null)
   const [types, setTypes] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
+  const [view, setView] = useState<'list' | 'graph'>('list')
+  const [full, setFull] = useState(false)
   const feed = useRef<FeedHandle>(null)
+  const graph = useRef<TapeGraphHandle>(null)
+  const shell = useRef<View>(null)
+
+  // Fullscreen is the graph alone — the filter bar and the docked drawer
+  // step aside; on the web the browser itself goes fullscreen with it,
+  // and Esc (the browser's own exit) folds the view back.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return
+    const doc = document as any
+    try {
+      if (full && !doc.fullscreenElement)
+        (shell.current as any)?.requestFullscreen?.()?.catch?.(() => {})
+      else if (!full && doc.fullscreenElement) doc.exitFullscreen?.()
+    } catch {}
+  }, [full])
+  useEffect(() => {
+    if (Platform.OS !== 'web') return
+    const onChange = () => {
+      if (!(document as any).fullscreenElement) setFull(false)
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [])
 
   // Which line each block lives on, and how deep — the lane rail.
   const lane = useMemo(() => {
     const home = new Map<string, { depth: number; color: string }>()
     const depthOf = new Map<string, number>()
-    const colorOf = (id: string) => {
-      let h = 0
-      for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-      return LANES[h % LANES.length]!
-    }
     for (const [id, scr] of screens.all) {
       let d = 1
       for (let p = scr; p && p.parent !== 'main'; p = screens.all.get(p.parent)!) d++
@@ -98,7 +93,7 @@ export function TapeView({
     for (const [id, rows] of screens.rows) {
       if (id === 'main') continue
       for (const b of rows)
-        home.set(b.hash, { depth: depthOf.get(id) ?? 1, color: colorOf(id) })
+        home.set(b.hash, { depth: depthOf.get(id) ?? 1, color: laneColor(id) })
     }
     return home
   }, [screens])
@@ -138,21 +133,29 @@ export function TapeView({
   }, [blocks, types, query])
   const live = types.size === 0 && !query.trim()
 
+  // The graph never removes a filtered-out block — structure would tear.
+  // A filter lights the matches and dims the rest instead.
+  const matched = useMemo(
+    () => (live ? null : new Set(filtered.map((b) => b.hash))),
+    [live, filtered],
+  )
+
   const jump = useCallback(
     (hash: string) => {
       setSelected(hash)
       const b = byHash.get(hash)
       if (!b) return fetchBlock(hash)
+      if (view === 'graph') return graph.current?.centerOn(hash)
       const i = filtered.indexOf(b)
       if (i >= 0) feed.current?.scrollToIndex(i)
     },
-    [byHash, filtered, fetchBlock],
+    [byHash, filtered, fetchBlock, view],
   )
 
   const sel = selected ? byHash.get(selected) : undefined
 
-  const drawer = sel && (
-    <ScrollView style={s.drawer} contentContainerStyle={s.drawerPad}>
+  const drawer = (extra?: object) => sel && (
+    <ScrollView style={[s.drawer, extra]} contentContainerStyle={s.drawerPad}>
       <View style={s.rowLine}>
         <Text style={[s.mark, { color: TYPE[sel.type]?.color }]}>{TYPE[sel.type]?.mark}</Text>
         <Text style={s.dTitle}>{sel.type}</Text>
@@ -230,8 +233,23 @@ export function TapeView({
   )
 
   return (
-    <View style={s.root}>
+    <View style={s.root} ref={shell}>
+      {!(view === 'graph' && full) && (
       <View style={s.bar}>
+        <View style={s.seg}>
+          {(['list', 'graph'] as const).map((m) => (
+            <Pressable
+              key={m}
+              onPress={() => {
+                setView(m)
+                if (m === 'list') setFull(false)
+              }}
+              style={[s.segBtn, view === m && s.segOn]}
+            >
+              <Text style={[s.segText, view === m && s.segTextOn]}>{m}</Text>
+            </Pressable>
+          ))}
+        </View>
         {Object.keys(TYPE).map((t) => (
           <Pressable
             key={t}
@@ -255,8 +273,27 @@ export function TapeView({
           placeholderTextColor={C.dim}
         />
       </View>
+      )}
 
       <View style={s.split}>
+        {view === 'graph' ? (
+          <View style={s.flex}>
+            <TapeGraph
+              ref={graph}
+              blocks={blocks}
+              screens={screens}
+              selected={selected}
+              onSelect={setSelected}
+              refsAt={refsAt}
+              matched={matched}
+              exhausted={exhausted}
+              loadOlder={loadOlder}
+              full={full}
+              onToggleFull={() => setFull((f) => !f)}
+            />
+            {full && wide && sel && <View style={s.drawerCard}>{drawer(s.drawerFill)}</View>}
+          </View>
+        ) : (
         <Feed
           ref={feed}
           data={filtered}
@@ -291,10 +328,11 @@ export function TapeView({
           onOlder={() => live && loadOlder()}
           follow={live}
         />
-        {wide && drawer}
+        )}
+        {wide && !(view === 'graph' && full) && drawer()}
       </View>
 
-      {!wide && sel && <View style={s.overlay}>{drawer}</View>}
+      {!wide && sel && <View style={s.overlay}>{drawer(s.drawerFill)}</View>}
 
     </View>
   )
@@ -324,6 +362,27 @@ const s = StyleSheet.create({
   },
   chipOn: { borderColor: C.accent, backgroundColor: C.userBg },
   chipText: { fontSize: 11.5, fontFamily: mono },
+
+  // The projection switch: an Apple segmented control — a quiet track,
+  // the active segment raised on a soft shadow.
+  seg: {
+    flexDirection: 'row',
+    backgroundColor: C.surface,
+    borderRadius: 8,
+    padding: 2,
+    gap: 2,
+  },
+  segBtn: { borderRadius: 6, paddingHorizontal: 10, paddingVertical: 3 },
+  segOn: {
+    backgroundColor: C.bg,
+    shadowColor: '#12161c',
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  segText: { color: C.dim, fontSize: 11.5, fontFamily: mono },
+  segTextOn: { color: C.text, fontWeight: '600' },
   search: {
     flex: 1,
     minWidth: 160,
@@ -374,6 +433,25 @@ const s = StyleSheet.create({
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: C.border,
     backgroundColor: C.bg,
+  },
+  drawerFill: { flex: 1, width: '100%', borderLeftWidth: 0 },
+  // Fullscreen keeps the drawer as a floating card over the canvas.
+  drawerCard: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    bottom: 14,
+    width: 380,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+    backgroundColor: C.bg,
+    overflow: 'hidden',
+    shadowColor: '#12161c',
+    shadowOpacity: 0.12,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
   },
   drawerPad: { padding: 14, gap: 6 },
   dTitle: { color: C.text, fontSize: 14, fontWeight: '600' },
