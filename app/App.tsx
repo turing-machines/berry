@@ -61,6 +61,7 @@ export default function App() {
   } = useMachine()
   const [draft, setDraft] = useState('')
   const [showTools, setShowTools] = useState(false)
+  const [showSystools, setShowSystools] = useState(false)
   // The voice call: one at a time, web-capability-gated (docs/voice.md).
   // Dialing is the voice_call tool's act — the button is a surface call;
   // this display then answers its own ring. A ring dialed by the machine
@@ -446,7 +447,9 @@ export default function App() {
               </Pressable>
             )}
             <Pressable onPress={() => setShowTools((v) => !v)} hitSlop={10}>
-              <Text style={s.toolCount}>{tools.length} tools</Text>
+              <Text style={s.toolCount}>
+                {tools.filter((t) => t.kind !== 'systool').length} tools
+              </Text>
             </Pressable>
           </View>
 
@@ -475,22 +478,46 @@ export default function App() {
 
           {showTools && (
             <View style={s.tools}>
-              {tools.length === 0 ? (
+              {/* Userland first — what the machine holds, installed or built
+                  alike. The systools are its grammar: one dim row of names,
+                  descriptions on tap — and a missing gesture is visible by
+                  its absence from the row (closed hands must show). */}
+              {tools.filter((t) => t.kind !== 'systool').length === 0 ? (
                 <Text style={s.toolEmpty}>the table is empty — ask the machine to build something</Text>
               ) : (
-                tools.map((t) => (
-                  <Text key={t.name} style={s.tool} numberOfLines={1}>
-                    <Text
-                      style={{
-                        color: t.kind === 'code' ? C.code : t.kind === 'systool' ? C.dim : C.accent,
-                      }}
-                    >
-                      {t.name}
+                tools
+                  .filter((t) => t.kind !== 'systool')
+                  .map((t) => (
+                    <Text key={t.name} style={s.tool} numberOfLines={1}>
+                      <Text style={{ color: t.kind === 'code' ? C.code : C.accent }}>
+                        {t.name}
+                      </Text>
+                      <Text style={s.toolDesc}>{`  ${t.description}`}</Text>
                     </Text>
-                    <Text style={s.toolDesc}>{`  ${t.description}`}</Text>
-                  </Text>
-                ))
+                  ))
               )}
+              {tools.some((t) => t.kind === 'systool') && (
+                <Pressable onPress={() => setShowSystools((v) => !v)} hitSlop={6}>
+                  <Text style={s.tool} numberOfLines={1}>
+                    <Text style={s.toolDesc}>
+                      {`${tools.filter((t) => t.kind === 'systool').length} systools · `}
+                      {tools
+                        .filter((t) => t.kind === 'systool')
+                        .map((t) => t.name)
+                        .join(' · ')}
+                    </Text>
+                  </Text>
+                </Pressable>
+              )}
+              {showSystools &&
+                tools
+                  .filter((t) => t.kind === 'systool')
+                  .map((t) => (
+                    <Text key={t.name} style={s.tool} numberOfLines={2}>
+                      <Text style={{ color: C.dim }}>{t.name}</Text>
+                      <Text style={s.toolDesc}>{`  ${t.description}`}</Text>
+                    </Text>
+                  ))}
             </View>
           )}
         </View>
@@ -558,7 +585,7 @@ export default function App() {
           }
           empty={
             <Text style={s.empty}>
-              berry boots with five systools and one peripheral computer.{'\n'}
+              berry boots with six systools and one peripheral computer.{'\n'}
               Everything else it can do, you grow from here.
             </Text>
           }

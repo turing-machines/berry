@@ -93,11 +93,14 @@ for (;;) {
 
   if (line === '.exit') break
   if (line === '.tools') {
-    console.log(
-      tools.length
-        ? tools.map((t) => `  ${t.name} — ${t.description} [${t.kind}]`).join('\n')
-        : '  (none — ask the machine to build some)',
-    )
+    // Userland first — installed or built alike; the systools are the
+    // machine's grammar, one dim row of names. A missing gesture shows by
+    // its absence from the row.
+    const userland = tools.filter((t) => t.kind !== 'systool')
+    const sys = tools.filter((t) => t.kind === 'systool')
+    const rows = userland.map((t) => `  ${t.name} — ${t.description} [${t.kind}]`)
+    if (sys.length) rows.push(dim(`  ${sys.length} systools: ${sys.map((t) => t.name).join(' · ')}`))
+    console.log(rows.length ? rows.join('\n') : '  (none — ask the machine to build some)')
     continue
   }
   if (line === '.names') {
