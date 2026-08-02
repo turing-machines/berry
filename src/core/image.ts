@@ -80,6 +80,33 @@ export function resolve(tape: TapeReader, addr: string, tip?: Hash): Hash | unde
   return tape.get(addr)?.hash
 }
 
+/**
+ * The newest ref block binding a durable name — the seal for spawn-by-name
+ * and the closing-signature check, bounded by the act that asks: only a
+ * ref already on the tape BEFORE `before` can answer, never one a
+ * concurrent line lands a moment later. The reader states its own waist:
+ * the ordered log and one index lookup.
+ */
+export function binding(
+  tape: { readonly blocks: readonly Block[]; indexOf(hash: Hash): number | undefined },
+  name: string,
+  before?: Hash,
+): Hash | undefined {
+  const cap = (before ? tape.indexOf(before) : undefined) ?? tape.blocks.length
+  for (let i = cap - 1; i >= 0; i--) {
+    const b = tape.blocks[i]!
+    if (b.type === 'ref' && (b.payload as { name?: unknown } | null)?.name === name) return b.hash
+  }
+  return undefined
+}
+
+/**
+ * What a step may call: its table — interface cells, systool cells
+ * included. Declared and dispatched from one set — what the model sees
+ * named is exactly what resolves, at the view and at the call alike.
+ */
+export type Table = Record<string, Entry>
+
 export type Image = {
   /** "system/" cells: values joined into the system role, in the order first laid. */
   system: Map<string, string>

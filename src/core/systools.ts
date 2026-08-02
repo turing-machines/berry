@@ -1,0 +1,266 @@
+import type { Block, Hash } from './block.ts'
+import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
+import { fault } from './fault.ts'
+import { binding, foldImage, resolve } from './image.ts'
+import type { BlobStore, Peripheral, Redactor } from './ports.ts'
+import type { Branch, Tape } from './tape.ts'
+import { closes, spoken, stringify, tryParse, type Budgets } from './view.ts'
+
+/**
+ * The systool gestures: how each of the machine's own operations acts and
+ * what its ack states. This module hides ONE decision — the gesture
+ * vocabulary and its ack formats. Invariant: an ack states what the fold
+ * (or the next read) will see — a clearing says cleared, a binding shows a
+ * glimpse of what stands at the address, liveness is stated on every line
+ * read. The sixth gesture, sys_spawn, is the run lifecycle's act and lives
+ * with it (runs.ts); dispatch routes it there.
+ */
+
+/**
+ * The systools: the operations no model can perform for itself. The core
+ * holds only their implementations — their interfaces are ordinary cells
+ * (genesis seeds them, without an entry point), so an image that lacks the
+ * cell lacks the systool: visible, revocable, equipped per agent like anything
+ * else. A cell with no entry point whose key is not here is a dead key.
+ */
+export const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
+  'sys_ref',
+  'sys_read',
+  'sys_set',
+  'sys_spawn',
+  'sys_in',
+  'sys_out',
+])
+
+/** What the gestures need of the machine — the waist, stated here. */
+export type Sys = {
+  tape: Tape
+  blobs: BlobStore
+  peripheral: Peripheral
+  redact: Redactor
+  budgets: Budgets
+  /** Reading a data block refocuses the READER's eye — the eye owns the set. */
+  focus(branch: Branch): Set<Hash>
+}
+
+/**
+ * A block's face in a read: address, type, author — and its parents, the
+ * edges an audit walks. A result's second parent is the callee's tip, so
+ * the call topology is readable from inside, not only from a display.
+ */
+const header = (b: Block): string =>
+  `[${b.hash} ${b.type} by ${b.by}${b.parents.length ? ` ← ${b.parents.join(' ')}` : ''}]`
+
+/**
+ * A block's face and a breath of its content — what every binding ack
+ * states, so a name bound to the wrong block is visible AT THE ACT, not
+ * at the first read that meets it: a bare ref lands on a throwaway
+ * status line, and only the ack can say so while the author still looks.
+ */
+function glimpse(tape: Tape, at: Hash): string {
+  const b = tape.get(at)
+  if (!b) return '(missing)'
+  if (b.type === 'data') {
+    const { size, media, name } = b.payload as { size?: number; media?: string; name?: string }
+    return `data${name ? ` "${name}"` : ''} (${size ?? '?'} bytes${media ? `, ${media}` : ''})`
+  }
+  const line = (spoken(tape, at) ?? stringify(b.payload)).replace(/\s+/g, ' ').trim()
+  const cut = line.length > 72 ? `${line.slice(0, 72)}…` : line
+  return `${b.type} by ${b.by}${cut ? `: "${cut}"` : ' (empty)'}`
+}
+
+/** Data blocks hold a reference; read shows the text behind it, or the size. */
+function showData(sys: Sys, b: Block): string {
+  const { blob, size, media } = b.payload as { blob?: string; size?: number; media?: string }
+  const head = `${header(b)} ${size ?? '?'} bytes${media ? ` (${media})` : ''}`
+  const data = sys.blobs.load(String(blob ?? ''))
+  if (data === undefined) return `${head} — blob missing`
+  const text = utf8Decode(fromBase64(data))
+  // Blob bytes are stored bit-exact, but decoded text is about to become
+  // a block — the one core path where foreign text enters the tape. Never
+  // clipped here: read's own paging bounds the result, and a pre-clip
+  // would leave the tail of a long blob unreachable by any gesture.
+  return text !== null
+    ? `${head}\n${sys.redact(text)}`
+    : `${head} — binary; sys_out(at, to) writes it out to the peripheral`
+}
+
+/** The five synchronous gestures, dispatched by name. */
+export async function systool(
+  sys: Sys,
+  name: string,
+  args: any,
+  branch: Branch,
+  by: string,
+): Promise<string> {
+  const { tape } = sys
+
+  if (name === 'sys_set') {
+    // A cell is a key and a value — no shape is enforced on either side
+    // of it: the fold reads what it understands, a badly written value
+    // makes a badly declared tool, and that is its author's own error.
+    if (typeof args.key !== 'string' || !args.key)
+      fault('sys_set needs "key" — a path like "tools/<name>" or "system/<name>"')
+    const raw = typeof args.value === 'string' ? tryParse(args.value) : (args.value ?? null)
+    // Providers force "value" to be an object, so a model that means null
+    // can only say {} — read the empty object as the removal it intends.
+    const value =
+      raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0
+        ? null
+        : raw
+    // The entry point rides in the payload AS GIVEN: a durable name
+    // follows its ref at every call — re-binding upgrades the tool — a
+    // hash pins one text forever. The merge's second parent records
+    // what the address resolved to at this moment: provenance, and the
+    // proof it resolved at all.
+    let at: Hash | undefined
+    if (args.at != null && String(args.at) !== '') {
+      at = resolve(tape, String(args.at), branch.tip)
+      if (!at) fault(`nothing named "${args.at}" to attach — pass a durable name or a block hash`)
+    }
+    const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
+    const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
+    // The reply states what the fold will see: bare of value AND address
+    // is a clearing; an address alone lays a live bare link — and a cell
+    // with an entry point states what stands at it, the binding-ack law.
+    if (value === null && !at) return `cleared ${args.key}`
+    return at
+      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}`
+      : `${args.key} → ${b.hash}`
+  }
+
+  if (name === 'sys_ref') {
+    if (typeof args.name !== 'string' || !args.name)
+      fault('sys_ref needs "name" — the durable name to bind')
+    // A line's head is not a name: it moves only by the line's own steps.
+    // The gesture "bind a name" cannot express "move a line" — refused at
+    // the gesture, so hijacking a running line is unrepresentable.
+    if (tape.heads.has(args.name))
+      fault(`"${args.name}" is a line — a head moves only by its line's own steps; choose another name`)
+    let at: Hash | undefined
+    if (args.at != null && String(args.at) !== '') {
+      // An explicit target that does not resolve is a mistake to surface,
+      // never something to paper over with a guess.
+      at = resolve(tape, String(args.at), branch.tip)
+      if (!at)
+        fault(
+          `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; omit "at" to name the newest block you produced`,
+        )
+    } else {
+      // The intent of a bare ref is "name what I just produced" — and the
+      // artifact is a data block when it was just brought in, not the message
+      // announcing it. Content blocks only: calls and results are the
+      // calling convention's plumbing, never the referent — no content
+      // yet is a loud fault, never a bind to the plumbing.
+      for (const b of tape.chain(branch.tip)) {
+        if ((b.type === 'assistant' || b.type === 'data') && b.by === by) {
+          at = b.hash
+          break
+        }
+      }
+      if (!at) fault('nothing to name yet — say the content or sys_in it first; a bare sys_ref names it')
+    }
+    branch.append('ref', { name: args.name, at }, by)
+    return `${args.name} → ${at} — ${glimpse(tape, at)}`
+  }
+
+  if (name === 'sys_read') {
+    const given = String(args.at ?? '')
+    const hash = resolve(tape, given, branch.tip)
+    if (hash && tape.get(hash)?.type === 'data') sys.focus(branch).add(hash)
+    if (!hash) {
+      // A systool is callable but is not tape content — say so, or the model
+      // concludes the systool does not exist at all.
+      if (SYSTOOL_NAMES.has(String(args.at)))
+        fault(
+          `"${args.at}" is a systool — part of the machine, not tape content. It is always callable; there is nothing to read.`,
+        )
+      const img = foldImage(tape, branch.tip)
+      fault(
+        `nothing named "${args.at}". Known names: ${
+          [...tape.names.keys(), ...tape.heads.keys(), ...Object.keys(img.tools)].join(', ') || '(none)'
+        }. The systools (${[...SYSTOOL_NAMES].join(', ')}) are always callable.`,
+      )
+    }
+    // Liveness is a fact the machine STATES wherever the model looks — a
+    // closed line must never read like a running one: the closing ref is
+    // the tip's child, invisible to a backward walk, so without this
+    // line a reader waiting on a finished run would wait forever. The
+    // closing act's signature is structural — closes(), the one liveness
+    // reader every projection shares.
+    let status = ''
+    if (tape.heads.has(given)) {
+      status = `[line "${given}" is LIVE — it may still advance; read again for newer blocks]`
+    } else if (tape.names.has(given)) {
+      const bound = binding(tape, given)
+      const b = bound ? tape.get(bound) : undefined
+      if (b && closes(b) === given)
+        status = `[line "${given}" is CLOSED — it ended and will never advance; nothing further will arrive from it]`
+    }
+    const out: string[] = []
+    const depth = Math.max(0, Number(args.depth ?? 0))
+    let i = 0
+    for (const b of tape.chain(hash)) {
+      if (i++ > depth) break
+      out.push(b.type === 'data' ? showData(sys, b) : `${header(b)}\n${stringify(b.payload)}`)
+    }
+    // Paged: the page, not the block, is what must fit the window — read
+    // is the one gesture that reaches any length, so nothing is clipped
+    // before paging: however long the content, every page of it exists.
+    // The hint carries the whole question — and PINS it by hash: a name
+    // resolves to a moving head, and page two of a moving walk is a
+    // different walk. The name stays the way to a fresh look.
+    const whole = (status ? [status, ...out] : out).join('\n\n')
+    const from = Math.max(0, Number(args.from ?? 0))
+    const page = Math.max(1, sys.budgets.block - 200)
+    const slice = whole.slice(from, from + page)
+    return from + page < whole.length
+      ? `${slice}\n… [${whole.length - from - page} chars left — sys_read("${hash}", {${
+          depth ? `depth: ${depth}, ` : ''
+        }from: ${from + page}}) continues]`
+      : slice || '(empty)'
+  }
+
+  // in/out: the machine's port I/O — bytes cross between the peripheral
+  // and the tape without passing through a model's context. The machine
+  // knows blobs and opaque peripheral addresses — what an address names
+  // (a file, a device) is the peripheral's own affair, and so is the
+  // display name it reports. The tape block carries only a reference;
+  // the bytes live in the blob store beside it.
+
+  if (name === 'sys_in') {
+    // sys_in moves bytes, period. Binding a name is ref's concept — one
+    // mechanism per concept — and a bare ref right after names the data
+    // just brought in.
+    if (typeof args.from !== 'string' || !args.from)
+      fault('sys_in needs "from" — a peripheral address. Your own text is already on the tape; sys_ref names it.')
+    const loaded = await sys.peripheral.load(args.from)
+    const { blob, size } = sys.blobs.save(loaded.data)
+    const media = typeof args.media === 'string' && args.media ? args.media : loaded.media
+    const payload: Record<string, unknown> = { blob, size }
+    if (media) payload.media = media
+    if (loaded.name) payload.name = loaded.name
+    const b = branch.append('data', payload, by)
+    // An empty sys_in is total — an empty file is legal — but it is
+    // almost always the wrong address; the smell is named at the cause.
+    return size === 0
+      ? `0 bytes in → ${b.hash} — EMPTY: check the address; your own text never needs sys_in — a bare sys_ref names it`
+      : `${size} bytes in → ${b.hash} — sys_ref(name) binds a durable name to it`
+  }
+
+  if (name === 'sys_out') {
+    const hash = resolve(tape, String(args.at ?? ''), branch.tip)
+    if (!hash) fault(`nothing named "${args.at}"`)
+    if (typeof args.to !== 'string' || !args.to)
+      fault('sys_out needs "to" — a peripheral address to write to. To look at content, use sys_read.')
+    const b = tape.get(hash)!
+    const data =
+      b.type === 'data'
+        ? sys.blobs.load(String(b.payload?.blob ?? ''))
+        : toBase64(utf8Encode(stringify(b.payload)))
+    if (data === undefined) fault(`blob of ${b.hash} is missing from the blob store`)
+    return `${await sys.peripheral.store(args.to, data)} bytes out → ${args.to}`
+  }
+
+  return fault(`unknown systool ${name}`)
+}
