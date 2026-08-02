@@ -277,7 +277,13 @@ const http = createServer((req, res) => {
     // but this door opens to any display, and a secret that redaction kept
     // off the tape's text must not walk out through its bytes.
     const text = utf8Decode(fromBase64(data))
-    res.setHeader('Content-Type', String(b!.payload?.media ?? 'application/octet-stream'))
+    const media = String(b!.payload?.media ?? 'application/octet-stream')
+    // UTF-8 is the tape's one text encoding — say so on the wire, or a
+    // browser falls back to its legacy default and mojibakes the page.
+    res.setHeader(
+      'Content-Type',
+      text !== null && !/charset=/i.test(media) ? `${media}; charset=utf-8` : media,
+    )
     res.end(text !== null ? Buffer.from(redact(text), 'utf8') : Buffer.from(data, 'base64'))
     return
   }
