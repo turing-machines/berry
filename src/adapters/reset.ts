@@ -1,0 +1,70 @@
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/**
+ * The operator's hard reset — git reset --hard plus gc --prune, for the
+ * tape. Not a systool: the machine never unwrites its own past; this is the
+ * outside hand rewinding the world, taken only at quiescence.
+ *
+ * The tape FILE is the single source of truth. The log is truncated after
+ * the chosen block — file order, and every parent precedes its child in
+ * the file, so any prefix is a closed DAG — and everything else is
+ * DERIVED from what survives: the ref table is rebuilt by replaying the
+ * surviving ref blocks with main moved to the chosen block, and blobs
+ * unreachable from surviving data blocks are swept. The caller rebuilds
+ * the in-memory world from the files afterwards; a display rebuilds from
+ * the port's fresh snapshot. Nothing holds state the file does not.
+ */
+export function resetTape(
+  file: string,
+  at: string,
+): { kept: number; dropped: number; swept: number } {
+  const lines = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+  const kept: Array<{ hash: string; type: string; payload: any }> = []
+  let cut = -1
+  for (let i = 1; i < lines.length; i++) {
+    const b = JSON.parse(lines[i]!)
+    kept.push(b)
+    if (b.hash === at) {
+      cut = i
+      break
+    }
+  }
+  if (cut < 0) throw new Error(`no block ${at} on the tape — nothing to reset to`)
+  const dropped = lines.length - 1 - cut
+
+  // The log: a prefix ending at the chosen block, swapped in atomically.
+  const tmp = `${file}.${process.pid}.reset`
+  writeFileSync(tmp, lines.slice(0, cut + 1).join('\n') + '\n')
+  renameSync(tmp, file)
+
+  // The ref table: derived — surviving ref blocks replayed in tape order,
+  // then main moved to the chosen block. Branch heads that lived only in
+  // the sidecar die with it; their lines survive as content.
+  const alive = new Set(kept.map((b) => b.hash))
+  const refs: Record<string, string> = {}
+  for (const b of kept)
+    if (b.type === 'ref' && b.payload?.name != null && alive.has(String(b.payload.at)))
+      refs[String(b.payload.name)] = String(b.payload.at)
+  refs.main = at
+  const rtmp = `${file}.refs.${process.pid}.tmp`
+  writeFileSync(rtmp, JSON.stringify(refs, null, 2) + '\n')
+  renameSync(rtmp, `${file}.refs`)
+
+  // The blobs: mark from surviving data blocks, sweep everything else.
+  const marked = new Set(
+    kept.filter((b) => b.type === 'data').map((b) => String(b.payload?.blob ?? '')),
+  )
+  let swept = 0
+  const dir = `${file}.blobs`
+  if (existsSync(dir))
+    for (const f of readdirSync(dir))
+      if (/^[0-9a-f]{64}$/.test(f) && !marked.has(f)) {
+        unlinkSync(join(dir, f))
+        swept++
+      }
+
+  return { kept: cut, dropped, swept }
+}

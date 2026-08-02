@@ -8,7 +8,7 @@ import type { Peripheral } from '../core/ports.ts'
  * machine without the hardware simply fails the exec, honestly.
  */
 
-export type DeviceRun = (body: string, args: Record<string, unknown>) => Promise<string>
+export type DeviceRun = (text: string, args: Record<string, unknown>) => Promise<string>
 
 export class DeviceBus implements Peripheral {
   private readonly shell: Peripheral
@@ -19,11 +19,11 @@ export class DeviceBus implements Peripheral {
     this.devices = devices
   }
 
-  run(tool: string, body: string, args: Record<string, unknown>): Promise<string> {
-    const nl = body.indexOf('\n')
-    const interpreter = (nl < 0 ? body : body.slice(0, nl)).slice(2).trim()
+  run(tool: string, text: string, args: Record<string, unknown>): Promise<string> {
+    const nl = text.indexOf('\n')
+    const interpreter = (nl < 0 ? text : text.slice(0, nl)).slice(2).trim()
     const device = this.devices.get(interpreter)
-    return device ? device(body, args) : this.shell.run(tool, body, args)
+    return device ? device(text, args) : this.shell.run(tool, text, args)
   }
 
   load(path: string): Promise<{ data: string; size: number; media?: string }> {

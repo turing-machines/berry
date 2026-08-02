@@ -1,0 +1,7 @@
+{
+  "description": "Create a file or rewrite it completely (parent directories are created). For targeted changes use edit_file — rewriting a whole file to change a few lines is a bug. Content must be the COMPLETE file text, no omission placeholders.",
+  "params": {
+    "file": "path, relative to the working directory",
+    "content": "the complete text of the file"
+  }
+}

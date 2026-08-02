@@ -24,9 +24,9 @@ export default function HtmlSurface({
 
   // Pages address the tape as /blob/<hash> (the DISPLAYS contract); inside a
   // srcdoc iframe relative URLs resolve against the app host, not the
-  // kernel's port — so the driver injects the base. Where the machine lives
+  // core's port — so the driver injects the base. Where the machine lives
   // is the display's knowledge, never the page's. (A src-loaded page is
-  // already served by the kernel's port; its relative URLs need no help.)
+  // already served by the core's port; its relative URLs need no help.)
   const doc = useMemo(() => {
     if (html === undefined) return undefined
     const base = `<base href="${http()}/">`

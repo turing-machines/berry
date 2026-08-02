@@ -9,7 +9,7 @@ rusts, and nothing that happens inside can be proven to have happened.
 
 We hold that a harness should not be a frame around a model. It should be a
 **computer whose processor is a model** — with memory, a boot sequence,
-screens, and the ability to program itself. Everything below follows from
+screens, and the ability to rewrite itself. Everything below follows from
 taking that sentence literally.
 
 ## Memory is a tape, not a context window
@@ -23,7 +23,7 @@ amnesiac with a notepad.
 ## Everything that exists is a block; everything that acts is a model
 
 Two nouns suffice. Messages, tools, skills, interfaces, images — blocks.
-Everything that acts — a model, at the center; programs and scripts are
+Everything that acts — a model, at the center; code and scripts are
 instruments of the periphery, operated, never acting. "Tool" is a role, not
 a kind: the same model is an agent in one step and a tool in the next. There
 is no privileged center among models and no manifest — what a step may call
@@ -33,13 +33,13 @@ is data on the tape, resolved at run time.
 
 The machine boots from a seed — one page of system prompt, one peripheral —
 and builds everything else itself: its tools, its agents, its skills, its
-vocabulary. Installation is a mount, effective on the very next step. No
+vocabulary. Installation is one cell set, effective on the very next step. No
 release train, no plugin store, no restart. When a standard emerges in the
 world, the machine adopts it by writing tape, not by waiting for a vendor.
 
 ## Knowledge lives at its level
 
-The kernel knows mechanisms. The system prompt teaches the machine its own
+The core knows mechanisms. The system prompt teaches the machine its own
 physics — and nothing else. Skills carry craft. The model brings judgment.
 Nobody writes 3D rendering advice into a boot loader; a harness that stuffs
 application knowledge into its system prompt is a boot loader with 3D advice
@@ -89,7 +89,7 @@ simplicity.
 
 Every feature wants into the core, and the core's only defense is a test:
 can this be expressed as content on the tape? If yes, it does not belong in
-the kernel. The temptation to add one more small thing to the waist is the
+the core. The temptation to add one more small thing to the waist is the
 main threat to any system built this way — resisting it is the discipline
 that keeps the machine alive for decades instead of seasons.
 

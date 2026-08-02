@@ -23,7 +23,7 @@ const EXEC_TIMEOUT_MS = 120_000
 const DMA_LIMIT = 4 << 20
 
 /** What a file's name implies about its bytes — the filesystem's knowledge. */
-const MEDIA: Record<string, string> = {
+export const MEDIA: Record<string, string> = {
   html: 'text/html',
   htm: 'text/html',
   css: 'text/css',
@@ -32,6 +32,8 @@ const MEDIA: Record<string, string> = {
   md: 'text/markdown',
   txt: 'text/plain',
   csv: 'text/csv',
+  sh: 'text/x-shellscript',
+  py: 'text/x-python',
   svg: 'image/svg+xml',
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -49,7 +51,7 @@ const MEDIA: Record<string, string> = {
  * returns its output as a block-sized string; failures throw. Params arrive
  * as environment variables, plain and upper-cased. Output is scrubbed of the
  * machine's own host paths — its one secret; credential redaction is the
- * kernel's duty, applied at the boundary where text becomes a block.
+ * core's duty, applied at the boundary where text becomes a block.
  */
 export class ShellPeripheral implements Peripheral {
   private readonly bin: string
@@ -60,14 +62,14 @@ export class ShellPeripheral implements Peripheral {
     this.work = join(root, 'work')
   }
 
-  async run(tool: string, body: string, args: Record<string, unknown>): Promise<string> {
+  async run(tool: string, script: string, args: Record<string, unknown>): Promise<string> {
     mkdirSync(this.bin, { recursive: true })
     mkdirSync(this.work, { recursive: true })
 
     // The script file is content-addressed and written atomically: parallel
     // calls of the same tool share one file instead of racing on it, and a
     // revised body gets a fresh file instead of a truncation window.
-    const text = body.replace(/\r\n/g, '\n')
+    const text = script.replace(/\r\n/g, '\n')
     const digest = createHash('sha256').update(text).digest('hex').slice(0, 8)
     const file = join(this.bin, `${tool.replace(/[^\w.-]/g, '_')}-${digest}`)
     if (!existsSync(file)) {

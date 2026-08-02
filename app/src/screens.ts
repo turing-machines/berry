@@ -6,7 +6,7 @@ import type { Block } from './machine'
  * screen; every prompt-bodied call forks a line, and that line shows as a
  * screen of its own. The transcript is a screen's default projection; a
  * surface its owner draws (a screen* ref) takes the front. All of it is
- * derived from parents[] — the client composes projections, the kernel
+ * derived from parents[] — the client composes projections, the core
  * knows nothing.
  */
 
@@ -33,7 +33,7 @@ export type Screens = {
 
 /**
  * Assign every block to its line by walking first parents. The one seam is
- * the branch seed: the kernel forks a callee at the call site and seeds it
+ * the branch seed: the core forks a callee at the call site and seeds it
  * with an args block — a 'user'-typed block whose author is not the outside
  * user and whose first parent is a 'call' block. Everything else inherits
  * the line of its first parent; a result block whose call spawned a line
@@ -74,7 +74,7 @@ export function screensOf(blocks: Block[]): Screens {
     if (where === undefined) {
       // The replayed tail was clipped mid-line: group strays by author so
       // they land on a screen instead of littering berry's own.
-      const owner = b.by === 'user' || b.by === 'berry' || b.by === 'kernel' || b.by === 'port'
+      const owner = b.by === 'user' || b.by === 'berry' || b.by === 'core' || b.by === 'port'
       where = owner ? 'main' : `lost:${b.by}`
       if (!owner && !all.has(where))
         all.set(where, { id: where, tool: b.by, parent: 'main', done: false })

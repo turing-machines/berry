@@ -1,0 +1,6 @@
+{
+  "description": "Run a command on the peripheral classical computer and return its output. The growth lever: inspect the system, install interpreters, work with files.",
+  "params": {
+    "command": "the shell command to run"
+  }
+}

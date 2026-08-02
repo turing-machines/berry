@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { redact } from '../src/adapters/env.ts'
-import { foldImage, isCode, toolsOf } from '../src/core/image.ts'
+import { foldImage } from '../src/core/image.ts'
 import { createBerry } from '../src/wiring.ts'
 
 /**
@@ -71,30 +71,43 @@ check(
   !blocks.some((b) => JSON.stringify(b.payload).includes(key)),
 )
 
-// 2–3. A code-bodied search tool exists and was invoked as a tool.
+// 2–3. A code search tool exists and was invoked as a tool.
 // Detected by shape, not by name — the model names its tools as it likes.
+// The interface is the cell's value; the implementation is the image at
+// the cell's second parent, folded from the tape.
 const img = foldImage(tape, machine.main.tip)
 const entries = Object.entries(img.tools)
-const searchTool = entries.find(
-  ([n, d]) => n !== 'bash' && isCode(d) && /serper|search/i.test(JSON.stringify(d)),
-)?.[0]
-check('a search tool is mounted (code body)', searchTool !== undefined, searchTool ?? '')
+const images = new Map(entries.filter(([, e]) => e.at).map(([n, e]) => [n, machine.load(String(e.at))]))
+const searchTool = entries.find(([n, e]) => {
+  const p = images.get(n)
+  return (
+    n !== 'bash' &&
+    p !== undefined &&
+    p.text.startsWith('#!') &&
+    /serper|search/i.test(JSON.stringify(e.value) + p.text)
+  )
+})?.[0]
+check('a search tool is in the table (code)', searchTool !== undefined, searchTool ?? '')
 check(
   'the search tool was called as a tool',
   searchTool !== undefined && named(searchTool).length > 0,
   `${searchTool ? named(searchTool).length : 0} calls`,
 )
 
-// 4–6. A prompt-bodied agent holding the search tool exists, ran on a real
-// branch (merge with two parents), and used its tool from that branch.
-const agentTool = entries.find(
-  ([, d]) =>
-    !isCode(d) &&
-    typeof d.body === 'string' &&
+// 4–6. A prose agent holding the search tool exists, ran on a
+// real branch (merge with two parents), and used its tool from that branch.
+// Holding a tool is structural: the search cell sits in the agent's stretch.
+const agentTool = entries.find(([n]) => {
+  const p = images.get(n)
+  return (
+    p !== undefined &&
+    p.text !== '' &&
+    !p.text.startsWith('#!') &&
     searchTool !== undefined &&
-    toolsOf(d).includes(searchTool),
-)?.[0]
-check('a research agent is mounted (prompt body over the search tool)', agentTool !== undefined, agentTool ?? '')
+    searchTool in p.tools
+  )
+})?.[0]
+check('a research agent is in the table (prose over the search tool)', agentTool !== undefined, agentTool ?? '')
 const agentCalls = agentTool ? named(agentTool) : []
 const agentResults = blocks.filter((b) => b.type === 'result' && b.payload?.name === agentTool)
 check(

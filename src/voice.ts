@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws'
 
 import type { Block, Hash } from './core/block.ts'
-import type { Machine } from './core/kernel.ts'
+import type { Machine } from './core/machine.ts'
 import type { Redactor } from './core/ports.ts'
 import { Branch } from './core/tape.ts'
 import { BUDGETS, stringify, transcript } from './core/view.ts'
@@ -13,12 +13,12 @@ import { BUDGETS, stringify, transcript } from './core/view.ts'
  * the session exactly as §4 prescribes: an external source with internal
  * state that periodically commits blocks to the tape. Utterances become
  * blocks; audio frames never do. Nothing here touches the waist: no new
- * block type, no new gate, no kernel change.
+ * block type, no new systool, no core change.
  *
  * A CALL IS A LINE — the §6 calling convention, applied by the port. And
  * DIALING IS A TOOL: `voice_call` in the genesis inventory, a code body whose
  * interpreter is the "voice" device on the peripheral bus (`#!voice`) and
- * whose program is the voice's standing instruction — the persona lives on
+ * whose text is the voice's standing instruction — the persona lives on
  * the tape, machine-revisable, and the realtime model's image assembles
  * from the tape exactly as any model's does. The button, the agent's own
  * decision and a typed "call me" are one path: invoking the tool. Dialing
@@ -45,13 +45,13 @@ import { BUDGETS, stringify, transcript } from './core/view.ts'
  *                     observes its own line (§7: output is reading)
  * - hang            → a `result` on main, second parent the call line's tip —
  *                     the screen completes; the line lives on by name
- * - which model     → a `config/voice` mount on the call line, change-gated
- *                     like the kernel's own `config/model` — provenance
+ * - which model     → a `config/voice` cell on the call line, change-gated
+ *                     like the core's own `config/model` — provenance
  *                     scoped to the line it describes
  */
 
 // ── the live port: what the organ speaks with any realtime dialect ──────────
-// Port-plane contract, deliberately not in core/ports.ts: the kernel never
+// Port-plane contract, deliberately not in core/ports.ts: the core never
 // streams, so the waist never learns these shapes.
 
 export type VoiceEvent =
@@ -110,7 +110,7 @@ export type Voice = {
 // working tools never ride the line: the session holds exactly one hand, and
 // it routes the ask to the machine — whose reply is dressed back to be
 // spoken. The hand is the ABI of being a voice and stays in the driver; the
-// PERSONA is the call tool's body on the tape — never a constant here.
+// PERSONA is the call tool's text on the tape — never a constant here.
 
 const BYE: VoiceTool = {
   name: 'bye',
@@ -176,7 +176,7 @@ export type VoiceOrgan = {
    * here. Opens the call line at once — the ring is tape state — and
    * returns; the vendor leg waits for a display to attach its microphone.
    */
-  dial(body: string, args: Record<string, unknown>): Promise<string>
+  dial(text: string, args: Record<string, unknown>): Promise<string>
   /** The door: a display attaches the media path to the ringing line here. */
   connection(ws: WebSocket, url: URL): void
   /** The user refused the ring: it folds back as a declined result. */
@@ -216,7 +216,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     callId: string
     lineName: string
     line: Branch
-    /** The call tool's program — the body past its shebang. */
+    /** The call tool's text past its shebang — the voice's instruction. */
     instruction: string
     language?: string
     timer: ReturnType<typeof setTimeout>
@@ -238,13 +238,13 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     if (voice.voice) cfg.voice = voice.voice
     let prior: unknown
     for (const b of machine.tape.chain(line.tip)) {
-      if (b.type === 'mount' && b.payload?.region === 'config' && b.payload?.key === 'voice') {
+      if (b.type === 'set' && b.payload?.key === 'config/voice') {
         prior = b.payload.value
         break
       }
     }
     if (JSON.stringify(prior) !== JSON.stringify(cfg))
-      line.append('mount', { region: 'config', key: 'voice', value: cfg }, 'port')
+      line.append('set', { key: 'config/voice', value: cfg }, 'port')
   }
 
   /** An unanswered or refused ring folds back the way every call does. */
@@ -269,13 +269,13 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
    * past its shebang: the voice's image assembles from the tape, the way
    * every model's does. The vendor leg waits for the pickup.
    */
-  const dial = async (body: string, args: Record<string, unknown>): Promise<string> => {
+  const dial = async (text: string, args: Record<string, unknown>): Promise<string> => {
     if (live) return 'a call is already live — one line at a time'
     if (ring) return `the call is already ringing on "${ring.lineName}" — waiting for a pickup`
-    const nl = body.indexOf('\n')
-    const instruction = (nl < 0 ? '' : body.slice(nl + 1)).trim()
+    const nl = text.indexOf('\n')
+    const instruction = (nl < 0 ? '' : text.slice(nl + 1)).trim()
     if (!instruction)
-      return 'fault: voice_call has no program past its shebang — the voice would join with no instruction'
+      return 'fault: voice_call has no text past its shebang — the voice would join with no instruction'
     const language =
       typeof args.language === 'string' && args.language ? String(args.language) : undefined
     const dialed: Record<string, unknown> = { model: voice.id }
@@ -395,7 +395,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       if (!covered.length) return
       // The report's words are the tape's, not a return value: the newest
       // machine reply on main — right even when the covering turn was woken
-      // from inside the kernel. No words newer than the asks yet? They stay
+      // from inside the core. No words newer than the asks yet? They stay
       // pending; a later turn settles them.
       let reply: Block | undefined
       for (const b of machine.tape.chain(machine.main.tip)) {
@@ -514,7 +514,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       },
     }
 
-    // The voice's image, assembled from the tape: the call tool's body is
+    // The voice's image, assembled from the tape: the call tool's text is
     // the instruction, the conversation tail is the context — nothing about
     // this call lives anywhere but the tape and the wire below it.
     const language = dialedLanguage ?? url.searchParams.get('lang') ?? undefined

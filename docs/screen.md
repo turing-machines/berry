@@ -36,7 +36,7 @@ deliberate subset that can become literal A2UI when it freezes.
 ## 2. The tape contract
 
 Everything below is convention above the waist — refs, blocks, and steps the
-kernel already has. No new gate, no new block type.
+core already has. No new systool, no new block type.
 
 **A surface is self-declaring content.** An interface is a block whose
 payload says so itself — a full HTML page or a `{"surface"}` spec. The
@@ -144,15 +144,15 @@ block in place — face or card — and shows in the transcript as
 `⊕ screen updated`; a surface-called tool may return one, or a patch, and
 the screen follows.
 
-**Surface-called tools.** A descriptor may declare `"visibility": ["model",
+**Surface-called tools.** A tools cell value may declare `"visibility": ["model",
 "surface"]`; absent means model-only. A tool visible to `surface` answers
 screen events directly: an event whose action is `{"call": "name", "args":
-{...}}` is executed by the port through the kernel's dispatch — no model
+{...}}` is executed by the port through the core's dispatch — no model
 step runs, the call and result land on the main line, and args are the
 event's `data` overridden by explicit `args`. Gates are never
 surface-callable. A tool not visible to `model` is projected by the image
 but neither declared to nor callable from a step — the MCP Apps visibility
-split, expressed as a descriptor field. A surface tool that answers with a
+split, expressed as a field of the cell value. A surface tool that answers with a
 data patch is a surface that updates itself without spending a model step.
 
 ## 4. Displays are devices
@@ -219,7 +219,7 @@ projections (§4); a **screen** is the projection of one line of the tape.
   transcript; the screen stays on the tape, reopenable forever — screens are
   history, not ephemera.
 
-The client derives all of it from `parents[]`, with no kernel support: a
+The client derives all of it from `parents[]`, with no core support: a
 block belongs to the line of its first parent; the one seam is the **branch
 seed** — a `user`-typed args block whose author is not the outside user and
 whose first parent is a `call` block — which opens a line; a `result`
@@ -233,7 +233,7 @@ screen, exactly as not every process gets a terminal.
 
 ### The port protocol
 
-What a display speaks with the kernel — the whole of it:
+What a display speaks with the core — the whole of it:
 
 | Channel | Shape |
 |---|---|
@@ -267,7 +267,7 @@ prefixes nested calls) — a compositor degraded to one dimension.
 
 ## 6. What stays out
 
-- **No UI protocol in the kernel** (§11). The kernel gained nothing here: a
+- **No UI protocol in the core** (§11). The core gained nothing here: a
   surface is a ref, a spec is a block, an action is a step — and a
   surface-called tool is the same dispatch entered from the port.
 - **No streaming machinery** in v1: a surface arrives as one block. The flat
@@ -293,4 +293,4 @@ prefixes nested calls) — a compositor degraded to one dimension.
    browser-class screens.
 3. A GL/native peripheral display: same contract — self-declaring content,
    a port-published catalog of its own — the proof that the base was laid
-   right. (Display-published catalogs shipped: the port mounts `displays`.)
+   right. (Display-published catalogs shipped: the port sets `system/displays`.)

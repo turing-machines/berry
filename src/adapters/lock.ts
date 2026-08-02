@@ -2,7 +2,7 @@ import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:f
 
 /**
  * One writer per tape. The lock is a pid file beside the tape — the exact
- * discipline of git's index.lock: a second kernel refuses to start and is
+ * discipline of git's index.lock: a second core refuses to start and is
  * pointed at the port instead; a lock left by a dead process is taken over.
  */
 export function lockTape(tapeFile: string): void {
@@ -12,9 +12,10 @@ export function lockTape(tapeFile: string): void {
   } catch (e: any) {
     if (e?.code !== 'EEXIST') throw e
     const holder = Number(readFileSync(file, 'utf8').trim())
+    if (holder === process.pid) return // ours already — the same core re-wiring
     if (holder && alive(holder))
       throw new Error(
-        `tape ${tapeFile} is held by process ${holder} — one kernel per tape; talk to its port instead`,
+        `tape ${tapeFile} is held by process ${holder} — one core per tape; talk to its port instead`,
       )
     unlinkSync(file) // the holder is dead; the lock is stale
     acquire(file)

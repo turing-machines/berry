@@ -10,11 +10,12 @@ import { redact } from '../src/adapters/env.ts'
 import { geminiVoice, type GeminiConnect } from '../src/adapters/gemini-live.ts'
 import { JsonlStore } from '../src/adapters/jsonl-store.ts'
 import { FsRefStore } from '../src/adapters/refs.ts'
+import { readSeed } from '../src/adapters/seed.ts'
 import { sha256 } from '../src/adapters/sha256.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
 import { boot } from '../src/core/genesis.ts'
-import { Machine } from '../src/core/kernel.ts'
-import type { Model, StepInput, StepOutput } from '../src/core/ports.ts'
+import { Machine } from '../src/core/machine.ts'
+import type { Model, Context, StepOutput } from '../src/core/ports.ts'
 import { Tape } from '../src/core/tape.ts'
 import { voiceDoor, type Voice, type VoiceInput, type VoiceJob, type VoiceWires } from '../src/voice.ts'
 
@@ -36,7 +37,7 @@ let lineName = '' // set once the dial opens the call line; the dispatcher aims 
 let mainSteps = 0
 const model: Model = {
   id: 'scripted',
-  async complete(input: StepInput): Promise<StepOutput> {
+  async complete(input: Context): Promise<StepOutput> {
     if (input.system.startsWith('You are a poster finder'))
       return { text: 'found three posters', calls: [] }
     assert.ok(input.system.includes('You are berry'), 'the task turn runs on the machine itself')
@@ -44,17 +45,14 @@ const model: Model = {
     if (mainSteps === 1) return { text: 'the site stands — built and served', calls: [] }
     if (mainSteps === 2) return { text: 'the second report', calls: [] }
     if (mainSteps === 3)
-      // The dispatcher shape: mount the worker, spawn it with deliver aimed
-      // at the call line, then report the start in one line.
+      // The dispatcher shape: say the worker's text, name it, and spawn
+      // the name with deliver aimed at the call line — the disk runs
+      // without a table entry.
       return {
-        text: '',
+        text: 'You are a poster finder.',
         calls: [
-          call('m1', 'mount', {
-            region: 'tools',
-            key: 'poster',
-            value: { description: 'find posters', params: {}, body: 'You are a poster finder.' },
-          }),
-          call('s1', 'spawn', { tool: 'poster', name: 'posters', deliver: lineName }),
+          call('r1', 'sys_ref', { name: 'poster' }),
+          call('s1', 'sys_spawn', { at: 'poster', name: 'posters', deliver: lineName }),
         ],
       }
     if (mainSteps === 4) return { text: 'started the poster job', calls: [] }
@@ -64,16 +62,20 @@ const model: Model = {
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-voice-smoke-'))
 const file = join(dir, 'tape.jsonl')
-const tape = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+const tape = new Tape(
+  new JsonlStore(file),
+  sha256,
+  new FsRefStore(file + '.refs'),
+  new FsBlobStore(file + '.blobs'),
+)
 const devices = new Map<string, DeviceRun>()
 const machine = new Machine({
   tape,
-  blobs: new FsBlobStore(file + '.blobs'),
   model,
   peripheral: new DeviceBus(new ShellPeripheral(join(dir, '.berry')), devices),
   redact,
 })
-boot(machine.main)
+boot(machine.main, readSeed(new URL('../seed', import.meta.url).pathname))
 
 // The port's inbox, miniature — the reactive law included: wakes carry no
 // identity, and a turn is earned only by unseen input past machine.saw.
@@ -127,7 +129,7 @@ const fakeVoice: Voice = {
     connects++
     assert.ok(
       opts.system.includes('voice of berry'),
-      'the instruction is the tool body — the voice image assembles from the tape',
+      'the instruction is the tool text — the voice image assembles from the tape',
     )
     assert.deepEqual(
       opts.tools.map((t) => t.name),
@@ -178,7 +180,7 @@ devices.set('voice', door.dial)
 tape.onAppend = (b) => door.onBlock(b)
 
 // Dialing is a tool: the button is a surface call, the agent a step — one
-// path through the kernel's own dispatch to the voice device on the bus.
+// path through the core's own dispatch to the voice device on the bus.
 // The ring opens the line on the tape; the vendor leg waits for the pickup.
 const rang = await machine.invoke('voice_call', { language: 'en-US' })
 assert.ok(rang.includes('ringing'), 'voice_call rings')
@@ -203,7 +205,7 @@ assert.ok(jsonSent().some((m) => m.type === 'ready' && m.rate.hear === 16000), '
 const seed = tape.blocks.find((b) => b.type === 'user' && b.by === 'port' && b.parents[0] === site.hash)!
 assert.ok(seed, 'the seed opens the screen: user-typed, not by the outside user, parented at the call')
 const voiceCfg = tape.blocks.find(
-  (b) => b.type === 'mount' && b.payload?.region === 'config' && b.payload?.key === 'voice',
+  (b) => b.type === 'set' && b.payload?.key === 'config/voice',
 )!
 assert.equal(voiceCfg.by, 'port')
 assert.equal(voiceCfg.parents[0], seed.hash, 'provenance is scoped to the call line')
@@ -290,7 +292,7 @@ assert.equal(sessionSent.filter((i) => i.kind === 'text').length, dressed, 'the 
 wires.event({ kind: 'turn', open: false })
 assert.equal(sessionSent.filter((i) => i.kind === 'text').length, dressed + 1, 'the turn close speaks it')
 
-// Dispatch: the machine mounts the worker, spawns it with deliver aimed at
+// Dispatch: the machine names the worker, spawns it with deliver aimed at
 // the call line, and reports the start; the job's reply lands on the line
 // by itself and the observer speaks it — no machine turn wakes for it.
 wires.event({ kind: 'ask', id: 'a3', name: 'task', input: { text: 'find posters' } })

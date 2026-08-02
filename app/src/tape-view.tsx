@@ -12,6 +12,7 @@ import {
 import type { Block } from './machine'
 import type { Screens } from './screens'
 import { Feed, type FeedHandle } from './feed'
+import { http } from './net'
 import { C, mono } from './theme'
 
 /**
@@ -27,7 +28,7 @@ const TYPE: Record<string, { mark: string; color: string }> = {
   assistant: { mark: 'A', color: '#15803d' },
   call: { mark: '→', color: '#0e7490' },
   result: { mark: '←', color: '#64748b' },
-  mount: { mark: '⊕', color: '#7c3aed' },
+  set: { mark: '⊕', color: '#7c3aed' },
   ref: { mark: '⊗', color: '#c2410c' },
   data: { mark: 'D', color: '#b91c1c' },
 }
@@ -44,8 +45,8 @@ function summary(b: Block): string {
   const p = b.payload
   if (b.type === 'call') return `${p?.name}(${oneLine(p?.args ?? '', 70)})`
   if (b.type === 'result') return `${p?.name} ← ${oneLine(p?.output ?? '', 70)}`
-  if (b.type === 'mount')
-    return `${p?.region}/${p?.key}${p?.value == null ? ' (removed)' : ''}`
+  if (b.type === 'set')
+    return `${p?.key}${p?.value == null ? ' (cleared)' : ''}`
   if (b.type === 'ref') return `${p?.name} → ${String(p?.at ?? '').slice(0, 8)}`
   if (b.type === 'data') return `${p?.media ?? 'bytes'}, ${p?.size ?? '?'} b`
   return oneLine(p, 90)
@@ -163,6 +164,29 @@ export function TapeView({
       </View>
       <Pressable onPress={() => copy(sel.hash)}>
         <Text style={s.hashFull}>{sel.hash} ⧉</Text>
+      </Pressable>
+      {/* The operator's hard reset: rewind the machine to this block. The
+          server refuses unless quiescent; on success it re-snapshots every
+          display — this list rebuilds itself from the fresh state. */}
+      <Pressable
+        onPress={() => {
+          const ok = (globalThis as any).confirm?.(
+            `Reset the machine to ${sel.hash.slice(0, 12)}?\n\nEvery block, name and blob after it is discarded — like git reset --hard.`,
+          )
+          if (!ok) return
+          void fetch(`${http()}/reset`, { method: 'POST', body: JSON.stringify({ at: sel.hash }) })
+            .then(async (r) => {
+              if (r.ok) {
+                setSelected(null)
+                return
+              }
+              const e = await r.json().catch(() => ({} as any))
+              ;(globalThis as any).alert?.(e.error ?? `reset failed (${r.status})`)
+            })
+            .catch(() => (globalThis as any).alert?.('reset failed — no connection'))
+        }}
+      >
+        <Text style={s.reset}>⟲ reset the machine to this block</Text>
       </Pressable>
       {(refsAt.get(sel.hash) ?? []).map((n) => (
         <Text key={n} style={s.refChipBig}>{`⊗ ${n}`}</Text>
@@ -356,6 +380,7 @@ const s = StyleSheet.create({
   dOwner: { color: C.dim, fontSize: 12, fontFamily: mono },
   close: { color: C.dim, fontSize: 14 },
   hashFull: { color: C.accent, fontSize: 12, fontFamily: mono },
+  reset: { color: C.down, fontSize: 12, fontFamily: mono, marginTop: 2 },
   refChipBig: { color: C.accent, fontSize: 12, fontFamily: mono },
   section: {
     color: C.dim,

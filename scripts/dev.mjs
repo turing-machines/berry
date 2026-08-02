@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One command to bring the machine up: free the ports, start the kernel
+ * One command to bring the machine up: free the ports, start the core
  * server, start the Expo client, and take everything down together.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -85,9 +85,9 @@ if (process.argv.includes('--fresh')) {
   }
   if (existsSync(work)) {
     rmSync(work, { recursive: true, force: true })
-    console.log(c.dim('  wiped .berry (the tools it had written, and their working directory)'))
+    console.log(c.dim('  wiped .berry (its seed, the tools it had written, and their working directory)'))
   }
-  console.log(c.dim('  the machine will boot from genesis'))
+  console.log(c.dim('  the machine will boot from the stock seed'))
 }
 
 freePort(BERRY_PORT)
@@ -150,7 +150,7 @@ process.on('exit', () => {
   }
 })
 
-start('kernel', process.execPath, ['--env-file=.env', 'src/server.ts'])
+start('core', process.execPath, ['--env-file=.env', 'src/server.ts'])
 start('expo', 'npx', ['expo', 'start'], {
   cwd: join(ROOT, 'app'),
   stdio: ['inherit', 'inherit', 'inherit'], // expo's interactive keys need stdin
@@ -179,7 +179,7 @@ function banner() {
       c.bold('  berry is up'),
       `    ${c.dim('chat  ')} ${c.bold(`http://localhost:${METRO_PORT}`)}  ${c.dim('← open in a browser (press w)')}`,
       `    ${c.dim('phone ')} exp://${lan}:${METRO_PORT}  ${c.dim('← Expo Go, same network')}`,
-      `    ${c.dim('kernel')} ws://localhost:${BERRY_PORT}  ${c.dim(`· http://localhost:${BERRY_PORT}/state`)}`,
+      `    ${c.dim('core')} ws://localhost:${BERRY_PORT}  ${c.dim(`· http://localhost:${BERRY_PORT}/state`)}`,
       '',
     ].join('\n'),
   )

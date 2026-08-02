@@ -60,7 +60,7 @@ const item = (b: Block, budget: number): TranscriptItem | null => {
       ...(blob ? { blob } : {}),
     }
   }
-  return null // mount and ref blocks are acts, not conversation
+  return null // set and ref blocks are acts, not conversation
 }
 
 /**
@@ -95,19 +95,6 @@ export function transcript(
   // A result whose call fell outside the window would be an orphan.
   while (items[0]?.kind === 'result') items.shift()
   return items
-}
-
-/**
- * Substitute ${param} in a prompt body. Case-insensitive on purpose: code
- * bodies see params upper-cased as env vars, and models write ${TOPIC} for a
- * param named "topic" — matching loosely removes silently empty substitutions.
- */
-export function substitute(body: string, args: Record<string, unknown>): string {
-  const lower = new Map(Object.entries(args).map(([k, v]) => [k.toLowerCase(), v]))
-  return body.replace(/\$\{(\w+)\}/g, (whole, key: string) => {
-    const value = args[key] ?? lower.get(key.toLowerCase())
-    return value === undefined ? whole : String(value)
-  })
 }
 
 export const stringify = (v: unknown): string =>

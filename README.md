@@ -4,7 +4,7 @@ A language computer. Its processor is a model, its memory is a tape of
 immutable blocks, and its only instruction is a step. Everything else — the
 classical computer, the network, the screen — is peripheral hardware.
 
-It boots into a single agent with six gates and a four-tool inventory —
+It boots into a single agent with six systools and a small instrument set —
 `bash` plus the file tools over the peripheral computer. Every other tool it
 will ever have, you grow from the chat.
 
@@ -14,8 +14,8 @@ See [docs/concept.md](docs/concept.md) for the architecture, and
 ## Run
 
 ```bash
-npm run setup     # once: installs kernel and client dependencies
-npm run dev       # frees the ports, starts the kernel and the Expo client
+npm run setup     # once: installs core and client dependencies
+npm run dev       # frees the ports, starts the core and the Expo client
 npm run dev:fresh # the same, but wipes the tape first — a machine born again
 ```
 
@@ -25,19 +25,19 @@ It prints where to reach the machine:
   berry is up
     chat   http://localhost:8081      ← open in a browser (press w)
     phone  exp://<lan-ip>:8081        ← Expo Go, same network
-    kernel ws://localhost:7777        · http://localhost:7777/state
+    core ws://localhost:7777        · http://localhost:7777/state
 ```
 
-`.env` must contain `OPENROUTER_API_KEY`. The model defaults to
-`minimax/minimax-m3` and is overridden with `BERRY_MODEL`.
+`.env` must contain `OPENROUTER_API_KEY`. The model is overridden with
+`BERRY_MODEL`; a voice model attaches with `GEMINI_API_KEY`.
 
-The client finds the kernel on its own — from the page host on web, from the
+The client finds the core on its own — from the page host on web, from the
 Expo dev host on a device. Override with `EXPO_PUBLIC_BERRY_URL` (needed when
 the device cannot route to the dev machine, e.g. across WSL's virtual network).
 
-Other entry points: `npm run server` (kernel alone), `npm run app` (client
+Other entry points: `npm run server` (core alone), `npm run app` (client
 alone), `npm run cli` (a terminal chat over the port — needs a running
-kernel).
+core), `npm run smoke` (the offline spec: the machine on a scripted model).
 
 ## The machine
 
@@ -45,15 +45,18 @@ kernel).
 src/core/       the machine itself — pure logic, no platform APIs (ports to Rust as-is)
   block.ts        the data model: blocks, and the first-parent rule
   tape.ts         the tape (a Merkle DAG) and Branch — the mutable ref over it
-  image.ts        the image: prompt + descriptor table, folded along a branch
-  view.ts         the view: window budget, clipping, transcripts
-  kernel.ts       the five gates, dispatch, the calling convention, the step loop
-  genesis.ts      the seed: the machine's system prompt, and the first thing it can rewrite
+  image.ts        the image: cells folded along a line; the image at an entry point
+  view.ts         the context: window budget, clipping, transcripts
+  machine.ts       the six systools, dispatch, the calling convention, the step loop
+  genesis.ts      boot: only the systools live in code — the rest lands from the seed, put/ref/set
   ports.ts        the interfaces the core needs filled: Model, Peripheral, BlockStore
 src/adapters/   what fills the ports on Node
-  openrouter.ts   the provider driver: plugs a model into the Model port (swap to change provider)
+  openrouter.ts   the provider driver: renders the context into the wire, like a chat template
   shell.ts        the peripheral classical computer
-  jsonl-store.ts  the tape on disk; blobs.ts, refs.ts, sha256.ts, env.ts
+  seed.ts         the seed on disk: stock files copied into the machine's home, read for boot
+  reset.ts        the operator's hard reset: truncate the tape, derive the rest
+  jsonl-store.ts  the tape on disk; blobs.ts, refs.ts, sha256.ts, env.ts, lock.ts
+seed/           the stock seed: the system prompt and the instruments, as plain editable files
 src/wiring.ts   the composition root: which adapter fills which port
 src/server.ts   the port: clients watch the tape and append to it
 src/main.ts     a terminal chat, no client needed
@@ -67,28 +70,34 @@ the caller's line, the callee steps on a branch forked there, and its result
 merges back as a block with two parents — the caller's line first, the
 callee's tip second. The call stack is the topology of the DAG.
 
-## The five gates
+## The six systools
 
 Everything the machine can do, it reaches through these — plus naming a tool,
-which *is* the call.
+which *is* the call. The `sys_` prefix marks them apart from every tool the
+machine builds for itself.
 
-| Gate | What it answers |
+| Systool | What it answers |
 |---|---|
-| `ref(name, at?)` | How is anything kept? A name that outlives the context window. |
-| `read(addr, depth?, from?)` | How is anything recovered? Any block by durable name, by the name of a mounted tool — that is how the machine inspects its own program — or by hash. Long content comes in pages. |
-| `mount(region, key, value)` | How does the machine change itself? Define a tool in the `tools` region, or add standing instructions in the `system` region. |
-| `put(file, name?, media?)` | How do bytes get onto the tape? A peripheral file's bytes move to a content-addressed blob store beside the tape — never through the model. |
-| `export(addr, file)` | How do bytes leave the tape? Written back to a peripheral file. |
+| `sys_ref(name, at?)` | How is anything kept? A durable name that outlives the context window. Names follow their ref; hashes pin. |
+| `sys_read(addr, depth?, from?)` | How is anything recovered? Any block by name or hash, paged. |
+| `sys_set(key, value?, at?)` | How does the machine change itself? One cell: `tools/<name>` declares a tool (the value is the schema a caller sees, `at` attaches the text that runs), `system/<key>` is standing text. No value clears the key. |
+| `sys_spawn(tool, args?, name?, deliver?)` | How does work detach? Any durable name or hash runs from the disk on its own named branch; the reply arrives as a message. |
+| `sys_put(file, media?)` | How do bytes get onto the tape? A peripheral file's bytes move to a content-addressed blob store beside the tape — never through the model. |
+| `sys_export(addr, file)` | How do bytes leave the tape? Written back to a peripheral file. |
 
-The window is bounded: a step sees the newest blocks that fit in a character
-budget, with oversized blocks clipped and a pointer to `read` the whole thing.
+The context is bounded: a step sees the newest blocks that fit a character
+budget, oversized blocks clipped with a pointer to `sys_read` the whole.
 Nothing is lost — only unseen.
 
-A tool's body decides which processor runs it: a body starting with `#!` is
-code and runs on the classical computer; any other body is a prompt and runs on
-the language processor. A tool is callable on the very next step after it is
-mounted — creation is installation.
+Everything that runs is text on a block. The text alone picks its processor
+at the moment it runs: text opening with `#!` — bare, or as the first
+`#!`-fenced block of a chat message — runs on the classical computer; any
+other text runs on the language processor with the call's args as its opening
+message. A tool is callable on the very next step after its cell is set —
+creation is installation.
 
-The tape is `tape.jsonl`. Delete it to boot a fresh machine. One kernel owns
-a tape at a time (a `.lock` file beside it enforces this); every other
-process — the app, the CLI — talks through the port.
+The tape is `tape.jsonl`. Delete it to boot a fresh machine, or reset to any
+block from the tape view — everything after it (blocks, names, blobs) is
+derived away, like `git reset --hard`. One core owns a tape at a time (a
+`.lock` file beside it enforces this); every other process — the app, the
+CLI — talks through the port.

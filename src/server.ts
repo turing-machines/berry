@@ -2,8 +2,9 @@ import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 
 import { redact } from './adapters/env.ts'
+import { resetTape } from './adapters/reset.ts'
 import { geminiVoice } from './adapters/gemini-live.ts'
-import { foldImage, isCode } from './core/image.ts'
+import { code, foldImage } from './core/image.ts'
 import { voiceDoor } from './voice.ts'
 import { createBerry } from './wiring.ts'
 
@@ -13,7 +14,7 @@ import { createBerry } from './wiring.ts'
  */
 
 const PORT = Number(process.env.BERRY_PORT ?? 7777)
-const { machine, tape, model, seeded, devices } = createBerry()
+let { machine, tape, model, seeded, devices, file } = createBerry()
 // The voice: a live speech device beside the port (docs/voice.md). Absent
 // without a key — a machine without a voice, not a broken one.
 const voice = geminiVoice()
@@ -26,14 +27,7 @@ const send = (ws: WebSocket, msg: unknown) => {
 }
 const broadcast = (msg: unknown) => clients.forEach((ws) => send(ws, msg))
 
-// Every block travels with its tape index, so a display can slot pages,
-// live appends, and single fetched blocks into one ordered projection.
-tape.onAppend = (block) => {
-  broadcast({ type: 'block', block, i: tape.blocks.length - 1 })
-  // The voice observes the tape like any display (§7: output is reading):
-  // what lands on a live call line gets spoken.
-  organ?.onBlock(block)
-}
+
 
 const state = () => {
   const img = foldImage(tape, machine.main.tip)
@@ -45,10 +39,14 @@ const state = () => {
     // lifecycle live on the tape; this is device state, like busy/idle.
     calling: organ?.status() ?? null,
     blocks: tape.blocks.length,
-    tools: Object.entries(img.tools).map(([name, d]) => ({
+    tools: Object.entries(img.tools).map(([name, e]) => ({
       name,
-      description: d.description ?? '',
-      kind: isCode(d) ? ('code' as const) : ('prompt' as const),
+      description: String((e.value as { description?: unknown } | null)?.description ?? ''),
+      kind: !e.at
+        ? ('systool' as const)
+        : code(machine.load(e.at).text)
+          ? ('code' as const)
+          : ('prompt' as const),
     })),
     names: Object.fromEntries(tape.refs),
   }
@@ -58,7 +56,7 @@ const state = () => {
  * Displays exist on the tape (§7: a device is description blocks plus a
  * driver): a display announces its own catalog when it attaches — kind,
  * vocabulary, viewport — and the port publishes the announcement, redacted
- * and size-capped, as the `displays` entry of the system region. The
+ * and size-capped, as the `system/displays` cell. The
  * vocabulary's single source is the renderer that implements it; the port
  * asserts nothing on a display's behalf, so a terminal teaches nothing.
  */
@@ -67,16 +65,16 @@ let announced: string | undefined
 /**
  * Geometry is volatile; capability is what the tape remembers. Window sizes
  * wobble across page loads, scrollbars and reconnects — comparing them
- * verbatim would mint a permanent mount block per wiggle.
+ * verbatim would mint a permanent cell per wiggle.
  */
 const sansViewport = (t: string) => t.replace(/viewport ≈\d+×\d+/g, 'viewport ≈?×?')
 
 function attachDisplay() {
   if (!announced || busy) return // the end of the running turn will catch up
   const img = foldImage(tape, machine.main.tip)
-  const current = img.system.get('displays')
+  const current = img.system.get('system/displays')
   if (current !== undefined && sansViewport(current) === sansViewport(announced)) return
-  machine.main.append('mount', { region: 'system', key: 'displays', value: announced }, 'port')
+  machine.main.append('set', { key: 'system/displays', value: announced }, 'port')
 }
 
 /**
@@ -159,7 +157,7 @@ async function work() {
       if (call) {
         // A surface call runs without a model step — unless it faults: a
         // broken button is the machine's problem, so the fault wakes it to
-        // repair the surface (mount the tool, send an update).
+        // repair the surface (set the tool, send an update).
         const out = await machine.invoke(call.name, call.args)
         if (out.startsWith('fault:')) await machine.turn()
       } else {
@@ -191,6 +189,48 @@ const http = createServer((req, res) => {
   if (req.url === '/state') {
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify(state()))
+    return
+  }
+  // The operator's hard reset: rewind the world to a chosen block. The
+  // tape file is the single source of truth — resetTape truncates it and
+  // derives refs and blobs from what survives; then the whole in-memory
+  // world is rebuilt from the files and every display restarts from a
+  // fresh snapshot. Taken only at quiescence: a running turn, live jobs
+  // or a live call refuse the rewind instead of racing it.
+  if (req.method === 'POST' && req.url === '/reset') {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json')
+      const why = busy
+        ? 'a turn is running'
+        : inbox.length
+          ? 'the inbox is not empty'
+          : machine.jobs.length
+            ? `jobs running: ${machine.jobs.join(', ')}`
+            : organ?.status().live || organ?.status().ringing
+              ? 'a call is live'
+              : null
+      if (why) {
+        res.statusCode = 409
+        res.end(JSON.stringify({ error: `reset refused — ${why}` }))
+        return
+      }
+      try {
+        const at = String(JSON.parse(Buffer.concat(chunks).toString() || '{}').at ?? '')
+        const stats = resetTape(file, at)
+        ;({ machine, tape, seeded, devices } = createBerry())
+        organ = wire()
+        clients.forEach((ws) => hello(ws))
+        console.log(
+          `reset → ${at.slice(0, 12)}: ${stats.dropped} blocks dropped, ${stats.swept} blobs swept`,
+        )
+        res.end(JSON.stringify({ ok: true, ...stats }))
+      } catch (e: any) {
+        res.statusCode = 400
+        res.end(JSON.stringify({ error: String(e?.message ?? e) }))
+      }
+    })
     return
   }
   // The user refuses a ring: device control, the wire's ephemera — the
@@ -290,32 +330,56 @@ const http = createServer((req, res) => {
  */
 const wss = new WebSocketServer({ noServer: true })
 const voiceWss = new WebSocketServer({ noServer: true })
-const organ = voice
-  ? voiceDoor({ machine, voice, redact, enqueue, changed: () => broadcast(state()) })
-  : undefined
-// The voice attaches to the device bus: voice_call's #!voice body runs here.
-if (organ) devices.set('voice', organ.dial)
+
+/**
+ * Wire the world above the tape: the observer feed and the voice organ.
+ * Called at boot and again after a reset — everything here is DERIVED
+ * from the current machine/tape, so a rebuilt world re-wires the same way.
+ */
+function wire() {
+  // Every block travels with its tape index, so a display can slot pages,
+  // live appends, and single fetched blocks into one ordered projection.
+  tape.onAppend = (block) => {
+    broadcast({ type: 'block', block, i: tape.blocks.length - 1 })
+    // The voice observes the tape like any display (§7: output is reading):
+    // what lands on a live call line gets spoken.
+    organ?.onBlock(block)
+  }
+  const o = voice
+    ? voiceDoor({ machine, voice, redact, enqueue, changed: () => broadcast(state()) })
+    : undefined
+  // The voice attaches to the device bus: voice_call's #!voice text runs here.
+  if (o) devices.set('voice', o.dial)
+  return o
+}
+let organ = wire()
 
 http.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://berry')
   if (url.pathname === '/voice') {
-    if (!organ) {
+    const o = organ
+    if (!o) {
       socket.destroy()
       return
     }
-    voiceWss.handleUpgrade(req, socket, head, (ws) => organ.connection(ws, url))
+    voiceWss.handleUpgrade(req, socket, head, (ws) => o.connection(ws, url))
     return
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
 })
 
+/** The full snapshot a display starts from — at connect, and after a reset. */
+const hello = (ws: WebSocket) => {
+  const history = tape.blocks.slice(-300)
+  send(ws, { ...state(), history, historyStart: tape.blocks.length - history.length })
+  send(ws, { type: busy ? 'busy' : 'idle' })
+}
+
 wss.on('connection', (ws) => {
   clients.add(ws)
   // The client is a projection of the tape: it replays the recent tail, then
   // watches it grow. (The model's own window is a different, narrower view.)
-  const history = tape.blocks.slice(-300)
-  send(ws, { ...state(), history, historyStart: tape.blocks.length - history.length })
-  send(ws, { type: busy ? 'busy' : 'idle' })
+  hello(ws)
 
   ws.on('message', async (raw) => {
     let msg: any
@@ -344,7 +408,7 @@ wss.on('connection', (ws) => {
 http.listen(PORT, () => {
   const s = state()
   console.log(
-    `berry listening on :${PORT}  [${s.model}]  ${s.blocks} blocks, ${s.tools.length} mounted tools`,
+    `berry listening on :${PORT}  [${s.model}]  ${s.blocks} blocks, ${s.tools.length} tools in the table`,
   )
 })
 

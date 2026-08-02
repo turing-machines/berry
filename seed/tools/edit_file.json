@@ -1,0 +1,9 @@
+{
+  "description": "Replace exact text in a file — the precise way to change it. Read the file first; copy \"old\" verbatim from read_file output, stripping the line-number prefix — whitespace must match. \"old\" must match exactly one place: on several matches add surrounding context, or pass all=true. Prints a numbered snippet around the change — no need to re-read. Python files are syntax-checked: an edit introducing a syntax error is rejected, file unchanged.",
+  "params": {
+    "file": "path, relative to the working directory",
+    "old": "the exact existing text to replace",
+    "new": "the replacement text; an empty string deletes",
+    "all": "optional: \"true\" replaces every match (default: exactly one unique match)"
+  }
+}

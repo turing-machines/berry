@@ -93,7 +93,9 @@ function RowBody({
       </View>
     )
 
-  if (block.type === 'assistant')
+  if (block.type === 'assistant') {
+    // The seed is systool level: core texts never draw.
+    if (block.by === 'core') return null
     return (
       <View style={[s.bubble, s.assistant]}>
         {/* berry speaks unsigned. */}
@@ -101,6 +103,7 @@ function RowBody({
         <Md>{String(block.payload).trim()}</Md>
       </View>
     )
+  }
 
   if (block.type === 'call')
     return (
@@ -119,25 +122,26 @@ function RowBody({
       </Text>
     )
 
-  if (block.type === 'mount') {
-    const { region, key, value } = block.payload
-    // Kernel mounts are the seed landing at boot — real, but routine.
-    if (block.by === 'kernel')
-      return <Text style={s.trace}>{`· seed ${region}/${key}`}</Text>
+  if (block.type === 'set') {
+    // The seed is systool level: core cells never draw.
+    if (block.by === 'core') return null
+    const { key, value } = block.payload
     return (
       <Text style={[s.trace, { color: C.accent }]}>
-        {value == null ? '⊖ unmounted ' : '⊕ mounted '}
-        {region}/{key}
+        {value == null ? '⊖ cleared ' : '⊕ '}
+        {key}
       </Text>
     )
   }
 
-  if (block.type === 'ref')
+  if (block.type === 'ref') {
+    if (block.by === 'core') return null
     return (
       <Text style={[s.trace, { color: C.accent }]}>
         {`⊗ ${block.payload.name} → ${block.payload.at}`}
       </Text>
     )
+  }
 
   return null
 }
@@ -218,7 +222,7 @@ function Tiles({
 
 /**
  * A screen's handle, sitting in the caller's transcript where the call
- * happened — the way a taskbar entry stands for a running program.
+ * happened — the way a taskbar entry stands for a running app.
  */
 function ScreenChip({ screen, onOpen }: { screen: Screen; onOpen: (id: string) => void }) {
   return (

@@ -7,11 +7,12 @@ import { JsonlStore } from './adapters/jsonl-store.ts'
 import { lockTape } from './adapters/lock.ts'
 import { FsRefStore } from './adapters/refs.ts'
 import { OpenRouterProvider } from './adapters/openrouter.ts'
+import { materializeSeed, readSeed } from './adapters/seed.ts'
 import { sha256 } from './adapters/sha256.ts'
 import { ShellPeripheral } from './adapters/shell.ts'
 import { boot } from './core/genesis.ts'
-import { Machine } from './core/kernel.ts'
-import type { StepInput, Trace } from './core/ports.ts'
+import { Machine } from './core/machine.ts'
+import type { Context, Trace } from './core/ports.ts'
 import { Tape } from './core/tape.ts'
 import { stringify } from './core/view.ts'
 
@@ -28,7 +29,7 @@ const summarize = (args: Record<string, unknown>) =>
     .join(', ')
 
 export const consoleTrace: Trace = {
-  step(i: number, input: StepInput) {
+  step(i: number, input: Context) {
     const size = Math.round(JSON.stringify(input).length / 1024)
     console.log(dim(`  [step ${i}: ${input.transcript.length} items, ${size}KB]`))
   },
@@ -47,32 +48,42 @@ export type Berry = {
   seeded: number
   /** The device bus registry: the port plugs hardware in here (hot-plug). */
   devices: Map<string, DeviceRun>
+  /** The tape file — the single source of truth the whole world derives from. */
+  file: string
 }
 
 export function createBerry(
   opts: { tapeFile?: string; workRoot?: string; quiet?: boolean } = {},
 ): Berry {
   const file = opts.tapeFile ?? process.env.BERRY_TAPE ?? join(process.cwd(), 'tape.jsonl')
+  const home = opts.workRoot ?? join(process.cwd(), '.berry')
 
-  // One kernel per tape; every other process talks through the port.
+  // One core per tape; every other process talks through the port.
   lockTape(file)
 
-  const tape = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+  const tape = new Tape(
+    new JsonlStore(file),
+    sha256,
+    new FsRefStore(file + '.refs'),
+    new FsBlobStore(file + '.blobs'),
+  )
   const model = new OpenRouterProvider()
   // The peripheral computer behind a device bus: a shebang naming attached
   // hardware (the voice) runs on that device; everything else is the shell.
   const devices = new Map<string, DeviceRun>()
   const machine = new Machine({
     tape,
-    blobs: new FsBlobStore(file + '.blobs'),
     model,
-    peripheral: new DeviceBus(new ShellPeripheral(opts.workRoot), devices),
+    peripheral: new DeviceBus(new ShellPeripheral(home), devices),
     redact,
     trace: opts.quiet ? {} : consoleTrace,
   })
 
-  // The reset vector. Everything after this, the machine grows itself.
-  const seeded = boot(machine.main)
+  // The reset vector, from disk: creating a machine lays the stock seed
+  // into its home as plain files, and boot lands whatever lies there on
+  // the tape — put, ref, set. Everything after this, the machine grows itself.
+  const seedDir = materializeSeed(new URL('../seed', import.meta.url).pathname, home)
+  const seeded = boot(machine.main, readSeed(seedDir))
 
-  return { machine, tape, model: model.id, seeded, devices }
+  return { machine, tape, model: model.id, seeded, devices, file }
 }

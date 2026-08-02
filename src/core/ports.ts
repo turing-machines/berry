@@ -39,28 +39,34 @@ export interface RefStore {
 /** Read access to the tape — what the pure folds and views consume. */
 export interface TapeReader {
   readonly blocks: readonly Block[]
+  /** Durable names — the fold needs them: a cell may hold an address. */
+  readonly refs: ReadonlyMap<string, Hash>
   get(hash: Hash): Block | undefined
   /** Walk the first-parent chain from a block, newest first. */
   chain(from?: Hash): Iterable<Block>
+  /**
+   * The text a block speaks: a string payload as written; a data block's
+   * bytes decoded, when the blob store holds them and they are UTF-8.
+   * A reader that could not follow a data block's reference would read
+   * only half the tape.
+   */
+  text(at: Hash): string | undefined
 }
 
 // ── the processor interface ──────────────────────────────────────────────────
-// The waist between the machine and any language model provider. The kernel
-// speaks these neutral shapes; the driver renders them into the provider's
-// wire format ("the tools array of an LLM API call is a rendered descriptor
-// table") and parses the response back.
+// The waist between the machine and any language model provider. The core
+// speaks these neutral shapes; the driver renders them into the wire — a
+// provider's tools array, an open model's <tools> text in the prompt — the
+// way a chat template does, and parses the response back.
 
-export type ParamDecl = {
-  description: string
-  kind?: 'string' | 'number' | 'object'
-  enum?: readonly string[]
-  optional?: boolean
-}
-
+/**
+ * A tool as declared to a step: the name, and the cell's value exactly as
+ * its author wrote it. The core does not read the value — schemas are
+ * content; whatever dialect a processor needs is the driver's rendering.
+ */
 export type ToolDecl = {
   name: string
-  description: string
-  params: Record<string, ParamDecl>
+  value: unknown
 }
 
 /** A tool invocation as the processor emitted it; args is the raw payload. */
@@ -73,13 +79,18 @@ export type TranscriptItem =
   | { kind: 'result'; id: string; tool: string; output: string }
   /**
    * A data block in the window: the text head always; media and the blob
-   * address when known. The kernel fills `bytes` (base64, memory only) for
+   * address when known. The core fills `bytes` (base64, memory only) for
    * the modalities the model declares — the step carries the pixels, the
    * tape only ever carries the address.
    */
   | { kind: 'data'; text: string; media?: string; blob?: string; bytes?: string }
 
-export type StepInput = {
+/**
+ * The context of one step: the image (standing text + table) and the
+ * window — what a processor actually sees, assembled at the step and
+ * thrown away. The driver renders it into its wire.
+ */
+export type Context = {
   system: string
   tools: ToolDecl[]
   transcript: TranscriptItem[]
@@ -87,7 +98,7 @@ export type StepInput = {
 
 export type StepOutput = { text: string; calls: Call[] }
 
-/** Everything that acts (§2): one step — context in, text and calls out. */
+/** Everything that acts (§2): one step — a context in, text and calls out. */
 export interface Model {
   /** Display / provenance name, e.g. the model id. */
   readonly id: string
@@ -95,12 +106,12 @@ export interface Model {
   readonly config?: Record<string, unknown>
   /** Media-type prefixes the model natively accepts ("image/", "audio/"); absent = text only. */
   readonly modalities?: string[]
-  complete(input: StepInput): Promise<StepOutput>
+  complete(context: Context): Promise<StepOutput>
 }
 
-/** The peripheral classical computer: runs a code body, returns its output. */
+/** The peripheral classical computer: runs a code text, returns its output. */
 export interface Peripheral {
-  run(tool: string, body: string, args: Record<string, unknown>): Promise<string>
+  run(tool: string, text: string, args: Record<string, unknown>): Promise<string>
   /**
    * DMA in: a peripheral file's bytes as base64, with the media type the
    * file's name implies (the adapter's knowledge — it owns the filesystem).
@@ -121,7 +132,7 @@ export type Redactor = (text: string) => string
 
 /** Observability. Everything optional; the core works silently without it. */
 export interface Trace {
-  step?(index: number, input: StepInput): void
+  step?(index: number, context: Context): void
   call?(depth: number, tool: string, args: Record<string, unknown>): void
   result?(depth: number, output: string): void
 }

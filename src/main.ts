@@ -4,8 +4,8 @@ import WebSocket from 'ws'
 
 /**
  * A terminal chat over the port. The CLI is a client like any other display:
- * it watches the tape through the kernel's port and appends through it —
- * never a second writer on the tape file (one kernel per tape).
+ * it watches the tape through the core's port and appends through it —
+ * never a second writer on the tape file (one core per tape).
  */
 
 type Block = { hash: string; type: string; payload: any; by: string }
@@ -56,13 +56,14 @@ ws.on('message', (raw) => {
 })
 
 function print(b: Block) {
+  if (b.by === 'core') return // the seed is systool level — never shown
   if (b.type === 'assistant') {
     const byline = b.by === 'berry' ? '' : dim(`[${b.by}] `)
     console.log(`\n${byline}${String(b.payload).trim()}\n`)
   } else if (b.type === 'call')
     console.log(dim(`  → ${b.payload.name}(${short(b.payload.args, 60)})`))
   else if (b.type === 'result') console.log(dim(`  ← ${short(b.payload.output, 100)}`))
-  else if (b.type === 'mount') console.log(dim(`  ⊕ ${b.payload.region}/${b.payload.key}`))
+  else if (b.type === 'set') console.log(dim(`  ⊕ ${b.payload.key}`))
   else if (b.type === 'ref') console.log(dim(`  ⊗ ${b.payload.name} → ${b.payload.at}`))
 }
 
@@ -71,7 +72,7 @@ onState = undefined
 
 console.log(
   `\x1b[1mberry\x1b[0m — a language computer  ` +
-    dim(`[${model}]  ${blocks.length} blocks replayed, ${tools.length} mounted tools`) +
+    dim(`[${model}]  ${blocks.length} blocks replayed, ${tools.length} tools in the table`) +
     `\n` +
     dim(`.tools  .names  .tape  .exit`) +
     `\n`,

@@ -1,5 +1,6 @@
 import type { Block, BlockBody, BlockType, Hash } from './block.ts'
-import type { Address, BlockStore, RefStore, TapeReader } from './ports.ts'
+import { fromBase64, utf8Decode } from './bytes.ts'
+import type { Address, BlobStore, BlockStore, RefStore, TapeReader } from './ports.ts'
 
 /**
  * The writer's I-JSON guard (docs/block.md §4): what the address hashes, the
@@ -53,6 +54,11 @@ export class Tape implements TapeReader {
    * RefStore, like .git/refs; the sidecar overlays the replayed blocks.
    */
   readonly refs = new Map<string, Hash>()
+  /**
+   * Bytes beside the blocks: data blocks reference into it by hash. Part of
+   * the tape's memory — a tape without it speaks no data block's text.
+   */
+  readonly blobs: BlobStore | undefined
   /** Refs are observable: the outside world watches the tape grow. */
   onAppend?: (block: Block) => void
 
@@ -62,10 +68,11 @@ export class Tape implements TapeReader {
   private readonly byHash = new Map<Hash, Block>()
   private readonly at = new Map<Hash, number>()
 
-  constructor(store: BlockStore, address: Address, refStore?: RefStore) {
+  constructor(store: BlockStore, address: Address, refStore?: RefStore, blobs?: BlobStore) {
     this.store = store
     this.address = address
     this.refStore = refStore
+    this.blobs = blobs
     for (const b of store.load()) {
       // A verified hash proves self-consistency, not well-formedness: a
       // hostile line can hash correctly over a malformed body (type: 42,
@@ -124,6 +131,16 @@ export class Tape implements TapeReader {
   /** A block's tape position — append order, the tape's own arrow of time. */
   indexOf(hash: Hash): number | undefined {
     return this.at.get(hash)
+  }
+
+  /** The text a block speaks: a string payload, or a data block's decoded bytes. */
+  text(at: Hash): string | undefined {
+    const b = this.byHash.get(at)
+    if (!b) return undefined
+    if (typeof b.payload === 'string') return b.payload
+    if (b.type !== 'data' || !this.blobs) return undefined
+    const data = this.blobs.load(String(b.payload?.blob ?? ''))
+    return data === undefined ? undefined : (utf8Decode(fromBase64(data)) ?? undefined)
   }
 
   /** Walk the first-parent chain from a block, newest first. */

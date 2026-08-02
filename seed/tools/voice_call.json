@@ -1,0 +1,10 @@
+{
+  "description": "Open a live voice call with the user: a realtime speech model becomes your voice on its own line and talks; real work returns to you as [voice →] asks. Use it when the user asks to talk, or when a conversation is better spoken. The call rings on every display until someone picks up.",
+  "params": {
+    "language": "optional: BCP-47 language hint for the call, e.g. en-US"
+  },
+  "visibility": [
+    "model",
+    "surface"
+  ]
+}

@@ -169,7 +169,14 @@ export default function App() {
     return { ...derived, all }
   }, [derived, busy])
 
-  const root = screens.rows.get('main') ?? []
+  // The seed never draws rows: core-authored blocks are the machine's
+  // own seed — systool level, not conversation. The "— genesis —" marker
+  // at the top of history is their only trace; a row that renders nothing
+  // would still cost the list a gap, so they never enter the feed at all.
+  const root = useMemo(
+    () => (screens.rows.get('main') ?? []).filter((b) => b.by !== 'core'),
+    [screens],
+  )
 
   // The call strip's caption is a projection of the tape — the call line's
   // newest words. Nothing rides the voice wire but sound and time
@@ -469,11 +476,17 @@ export default function App() {
           {showTools && (
             <View style={s.tools}>
               {tools.length === 0 ? (
-                <Text style={s.toolEmpty}>nothing mounted yet — ask the machine to build something</Text>
+                <Text style={s.toolEmpty}>the table is empty — ask the machine to build something</Text>
               ) : (
                 tools.map((t) => (
                   <Text key={t.name} style={s.tool} numberOfLines={1}>
-                    <Text style={{ color: t.kind === 'code' ? C.code : C.accent }}>{t.name}</Text>
+                    <Text
+                      style={{
+                        color: t.kind === 'code' ? C.code : t.kind === 'systool' ? C.dim : C.accent,
+                      }}
+                    >
+                      {t.name}
+                    </Text>
                     <Text style={s.toolDesc}>{`  ${t.description}`}</Text>
                   </Text>
                 ))
@@ -545,7 +558,7 @@ export default function App() {
           }
           empty={
             <Text style={s.empty}>
-              berry boots with five gates and one peripheral computer.{'\n'}
+              berry boots with five systools and one peripheral computer.{'\n'}
               Everything else it can do, you grow from here.
             </Text>
           }

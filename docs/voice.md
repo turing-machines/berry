@@ -18,7 +18,7 @@ models):
 So the call is a **device** in the §7 sense — a driver below the waist,
 description in prose — and an **external actor** in the boundary-axiom
 sense: opaque to the machine, present on the tape only through the blocks
-it commits. The kernel gained nothing: no new block type, no new gate, no
+it commits. The core gained nothing: no new block type, no new systool, no
 streaming machinery. The laws:
 
 - **A call is a line.** Dialing applies the §6 calling convention from the
@@ -32,11 +32,11 @@ streaming machinery. The laws:
   The first build ran the call on main itself and the braid of work steps
   and small talk that produced is why this law exists.
 - **Dialing is a tool; the persona is tape.** `voice_call` sits in the
-  genesis inventory with a code body whose interpreter is the "voice"
-  device on the peripheral bus (`#!voice`) and whose program is the
+  seed on disk with a code body whose interpreter is the "voice"
+  device on the peripheral bus (`#!voice`) and whose text is the
   voice's standing instruction — the realtime model's image assembles
   from the tape exactly as any model's does, and the machine revises its
-  own voice by mounting over the descriptor. The button is a surface call
+  own voice by setting over the cell value. The button is a surface call
   of the same tool; the agent dials it in a step when asked — or when it
   decides to call. Invoking it opens the line at once (the ring is tape
   state: an incoming call on every display — ringtone, answer, decline)
@@ -60,7 +60,7 @@ streaming machinery. The laws:
   directions.
 - **A wake carries no identity; a report is earned by coverage.** A turn
   is the machine catching up with its line: it runs only over input the
-  machine has not seen (the kernel states what each turn saw — `saw` —
+  machine has not seen (the core states what each turn saw — `saw` —
   and the port compares it with the tape's own order), so a second turn
   re-describing finished work is unrepresentable, not deduplicated. Asks
   wait as tape positions; the turn whose view passed them is their
@@ -68,12 +68,12 @@ streaming machinery. The laws:
   off the tape (the newest machine reply), never threaded through a
   callback. Two asks in one breath: one turn, one report, one narration.
 - **The machine is the dispatcher; jobs are the workers.** A voice ask is
-  never worked inline on main: the machine mounts what the job needs,
+  never worked inline on main: the machine sets what the job needs,
   spawns it with `deliver` aimed at the call line, and answers in one
   short spoken line what it started. Several asks are several jobs on
   their own lines — parallel by construction, each a screen with a chip —
   and the conversation line stays free for the next word, typed or
-  spoken. Genesis teaches the discipline; the mechanism is `spawn`'s
+  spoken. Genesis teaches the discipline; the mechanism is `sys_spawn`'s
   `deliver` generalized to any named line, with the line's head derived
   from its ref so concurrent writers cannot fork it.
 - **The organ is its line's observer.** §7 taken literally: output is
@@ -102,8 +102,8 @@ streaming machinery. The laws:
   line lives on by its name (`voice@<site>`); past calls are history, not
   ephemera, and a curious machine can `read` them.
 - **Provenance is scoped to the line.** Which model spoke is configuration:
-  the port mounts `config/voice` on the call line, change-gated like the
-  kernel's own `config/model`. Mounts die with their line — nothing leaks.
+  the port sets `config/voice` on the call line, change-gated like the
+  core's own `config/model`. Mounts die with their line — nothing leaks.
 - **Real work never runs on the line.** A realtime model converses well
   and works badly. The session holds exactly two tools: `task(text)` — the
   hand that routes an ask to the machine — and `bye`, the farewell.
@@ -122,11 +122,11 @@ streaming machinery. The laws:
 
 | Piece | Home |
 |---|---|
-| the `voice_call` tool: `#!voice` plus the persona | the genesis inventory, `src/core/genesis.ts` |
+| the `voice_call` tool: `#!voice` plus the persona | the seed on disk, `seed/tools/voice_call.{txt,json}` |
 | the device bus routing `#!voice` to the organ | `src/adapters/devices.ts`, wired in `src/wiring.ts` |
 | the organ: dial/ring, the door, tape commits, the hand, the dress queue | `src/voice.ts` |
 | the realtime dialect (vendor wire, swappable) | `src/adapters/gemini-live.ts` |
-| the door's mount and the shared inbox | `src/server.ts` — upgrade path `/voice` |
+| the door's set and the shared inbox | `src/server.ts` — upgrade path `/voice` |
 | the client engine: mic and playback | `app/src/voice.ts` |
 | the call strip, the incoming ring and the composer's phone button (captions read off the tape) | `app/App.tsx` |
 | what `[voice]` means to the machine | the genesis system prompt |
@@ -217,19 +217,19 @@ path already paid for — the first Berry build included:
 
 ## 5. What stays out
 
-- **No streaming in the waist** (§4). The kernel never sees a frame, a
+- **No streaming in the waist** (§4). The core never sees a frame, a
   rate, or a session; the organ commits ordinary blocks through ordinary
   appends and merges.
 - **No recording.** The tape keeps what was said, not how it sounded.
   If a recording is ever wanted, it is a `data` block put beside the tape
   like any other bytes — a policy above this design, not a hole in it.
 - **No working tools on the line.** The session's table is `task` and
-  `bye` alone; the machine's own descriptor table never rides the call.
+  `bye` alone; the machine's own cell value table never rides the call.
   The voice persuades, the machine acts — through the one hand.
 - **No boards.** A call is point-to-point, and the mailbox shape — merge
   messages between two lines — covers it. Boards stay reserved for
   genuinely shared awareness (many lines watching one); the voice's
-  ambient awareness of running work is `spawn`'s `deliver` naming the
+  ambient awareness of running work is `sys_spawn`'s `deliver` naming the
   call line — a parameter generalized, not a construct invented.
 - **No second transport.** The socket path is the reference; a
   peer-to-peer media path (echo cancellation that knows the played audio,
@@ -241,7 +241,7 @@ path already paid for — the first Berry build included:
 The organ runs inside the port process today — a colocation, not the
 architecture. screen.md already names the destination for every device:
 *a peripheral process observing the same ref*. The voice device's honest
-final form is exactly that — an external program that observes its call
+final form is exactly that — an external text that observes its call
 line through the port, appends to it through the port, and carries its
 own vendor wire and its own audio socket; the port then knows nothing of
 voice at all. What blocks the move is not the call but the machine: a

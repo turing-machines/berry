@@ -1,22 +1,22 @@
 import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
-import { bodyOf, foldImage, REGIONS, toolsOf, visibleTo, type Descriptor } from './image.ts'
+import { code, foldImage, imageAt, visibleTo, type Entry } from './image.ts'
 import type {
   BlobStore,
   Call,
   Peripheral,
   Model,
   Redactor,
-  StepInput,
+  Context,
   ToolDecl,
   TranscriptItem,
   Trace,
 } from './ports.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, clip, stringify, substitute, transcript, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, clip, stringify, transcript, tryParse, type Budgets } from './view.ts'
 
 /**
- * The kernel: the six gates, tool dispatch, the calling convention, the step
+ * The core: the six systools, tool dispatch, the calling convention, the step
  * loop, and the mailbox — turns and job deliveries on the machine's line run
  * one at a time, in arrival order (§10, §14). Pure orchestration over the
  * ports — no platform APIs.
@@ -33,7 +33,8 @@ import { BUDGETS, clip, stringify, substitute, transcript, tryParse, type Budget
 const CALL_PROTOCOL = `[machine protocol] You are running as a tool on the machine's tape. A reply
 without tool calls ENDS this call, and its text merges back to the caller as
 your entire result. If the job needs your tools, call them now — a reply that
-only announces a plan delivers that announcement as the result.`
+only announces a plan delivers that announcement as the result. A fault is a
+fault: report it as failure — NEVER invent the result it should have produced.`
 
 /**
  * A fault: the machine refusing an act, as control flow. Dispatch catches it
@@ -45,129 +46,39 @@ function fault(message: string): never {
   throw new Fault(message)
 }
 
-/** The five gates: the operations no model can perform for itself. */
-const GATES: ToolDecl[] = [
-  {
-    name: 'ref',
-    description:
-      'Bind a durable name to a block so it outlives the context window. Without "at", names the newest block you produced — your last message, or the data you just put.',
-    params: {
-      name: { description: 'the durable name' },
-      at: {
-        description: 'optional: block hash or existing name; defaults to the newest block you produced',
-        optional: true,
-      },
-    },
-  },
-  {
-    name: 'read',
-    description:
-      'Read any block on the tape by name or hash, however far outside the window. Long content comes in pages: continue with "from". Reading a data block also brings its bytes back before your eyes, when your processor supports the modality.',
-    params: {
-      addr: { description: 'a durable name, the name of a mounted tool, or a block hash' },
-      depth: {
-        description: 'how many ancestor blocks to include as well',
-        kind: 'number',
-        optional: true,
-      },
-      from: {
-        description: 'character offset to continue a long block from',
-        kind: 'number',
-        optional: true,
-      },
-    },
-  },
-  {
-    name: 'mount',
-    description:
-      'Change your own fixed part: define or remove a tool (region "tools"), or amend your standing instructions (region "system").',
-    params: {
-      region: { description: 'which region', enum: REGIONS },
-      key: { description: 'entry name, e.g. the tool name' },
-      value: {
-        description:
-          'the entry; omit it to remove the key. For tools: {description, params, tools, body}',
-        kind: 'object',
-        optional: true,
-      },
-    },
-  },
-  {
-    name: 'put',
-    description:
-      "Put a peripheral file's bytes on the tape as a data block — they move without passing through you. Your own text needs no put: it is already on the tape; ref names it.",
-    params: {
-      file: { description: 'the peripheral file path to store' },
-      name: { description: 'a durable name to bind to the stored block', optional: true },
-      media: { description: 'media type, e.g. text/markdown or image/png', optional: true },
-    },
-  },
-  {
-    name: 'export',
-    description: "Write a block's bytes from the tape to a peripheral file.",
-    params: {
-      addr: { description: 'a durable name or a block hash' },
-      file: { description: 'the peripheral file path to write to' },
-    },
-  },
-  {
-    name: 'spawn',
-    description:
-      'Start a mounted agent in the background and return at once. The job runs on its own named branch — read(name) watches it live — and when it finishes, its reply arrives as a message and wakes this line. Prompt bodies only: code runs synchronously.',
-    params: {
-      tool: { description: 'the mounted tool to run — a prompt body' },
-      args: { description: 'optional: the arguments object for the tool', kind: 'object', optional: true },
-      name: {
-        description: 'optional: a durable name for the job; defaults to the tool at this call site',
-        optional: true,
-      },
-      deliver: {
-        description:
-          'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — read it by name; an existing line name delivers onto that line, for its observers',
-        optional: true,
-      },
-    },
-  },
-]
-
-const GATE_NAMES: ReadonlySet<string> = new Set(GATES.map((g) => g.name))
-
-// Descriptors are written by a model, so their shape is a convention, not a
-// guarantee. Read them charitably: a malformed field means "absent".
-const fields = (v: unknown): Record<string, string> =>
-  v && typeof v === 'object' && !Array.isArray(v)
-    ? Object.fromEntries(Object.entries(v as object).map(([k, d]) => [k, String(d)]))
-    : {}
+/**
+ * The systools: the operations no model can perform for itself. The core
+ * holds only their implementations — their interfaces are ordinary cells
+ * (genesis seeds them, without an entry point), so an image that lacks the
+ * cell lacks the systool: visible, revocable, equipped per agent like anything
+ * else. A cell with no entry point whose key is not here is a dead key.
+ */
+const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
+  'sys_ref',
+  'sys_read',
+  'sys_set',
+  'sys_spawn',
+  'sys_put',
+  'sys_export',
+])
 
 /**
- * A mounted descriptor rendered as a neutral tool declaration. Optionality
- * is a convention read from the text, not a schema field: a param whose
- * description starts with "optional" may be omitted by the caller.
+ * A tools cell declared to a step: the name and the value as written —
+ * nothing else. Schemas are content; the core neither validates nor
+ * understands them. The driver renders this into whatever dialect its
+ * processor speaks, the way a chat template does.
  */
-const decl = (name: string, d: Descriptor): ToolDecl => ({
-  name,
-  description: String(d.description ?? ''),
-  params: Object.fromEntries(
-    Object.entries(fields(d.params)).map(([p, description]) => [
-      p,
-      {
-        description,
-        ...(description.trim().toLowerCase().startsWith('optional') ? { optional: true } : {}),
-      },
-    ]),
-  ),
-})
+const decl = (name: string, value: unknown): ToolDecl => ({ name, value })
 
 /**
- * What a step may call: its gates and its descriptor table. Declared and
- * dispatched from one set — what the model sees named is exactly what
- * resolves, at the view and at the call alike.
+ * What a step may call: its table — interface cells, systool cells included.
+ * Declared and dispatched from one set — what the model sees named is
+ * exactly what resolves, at the view and at the call alike.
  */
-type Table = { gates: ToolDecl[]; tools: Record<string, Descriptor> }
+type Table = Record<string, Entry>
 
 export type MachineDeps = {
   tape: Tape
-  blobs: BlobStore
   model: Model
   peripheral: Peripheral
   redact?: Redactor
@@ -179,15 +90,26 @@ export class Machine {
   readonly tape: Tape
   /** The main line: the branch the machine resumes and the outside steps. */
   readonly main: Branch
-  /** Bytes beside the tape; data blocks reference into it. */
+  /** The tape's blob store; data blocks reference into it. */
   readonly blobs: BlobStore
   private readonly model: Model
   private readonly peripheral: Peripheral
   private readonly redact: Redactor
   private readonly trace: Trace
   private readonly budgets: Budgets
-  /** Data blocks read this turn: read IS the act of refocusing the eye. */
-  private readonly focus = new Set<Hash>()
+  /**
+   * Data blocks read, per line — read IS the act of refocusing that
+   * line's eye. Scoped by branch, never machine-global: a callee's read
+   * aims the callee's eye, a job's read never re-aims main's, and main's
+   * next turn never blinds a running job. Turn state belongs to the line
+   * that owns it.
+   */
+  private readonly focus = new WeakMap<Branch, Set<Hash>>()
+  private focusOf(branch: Branch): Set<Hash> {
+    let s = this.focus.get(branch)
+    if (!s) this.focus.set(branch, (s = new Set()))
+    return s
+  }
   /**
    * The newest main-line block the machine's latest turn had in view — set
    * at every view build, so when a turn ends it names exactly what that
@@ -203,14 +125,15 @@ export class Machine {
   private flushQueued = false
   /**
    * The mailbox: turns and deliveries on the machine's line run one at a
-   * time, in arrival order — the kernel's guarantee about ref advancement
+   * time, in arrival order — the core's guarantee about ref advancement
    * (§10, §14): serialize, never race. Steps are too expensive to retry.
    */
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
-    this.blobs = deps.blobs
+    if (!deps.tape.blobs) throw new Error('the machine needs a tape with a blob store')
+    this.blobs = deps.tape.blobs
     this.model = deps.model
     this.peripheral = deps.peripheral
     this.redact = deps.redact ?? ((t) => t)
@@ -221,18 +144,18 @@ export class Machine {
 
     // Step provenance (§2): which model acts is machine configuration —
     // recorded on the tape when it changes, never per block. A block's
-    // provenance is the nearest config/model entry up its chain; the image
-    // ignores the region, the tape remembers it.
+    // provenance is the nearest config/model cell up its chain; the key is
+    // no reader's — the image ignores it, the tape remembers it.
     const cfg = { id: deps.model.id, ...(deps.model.config ?? {}) }
     let prior: unknown
     for (const b of this.tape.chain(this.main.tip)) {
-      if (b.type === 'mount' && b.payload?.region === 'config' && b.payload?.key === 'model') {
+      if (b.type === 'set' && b.payload?.key === 'config/model') {
         prior = b.payload.value
         break
       }
     }
     if (JSON.stringify(prior) !== JSON.stringify(cfg))
-      this.main.append('mount', { region: 'config', key: 'model', value: cfg }, 'kernel')
+      this.main.append('set', { key: 'config/model', value: cfg }, 'core')
   }
 
   /** Runs work in the mailbox: after everything queued so far, failures contained. */
@@ -255,15 +178,12 @@ export class Machine {
   }
 
   /**
-   * The turn body. The image is refolded every step — a tool mounted this
+   * The turn body. The image is refolded every step — a cell laid this
    * turn is callable on the very next step.
    */
   private async turnRaw(by: string, branch: Branch): Promise<string> {
-    this.focus.clear()
-    const table = (at?: Hash) => ({
-      gates: GATES,
-      tools: foldImage(this.tape, at ?? branch.tip).tools,
-    })
+    this.focusOf(branch).clear()
+    const table = (at?: Hash) => foldImage(this.tape, at ?? branch.tip).tools
     try {
       return await this.loop(
         branch,
@@ -275,13 +195,10 @@ export class Machine {
           const img = foldImage(this.tape, branch.tip)
           return {
             system: [...img.system.values()].join('\n\n'),
-            tools: [
-              ...GATES,
-              ...Object.entries(img.tools)
-                .filter(([, d]) => visibleTo(d, 'model'))
-                .map(([n, d]) => decl(n, d)),
-            ],
-            transcript: this.sight(transcript(this.tape, branch.tip, by, this.budgets)),
+            tools: Object.entries(img.tools)
+              .filter(([, e]) => visibleTo(e.value, 'model'))
+              .map(([n, e]) => decl(n, e.value)),
+            transcript: this.sight(branch, transcript(this.tape, branch.tip, by, this.budgets)),
           }
         },
         table,
@@ -290,7 +207,7 @@ export class Machine {
       // A turn that dies leaves its trace: the abort is a block, not a lost
       // return value — the tape is the only output channel there is (§7).
       const message = e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))
-      branch.append('user', `fault: ${message}`, 'kernel')
+      branch.append('user', `fault: ${message}`, 'core')
       if (e instanceof Fault) return `fault: ${message}`
       throw e
     }
@@ -299,14 +216,11 @@ export class Machine {
   /**
    * A screen event calls a tool: the periphery's DMA into dispatch — no model
    * step runs. Admitted only for tools whose visibility includes "surface";
-   * gates are never surface-callable. The call and its result land on the
+   * systools are never surface-callable. The call and its result land on the
    * main line like any other (screen.md §3).
    */
   async invoke(name: string, args: Record<string, unknown>): Promise<string> {
-    const table = (at?: Hash) => ({
-      gates: [],
-      tools: foldImage(this.tape, at ?? this.main.tip).tools,
-    })
+    const table = (at?: Hash) => foldImage(this.tape, at ?? this.main.tip).tools
     const call: Call = {
       id: `srf_${this.tape.blocks.length.toString(36)}`,
       tool: name,
@@ -322,14 +236,14 @@ export class Machine {
    * Modality is capability, not policy: an unsupported or over-budget block
    * stays a text head, exactly what a text-only model sees.
    */
-  private sight(items: TranscriptItem[]): TranscriptItem[] {
+  private sight(branch: Branch, items: TranscriptItem[]): TranscriptItem[] {
     const supports = this.model.modalities ?? []
     if (!supports.length) return items
     let left = this.budgets.mediaItems
     // Bytes the model asked for (read) outrank bytes that merely scrolled
     // by — a reread data block re-enters the eye even from far off-window.
     const seen = new Set<string>()
-    for (const hash of [...this.focus].reverse()) {
+    for (const hash of [...this.focusOf(branch)].reverse()) {
       if (left <= 0) break
       const b = this.tape.get(hash)
       if (b?.type !== 'data') continue
@@ -365,13 +279,26 @@ export class Machine {
     return items
   }
 
+  /**
+   * The image loaded at an address: resolve, fold. A data head speaks its
+   * decoded bytes through the tape itself, so sys_put(file),
+   * sys_ref("text/<name>"), sys_set(at: "text/<name>") makes a script
+   * written to a file into a tool — the tape carries the reference, the
+   * blob store the text.
+   */
+  load(addr: string, from?: Hash): { text: string; tools: Record<string, Entry> } {
+    const at = this.resolve(addr, this.main.tip)
+    if (!at) return { text: '', tools: {} }
+    return imageAt(this.tape, at, from ?? at)
+  }
+
   /** The step loop shared by turns and called tools; only the view differs. */
   private async loop(
     branch: Branch,
     owner: string,
     steps: number,
     depth: number,
-    view: () => StepInput,
+    view: () => Context,
     table: (at?: Hash) => Table,
   ): Promise<string> {
     for (let i = 0; i < steps; i++) {
@@ -382,17 +309,18 @@ export class Machine {
       if (text.trim()) branch.append('assistant', text.trim(), owner)
       if (!calls.length) return text || '(empty)'
 
-      // Gates are ordered acts on the machine: they run before the batch
-      // fans out, in emission order among themselves (§6). Tool calls then
-      // fan out: each branches, runs concurrently, and merges back as it
-      // completes.
+      // Systools are ordered acts on the machine: they run before the batch
+      // fans out, in emission order among themselves (§6). A systool is a
+      // systool only while no edge shadows its cell — the same rule dispatch
+      // decides by. Tool calls then fan out: each branches, runs
+      // concurrently, and merges back as it completes.
+      const t = table(branch.tip)
+      const isSystool = (c: Call) => SYSTOOL_NAMES.has(c.tool) && !t[c.tool]?.at
       for (const c of calls) {
-        if (GATE_NAMES.has(c.tool)) await this.dispatch(c, branch, owner, depth, table)
+        if (isSystool(c)) await this.dispatch(c, branch, owner, depth, table)
       }
       await Promise.all(
-        calls
-          .filter((c) => !GATE_NAMES.has(c.tool))
-          .map((c) => this.dispatch(c, branch, owner, depth, table)),
+        calls.filter((c) => !isSystool(c)).map((c) => this.dispatch(c, branch, owner, depth, table)),
       )
     }
     return fault('step budget exceeded')
@@ -421,39 +349,52 @@ export class Machine {
 
     try {
       const t = table(site.hash)
-      if (call.tool === 'spawn' && t.gates.some((g) => g.name === 'spawn')) {
-        out = this.spawn(args, caller, by, site.hash, t)
-      } else if (t.gates.some((g) => g.name === call.tool)) {
-        out = await this.gate(call.tool, args, caller, by)
+      const entry = t[call.tool]
+      if (!entry)
+        fault(
+          `no tool named "${call.tool}". Callable here: ${Object.keys(t).join(', ') || '(none)'}`,
+        )
+      if (!visibleTo(entry.value, origin))
+        fault(
+          origin === 'model'
+            ? `tool "${call.tool}" answers screen events only — its visibility does not include "model"`
+            : `tool "${call.tool}" is not surface-callable — a screen event may call only tools whose visibility includes "surface"`,
+        )
+      // The entry point is an address, resolved at the very call: a NAME
+      // follows its ref — re-binding upgrades the tool — a HASH pins. A
+      // cell with no address: the key itself is one — a machine operation
+      // first, else a durable name.
+      const addr =
+        entry.at != null ? String(entry.at) : SYSTOOL_NAMES.has(call.tool) ? undefined : call.tool
+      const at = addr === undefined ? undefined : this.resolve(addr, caller.tip)
+      if (entry.at != null && !at)
+        fault(
+          `the entry point of "${call.tool}" — "${entry.at}" — resolves to nothing; re-bind the name or re-set the cell`,
+        )
+      if (!at) {
+        if (!SYSTOOL_NAMES.has(call.tool))
+          fault(
+            `"${call.tool}" has no entry point and names nothing durable — attach one with "at", or bind the name with sys_ref`,
+          )
+        out =
+          call.tool === 'sys_spawn'
+            ? this.spawn(args, caller, by, site.hash, t)
+            : await this.systool(call.tool, args, caller, by)
       } else if (depth >= this.budgets.depth) {
         fault('call nesting too deep')
       } else {
-        const d = t.tools[call.tool]
-        const body = d && bodyOf(d)
-        if (!d) {
-          fault(
-            `no tool named "${call.tool}". Callable here: ${
-              [...t.gates.map((g) => g.name), ...Object.keys(t.tools)].join(', ') || '(none)'
-            }`,
-          )
-        } else if (!visibleTo(d, origin)) {
-          fault(
-            origin === 'model'
-              ? `tool "${call.tool}" answers screen events only — its visibility does not include "model"`
-              : `tool "${call.tool}" is not surface-callable — a screen event may call only tools whose visibility includes "surface"`,
-          )
-        } else if (!body) {
-          fault(
-            `tool "${call.tool}" has no body — its descriptor is malformed; mount it again with a "body" field`,
-          )
-        } else if (body.startsWith('#!')) {
-          // A code body runs on the peripheral computer: no steps of its own,
-          // nothing to merge — the result is a plain block on the caller's
-          // line. Foreign text; it passes the redactor before the tape.
-          out = this.redact(await this.peripheral.run(call.tool, body, args))
+        const img = this.load(at, entry.from)
+        if (!img.text)
+          fault(`the text of "${call.tool}" is empty — nothing at ${at} to run`)
+        const script = code(img.text)
+        if (script) {
+          // The text names the peripheral: no steps of its own, nothing to
+          // merge — the result is a plain block on the caller's line.
+          // Foreign text; it passes the redactor before the tape.
+          out = this.redact(await this.peripheral.run(call.tool, script, args))
         } else {
           callee = caller.fork(site.hash)
-          out = await this.runPrompt(call.tool, d, body, args, callee, site.hash, t.tools, by, depth)
+          out = await this.runPrompt(call.tool, entry, img, args, callee, site.hash, by, depth)
         }
       }
     } catch (e: any) {
@@ -463,7 +404,7 @@ export class Machine {
       // the tape, and the fault says where — or the work would be findable
       // only by someone who already knows the merge topology.
       if (callee?.tip)
-        out += ` — the callee's work so far survives on its branch: read("${callee.tip}", {depth: 30}) walks it newest-first`
+        out += ` — the callee's work so far survives on its branch: sys_read("${callee.tip}", {depth: 30}) walks it newest-first`
     }
 
     const payload: Record<string, unknown> = { id: call.id, name: call.tool, output: out }
@@ -475,34 +416,29 @@ export class Machine {
     return out
   }
 
-  /** A prompt body runs on the language processor, on its own branch. */
+  /** Prose steps on the language processor, on its own branch. */
   private runPrompt(
     name: string,
-    d: Descriptor,
-    body: string,
+    entry: Entry,
+    img: { text: string; tools: Record<string, Entry> },
     args: Record<string, unknown>,
     callee: Branch,
     site: Hash,
-    callerTools: Record<string, Descriptor>,
     by: string,
     depth: number,
   ): Promise<string> {
     callee.append('user', stringify(args), by) // the args block seeding the branch
 
-    // The callee's table — the LDT switch (§6): the tools its descriptor
-    // grants, resolved against the caller's table at the call site, plus
-    // whatever the callee itself mounts on its own branch — gates included,
-    // by listing them. Declared and callable are one set; the caller's wider
-    // image stays readable through the tape, never callable.
-    const grants = toolsOf(d)
-    const gates = GATES.filter((g) => grants.includes(g.name))
-    const granted: Record<string, Descriptor> = {}
-    for (const t of grants) if (callerTools[t]) granted[t] = callerTools[t]!
-    const table = (at?: Hash) => ({
-      gates,
-      tools: foldImage(this.tape, at ?? callee.tip, site, { system: new Map(), tools: { ...granted } })
-        .tools,
-    })
+    // The callee's table — the LDT switch (§6): its own image's cells, plus
+    // whatever cells it lays on its own branch. Its own name is a given —
+    // recursion is the one edge content addressing cannot draw, so the
+    // machine provides the fixpoint. The caller's wider image stays readable
+    // through the tape, never callable.
+    const table = (at?: Hash) =>
+      foldImage(this.tape, at ?? callee.tip, site, {
+        system: new Map(),
+        tools: { [name]: entry, ...img.tools },
+      }).tools
 
     return this.loop(
       callee,
@@ -510,32 +446,29 @@ export class Machine {
       this.budgets.toolSteps,
       depth + 1,
       () => {
-        const t = table(callee.tip)
+        const tools = table(callee.tip)
         return {
-          system: `${substitute(body, args)}\n\n${CALL_PROTOCOL}`,
-          tools: [
-            ...t.gates,
-            ...Object.entries(t.tools)
-              .filter(([, dd]) => visibleTo(dd, 'model'))
-              .map(([n, dd]) => decl(n, dd)),
-          ],
+          system: `${img.text}\n\n${CALL_PROTOCOL}`,
+          tools: Object.entries(tools)
+            .filter(([, e]) => visibleTo(e.value, 'model'))
+            .map(([n, e]) => decl(n, e.value)),
           // Isolated view: the walk stops at the call site, so the callee sees
           // args and its own steps — not the caller's context. A policy, not
           // architecture (§6 of the concept).
-          transcript: this.sight(transcript(this.tape, callee.tip, name, this.budgets, site)),
+          transcript: this.sight(callee, transcript(this.tape, callee.tip, name, this.budgets, site)),
         }
       },
       table,
     )
   }
 
-  // ── the sixth gate: spawn — the detached call ──────────────────────────────
+  // ── the sixth systool: spawn — the detached call ──────────────────────────────
 
   /**
    * The detached call (§6): fork at the site, seed the args, bind the name,
    * and step the callee in the background — the call that returns a name
-   * instead of a result. Resolution and grants are the caller's own table,
-   * so spawning amplifies no authority; the reply arrives later through the
+   * instead of a result. Resolution runs against the caller's own table
+   * and refs, so spawning amplifies no authority; the reply arrives later through the
    * mailbox as a message from the job.
    */
   private spawn(
@@ -545,22 +478,26 @@ export class Machine {
     site: Hash,
     t: Table,
   ): string {
-    const toolName = String(args.tool ?? '')
-    const d = t.tools[toolName]
-    const body = d && bodyOf(d)
-    if (!d)
-      fault(
-        `no tool named "${toolName}" to spawn. Spawnable here: ${Object.keys(t.tools).join(', ') || '(none)'}`,
-      )
-    if (!body) fault(`tool "${toolName}" has no body — mount it again with a "body" field`)
-    if (body.startsWith('#!'))
-      fault(
-        `"${toolName}" is a code body — it has no steps to detach (§6). Call it directly, or background it on the peripheral itself.`,
-      )
+    // A systool takes addresses and asks nothing about what lies there: a
+    // cell key spawns what its cell attaches, and any durable name or
+    // hash spawns the block it names — no cell needed first.
+    const given = String(args.at ?? '')
+    const entry = t[given]
+    const addr = String(entry?.at ?? given)
+    const at = this.resolve(addr, caller.tip)
+    if (!at)
+      fault(`nothing at "${given}" to spawn — pass a cell key, a durable name, or a block hash`)
+    // The seal: a table entry anchors at its declaring cell; a bare name
+    // anchors at the ref block that bound it — either binding is the birth
+    // certificate the equipment folds back from.
+    const seal = entry?.from ?? this.binding(addr)
+    const img = this.load(at, seal)
+    if (!img.text) fault(`the text at "${given}" is empty — nothing to run`)
+    const script = code(img.text)
     if (this.live.size >= this.budgets.jobs)
       fault(`the job table is full (${this.live.size} running) — wait for a reply, or spawn less at once`)
     const name =
-      typeof args.name === 'string' && args.name ? args.name : `${toolName}@${site.slice(0, 12)}`
+      typeof args.name === 'string' && args.name ? args.name : `${given}@${site.slice(0, 12)}`
     if (this.tape.refs.has(name)) fault(`"${name}" is already bound — pick a fresh job name`)
     const deliver =
       args.deliver == null || args.deliver === 'main'
@@ -576,12 +513,35 @@ export class Machine {
     const jobArgs =
       raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
 
-    // Creating the branch is ref; initiating its steps is this gate's act.
+    // Creating the branch is ref; initiating the run is this systool's act.
+    // One background mechanism for everything: prose steps on its own
+    // line; code runs once on the peripheral, its result a block on the
+    // same named branch — either way the reply delivers the same.
     const branch = new Branch(this.tape, site, name)
     caller.append('ref', { name, at: site }, by)
-    const run = this.runJob(name, d, body, jobArgs, branch, site, t.tools, by, deliver)
+    const work = script
+      ? async () => {
+          branch.append('user', stringify(jobArgs), by)
+          const out = this.redact(await this.peripheral.run(name, script, jobArgs))
+          branch.append('result', { id: name, name: given, output: out }, name)
+          return out
+        }
+      : () =>
+          // The fixpoint carries the same address and seal: a job calling
+          // its own name re-equips exactly as it was born.
+          this.runPrompt(
+            name,
+            entry ?? { value: {}, at: addr, ...(seal ? { from: seal } : {}) },
+            img,
+            jobArgs,
+            branch,
+            site,
+            by,
+            0,
+          )
+    const run = this.runJob(name, work, branch, deliver)
     this.live.set(name, { branch, run })
-    return `spawned "${name}" — ${toolName} runs detached; read("${name}", {depth: 30}) watches it${
+    return `spawned "${name}" — it runs detached; sys_read("${name}", {depth: 30}) watches it${
       deliver === 'main'
         ? '; its reply will arrive as a message and wake this line'
         : deliver
@@ -590,22 +550,17 @@ export class Machine {
     }`
   }
 
-  /** A job's life: the callee loop, then delivery — never a thrown escape. */
+  /** A job's life: the work, then delivery — never a thrown escape. */
   private async runJob(
     name: string,
-    d: Descriptor,
-    body: string,
-    args: Record<string, unknown>,
+    work: () => Promise<string>,
     branch: Branch,
-    site: Hash,
-    callerTools: Record<string, Descriptor>,
-    by: string,
     deliver: string | null,
   ): Promise<void> {
     let out: string
     let died = false
     try {
-      out = await this.runPrompt(name, d, body, args, branch, site, callerTools, by, 0)
+      out = await work()
     } catch (e: any) {
       died = true
       out = `fault: ${e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))}`
@@ -640,6 +595,20 @@ export class Machine {
     }).catch(() => {}) // a wake that dies has left its fault block on the line
   }
 
+  /** Names of detached jobs alive in this process — the operator's guard. */
+  get jobs(): string[] {
+    return [...this.live.keys()]
+  }
+
+  /** The newest ref block binding a durable name — the seal for spawn-by-name. */
+  private binding(name: string): Hash | undefined {
+    for (let i = this.tape.blocks.length - 1; i >= 0; i--) {
+      const b = this.tape.blocks[i]!
+      if (b.type === 'ref' && b.payload?.name === name) return b.hash
+    }
+    return undefined
+  }
+
   /** Quiescence: resolves when no job runs and the mailbox is drained. */
   async settled(): Promise<void> {
     while (this.live.size || this.jobInbox.length || this.flushQueued) {
@@ -649,15 +618,15 @@ export class Machine {
     await this.chain
   }
 
-  // ── gates ──────────────────────────────────────────────────────────────────
+  // ── systools ──────────────────────────────────────────────────────────────────
 
-  private async gate(name: string, args: any, branch: Branch, by: string): Promise<string> {
-    if (name === 'mount') {
-      if (!(REGIONS as readonly string[]).includes(String(args.region)))
-        fault(
-          `no region "${args.region}" — the image has regions ${REGIONS.map((r) => `"${r}"`).join(', ')}`,
-        )
-      if (typeof args.key !== 'string' || !args.key) fault('mount needs "key" — the entry name')
+  private async systool(name: string, args: any, branch: Branch, by: string): Promise<string> {
+    if (name === 'sys_set') {
+      // A cell is a key and a value — no shape is enforced on either side
+      // of it: the fold reads what it understands, a badly written value
+      // makes a badly declared tool, and that is its author's own error.
+      if (typeof args.key !== 'string' || !args.key)
+        fault('sys_set needs "key" — a path like "tools/<name>" or "system/<name>"')
       const raw = typeof args.value === 'string' ? tryParse(args.value) : (args.value ?? null)
       // Providers force "value" to be an object, so a model that means null
       // can only say {} — read the empty object as the removal it intends.
@@ -665,27 +634,24 @@ export class Machine {
         raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0
           ? null
           : raw
-      // A tools entry the image cannot read must not exist: the act gate is
-      // where the illegal state dies, not the dispatch that trips over it.
-      if (
-        args.region === 'tools' &&
-        value !== null &&
-        (typeof value !== 'object' || Array.isArray(value))
-      )
-        fault(
-          `a tools entry must be a JSON object descriptor ({description, params, tools, body}) — got ${
-            typeof value === 'string' ? 'a string that does not parse as JSON (check for unescaped newlines or quotes in the body)' : `${typeof value}`
-          }. Pass "value" as an object.`,
-        )
-      const b = branch.append('mount', { region: args.region, key: args.key, value }, by)
-      return value === null
-        ? `unmounted ${args.region}/${args.key}`
-        : `mounted ${args.region}/${args.key} → ${b.hash}`
+      // The entry point rides in the payload AS GIVEN: a durable name
+      // follows its ref at every call — re-binding upgrades the tool — a
+      // hash pins one text forever. The merge's second parent records
+      // what the address resolved to at this moment: provenance, and the
+      // proof it resolved at all.
+      let at: Hash | undefined
+      if (args.at != null && String(args.at) !== '') {
+        at = this.resolve(String(args.at), branch.tip)
+        if (!at) fault(`nothing named "${args.at}" to attach — pass a durable name or a block hash`)
+      }
+      const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
+      const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
+      return value === null ? `cleared ${args.key}` : `${args.key} → ${b.hash}`
     }
 
-    if (name === 'ref') {
+    if (name === 'sys_ref') {
       if (typeof args.name !== 'string' || !args.name)
-        fault('ref needs "name" — the durable name to bind')
+        fault('sys_ref needs "name" — the durable name to bind')
       let at: Hash | undefined
       if (args.at != null && String(args.at) !== '') {
         // An explicit target that does not resolve is a mistake to surface,
@@ -693,7 +659,7 @@ export class Machine {
         at = this.resolve(String(args.at), branch.tip)
         if (!at)
           fault(
-            `nothing named "${args.at}" — pass a durable name, a mounted key, or a block hash; omit "at" to name the newest block you produced`,
+            `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; omit "at" to name the newest block you produced`,
           )
       } else {
         // The intent of a bare ref is "name what I just produced" — and the
@@ -713,21 +679,21 @@ export class Machine {
       return `${args.name} → ${at}`
     }
 
-    if (name === 'read') {
-      const hash = this.resolve(String(args.addr ?? ''), branch.tip)
-      if (hash && this.tape.get(hash)?.type === 'data') this.focus.add(hash)
+    if (name === 'sys_read') {
+      const hash = this.resolve(String(args.at ?? ''), branch.tip)
+      if (hash && this.tape.get(hash)?.type === 'data') this.focusOf(branch).add(hash)
       if (!hash) {
-        // A gate is callable but is not tape content — say so, or the model
-        // concludes the gate does not exist at all.
-        if (GATE_NAMES.has(String(args.addr)))
+        // A systool is callable but is not tape content — say so, or the model
+        // concludes the systool does not exist at all.
+        if (SYSTOOL_NAMES.has(String(args.at)))
           fault(
-            `"${args.addr}" is a gate — part of the machine, not tape content. It is always callable; there is nothing to read.`,
+            `"${args.at}" is a systool — part of the machine, not tape content. It is always callable; there is nothing to read.`,
           )
         const img = foldImage(this.tape, branch.tip)
         fault(
-          `nothing named "${args.addr}". Known names: ${
+          `nothing named "${args.at}". Known names: ${
             [...this.tape.refs.keys(), ...Object.keys(img.tools)].join(', ') || '(none)'
-          }. The gates (${[...GATE_NAMES].join(', ')}) are always callable.`,
+          }. The systools (${[...SYSTOOL_NAMES].join(', ')}) are always callable.`,
         )
       }
       const out: string[] = []
@@ -743,13 +709,13 @@ export class Machine {
       }
       // Paged: a read's result must itself fit the window clip, or reading a
       // long block would only mint another long block to clip — wrappers all
-      // the way down. The page size leaves room for the frame around it.
+      // the way down. The page size leaves room for the header around it.
       const whole = out.join('\n\n')
       const from = Math.max(0, Number(args.from ?? 0))
       const page = Math.max(1, this.budgets.block - 200)
       const slice = whole.slice(from, from + page)
       return from + page < whole.length
-        ? `${slice}\n… [${whole.length - from - page} chars left — read("${args.addr}", {from: ${from + page}}) continues]`
+        ? `${slice}\n… [${whole.length - from - page} chars left — sys_read("${args.at}", {from: ${from + page}}) continues]`
         : slice || '(empty)'
     }
 
@@ -757,9 +723,12 @@ export class Machine {
     // the tape without passing through a model's context. The tape block
     // carries only a reference; the bytes live in the blob store beside it.
 
-    if (name === 'put') {
+    if (name === 'sys_put') {
+      // put moves bytes, period. Binding a name is ref's concept — one
+      // mechanism per concept — and a bare ref right after names the data
+      // just put.
       if (typeof args.file !== 'string' || !args.file)
-        fault('put needs "file" — a peripheral path. Your own text is already on the tape; ref names it.')
+        fault('sys_put needs "file" — a peripheral path. Your own text is already on the tape; sys_ref names it.')
       const loaded = await this.peripheral.load(args.file)
       const { blob, size } = this.blobs.save(loaded.data)
       const media = typeof args.media === 'string' && args.media ? args.media : loaded.media
@@ -767,18 +736,14 @@ export class Machine {
       if (media) payload.media = media
       payload.name = String(args.file).split('/').pop()
       const b = branch.append('data', payload, by)
-      if (typeof args.name === 'string' && args.name) {
-        branch.append('ref', { name: args.name, at: b.hash }, by)
-        return `put ${size} bytes → ${b.hash} (named ${args.name})`
-      }
-      return `put ${size} bytes → ${b.hash}`
+      return `put ${size} bytes → ${b.hash} — sys_ref(name) binds a durable name to it`
     }
 
-    if (name === 'export') {
-      const hash = this.resolve(String(args.addr ?? ''), branch.tip)
-      if (!hash) fault(`nothing named "${args.addr}"`)
+    if (name === 'sys_export') {
+      const hash = this.resolve(String(args.at ?? ''), branch.tip)
+      if (!hash) fault(`nothing named "${args.at}"`)
       if (typeof args.file !== 'string' || !args.file)
-        fault('export needs "file" — a peripheral path to write to. To look at content, use read.')
+        fault('sys_export needs "file" — a peripheral path to write to. To look at content, use sys_read.')
       const b = this.tape.get(hash)!
       const data =
         b.type === 'data'
@@ -788,7 +753,7 @@ export class Machine {
       return `wrote ${await this.peripheral.store(args.file, data)} bytes → ${args.file}`
     }
 
-    return fault(`unknown gate ${name}`)
+    return fault(`unknown systool ${name}`)
   }
 
   /** Data blocks hold a reference; read shows the text behind it, or the size. */
@@ -802,21 +767,21 @@ export class Machine {
     // a block — the one core path where foreign text enters the tape.
     return text !== null
       ? `${head}\n${clip(this.redact(text), b.hash, this.budgets.block)}`
-      : `${head} — binary; export(addr, file) writes it to the peripheral`
+      : `${head} — binary; sys_export(addr, file) writes it to the peripheral`
   }
 
   /**
-   * An address is a durable name, the key of something mounted on this line,
-   * or a block hash. Mounted keys resolve along the branch's own first-parent
+   * An address is a durable name, the key of a cell laid on this line, or
+   * a block hash. Cell keys resolve along the branch's own first-parent
    * chain — nearest first, local shadows global (§6); a key whose nearest
-   * mount is a revocation is absent, though its blocks stay reachable by hash.
+   * cell is a clearing is absent, though its blocks stay reachable by hash.
    */
   private resolve(addr: string, tip: Hash | undefined): Hash | undefined {
     if (!addr) return undefined
     const named = this.tape.refs.get(addr)
     if (named) return named
     for (const b of this.tape.chain(tip)) {
-      if (b.type === 'mount' && b.payload?.key === addr)
+      if (b.type === 'set' && b.payload?.key === addr)
         return b.payload?.value != null ? b.hash : undefined
     }
     return this.tape.get(addr)?.hash

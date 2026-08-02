@@ -1,0 +1,8 @@
+{
+  "description": "Read a file with a line-number overlay: each line comes as N<TAB>content, 1-indexed. The numbers are navigation only — NEVER part of the file. Pages 2000 lines per call by default. To find a line, grep -n via bash is faster than paging.",
+  "params": {
+    "file": "path, relative to the working directory",
+    "offset": "optional: first line to show, 1-indexed (default 1)",
+    "limit": "optional: how many lines to show (default 2000)"
+  }
+}

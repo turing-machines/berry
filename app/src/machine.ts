@@ -6,13 +6,13 @@ import { endpoint, http } from './net'
 
 export type Block = {
   hash: string
-  type: 'user' | 'assistant' | 'call' | 'result' | 'mount' | 'ref' | 'data'
+  type: 'user' | 'assistant' | 'call' | 'result' | 'set' | 'ref' | 'data'
   payload: any
   parents: string[]
   by: string
 }
 
-export type Tool = { name: string; description: string; kind: 'code' | 'prompt' }
+export type Tool = { name: string; description: string; kind: 'code' | 'prompt' | 'systool' }
 
 
 
@@ -189,7 +189,7 @@ export function useMachine() {
   // non-main actor) EXTENDS the walk (`stitched` marks the parents it
   // claims); a user-typed block fetches one hop and claims nothing; a call
   // block is the terminal — the site's own past is main's again.
-  const MAIN_OWNERS = useMemo(() => new Set(['user', 'berry', 'kernel', 'port']), [])
+  const MAIN_OWNERS = useMemo(() => new Set(['user', 'berry', 'core', 'port']), [])
   const unreachable = useRef(new Set<string>())
   const inflight = useRef(new Set<string>())
   const stitched = useRef(new Set<string>())
