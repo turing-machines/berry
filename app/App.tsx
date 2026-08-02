@@ -22,7 +22,9 @@ import { Feed, type FeedHandle } from './src/feed'
 import { useMachine, type Block } from './src/machine'
 import Viewer from './src/viewer'
 import { http } from './src/net'
-import { quoteOf, Row } from './src/rows'
+import { Row } from './src/rows'
+import { quoteText } from '../src/core/view.ts'
+import { tapeView } from './src/machine'
 import { ScreenPanel } from './src/screen-panel'
 import { dataRun, isSurfaceName, screensOf } from './src/screens'
 import Surface, {
@@ -569,7 +571,7 @@ export default function App() {
                 version={card ? versionFor(root, item.hash) : undefined}
                 run={dataRun(root, index)}
                 prose={spec || card || patch ? proseOf(item) : undefined}
-                quoted={quoteOf(item, resolve)}
+                quoted={quoteText(tapeView, item)}
                 onAction={(a, d) => act(a, 'screen', item.hash, d)}
                 screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
                 onOpen={setOpen}

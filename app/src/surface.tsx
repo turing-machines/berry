@@ -10,7 +10,8 @@ import {
 } from 'react-native'
 
 import HtmlSurface from './html-surface'
-import { blockCache, type Block } from './machine'
+import { quoteText } from '../../src/core/view.ts'
+import { tapeView, type Block } from './machine'
 import { http } from './net'
 import { C, mono } from './theme'
 
@@ -143,14 +144,16 @@ const grown = (obj: Data, path: string, value: unknown): Data => {
 
 // A result whose output is a page IS a page: read the output, not the
 // JSON envelope around it — or a pinned call result never renders. A
-// merged result WITHOUT output speaks its callee's tip (the quote rule):
-// the reply lives once on the tape, the display materializes it here.
+// merged result WITHOUT output speaks its callee's tip — by the core's
+// own quote rule, never a local one: the reply lives once on the tape,
+// the display materializes it here.
 const rawOf = (block: Block): string => {
-  if (block.type === 'result') {
-    if (typeof block.payload?.output === 'string') return block.payload.output
-    const tip = block.parents?.[1] ? blockCache.get(block.parents[1]) : undefined
-    if (tip && typeof tip.payload === 'string') return tip.payload
+  if (block.type === 'result' && typeof block.payload?.output !== 'string') {
+    const quote = quoteText(tapeView, block)
+    if (quote !== undefined) return quote
   }
+  if (block.type === 'result' && typeof block.payload?.output === 'string')
+    return block.payload.output
   return typeof block.payload === 'string' ? block.payload : JSON.stringify(block.payload, null, 2)
 }
 

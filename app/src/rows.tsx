@@ -1,9 +1,9 @@
 import { memo } from 'react'
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
+import { alive } from '../../src/core/image.ts'
 import type { Block } from './machine'
 import { http } from './net'
-import { aliveCell } from './tape-glyphs'
 import { Md } from './markdown'
 import type { Screen } from './screens'
 import { SurfaceCard, type Action } from './surface'
@@ -15,27 +15,6 @@ import { C, mono } from './theme'
  * main line) and every line's screen — a feed is the default
  * projection of any line.
  */
-/**
- * The quote rule, the display's half: a user block whose payload is an
- * envelope `{head}`, and a merged result without output, SPEAK the second
- * parent — the tape stores the words once, every projection materializes
- * them. Callers resolve against their replayed blocks and pass the text
- * down, so a row re-renders when the quoted block arrives.
- */
-export function quoteOf(b: Block, resolve: (hash: string) => Block | undefined): string | undefined {
-  const wants =
-    (b.type === 'user' && b.payload && typeof b.payload === 'object' && 'head' in b.payload) ||
-    (b.type === 'result' && b.payload?.output === undefined)
-  const at = b.parents?.[1]
-  if (!wants || !at) return undefined
-  const src = resolve(at)
-  if (!src) return undefined
-  if (src.type === 'result') return String(src.payload?.output ?? '')
-  if (src.type === 'data')
-    return `${src.payload?.name ?? 'data'} · ${Math.max(1, Math.round(Number(src.payload?.size ?? 0) / 1024))} KB`
-  return typeof src.payload === 'string' ? src.payload : undefined
-}
-
 function RowBody({
   block,
   spec,
@@ -159,10 +138,10 @@ function RowBody({
   if (block.type === 'set') {
     // The seed is systool level: core cells never draw.
     if (block.by === 'core') return null
-    // Cleared-ness mirrors the core's one liveness rule (aliveCell): a
-    // grant or bare link ({key, at}) is a LIVE cell — its address shows.
+    // Cleared-ness is the core's own liveness rule — a grant or bare link
+    // ({key, at}) is a LIVE cell, and its address shows.
     const { key, value, at } = block.payload
-    const live = aliveCell(block)
+    const live = alive(block)
     return (
       <Text style={[s.trace, { color: C.accent }]}>
         {live ? '⊕ ' : '⊖ cleared '}

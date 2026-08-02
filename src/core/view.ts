@@ -55,6 +55,29 @@ export const spoken = (tape: TapeReader, at: Hash): string | undefined => {
 }
 
 /**
+ * The quote a block carries, materialized — the ONE implementation of the
+ * quote rule's discriminator, shared by every projection (the window, the
+ * displays, the CLI): a user envelope `{head}` merging a line speaks the
+ * merged tip; a merged result WITHOUT output speaks its callee's tip.
+ * Undefined for every block that quotes nothing. A projection deciding
+ * this by its own rule is how a display comes to lie about the tape.
+ */
+export const quoteText = (tape: TapeReader, b: Block): string | undefined => {
+  if (b.type === 'user') {
+    const head = (b.payload as { head?: unknown } | null)?.head
+    if (typeof head === 'string' && b.parents[1])
+      return spoken(tape, b.parents[1]) ?? `(nothing spoken at ${b.parents[1]})`
+    return undefined
+  }
+  if (b.type === 'result') {
+    const { output } = b.payload as { output?: unknown }
+    if (output === undefined && b.parents[1])
+      return spoken(tape, b.parents[1]) ?? `(nothing spoken at ${b.parents[1]})`
+  }
+  return undefined
+}
+
+/**
  * A block, rendered as a message: the role IS the block's type — one
  * lexicon from the tape through the messages to the wire.
  *
@@ -69,11 +92,12 @@ export const spoken = (tape: TapeReader, at: Hash): string | undefined => {
  */
 const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
   if (b.type === 'user') {
-    const head = (b.payload as { head?: unknown } | null)?.head
-    if (typeof head === 'string' && b.parents[1]) {
-      const quote = spoken(tape, b.parents[1]) ?? `(nothing spoken at ${b.parents[1]})`
-      return { role: 'user', text: `${head} ${clip(quote, b.parents[1], budget)}` }
-    }
+    const quote = quoteText(tape, b)
+    if (quote !== undefined)
+      return {
+        role: 'user',
+        text: `${(b.payload as { head: string }).head} ${clip(quote, b.parents[1]!, budget)}`,
+      }
     // A malformed object payload reads as its JSON — never "[object Object]".
     return { role: 'user', text: clip(stringify(b.payload), b.hash, budget) }
   }
@@ -85,10 +109,9 @@ const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
   }
   if (b.type === 'result') {
     const { id, name, output } = b.payload as { id: string; name: string; output?: string }
-    if (output === undefined && b.parents[1]) {
-      const quote = spoken(tape, b.parents[1]) ?? `(nothing spoken at ${b.parents[1]})`
-      return { role: 'result', id, tool: name, output: clip(quote, b.parents[1], budget) }
-    }
+    const quote = quoteText(tape, b)
+    if (quote !== undefined)
+      return { role: 'result', id, tool: name, output: clip(quote, b.parents[1]!, budget) }
     return { role: 'result', id, tool: name, output: clip(String(output), b.hash, budget) }
   }
   if (b.type === 'data') {

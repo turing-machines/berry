@@ -195,7 +195,7 @@ export function code(text: string): string | undefined {
 
 /**
  * The image at a tape address — what loads when a call resolves there.
- * The TEXT loads from the head at `at`: a said or put block IS the
+ * The TEXT loads from the head at `at`: a said or brought-in block IS the
  * prompt, a set head speaks through the span's system cells (per key,
  * nearest wins). The TABLE folds backward from `from` — the BINDING, the
  * act that bound this entry to the world: a declaring tools cell, or the
@@ -230,6 +230,6 @@ export function imageAt(
   const text =
     start.type === 'set'
       ? [...img.system.values()].join('\n\n')
-      : (tape.text(start.hash) ?? '') // said or put alike: the head speaks its text
+      : (tape.text(start.hash) ?? '') // said or brought in alike: the head speaks its text
   return { text, tools: img.tools }
 }

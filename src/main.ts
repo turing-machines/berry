@@ -2,13 +2,20 @@ import { createInterface } from 'node:readline/promises'
 
 import WebSocket from 'ws'
 
+import type { Block } from './core/block.ts'
+import { alive } from './core/image.ts'
+import type { TapeReader } from './core/ports.ts'
+import { quoteText } from './core/view.ts'
+
 /**
  * A terminal chat over the port. The CLI is a client like any other display:
  * it watches the tape through the core's port and appends through it —
  * never a second writer on the tape file (one core per tape).
+ *
+ * Interpretation comes from the core's own pure readers (alive, quoteText)
+ * over a local TapeReader — one reader library for machine and displays
+ * alike, or a projection drifts into lying about the tape.
  */
-
-type Block = { hash: string; type: string; payload: any; by: string; parents?: string[] }
 type Tool = { name: string; description: string; kind: string }
 
 const PORT = Number(process.env.BERRY_PORT ?? 7777)
@@ -57,13 +64,27 @@ ws.on('message', (raw) => {
   } else if (msg.type === 'idle') onIdle?.()
 })
 
-/** What a merge quotes: its second parent's words, found in the local replay. */
-const quoted = (b: Block): string => {
-  const src = b.parents?.[1] ? blocks.find((x) => x.hash === b.parents![1]) : undefined
-  if (!src) return `→ ${b.parents?.[1] ?? '?'}`
-  if (src.type === 'result') return String(src.payload?.output ?? '')
-  return typeof src.payload === 'string' ? src.payload : ''
+/** The core's readers over the local replay — never a second interpreter. */
+const reader: TapeReader = {
+  get blocks() {
+    return blocks
+  },
+  names: new Map(),
+  heads: new Map(),
+  get: (hash) => blocks.find((x) => x.hash === hash),
+  *chain(from) {
+    let cur = from ? this.get(from) : undefined
+    while (cur) {
+      yield cur
+      cur = cur.parents[0] ? this.get(cur.parents[0]) : undefined
+    }
+  },
+  text: (at) => {
+    const b = blocks.find((x) => x.hash === at)
+    return typeof b?.payload === 'string' ? b.payload : undefined
+  },
 }
+const quoted = (b: Block): string => quoteText(reader, b) ?? `→ ${b.parents?.[1] ?? '?'}`
 
 function print(b: Block) {
   // The machine's own abort trace is worth the eyes, unlike the seed plumbing.
@@ -84,11 +105,8 @@ function print(b: Block) {
   else if (b.type === 'result')
     console.log(dim(`  ← ${short(b.payload.output ?? quoted(b), 100)}`))
   else if (b.type === 'set') {
-    // Cleared-ness mirrors the core's one liveness rule: value, address,
-    // or set-time pin keeps the cell alive — a grant ({key, at}) is live.
     const { key, value, at } = b.payload ?? {}
-    const live =
-      value != null || (typeof at === 'string' && at !== '') || (b.parents?.length ?? 0) > 1
+    const live = alive(b)
     console.log(
       dim(`  ${live ? '⊕' : '⊖ cleared'} ${key}${live && value == null && at ? ` → ${at}` : ''}`),
     )

@@ -46,7 +46,7 @@ Model   Everything that acts.
         a mapping — not "a neural network". Sampled or exact; determinism
         is a property, never what makes something a model. Code and scripts
         are NOT models: they are instruments of the peripheral classical
-        computer, operated through steps the way put/export move bytes.
+        computer, operated through steps the way in/out move bytes.
         Only models act; the periphery is operated.
 
 Step    The only event.
@@ -202,7 +202,16 @@ line's tip, in the window and on every display alike, the clip hint naming
 the quoted block. Inline words are for what exists nowhere else: code and
 systool returns, faults, and computed reports (a read's page is a query
 result, not a quote). Whatever the reader cannot speak, the address still
-names — nothing is lost, only unmaterialized. Compaction and summarization are steps producing a block
+names — nothing is lost, only unmaterialized.
+
+And the readers themselves have one source: the tape is the single source
+of truth for DATA, the core's pure readers (`alive`, `spoken`, the quote
+rule) for INTERPRETATION — every projection, the window and the displays
+and the CLI alike, runs the same functions over its own replay of the
+tape. A projection re-deriving a predicate with a local rule is how a
+display comes to lie about the tape (a grant once rendered as "cleared");
+the readers are pure over `TapeReader` precisely so any client can run
+them. Compaction and summarization are steps producing a block
 that stands for older ones — policy over one mechanism: the `view/floor`
 cell grounds the window walk at the block it names; everything older is
 unseen, never lost. The fold never reads the floor — compaction compresses
@@ -251,7 +260,7 @@ The address a cell carries is kept exactly as its author gave it.
 ### The image at an address
 
 What loads when a call resolves somewhere: the **text** comes from the head —
-a said or put block IS the prompt; a set head speaks through the span's
+a said or brought-in block IS the prompt; a set head speaks through the span's
 `system/` cells. The **table** folds backward from the **binding** — the act
 that bound the entry to the world: the tools cell that declared it, or the
 ref block that named it. Everything its author set before binding, back to
@@ -331,8 +340,8 @@ instrument — content on the tape, never core.
 | `sys_read(at, depth?, from?)` | Returns block content or a walk of its history, paged. | How is anything recovered? Any block, however far outside the window. |
 | `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. | How does the fixed part change? The one path from output back into the image. |
 | `sys_spawn(at, args?, name?, deliver?)` | Runs whatever lies at an address, detached, on a named branch; the reply delivers as a message (`main` wakes the machine, `none` stays silent, a line name delivers there). | How does a step begin without a caller waiting? |
-| `sys_put(from, media?)` | Appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
-| `sys_export(at, to)` | Writes a block's bytes back out to a peripheral address. | How do bytes leave the tape, equally outside any context? |
+| `sys_in(from, media?)` | Brings bytes in: appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
+| `sys_out(at, to)` | Writes a block's bytes out to a peripheral address. | How do bytes leave the tape, equally outside any context? |
 
 The call itself is not a systool — a CPU has no instruction named CALL's
 name: invocation is the step. Within one response, systools run first, in
@@ -387,7 +396,8 @@ its extension is the cell key.
 
 Boot lands the seed on the tape through the machine's own three gestures, in
 order: **put** — each text file crosses as a data block, a root line of its
-own; **ref** — the durable name `text/<name>` binds to the block just put;
+own; **ref** — the durable name `text/<name>` binds to the block just
+brought in;
 **set** — each cell is laid holding the name (`tools/<name>` `{value, at:
 "text/<name>"}`; `system/berry` the thin cell `{at: "text/berry"}` whose
 standing text resolves through the name at every fold). The core constructs
@@ -425,10 +435,10 @@ You start the machine with systools and instruments only — no network, no
 search. Everything else it builds for itself, and each cell works on the very
 next step: creation is installation.
 
-- **A tool**: say or put its text, `sys_ref` it, declare it with `sys_set`,
+- **A tool**: say or sys_in its text, `sys_ref` it, declare it with `sys_set`,
   prove it with one real call. Upgrade by re-binding the same name; retire by
   clearing the cell — the text stays on the tape.
-- **An agent**: set the cells it may call, say or put its prompt, bind it —
+- **An agent**: grant the cells it may call, say or sys_in its prompt, bind it —
   a tools cell to call it in turns, or a bare `agent/<name>` ref to spawn it
   from the disk. No cells, no hands.
 - **Composition is content.** The core holds primitives only; compositions —

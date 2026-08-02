@@ -8,17 +8,18 @@ import type { Branch } from './tape.ts'
  * files anyone can edit, landed on the tape by boot through the machine's
  * own three gestures, in this order:
  *
- *   1. PUT — each seed text file crosses to the tape as a data block, a
+ *   1. IN — each seed text file crosses to the tape as a data block, a
  *      root line of its own: bytes in the blob store, the block a reference.
- *   2. REF — the durable name "text/<name>" binds to the block just put.
+ *   2. REF — the durable name "text/<name>" binds to the block just
+ *      brought in.
  *   3. SET — each cell is laid holding the NAME: a file with an interface
  *      beside it becomes "tools/<name>" {value, at: "text/<name>"}; a bare
  *      text under system/ becomes the thin cell "system/<name>"
  *      {at: "text/<name>"} — the standing text resolves through the name
  *      at every fold.
  *
- * The name is the seam. Editing a seed file and restarting re-puts and
- * re-binds; every cell holds the name and follows — the same late binding
+ * The name is the seam. Editing a seed file and restarting brings it in
+ * again and re-binds; every cell holds the name and follows — the same late binding
  * every tool has. The core touches a name or a key only while every write
  * of it so far is the core's own: whatever anyone else has bound or set is
  * law, and boot never overrides it.
@@ -35,7 +36,7 @@ import type { Branch } from './tape.ts'
 export const SYSTOOLS: Record<string, unknown> = {
   sys_ref: {
     description:
-      'Bind a durable name to a block so it outlives the context window. Without "at", names the newest block you produced — your last message, or the data you just put.',
+      'Bind a durable name to a block so it outlives the context window. Without "at", names the newest block you produced — your last message, or the data you just brought in.',
     params: {
       name: 'the durable name',
       at: 'optional: block hash or existing name; defaults to the newest block you produced',
@@ -70,16 +71,16 @@ export const SYSTOOLS: Record<string, unknown> = {
         'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — sys_read it by name; an existing line name delivers onto that line, for its observers',
     },
   },
-  sys_put: {
+  sys_in: {
     description:
-      'Bring bytes from the peripheral onto the tape as a data block — they move without passing through you. A bare sys_ref right after names the stored block. Your own text needs no put: it is already on the tape.',
+      'Bring bytes IN from a peripheral address onto the tape as a data block — they move without passing through you. A bare sys_ref right after names the new block. Your own text never needs sys_in: it is already on the tape.',
     params: {
-      from: 'the peripheral address whose bytes to store',
+      from: 'the peripheral address whose bytes to bring in',
       media: 'optional: media type, e.g. text/markdown or image/png',
     },
   },
-  sys_export: {
-    description: "Write a block's bytes from the tape out to the peripheral.",
+  sys_out: {
+    description: "Write a block's bytes OUT of the tape to a peripheral address.",
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
       to: 'the peripheral address to write to',
@@ -90,7 +91,7 @@ export const SYSTOOLS: Record<string, unknown> = {
 /**
  * One seed cell, as the composition root read it from disk. The key is the
  * file's seed-relative path minus its extension; a .json file is the cell's
- * interface value; any other file is the text, carried the way put carries
+ * interface value; any other file is the text, carried the way sys_in carries
  * bytes. A key may own both — the interface and the text it runs.
  */
 export type Seed = {
@@ -160,9 +161,9 @@ export function boot(main: Branch, seed: Seed[]): number {
     written++
   }
 
-  // Step 1 — PUT: each seed text whose bytes are not already what its name
+  // Step 1 — IN: each seed text whose bytes are not already what its name
   // holds crosses to the tape as a parentless data block.
-  const puts: Array<{ name: string; at: string }> = []
+  const ins: Array<{ name: string; at: string }> = []
   for (const s of seed) {
     if (!s.text) continue
     const name = textName(s.key)
@@ -174,12 +175,12 @@ export function boot(main: Branch, seed: Seed[]): number {
     if (s.text.media) payload.media = s.text.media
     if (s.text.name) payload.name = s.text.name
     const b = tape.append('data', payload, 'core', [])
-    puts.push({ name, at: b.hash })
+    ins.push({ name, at: b.hash })
     written++
   }
 
-  // Step 2 — REF: bind each name to the block just put.
-  for (const p of puts) {
+  // Step 2 — REF: bind each name to the block just brought in.
+  for (const p of ins) {
     main.append('ref', { name: p.name, at: p.at }, 'core')
     written++
   }

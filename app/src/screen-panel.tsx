@@ -2,8 +2,10 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
+import { quoteText } from '../../src/core/view.ts'
 import { Feed } from './feed'
-import { quoteOf, Row } from './rows'
+import { tapeView } from './machine'
+import { Row } from './rows'
 import Surface, {
   inline,
   patchOf,
@@ -136,7 +138,7 @@ export function ScreenPanel({
                 version={card ? versionFor(rows, item.hash) : undefined}
                 run={dataRun(rows, index)}
                 prose={spec || card || patch ? proseOf(item) : undefined}
-                quoted={quoteOf(item, resolve)}
+                quoted={quoteText(tapeView, item)}
                 onAction={(a, d) => onAction(a, `screen/${scr?.tool ?? ''}`, item.hash, d)}
                 screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
                 onOpen={onOpen}

@@ -1,4 +1,6 @@
-import type { Block } from './machine'
+import { alive } from '../../src/core/image.ts'
+import { quoteText } from '../../src/core/view.ts'
+import { tapeView, type Block } from './machine'
 
 /**
  * The tape's shared lexicon: the type marks and colors, the lane palette,
@@ -32,27 +34,19 @@ export const oneLine = (v: unknown, n: number) =>
     .trim()
     .slice(0, n)
 
-/**
- * The core's one liveness rule, mirrored for the display plane: a set
- * block leaves its key ALIVE when it carries a value, an address, or a
- * set-time pin (the merge's second parent); bare of all three it is a
- * clearing. A grant or a bare link ({key, at}) is a live cell — a
- * projection deciding by `value == null` alone renders a grant as a
- * clearing, lying about the image.
- */
-export const aliveCell = (b: Block): boolean => {
-  const { value, at } = (b.payload ?? {}) as { value?: unknown; at?: unknown }
-  return value != null || (typeof at === 'string' && at !== '') || (b.parents?.length ?? 0) > 1
-}
+// Interpretation comes from the core's own pure readers (alive, quoteText)
+// over the display's block store — never a local mirror: a projection
+// re-deriving a core predicate with its own rule is how a display comes
+// to lie about the tape (a grant once rendered as "cleared").
 
 export function summary(b: Block): string {
   const p = b.payload
   if (b.type === 'call') return `${p?.name}(${oneLine(p?.args ?? '', 70)})`
   if (b.type === 'result')
-    return `${p?.name} ← ${oneLine(p?.output ?? (b.parents.length > 1 ? '(speaks its merge)' : ''), 70)}`
+    return `${p?.name} ← ${oneLine(p?.output ?? quoteText(tapeView, b) ?? '', 70)}`
   if (b.type === 'set')
     return `${p?.key}${
-      aliveCell(b) ? (p?.value == null && p?.at ? ` → ${p.at}` : '') : ' (cleared)'
+      alive(b) ? (p?.value == null && p?.at ? ` → ${p.at}` : '') : ' (cleared)'
     }`
   if (b.type === 'ref') return `${p?.name} → ${String(p?.at ?? '').slice(0, 8)}`
   if (b.type === 'data') return `${p?.media ?? 'bytes'}, ${p?.size ?? '?'} b`

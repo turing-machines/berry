@@ -273,7 +273,7 @@ const http = createServer((req, res) => {
     }
     // The admission duty, mirrored: bytes LEAVING through the port pass the
     // redactor exactly as text entering does. Blobs stay bit-exact in the
-    // store — the machine's own periphery reads them raw via sys_export —
+    // store — the machine's own periphery reads them raw via sys_out —
     // but this door opens to any display, and a secret that redaction kept
     // off the tape's text must not walk out through its bytes.
     const text = utf8Decode(fromBase64(data))

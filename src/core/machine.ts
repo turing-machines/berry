@@ -58,8 +58,8 @@ const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
   'sys_read',
   'sys_set',
   'sys_spawn',
-  'sys_put',
-  'sys_export',
+  'sys_in',
+  'sys_out',
 ])
 
 /**
@@ -357,7 +357,7 @@ export class Machine {
 
   /**
    * The image loaded at an address: resolve, fold. A data head speaks its
-   * decoded bytes through the tape itself, so sys_put(from),
+   * decoded bytes through the tape itself, so sys_in(from),
    * sys_ref("text/<name>"), sys_set(at: "text/<name>") makes a script the
    * peripheral holds into a tool — the tape carries the reference, the
    * blob store the text.
@@ -632,7 +632,7 @@ export class Machine {
     this.tape.setRun(name, site)
     caller.append('ref', { name, at: site }, by)
     const work = this.runWork({ name, given, entry, addr, seal, img, script, jobArgs, branch, site, by })
-    const run = this.runJob(name, work, branch, deliver)
+    const run = this.runJob(name, work, branch, deliver, site)
     this.live.set(name, { branch, run })
     // The birth manifest: the table the callee was born with is a fact the
     // machine states at the birth — never something the spawner re-derives
@@ -695,6 +695,7 @@ export class Machine {
     work: () => Promise<string>,
     branch: Branch,
     deliver: string | null,
+    site: Hash,
   ): Promise<void> {
     let out: string
     let died = false
@@ -720,12 +721,22 @@ export class Machine {
       // reply itself stays where it was said — the run's own tip, which the
       // merge's second parent names and every projection materializes. The
       // copy is omitted ONLY when the tip provably speaks it; a fault and an
-      // unsaid reply are inline words — they exist nowhere else.
+      // unsaid reply are inline words — they exist nowhere else. The
+      // envelope also carries the run's HEALTH: faulted calls on its line
+      // are a fact the machine holds for free, and the maintenance signal
+      // (a tool faulting over and over) lands exactly where the author
+      // decides what happens next — the birth manifest's move, at death.
+      let faulted = 0
+      for (const b of this.tape.chain(branch.tip)) {
+        if (b.hash === site) break
+        if (b.type === 'result' && b.payload?.fault === true) faulted++
+      }
+      const health = faulted ? ` — ${faulted} call${faulted === 1 ? '' : 's'} faulted on its line` : ''
       const reply = died
-        ? `[job ${name} fault] ${out}`
+        ? `[job ${name} fault${health}] ${out}`
         : spoken(this.tape, branch.tip!) === out
-          ? { head: `[job ${name} done]` }
-          : `[job ${name} done] ${out}`
+          ? { head: `[job ${name} done${health}]` }
+          : `[job ${name} done${health}] ${out}`
       if (deliver !== 'main') {
         // Delivery to a named line: the reply merges there as a message from
         // the job, and the line's observers materialize it (§7 — output is
@@ -853,7 +864,7 @@ export class Machine {
             ? this.runWork({ name, given, entry, addr, seal, img, script: code(img.text), jobArgs, branch, site, by: call.by })
             : async (): Promise<string> =>
                 fault(`the text of "${given}" is gone — nothing left to resume`)
-      const run = this.runJob(name, work, branch, deliver)
+      const run = this.runJob(name, work, branch, deliver, site)
       this.live.set(name, { branch, run })
       resumed.push(name)
     }
@@ -936,7 +947,7 @@ export class Machine {
           )
       } else {
         // The intent of a bare ref is "name what I just produced" — and the
-        // artifact is a data block when it was just put, not the message
+        // artifact is a data block when it was just brought in, not the message
         // announcing it. Content blocks only: calls and results are the
         // calling convention's plumbing, never the referent — no content
         // yet is a loud fault, never a bind to the plumbing.
@@ -946,7 +957,7 @@ export class Machine {
             break
           }
         }
-        if (!at) fault('nothing to name yet — say or put the content first; a bare sys_ref names it')
+        if (!at) fault('nothing to name yet — say the content or sys_in it first; a bare sys_ref names it')
       }
       branch.append('ref', { name: args.name, at }, by)
       return `${args.name} → ${at}`
@@ -1008,19 +1019,19 @@ export class Machine {
         : slice || '(empty)'
     }
 
-    // put/export: the machine's DMA — bytes cross between the peripheral and
-    // the tape without passing through a model's context. The machine knows
-    // blobs and opaque peripheral addresses — what an address names (a file,
-    // a device) is the peripheral's own affair, and so is the display name
-    // it reports. The tape block carries only a reference; the bytes live
-    // in the blob store beside it.
+    // in/out: the machine's port I/O — bytes cross between the peripheral
+    // and the tape without passing through a model's context. The machine
+    // knows blobs and opaque peripheral addresses — what an address names
+    // (a file, a device) is the peripheral's own affair, and so is the
+    // display name it reports. The tape block carries only a reference;
+    // the bytes live in the blob store beside it.
 
-    if (name === 'sys_put') {
-      // put moves bytes, period. Binding a name is ref's concept — one
+    if (name === 'sys_in') {
+      // sys_in moves bytes, period. Binding a name is ref's concept — one
       // mechanism per concept — and a bare ref right after names the data
-      // just put.
+      // just brought in.
       if (typeof args.from !== 'string' || !args.from)
-        fault('sys_put needs "from" — a peripheral address. Your own text is already on the tape; sys_ref names it.')
+        fault('sys_in needs "from" — a peripheral address. Your own text is already on the tape; sys_ref names it.')
       const loaded = await this.peripheral.load(args.from)
       const { blob, size } = this.blobs.save(loaded.data)
       const media = typeof args.media === 'string' && args.media ? args.media : loaded.media
@@ -1028,21 +1039,25 @@ export class Machine {
       if (media) payload.media = media
       if (loaded.name) payload.name = loaded.name
       const b = branch.append('data', payload, by)
-      return `put ${size} bytes → ${b.hash} — sys_ref(name) binds a durable name to it`
+      // An empty sys_in is total — an empty file is legal — but it is
+      // almost always the wrong address; the smell is named at the cause.
+      return size === 0
+        ? `0 bytes in → ${b.hash} — EMPTY: check the address; your own text never needs sys_in — a bare sys_ref names it`
+        : `${size} bytes in → ${b.hash} — sys_ref(name) binds a durable name to it`
     }
 
-    if (name === 'sys_export') {
+    if (name === 'sys_out') {
       const hash = this.resolve(String(args.at ?? ''), branch.tip)
       if (!hash) fault(`nothing named "${args.at}"`)
       if (typeof args.to !== 'string' || !args.to)
-        fault('sys_export needs "to" — a peripheral address to write to. To look at content, use sys_read.')
+        fault('sys_out needs "to" — a peripheral address to write to. To look at content, use sys_read.')
       const b = this.tape.get(hash)!
       const data =
         b.type === 'data'
           ? this.blobs.load(String(b.payload?.blob ?? ''))
           : toBase64(utf8Encode(stringify(b.payload)))
       if (data === undefined) fault(`blob of ${b.hash} is missing from the blob store`)
-      return `wrote ${await this.peripheral.store(args.to, data)} bytes → ${args.to}`
+      return `${await this.peripheral.store(args.to, data)} bytes out → ${args.to}`
     }
 
     return fault(`unknown systool ${name}`)
@@ -1061,7 +1076,7 @@ export class Machine {
     // would leave the tail of a long blob unreachable by any gesture.
     return text !== null
       ? `${head}\n${this.redact(text)}`
-      : `${head} — binary; sys_export(at, to) writes it out to the peripheral`
+      : `${head} — binary; sys_out(at, to) writes it out to the peripheral`
   }
 
   /** Addresses mean one thing everywhere — image.ts's resolve, on this tape. */

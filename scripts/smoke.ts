@@ -97,28 +97,30 @@ const mainScript = script([
   {
     text: '',
     calls: [
-      // put moves bytes; ref binds the name — one mechanism per concept.
+      // sys_in moves bytes; ref binds the name — one mechanism per concept.
       // Systools run in emission order, and a bare ref names the data just
-      // put, so the pairs interleave.
-      call('b1', 'sys_put', { from: 'note.txt' }),
+      // brought in, so the pairs interleave.
+      call('b1', 'sys_in', { from: 'note.txt' }),
       call('n1', 'sys_ref', { name: 'note' }),
-      call('b2', 'sys_put', { from: 'src.bin' }),
+      call('b2', 'sys_in', { from: 'src.bin' }),
       call('n2', 'sys_ref', { name: 'bin' }),
-      call('b3', 'sys_put', { from: 'leak.txt' }),
+      call('b3', 'sys_in', { from: 'leak.txt' }),
       call('n3', 'sys_ref', { name: 'leak' }),
       // The file prior made whole: a script written to a file crosses to
-      // the tape with put and runs from its data block.
-      call('b4', 'sys_put', { from: 'tool.sh' }),
+      // the tape with sys_in and runs from its data block.
+      call('b4', 'sys_in', { from: 'tool.sh' }),
       call('n4', 'sys_ref', { name: 'text/disk' }),
-      call('b5', 'sys_put', { from: 'long.txt' }),
+      call('b5', 'sys_in', { from: 'long.txt' }),
       call('n5', 'sys_ref', { name: 'long' }),
+      // An empty sys_in is total, but the smell is named at the cause.
+      call('b6', 'sys_in', { from: 'empty.txt' }),
     ],
   },
   {
     text: '',
     calls: [
       call('g1', 'sys_read', { at: 'note' }),
-      call('g2', 'sys_export', { at: 'bin', to: 'out.bin' }),
+      call('g2', 'sys_out', { at: 'bin', to: 'out.bin' }),
       call('g3', 'sys_read', { at: 'leak' }),
       // A bare-link cell key is an address: the thin system/berry cell has
       // no value, only an address — it must resolve, not play dead.
@@ -200,7 +202,7 @@ let sawFaultInView = false
 let lastContext: Context | undefined
 const model: Model = {
   id: 'scripted',
-  // The scripted processor declares sight: a put text file must reach a
+  // The scripted processor declares sight: a brought-in text file must reach a
   // later step as bytes, not just a header.
   modalities: ['text/'],
   async complete(input: Context): Promise<StepOutput> {
@@ -276,6 +278,7 @@ writeFileSync(join(work, 'tool.sh'), '#!/bin/sh\necho "disk:$A"')
 // Far past the block budget, with a marker at the very end: every page of
 // a long blob must exist, or the tail would be unreachable by any gesture.
 writeFileSync(join(work, 'long.txt'), 'x'.repeat(9000) + 'THE-TAIL-MARKER')
+writeFileSync(join(work, 'empty.txt'), '')
 
 // A secret in the environment, leaked into a file: bytes must survive the
 // DMA bit-exact, but the value must never surface as tape text.
@@ -367,7 +370,7 @@ assert.equal(byId('f1').result.parents.length, 1, 'a fenced script steps no mode
 // A data block is a legal entry point: put(file, name) + set(at: name) —
 // the file prior made whole; the blob's decoded text is what runs.
 assert.equal(String(byId('d1').result.payload.output).trim(), 'disk:7')
-assert.equal(byId('d1').result.parents.length, 1, 'a put script steps no model')
+assert.equal(byId('d1').result.parents.length, 1, 'a brought-in script steps no model')
 
 // The stale-tool class is dead by construction: "at" held a NAME, the name
 // was re-bound to a new text, and the very next call runs the new text.
@@ -449,7 +452,7 @@ const note = tape.get(tape.names.get('note')!)!
 assert.equal(note.type, 'data')
 assert.equal(note.payload.size, 11)
 
-// The display name of put bytes is the peripheral's own report — the core
+// The display name of brought-in bytes is the peripheral's own report — the core
 // never parses an address; what it names is the peripheral's affair.
 assert.equal(note.payload.name, 'note.txt')
 
@@ -486,6 +489,13 @@ assert.ok(
 
 // The reply of a bare-link set states a live cell, never a clearing.
 assert.match(String(byId('m8').result.payload.output), /tools\/disk → /)
+
+// An empty sys_in succeeds — an empty file is legal — but names the smell.
+assert.match(
+  String(byId('b6').result.payload.output),
+  /0 bytes in → [0-9a-f]{64} — EMPTY: check the address/,
+  'a zero-byte sys_in states what it almost always means',
+)
 
 // The premature bare ref faulted; no name ever bound to plumbing.
 assert.equal(byId('s2').result.payload.fault, true)
@@ -547,7 +557,7 @@ assert.equal(boot(machine.main, seed), 0, 'a second boot writes nothing')
 // re-binding the name amends the machine wholesale — the cell never
 // changes, and a binding by anyone but the core is never overwritten.
 const lawBlock = tape.get(tape.names.get('text/berry')!)!
-assert.equal(lawBlock.type, 'data', 'the seed law is a data block — put from the disk')
+assert.equal(lawBlock.type, 'data', 'the seed law is a data block — brought in from the disk')
 assert.ok(tape.text(lawBlock.hash)!.startsWith('You are berry'), 'the tape speaks the law from its blob')
 
 // A seed file edited on disk is a revision by the core's own hand: boot
@@ -885,7 +895,7 @@ assert.ok(wound.names.has('text/echo'), 'names bound before the cut survive — 
 assert.ok(foldImage(wound, cutAt).tools['echo'], 'the fold sees the world as of the cut — the later clearing never happened')
 const surviving = readdirSync(file + '.blobs')
 assert.ok(!surviving.includes(String(bin.payload.blob)), 'blobs referenced only after the cut are swept')
-assert.ok(surviving.includes(String(lawBlock.payload.blob)), 'seed blobs put before the cut survive')
+assert.ok(surviving.includes(String(lawBlock.payload.blob)), 'seed blobs brought in before the cut survive')
 assert.throws(() => resetTape(file, 'f'.repeat(64)), /nothing to reset/, 'an unknown block refuses loudly')
 
 // After a rewind the register file holds no eye: a conservative one
@@ -1017,8 +1027,13 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   // The crash landed right after an INNER tool result — which wears the
   // run's own `by`. Only a completion whose id IS the run's name counts
   // as finished; this line must re-step, never deliver the inner noise.
+  // The inner result is a FAULT: the delivery envelope must count it.
   finBr.append('call', { id: 'inner_0', name: 'bash', args: '{}' }, 'fin-job')
-  finBr.append('result', { id: 'inner_0', name: 'bash', output: 'inner-noise' }, 'fin-job')
+  finBr.append(
+    'result',
+    { id: 'inner_0', name: 'bash', output: 'fault: inner-noise', fault: true },
+    'fin-job',
+  )
 
   const dsite = rmain.append(
     'call',
@@ -1077,7 +1092,11 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
 
   const rdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'fin-job')!
   assert.ok(rdel, 'the resumed run delivers')
-  assert.equal(rdel.payload.head, '[job fin-job done]')
+  assert.equal(
+    rdel.payload.head,
+    '[job fin-job done — 1 call faulted on its line]',
+    "the envelope carries the run's health — the author's maintenance signal",
+  )
   assert.equal(
     String(reborn.get(rdel.parents[1]!)!.payload),
     'finish-ok',

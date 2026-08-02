@@ -19,7 +19,7 @@ const exec = promisify(execFile)
 /** A code body's execution budget; a kill for overrunning it names it. */
 const EXEC_TIMEOUT_MS = 120_000
 
-/** put/export move at most this many raw bytes in one block. */
+/** in/out move at most this many raw bytes in one block. */
 const DMA_LIMIT = 4 << 20
 
 /** What a file's name implies about its bytes — the filesystem's knowledge. */
@@ -131,7 +131,7 @@ export class ShellPeripheral implements Peripheral {
   async load(path: string): Promise<{ data: string; size: number; media?: string; name?: string }> {
     const full = this.resolve(path)
     const size = statSync(full).size
-    if (size > DMA_LIMIT) throw new Error(`${path}: ${size} bytes is over the ${DMA_LIMIT} byte put limit`)
+    if (size > DMA_LIMIT) throw new Error(`${path}: ${size} bytes is over the ${DMA_LIMIT} byte sys_in limit`)
     const buf = readFileSync(full)
     // The display name and the media type are what a path implies — the
     // filesystem's knowledge, reported here, never parsed by the core.
