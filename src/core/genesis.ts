@@ -27,9 +27,10 @@ import type { Branch } from './tape.ts'
 /**
  * The systool interfaces: cells with no entry point — the machine itself is
  * the implementation, dispatched by key. Being cells, they are visible,
- * revocable, and equipped per agent by copying; the core holds only the
- * operations. The one seed that lives in code: these declare the machine's
- * own gestures, and the machine exists before any disk is read.
+ * revocable, and equipped per agent by granting (one set naming the cell);
+ * the core holds only the operations. The one seed that lives in code:
+ * these declare the machine's own gestures, and the machine exists before
+ * any disk is read.
  */
 export const SYSTOOLS: Record<string, unknown> = {
   sys_ref: {
@@ -51,7 +52,7 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_set: {
     description:
-      'Set a key of your image to a value — one cell. Keys are paths: "tools/<name>" puts the name in your tool list — the value is the schema a caller sees, "at" attaches the address of what runs, "at" alone is a bare link; "system/<key>" is standing text; "view/floor" grounds your window at the block its "at" names — older blocks leave the window yet stay readable; any other key is inert on the tape. Set neither value nor "at" to clear the key.',
+      'Set a key of your image to a value — one cell. Keys are paths: "tools/<name>" puts the name in your tool list — the value is the schema a caller sees, "at" attaches the address of what runs; "at" alone naming an existing tools cell is a GRANT — the new cell speaks through it, value and entry point alike (so sys_set("tools/bash", at: "tools/bash") hands your own cell to an agent); "at" alone on anything else is a bare link. "system/<key>" is standing text; "view/floor" grounds your window at the block its "at" names — older blocks leave the window yet stay readable; any other key is inert on the tape. Set neither value nor "at" to clear the key.',
     params: {
       key: 'the path, e.g. "tools/<name>" or "system/<key>"',
       value: 'optional: the value — what a caller sees for tools, standing text for system',

@@ -25,18 +25,21 @@ export interface BlobStore {
   load(blob: string): string | undefined
 }
 
-/** The machine's registers: line heads, and the eye of its latest turn. */
-export type Registers = { heads: Record<string, Hash>; saw?: Hash }
+/** The machine's registers: line heads, the eye of its latest turn, and the run table. */
+export type Registers = { heads: Record<string, Hash>; saw?: Hash; runs?: Record<string, Hash> }
 
 /**
  * The register file persisted beside the tape — like .git/refs/heads plus
  * HEAD. The machine's ONLY mutable state: the heads of named lines (where
  * each line stands, so a restart resumes exactly where main stood — not at
- * a leaf heuristic a crash mid-call would poison) and the eye (`saw`) —
+ * a leaf heuristic a crash mid-call would poison), the eye (`saw`) —
  * the newest main block the machine's latest turn had in view, so a
- * restart never re-earns a turn over a line it already covered. Durable
- * names never live here: they are tape content (ref blocks), replayed at
- * load — derived, not stored.
+ * restart never re-earns a turn over a line it already covered — and the
+ * run table (`runs`): detached runs still owing their delivery, each name
+ * to its call site, cleared only once the delivery is ON the tape, so a
+ * restart re-steps what a crash cut short. Durable names never live here:
+ * they are tape content (ref blocks), replayed at load — derived, not
+ * stored.
  */
 export interface RegisterStore {
   load(): Registers

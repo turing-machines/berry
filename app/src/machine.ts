@@ -14,7 +14,13 @@ export type Block = {
 
 export type Tool = { name: string; description: string; kind: 'code' | 'prompt' | 'systool' }
 
-
+/**
+ * Every block this display has seen, by hash — a module-level cache of
+ * immutable, content-addressed truth. The quote rule's readers
+ * (surface.tsx) consult it synchronously during render; React state drives
+ * the re-renders, and an entry, once present, never changes.
+ */
+export const blockCache = new Map<string, Block>()
 
 export function useMachine() {
   /**
@@ -42,6 +48,7 @@ export function useMachine() {
 
   const add = useCallback((pairs: Array<[number, Block]>) => {
     if (!pairs.length) return
+    for (const [, b] of pairs) blockCache.set(b.hash, b)
     setEntries((prev) => {
       const next = new Map(prev)
       for (const [i, b] of pairs) next.set(i, b)
@@ -78,11 +85,13 @@ export function useMachine() {
           setNames(msg.names ?? {})
           if (msg.history) {
             const start = Number(msg.historyStart ?? 0)
+            for (const b of msg.history as Block[]) blockCache.set(b.hash, b)
             setEntries(new Map(msg.history.map((b: Block, k: number) => [start + k, b])))
             setOldest(start)
             setExhausted(start === 0)
           }
         } else if (msg.type === 'block' && typeof msg.i === 'number') {
+          blockCache.set(msg.block.hash, msg.block)
           setEntries((prev) => {
             if (prev.has(msg.i)) return prev
             const next = new Map(prev)

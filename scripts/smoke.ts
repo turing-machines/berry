@@ -12,11 +12,11 @@ import { resetTape } from '../src/adapters/reset.ts'
 import { materializeSeed, readSeed } from '../src/adapters/seed.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
 import { boot } from '../src/core/genesis.ts'
-import { foldImage } from '../src/core/image.ts'
+import { foldImage, imageAt } from '../src/core/image.ts'
 import { BUDGETS, messages } from '../src/core/view.ts'
 import { Machine } from '../src/core/machine.ts'
 import type { Model, Context, StepOutput } from '../src/core/ports.ts'
-import { Tape } from '../src/core/tape.ts'
+import { Branch, Tape } from '../src/core/tape.ts'
 
 /**
  * The machine run offline: a scripted processor instead of a provider.
@@ -54,7 +54,7 @@ const mainScript = script([
   },
   // The poet is a stretch: the cells it may call — systool cells by copying,
   // echo by its tools cell — then system/poet with its text (never
-  // system/core: that key is main's own law). The tools cell points "at"
+  // system/berry: that key is main's own law). The tools cell points "at"
   // the stretch head; no implementation rides the value.
   {
     text: '',
@@ -120,9 +120,9 @@ const mainScript = script([
       call('g1', 'sys_read', { at: 'note' }),
       call('g2', 'sys_export', { at: 'bin', to: 'out.bin' }),
       call('g3', 'sys_read', { at: 'leak' }),
-      // A bare-link cell key is an address: the thin system/core cell has
+      // A bare-link cell key is an address: the thin system/berry cell has
       // no value, only an address — it must resolve, not play dead.
-      call('g4', 'sys_read', { at: 'system/core' }),
+      call('g4', 'sys_read', { at: 'system/berry' }),
       // The far tail of a long blob: past the block budget, still a page.
       call('g5', 'sys_read', { at: 'long', from: 7600 }),
       // A deep read that pages: the hint must carry depth along.
@@ -211,7 +211,7 @@ const model: Model = {
       // conversation on the line, in the machine's own window.
       if (it.role === 'result' && /surface-callable/.test(it.output)) sawFaultInView = true
     }
-    // The idempotence test below amends system/core to 'my own law' — still main.
+    // The idempotence test below amends system/berry to 'my own law' — still main.
     if (input.system.includes('You are berry') || input.system.includes('my own law')) {
       // Wake turns answer by content, not position: deliveries batch into
       // one flush OR arrive as two — either is the mailbox's honest truth.
@@ -374,15 +374,26 @@ assert.equal(byId('d1').result.parents.length, 1, 'a put script steps no model')
 assert.equal(String(byId('e4').result.payload.output).trim(), 'new:4')
 
 // The said-head agent stepped as prose with the span's table (asserted
-// inside the scripted model) and merged back like any callee.
-assert.equal(byId('sc1').result.payload.output, 'scribe-ok')
+// inside the scripted model) and merged back like any callee. The reply
+// lives ONCE — on the callee's line; the merged result quotes it through
+// its second parent, never copies it (the quote rule).
+assert.equal(byId('sc1').result.payload.output, undefined, 'a clean merge carries no inline copy')
+assert.equal(String(tape.get(byId('sc1').result.parents[1]!)!.payload), 'scribe-ok')
 assert.equal(byId('sc1').result.parents.length, 2, 'a prose head steps on a branch')
 
 // The prompt tool merged a real branch: first parent the caller's line,
 // second the callee's tip, and the callee's chain leads back to the call site.
 const poet = byId('p1')
 assert.equal(poet.result.parents.length, 2)
-assert.equal(poet.result.payload.output, 'a verse about the sea')
+assert.equal(poet.result.payload.output, undefined, 'the verse is not duplicated into the merge')
+assert.equal(String(tape.get(poet.result.parents[1]!)!.payload), 'a verse about the sea')
+// …and the WINDOW speaks the quote: the model sees the reply exactly as
+// when it was copied — only the tape stopped paying for it.
+{
+  const win = messages(tape, machine.main.tip, BUDGETS)
+  const it = win.find((m) => m.role === 'result' && m.id === 'p1')
+  assert.ok(it && it.role === 'result' && it.output === 'a verse about the sea', 'the view materializes the merged reply')
+}
 const calleeTip = poet.result.parents[1]!
 assert.equal(tape.get(calleeTip)!.by, 'poet')
 const calleeChain = [...tape.chain(calleeTip)].map((b) => b.hash)
@@ -448,11 +459,11 @@ assert.equal(note.payload.name, 'note.txt')
 assert.match(String(byId('g1').result.payload.output), /← [0-9a-f]{64}/)
 
 // A cell key is an address wherever its cell is alive: the thin
-// system/core cell (no value, an address) resolves to its set block —
+// system/berry cell (no value, an address) resolves to its set block —
 // the fold and the resolver share one liveness rule.
-const coreRead = byId('g4').result
-assert.notEqual(coreRead.payload.fault, true, 'a bare-link cell key resolves')
-assert.match(String(coreRead.payload.output), /system\/core/)
+const lawRead = byId('g4').result
+assert.notEqual(lawRead.payload.fault, true, 'a bare-link cell key resolves')
+assert.match(String(lawRead.payload.output), /system\/berry/)
 
 // Read reaches ANY length: the tail of a blob far past the block budget
 // is still a page — nothing is clipped before paging.
@@ -461,9 +472,17 @@ assert.ok(
   "a long blob's tail is reachable by paging",
 )
 
-// The continuation hint carries the whole question — address, depth,
-// offset — or page two would walk a different history.
-assert.match(String(byId('g6').result.payload.output), /sys_read\("long", \{depth: 2, from: \d+\}\)/)
+// The continuation hint carries the whole question — depth, offset — and
+// PINS it by hash: a name resolves to a moving head, and page two of a
+// moving walk is a different walk.
+assert.match(
+  String(byId('g6').result.payload.output),
+  /sys_read\("[0-9a-f]{64}", \{depth: 2, from: \d+\}\)/,
+)
+assert.ok(
+  String(byId('g6').result.payload.output).includes(String(tape.names.get('long'))),
+  'the pinned hint names the block the walk started from',
+)
 
 // The reply of a bare-link set states a live cell, never a clearing.
 assert.match(String(byId('m8').result.payload.output), /tools\/disk → /)
@@ -524,10 +543,10 @@ assert.throws(() => tape.append('user', { n: NaN }, 'user', []), /JSON number/)
 
 assert.equal(boot(machine.main, seed), 0, 'a second boot writes nothing')
 
-// The law is content from the disk: a data block bound at text/core, and
+// The law is content from the disk: a data block bound at text/berry, and
 // re-binding the name amends the machine wholesale — the cell never
 // changes, and a binding by anyone but the core is never overwritten.
-const lawBlock = tape.get(tape.names.get('text/core')!)!
+const lawBlock = tape.get(tape.names.get('text/berry')!)!
 assert.equal(lawBlock.type, 'data', 'the seed law is a data block — put from the disk')
 assert.ok(tape.text(lawBlock.hash)!.startsWith('You are berry'), 'the tape speaks the law from its blob')
 
@@ -535,7 +554,7 @@ assert.ok(tape.text(lawBlock.hash)!.startsWith('You are berry'), 'the tape speak
 // re-puts and re-binds — two blocks, nothing else — and the fold speaks
 // the new text through the unchanged cell.
 const revised = seed.map((s) =>
-  s.key === 'system/core'
+  s.key === 'system/berry'
     ? { ...s, text: { ...s.text!, data: Buffer.from('You are berry, revised on disk.').toString('base64') } }
     : s,
 )
@@ -547,14 +566,14 @@ assert.ok(
 assert.equal(boot(machine.main, revised), 0, 'the revision is idempotent')
 
 const rebound = tape.append('assistant', 'my rebound law', 'berry', [])
-machine.main.append('ref', { name: 'text/core', at: rebound.hash }, 'berry')
+machine.main.append('ref', { name: 'text/berry', at: rebound.hash }, 'berry')
 assert.ok(
   [...foldImage(tape, machine.main.tip).system.values()].join('').includes('my rebound law'),
   'the fold speaks the newly bound text on the very next step',
 )
 assert.equal(boot(machine.main, seed), 0, 'a user-rebound law is never overwritten — even against the stock seed')
 
-machine.main.append('set', { key: 'system/core', value: 'my own law' }, 'berry')
+machine.main.append('set', { key: 'system/berry', value: 'my own law' }, 'berry')
 assert.equal(boot(machine.main, seed), 0, 'what the machine amended is never overwritten')
 
 // ── surface-visible tools: a screen event calls, no model step ───────────────
@@ -676,18 +695,51 @@ assert.match(sp1.result.payload.output, /spawned "star-job"/)
 assert.equal(sp1.result.parents.length, 1)
 assert.ok(tape.names.get('star-job') && tape.heads.get('star-job'), 'the job is named at birth — a birth ref, and a living head')
 
+// The birth manifest: the table a callee is born with is a fact the
+// machine STATES at the birth — a missing tool is visible right in the
+// ack, never discovered at the first flail.
+assert.match(
+  sp1.result.payload.output,
+  /with tools: echo, sys_ref, sys_set/,
+  'the ack names the sealed table',
+)
+assert.match(
+  find('sp4').result.payload.output,
+  /with tools: echo3/,
+  'a ref-only agent manifests its sealed span too',
+)
+
 // Code detaches like anything else — one background mechanism, no ad-hoc
 // shell backgrounding: the run lands on the job branch, the reply delivers.
 const sp2 = find('sp2')
 assert.match(sp2.result.payload.output, /spawned "bg-job"/)
+assert.ok(
+  !String(sp2.result.payload.output).includes('with tools'),
+  'a code run carries no table — no manifest to state',
+)
 
 await machine.settled()
 
-// The delivery: a message from the job, merging its branch into main.
+// The delivery: a QUOTING message from the job — the envelope rides the
+// block, the verse stays where it was said (the run's tip, named by the
+// second parent), and the window materializes the quote.
 const delivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'star-job')!
 assert.ok(delivery, 'the reply arrives as a message')
 assert.equal(delivery.parents.length, 2, 'the delivery merges the job branch')
-assert.match(String(delivery.payload), /\[job star-job done\] a verse about stars/)
+assert.equal(delivery.payload.head, '[job star-job done]', 'the envelope rides the block')
+assert.equal(
+  String(tape.get(delivery.parents[1]!)!.payload),
+  'a verse about stars',
+  'the reply lives once, on the run line',
+)
+{
+  const win = messages(tape, machine.main.tip, BUDGETS)
+  const it = win.find((m) => m.role === 'user' && m.text.startsWith('[job star-job done]'))
+  assert.ok(
+    it && 'text' in it && it.text.includes('a verse about stars'),
+    'the window speaks the delivery quote',
+  )
+}
 const jobChain = [...tape.chain(delivery.parents[1]!)].map((b) => b.hash)
 assert.ok(jobChain.includes(sp1.call.hash), 'the job branch roots at its call site')
 
@@ -697,10 +749,12 @@ const lastSaid = [...tape.chain(machine.main.tip)].find(
 )!
 assert.equal(String(lastSaid.payload), 'the verse arrived')
 
-// The code job delivered: its run is a block on its named branch.
+// The code job delivered: its run is a block on its named branch, and the
+// delivery quotes that result block — stdout lives once too.
 const bgDelivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'bg-job')!
 assert.ok(bgDelivery, 'the code job delivers as a message')
-assert.match(String(bgDelivery.payload), /\[job bg-job done\] bg-ok/)
+assert.equal(bgDelivery.payload.head, '[job bg-job done]')
+assert.match(String(tape.get(bgDelivery.parents[1]!)!.payload?.output), /bg-ok/)
 const bgChain = [...tape.chain(bgDelivery.parents[1]!)]
 assert.ok(
   bgChain.some((b) => b.type === 'result' && /bg-ok/.test(String(b.payload?.output))),
@@ -842,6 +896,226 @@ assert.ok(m3.saw && woundFull.get(m3.saw)?.type === 'assistant', 'the eye re-der
 const quiet3 = woundFull.blocks.length
 await m3.wake()
 assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative — no turn over answered history')
+
+// ── the seal's boundary is outside INPUT — never the machine's own noise ────
+
+// A fault trace, a button pressed, the author's own bytes: all of them
+// land on the line mid-ritual, and none of them may cut the equipment
+// span — or a birth would be lobotomized by timing. Foreign words do cut:
+// the previous outside input, and a job's delivery alike.
+{
+  const wt = new Tape(new JsonlStore(join(dir, 'witness.jsonl')), sha256)
+  const line = new Branch(wt, undefined, 'main')
+  line.append('set', { key: 'tools/w0', value: { description: 'w0' } }, 'berry')
+  line.append('user', 'equip', 'user')
+  line.append('set', { key: 'tools/w1', value: { description: 'w1' } }, 'berry')
+  line.append('user', 'fault: weather', 'core') // the machine's own trace
+  line.append('call', { id: 'px', name: 'ping', args: '{}' }, 'port') // a button
+  line.append('result', { id: 'px', name: 'ping', output: 'pong' }, 'port')
+  line.append('data', { blob: 'f'.repeat(64), size: 1 }, 'berry') // its own bytes
+  line.append('set', { key: 'tools/w2', value: { description: 'w2' } }, 'berry')
+  const prompt = line.append('assistant', 'You are w.', 'berry')
+  const bound = line.append('ref', { name: 'agent/w', at: prompt.hash }, 'berry')
+  const w = imageAt(wt, prompt.hash, bound.hash)
+  assert.ok(
+    w.tools['w1'] && w.tools['w2'],
+    "the machine's trace and the periphery's acts never cut the span",
+  )
+  assert.ok(!w.tools['w0'], 'the previous outside input bounds the span')
+
+  line.append('user', '[job x done] hi', 'x-job') // a delivery: foreign words
+  line.append('set', { key: 'tools/w3', value: { description: 'w3' } }, 'berry')
+  const prompt2 = line.append('assistant', 'You are w2.', 'berry')
+  const bound2 = line.append('ref', { name: 'agent/w2', at: prompt2.hash }, 'berry')
+  const w2 = imageAt(wt, prompt2.hash, bound2.hash)
+  assert.ok(w2.tools['w3'], 'the span reaches back to the delivery')
+  assert.ok(!w2.tools['w2'] && !w2.tools['w1'], 'a delivery is outside input — it cuts')
+
+  // THE GRANT: one set naming an existing cell hands it down whole — value
+  // and entry point — a reference, never a copy. A same-key grant names
+  // the prior cell, never itself; a systool-shaped cell (no entry point)
+  // grants as itself; a non-cell target stays a bare link.
+  line.append('user', 'grant check', 'user')
+  line.append('set', { key: 'tools/src', value: { description: 'the source' }, at: 'text/src' }, 'berry')
+  line.append('set', { key: 'tools/sys_x', value: { description: 'a gesture' } }, 'berry')
+  line.append('user', 'equip by grant', 'user')
+  line.append('set', { key: 'tools/src', at: 'tools/src' }, 'berry') // same-key grant
+  line.append('set', { key: 'tools/handed', at: 'tools/src' }, 'berry') // renamed grant
+  line.append('set', { key: 'tools/sys_x', at: 'tools/sys_x' }, 'berry') // systool grant
+  line.append('set', { key: 'tools/link', at: 'agent/w' }, 'berry') // non-cell: bare link
+  const prompt3 = line.append('assistant', 'You are g.', 'berry')
+  const bound3 = line.append('ref', { name: 'agent/g', at: prompt3.hash }, 'berry')
+  const g = imageAt(wt, prompt3.hash, bound3.hash)
+  assert.equal(
+    (g.tools['src']!.value as { description?: string }).description,
+    'the source',
+    'a same-key grant inherits the prior cell — resolution starts below the grant',
+  )
+  assert.equal(g.tools['src']!.at, 'text/src', 'the entry point rides the grant, as written')
+  assert.equal(
+    (g.tools['handed']!.value as { description?: string }).description,
+    'the source',
+    'a renamed grant inherits the source cell whole',
+  )
+  assert.equal(
+    (g.tools['sys_x']!.value as { description?: string }).description,
+    'a gesture',
+    'a systool-shaped cell grants as itself',
+  )
+  assert.equal(g.tools['sys_x']!.at, undefined, 'no entry point appears from nowhere')
+  assert.equal(g.tools['link']!.value, null, 'a non-cell target stays a bare link')
+
+  // A grant cycle through late-bound names cannot hang the fold: names
+  // resolve at every fold, so two grants can come to name each other —
+  // the hop budget terminates the follow into a bare link. Termination
+  // is the invariant; muteness is the author's own error.
+  const c1 = line.append('set', { key: 'tools/c1', at: 'cycle-b' }, 'berry')
+  const c2 = line.append('set', { key: 'tools/c2', at: 'cycle-a' }, 'berry')
+  line.append('ref', { name: 'cycle-a', at: c1.hash }, 'berry')
+  line.append('ref', { name: 'cycle-b', at: c2.hash }, 'berry')
+  const cy = foldImage(wt, line.tip)
+  assert.equal(cy.tools['c1']!.value, null, 'the hop budget ends the ping-pong as a bare link')
+  assert.ok(cy.tools['c1'] && cy.tools['c2'], 'the fold terminates and both cells stand')
+}
+
+// ── the run table: a restart re-steps what a crash cut short ────────────────
+
+// A spawn's promise — "its reply will arrive" — is backed by the tape and
+// the registers, never by a process. Stage the crash: a run registered,
+// its seed laid, no step taken; and a code run finished but undelivered.
+// A fresh machine must pay both debts, then hold no registers.
+{
+  const rfile = join(dir, 'resume.jsonl')
+  const rt = new Tape(new JsonlStore(rfile), sha256, new FsRegisterStore(rfile + '.regs'))
+  const rblobs = new FsBlobStore(rfile + '.blobs')
+  const rmain = new Branch(rt, undefined, 'main')
+  rmain.append('user', 'go', 'user')
+  const fin = rmain.append('assistant', 'You are a finisher. Say finish-ok.', 'berry')
+  rmain.append('ref', { name: 'agent/fin', at: fin.hash }, 'berry')
+  const site = rmain.append(
+    'call',
+    { id: 'spR', name: 'sys_spawn', args: JSON.stringify({ at: 'agent/fin', name: 'fin-job' }) },
+    'berry',
+  )
+  rmain.append('ref', { name: 'fin-job', at: site.hash }, 'berry')
+  rt.setRun('fin-job', site.hash)
+  const finBr = new Branch(rt, site.hash, 'fin-job')
+  finBr.append('user', '{}', 'berry')
+  // The crash landed right after an INNER tool result — which wears the
+  // run's own `by`. Only a completion whose id IS the run's name counts
+  // as finished; this line must re-step, never deliver the inner noise.
+  finBr.append('call', { id: 'inner_0', name: 'bash', args: '{}' }, 'fin-job')
+  finBr.append('result', { id: 'inner_0', name: 'bash', output: 'inner-noise' }, 'fin-job')
+
+  const dsite = rmain.append(
+    'call',
+    { id: 'spD', name: 'sys_spawn', args: JSON.stringify({ at: 'text/x', name: 'done-job' }) },
+    'berry',
+  )
+  rmain.append('ref', { name: 'done-job', at: dsite.hash }, 'berry')
+  rt.setRun('done-job', dsite.hash)
+  const dbr = new Branch(rt, dsite.hash, 'done-job')
+  dbr.append('user', '{}', 'berry')
+  dbr.append('result', { id: 'done-job', name: 'text/x', output: 'already-done' }, 'done-job')
+
+  const reborn = new Tape(new JsonlStore(rfile), sha256, new FsRegisterStore(rfile + '.regs'), rblobs)
+  assert.equal(
+    reborn.runs.get('fin-job'),
+    site.hash,
+    'the run table survives the restart — a register, not RAM',
+  )
+  const finisher: Model = {
+    id: 'scripted',
+    async complete(input: Context): Promise<StepOutput> {
+      if (input.system.startsWith('You are a finisher')) return { text: 'finish-ok', calls: [] }
+      return { text: 'noted', calls: [] } // main, woken by the deliveries
+    },
+  }
+  const rm = new Machine({
+    tape: reborn,
+    model: finisher,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  assert.deepEqual(rm.resume().sort(), ['done-job', 'fin-job'], 'registered runs re-step at start')
+  await rm.settled()
+
+  const rdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'fin-job')!
+  assert.ok(rdel, 'the resumed run delivers')
+  assert.equal(rdel.payload.head, '[job fin-job done]')
+  assert.equal(
+    String(reborn.get(rdel.parents[1]!)!.payload),
+    'finish-ok',
+    'an inner result is not a completion — the run re-stepped, never delivered its noise',
+  )
+  assert.equal(rdel.parents.length, 2, 'the delivery merges the run branch')
+  const seeds = [...reborn.chain(reborn.heads.get('fin-job')!)].filter(
+    (b) => b.type === 'user' && b.by === 'berry',
+  )
+  assert.equal(seeds.length, 1, 'the seed is laid once, at birth — a resumed line already holds it')
+
+  const ddel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'done-job')!
+  assert.equal(ddel.payload.head, '[job done-job done]')
+  assert.equal(
+    String(reborn.get(ddel.parents[1]!)!.payload?.output),
+    'already-done',
+    'finished code delivers its result without touching the peripheral twice',
+  )
+  assert.equal(reborn.runs.size, 0, 'a delivery on the tape clears its register')
+  assert.equal(
+    JSON.parse(readFileSync(rfile + '.regs', 'utf8')).runs,
+    undefined,
+    'the register file holds no runs once every debt is paid',
+  )
+}
+
+// ── the quote invariant: omit the copy ONLY when the tip provably speaks it ──
+
+// A prose call whose model says NOTHING leaves its tip at the seed; a
+// blind quote there would echo the args back as the answer. The machine
+// omits the inline copy only when the tip's spoken text IS the reply.
+{
+  const qfile = join(dir, 'quote.jsonl')
+  const qt = new Tape(
+    new JsonlStore(qfile),
+    sha256,
+    undefined,
+    new FsBlobStore(qfile + '.blobs'),
+  )
+  const muteScript = script([
+    { text: '', calls: [call('mu1', 'mute', {})] },
+    { text: 'the mute returned', calls: [] },
+  ])
+  const qmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are mute')) return { text: '', calls: [] }
+      return muteScript()
+    },
+  }
+  const qm = new Machine({
+    tape: qt,
+    model: qmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  const mtext = qm.main.append('assistant', 'You are mute. Say nothing.', 'berry')
+  qm.main.append('ref', { name: 'text/mute', at: mtext.hash }, 'berry')
+  qm.main.append(
+    'set',
+    { key: 'tools/mute', value: { description: 'says nothing' }, at: 'text/mute' },
+    'berry',
+  )
+  qm.main.append('user', 'go quiet', 'user')
+  await qm.turn()
+  const mu = qt.blocks.find((b) => b.type === 'result' && b.payload.id === 'mu1')!
+  assert.equal(mu.parents.length, 2, 'the empty reply still merges its branch')
+  assert.equal(
+    mu.payload.output,
+    '(empty)',
+    'an unsaid reply stays inline — never a quote of the seed',
+  )
+}
 
 rmSync(dir, { recursive: true, force: true })
 console.log(`smoke: ok (${tape.blocks.length} blocks, batch of 3 in ${elapsed}ms)`)

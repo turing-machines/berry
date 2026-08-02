@@ -10,7 +10,7 @@ import {
 } from 'react-native'
 
 import HtmlSurface from './html-surface'
-import type { Block } from './machine'
+import { blockCache, type Block } from './machine'
 import { http } from './net'
 import { C, mono } from './theme'
 
@@ -142,13 +142,17 @@ const grown = (obj: Data, path: string, value: unknown): Data => {
 }
 
 // A result whose output is a page IS a page: read the output, not the
-// JSON envelope around it — or a pinned call result never renders.
-const rawOf = (block: Block): string =>
-  block.type === 'result' && typeof block.payload?.output === 'string'
-    ? block.payload.output
-    : typeof block.payload === 'string'
-      ? block.payload
-      : JSON.stringify(block.payload, null, 2)
+// JSON envelope around it — or a pinned call result never renders. A
+// merged result WITHOUT output speaks its callee's tip (the quote rule):
+// the reply lives once on the tape, the display materializes it here.
+const rawOf = (block: Block): string => {
+  if (block.type === 'result') {
+    if (typeof block.payload?.output === 'string') return block.payload.output
+    const tip = block.parents?.[1] ? blockCache.get(block.parents[1]) : undefined
+    if (tip && typeof tip.payload === 'string') return tip.payload
+  }
+  return typeof block.payload === 'string' ? block.payload : JSON.stringify(block.payload, null, 2)
+}
 
 /** A spec without components is a data patch: {"surface": {"at"?, "data": {...}}} (screen.md §3). */
 export const patchOf = (block: Block): { at?: string; data: Data } | null => {

@@ -46,6 +46,8 @@ export type Berry = {
   tape: Tape
   model: string
   seeded: number
+  /** Runs the register file still held at start — re-stepped, not lost. */
+  resumed: string[]
   /** The device bus registry: the port plugs hardware in here (hot-plug). */
   devices: Map<string, DeviceRun>
   /** The tape file — the single source of truth the whole world derives from. */
@@ -85,5 +87,11 @@ export function createBerry(
   const seedDir = materializeSeed(new URL('../seed', import.meta.url).pathname, home)
   const seeded = boot(machine.main, readSeed(seedDir))
 
-  return { machine, tape, model: model.id, seeded, devices, file }
+  // Runs the last process left in flight re-step now: the register file
+  // holds what is still owed, and a restart pays it.
+  const resumed = machine.resume()
+  if (resumed.length && !opts.quiet)
+    console.log(dim(`  [resumed: ${resumed.join(', ')}]`))
+
+  return { machine, tape, model: model.id, seeded, resumed, devices, file }
 }

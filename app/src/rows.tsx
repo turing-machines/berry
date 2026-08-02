@@ -14,6 +14,27 @@ import { C, mono } from './theme'
  * main line) and every line's screen — a feed is the default
  * projection of any line.
  */
+/**
+ * The quote rule, the display's half: a user block whose payload is an
+ * envelope `{head}`, and a merged result without output, SPEAK the second
+ * parent — the tape stores the words once, every projection materializes
+ * them. Callers resolve against their replayed blocks and pass the text
+ * down, so a row re-renders when the quoted block arrives.
+ */
+export function quoteOf(b: Block, resolve: (hash: string) => Block | undefined): string | undefined {
+  const wants =
+    (b.type === 'user' && b.payload && typeof b.payload === 'object' && 'head' in b.payload) ||
+    (b.type === 'result' && b.payload?.output === undefined)
+  const at = b.parents?.[1]
+  if (!wants || !at) return undefined
+  const src = resolve(at)
+  if (!src) return undefined
+  if (src.type === 'result') return String(src.payload?.output ?? '')
+  if (src.type === 'data')
+    return `${src.payload?.name ?? 'data'} · ${Math.max(1, Math.round(Number(src.payload?.size ?? 0) / 1024))} KB`
+  return typeof src.payload === 'string' ? src.payload : undefined
+}
+
 function RowBody({
   block,
   spec,
@@ -24,6 +45,7 @@ function RowBody({
   run,
   prose,
   screen,
+  quoted,
   onOpen,
   onAction,
   onView,
@@ -43,6 +65,8 @@ function RowBody({
   run?: Block[]
   /** The screen this call spawned, if it spawned one. */
   screen?: Screen
+  /** The words a quoting block speaks — its merged tip's text, resolved by the caller. */
+  quoted?: string
   onOpen: (id: string) => void
   /** The caption that rode with a spec or patch — the model's words stay a bubble. */
   prose?: string
@@ -86,12 +110,21 @@ function RowBody({
 
   if (screen && block.type === 'call') return <ScreenChip screen={screen} onOpen={onOpen} />
 
-  if (block.type === 'user')
+  if (block.type === 'user') {
+    const head = block.payload && typeof block.payload === 'object' ? block.payload.head : undefined
+    if (typeof head === 'string')
+      return (
+        <View style={[s.bubble, s.assistant]}>
+          <Text style={s.byline}>{head}</Text>
+          <Md>{(quoted ?? '…').trim()}</Md>
+        </View>
+      )
     return (
       <View style={[s.bubble, s.user]}>
         <Text style={s.text}>{String(block.payload).trim()}</Text>
       </View>
     )
+  }
 
   if (block.type === 'assistant') {
     // The seed is systool level: core texts never draw.
@@ -118,7 +151,7 @@ function RowBody({
     return (
       <Text style={s.trace} numberOfLines={3}>
         {'← '}
-        {short(block.payload.output, 200)}
+        {short(block.payload.output ?? quoted ?? '…', 200)}
       </Text>
     )
 
@@ -163,7 +196,8 @@ export const Row = memo(RowBody, (a: RowProps, b: RowProps) =>
   (a.run?.map((x) => x.hash).join() ?? '') === (b.run?.map((x) => x.hash).join() ?? '') &&
   JSON.stringify(a.patches ?? null) === JSON.stringify(b.patches ?? null) &&
   a.screen?.done === b.screen?.done &&
-  a.screen?.tool === b.screen?.tool,
+  a.screen?.tool === b.screen?.tool &&
+  a.quoted === b.quoted,
 )
 
 /**

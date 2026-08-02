@@ -12,7 +12,7 @@ export type BlockType =
   | 'result' // what the invocation returned; two parents when it merges a branch
   | 'set' // a key set to a value — the image folds from these; an entry point rides as the second parent
   | 'ref' // a durable name bound to a block
-  | 'data' // a reference to raw bytes in the blob store; never enters a window
+  | 'data' // a reference to raw bytes in the blob store; enters a window as its text head, the bytes materialized per modality
 
 /**
  * What gets addressed. The address is canonical — key order is free: the hash

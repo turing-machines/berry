@@ -35,10 +35,48 @@ export const clip = (text: string, hash: Hash, budget: number): string =>
     ? text
     : `${text.slice(0, budget)}\n… [clipped at ${budget} of ${text.length} chars — sys_read("${hash}", {from: ${budget}}) continues]`
 
-/** A block, rendered as a message: the role IS the block's type — one
- * lexicon from the tape through the messages to the wire. */
-const item = (b: Block, budget: number): Message | null => {
-  if (b.type === 'user') return { role: 'user', text: clip(String(b.payload), b.hash, budget) }
+/**
+ * What a block SPEAKS when another block quotes it: a message its words, a
+ * result its output, a data block its decoded text — or its byte head when
+ * the bytes are not text. The one reader every quoting projection shares.
+ */
+export const spoken = (tape: TapeReader, at: Hash): string | undefined => {
+  const b = tape.get(at)
+  if (!b) return undefined
+  if (b.type === 'result') return String((b.payload as { output?: unknown })?.output ?? '')
+  if (b.type === 'data') {
+    const { size, media, name } = b.payload as { size?: number; media?: string; name?: string }
+    return (
+      tape.text(at) ??
+      `[${at} data by ${b.by}] ${size ?? '?'} bytes${media ? ` (${media})` : ''}${name ? ` ${name}` : ''}`
+    )
+  }
+  return typeof b.payload === 'string' ? b.payload : undefined
+}
+
+/**
+ * A block, rendered as a message: the role IS the block's type — one
+ * lexicon from the tape through the messages to the wire.
+ *
+ * THE QUOTE RULE — the tape carries addresses; the window carries content.
+ * A user payload `{head}` is a quoting message: the envelope line rides
+ * the block, its content is the merged line's tip, materialized here the
+ * way a data block's bytes are (a job's delivery, the port's report). A
+ * merged result WITHOUT output speaks its callee's tip the same way — the
+ * reply lives once, on the line that said it. A string payload and an
+ * inline output are literal words, never quoted. The clip hint names the
+ * QUOTED block, so the continuation reads the original.
+ */
+const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
+  if (b.type === 'user') {
+    const head = (b.payload as { head?: unknown } | null)?.head
+    if (typeof head === 'string' && b.parents[1]) {
+      const quote = spoken(tape, b.parents[1]) ?? `(nothing spoken at ${b.parents[1]})`
+      return { role: 'user', text: `${head} ${clip(quote, b.parents[1], budget)}` }
+    }
+    // A malformed object payload reads as its JSON — never "[object Object]".
+    return { role: 'user', text: clip(stringify(b.payload), b.hash, budget) }
+  }
   if (b.type === 'assistant')
     return { role: 'assistant', text: clip(String(b.payload), b.hash, budget) }
   if (b.type === 'call') {
@@ -46,7 +84,11 @@ const item = (b: Block, budget: number): Message | null => {
     return { role: 'call', id, tool: name, args: String(args ?? '') }
   }
   if (b.type === 'result') {
-    const { id, name, output } = b.payload as { id: string; name: string; output: string }
+    const { id, name, output } = b.payload as { id: string; name: string; output?: string }
+    if (output === undefined && b.parents[1]) {
+      const quote = spoken(tape, b.parents[1]) ?? `(nothing spoken at ${b.parents[1]})`
+      return { role: 'result', id, tool: name, output: clip(quote, b.parents[1], budget) }
+    }
     return { role: 'result', id, tool: name, output: clip(String(output), b.hash, budget) }
   }
   if (b.type === 'data') {
@@ -93,7 +135,7 @@ export function messages(
     // surface call the periphery ran is an act the owner must see, or it
     // could never repair a broken button. Acts that are not conversation
     // (set, ref, config) are dropped by item() below.
-    const it = item(b, budgets.block)
+    const it = item(tape, b, budgets.block)
     if (it) {
       const size = JSON.stringify(it).length
       if (size > budget) break

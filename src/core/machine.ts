@@ -1,6 +1,6 @@
 import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
-import { code, foldImage, imageAt, resolve, visibleTo, type Entry } from './image.ts'
+import { code, foldImage, imageAt, input, resolve, visibleTo, type Entry } from './image.ts'
 import type {
   BlobStore,
   Call,
@@ -13,7 +13,7 @@ import type {
   Trace,
 } from './ports.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, messages, stringify, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The core: the six systools, tool dispatch, the calling convention, the step
@@ -133,7 +133,7 @@ export class Machine {
   /** Detached jobs alive in this process, by name; their branches outlive them on the tape. */
   private readonly live = new Map<string, { branch: Branch; run: Promise<void> }>()
   /** Job replies awaiting the mailbox flush onto main. */
-  private readonly jobInbox: Array<{ text: string; by: string; from: Hash }> = []
+  private readonly jobInbox: Array<{ payload: unknown; by: string; from: Hash }> = []
   private flushQueued = false
   /**
    * The mailbox: turns and deliveries on the machine's line run one at a
@@ -218,7 +218,7 @@ export class Machine {
     const sawAt = this.saw ? (this.tape.indexOf(this.saw) ?? -1) : -1
     for (const b of this.tape.chain(this.main.tip)) {
       if ((this.tape.indexOf(b.hash) ?? 0) <= sawAt) break
-      if ((b.type === 'user' || b.type === 'data') && b.by !== 'core') return true
+      if (input(b)) return true
       if (b.type === 'result' && b.payload?.fault === true) return true
     }
     return false
@@ -293,12 +293,16 @@ export class Machine {
    */
   async invoke(name: string, args: Record<string, unknown>): Promise<string> {
     const table = (at?: Hash) => foldImage(this.tape, at ?? this.main.tip).tools
-    const call: Call = {
-      id: `srf_${this.tape.blocks.length.toString(36)}`,
-      tool: name,
-      args: JSON.stringify(args ?? {}),
-    }
-    return this.queued(() => this.dispatch(call, this.main, 'port', 0, table, 'surface'))
+    // The id is minted inside the mailbox: two events admitted in one
+    // breath must not read the same tape length and share one id.
+    return this.queued(() => {
+      const call: Call = {
+        id: `srf_${this.tape.blocks.length.toString(36)}`,
+        tool: name,
+        args: JSON.stringify(args ?? {}),
+      }
+      return this.dispatch(call, this.main, 'port', 0, table, 'surface')
+    })
   }
 
   /**
@@ -374,12 +378,15 @@ export class Machine {
     table: (at?: Hash) => Table,
   ): Promise<string> {
     for (let i = 0; i < steps; i++) {
-      const input = view()
-      this.trace.step?.(i + 1, input)
-      const { text, calls } = await this.model.complete(input)
+      const ctx = view()
+      this.trace.step?.(i + 1, ctx)
+      const { text, calls } = await this.model.complete(ctx)
 
-      if (text.trim()) branch.append('assistant', text.trim(), owner)
-      if (!calls.length) return text || '(empty)'
+      // What lands is what returns: the trimmed text is the block AND the
+      // reply, one value — the quote invariant below compares against it.
+      const said = text.trim()
+      if (said) branch.append('assistant', said, owner)
+      if (!calls.length) return said || '(empty)'
 
       // Systools are ordered acts on the machine: they run before the batch
       // fans out, in emission order among themselves (§6). A systool is a
@@ -484,7 +491,14 @@ export class Machine {
         out += ` — the callee's work so far survives on its branch: sys_read("${callee.tip}", {depth: 30}) walks it newest-first`
     }
 
-    const payload: Record<string, unknown> = { id: call.id, name: call.tool, output: out }
+    // A merged reply lives once — on the callee's line; the result block
+    // quotes it through its second parent (the view's quote rule). The
+    // copy is omitted ONLY when the tip provably speaks it — an empty
+    // final reply leaves the tip at the seed, and quoting that would echo
+    // the args as the answer. Inline output is for words that exist
+    // nowhere else: code and systool returns, faults, the unsaid.
+    const payload: Record<string, unknown> = { id: call.id, name: call.tool }
+    if (isFault || !callee?.tip || spoken(this.tape, callee.tip) !== out) payload.output = out
     if (isFault) payload.fault = true
     callee?.tip
       ? caller.merge('result', payload, by, callee.tip)
@@ -504,7 +518,10 @@ export class Machine {
     by: string,
     depth: number,
   ): Promise<string> {
-    callee.append('user', stringify(args), by) // the args block seeding the branch
+    // The args block seeding the branch — laid once, at birth: a resumed
+    // line already holds its seed, and a second one would be a second
+    // opening message.
+    if (callee.tip === site) callee.append('user', stringify(args), by)
 
     // The callee's table — the LDT switch (§6): its own image's cells, plus
     // whatever cells it lays on its own branch. Its own name is a given —
@@ -571,8 +588,10 @@ export class Machine {
       fault(`nothing at "${given}" to spawn — pass a cell key, a durable name, or a block hash`)
     // The seal: a table entry anchors at its declaring cell; a bare name
     // anchors at the ref block that bound it — either binding is the birth
-    // certificate the equipment folds back from.
-    const seal = entry?.from ?? this.binding(addr)
+    // certificate the equipment folds back from. Bounded by the site: a
+    // ref a concurrent line lands a moment later must not become this
+    // run's birth certificate.
+    const seal = entry?.from ?? this.binding(addr, site)
     const img = this.load(at, seal)
     if (!img.text) fault(`the text at "${given}" is empty — nothing to run`)
     const script = code(img.text)
@@ -599,12 +618,52 @@ export class Machine {
     // Creating the branch is ref; initiating the run is this systool's act.
     // One background mechanism for everything: prose steps on its own
     // line; code runs once on the peripheral, its result a block on the
-    // same named branch — either way the reply delivers the same.
+    // same named branch — either way the reply delivers the same. The
+    // register is written BEFORE the birth ref: a crash between the two
+    // leaves a resumable run whose name the head still resolves — the
+    // reverse order would leave a named run no restart ever pays.
     const branch = new Branch(this.tape, site, name)
+    this.tape.setRun(name, site)
     caller.append('ref', { name, at: site }, by)
-    const work = script
+    const work = this.runWork({ name, given, entry, addr, seal, img, script, jobArgs, branch, site, by })
+    const run = this.runJob(name, work, branch, deliver)
+    this.live.set(name, { branch, run })
+    // The birth manifest: the table the callee was born with is a fact the
+    // machine states at the birth — never something the spawner re-derives
+    // or, worse, assumes. A missing tool is visible right here.
+    const manifest = script
+      ? ''
+      : Object.keys(img.tools).length
+        ? ` with tools: ${Object.keys(img.tools).join(', ')}`
+        : ' with no tools — only itself'
+    return `spawned "${name}"${manifest} — it runs detached; sys_read("${name}", {depth: 30}) watches it${
+      deliver === 'main'
+        ? '; its reply will arrive as a message and wake this line'
+        : deliver
+          ? `; its reply will land on "${deliver}"`
+          : '; it delivers nowhere — read it by name when you need it'
+    }`
+  }
+
+  /** The work of a run — the one closure spawn and resume share: code runs
+   * once on the peripheral, prose steps on the run's own line. */
+  private runWork(run: {
+    name: string
+    given: string
+    entry: Entry | undefined
+    addr: string
+    seal: Hash | undefined
+    img: { text: string; tools: Record<string, Entry> }
+    script: string | undefined
+    jobArgs: Record<string, unknown>
+    branch: Branch
+    site: Hash
+    by: string
+  }): () => Promise<string> {
+    const { name, given, entry, addr, seal, img, script, jobArgs, branch, site, by } = run
+    return script
       ? async () => {
-          branch.append('user', stringify(jobArgs), by)
+          if (branch.tip === site) branch.append('user', stringify(jobArgs), by)
           const out = this.redact(await this.peripheral.run(name, script, jobArgs))
           branch.append('result', { id: name, name: given, output: out }, name)
           return out
@@ -614,7 +673,7 @@ export class Machine {
           // its own name re-equips exactly as it was born.
           this.runPrompt(
             name,
-            entry ?? { value: {}, at: addr, ...(seal ? { from: seal } : {}) },
+            entry ?? { value: null, at: addr, ...(seal ? { from: seal } : {}) },
             img,
             jobArgs,
             branch,
@@ -622,15 +681,6 @@ export class Machine {
             by,
             0,
           )
-    const run = this.runJob(name, work, branch, deliver)
-    this.live.set(name, { branch, run })
-    return `spawned "${name}" — it runs detached; sys_read("${name}", {depth: 30}) watches it${
-      deliver === 'main'
-        ? '; its reply will arrive as a message and wake this line'
-        : deliver
-          ? `; its reply will land on "${deliver}"`
-          : '; it delivers nowhere — read it by name when you need it'
-    }`
   }
 
   /** A job's life: the work, then delivery — never a thrown escape. */
@@ -649,31 +699,56 @@ export class Machine {
       out = `fault: ${e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))}`
     }
     this.live.delete(name)
-    if (deliver === null) return
-    if (deliver !== 'main') {
-      // Delivery to a named line: the reply merges there as a message from
-      // the job, and the line's observers materialize it (§7 — output is
-      // reading). No model turn wakes; only main has a stepper to wake.
-      new Branch(this.tape, this.tape.heads.get(deliver), deliver).merge(
-        'user',
-        `[job ${name} ${died ? 'fault' : 'done'}] ${out}`,
-        name,
-        branch.tip!,
-      )
+    try {
+      if (deliver === null) {
+        // Nothing owed: the run's register clears with the work itself.
+        this.tape.dropRun(name)
+        return
+      }
+      // The delivery is a QUOTING message: the envelope rides the block, the
+      // reply itself stays where it was said — the run's own tip, which the
+      // merge's second parent names and every projection materializes. The
+      // copy is omitted ONLY when the tip provably speaks it; a fault and an
+      // unsaid reply are inline words — they exist nowhere else.
+      const reply = died
+        ? `[job ${name} fault] ${out}`
+        : spoken(this.tape, branch.tip!) === out
+          ? { head: `[job ${name} done]` }
+          : `[job ${name} done] ${out}`
+      if (deliver !== 'main') {
+        // Delivery to a named line: the reply merges there as a message from
+        // the job, and the line's observers materialize it (§7 — output is
+        // reading). No model turn wakes; only main has a stepper to wake.
+        // The register clears only once the delivery is ON the tape.
+        new Branch(this.tape, this.tape.heads.get(deliver), deliver).merge(
+          'user',
+          reply,
+          name,
+          branch.tip!,
+        )
+        this.tape.dropRun(name)
+        return
+      }
+      this.jobInbox.push({ payload: reply, by: name, from: branch.tip! })
+    } catch {
+      // A delivery the store refused (disk, registers) must not escape as
+      // an unhandled rejection — "never a thrown escape" is this
+      // function's own contract. The register still holds the run: the
+      // debt stands, and the next start's resume() pays it.
       return
     }
-    this.jobInbox.push({
-      text: `[job ${name} ${died ? 'fault' : 'done'}] ${out}`,
-      by: name,
-      from: branch.tip!,
-    })
     if (this.flushQueued) return
     this.flushQueued = true
     // One flush merges every pending reply, then a single turn wakes the
     // owner with all of them in view — a hundred completions, few turns.
+    // Each run's register clears the moment its delivery is on the tape:
+    // a crash mid-flush re-steps only what is still owed.
     void this.queued(async () => {
       this.flushQueued = false
-      for (const m of this.jobInbox.splice(0)) this.main.merge('user', m.text, m.by, m.from)
+      for (const m of this.jobInbox.splice(0)) {
+        this.main.merge('user', m.payload, m.by, m.from)
+        this.tape.dropRun(m.by)
+      }
       await this.turnRaw('berry', this.main)
     }).catch(() => {}) // a wake that dies has left its fault block on the line
   }
@@ -683,9 +758,83 @@ export class Machine {
     return [...this.live.keys()]
   }
 
-  /** The newest ref block binding a durable name — the seal for spawn-by-name. */
-  private binding(name: string): Hash | undefined {
-    for (let i = this.tape.blocks.length - 1; i >= 0; i--) {
+  /**
+   * Re-step the runs the register file still holds — work a crash cut
+   * short. The site block names the address, the arguments and the
+   * delivery; the run's branch holds every step taken so far; so
+   * resumption is replay, not recovery. Code that finished before the
+   * crash (its result is the head of its line) delivers without touching
+   * the peripheral twice; a delivery target that no longer lives falls
+   * back to main — at least once, never a lost reply. The operator calls
+   * this once at start; a run already alive in this process is skipped.
+   */
+  resume(): string[] {
+    const resumed: string[] = []
+    for (const [name, site] of [...this.tape.runs]) {
+      if (this.live.has(name)) continue
+      const call = this.tape.get(site)
+      const head = this.tape.heads.get(name)
+      if (!call || !head) {
+        this.tape.dropRun(name)
+        continue
+      }
+      const a = (tryParse(String((call.payload as { args?: unknown })?.args ?? '{}')) ??
+        {}) as Record<string, unknown>
+      const given = String(a.at ?? '')
+      const raw = typeof a.args === 'string' ? tryParse(a.args) : a.args
+      const jobArgs =
+        raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+      const deliver =
+        a.deliver == null || a.deliver === 'main'
+          ? 'main'
+          : a.deliver === 'none'
+            ? null
+            : this.tape.heads.has(String(a.deliver))
+              ? String(a.deliver)
+              : 'main'
+      // The same derivation the spawn ran: the table at the site, the seal
+      // at the binding before it — the run re-equips exactly as it was born.
+      const t = foldImage(this.tape, site).tools
+      const entry = t[given]
+      const addr = String(entry?.at ?? given)
+      const at = this.resolve(addr, site)
+      const seal = entry?.from ?? this.binding(addr, site)
+      const img = at ? this.load(at, seal) : { text: '', tools: {} }
+      const branch = new Branch(this.tape, head, name)
+      const headBlock = this.tape.get(head)
+      // Finished means the RUN's own completion: a code run ends in a
+      // result whose id IS the run's name. An inner tool result on a prose
+      // line also wears the run's `by` — the id is what tells them apart,
+      // or a crash after an inner call would deliver its noise as the reply.
+      const finished =
+        headBlock?.type === 'result' &&
+        headBlock.by === name &&
+        (headBlock.payload as { id?: unknown })?.id === name
+          ? String((headBlock.payload as { output?: unknown })?.output ?? '')
+          : undefined
+      const work =
+        finished !== undefined
+          ? async () => finished
+          : img.text
+            ? this.runWork({ name, given, entry, addr, seal, img, script: code(img.text), jobArgs, branch, site, by: call.by })
+            : async (): Promise<string> =>
+                fault(`the text of "${given}" is gone — nothing left to resume`)
+      const run = this.runJob(name, work, branch, deliver)
+      this.live.set(name, { branch, run })
+      resumed.push(name)
+    }
+    return resumed
+  }
+
+  /**
+   * The newest ref block binding a durable name — the seal for
+   * spawn-by-name, bounded by the act that asks: only a ref already on the
+   * tape BEFORE the site can be a birth certificate, never one a
+   * concurrent line lands a moment later.
+   */
+  private binding(name: string, before?: Hash): Hash | undefined {
+    const cap = (before ? this.tape.indexOf(before) : undefined) ?? this.tape.blocks.length
+    for (let i = cap - 1; i >= 0; i--) {
       const b = this.tape.blocks[i]!
       if (b.type === 'ref' && b.payload?.name === name) return b.hash
     }
@@ -796,14 +945,15 @@ export class Machine {
       // Paged: the page, not the block, is what must fit the window — read
       // is the one gesture that reaches any length, so nothing is clipped
       // before paging: however long the content, every page of it exists.
-      // The hint carries the whole question — address, depth, offset — or
-      // the continuation would page a different walk.
+      // The hint carries the whole question — and PINS it by hash: a name
+      // resolves to a moving head, and page two of a moving walk is a
+      // different walk. The name stays the way to a fresh look.
       const whole = out.join('\n\n')
       const from = Math.max(0, Number(args.from ?? 0))
       const page = Math.max(1, this.budgets.block - 200)
       const slice = whole.slice(from, from + page)
       return from + page < whole.length
-        ? `${slice}\n… [${whole.length - from - page} chars left — sys_read("${args.at}", {${
+        ? `${slice}\n… [${whole.length - from - page} chars left — sys_read("${hash}", {${
             depth ? `depth: ${depth}, ` : ''
           }from: ${from + page}}) continues]`
         : slice || '(empty)'

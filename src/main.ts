@@ -8,7 +8,7 @@ import WebSocket from 'ws'
  * never a second writer on the tape file (one core per tape).
  */
 
-type Block = { hash: string; type: string; payload: any; by: string }
+type Block = { hash: string; type: string; payload: any; by: string; parents?: string[] }
 type Tool = { name: string; description: string; kind: string }
 
 const PORT = Number(process.env.BERRY_PORT ?? 7777)
@@ -57,6 +57,14 @@ ws.on('message', (raw) => {
   } else if (msg.type === 'idle') onIdle?.()
 })
 
+/** What a merge quotes: its second parent's words, found in the local replay. */
+const quoted = (b: Block): string => {
+  const src = b.parents?.[1] ? blocks.find((x) => x.hash === b.parents![1]) : undefined
+  if (!src) return `→ ${b.parents?.[1] ?? '?'}`
+  if (src.type === 'result') return String(src.payload?.output ?? '')
+  return typeof src.payload === 'string' ? src.payload : ''
+}
+
 function print(b: Block) {
   // The machine's own abort trace is worth the eyes, unlike the seed plumbing.
   if (b.type === 'user' && b.by === 'core') {
@@ -64,12 +72,17 @@ function print(b: Block) {
     return
   }
   if (b.by === 'core') return // the seed is systool level — never shown
-  if (b.type === 'assistant') {
+  if (b.type === 'user' && b.payload && typeof b.payload === 'object' && b.payload.head) {
+    // A quoting message: the envelope rides the block, the content is the
+    // merged line's tip — materialized here, the projection's own duty.
+    console.log(`\n${dim(`[${b.by}] `)}${String(b.payload.head)} ${short(quoted(b), 400)}\n`)
+  } else if (b.type === 'assistant') {
     const byline = b.by === 'berry' ? '' : dim(`[${b.by}] `)
     console.log(`\n${byline}${String(b.payload).trim()}\n`)
   } else if (b.type === 'call')
     console.log(dim(`  → ${b.payload.name}(${short(b.payload.args, 60)})`))
-  else if (b.type === 'result') console.log(dim(`  ← ${short(b.payload.output, 100)}`))
+  else if (b.type === 'result')
+    console.log(dim(`  ← ${short(b.payload.output ?? quoted(b), 100)}`))
   else if (b.type === 'set') console.log(dim(`  ⊕ ${b.payload.key}`))
   else if (b.type === 'ref') console.log(dim(`  ⊗ ${b.payload.name} → ${b.payload.at}`))
 }

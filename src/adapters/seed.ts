@@ -13,7 +13,7 @@ import { MEDIA } from './shell.ts'
  * The layout mirrors the image: a file's seed-relative path minus its
  * extension is the cell key. A .json file is the cell's interface value;
  * any other file is the text the cell runs, put on the tape and bound at
- * "text/<name>". system/core.md + tools/bash.{json,sh} is the whole idea.
+ * "text/<name>". system/berry.md + tools/bash.{json,sh} is the whole idea.
  */
 
 const files = (dir: string): string[] =>

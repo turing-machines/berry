@@ -235,7 +235,12 @@ export class OpenRouterProvider implements Model {
     if (!msg) throw new Error(`${this.id}: empty response ${JSON.stringify(data).slice(0, 400)}`)
     // A turn truncated at the token limit before any tool call looks exactly
     // like laziness — the preamble made it out, the call did not. Name it.
-    if (choice.finish_reason === 'length' && !msg.tool_calls?.length)
+    // The provider normalizes finish reasons and can normalize the evidence
+    // away — the native reason is the model's own word; believe either.
+    if (
+      (choice.finish_reason === 'length' || choice.native_finish_reason === 'length') &&
+      !msg.tool_calls?.length
+    )
       throw new Error(
         `${this.id}: response truncated at the token limit before any tool call — raise max_tokens`,
       )

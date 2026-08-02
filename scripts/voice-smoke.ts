@@ -240,10 +240,10 @@ assert.ok(!onLine(ask.hash), 'the ask sits on main')
 assert.ok(onLine(ask.parents[1]!), 'its second parent names the call line')
 const worked = tape.blocks.find((b) => b.type === 'assistant' && b.by === 'berry' && String(b.payload).includes('the site stands'))!
 assert.ok(worked && !onLine(worked.hash), 'the machine answers on main, undisturbed')
-const report = tape.blocks.find((b) => b.type === 'user' && b.by === 'berry' && String(b.payload).startsWith('[report]'))!
-assert.ok(report, 'the reply lands on the call line as a report')
+const report = tape.blocks.find((b) => b.type === 'user' && b.by === 'berry' && b.payload?.head === '[report]')!
+assert.ok(report, 'the reply lands on the call line as a quoting report')
 assert.ok(onLine(report.hash), 'the report sits on the call line')
-assert.equal(report.parents[1], worked.hash, 'its second parent is the machine reply it relays')
+assert.equal(report.parents[1], worked.hash, 'its second parent IS the machine reply — quoted, never copied')
 const dress = sessionSent.find((i) => i.kind === 'text')
 assert.ok(dress && dress.kind === 'text' && dress.text.includes('the site stands'), 'the reply is dressed back')
 const lastNote = sessionSent.filter((i) => i.kind === 'note').at(-1)!
@@ -282,7 +282,11 @@ const jobReply = tape.blocks.find((b) => b.type === 'user' && b.by === 'posters'
 assert.ok(jobReply, 'the job delivers onto the call line')
 assert.ok(onLine(jobReply.hash), 'the delivery sits on the call line')
 assert.equal(jobReply.parents.length, 2, 'a delivery merges: the line continues, the job attaches')
-assert.ok(String(jobReply.payload).includes('found three posters'))
+assert.equal(jobReply.payload?.head, '[job posters done]', 'the delivery is a quoting envelope')
+assert.ok(
+  String(tape.get(jobReply.parents[1]!)!.payload).includes('found three posters'),
+  'the reply lives once — on the job line the delivery quotes',
+)
 assert.ok(
   sessionSent.some((i) => i.kind === 'text' && i.text.includes('found three posters')),
   'the observer dresses the delivery to be spoken',
@@ -293,13 +297,13 @@ assert.equal(mainSteps, 4, 'the dispatch took two steps and the delivery woke no
 // report — wakes carry no identity, coverage is the machine's saw. A stale
 // wake over a seen line earns nothing at all.
 const reportsBefore = tape.blocks.filter(
-  (b) => b.type === 'user' && b.by === 'berry' && String(b.payload).startsWith('[report]'),
+  (b) => b.type === 'user' && b.by === 'berry' && b.payload?.head === '[report]',
 ).length
 wires.event({ kind: 'ask', id: 'a4', name: 'task', input: { text: 'news of the day' } })
 wires.event({ kind: 'ask', id: 'a5', name: 'task', input: { text: 'remind that document' } })
 await sleep(50)
 const reportsAfter = tape.blocks.filter(
-  (b) => b.type === 'user' && b.by === 'berry' && String(b.payload).startsWith('[report]'),
+  (b) => b.type === 'user' && b.by === 'berry' && b.payload?.head === '[report]',
 ).length
 assert.equal(mainSteps, 5, 'two asks in one breath earn one turn')
 assert.equal(reportsAfter, reportsBefore + 1, 'one covering turn, one report — never one per ask')

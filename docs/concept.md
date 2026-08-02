@@ -31,9 +31,10 @@ Head    The only mutable thing.
         Where a named line stands — moved exclusively by the line's own
         steps, persisted beside the tape like .git/refs/heads. Branching is
         opening a new head at an existing block — free, like a git branch.
-        The head table, together with the machine's eye (`saw`, §10), is
-        the register file — the whole of the machine's mutable state,
-        persisted beside the tape; everything else derives from the log.
+        The head table, together with the machine's eye (`saw`, §10) and
+        its run table (`runs`, §10), is the register file — the whole of
+        the machine's mutable state, persisted beside the tape; everything
+        else derives from the log.
         Durable NAMES are not heads: a name is tape content (a ref block),
         replayed at load, re-bound by another ref block — no gesture over
         names can move a line, by representation. A name, once bound, is
@@ -188,7 +189,20 @@ until a character budget is exhausted; clip any oversized block, leaving a
 pointer to `sys_read` the whole of it. Data blocks enter the window as text
 heads; the newest few that match the model's declared modalities are
 materialized as bytes — the step carries the pixels, the tape only ever
-carries the address. Compaction and summarization are steps producing a block
+carries the address.
+
+**THE TAPE CARRIES ADDRESSES; PROJECTIONS CARRY CONTENT.** Content enters
+the tape once, where it is authored; every other place that needs it holds
+an address, and the reader materializes it. One law, many readers: a thin
+`system/` cell speaks the text its address names; a tools cell granted by
+address speaks the cell it names (the grant, §6); a data block's bytes enter
+the step beside their head; a QUOTING message — a `user` payload `{head}`
+merging a line — and a merged `result` without `output` speak the merged
+line's tip, in the window and on every display alike, the clip hint naming
+the quoted block. Inline words are for what exists nowhere else: code and
+systool returns, faults, and computed reports (a read's page is a query
+result, not a quote). Whatever the reader cannot speak, the address still
+names — nothing is lost, only unmaterialized. Compaction and summarization are steps producing a block
 that stands for older ones — policy over one mechanism: the `view/floor`
 cell grounds the window walk at the block it names; everything older is
 unseen, never lost. The fold never reads the floor — compaction compresses
@@ -241,9 +255,23 @@ a said or put block IS the prompt; a set head speaks through the span's
 `system/` cells. The **table** folds backward from the **binding** — the act
 that bound the entry to the world: the tools cell that declared it, or the
 ref block that named it. Everything its author set before binding, back to
-the previous outside input, equips the callee — systool cells included, by
-copying them. The binding seals the equipment: cells set or cleared after it
-never reach the callee, and either order of "equip" and "say the text" works.
+the previous outside input, equips the callee — systool cells included. The
+gesture is the GRANT, a reference and never a copy: a cell bare of value
+whose address lands on another tools cell inherits it whole — value and
+entry point — so `sys_set("tools/bash", at: "tools/bash")` hands the
+caller's own cell down in one act, resolution starting below the grant (a
+same-key grant names the prior cell, never itself) and following a grant of
+a grant transitively — a hop budget guarantees termination — the set-time
+pin speaking when the address no longer does. A full-value set remains the
+way to diverge from the source. Outside INPUT means foreign words or bytes
+— the same predicate
+that earns a turn (§10): the machine's own trace and the periphery's acts
+landing between the cells never cut the span, or a fault or a button pressed
+mid-ritual would lobotomize a birth by timing. The binding seals the
+equipment: cells set or cleared after it never reach the callee, and either
+order of "equip" and "say the text" works. The table a callee is born with is
+a fact the machine STATES — the spawn's ack names it — never something the
+spawner re-derives or assumes.
 Every callee may call its own name: recursion is the one edge content
 addressing cannot draw, so the machine provides the fixpoint.
 
@@ -255,7 +283,12 @@ When a model invokes tool T:
 2. **branch** — a callee line forks at the site, seeded with the args;
 3. **steps** — T's text steps there; it may call further tools, or itself;
 4. **merge** — the result merges back: a block whose first parent is the
-   caller's line and whose second is the callee's tip.
+   caller's line and whose second is the callee's tip. The reply lives
+   once — on the callee's line — and the merged result QUOTES it through
+   that second parent (§5); inline output is for words that exist nowhere
+   else: code returns, systool returns, faults. A job's delivery is the
+   same quote in message clothes: `{head: "[job X done]"}` merging the
+   run's tip.
 
 Code is the degenerate call: the peripheral has no steps of its own, so
 nothing branches — its result lands directly on the caller's line, one
@@ -347,7 +380,7 @@ The only thing baked into the machine is the six systool cells — the
 declarations of its own operations. Everything else a fresh machine runs is
 plain files in the seed directory of its home (`<home>/seed`, laid from the
 stock copy at creation, editable by anyone): the system prompt
-(`system/core.md`) and the instrument set (`bash`, `read_file`, `edit_file`,
+(`system/berry.md`) and the instrument set (`bash`, `read_file`, `edit_file`,
 `write_file`, `voice_call`), each a text file plus a `.json` interface
 beside it. The layout mirrors the image: a file's seed-relative path minus
 its extension is the cell key.
@@ -356,7 +389,7 @@ Boot lands the seed on the tape through the machine's own three gestures, in
 order: **put** — each text file crosses as a data block, a root line of its
 own; **ref** — the durable name `text/<name>` binds to the block just put;
 **set** — each cell is laid holding the name (`tools/<name>` `{value, at:
-"text/<name>"}`; `system/core` the thin cell `{at: "text/core"}` whose
+"text/<name>"}`; `system/berry` the thin cell `{at: "text/berry"}` whose
 standing text resolves through the name at every fold). The core constructs
 no other format, and a fresh tape holds exactly one image — no duplicates,
 no preinstalled agents.
@@ -435,10 +468,15 @@ not a hundred turns. Per-line state stays with its line — one line's reads
 never re-aim another's eye. Quiescence (`settled`) is when no job runs and
 the mailbox is drained; the operator's reset takes the world only there.
 
-A running job is process state: a crash strands it — its branch survives on
-the tape, readable by name, but its delivery never comes, and the reactive
-law watches only the machine's own line. Noticing orphaned lines and saying
-so is a port's affair, above the waist.
+A running job is never process state alone: the run table — a register
+beside the heads and the eye — holds every detached run still owing its
+delivery, each name to its call site, cleared only once the delivery is ON
+the tape. A restart re-steps what remains (`resume`): the site names the
+address, the arguments and the delivery; the run's branch holds every step
+taken so far; resumption is replay, not recovery. At least once, never a
+lost reply — a crash between the delivery and the clearing costs one
+redundant delivery, and a rewind empties the table: a rewound world owes
+no deliveries.
 
 ## 11. Non-goals of the waist
 

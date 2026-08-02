@@ -3,7 +3,7 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
 import { Feed } from './feed'
-import { Row } from './rows'
+import { quoteOf, Row } from './rows'
 import Surface, {
   inline,
   patchOf,
@@ -136,6 +136,7 @@ export function ScreenPanel({
                 version={card ? versionFor(rows, item.hash) : undefined}
                 run={dataRun(rows, index)}
                 prose={spec || card || patch ? proseOf(item) : undefined}
+                quoted={quoteOf(item, resolve)}
                 onAction={(a, d) => onAction(a, `screen/${scr?.tool ?? ''}`, item.hash, d)}
                 screen={item.type === 'call' ? screens.all.get(item.hash) : undefined}
                 onOpen={onOpen}

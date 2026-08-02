@@ -17,6 +17,9 @@ export class FsRegisterStore implements RegisterStore {
       return {
         heads: raw.heads ?? {},
         ...(typeof raw.saw === 'string' ? { saw: raw.saw } : {}),
+        ...(raw.runs && typeof raw.runs === 'object' && !Array.isArray(raw.runs)
+          ? { runs: raw.runs }
+          : {}),
       }
     } catch {
       return { heads: {} }

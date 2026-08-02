@@ -4,7 +4,7 @@ import type { Block, Hash } from './core/block.ts'
 import type { Machine } from './core/machine.ts'
 import type { Redactor } from './core/ports.ts'
 import { Branch } from './core/tape.ts'
-import { BUDGETS, messages, stringify } from './core/view.ts'
+import { BUDGETS, messages, spoken, stringify } from './core/view.ts'
 
 /**
  * The voice: a live speech device on the port plane (§7 of the concept —
@@ -406,7 +406,9 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       const newest = Math.max(...covered.map((a) => a.index))
       if (!reply || (machine.tape.indexOf(reply.hash) ?? -1) <= newest) return
       for (const a of covered) pendingAsks.splice(pendingAsks.indexOf(a), 1)
-      line.merge('user', `[report] ${String(reply.payload)}`, 'berry', reply.hash)
+      // A quoting message: the reply stays where the machine said it — the
+      // merge's second parent names it, the observer below materializes it.
+      line.merge('user', { head: '[report]' }, 'berry', reply.hash)
     }
 
     /**
@@ -423,7 +425,12 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       // observes before the head advances, so the head still names the
       // parent, not the block itself.
       if (machine.tape.heads.get(lineName) !== b.parents[0]) return
-      const text = String(b.payload)
+      // A quoting message speaks its merged tip; literal words speak as is.
+      const head = (b.payload as { head?: unknown } | null)?.head
+      const text =
+        typeof head === 'string' && b.parents[1]
+          ? `${head} ${spoken(machine.tape, b.parents[1]) ?? ''}`.trim()
+          : String(b.payload)
       const clipped = text.length > REPORT ? `${text.slice(0, REPORT)} … (the full text is in the chat)` : text
       reports++
       note()

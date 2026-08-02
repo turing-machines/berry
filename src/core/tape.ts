@@ -70,6 +70,15 @@ export class Tape implements TapeReader {
    */
   private eye: Hash | undefined
   /**
+   * The run table: detached runs still owing their delivery — each name to
+   * its call site, a register beside the heads and the eye. A spawn records
+   * its run here; only the delivery LANDING ON THE TAPE clears it, so a
+   * restart re-steps whatever remains. At least once, never a lost reply:
+   * a crash between the delivery and the clearing costs one redundant
+   * delivery, never a promise the tape cannot keep.
+   */
+  readonly runs = new Map<string, Hash>()
+  /**
    * Bytes beside the blocks: data blocks reference into it by hash. Part of
    * the tape's memory — a tape without it speaks no data block's text.
    */
@@ -114,6 +123,9 @@ export class Tape implements TapeReader {
       if (this.byHash.has(at)) this.heads.set(name, at)
     }
     if (regs?.saw && this.byHash.has(regs.saw)) this.eye = regs.saw
+    for (const [name, at] of Object.entries(regs?.runs ?? {})) {
+      if (typeof at === 'string' && this.byHash.has(at)) this.runs.set(name, at)
+    }
   }
 
   /** Move a head; persisted immediately. */
@@ -133,19 +145,35 @@ export class Tape implements TapeReader {
     this.persist()
   }
 
+  /** Record a run in flight; persisted immediately, beside the heads. */
+  setRun(name: string, site: Hash): void {
+    this.runs.set(name, site)
+    this.persist()
+  }
+
+  /** Clear a run whose delivery is on the tape; persisted immediately. */
+  dropRun(name: string): void {
+    if (this.runs.delete(name)) this.persist()
+  }
+
   private persist(): void {
     this.registers?.save({
       heads: Object.fromEntries(this.heads),
       ...(this.eye ? { saw: this.eye } : {}),
+      ...(this.runs.size ? { runs: Object.fromEntries(this.runs) } : {}),
     })
   }
 
   /**
    * Append a block. Parents are explicit and ordered: parents[0] must be the
    * tip of the branch this block continues — use a Branch, which enforces it.
+   * Every parent must be ON the tape: a dangling edge would silently
+   * truncate every walk through it — refused at the write, at the cause.
    */
   append(type: BlockType, payload: any, by: string, parents: Hash[]): Block {
     assertJson(payload, 'payload')
+    for (const p of parents)
+      if (!this.byHash.has(p)) throw new Error(`parent ${p} is not on the tape — a block cannot continue what does not exist`)
     const body = { type, payload, by, parents }
     const block: Block = { hash: this.address(body), ...body }
     this.index(block)
@@ -245,11 +273,15 @@ export class Branch {
 
   /**
    * Merge another line into this one: first parent is our tip (the branch
-   * continues), the second is the merged line's tip (content attached).
+   * continues), the second is the merged line's tip (content attached). A
+   * branch with no tip yet has nothing to continue — merging onto it would
+   * make the FOREIGN tip this line's own ancestor, conflating two lines;
+   * refused at the write.
    */
   merge(type: BlockType, payload: any, by: string, from: Hash): Block {
     const tip = this.tip
-    const b = this.tape.append(type, payload, by, tip ? [tip, from] : [from])
+    if (!tip) throw new Error('a merge continues a line — this branch has no tip yet')
+    const b = this.tape.append(type, payload, by, [tip, from])
     this.advance(b.hash)
     return b
   }

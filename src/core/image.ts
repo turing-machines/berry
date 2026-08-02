@@ -10,14 +10,14 @@ import type { TapeReader } from './ports.ts'
  * stretch's cells shadow.
  *
  * A cell is a key and a value — nothing more. The key is a path; the fold
- * has exactly two readers: "system/" values join into the standing text,
- * "tools/" entries form the table. Every other key is inert — the tape
- * remembers it (config/…, whatever comes later), the image ignores it.
- * Values are not validated anywhere: a badly written cell makes a bad tool,
- * and that is its author's own error. The implementation of a tool is not
- * a field of its value — it is the cell block's second parent: an edge of
- * the tape. A cell with no edge names a machine operation or a durable
- * name.
+ * has exactly three readers: "system/" values join into the standing text,
+ * "tools/" entries form the table, "view/" grounds the window. Every other
+ * key is inert — the tape remembers it (config/…, whatever comes later),
+ * the image ignores it. Values are not validated anywhere: a badly written
+ * cell makes a bad tool, and that is its author's own error. The
+ * implementation of a tool is not a field of its value — it is the cell's
+ * ADDRESS (`at`, kept as written), the merge's second parent its set-time
+ * pin. A cell with neither names a machine operation or a durable name.
  *
  * Pure functions over TapeReader — Rust: free fns over &impl TapeReader.
  */
@@ -37,6 +37,16 @@ export const visibleTo = (v: unknown, role: 'model' | 'surface'): boolean => {
   const vis = (v as { visibility?: unknown } | null)?.visibility
   return Array.isArray(vis) ? vis.map(String).includes(role) : role === 'model'
 }
+
+/**
+ * Outside input: words or bytes another actor landed on the line — what
+ * earns a turn (the reactive law) and what bounds an equipment span (the
+ * seal), one predicate for both. The machine's own trace (by "core") is
+ * output, never input; and an author's own words and bytes are its work,
+ * not input to it — pass `author` to say whose.
+ */
+export const input = (b: Block, author?: string): boolean =>
+  (b.type === 'user' || b.type === 'data') && b.by !== 'core' && b.by !== author
 
 /**
  * One liveness rule for a cell: a set block leaves its key alive when it
@@ -84,6 +94,34 @@ export type Image = {
   view: Map<string, Hash>
 }
 
+/**
+ * The entry a tools cell produces. A full value speaks for itself. THE
+ * GRANT — a reference, never a copy: a cell bare of value whose address
+ * lands on another live tools cell inherits it whole — value and entry
+ * point — through the one resolver, the set-time pin (the merge's second
+ * parent) speaking when the address no longer does. Handing an agent the
+ * caller's own cell is one set naming it: sys_set("tools/bash", at:
+ * "tools/bash"). Resolution starts below the granting block — a same-key
+ * grant names the PRIOR cell, never itself — and follows a grant of a
+ * grant transitively: each cell speaks for what it stands on, a hop
+ * budget guaranteeing termination the way resolve's no-recursion does. A
+ * bare address landing on anything else stays a bare link — callable,
+ * declaring nothing: the value is the caller's own knowledge, and a
+ * caller may hold none.
+ */
+const entryOf = (tape: TapeReader, b: Block, hops: number): Entry => {
+  const { value, at } = b.payload as { value?: unknown; at?: unknown }
+  const attached = typeof at === 'string' && at !== '' ? at : b.parents[1]
+  if (value == null && attached && hops > 0) {
+    const target = resolve(tape, String(attached), b.parents[0]) ?? b.parents[1]
+    const src = target ? tape.get(target) : undefined
+    const sk = (src?.payload as { key?: unknown } | null)?.key
+    if (src?.type === 'set' && typeof sk === 'string' && sk.startsWith('tools/') && alive(src))
+      return { ...entryOf(tape, src, hops - 1), from: b.hash }
+  }
+  return { value: value ?? null, ...(attached ? { at: attached } : {}), from: b.hash }
+}
+
 /** Apply one set block — a cell — to an image. */
 const cell = (tape: TapeReader, img: Image, b: Block): void => {
   const { key, value, at } = b.payload as { key?: unknown; value?: unknown; at?: unknown }
@@ -109,14 +147,8 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
     }
   } else if (key.startsWith('tools/')) {
     const name = key.slice('tools/'.length)
-    // The address as the author gave it; the merge's second parent is the
-    // set-time resolution — the pin, when no address rides the payload.
-    const attached = typeof at === 'string' && at !== '' ? at : b.parents[1]
-    // Cleared or alive is alive()'s one call. No value WITH an address is a
-    // bare link — callable, declaring nothing: the value is the caller's
-    // own knowledge, and a caller may hold none.
     if (!alive(b)) delete img.tools[name]
-    else img.tools[name] = { value: value ?? null, ...(attached ? { at: attached } : {}), from: b.hash }
+    else img.tools[name] = entryOf(tape, b, 16)
   } else if (key.startsWith('view/')) {
     const name = key.slice('view/'.length)
     if (!alive(b)) img.view.delete(name)
@@ -168,12 +200,15 @@ export function code(text: string): string | undefined {
  * nearest wins). The TABLE folds backward from `from` — the BINDING, the
  * act that bound this entry to the world: a declaring tools cell, or the
  * ref block that named the text for spawn. Everything its author laid
- * before binding, back to where authorship changes (a callee line ends
- * at its seed, a boot line at its root, a conversation at the previous
- * outside input), equips the agent; the binding SEALS it — cells set or
- * cleared after it never reach the agent, and either order of "equip"
- * and "say the text" works — both priors are true by construction. With
- * no binding (a bare hash), the head anchors both.
+ * before binding, back to the previous outside INPUT — a callee line
+ * ends at its seed, a boot line at its root, a conversation at the
+ * previous foreign words or bytes — equips the agent; the machine's own
+ * trace and the periphery's acts between the cells never cut the span,
+ * or a fault or a button pressed mid-ritual would lobotomize the birth
+ * by timing. The binding SEALS it — cells set or cleared after it never
+ * reach the agent, and either order of "equip" and "say the text" works
+ * — both priors are true by construction. With no binding (a bare hash),
+ * the head anchors both.
  */
 export function imageAt(
   tape: TapeReader,
@@ -187,8 +222,8 @@ export function imageAt(
   const img: Image = { system: new Map(), tools: {}, view: new Map() }
   const line: Block[] = []
   for (const b of tape.chain(anchor.hash)) {
-    if (b.by !== anchor.by) break
-    if (b.type === 'set') line.push(b)
+    if (input(b, anchor.by)) break
+    if (b.type === 'set' && b.by === anchor.by) line.push(b)
   }
   for (let i = line.length - 1; i >= 0; i--) cell(tape, img, line[i]!)
 
