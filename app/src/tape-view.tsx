@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native'
 
@@ -15,9 +13,10 @@ import type { Block } from './machine'
 import type { Screens } from './screens'
 import { Feed, type FeedHandle } from './feed'
 import { http } from './net'
+import { Split } from './split'
 import { TapeGraph, type TapeGraphHandle } from './tape-graph'
 import { TYPE, laneColor, oneLine, summary } from './tape-glyphs'
-import { C, mono } from './theme'
+import { C, COLUMN, mono } from './theme'
 
 /**
  * The tape viewer: the machine's own git log, in two projections of one
@@ -61,41 +60,6 @@ export function TapeView({
   const feed = useRef<FeedHandle>(null)
   const graph = useRef<TapeGraphHandle>(null)
   const shell = useRef<View>(null)
-
-  // The drawer rides behind a draggable separator — the same split gesture
-  // the chat's two panes use — remembered as its own fraction of the window.
-  const winW = useWindowDimensions().width
-  const [ratio, setRatio] = useState(() => {
-    const v = Number((globalThis as any).localStorage?.getItem('berry.tape.split'))
-    return Number.isFinite(v) && v >= 0.2 && v <= 0.8 ? v : 0.35
-  })
-  const [dragging, setDragging] = useState(false)
-  const sideWidth = Math.round(winW * ratio)
-  const startW = useRef(0)
-  const widthRef = useRef(sideWidth)
-  widthRef.current = sideWidth
-  const ratioRef = useRef(ratio)
-  ratioRef.current = ratio
-  const sep = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          startW.current = widthRef.current
-          setDragging(true)
-        },
-        onPanResponderMove: (_e, g) =>
-          setRatio(Math.min(Math.max((startW.current - g.dx) / winW, 0.2), 0.8)),
-        onPanResponderRelease: () => {
-          setDragging(false)
-          ;(globalThis as any).localStorage?.setItem('berry.tape.split', String(ratioRef.current))
-        },
-        onPanResponderTerminate: () => setDragging(false),
-      }),
-    [winW],
-  )
 
   // Fullscreen is the graph alone — the filter bar and the docked drawer
   // step aside; on the web the browser itself goes fullscreen with it,
@@ -273,6 +237,7 @@ export function TapeView({
     <View style={s.root} ref={shell}>
       {!(view === 'graph' && full) && (
       <View style={s.bar}>
+      <View style={s.barRow}>
         <View style={s.seg}>
           {(['list', 'graph'] as const).map((m) => (
             <Pressable
@@ -310,9 +275,16 @@ export function TapeView({
           placeholderTextColor={C.dim}
         />
       </View>
+      </View>
       )}
 
-      <View style={s.split}>
+      {/* The drawer rides behind the one draggable split every pane pair
+          shares — its drag re-renders the split's frame, never this view. */}
+      <Split
+        storageKey="berry.tape.split"
+        initial={0.35}
+        side={wide && !(view === 'graph' && full) && sel ? drawer(s.drawerFill) : null}
+      >
         {view === 'graph' ? (
           <View style={s.flex}>
             <TapeGraph
@@ -364,21 +336,12 @@ export function TapeView({
           }
           onOlder={() => live && loadOlder()}
           follow={live}
+          contentContainerStyle={s.listContent}
         />
         )}
-        {wide && !(view === 'graph' && full) && sel && (
-          <>
-            <View style={s.handle} {...sep.panHandlers}>
-              <View style={s.handleBar} />
-            </View>
-            {drawer({ width: sideWidth, borderLeftWidth: 0 })}
-          </>
-        )}
-      </View>
+      </Split>
 
       {!wide && sel && <View style={s.overlay}>{drawer(s.drawerFill)}</View>}
-
-      {dragging && <View style={s.shield} />}
     </View>
   )
 }
@@ -386,18 +349,26 @@ export function TapeView({
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   flex: { flex: 1 },
-  split: { flex: 1, flexDirection: 'row' },
 
+  // The bar's border runs full-bleed; its content sits on the reading column.
   bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: C.border,
   },
+  barRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    width: '100%',
+    maxWidth: COLUMN,
+    alignSelf: 'center',
+  },
+  // The list reads like the chat: one centered column, never lines
+  // stretched wall to wall with their labels at the far edge.
+  listContent: { width: '100%', maxWidth: COLUMN, alignSelf: 'center' },
   chip: {
     borderWidth: 1,
     borderColor: C.border,
@@ -531,23 +502,6 @@ const s = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: C.bg,
-  },
-
-  handle: {
-    width: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: C.bg,
-    ...(Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null),
-  },
-  handleBar: { width: 2, borderRadius: 1, height: '100%', backgroundColor: C.border },
-  shield: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    ...(Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null),
   },
 
   jump: {

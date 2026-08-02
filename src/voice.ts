@@ -371,17 +371,21 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     // confabulates from silence — so the organ keeps the silence filled: a
     // [machine state] note, derived from the tape's own acts, enters the
     // session's context on every change. Asks and reports are listed as the
-    // tape's facts; per-task status lives on the job screens, where jobs
-    // complete in any order — the note never guesses an ordering.
+    // tape's facts, and RUNNING work is the machine's own jobs register —
+    // a voice that cannot see what runs invents work that ended (the
+    // "research continues" confabulation). The note fires at the ask and
+    // at every delivery; a finished job has already left the register by
+    // the time its delivery is observed, so the note never lags.
     const hands: string[] = []
     let reports = 0
     const note = () => {
       session?.send({
         kind: 'note',
         text:
-          `[machine state — the tape's record for this call; the WHOLE truth: an ask not listed was never handed, whatever you remember] ` +
+          `[machine state — the tape's record for this call; the WHOLE truth: an ask not listed was never handed, work not listed as running is NOT running, whatever you remember] ` +
           `handed: ${hands.length ? hands.map((t) => `"${t}"`).join('; ') : '(nothing)'}` +
-          `; reports delivered: ${reports}`,
+          `; reports delivered: ${reports}` +
+          `; running now: ${machine.jobs.join(', ') || '(nothing)'}`,
       })
     }
 
@@ -444,16 +448,19 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       // parent, not the block itself.
       if (machine.tape.heads.get(lineName) !== b.parents[0]) return
       // A quoting message speaks its merged tip; literal words speak as is.
+      // The envelope head rides INSIDE the protocol bracket, never beside
+      // the substance: a marker left in the speakable part gets spoken (the
+      // "[report]" said aloud) — the bracket law owns every marker.
       const head = (b.payload as { head?: unknown } | null)?.head
       const text =
         typeof head === 'string' && b.parents[1]
-          ? `${head} ${spoken(machine.tape, b.parents[1]) ?? ''}`.trim()
+          ? (spoken(machine.tape, b.parents[1]) ?? '').trim()
           : String(b.payload)
       const clipped = text.length > REPORT ? `${text.slice(0, REPORT)} … (the full text is in the chat)` : text
       reports++
       note()
       dresses.push(
-        `[machine report — for your eyes: tell the caller the substance briefly, in their own language, in your own spoken words, once — never repeat a report already told; if this adds nothing new to what you already said, one short sentence is enough] ${clipped}`,
+        `[machine report${typeof head === 'string' ? ` ${head}` : ''} — for your eyes: tell the caller the substance briefly, in their own language, in your own spoken words, once — never repeat a report already told; if this adds nothing new to what you already said, one short sentence is enough] ${clipped}`,
       )
       pump()
     }
@@ -514,9 +521,15 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
           // memory would be an act a crash loses silently, and one the tape
           // — the arbiter every watcher trusts — rightly denies ever
           // happened. The block is written here; only the turn that answers
-          // it waits in the mailbox. The arrow names the call line, so the
-          // machine spawns the work with deliver aimed back at it.
-          const ask = machine.main.merge('user', `[voice → ${lineName}] ${text}`, 'voice', line.tip!)
+          // it waits in the mailbox. The arrow names the call line, and the
+          // head carries the dispatch protocol AT THE POINT OF USE — the law
+          // alone, a window away, proved too far to hold a working model.
+          const ask = machine.main.merge(
+            'user',
+            `[voice → ${lineName} — dispatch, not work: sys_spawn each job with deliver: "${lineName}"; answer in one short line, it is spoken] ${text}`,
+            'voice',
+            line.tip!,
+          )
           hands.push(text.length > 80 ? `${text.slice(0, 80)}…` : text)
           pendingAsks.push({ index: machine.tape.indexOf(ask.hash)! })
           void wake()

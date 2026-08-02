@@ -1,3 +1,5 @@
+import { closes } from '../../src/core/view.ts'
+
 import type { Block } from './machine'
 
 /**
@@ -15,9 +17,13 @@ export type Screen = {
   id: string
   /** The owner whose line this is: the screen's title. */
   tool: string
+  /** The durable name the line was born under (the birth ref) — a spawned run, a call line. */
+  name?: string
   /** The screen this line was spawned from; 'main' is berry's line. */
   parent: string
-  /** True once the line merged back into its caller. */
+  /** True once the line ENDED: merged back into its caller (a synchronous
+   * callee), or closed by re-binding its own name (a named run — the core's
+   * closing signature, closes()). A spawn's ack never ends anything. */
   done: boolean
 }
 
@@ -36,15 +42,24 @@ export type Screens = {
  * the branch seed: the core forks a callee at the call site and seeds it
  * with an args block — a 'user'-typed block whose author is not the outside
  * user and whose first parent is a 'call' block. Everything else inherits
- * the line of its first parent; a result block whose call spawned a line
- * completes its screen.
+ * the line of its first parent.
+ *
+ * A screen ENDS the way its line ends, both signals structural:
+ * - a merged result whose second parent sits on the line (the synchronous
+ *   return — §6's merge);
+ * - the closing signature — a ref re-binding the line's own name, authored
+ *   by that name (closes(), the core's one liveness reader). The line's
+ *   name arrives by its birth ref: a ref binding a call-site block.
+ * Never by payload id: a spawn's result is the ACK — the run is still
+ * working when it lands.
  */
 export function screensOf(blocks: Block[]): Screens {
   const all = new Map<string, Screen>()
   const rows = new Map<string, Block[]>([['main', []]])
   const home = new Map<string, string>() // block hash → screen id
   const byHash = new Map<string, Block>()
-  const spawned = new Map<string, string>() // call payload.id → screen id
+  const nameOf = new Map<string, string>() // call-site hash → the line's durable name (its birth ref)
+  const named = new Map<string, string>() // durable name → screen id
 
   const put = (id: string, b: Block) => {
     if (!rows.has(id)) rows.set(id, [])
@@ -64,8 +79,14 @@ export function screensOf(blocks: Block[]): Screens {
         parent: home.get(site.hash) ?? 'main',
         done: false,
       }
+      // The birth ref may precede the seed (spawn refs, then steps): the
+      // name waits in nameOf either way.
+      const nm = nameOf.get(scr.id)
+      if (nm !== undefined) {
+        scr.name = nm
+        named.set(nm, scr.id)
+      }
       all.set(scr.id, scr)
-      if (site.payload?.id != null) spawned.set(String(site.payload.id), scr.id)
       put(scr.id, b)
       continue
     }
@@ -81,9 +102,32 @@ export function screensOf(blocks: Block[]): Screens {
     }
     put(where, b)
 
-    if (b.type === 'result') {
-      const scr = spawned.get(String(b.payload?.id))
-      if (scr) all.get(scr)!.done = true
+    if (b.type === 'ref') {
+      const closed = closes(b)
+      if (closed !== undefined) {
+        // The closing signature ends the named line.
+        const scr = named.get(closed)
+        if (scr) all.get(scr)!.done = true
+      } else if (byHash.get(String(b.payload?.at))?.type === 'call') {
+        // A ref binding a call site is a line's birth certificate.
+        const at = String(b.payload.at)
+        if (!nameOf.has(at)) {
+          const nm = String(b.payload?.name ?? '')
+          nameOf.set(at, nm)
+          const scr = all.get(at)
+          if (scr && scr.name === undefined) {
+            scr.name = nm
+            named.set(nm, scr.id)
+          }
+        }
+      }
+    }
+
+    // The synchronous return: a merge whose second parent sits on a line
+    // ends that line's screen.
+    if (b.type === 'result' && b.parents[1]) {
+      const scr = all.get(home.get(b.parents[1]) ?? '')
+      if (scr) scr.done = true
     }
   }
 

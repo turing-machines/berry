@@ -8,7 +8,7 @@ import { Md } from './markdown'
 import type { Screen } from './screens'
 import { SurfaceCard, type Action } from './surface'
 import Thumb from './thumb'
-import { C, mono } from './theme'
+import { C, FADE, lineStatus, mono } from './theme'
 
 /**
  * One block of a feed, rendered. Shared by berry's own screen (the
@@ -181,6 +181,7 @@ export const Row = memo(RowBody, (a: RowProps, b: RowProps) =>
   JSON.stringify(a.patches ?? null) === JSON.stringify(b.patches ?? null) &&
   a.screen?.done === b.screen?.done &&
   a.screen?.tool === b.screen?.tool &&
+  a.screen?.name === b.screen?.name &&
   a.quoted === b.quoted,
 )
 
@@ -240,17 +241,19 @@ function Tiles({
 
 /**
  * A screen's handle, sitting in the caller's feed where the call
- * happened — the way a taskbar entry stands for a running app.
+ * happened — the way a taskbar entry stands for a running app. Status is
+ * the one dress (lineStatus): live wears the dot, ended sits dim.
  */
 function ScreenChip({ screen, onOpen }: { screen: Screen; onOpen: (id: string) => void }) {
+  const st = lineStatus(screen.done)
   return (
     <Pressable
       onPress={() => onOpen(screen.id)}
-      style={({ pressed }) => [s.chip, pressed && { opacity: 0.7 }]}
+      style={({ pressed }) => [s.chip, screen.done && s.chipDone, pressed && { opacity: 0.7 }]}
     >
-      <View style={[s.chipDot, { backgroundColor: screen.done ? C.live : C.accent }]} />
-      <Text style={s.chipName}>{screen.tool}</Text>
-      <Text style={s.chipStatus}>{screen.done ? 'done' : 'running…'}</Text>
+      {st.dot && <View style={[s.chipDot, { backgroundColor: st.dot }]} />}
+      <Text style={s.chipName}>{screen.name ?? screen.tool}</Text>
+      <Text style={s.chipStatus}>{st.label}</Text>
       <Text style={s.chipOpen}>⧉</Text>
     </Pressable>
   )
@@ -292,6 +295,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  chipDone: { opacity: FADE },
   chipDot: { width: 7, height: 7, borderRadius: 4 },
   chipName: { color: C.text, fontSize: 13, fontWeight: '600', fontFamily: mono },
   chipStatus: { color: C.dim, fontSize: 12 },

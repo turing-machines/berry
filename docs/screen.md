@@ -205,10 +205,22 @@ projections (§4); a **screen** is the projection of one line of the tape.
   the front, the feed a toggle away. The composer stays under both —
   the shell of the language computer.
 - **Every prompt-bodied call forks a line, and that line is a screen**,
-  titled by the tool. In the caller's feed the call renders as a
-  **chip** — pressing it opens the screen beside the root (over it, on
-  narrow displays; the separator drags). A **taskbar** lists screens,
-  running first.
+  titled by its durable name when the line was born named (the birth ref —
+  a spawned run, a call line), by the tool otherwise. In the caller's feed
+  the call renders as a **chip** — pressing it opens the screen beside the
+  root (over it, on narrow displays; the separator drags). A **taskbar**
+  lists screens, running first.
+- **A screen's status is the line's liveness, decided by the core's own
+  readers — never a local rule.** A screen ends structurally: a merged
+  result whose second parent sits on the line (the synchronous return), or
+  the closing signature (`closes` in the reader library — the ref
+  re-binding the line's own name, authored by that name). A spawn's ack
+  result never ends anything — the run is still working when it lands.
+  One dress everywhere (chip, panel bar, taskbar): a live line wears the
+  green dot; an ended one is dotless and softly faded — the name keeps
+  full ink, for a chip too faint to find fails as a handle. When the port
+  states quiescence (nothing runs), screens whose ending signal fell
+  outside the replayed tail settle to done.
 - **The feed is the default projection; a drawing takes the front.**
   The newest self-declaring interface a line produces becomes its screen's
   face (a newer `screen/<name>` ref can pin another), and the feed

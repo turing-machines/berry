@@ -170,6 +170,26 @@ const mainScript = script([
     calls: [call('m12', 'sys_set', { key: 'tools/echo3', at: 'text/echo' })],
   },
   { text: '', calls: [call('r4', 'sys_ref', { name: 'agent/courier' })] },
+  // A worker that narrates: one real call, then a plan with no calls —
+  // the shape that delivers a status note as the report. The machine's
+  // grace (detached runs only) must challenge that silence exactly once.
+  {
+    text: 'You are a waffler. Work, then answer.',
+    calls: [call('m13', 'sys_set', { key: 'tools/wecho', at: 'text/echo' })],
+  },
+  { text: '', calls: [call('r5', 'sys_ref', { name: 'agent/waffler' })] },
+  // Two more workers for the grace's other exits: the stander confirms
+  // with an EMPTY reply (the challenged reply stands, no restatement);
+  // the echoer restates identically (the original block stands, no
+  // duplicate). The bare ref rides the saying step and names the text.
+  {
+    text: 'You are a stander. Work, then answer.',
+    calls: [call('r6', 'sys_ref', { name: 'agent/stander' })],
+  },
+  {
+    text: 'You are an echoer. Work, then answer.',
+    calls: [call('r7', 'sys_ref', { name: 'agent/echoer' })],
+  },
   // The detached call: spawn returns at once; the reply arrives as a message.
   {
     text: '',
@@ -178,9 +198,34 @@ const mainScript = script([
       call('sp2', 'sys_spawn', { at: 'bash', args: { command: 'echo bg-ok' }, name: 'bg-job' }),
       call('sp3', 'sys_spawn', { at: 'poet', args: { topic: 'silence' }, name: 'quiet-job', deliver: 'none' }),
       call('sp4', 'sys_spawn', { at: 'agent/courier', name: 'courier-job', deliver: 'none' }),
+      call('sp5', 'sys_spawn', { at: 'agent/waffler', name: 'waffle-job' }),
+      call('sp6', 'sys_spawn', { at: 'agent/stander', name: 'stand-job' }),
+      call('sp7', 'sys_spawn', { at: 'agent/echoer', name: 'echo-job' }),
     ],
   },
   { text: 'spawned', calls: [] },
+])
+
+const wafflerScript = script([
+  { text: 'working on it', calls: [call('w1', 'wecho', { a: 'w' })] },
+  // The narration trap: work done, then a plan with no calls — without
+  // the grace this line would deliver as the entire result.
+  { text: 'good output — now let me analyze it further', calls: [] },
+  { text: 'waffle-final', calls: [] },
+])
+
+const standerScript = script([
+  { text: '', calls: [call('st1', 'wecho', { a: 's' })] },
+  { text: 'the-standing-report', calls: [] },
+  // Silence over the challenge: the reply above stands and delivers.
+  { text: '', calls: [] },
+])
+
+const echoerScript = script([
+  { text: '', calls: [call('ec1', 'wecho', { a: 'e' })] },
+  { text: 'echo-answer', calls: [] },
+  // An identical restatement: the original block stands — no duplicate.
+  { text: 'echo-answer', calls: [] },
 ])
 
 const poetScript = script([
@@ -224,6 +269,19 @@ const model: Model = {
       }
       return mainScript()
     }
+    if (input.system.startsWith('You are a waffler')) {
+      const out = wafflerScript()
+      if (out.text === 'waffle-final')
+        assert.ok(
+          input.messages.some(
+            (m) => m.role === 'user' && 'text' in m && /\[machine protocol\] That reply made no tool calls/.test(m.text),
+          ),
+          'the grace challenge is in the run window when the final reply steps',
+        )
+      return out
+    }
+    if (input.system.startsWith('You are a stander')) return standerScript()
+    if (input.system.startsWith('You are an echoer')) return echoerScript()
     if (input.system.startsWith('You are a courier')) {
       // Spawned by durable name, bound by ref alone: the ref seals the
       // span — the cell laid before it equips the callee, nothing leaks.
@@ -621,6 +679,13 @@ assert.match(
 // inside that turn is refused: a head is not a name.
 await machine.wake()
 assert.ok(sawFaultInView, 'the repair turn sees the faulted surface result in its window')
+// Staleness ends the free ride: the sys_in'd blocks of the FIRST exchange
+// no longer carry bytes in this later one — heads stand, sys_read would
+// bring them back. (cat.png opened this exchange but its blob is fake.)
+assert.ok(
+  !lastContext!.messages.some((it) => it.role === 'data' && it.bytes),
+  "a past exchange's bytes leave the eye — heads stay, the reach never shrinks",
+)
 const hijack = tape.blocks.find((b) => b.type === 'result' && b.payload.id === 'r9')!
 assert.equal(hijack.payload.fault, true, 'binding a name over a line head faults')
 assert.match(String(hijack.payload.output), /is a line/)
@@ -677,7 +742,7 @@ await assert.rejects(
 const appScreens = '../app/src/screens.ts'
 const { screensOf } = (await import(appScreens)) as {
   screensOf: (blocks: unknown[]) => {
-    all: Map<string, { tool: string; parent: string; done: boolean }>
+    all: Map<string, { tool: string; name?: string; parent: string; done: boolean }>
     rows: Map<string, Array<{ by: string }>>
   }
 }
@@ -733,8 +798,86 @@ await machine.settled()
 // The finished runs CLOSED their lines: heads retired — the register file
 // holds only the living — while each name re-bound to its finished tip,
 // so reading by name keeps meeting the newest work.
-for (const n of ['star-job', 'bg-job', 'quiet-job', 'courier-job'])
+for (const n of ['star-job', 'bg-job', 'quiet-job', 'courier-job', 'waffle-job', 'stand-job', 'echo-job'])
   assert.ok(!tape.heads.has(n), `"${n}" retired its head at delivery`)
+
+// THE GRACE: a detached run that worked and then fell silent with a plan
+// is challenged once — a protocol block by "core" on its own line, cutting
+// no span, earning no turn — and the reply AFTER the challenge is the
+// delivery. The envelope tallies the run's work where the author reads it.
+const wdel = tape.blocks.find((b) => b.type === 'user' && b.by === 'waffle-job')!
+assert.ok(wdel, 'the waffler delivers')
+assert.equal(wdel.payload.head, '[job waffle-job done — 1 call]', 'the envelope tallies the calls made')
+assert.equal(
+  String(tape.get(wdel.parents[1]!)!.payload),
+  'waffle-final',
+  'the post-grace reply is the delivery — never the narrated plan',
+)
+assert.ok(
+  [...tape.chain(tape.names.get('waffle-job')!)].some(
+    (b) => b.type === 'user' && b.by === 'core' && /machine protocol/.test(String(b.payload)),
+  ),
+  'the grace challenge is a block on the run line',
+)
+assert.ok(
+  ![...tape.chain(tape.names.get('star-job')!)].some(
+    (b) => b.type === 'user' && b.by === 'core' && /machine protocol/.test(String(b.payload)),
+  ),
+  'a run that answers at once is never challenged',
+)
+
+// THE STAND: silence over the challenge confirms — the challenged reply IS
+// the result, at no cost. The quote gate finds the block that SPEAKS it
+// (one above the standing challenge), so the delivery's second parent and
+// the closing ref both name the work, never the protocol block.
+const sdel = tape.blocks.find((b) => b.type === 'user' && b.by === 'stand-job')!
+assert.ok(sdel, 'the stander delivers')
+assert.equal(sdel.payload.head, '[job stand-job done — 1 call]')
+assert.equal(
+  String(tape.get(sdel.parents[1]!)!.payload),
+  'the-standing-report',
+  'the delivery quotes the block that speaks the reply — never the challenge at the tip',
+)
+assert.equal(
+  String(tape.get(tape.names.get('stand-job')!)!.payload),
+  'the-standing-report',
+  'the closing ref binds the name to the work, never to protocol prose',
+)
+assert.equal(
+  tape.blocks.filter((b) => b.type === 'assistant' && b.payload === 'the-standing-report').length,
+  1,
+  'standing costs no restatement — the reply lives once',
+)
+
+// THE DEDUP: an identical restatement is the original standing.
+const edel = tape.blocks.find((b) => b.type === 'user' && b.by === 'echo-job')!
+assert.equal(String(tape.get(edel.parents[1]!)!.payload), 'echo-answer')
+assert.equal(
+  tape.blocks.filter((b) => b.type === 'assistant' && b.payload === 'echo-answer').length,
+  1,
+  'an identical restatement appends no second block',
+)
+
+// THE SCREEN STATUS LAW (the compositor's seam, pinned on a real tape):
+// a spawned run's screen ends by the closing signature — the core's one
+// liveness reader — never by the spawn's ack result, which lands while the
+// run still works; the birth ref names the screen.
+{
+  const scr2 = screensOf(tape.blocks as unknown[])
+  const star = [...scr2.all.values()].find((w) => w.name === 'star-job')
+  assert.ok(star, 'the birth ref names the run screen')
+  assert.ok(star!.done, 'the closing ref ends the run screen')
+  const closingAt = tape.blocks.findIndex(
+    (b) => b.type === 'ref' && b.by === 'star-job' && b.payload?.name === 'star-job',
+  )
+  assert.ok(closingAt > 0, 'the closing ref is on the tape')
+  const mid = screensOf(tape.blocks.slice(0, closingAt) as unknown[])
+  const starMid = [...mid.all.values()].find((w) => w.name === 'star-job')
+  assert.ok(
+    starMid && !starMid.done,
+    "the spawn's ack never ends the screen — before the closing ref the line reads live",
+  )
+}
 assert.equal(
   String(tape.get(tape.names.get('star-job')!)!.payload),
   'a verse about stars',
@@ -1094,7 +1237,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.ok(rdel, 'the resumed run delivers')
   assert.equal(
     rdel.payload.head,
-    '[job fin-job done — 1 call faulted on its line]',
+    '[job fin-job done — 1 call, 1 faulted]',
     "the envelope carries the run's health — the author's maintenance signal",
   )
   assert.equal(
@@ -1214,6 +1357,59 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     mu.payload.output,
     '(empty)',
     'an unsaid reply stays inline — never a quote of the seed',
+  )
+}
+
+// ── the eye's byte budget: items alone bound nothing ────────────────────────
+
+// A block bigger than the budget stays a text head — and an explicit
+// reread that cannot fit SAYS so instead of silently showing nothing.
+{
+  const yfile = join(dir, 'eye.jsonl')
+  const yt = new Tape(new JsonlStore(yfile), sha256, undefined, new FsBlobStore(yfile + '.blobs'))
+  writeFileSync(join(work, 'big.txt'), 'B'.repeat(300))
+  writeFileSync(join(work, 'tiny.txt'), 'tiny')
+  const eyeScript = script([
+    {
+      text: '',
+      calls: [
+        call('ey1', 'sys_in', { from: 'big.txt' }),
+        call('eyr', 'sys_ref', { name: 'bigdata' }),
+        call('ey2', 'sys_in', { from: 'tiny.txt' }),
+      ],
+    },
+    { text: '', calls: [call('ey3', 'sys_read', { at: 'bigdata' })] },
+    { text: 'eye-done', calls: [] },
+  ])
+  const views: Context[] = []
+  const ymodel: Model = {
+    id: 'scripted',
+    modalities: ['text/'],
+    async complete(ctx: Context): Promise<StepOutput> {
+      views.push(ctx)
+      return eyeScript()
+    },
+  }
+  const ym = new Machine({
+    tape: yt,
+    model: ymodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    budgets: { mediaBytes: 64 },
+  })
+  for (const t of ['sys_in', 'sys_ref', 'sys_read'])
+    ym.main.append('set', { key: `tools/${t}`, value: { description: t } }, 'berry')
+  ym.main.append('user', 'look', 'user')
+  await ym.turn()
+  const data = (v: Context) => v.messages.filter((m) => m.role === 'data')
+  const carried = data(views[1]!).filter((m) => m.bytes)
+  assert.equal(carried.length, 1, 'the byte budget caps the eye: only what fits materializes')
+  assert.ok(/tiny\.txt/.test(carried[0]!.text), 'freshest-fitting bytes win — the oversized block stays a head')
+  const denied = data(views[2]!).find((m) => /beyond the eye's byte budget/.test(m.text))
+  assert.ok(denied && !denied.bytes, 'a reread that cannot fit says so — stated, never silent')
+  assert.ok(
+    data(views[2]!).some((m) => m.bytes),
+    'the fitting block still rides beside the denied one',
   )
 }
 

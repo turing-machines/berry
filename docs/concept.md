@@ -187,9 +187,16 @@ each level below a discardable projection of the one above.
 language computer's MMU: fill the window from the newest block backwards
 until a character budget is exhausted; clip any oversized block, leaving a
 pointer to `sys_read` the whole of it. Data blocks enter the window as text
-heads; the newest few that match the model's declared modalities are
-materialized as bytes — the step carries the pixels, the tape only ever
-carries the address.
+heads; those of the CURRENT EXCHANGE — since the last outside input, the
+attachments that opened it included, decided by the same outside-input
+predicate the reactive law and the seal share — are materialized as bytes
+for the modalities the model declares, freshest first, under a byte budget
+of their own (items alone bound nothing when one block can be megabytes).
+The step carries the pixels, the tape only ever carries the address; a
+past exchange's bytes leave the eye but never the reach — a `sys_read`
+re-enters them, and an explicit reread outranks freshness. Without the
+exchange bound, a glanced-at screenshot would ride every later step of
+the session as a standing rent.
 
 **THE TAPE CARRIES ADDRESSES; PROJECTIONS CARRY CONTENT.** Content enters
 the tape once, where it is authored; every other place that needs it holds
@@ -206,10 +213,12 @@ names — nothing is lost, only unmaterialized.
 
 And the readers themselves have one source: the tape is the single source
 of truth for DATA, the core's pure readers (`alive`, `spoken`, the quote
-rule) for INTERPRETATION — every projection, the window and the displays
-and the CLI alike, runs the same functions over its own replay of the
-tape. A projection re-deriving a predicate with a local rule is how a
-display comes to lie about the tape (a grant once rendered as "cleared");
+rule, `closes` — the closing signature that decides a named line's
+liveness) for INTERPRETATION — every projection, the window and the
+displays and the CLI alike, runs the same functions over its own replay of
+the tape. A projection re-deriving a predicate with a local rule is how a
+display comes to lie about the tape (a grant once rendered as "cleared"; a
+screen once marked done by a spawn's ack while the run still worked);
 the readers are pure over `TapeReader` precisely so any client can run
 them. Compaction and summarization are steps producing a block
 that stands for older ones — policy over one mechanism: the `view/floor`
@@ -296,8 +305,26 @@ When a model invokes tool T:
    once — on the callee's line — and the merged result QUOTES it through
    that second parent (§5); inline output is for words that exist nowhere
    else: code returns, systool returns, faults. A job's delivery is the
-   same quote in message clothes: `{head: "[job X done]"}` merging the
-   run's tip.
+   same quote in message clothes: `{head: "[job X done — 2 calls]"}`
+   merging the run's tip — the envelope tallying the run's calls and
+   faults, facts the machine holds for free, stated where the author
+   decides what happens next.
+
+A reply without calls ends the callee — with one refinement for detached
+runs: models narrate plans between calls, and a narration delivered as the
+result costs the author a respawn from scratch. So a detached run that has
+made at least one call gets ONE grace (a budget, not a mode): its first
+workless silence is challenged by a protocol block on its own line — the
+machine's own prose, by `core`, cutting no span and earning no turn. The
+challenge offers three exits, each a SHAPE: an EMPTY reply confirms — the
+challenged reply stands and delivers at no cost, and an identical
+restatement is the same confirmation, appending no second block; other
+words REPLACE it as the entire result; calls continue the work. The
+delivery's second parent and the closing ref name the block that provably
+SPEAKS the reply — the quote gate searches the line instead of assuming
+the tip, so a standing challenge never becomes what a name binds to or a
+delivery quotes. A synchronous callee gets no grace: its caller reads the
+result in the same turn and re-calls cheaply.
 
 Code is the degenerate call: the peripheral has no steps of its own, so
 nothing branches — its result lands directly on the caller's line, one

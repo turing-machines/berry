@@ -16,8 +16,8 @@ import Surface, {
   renderable,
   type Action,
 } from './surface'
-import { C, mono } from './theme'
-import { dataRun, isSurfaceName, type Screens } from './screens'
+import { C, lineStatus, mono } from './theme'
+import { dataRun, isSurfaceName, type Screen, type Screens } from './screens'
 
 /**
  * One line's screen, composited beside berry's. If the line's owner drew a
@@ -50,7 +50,7 @@ export function ScreenPanel({
   const scr = screens.all.get(id)
   const rows = screens.rows.get(id) ?? []
 
-  const path: { id: string; tool: string }[] = []
+  const path: Screen[] = []
   for (let w = scr; w; w = screens.all.get(w.parent)) path.unshift(w)
 
   // The line's face: content declares itself — the newest renderable block
@@ -92,7 +92,7 @@ export function ScreenPanel({
           <Fragment key={w.id}>
             <Text style={s.sep}>▸</Text>
             <Pressable onPress={() => onOpen(w.id)} disabled={w.id === id} hitSlop={8}>
-              <Text style={[s.crumb, w.id === id && s.here]}>{w.tool}</Text>
+              <Text style={[s.crumb, w.id === id && s.here]}>{w.name ?? w.tool}</Text>
             </Pressable>
           </Fragment>
         ))}
@@ -102,8 +102,15 @@ export function ScreenPanel({
             <Text style={s.crumb}>{drawing ? 'log' : 'screen'}</Text>
           </Pressable>
         )}
-        <View style={[s.dot, { backgroundColor: scr?.done ? C.live : C.accent }]} />
-        <Text style={s.status}>{scr?.done ? 'done' : 'running…'}</Text>
+        {(() => {
+          const st = lineStatus(scr?.done ?? true)
+          return (
+            <>
+              {st.dot && <View style={[s.dot, { backgroundColor: st.dot }]} />}
+              <Text style={s.status}>{st.label}</Text>
+            </>
+          )
+        })()}
         <Pressable onPress={onClose} hitSlop={10}>
           <Text style={s.close}>✕</Text>
         </Pressable>

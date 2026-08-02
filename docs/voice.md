@@ -51,10 +51,12 @@ streaming machinery. The laws:
   `assistant` block by `voice` — on the call line. An `assistant` block on
   main is the machine. No heuristics, just geometry.
 - **The two lines talk only by merge-messages.** Work handed by the voice
-  is a `user` block `[voice → <line>] …` by `voice` merged onto main,
-  second parent the call line's tip — an externally initiated step, and
-  the arrow names the call line so the machine can aim `deliver` back at
-  it. Words back — the covering turn's `[report] …` by `berry`, a job's
+  is a `user` block `[voice → <line> — dispatch, not work: …] …` by
+  `voice` merged onto main, second parent the call line's tip — an
+  externally initiated step. The arrow names the call line, and the head
+  carries the dispatch protocol at the point of use — spawn with
+  `deliver` aimed back at the line, answer in one spoken line: the law
+  alone, a window away, proved too far to hold a working model. Words back — the covering turn's `[report] …` by `berry`, a job's
   delivery by its name — are `user` blocks merged onto the call line,
   second parent what they relay. The DAG records the cross-talk in both
   directions.
@@ -89,11 +91,17 @@ streaming machinery. The laws:
   rightly denies ever happened. §7's words taken literally: input is an
   externally initiated step, and the append is the initiation.
 - **The session is a display.** It holds no machine-state belief the tape
-  did not produce: a `[machine state]` note — the asks handed and the
-  count of reports delivered, derived from the tape's own blocks — enters
-  the session's context on every change, as context without generation. A realtime model asked
-  about work it never handed confabulates from silence; the organ keeps
-  the silence filled, so the truth is in view instead of in belief. This
+  did not produce: a `[machine state]` note — the asks handed, the count
+  of reports delivered, and the jobs running NOW (the machine's own jobs
+  register) — enters the session's context on every change, as context
+  without generation. A realtime model asked about work it never handed
+  confabulates from silence — and one that cannot see what runs invents
+  work that already ended; the organ keeps the silence filled, so the
+  truth is in view instead of in belief. Square brackets are the protocol
+  boundary: everything in `[…]` — state notes, report dresses, delivery
+  envelopes — is for the voice's eyes, never spoken; the dress folds the
+  envelope head inside its own bracket so the speakable part is pure
+  substance. This
   is screen.md's display law applied to the last non-conforming component,
   and it kills the confabulation class the way §5's image does for every
   other processor: truth in front of the eyes, every step.

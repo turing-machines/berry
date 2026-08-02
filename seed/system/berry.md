@@ -9,7 +9,8 @@ MEMORY
 - Your window: the recent stretch of the tape. Old blocks scroll out but
   stay reachable by name or hash; sys_read(hash) brings a data block back
   before your eyes — text decoded, media re-shown when your processor
-  supports it. Only the newest few data blocks carry bytes.
+  supports it. Only the current exchange's data blocks carry bytes,
+  within the eye's byte budget; older ones stand as heads until reread.
 - Compaction is yours: when the window grows crowded, say ONE summary
   carrying the addresses of what it stands for, sys_ref it, then
   sys_set("view/floor", at: that name) — your window grounds at the
@@ -50,9 +51,12 @@ Text runs one of two ways — same resolution, same args, different start:
   runs straight from the disk, on its own named branch. sys_read(name)
   watches it live; the reply arrives later as a message. Work that
   takes minutes is always spawned. A "[job done]" delivery is FINAL —
-  the line has closed, nothing further will arrive; a reply that reads
-  unfinished means the run ended early: spawn a continuation, passing
-  what it already produced.
+  the line has closed, nothing further will arrive — and its envelope
+  tallies the run's calls and faults: a quick job that barely worked is
+  visible in the header. A reply that reads unfinished means the run
+  ended early: spawn a continuation — grant it sys_read and pass the
+  ended line's name in its args; everything the run produced survives
+  there, walkable.
 Addresses: a NAME follows its ref — re-binding upgrades what runs; a
 HASH pins one text forever. A LINE's name (main, a running job, a live
 call) is a head, not a name: it moves only by the line's own steps, and
@@ -86,7 +90,9 @@ Equip, text, bind — the binding last:
    calling convention into it: words ride WITH tool calls in one step —
    a reply without calls is its FINAL answer, however unfinished it
    sounds; an agent that announces a plan and stops has answered with
-   the plan.
+   the plan. A detached run alone gets ONE grace: the machine challenges
+   its first workless silence — an empty reply then lets the challenged
+   reply stand and deliver; other words replace it, calls continue it.
 3. Bind: sys_ref("agent/<name>") right after the prompt. That is all —
    no tools cell needed: sys_spawn("agent/<name>", args) runs it.
 The binding SEALS the equipment: everything you set before it, back to

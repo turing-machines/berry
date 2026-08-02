@@ -13,21 +13,25 @@ import type { Message, TapeReader } from './ports.ts'
 export type Budgets = {
   window: number // total window budget, characters
   block: number // single block budget before clipping
-  mediaItems: number // newest data blocks materialized as bytes for the model
+  mediaItems: number // data blocks of the current exchange materialized as bytes for the model
+  mediaBytes: number // base64 characters of materialized media a step may carry, across all items
   turnSteps: number // steps a turn may take
   toolSteps: number // steps a called tool may take
   depth: number // call nesting
   jobs: number // detached jobs alive at once
+  graces: number // challenges of a detached run's workless silence before it delivers
 }
 
 export const BUDGETS: Budgets = {
   window: 60_000,
   block: 4_000,
   mediaItems: 3,
+  mediaBytes: 4_000_000, // ≈3 MB of raw bytes — several screenshots, never a runaway upload
   turnSteps: 24,
   toolSteps: 64,
   depth: 4,
   jobs: 8,
+  graces: 1,
 }
 
 export const clip = (text: string, hash: Hash, budget: number): string =>
@@ -53,6 +57,18 @@ export const spoken = (tape: TapeReader, at: Hash): string | undefined => {
   }
   return typeof b.payload === 'string' ? b.payload : undefined
 }
+
+/**
+ * The closing signature — the ONE liveness rule for a named line: a line
+ * ends by re-binding its own name to its finished tip, the ref authored by
+ * the name itself. Returns the name a block closes, undefined for every
+ * other block. The core's writers produce it (a delivered run, an ended
+ * call), sys_read states it, and every projection must decide liveness by
+ * THIS reader — a display with its own rule is how it comes to lie about
+ * the tape.
+ */
+export const closes = (b: Block): string | undefined =>
+  b.type === 'ref' && (b.payload as { name?: unknown } | null)?.name === b.by ? b.by : undefined
 
 /**
  * The quote a block carries, materialized — the ONE implementation of the

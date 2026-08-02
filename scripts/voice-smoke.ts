@@ -232,8 +232,10 @@ assert.ok(
 )
 await sleep(50)
 assert.ok(
-  String(ask.payload).startsWith(`[voice → ${lineName}] build a site`),
-  'the ask lands marked, and the arrow names the call line for deliver',
+  String(ask.payload).startsWith(`[voice → ${lineName} — `) &&
+    String(ask.payload).includes(`deliver: "${lineName}"`) &&
+    String(ask.payload).endsWith('] build a site'),
+  'the ask lands marked: the arrow names the call line and the head carries the dispatch protocol at the point of use',
 )
 assert.equal(ask.parents.length, 2, 'the ask is a merge: main continues, the call moment attaches')
 assert.ok(!onLine(ask.hash), 'the ask sits on main')
@@ -250,6 +252,10 @@ const lastNote = sessionSent.filter((i) => i.kind === 'note').at(-1)!
 assert.ok(
   lastNote.kind === 'note' && lastNote.text.includes('reports delivered: 1'),
   'the state note follows the tape: the delivered report is counted',
+)
+assert.ok(
+  lastNote.kind === 'note' && lastNote.text.includes('running now:'),
+  'the state note states what runs — the voice never has to guess',
 )
 
 // A report never interrupts open speech: it waits for the turn to close.
@@ -292,6 +298,11 @@ assert.ok(
   'the observer dresses the delivery to be spoken',
 )
 assert.equal(mainSteps, 4, 'the dispatch took two steps and the delivery woke no further turn')
+const noteAfterJob = sessionSent.filter((i) => i.kind === 'note').at(-1)!
+assert.ok(
+  noteAfterJob.kind === 'note' && noteAfterJob.text.includes('running now: (nothing)'),
+  'a delivered job no longer reads as running — the note carries the register truth',
+)
 
 // The class-death proof: two asks in one breath earn ONE turn and ONE
 // report — wakes carry no identity, coverage is the machine's saw. A stale

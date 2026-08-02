@@ -7,7 +7,6 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -26,6 +25,7 @@ import { Row } from './src/rows'
 import { quoteText } from '../src/core/view.ts'
 import { tapeView } from './src/machine'
 import { ScreenPanel } from './src/screen-panel'
+import { Split } from './src/split'
 import { dataRun, isSurfaceName, screensOf } from './src/screens'
 import Surface, {
   inline,
@@ -38,10 +38,8 @@ import Surface, {
   type Action,
 } from './src/surface'
 import { TapeView } from './src/tape-view'
-import { C, mono, type Palette } from './src/theme'
+import { C, COLUMN, FADE, lineStatus, mono, type Palette } from './src/theme'
 import { ringtone, useVoice, voiceSupported } from './src/voice'
-
-const COLUMN = 820
 
 export default function App() {
   const {
@@ -117,53 +115,19 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null)
   const feed = useRef<FeedHandle>(null)
   const input = useRef<TextInput>(null)
-  // A screen beside the root needs the width; below it, over it.
+  // A screen beside the root needs the width; below it, over it. The
+  // split gesture itself lives in Split — state there, never here: a
+  // dragged pixel must not re-render the whole app.
   const winW = useWindowDimensions().width
   const wide = winW >= 1000
-
-  // The split is remembered as a fraction of the window — half by default —
-  // so the shape survives reloads and browser resizes alike.
-  const [ratio, setRatio] = useState(() => {
-    const v = Number((globalThis as any).localStorage?.getItem('berry.split'))
-    return Number.isFinite(v) && v >= 0.2 && v <= 0.8 ? v : 0.5
-  })
-  const [dragging, setDragging] = useState(false)
-  const sideWidth = Math.round(winW * ratio)
-  const startW = useRef(0)
-  const widthRef = useRef(sideWidth)
-  widthRef.current = sideWidth
-  const ratioRef = useRef(ratio)
-  ratioRef.current = ratio
-
-  // Width moves by the drag delta from the grab point — absolute coordinates
-  // are unreliable on web — and the responder is never given up mid-drag.
-  const drag = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          startW.current = widthRef.current
-          setDragging(true)
-        },
-        onPanResponderMove: (_e, g) =>
-          setRatio(Math.min(Math.max((startW.current - g.dx) / winW, 0.2), 0.8)),
-        onPanResponderRelease: () => {
-          setDragging(false)
-          ;(globalThis as any).localStorage?.setItem('berry.split', String(ratioRef.current))
-        },
-        onPanResponderTerminate: () => setDragging(false),
-      }),
-    [winW],
-  )
 
   // berry's own line and the screens of the lines it spawned (screens.ts).
   const derived = useMemo(() => screensOf(blocks), [blocks])
 
   // The machine steps one turn at a time, and the port says when it rests:
-  // idle means nothing runs — a screen whose call or merge fell outside the
-  // replayed tail settles to done instead of "running" forever.
+  // idle means nothing runs — a screen whose ending signal (the merge, the
+  // closing ref) fell outside the replayed tail settles to done instead of
+  // "running" forever. The port's quiescence is truth, not a guess.
   const screens = useMemo(() => {
     if (busy) return derived
     const all = new Map(
@@ -462,18 +426,21 @@ export default function App() {
               style={s.taskbar}
               contentContainerStyle={s.taskbarRow}
             >
-              {tasks.map((w) => (
-                <Pressable
-                  key={w.id}
-                  onPress={() => setOpen(open === w.id ? null : w.id)}
-                  style={[s.task, open === w.id && s.taskOpen]}
-                >
-                  <View style={[s.taskDot, { backgroundColor: w.done ? C.live : C.accent }]} />
-                  <Text style={s.taskText} numberOfLines={1}>
-                    {w.tool}
-                  </Text>
-                </Pressable>
-              ))}
+              {tasks.map((w) => {
+                const st = lineStatus(w.done)
+                return (
+                  <Pressable
+                    key={w.id}
+                    onPress={() => setOpen(open === w.id ? null : w.id)}
+                    style={[s.task, w.done && s.taskDone, open === w.id && s.taskOpen]}
+                  >
+                    {st.dot && <View style={[s.taskDot, { backgroundColor: st.dot }]} />}
+                    <Text style={s.taskText} numberOfLines={1}>
+                      {w.name ?? w.tool}
+                    </Text>
+                  </Pressable>
+                )
+              })}
               {hiddenTasks > 0 && <Text style={s.taskMore}>{`+${hiddenTasks} earlier`}</Text>}
             </ScrollView>
           )}
@@ -538,7 +505,27 @@ export default function App() {
         />
       )}
 
-      <View style={[s.split, showTape && s.hidden]}>
+      <Split
+        storageKey="berry.split"
+        style={showTape ? s.hidden : undefined}
+        side={
+          surfaceSide ? (
+            <Surface block={versionFor(root, surface!.block.hash) ?? surface!.block} pinned={surface!.pinned} patches={facePatches} onAction={(a, d) => act(a, 'screen', undefined, d)} />
+          ) : open && wide ? (
+            <ScreenPanel
+              screens={screens}
+              id={open}
+              specHashes={specHashes}
+              resolve={resolve}
+              onOpen={setOpen}
+              onClose={() => setOpen(null)}
+              onAction={act}
+              onView={setViewing}
+              onOlder={loadOlder}
+            />
+          ) : null
+        }
+      >
       <KeyboardAvoidingView
         style={s.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -730,39 +717,7 @@ export default function App() {
           </View>
         </View>
       </KeyboardAvoidingView>
-
-      {surfaceSide && (
-        <>
-          <View style={s.handle} {...drag.panHandlers}>
-            <View style={s.handleBar} />
-          </View>
-          <View style={[s.side, { width: sideWidth }]}>
-            <Surface block={versionFor(root, surface!.block.hash) ?? surface!.block} pinned={surface!.pinned} patches={facePatches} onAction={(a, d) => act(a, 'screen', undefined, d)} />
-          </View>
-        </>
-      )}
-
-      {open && wide && (
-        <>
-          <View style={s.handle} {...drag.panHandlers}>
-            <View style={s.handleBar} />
-          </View>
-          <View style={[s.side, { width: sideWidth }]}>
-            <ScreenPanel
-              screens={screens}
-              id={open}
-              specHashes={specHashes}
-              resolve={resolve}
-              onOpen={setOpen}
-              onClose={() => setOpen(null)}
-              onAction={act}
-            onView={setViewing}
-              onOlder={loadOlder}
-            />
-          </View>
-        </>
-      )}
-      </View>
+      </Split>
 
       {open && !wide && (
         <View style={s.overlay}>
@@ -780,9 +735,6 @@ export default function App() {
         </View>
       )}
 
-      {/* While dragging, a shield keeps mouse events out of iframes and
-          presses out of the panes — the responder already owns the gesture. */}
-      {dragging && <View style={s.shield} />}
     </View>
   )
 }
@@ -840,26 +792,7 @@ function makeStyles(C: Palette) {
     },
     jumpText: { color: C.accent, fontSize: 17, fontWeight: '600' },
 
-    split: { flex: 1, flexDirection: 'row' },
     hidden: { display: 'none' },
-    side: {},
-    handle: {
-      width: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: C.bg,
-      ...(Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null),
-    },
-    handleBar: { width: 2, borderRadius: 1, height: '100%', backgroundColor: C.border },
-    shield: {
-      position: 'absolute',
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      ...(Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null),
-    },
-
     taskbar: { marginTop: 8, flexGrow: 0 },
     taskbarRow: { gap: 6, paddingRight: 8 },
     task: {
@@ -875,6 +808,7 @@ function makeStyles(C: Palette) {
       maxWidth: 180,
     },
     taskOpen: { borderColor: C.accent },
+    taskDone: { opacity: FADE },
     taskDot: { width: 6, height: 6, borderRadius: 3 },
     taskText: { color: C.text, fontSize: 12, fontFamily: mono },
     taskMore: { color: C.dim, fontSize: 12, alignSelf: 'center', paddingHorizontal: 4 },

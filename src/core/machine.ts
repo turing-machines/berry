@@ -13,7 +13,7 @@ import type {
   Trace,
 } from './ports.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, closes, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The core: the six systools, tool dispatch, the calling convention, the step
@@ -35,6 +35,24 @@ without tool calls ENDS this call, and its text merges back to the caller as
 your entire result. If the job needs your tools, call them now — a reply that
 only announces a plan delivers that announcement as the result. A fault is a
 fault: report it as failure — NEVER invent the result it should have produced.`
+
+/**
+ * The grace: a detached run that worked and then fell silent is challenged
+ * ONCE before its silence delivers. Models narrate plans between calls, and
+ * a convention that reads narration as the final answer is strictness
+ * against the producer's prior — the author's respawn debt. The challenge
+ * is a protocol block by "core" on the run's own line: the machine's own
+ * prose, never outside input — it cuts no span and earns no turn. Budgeted
+ * (BUDGETS.graces), never a mode. Three exits, each a SHAPE: an empty
+ * reply confirms — the challenged reply stands and delivers at no cost (an
+ * identical restatement is the same confirmation, and appends no second
+ * block); other words replace it; calls continue the work.
+ */
+const GRACE = `[machine protocol] That reply made no tool calls. If the work is COMPLETE,
+reply with NOTHING: an empty reply delivers the reply above as your entire
+result, exactly as it stands. If it is not complete, continue — call the
+tools, then answer. Any other words REPLACE the reply above as your entire
+delivered result: restate in full, never a summary.`
 
 /**
  * A fault: the machine refusing an act, as control flow. Dispatch catches it
@@ -259,6 +277,7 @@ export class Machine {
         by,
         this.budgets.turnSteps,
         0,
+        0,
         () => {
           if (branch === this.main && branch.tip) this.tape.setSaw(branch.tip)
           const img = foldImage(this.tape, branch.tip)
@@ -269,6 +288,7 @@ export class Machine {
               .map(([n, e]) => decl(n, e.value)),
             messages: this.sight(
               branch,
+              by,
               messages(this.tape, branch.tip, this.budgets, undefined, img.view.get('floor')),
             ),
           }
@@ -306,21 +326,45 @@ export class Machine {
   }
 
   /**
-   * Sight: materialize the newest data blocks of the window as bytes, for
-   * the modalities the model declares. The tape carries the address; the
-   * step carries the pixels — memory only, never a second copy on the tape.
-   * Modality is capability, not policy: an unsupported or over-budget block
-   * stays a text head, exactly what a text-only model sees.
+   * Sight: materialize data blocks as bytes, for the modalities the model
+   * declares. The tape carries the address; the step carries the pixels —
+   * memory only, never a second copy on the tape. Modality is capability,
+   * not policy: an unsupported or over-budget block stays a text head,
+   * exactly what a text-only model sees.
+   *
+   * The eye's default reach is the CURRENT EXCHANGE: data blocks since the
+   * last outside input — the attachments that opened it included — carry
+   * bytes; older ones stand as heads, one sys_read from the eye. Without
+   * this bound a glanced-at screenshot rides every later step of the
+   * session as a standing rent. Freshness is decided by the one
+   * outside-input predicate the reactive law and the seal share; and
+   * bytes are BUDGETED — items alone bound nothing when one block can be
+   * megabytes, so the base64 a step carries is capped across all items,
+   * freshest first.
    */
-  private sight(branch: Branch, items: Message[]): Message[] {
+  private sight(branch: Branch, owner: string, items: Message[]): Message[] {
     const supports = this.model.modalities ?? []
     if (!supports.length) return items
-    let left = this.budgets.mediaItems
+    let slots = this.budgets.mediaItems
+    let budget = this.budgets.mediaBytes
+    // The current exchange: newest-first to the opening outside input,
+    // through the contiguous run of input blocks that opened it (an
+    // upload rides just before the words that ask about it).
+    const fresh = new Set<string>()
+    let opened = false
+    for (const b of this.tape.chain(branch.tip)) {
+      const outside = input(b, owner)
+      if (opened && !outside) break
+      if (outside) opened = true
+      const blob = b.type === 'data' ? (b.payload as { blob?: string })?.blob : undefined
+      if (blob) fresh.add(blob)
+    }
     // Bytes the model asked for (read) outrank bytes that merely scrolled
-    // by — a reread data block re-enters the eye even from far off-window.
+    // by — a reread data block re-enters the eye even from far off-window
+    // and from exchanges long past.
     const seen = new Set<string>()
     for (const hash of [...this.focusOf(branch)].reverse()) {
-      if (left <= 0) break
+      if (slots <= 0) break
       const b = this.tape.get(hash)
       if (b?.type !== 'data') continue
       const { blob, size, media, name } = b.payload as {
@@ -331,26 +375,29 @@ export class Machine {
       }
       if (!media || !blob || !supports.some((p) => media.startsWith(p))) continue
       const bytes = this.blobs.load(blob)
-      if (!bytes) continue
+      if (bytes === undefined) continue
       seen.add(blob)
-      items.push({
-        role: 'data',
-        text: `[${hash} data by ${b.by}] ${size ?? '?'} bytes (${media})${name ? ` ${name}` : ''} — reread, in view`,
-        media,
-        blob,
-        bytes,
-      })
-      left--
+      const head = `[${hash} data by ${b.by}] ${size ?? '?'} bytes (${media})${name ? ` ${name}` : ''}`
+      if (bytes.length > budget) {
+        // An explicit ask deserves the answer stated: the head returns,
+        // the bytes did not fit beside what is already in the eye.
+        items.push({ role: 'data', text: `${head} — reread, but beyond the eye's byte budget this step`, media, blob })
+        continue
+      }
+      budget -= bytes.length
+      items.push({ role: 'data', text: `${head} — reread, in view`, media, blob, bytes })
+      slots--
     }
-    for (let i = items.length - 1; i >= 0 && left > 0; i--) {
+    for (let i = items.length - 1; i >= 0 && slots > 0; i--) {
       const it = items[i]!
       if (it.role !== 'data' || !it.media || !it.blob || it.bytes) continue
+      if (!fresh.has(it.blob)) continue
       if (seen.has(it.blob) || !supports.some((p) => it.media!.startsWith(p))) continue
       const bytes = this.blobs.load(it.blob)
-      if (bytes) {
-        items[i] = { ...it, bytes }
-        left--
-      }
+      if (bytes === undefined || bytes.length > budget) continue
+      budget -= bytes.length
+      items[i] = { ...it, bytes }
+      slots--
     }
     return items
   }
@@ -374,19 +421,36 @@ export class Machine {
     owner: string,
     steps: number,
     depth: number,
+    graces: number,
     view: () => Context,
     table: (at?: Hash) => Table,
   ): Promise<string> {
+    let worked = false
     for (let i = 0; i < steps; i++) {
       const ctx = view()
       this.trace.step?.(i + 1, ctx)
       const { text, calls } = await this.model.complete(ctx)
 
       // What lands is what returns: the trimmed text is the block AND the
-      // reply, one value — the quote invariant below compares against it.
+      // reply, one value — the quote gate compares against it. A
+      // restatement identical to the challenged reply adds nothing: the
+      // original block already speaks it, and stands.
       const said = text.trim()
-      if (said) branch.append('assistant', said, owner)
-      if (!calls.length) return said || '(empty)'
+      const stood = this.challenged(branch)
+      if (said && said !== stood) branch.append('assistant', said, owner)
+      if (!calls.length) {
+        // The grace fires only after real work — a run that answers at
+        // once is answering, not narrating — and only within its budget.
+        if (worked && graces > 0) {
+          graces--
+          branch.append('user', GRACE, 'core')
+          continue
+        }
+        // Silence over a standing challenge is confirmation: the
+        // challenged reply IS the result.
+        return said || stood || '(empty)'
+      }
+      worked = true
 
       // Systools are ordered acts on the machine: they run before the batch
       // fans out, in emission order among themselves (§6). A systool is a
@@ -403,6 +467,19 @@ export class Machine {
       )
     }
     return fault('step budget exceeded')
+  }
+
+  /**
+   * The reply a standing challenge holds open: when the line's tip is the
+   * grace block, the model's words right above it are what silence
+   * confirms. Read from the TAPE, never RAM — a run resumed after a crash
+   * mid-challenge confirms exactly the way a live one does.
+   */
+  private challenged(branch: Branch): string | undefined {
+    const tip = branch.tip ? this.tape.get(branch.tip) : undefined
+    if (!tip || tip.type !== 'user' || tip.by !== 'core' || tip.payload !== GRACE) return undefined
+    const above = tip.parents[0] ? this.tape.get(tip.parents[0]) : undefined
+    return above?.type === 'assistant' ? String(above.payload) : undefined
   }
 
   /**
@@ -517,6 +594,7 @@ export class Machine {
     site: Hash,
     by: string,
     depth: number,
+    graces = 0,
   ): Promise<string> {
     // The args block seeding the branch — laid once, at birth: a resumed
     // line already holds its seed, and a second one would be a second
@@ -541,6 +619,7 @@ export class Machine {
       name,
       this.budgets.toolSteps,
       depth + 1,
+      graces,
       () => {
         const fimg = fold(callee.tip)
         return {
@@ -553,6 +632,7 @@ export class Machine {
           // architecture (§6 of the concept). Its own floor grounds it too.
           messages: this.sight(
             callee,
+            name,
             messages(this.tape, callee.tip, this.budgets, site, fimg.view.get('floor')),
           ),
         }
@@ -676,7 +756,9 @@ export class Machine {
         }
       : () =>
           // The fixpoint carries the same address and seal: a job calling
-          // its own name re-equips exactly as it was born.
+          // its own name re-equips exactly as it was born. Detached runs
+          // alone carry the grace: a synchronous caller reads its result
+          // now and re-calls cheaply; a respawn is the expensive recovery.
           this.runPrompt(
             name,
             entry ?? { value: null, at: addr, ...(seal ? { from: seal } : {}) },
@@ -686,6 +768,7 @@ export class Machine {
             site,
             by,
             0,
+            this.budgets.graces,
           )
   }
 
@@ -710,31 +793,42 @@ export class Machine {
       // A target line that closed while the run worked cannot receive —
       // the reply falls back to main: never a lost reply.
       if (deliver !== null && deliver !== 'main' && !this.tape.heads.has(deliver)) deliver = 'main'
+      // The run's ledger, one walk: the calls made and faulted (the
+      // envelope's HEALTH — facts the machine holds for free, landing where
+      // the author decides what happens next), and the newest block that
+      // provably SPEAKS the reply — the quote gate. The gate SEARCHES the
+      // line instead of assuming the tip: a standing challenge leaves the
+      // reply one block up, and what the delivery quotes and the closing
+      // ref binds must be the work, never the machine's protocol prose. No
+      // match — a fault, an unsaid reply — and the words ride inline: they
+      // exist nowhere else.
+      let made = 0
+      let faulted = 0
+      let replyAt: Hash | undefined
+      for (const b of this.tape.chain(branch.tip)) {
+        if (b.hash === site) break
+        if (b.type === 'call') made++
+        if (b.type === 'result' && b.payload?.fault === true) faulted++
+        if (!died && replyAt === undefined && spoken(this.tape, b.hash) === out) replyAt = b.hash
+      }
+      const quotedAt = replyAt ?? branch.tip!
       if (deliver === null) {
         // Nothing owed: the run's register clears with the work itself,
         // and the finished line closes.
         this.tape.dropRun(name)
-        this.closeRun(name, branch.tip!)
+        this.closeRun(name, quotedAt)
         return
       }
-      // The delivery is a QUOTING message: the envelope rides the block, the
-      // reply itself stays where it was said — the run's own tip, which the
-      // merge's second parent names and every projection materializes. The
-      // copy is omitted ONLY when the tip provably speaks it; a fault and an
-      // unsaid reply are inline words — they exist nowhere else. The
-      // envelope also carries the run's HEALTH: faulted calls on its line
-      // are a fact the machine holds for free, and the maintenance signal
-      // (a tool faulting over and over) lands exactly where the author
-      // decides what happens next — the birth manifest's move, at death.
-      let faulted = 0
-      for (const b of this.tape.chain(branch.tip)) {
-        if (b.hash === site) break
-        if (b.type === 'result' && b.payload?.fault === true) faulted++
-      }
-      const health = faulted ? ` — ${faulted} call${faulted === 1 ? '' : 's'} faulted on its line` : ''
+      const health = made
+        ? ` — ${made} call${made === 1 ? '' : 's'}${faulted ? `, ${faulted} faulted` : ''}`
+        : ''
+      // The delivery is a QUOTING message: the envelope rides the block,
+      // the reply itself stays where it was said — the block the walk
+      // found, named by the merge's second parent and materialized by
+      // every projection.
       const reply = died
         ? `[job ${name} fault${health}] ${out}`
-        : spoken(this.tape, branch.tip!) === out
+        : replyAt
           ? { head: `[job ${name} done${health}]` }
           : `[job ${name} done${health}] ${out}`
       if (deliver !== 'main') {
@@ -746,13 +840,13 @@ export class Machine {
           'user',
           reply,
           name,
-          branch.tip!,
+          quotedAt,
         )
         this.tape.dropRun(name)
-        this.closeRun(name, branch.tip!)
+        this.closeRun(name, quotedAt)
         return
       }
-      this.jobInbox.push({ payload: reply, by: name, from: branch.tip! })
+      this.jobInbox.push({ payload: reply, by: name, from: quotedAt })
     } catch {
       // A delivery the store refused (disk, registers) must not escape as
       // an unhandled rejection — "never a thrown escape" is this
@@ -779,10 +873,12 @@ export class Machine {
 
   /**
    * The line's closing act, after its delivery is on the tape: the name
-   * re-binds to the finished tip — reading by name keeps meeting the
-   * newest work — and the head retires: a head is the machine's promise
-   * that a line may still advance, and a delivered run never will.
-   * Content outlives state; the register file holds only the living.
+   * re-binds to the block that speaks the reply (the finished tip when
+   * nothing does) — reading by name keeps meeting the WORK, never a
+   * protocol block left standing at the tip — and the head retires: a
+   * head is the machine's promise that a line may still advance, and a
+   * delivered run never will. Content outlives state; the register file
+   * holds only the living.
    */
   private closeRun(name: string, tip: Hash): void {
     try {
@@ -924,8 +1020,12 @@ export class Machine {
       const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
       const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
       // The reply states what the fold will see: bare of value AND address
-      // is a clearing; an address alone lays a live bare link.
-      return value === null && !at ? `cleared ${args.key}` : `${args.key} → ${b.hash}`
+      // is a clearing; an address alone lays a live bare link — and a cell
+      // with an entry point states what stands at it, the binding-ack law.
+      if (value === null && !at) return `cleared ${args.key}`
+      return at
+        ? `${args.key} → ${b.hash} — at "${args.at}": ${this.glimpse(at)}`
+        : `${args.key} → ${b.hash}`
     }
 
     if (name === 'sys_ref') {
@@ -960,7 +1060,7 @@ export class Machine {
         if (!at) fault('nothing to name yet — say the content or sys_in it first; a bare sys_ref names it')
       }
       branch.append('ref', { name: args.name, at }, by)
-      return `${args.name} → ${at}`
+      return `${args.name} → ${at} — ${this.glimpse(at)}`
     }
 
     if (name === 'sys_read') {
@@ -985,14 +1085,15 @@ export class Machine {
       // closed line must never read like a running one: the closing ref is
       // the tip's child, invisible to a backward walk, so without this
       // line a reader waiting on a finished run would wait forever. The
-      // closing act's signature is structural: the newest ref binding the
-      // name is authored by the name itself.
+      // closing act's signature is structural — closes(), the one liveness
+      // reader every projection shares.
       let status = ''
       if (this.tape.heads.has(given)) {
         status = `[line "${given}" is LIVE — it may still advance; read again for newer blocks]`
       } else if (this.tape.names.has(given)) {
         const bound = this.binding(given)
-        if (bound && this.tape.get(bound)?.by === given)
+        const b = bound ? this.tape.get(bound) : undefined
+        if (b && closes(b) === given)
           status = `[line "${given}" is CLOSED — it ended and will never advance; nothing further will arrive from it]`
       }
       const out: string[] = []
@@ -1061,6 +1162,24 @@ export class Machine {
     }
 
     return fault(`unknown systool ${name}`)
+  }
+
+  /**
+   * A block's face and a breath of its content — what every binding ack
+   * states, so a name bound to the wrong block is visible AT THE ACT, not
+   * at the first read that meets it: a bare ref lands on a throwaway
+   * status line, and only the ack can say so while the author still looks.
+   */
+  private glimpse(at: Hash): string {
+    const b = this.tape.get(at)
+    if (!b) return '(missing)'
+    if (b.type === 'data') {
+      const { size, media, name } = b.payload as { size?: number; media?: string; name?: string }
+      return `data${name ? ` "${name}"` : ''} (${size ?? '?'} bytes${media ? `, ${media}` : ''})`
+    }
+    const line = (spoken(this.tape, at) ?? stringify(b.payload)).replace(/\s+/g, ' ').trim()
+    const cut = line.length > 72 ? `${line.slice(0, 72)}…` : line
+    return `${b.type} by ${b.by}${cut ? `: "${cut}"` : ' (empty)'}`
   }
 
   /** Data blocks hold a reference; read shows the text behind it, or the size. */
