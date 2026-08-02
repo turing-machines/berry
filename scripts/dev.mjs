@@ -80,7 +80,7 @@ if (process.argv.includes('--fresh')) {
     const blocks = readFileSync(tape, 'utf8').split('\n').filter(Boolean).length
     rmSync(tape, { force: true })
     rmSync(tape + '.blobs', { recursive: true, force: true })
-    rmSync(tape + '.refs', { force: true })
+    rmSync(tape + '.heads', { force: true })
     console.log(c.dim(`  wiped the tape — ${blocks} blocks gone (and its blobs and refs)`))
   }
   if (existsSync(work)) {

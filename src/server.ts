@@ -4,6 +4,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { redact } from './adapters/env.ts'
 import { resetTape } from './adapters/reset.ts'
 import { geminiVoice } from './adapters/gemini-live.ts'
+import { fromBase64, utf8Decode } from './core/bytes.ts'
 import { code, foldImage } from './core/image.ts'
 import { voiceDoor } from './voice.ts'
 import { createBerry } from './wiring.ts'
@@ -48,7 +49,8 @@ const state = () => {
           ? ('code' as const)
           : ('prompt' as const),
     })),
-    names: Object.fromEntries(tape.refs),
+    names: Object.fromEntries(tape.names),
+    heads: Object.fromEntries(tape.heads),
   }
 }
 
@@ -70,7 +72,7 @@ let announced: string | undefined
 const sansViewport = (t: string) => t.replace(/viewport ≈\d+×\d+/g, 'viewport ≈?×?')
 
 function attachDisplay() {
-  if (!announced || busy) return // the end of the running turn will catch up
+  if (!announced) return
   const img = foldImage(tape, machine.main.tip)
   const current = img.system.get('system/displays')
   if (current !== undefined && sansViewport(current) === sansViewport(announced)) return
@@ -78,38 +80,40 @@ function attachDisplay() {
 }
 
 /**
- * Single task, shared memory: one turn runs at a time — but words spoken
- * while the machine works wait in a bounded inbox instead of bouncing off.
- * Busy is a state the port reports, not a door it slams. A job carries who
- * speaks (typed words by "user", a voice-handed task by "voice") and, when
- * someone waits to relay the reply, where it goes.
+ * The port's law, in two halves. ACTS LAND AT THE ACT: words, bytes and
+ * screen events reach the tape the moment they arrive — an act held in
+ * process memory is an act a crash loses silently. TURNS ARE THE MACHINE'S:
+ * the port only wakes it (machine.wake), and the reactive law inside the
+ * core decides whether unseen input earned a step. There is no inbox and no
+ * busy door here — backpressure is unrepresentable, because a hundred acts
+ * on the tape are covered by however few turns catch up with them.
  */
-let busy = false
-type Job = { text: string; by: string }
-const inbox: Job[] = []
+let outstanding = 0
+/** True while the port is mid-rewind: the one moment acts are refused. */
+let resetting = false
 
-/** The one admission path into the mailbox; false when the inbox is full. */
-const enqueue = (job: Job): boolean => {
-  if (inbox.length >= 8) return false
-  inbox.push(job)
-  void work()
-  return true
+const begin = () => {
+  if (++outstanding === 1) broadcast({ type: 'busy' })
 }
-
-/**
- * The reactive law: a turn catches the machine up with its line, so a turn
- * is earned by unseen input — anything user-typed on main past what the
- * machine's latest turn had in view (machine.saw). A wake over a line
- * already seen is a no-op by construction: this is what makes "a second
- * turn re-describing finished work" unrepresentable, not a thing deduped.
- */
-const pending = (): boolean => {
-  const sawAt = machine.saw ? (tape.indexOf(machine.saw) ?? -1) : -1
-  for (const b of tape.chain(machine.main.tip)) {
-    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
-    if (b.type === 'user') return true
+const done = () => {
+  if (--outstanding === 0) {
+    attachDisplay()
+    broadcast({ type: 'idle' })
   }
-  return false
+}
+/** Wake the machine and, once it settles, let the organ and displays catch up. */
+const awaken = (): Promise<void> => {
+  begin()
+  return machine
+    .wake()
+    .then(
+      () => {
+        organ?.turned()
+        broadcast(state())
+      },
+      (e: any) => broadcast({ type: 'error', message: String(e?.message ?? e) }),
+    )
+    .finally(done)
 }
 
 /**
@@ -128,52 +132,6 @@ function surfaceCall(text: string): { name: string; args: Record<string, unknown
   } catch {
     return null
   }
-}
-
-async function work() {
-  if (busy) return
-  busy = true
-  broadcast({ type: 'busy' })
-  while (inbox.length) {
-    const job = inbox.shift()!
-    // The port's admission duty: a pasted credential must not reach the tape.
-    const text = redact(job.text)
-    // An empty say is a wake without words: attachments alone start a turn,
-    // and the voice's asks land on the tape at the act (src/voice.ts) — the
-    // wake only schedules catching up. Wakes carry no identity: consecutive
-    // ones collapse, and a wake over a line already seen does nothing but
-    // let the organ settle its coverage.
-    if (!text.trim()) {
-      while (inbox.length && !inbox[0]!.text.trim()) inbox.shift()
-      if (!pending()) {
-        organ?.turned()
-        continue
-      }
-    } else {
-      machine.main.append('user', text, job.by)
-    }
-    try {
-      const call = job.by === 'user' ? surfaceCall(text) : null
-      if (call) {
-        // A surface call runs without a model step — unless it faults: a
-        // broken button is the machine's problem, so the fault wakes it to
-        // repair the surface (set the tool, send an update).
-        const out = await machine.invoke(call.name, call.args)
-        if (out.startsWith('fault:')) await machine.turn()
-      } else {
-        await machine.turn()
-      }
-    } catch (e: any) {
-      broadcast({ type: 'error', message: String(e?.message ?? e) })
-    }
-    // The turn moved the line: the organ settles which asks it covered and
-    // reports once — the report's words are the tape's own newest reply.
-    organ?.turned()
-    broadcast(state())
-  }
-  busy = false
-  attachDisplay()
-  broadcast({ type: 'idle' })
 }
 
 const http = createServer((req, res) => {
@@ -202,20 +160,23 @@ const http = createServer((req, res) => {
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json')
-      const why = busy
-        ? 'a turn is running'
-        : inbox.length
-          ? 'the inbox is not empty'
-          : machine.jobs.length
-            ? `jobs running: ${machine.jobs.join(', ')}`
-            : organ?.status().live || organ?.status().ringing
-              ? 'a call is live'
+      const why =
+        outstanding > 0 || machine.busy
+          ? 'the machine is working'
+          : organ?.status().live || organ?.status().ringing
+            ? 'a call is live'
+            : resetting
+              ? 'a rewind is already running'
               : null
       if (why) {
         res.statusCode = 409
         res.end(JSON.stringify({ error: `reset refused — ${why}` }))
         return
       }
+      // The rewind: acts are refused while the files are being rewritten —
+      // the one moment the port closes its door, so no append can land on
+      // a tape that is mid-truncation.
+      resetting = true
       try {
         const at = String(JSON.parse(Buffer.concat(chunks).toString() || '{}').at ?? '')
         const stats = resetTape(file, at)
@@ -229,6 +190,8 @@ const http = createServer((req, res) => {
       } catch (e: any) {
         res.statusCode = 400
         res.end(JSON.stringify({ error: String(e?.message ?? e) }))
+      } finally {
+        resetting = false
       }
     })
     return
@@ -275,6 +238,11 @@ const http = createServer((req, res) => {
     })
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json')
+      if (resetting) {
+        res.statusCode = 409
+        res.end('{"error":"the tape is being rewound"}')
+        return
+      }
       if (size > 64 << 20) {
         res.statusCode = 413
         res.end('{"error":"over the 64 MiB upload limit"}')
@@ -282,10 +250,12 @@ const http = createServer((req, res) => {
       }
       const { blob, size: n } = machine.blobs.save(Buffer.concat(chunks).toString('base64'))
       const payload: Record<string, unknown> = { blob, size: n }
+      // The admission duty covers every text that becomes a block — the
+      // metadata of an upload included; the bytes stay bit-exact as blobs.
       const media = q.get('media')
       const name = q.get('name')
-      if (media) payload.media = media
-      if (name) payload.name = name
+      if (media) payload.media = redact(media)
+      if (name) payload.name = redact(name)
       const b = machine.main.append('data', payload, 'user')
       res.end(JSON.stringify({ hash: b.hash }))
     })
@@ -301,8 +271,14 @@ const http = createServer((req, res) => {
       res.end()
       return
     }
+    // The admission duty, mirrored: bytes LEAVING through the port pass the
+    // redactor exactly as text entering does. Blobs stay bit-exact in the
+    // store — the machine's own periphery reads them raw via sys_export —
+    // but this door opens to any display, and a secret that redaction kept
+    // off the tape's text must not walk out through its bytes.
+    const text = utf8Decode(fromBase64(data))
     res.setHeader('Content-Type', String(b!.payload?.media ?? 'application/octet-stream'))
-    res.end(Buffer.from(data, 'base64'))
+    res.end(text !== null ? Buffer.from(redact(text), 'utf8') : Buffer.from(data, 'base64'))
     return
   }
 
@@ -346,7 +322,7 @@ function wire() {
     organ?.onBlock(block)
   }
   const o = voice
-    ? voiceDoor({ machine, voice, redact, enqueue, changed: () => broadcast(state()) })
+    ? voiceDoor({ machine, voice, redact, wake: awaken, changed: () => broadcast(state()) })
     : undefined
   // The voice attaches to the device bus: voice_call's #!voice text runs here.
   if (o) devices.set('voice', o.dial)
@@ -372,7 +348,7 @@ http.on('upgrade', (req, socket, head) => {
 const hello = (ws: WebSocket) => {
   const history = tape.blocks.slice(-300)
   send(ws, { ...state(), history, historyStart: tape.blocks.length - history.length })
-  send(ws, { type: busy ? 'busy' : 'idle' })
+  send(ws, { type: outstanding > 0 ? 'busy' : 'idle' })
 }
 
 wss.on('connection', (ws) => {
@@ -397,8 +373,31 @@ wss.on('connection', (ws) => {
       return
     }
     if (msg.type !== 'say' || typeof msg.text !== 'string') return
-    if (!enqueue({ text: msg.text.trim(), by: 'user' }))
-      send(ws, { type: 'error', message: 'the inbox is full — the machine is far behind' })
+    if (resetting) {
+      send(ws, { type: 'error', message: 'the tape is being rewound — say it again in a moment' })
+      return
+    }
+    // The act lands NOW — the port's admission duty (redact) applied at the
+    // door. Provenance is stamped, never claimed: `by` comes from the
+    // session this port admitted, never from the wire — the reserved
+    // actors (core, port) are unassignable to the outside (§7). An action
+    // event runs its call instead of becoming a message: the call and
+    // result blocks ARE the act's record, and the wake after lets the
+    // machine repair a fault it can now see. An empty say is a wake
+    // without words.
+    const text = redact(msg.text.trim())
+    const call = text ? surfaceCall(text) : null
+    if (!call && text) machine.main.append('user', text, 'user')
+    if (call) {
+      begin()
+      void machine
+        .invoke(call.name, call.args)
+        .catch((e: any) => broadcast({ type: 'error', message: String(e?.message ?? e) }))
+        .finally(done)
+        .then(() => awaken())
+    } else {
+      void awaken()
+    }
   })
 
   ws.on('close', () => clients.delete(ws))

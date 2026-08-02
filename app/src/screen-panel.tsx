@@ -20,7 +20,7 @@ import { dataRun, isSurfaceName, type Screens } from './screens'
 /**
  * One line's screen, composited beside berry's. If the line's owner drew a
  * surface (the newest screen* ref on the line), the drawing is the face and
- * the transcript sits behind the log toggle — an OS shows an app's UI, not
+ * the feed sits behind the log toggle — an OS shows an app's UI, not
  * its stdout. The title bar is a breadcrumb of the spawn path; "berry" at
  * the root closes back to the main line.
  */

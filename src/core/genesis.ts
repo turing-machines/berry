@@ -42,7 +42,7 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_read: {
     description:
-      'Read any block on the tape by name or hash, however far outside the window. Long content comes in pages: continue with "from". Reading a data block also brings its bytes back before your eyes, when your processor supports the modality.',
+      'Read any block on the tape by name or hash, however far outside the window. Long content comes in pages: continue with "from". Each block shows its parents — a result\'s second parent is the callee line it merged, walkable in turn. Reading a data block also brings its bytes back before your eyes, when your processor supports the modality.',
     params: {
       at: 'the address of a block: a durable name, a cell key (names its nearest set block), or the hash itself',
       depth: 'optional: how many ancestor blocks to include as well',
@@ -51,7 +51,7 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_set: {
     description:
-      'Set a key of your image to a value — one cell. Keys are paths: "tools/<name>" puts the name in your tool list — the value is the schema a caller sees, "at" attaches the address of what runs, "at" alone is a bare link; "system/<key>" is standing text; any other key is inert on the tape. Set neither value nor "at" to clear the key.',
+      'Set a key of your image to a value — one cell. Keys are paths: "tools/<name>" puts the name in your tool list — the value is the schema a caller sees, "at" attaches the address of what runs, "at" alone is a bare link; "system/<key>" is standing text; "view/floor" grounds your window at the block its "at" names — older blocks leave the window yet stay readable; any other key is inert on the tape. Set neither value nor "at" to clear the key.',
     params: {
       key: 'the path, e.g. "tools/<name>" or "system/<key>"',
       value: 'optional: the value — what a caller sees for tools, standing text for system',
@@ -71,17 +71,17 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_put: {
     description:
-      "Put a peripheral file's bytes on the tape as a data block — they move without passing through you. A bare sys_ref right after names the stored block. Your own text needs no put: it is already on the tape.",
+      'Bring bytes from the peripheral onto the tape as a data block — they move without passing through you. A bare sys_ref right after names the stored block. Your own text needs no put: it is already on the tape.',
     params: {
-      file: 'the peripheral file path to store',
+      from: 'the peripheral address whose bytes to store',
       media: 'optional: media type, e.g. text/markdown or image/png',
     },
   },
   sys_export: {
-    description: "Write a block's bytes from the tape to a peripheral file.",
+    description: "Write a block's bytes from the tape out to the peripheral.",
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
-      file: 'the peripheral file path to write to',
+      to: 'the peripheral address to write to',
     },
   },
 }
@@ -136,6 +136,18 @@ export function boot(main: Branch, seed: Seed[]): number {
   }
   const bindable = (name: string) => [...(binders.get(name) ?? [])].every((x) => x === 'core')
 
+  // One name, one text: the projection key → text/<name> must be injective
+  // over this seed, or two files would silently fight over one binding.
+  const owners = new Map<string, string>()
+  for (const s of seed) {
+    if (!s.text) continue
+    const name = textName(s.key)
+    const prior = owners.get(name)
+    if (prior !== undefined)
+      throw new Error(`seed keys "${prior}" and "${s.key}" collide at "${name}" — one name, one text`)
+    owners.set(name, s.key)
+  }
+
   let written = 0
 
   // Step 0 — the machine's own cells: the systool interfaces, from code.
@@ -155,7 +167,7 @@ export function boot(main: Branch, seed: Seed[]): number {
     const name = textName(s.key)
     if (!bindable(name)) continue // the name is another's — their binding is law
     const { blob, size } = blobs.save(s.text.data)
-    const held = tape.get(tape.refs.get(name) ?? '')
+    const held = tape.get(tape.names.get(name) ?? '')
     if (held?.type === 'data' && held.payload?.blob === blob) continue // unchanged
     const payload: Record<string, unknown> = { blob, size }
     if (s.text.media) payload.media = s.text.media
@@ -182,7 +194,7 @@ export function boot(main: Branch, seed: Seed[]): number {
       (b.payload?.at ?? undefined) === name
     if (!writable(s.key, same)) continue
     if (name) {
-      const at = tape.refs.get(name)
+      const at = tape.names.get(name)
       if (!at) continue // another's name, and gone — nothing to attach
       const payload = { key: s.key, ...(s.value !== undefined ? { value: s.value } : {}), at: name }
       main.merge('set', payload, 'core', at)

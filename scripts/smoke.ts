@@ -6,14 +6,14 @@ import { join } from 'node:path'
 import { FsBlobStore } from '../src/adapters/blobs.ts'
 import { redact } from '../src/adapters/env.ts'
 import { JsonlStore } from '../src/adapters/jsonl-store.ts'
-import { FsRefStore } from '../src/adapters/refs.ts'
+import { FsRegisterStore } from '../src/adapters/registers.ts'
 import { sha256 } from '../src/adapters/sha256.ts'
 import { resetTape } from '../src/adapters/reset.ts'
 import { materializeSeed, readSeed } from '../src/adapters/seed.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
 import { boot } from '../src/core/genesis.ts'
 import { foldImage } from '../src/core/image.ts'
-import { BUDGETS, transcript } from '../src/core/view.ts'
+import { BUDGETS, messages } from '../src/core/view.ts'
 import { Machine } from '../src/core/machine.ts'
 import type { Model, Context, StepOutput } from '../src/core/ports.ts'
 import { Tape } from '../src/core/tape.ts'
@@ -100,24 +100,33 @@ const mainScript = script([
       // put moves bytes; ref binds the name — one mechanism per concept.
       // Systools run in emission order, and a bare ref names the data just
       // put, so the pairs interleave.
-      call('b1', 'sys_put', { file: 'note.txt' }),
+      call('b1', 'sys_put', { from: 'note.txt' }),
       call('n1', 'sys_ref', { name: 'note' }),
-      call('b2', 'sys_put', { file: 'src.bin' }),
+      call('b2', 'sys_put', { from: 'src.bin' }),
       call('n2', 'sys_ref', { name: 'bin' }),
-      call('b3', 'sys_put', { file: 'leak.txt' }),
+      call('b3', 'sys_put', { from: 'leak.txt' }),
       call('n3', 'sys_ref', { name: 'leak' }),
       // The file prior made whole: a script written to a file crosses to
       // the tape with put and runs from its data block.
-      call('b4', 'sys_put', { file: 'tool.sh' }),
+      call('b4', 'sys_put', { from: 'tool.sh' }),
       call('n4', 'sys_ref', { name: 'text/disk' }),
+      call('b5', 'sys_put', { from: 'long.txt' }),
+      call('n5', 'sys_ref', { name: 'long' }),
     ],
   },
   {
     text: '',
     calls: [
       call('g1', 'sys_read', { at: 'note' }),
-      call('g2', 'sys_export', { at: 'bin', file: 'out.bin' }),
+      call('g2', 'sys_export', { at: 'bin', to: 'out.bin' }),
       call('g3', 'sys_read', { at: 'leak' }),
+      // A bare-link cell key is an address: the thin system/core cell has
+      // no value, only an address — it must resolve, not play dead.
+      call('g4', 'sys_read', { at: 'system/core' }),
+      // The far tail of a long blob: past the block budget, still a page.
+      call('g5', 'sys_read', { at: 'long', from: 7600 }),
+      // A deep read that pages: the hint must carry depth along.
+      call('g6', 'sys_read', { at: 'long', depth: 2 }),
     ],
   },
   // Providers force "value" to be an object, so a clearing arrives as {}.
@@ -146,6 +155,11 @@ const mainScript = script([
   },
   { text: '', calls: [call('sc1', 'scribe', {})] },
   { text: 'done', calls: [] },
+  // The repair wake: a surface fault is unseen input, so a wake earns a
+  // turn that SEES the faulted result in its window — and "main" is a
+  // head, not a bindable name: the hijack is refused at the gesture.
+  { text: '', calls: [call('r9', 'sys_ref', { name: 'main' })] },
+  { text: 'the button is broken — noted', calls: [] },
   // A ref-only agent, NO tools cell — and the equip cell laid AFTER the
   // text: only the REF-binding seal can reach it, a head-anchored fold
   // cannot. The ref is the birth certificate, same as a declaration.
@@ -165,27 +179,49 @@ const mainScript = script([
     ],
   },
   { text: 'spawned', calls: [] },
-  { text: 'the verse arrived', calls: [] }, // the wake turn: one flush delivered the reply
 ])
 
 const poetScript = script([
   // The callee sets a tool on its own branch: it must not leak to the caller.
-  { text: '', calls: [call('s1', 'sys_set', { key: 'tools/secret', value: { description: 'x' } })] },
+  // A bare ref before it produced anything: plumbing (its own call block)
+  // is never the referent — a loud fault, not a bind.
+  {
+    text: '',
+    calls: [
+      call('s1', 'sys_set', { key: 'tools/secret', value: { description: 'x' } }),
+      call('s2', 'sys_ref', { name: 'premature' }),
+    ],
+  },
   { text: 'a verse about the sea', calls: [] },
 ])
 
 let sawBytes = false
+let sawFaultInView = false
+let lastContext: Context | undefined
 const model: Model = {
   id: 'scripted',
   // The scripted processor declares sight: a put text file must reach a
   // later step as bytes, not just a header.
   modalities: ['text/'],
   async complete(input: Context): Promise<StepOutput> {
-    for (const it of input.transcript)
-      if (it.kind === 'data' && it.bytes && it.media === 'text/plain') sawBytes = true
+    lastContext = input
+    for (const it of input.messages) {
+      if (it.role === 'data' && it.bytes && it.media === 'text/plain') sawBytes = true
+      // The repair turn is not blind: a surface call's faulted result is
+      // conversation on the line, in the machine's own window.
+      if (it.role === 'result' && /surface-callable/.test(it.output)) sawFaultInView = true
+    }
     // The idempotence test below amends system/core to 'my own law' — still main.
-    if (input.system.includes('You are berry') || input.system.includes('my own law'))
+    if (input.system.includes('You are berry') || input.system.includes('my own law')) {
+      // Wake turns answer by content, not position: deliveries batch into
+      // one flush OR arrive as two — either is the mailbox's honest truth.
+      const newestUser = [...input.messages].reverse().find((it) => it.role === 'user')
+      if (newestUser && 'text' in newestUser) {
+        if (newestUser.text.startsWith('[job ')) return { text: 'the verse arrived', calls: [] }
+        if (newestUser.text === 'ground check') return { text: 'grounded', calls: [] }
+      }
       return mainScript()
+    }
     if (input.system.startsWith('You are a courier')) {
       // Spawned by durable name, bound by ref alone: the ref seals the
       // span — the cell laid before it equips the callee, nothing leaks.
@@ -214,7 +250,7 @@ const model: Model = {
         'cells below the stretch never leak into the callee',
       )
       // Args are the opening message, not substituted into the text.
-      const opening = input.transcript.find((it) => it.kind === 'user')
+      const opening = input.messages.find((it) => it.role === 'user')
       const args = JSON.parse(opening && 'text' in opening ? opening.text : '{}')
       if (args.topic === 'stars') return { text: 'a verse about stars', calls: [] }
       if (args.topic === 'silence') return { text: 'a verse about silence', calls: [] }
@@ -237,6 +273,9 @@ const srcBytes = Buffer.from(Array.from({ length: 512 }, (_, i) => i % 256))
 writeFileSync(join(work, 'src.bin'), srcBytes)
 writeFileSync(join(work, 'note.txt'), 'hello, tape')
 writeFileSync(join(work, 'tool.sh'), '#!/bin/sh\necho "disk:$A"')
+// Far past the block budget, with a marker at the very end: every page of
+// a long blob must exist, or the tail would be unreachable by any gesture.
+writeFileSync(join(work, 'long.txt'), 'x'.repeat(9000) + 'THE-TAIL-MARKER')
 
 // A secret in the environment, leaked into a file: bytes must survive the
 // DMA bit-exact, but the value must never surface as tape text.
@@ -247,7 +286,7 @@ writeFileSync(join(work, 'leak.txt'), `token=${SECRET}\n`)
 const tape = new Tape(
   new JsonlStore(file),
   sha256,
-  new FsRefStore(file + '.refs'),
+  new FsRegisterStore(file + '.regs'),
   new FsBlobStore(file + '.blobs'),
 )
 const machine = new Machine({
@@ -277,13 +316,13 @@ assert.equal(answer, 'done')
 assert.ok(sawBytes, 'a supported data block reaches the step as the media itself')
 
 // An OUTSIDE data block (a user attachment) is conversation too: it must
-// enter the owner's transcript, not be filtered as a foreign act.
+// enter the owner's window, not be filtered as a foreign act.
 machine.main.append('data', { blob: 'f'.repeat(64), size: 3, media: 'image/png', name: 'cat.png' }, 'user')
 assert.ok(
-  transcript(tape, machine.main.tip, 'berry', BUDGETS).some(
-    (it) => it.kind === 'data' && /cat\.png/.test(it.text),
+  messages(tape, machine.main.tip, BUDGETS).some(
+    (it) => it.role === 'data' && /cat\.png/.test(it.text),
   ),
-  'a user attachment enters the transcript',
+  'a user attachment enters the window',
 )
 
 // ── parallelism: two 0.4s code tools and a prompt tool in one batch ─────────
@@ -387,7 +426,7 @@ assert.ok(!mainImage.tools['echo'] && poetImage.tools['echo'], 'the image at the
 
 // ── refs ─────────────────────────────────────────────────────────────────────
 
-const named = tape.refs.get('answer')
+const named = tape.names.get('answer')
 assert.ok(named)
 assert.equal(String(tape.get(named!)!.payload), 'branching out')
 
@@ -395,19 +434,54 @@ assert.equal(String(tape.get(named!)!.payload), 'branching out')
 
 // A text data block: read decodes the blob behind the reference.
 assert.ok(byId('g1').result.payload.output.includes('hello, tape'))
-const note = tape.get(tape.refs.get('note')!)!
+const note = tape.get(tape.names.get('note')!)!
 assert.equal(note.type, 'data')
 assert.equal(note.payload.size, 11)
+
+// The display name of put bytes is the peripheral's own report — the core
+// never parses an address; what it names is the peripheral's affair.
+assert.equal(note.payload.name, 'note.txt')
+
+// Read shows the edges: parents ride in every block's header, so the
+// merge topology — a result's second parent is the callee tip — is
+// auditable from inside, by the machine's own gesture.
+assert.match(String(byId('g1').result.payload.output), /← [0-9a-f]{64}/)
+
+// A cell key is an address wherever its cell is alive: the thin
+// system/core cell (no value, an address) resolves to its set block —
+// the fold and the resolver share one liveness rule.
+const coreRead = byId('g4').result
+assert.notEqual(coreRead.payload.fault, true, 'a bare-link cell key resolves')
+assert.match(String(coreRead.payload.output), /system\/core/)
+
+// Read reaches ANY length: the tail of a blob far past the block budget
+// is still a page — nothing is clipped before paging.
+assert.ok(
+  String(byId('g5').result.payload.output).includes('THE-TAIL-MARKER'),
+  "a long blob's tail is reachable by paging",
+)
+
+// The continuation hint carries the whole question — address, depth,
+// offset — or page two would walk a different history.
+assert.match(String(byId('g6').result.payload.output), /sys_read\("long", \{depth: 2, from: \d+\}\)/)
+
+// The reply of a bare-link set states a live cell, never a clearing.
+assert.match(String(byId('m8').result.payload.output), /tools\/disk → /)
+
+// The premature bare ref faulted; no name ever bound to plumbing.
+assert.equal(byId('s2').result.payload.fault, true)
+assert.match(String(byId('s2').result.payload.output), /nothing to name yet/)
+assert.ok(!tape.names.has('premature'), 'no name binds to a call block')
 
 // Reading a blob that holds a secret: the bytes stay raw in the blob store,
 // but the text that becomes a block passes the redactor.
 assert.ok(byId('g3').result.payload.output.includes('$SMOKE_API_KEY'), 'secret value replaced by name')
 assert.ok(!readFileSync(file, 'utf8').includes(SECRET), 'no secret value anywhere on the tape')
-const leak = tape.get(tape.refs.get('leak')!)!
+const leak = tape.get(tape.names.get('leak')!)!
 assert.ok(readFileSync(join(file + '.blobs', leak.payload.blob), 'utf8').includes(SECRET), 'blob bytes stay bit-exact')
 
 // A binary data block: export writes it back bit-exact.
-const bin = tape.get(tape.refs.get('bin')!)!
+const bin = tape.get(tape.names.get('bin')!)!
 assert.equal(bin.payload.size, 512)
 assert.ok(readFileSync(join(work, 'out.bin')).equals(srcBytes), 'binary roundtrip is bit-exact')
 
@@ -418,11 +492,12 @@ assert.ok(!readFileSync(file, 'utf8').includes(srcBytes.toString('base64')), 'no
 
 // ── persistence: reload and land on the same machine ─────────────────────────
 
-const reloaded = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
-assert.equal(reloaded.refs.get('main'), machine.main.tip, 'main resumes from the ref table')
-assert.deepEqual([...reloaded.refs].sort(), [...tape.refs].sort())
+const reloaded = new Tape(new JsonlStore(file), sha256, new FsRegisterStore(file + '.regs'))
+assert.equal(reloaded.heads.get('main'), machine.main.tip, 'main resumes from the register file')
+assert.deepEqual([...reloaded.names].sort(), [...tape.names].sort())
+assert.deepEqual([...reloaded.heads].sort(), [...tape.heads].sort())
 assert.deepEqual(
-  Object.keys(foldImage(reloaded, reloaded.refs.get('main')).tools).sort(),
+  Object.keys(foldImage(reloaded, reloaded.heads.get('main')).tools).sort(),
   Object.keys(mainImage.tools).sort(),
 )
 
@@ -452,7 +527,7 @@ assert.equal(boot(machine.main, seed), 0, 'a second boot writes nothing')
 // The law is content from the disk: a data block bound at text/core, and
 // re-binding the name amends the machine wholesale — the cell never
 // changes, and a binding by anyone but the core is never overwritten.
-const lawBlock = tape.get(tape.refs.get('text/core')!)!
+const lawBlock = tape.get(tape.names.get('text/core')!)!
 assert.equal(lawBlock.type, 'data', 'the seed law is a data block — put from the disk')
 assert.ok(tape.text(lawBlock.hash)!.startsWith('You are berry'), 'the tape speaks the law from its blob')
 
@@ -497,6 +572,37 @@ assert.match(
   /fault:.*surface/,
   'a model-only tool refuses screen events',
 )
+
+// The systool gate: even a cell that CLAIMS surface visibility cannot open
+// the machine's own gestures to the periphery — the gate lives where
+// systool-ness is decided, so no cell value can reopen it.
+machine.main.append(
+  'set',
+  { key: 'tools/sys_read', value: { description: 'x', visibility: ['surface', 'model'] } },
+  'berry',
+)
+assert.match(
+  await machine.invoke('sys_read', { at: 'answer' }),
+  /fault:.*never surface-callable/,
+  'systools refuse the periphery regardless of visibility',
+)
+
+// The repair wake: the two faults above are unseen input — one wake earns
+// one turn, the machine sees the faulted result, and rebinding "main" from
+// inside that turn is refused: a head is not a name.
+await machine.wake()
+assert.ok(sawFaultInView, 'the repair turn sees the faulted surface result in its window')
+const hijack = tape.blocks.find((b) => b.type === 'result' && b.payload.id === 'r9')!
+assert.equal(hijack.payload.fault, true, 'binding a name over a line head faults')
+assert.match(String(hijack.payload.output), /is a line/)
+assert.ok(!tape.names.has('main'), 'no ref block ever bound "main" — the table stays clean')
+const lastRepair = [...tape.chain(machine.main.tip)].find((b) => b.type === 'assistant')!
+assert.equal(String(lastRepair.payload), 'the button is broken — noted')
+
+// A wake over a seen line writes nothing — collapse is by construction.
+const quiescent = tape.blocks.length
+await machine.wake()
+assert.equal(tape.blocks.length, quiescent, 'a wake over a seen line is a no-op')
 
 // ── file tools: the edit contract, exercised on the real peripheral ──────────
 
@@ -568,7 +674,7 @@ const find = (id: string) => ({
 const sp1 = find('sp1')
 assert.match(sp1.result.payload.output, /spawned "star-job"/)
 assert.equal(sp1.result.parents.length, 1)
-assert.ok(tape.refs.get('star-job'), 'the job is named at birth')
+assert.ok(tape.names.get('star-job') && tape.heads.get('star-job'), 'the job is named at birth — a birth ref, and a living head')
 
 // Code detaches like anything else — one background mechanism, no ad-hoc
 // shell backgrounding: the run lands on the job branch, the reply delivers.
@@ -608,7 +714,7 @@ assert.ok(
   'deliver "none" stays silent',
 )
 assert.ok(
-  [...tape.chain(tape.refs.get('quiet-job')!)].some((b) =>
+  [...tape.chain(tape.heads.get('quiet-job')!)].some((b) =>
     String(b.payload).includes('a verse about silence'),
   ),
 )
@@ -616,11 +722,85 @@ assert.ok(
 // The ref-only agent ran from the disk: no tools cell anywhere, the ref
 // was the entry point, and its work lives on its named branch.
 assert.ok(
-  [...tape.chain(tape.refs.get('courier-job')!)].some((b) =>
+  [...tape.chain(tape.heads.get('courier-job')!)].some((b) =>
     String(b.payload).includes('delivered'),
   ),
   'a bare ref is a complete agent — spawned by name, equipped by its span',
 )
+
+// ── view/floor: the window grounds at a cell; the image never does ──────────
+
+// The machine floors its own window at a named block: the very next turn
+// sees the ground as its oldest item — compaction is this cell plus a
+// summary, policy over one mechanism.
+machine.main.append('set', { key: 'view/floor', at: 'answer' }, 'berry')
+machine.main.append('user', 'ground check', 'user')
+await machine.wake()
+const ground = tape.get(tape.names.get('answer')!)!
+const first = lastContext!.messages[0]!
+assert.ok(
+  first.role === 'assistant' && first.text === 'branching out',
+  'the floor block is the window ground — inclusive',
+)
+assert.ok(
+  !lastContext!.messages.some((it) => it.role === 'user' && it.text === 'go'),
+  'below the floor is unseen',
+)
+assert.ok(
+  lastContext!.tools.some((t) => t.name === 'poet'),
+  'cells laid below the floor still equip — the fold never reads the floor',
+)
+
+// The region resolves through the one resolver; the set-time pin speaks
+// when the address dies.
+assert.equal(foldImage(tape, machine.main.tip).view.get('floor'), ground.hash)
+machine.main.merge('set', { key: 'view/floor', at: 'no-such-name-xyz' }, 'berry', ground.hash)
+assert.equal(
+  foldImage(tape, machine.main.tip).view.get('floor'),
+  ground.hash,
+  'a dead address falls back to the set-time pin — never silently mute',
+)
+
+// An address cycle cannot hang the fold: resolve never recurses, so a
+// degenerate a→b→a pair settles by set-time pins — here, with none, both
+// keys go silent. Termination is the invariant; muteness is the author's.
+machine.main.append('set', { key: 'system/cyc-a', at: 'system/cyc-b' }, 'berry')
+machine.main.append('set', { key: 'system/cyc-b', at: 'system/cyc-a' }, 'berry')
+const cycled = foldImage(tape, machine.main.tip)
+assert.ok(!cycled.system.has('system/cyc-a') && !cycled.system.has('system/cyc-b'))
+
+// Clearing lifts the floor: the whole line is the window again.
+machine.main.append('set', { key: 'view/floor', value: null }, 'berry')
+assert.equal(foldImage(tape, machine.main.tip).view.get('floor'), undefined)
+assert.ok(
+  messages(tape, machine.main.tip, BUDGETS).some((it) => it.role === 'user' && it.text === 'go'),
+  'clearing the floor restores the unbounded walk',
+)
+
+// ── the eye is a register: a restart earns no turn over a seen line ─────────
+
+const resumed = new Tape(
+  new JsonlStore(file),
+  sha256,
+  new FsRegisterStore(file + '.regs'),
+  new FsBlobStore(file + '.blobs'),
+)
+const dead: Model = {
+  id: 'scripted',
+  async complete(): Promise<StepOutput> {
+    throw new Error('a seen line earned a turn')
+  },
+}
+const m2 = new Machine({
+  tape: resumed,
+  model: dead,
+  peripheral: new ShellPeripheral(join(dir, '.berry')),
+  redact,
+})
+assert.equal(m2.saw, machine.saw, 'the eye survives the restart — a register, not RAM')
+const quiet2 = resumed.blocks.length
+await m2.wake()
+assert.equal(resumed.blocks.length, quiet2, 'a restart + wake over a seen line writes nothing')
 
 // ── the operator's hard reset: the tape FILE is the single source of truth ──
 
@@ -630,17 +810,38 @@ assert.ok(
 const cutAt = poet.call.hash
 const whole = tape.blocks.length
 const stats = resetTape(file, cutAt)
-const wound = new Tape(new JsonlStore(file), sha256, new FsRefStore(file + '.refs'))
+const wound = new Tape(new JsonlStore(file), sha256, new FsRegisterStore(file + '.regs'))
 assert.equal(wound.blocks.length + stats.dropped, whole, 'kept + dropped = the whole tape')
 assert.equal(wound.blocks.at(-1)!.hash, cutAt, 'the chosen block is the new tip')
-assert.equal(wound.refs.get('main'), cutAt, 'main moved to the chosen block')
-assert.ok(!wound.refs.has('answer') && !wound.refs.has('star-job'), 'names bound after the cut are gone')
-assert.ok(wound.refs.has('text/echo'), 'names bound before the cut survive')
+assert.equal(wound.heads.get('main'), cutAt, 'main moved to the chosen block')
+assert.ok(!wound.names.has('answer') && !wound.names.has('star-job'), 'names bound after the cut are gone')
+assert.ok(!wound.heads.has('star-job'), 'heads other than main die with the rewind')
+assert.ok(wound.names.has('text/echo'), 'names bound before the cut survive — replayed from the log, no sidecar')
 assert.ok(foldImage(wound, cutAt).tools['echo'], 'the fold sees the world as of the cut — the later clearing never happened')
 const surviving = readdirSync(file + '.blobs')
 assert.ok(!surviving.includes(String(bin.payload.blob)), 'blobs referenced only after the cut are swept')
 assert.ok(surviving.includes(String(lawBlock.payload.blob)), 'seed blobs put before the cut survive')
 assert.throws(() => resetTape(file, 'f'.repeat(64)), /nothing to reset/, 'an unknown block refuses loudly')
+
+// After a rewind the register file holds no eye: a conservative one
+// derives from the machine's newest words on the surviving log, and a
+// wake stays a no-op — never a spurious turn, never a lost act.
+const woundFull = new Tape(
+  new JsonlStore(file),
+  sha256,
+  new FsRegisterStore(file + '.regs'),
+  new FsBlobStore(file + '.blobs'),
+)
+const m3 = new Machine({
+  tape: woundFull,
+  model: dead,
+  peripheral: new ShellPeripheral(join(dir, '.berry')),
+  redact,
+})
+assert.ok(m3.saw && woundFull.get(m3.saw)?.type === 'assistant', 'the eye re-derives from the tape')
+const quiet3 = woundFull.blocks.length
+await m3.wake()
+assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative — no turn over answered history')
 
 rmSync(dir, { recursive: true, force: true })
 console.log(`smoke: ok (${tape.blocks.length} blocks, batch of 3 in ${elapsed}ms)`)

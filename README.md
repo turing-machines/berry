@@ -46,7 +46,7 @@ src/core/       the machine itself — pure logic, no platform APIs (ports to Ru
   block.ts        the data model: blocks, and the first-parent rule
   tape.ts         the tape (a Merkle DAG) and Branch — the mutable ref over it
   image.ts        the image: cells folded along a line; the image at an entry point
-  view.ts         the context: window budget, clipping, transcripts
+  view.ts         the context: window budget, clipping, the messages of a line
   machine.ts       the six systools, dispatch, the calling convention, the step loop
   genesis.ts      boot: only the systools live in code — the rest lands from the seed, put/ref/set
   ports.ts        the interfaces the core needs filled: Model, Peripheral, BlockStore
@@ -55,7 +55,7 @@ src/adapters/   what fills the ports on Node
   shell.ts        the peripheral classical computer
   seed.ts         the seed on disk: stock files copied into the machine's home, read for boot
   reset.ts        the operator's hard reset: truncate the tape, derive the rest
-  jsonl-store.ts  the tape on disk; blobs.ts, refs.ts, sha256.ts, env.ts, lock.ts
+  jsonl-store.ts  the tape on disk; blobs.ts, registers.ts, sha256.ts, env.ts, lock.ts
 seed/           the stock seed: the system prompt and the instruments, as plain editable files
 src/wiring.ts   the composition root: which adapter fills which port
 src/server.ts   the port: clients watch the tape and append to it
@@ -79,11 +79,11 @@ machine builds for itself.
 | Systool | What it answers |
 |---|---|
 | `sys_ref(name, at?)` | How is anything kept? A durable name that outlives the context window. Names follow their ref; hashes pin. |
-| `sys_read(addr, depth?, from?)` | How is anything recovered? Any block by name or hash, paged. |
+| `sys_read(at, depth?, from?)` | How is anything recovered? Any block by name or hash, paged. |
 | `sys_set(key, value?, at?)` | How does the machine change itself? One cell: `tools/<name>` declares a tool (the value is the schema a caller sees, `at` attaches the text that runs), `system/<key>` is standing text. No value clears the key. |
-| `sys_spawn(tool, args?, name?, deliver?)` | How does work detach? Any durable name or hash runs from the disk on its own named branch; the reply arrives as a message. |
-| `sys_put(file, media?)` | How do bytes get onto the tape? A peripheral file's bytes move to a content-addressed blob store beside the tape — never through the model. |
-| `sys_export(addr, file)` | How do bytes leave the tape? Written back to a peripheral file. |
+| `sys_spawn(at, args?, name?, deliver?)` | How does work detach? Any durable name or hash runs from the disk on its own named branch; the reply arrives as a message. |
+| `sys_put(from, media?)` | How do bytes get onto the tape? The bytes at a peripheral address move to a content-addressed blob store beside the tape — never through the model. |
+| `sys_export(at, to)` | How do bytes leave the tape? Written back out to a peripheral address. |
 
 The context is bounded: a step sees the newest blocks that fit a character
 budget, oversized blocks clipped with a pointer to `sys_read` the whole.

@@ -48,13 +48,23 @@ export function readSeed(dir: string): Seed[] {
   for (const f of files(dir)) {
     const ext = extname(f)
     const key = relative(dir, f).slice(0, -ext.length)
-    if (ext === '.json') at(key).value = JSON.parse(readFileSync(f, 'utf8'))
-    else
-      at(key).text = {
+    if (ext === '.json') {
+      // The seed is editable firmware: a refusal names the file and the
+      // wound, at the cause — never an anonymous crash three layers up.
+      try {
+        at(key).value = JSON.parse(readFileSync(f, 'utf8'))
+      } catch (e: any) {
+        throw new Error(`seed file ${f} is not valid JSON: ${String(e?.message ?? e)}`)
+      }
+    } else {
+      const cell = at(key)
+      if (cell.text) throw new Error(`seed key "${key}" has two texts — one file per text`)
+      cell.text = {
         data: readFileSync(f).toString('base64'),
         media: MEDIA[ext.slice(1).toLowerCase()],
         name: basename(f),
       }
+    }
   }
   return [...cells.values()].sort((a, b) => a.key.localeCompare(b.key))
 }

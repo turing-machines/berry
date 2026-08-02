@@ -41,7 +41,7 @@ export type FeedHandle = {
 
 /**
  * The feed: the client's one infinite list over tape-shaped data — SSOT.
- * The transcript, every line's screen and the tape viewer ride this exact
+ * The feed, every line's screen and the tape viewer ride this exact
  * mechanism.
  *
  * The stone-house contract:

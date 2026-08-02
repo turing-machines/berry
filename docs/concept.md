@@ -27,9 +27,18 @@ Block   Everything that exists.
         payload, provenance (by), and parents[] — which makes the tape a
         Merkle DAG.
 
-Ref     The only mutable thing.
-        A name pointing to a block hash. Branching is creating a new ref to
-        an existing block — free, like a git branch.
+Head    The only mutable thing.
+        Where a named line stands — moved exclusively by the line's own
+        steps, persisted beside the tape like .git/refs/heads. Branching is
+        opening a new head at an existing block — free, like a git branch.
+        The head table, together with the machine's eye (`saw`, §10), is
+        the register file — the whole of the machine's mutable state,
+        persisted beside the tape; everything else derives from the log.
+        Durable NAMES are not heads: a name is tape content (a ref block),
+        replayed at load, re-bound by another ref block — no gesture over
+        names can move a line, by representation. A name, once bound, is
+        never unbound: re-binding is its only amendment — absence is not a
+        state of a name.
 
 Model   Everything that acts.
         A mapping from context to blocks. "Model" is meant mathematically —
@@ -87,7 +96,10 @@ free:
 The block's wire format — the five fields, the address function, the
 container — is frozen in [block.md](block.md): the field set never grows,
 unknown block types are inert content, and a change there is a new format,
-never a revision.
+never a revision. What grows — the set of block types, their payload
+conventions, the reserved actors — lives beside it in
+[registry.md](registry.md), additively, the way protocol numbers live in a
+registry and not in the packet spec.
 
 **Nothing is ever lost.** A block that scrolls out of a context window is not
 deleted — it is on the tape forever, addressed by its hash. Scrolling out is
@@ -102,11 +114,11 @@ follows the first-parent chain, linear by construction.
 
 **The operator may rewind.** Append-only is the machine's law about itself;
 the outside hand may still perform a hard reset — truncate the tape file
-after a chosen block and derive the rest (the ref table replayed from
-surviving ref blocks, unreachable blobs swept) — the `git reset --hard` of
-the tape, taken only at quiescence. The tape file is the single source of
-truth; everything else, including the running process and every display,
-rebuilds from it.
+after a chosen block and derive the rest (names replay from surviving ref
+blocks, the head table shrinks to main at the cut, unreachable blobs are
+swept) — the `git reset --hard` of the tape, taken only at quiescence. The
+tape file is the single source of truth; everything else, including the
+running process and every display, rebuilds from it.
 
 ## 4. Models
 
@@ -150,6 +162,7 @@ exactly two readers:
 |---|---|---|
 | `system/` | the system prompt | values joined in first-set order; per key, the nearest set wins |
 | `tools/` | the tool list | the value is the schema a caller sees; `at` is the address of what runs |
+| `view/` | the window | `view/floor` holds an address: the window walk grounds at the block it names (inclusive), resolved at every fold, the set-time pin as fallback |
 | anything else | nothing | inert — the tape remembers it (`config/…`), the image ignores it |
 
 Values are never validated: a badly written schema makes a badly declared
@@ -176,7 +189,15 @@ pointer to `sys_read` the whole of it. Data blocks enter the window as text
 heads; the newest few that match the model's declared modalities are
 materialized as bytes — the step carries the pixels, the tape only ever
 carries the address. Compaction and summarization are steps producing a block
-that stands for older ones: mechanism in the core, policy above it.
+that stands for older ones — policy over one mechanism: the `view/floor`
+cell grounds the window walk at the block it names; everything older is
+unseen, never lost. The fold never reads the floor — compaction compresses
+conversation, not the image: cells laid below the floor still equip. And
+only a line's own cells floor its window — a callee's cells never reach
+its caller — so no one can blind another's line, by the same law that
+isolates tables. A floored window also anchors the prefix: its start
+stays byte-stable until the next compaction, so caching (§3) deepens
+instead of sliding away.
 
 ## 6. Composition
 
@@ -206,10 +227,12 @@ Text runs one of two ways — same resolution, same args, different start:
 - **`sys_spawn`**, detached: needs only an address; the run gets its own
   named branch, and the reply arrives later as a message.
 
-**Addresses.** An address is a durable name, a cell key, or a block hash. A
-NAME follows its ref at every call — re-binding upgrades what runs; a HASH
-pins one text forever. The address a cell carries is kept exactly as its
-author gave it.
+**Addresses.** An address is a line name (its live head), a durable name, a
+cell key, or a block hash — resolved in that order, by one resolver
+everywhere: the head shadows the birth name, the live thing wins, and a
+cell key names its nearest living set block. A NAME follows its ref at
+every call — re-binding upgrades what runs; a HASH pins one text forever.
+The address a cell carries is kept exactly as its author gave it.
 
 ### The image at an address
 
@@ -239,7 +262,7 @@ nothing branches — its result lands directly on the caller's line, one
 parent. The call stack is therefore not a runtime structure — it is the
 topology of the DAG: auditable, resumable, branchable mid-call.
 
-The callee's view is isolation by policy: its transcript walk stops at the
+The callee's view is isolation by policy: its message walk stops at the
 call site — args in, its own steps out. Its table is its image's span plus
 whatever cells it sets on its own branch. The caller's wider image stays
 readable through the tape, never callable. A name that resolves nowhere
@@ -275,8 +298,8 @@ instrument — content on the tape, never core.
 | `sys_read(at, depth?, from?)` | Returns block content or a walk of its history, paged. | How is anything recovered? Any block, however far outside the window. |
 | `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. | How does the fixed part change? The one path from output back into the image. |
 | `sys_spawn(at, args?, name?, deliver?)` | Runs whatever lies at an address, detached, on a named branch; the reply delivers as a message (`main` wakes the machine, `none` stays silent, a line name delivers there). | How does a step begin without a caller waiting? |
-| `sys_put(file, media?)` | Appends a data block referencing a peripheral file's bytes. | How do bytes get onto the tape without passing through a model? |
-| `sys_export(at, file)` | Writes a block's bytes back to a peripheral file. | How do bytes leave the tape, equally outside any context? |
+| `sys_put(from, media?)` | Appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
+| `sys_export(at, to)` | Writes a block's bytes back out to a peripheral address. | How do bytes leave the tape, equally outside any context? |
 
 The call itself is not a systool — a CPU has no instruction named CALL's
 name: invocation is the step. Within one response, systools run first, in
@@ -286,7 +309,10 @@ model's output is already on the tape; what it may still need is a name.
 
 Data blocks carry a reference, not bytes: the bytes live in a
 content-addressed store beside the tape, keyed by the sha256 of their
-content — the tape stays a log of events.
+content — the tape stays a log of events. The machine knows blobs and
+opaque peripheral addresses, nothing between: what an address names — a
+file, a device, a stream — is the peripheral's own affair, and so is the
+display name and media type it reports for the bytes.
 
 ## 7. I/O: tape-mapped
 
@@ -298,6 +324,14 @@ The outside world interacts with the machine only through the tape:
 - **Output is reading**: an external observer subscribes to a ref and
   materializes its content — renders a surface, plays audio. The machine
   never "sends"; the world watches the tape.
+
+**Provenance is stamped, never claimed.** The `by` of an externally
+initiated step is assigned by the port from the session it admitted — never
+read from the wire — and the reserved actors (`core`, `port`) are
+unassignable to the outside. The reactive law (§10) and boot's sovereignty
+(§8) key on authorship; the stamp is the security floor under both. Which
+actor may step which line — the admission rule's full shape — stays above
+the waist (§14).
 
 Derived vocabulary (defined terms, not primitives): a **port** is a ref
 opened to the outside; a **device** is description cells plus a driver model;
@@ -333,6 +367,18 @@ the same late binding every tool has. The core touches a name or a key only
 while every write of it so far is the core's own; whatever the machine or
 the user amended about itself is never touched.
 
+Two consequences are accepted, not accidents. **The stock is a birth
+template, not a live upstream**: creating a machine copies only what the
+home lacks — a file the home already has is the machine's own, and a
+changed stock file never overrides a living machine's seed (existence IS
+the provenance; upgrading a living seed is a deliberate hand or a
+rebirth). **The machine may retire even its own gestures**: clearing a
+systool cell is an amendment like any other, and sovereignty forbids boot
+from undoing it — a machine that clears `tools/sys_set` has closed its own
+hands, and only the operator's reset reopens them. A real von Neumann
+machine can overwrite its own interrupt vectors; the tape survives, and
+rewinding it is what the operator is for.
+
 Why the seed can be tiny: the system prompt teaches concepts, not parameters
 — every systool's schema rides in its own cell, in front of the model on
 every step. The prompt's sections: what runs (TEXT), the two triggers, how a
@@ -367,14 +413,32 @@ and a queue is deterministic and auditable. Within one step, tool calls fan
 out in parallel on their own branches and merge in completion order; the
 provider's pairing discipline is restored by the driver.
 
+The port's law has two halves. **Acts land at the act**: words, bytes and
+screen events reach the tape the moment they arrive — an act held in
+process memory is an act a crash loses silently. **Turns are the
+machine's**: the outside only wakes it (`wake`), and the core's own
+**reactive law** decides whether a turn is earned — only by INPUT the
+machine has not seen (`saw`, its own statement of coverage): foreign words
+or bytes past `saw`, or a fault result it never had in view. The machine's
+own trace is output, not input — an abort block earns no turn, by
+authorship. The eye is a register beside the heads (§2), persisted at
+every view build; a start that finds no register derives a conservative
+eye — the machine's newest words on main — so a lost register costs at
+most one redundant turn, never a lost act. Consecutive wakes collapse and
+a wake over a seen line is a no-op, so there is no inbox and no
+backpressure: a hundred acts on the tape are covered by however few turns
+catch up with them.
+
 Detached runs (`sys_spawn`) live on named branches; deliveries batch through
 one flush and wake the machine with a single turn — a hundred completions are
-not a hundred turns. The **reactive law** makes duplicate wakes
-unrepresentable: a turn is earned only by input the machine has not seen
-(`saw`, the machine's own statement of coverage); a wake over a seen line is
-a no-op. Per-line state stays with its line — one line's reads never re-aim
-another's eye. Quiescence (`settled`) is when no job runs and the mailbox is
-drained; the operator's reset takes the world only there.
+not a hundred turns. Per-line state stays with its line — one line's reads
+never re-aim another's eye. Quiescence (`settled`) is when no job runs and
+the mailbox is drained; the operator's reset takes the world only there.
+
+A running job is process state: a crash strands it — its branch survives on
+the tape, readable by name, but its delivery never comes, and the reactive
+law watches only the machine's own line. Noticing orphaned lines and saying
+so is a port's affair, above the waist.
 
 ## 11. Non-goals of the waist
 
@@ -416,7 +480,7 @@ Berry deliberately steals the best parts of:
 A TypeScript implementation, structured to port to Rust as-is: the core
 (tape, image, view, machine) is pure logic over ports; adapters fill them on
 Node (an OpenRouter driver, the shell peripheral, JSONL storage, blob store,
-ref store, the operator's reset). A port process exposes the tape over
+register store, the operator's reset). A port process exposes the tape over
 WebSocket/HTTP; an Expo client composes screens, renders surfaces, carries
 voice calls, and offers the tape view with per-block reset. The offline
 smokes are the executable spec: the machine run against a scripted model,
@@ -426,10 +490,14 @@ every reform pinned as an assertion.
 
 1. **Authority of copies.** Systool cells are handed by copying; a callee
    holding `sys_set` can copy itself more. Withholding cells confines, but a
-   capability discipline above the waist is undesigned.
-2. **View policy from inside.** Window sliding and compaction as cells the
-   machine sets for itself — programmable context management with a
-   discipline against self-stuffing.
+   capability discipline above the waist is undesigned. Name authority is
+   likewise flat, by decision: every ref block from every line replays into
+   one global table, so any holder of `sys_ref` may re-bind any name —
+   ownership, if it ever comes, is policy at equipment time, never a filter
+   in the replay.
+2. **View policy from inside.** The floor is a cell (§5) and compaction is
+   policy over it; what remains open: window and media budgets as `view/`
+   cells, and a discipline against self-stuffing.
 3. **Admission rule shape.** Per-ref ACLs? Capability entries? Undecided.
 4. **Multi-process.** One writer per tape is law; the mailbox serializes one
    machine. The cross-machine shape — several cores, one world — is open.
@@ -442,7 +510,3 @@ every reform pinned as an assertion.
 7. **Bounding a step.** Budgets and faults exist (steps, depth, jobs);
    timeouts and cost metering are open — the mechanism belongs to the
    hardware.
-8. **The spec's type table.** block.md is frozen; the machine's live types
-   (`set`, the `at` payload field, the `core` actor) outgrew its §3/§6
-   listings. Whether the frozen document may take additive rows, or a v2
-   spec supersedes it, is the operator's call.

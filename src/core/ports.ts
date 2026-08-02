@@ -17,7 +17,7 @@ export interface BlockStore {
 
 /**
  * Content-addressed storage for raw bytes, beside the tape — like git
- * objects. A data block on the tape references a blob by hash; the tape file
+ * objects. A data block on the tape references a blob by hash; the tape
  * itself stays a log of events. Bytes travel as base64.
  */
 export interface BlobStore {
@@ -25,22 +25,31 @@ export interface BlobStore {
   load(blob: string): string | undefined
 }
 
+/** The machine's registers: line heads, and the eye of its latest turn. */
+export type Registers = { heads: Record<string, Hash>; saw?: Hash }
+
 /**
- * The ref table persisted beside the tape — like .git/refs. Refs are the
- * machine's only mutable state: durable names, and the heads of named
- * branches, so a restart resumes exactly where main stood — not at a leaf
- * heuristic that a crash mid-call would poison.
+ * The register file persisted beside the tape — like .git/refs/heads plus
+ * HEAD. The machine's ONLY mutable state: the heads of named lines (where
+ * each line stands, so a restart resumes exactly where main stood — not at
+ * a leaf heuristic a crash mid-call would poison) and the eye (`saw`) —
+ * the newest main block the machine's latest turn had in view, so a
+ * restart never re-earns a turn over a line it already covered. Durable
+ * names never live here: they are tape content (ref blocks), replayed at
+ * load — derived, not stored.
  */
-export interface RefStore {
-  load(): Record<string, Hash>
-  save(refs: Record<string, Hash>): void
+export interface RegisterStore {
+  load(): Registers
+  save(regs: Registers): void
 }
 
 /** Read access to the tape — what the pure folds and views consume. */
 export interface TapeReader {
   readonly blocks: readonly Block[]
-  /** Durable names — the fold needs them: a cell may hold an address. */
-  readonly refs: ReadonlyMap<string, Hash>
+  /** Durable names, replayed from ref blocks — a cell may hold one as an address. */
+  readonly names: ReadonlyMap<string, Hash>
+  /** The heads of named lines — moved only by the line's own steps. */
+  readonly heads: ReadonlyMap<string, Hash>
   get(hash: Hash): Block | undefined
   /** Walk the first-parent chain from a block, newest first. */
   chain(from?: Hash): Iterable<Block>
@@ -72,28 +81,34 @@ export type ToolDecl = {
 /** A tool invocation as the processor emitted it; args is the raw payload. */
 export type Call = { id: string; tool: string; args: string }
 
-export type TranscriptItem =
-  | { kind: 'user'; text: string }
-  | { kind: 'agent'; text: string }
-  | { kind: 'call'; id: string; tool: string; args: string }
-  | { kind: 'result'; id: string; tool: string; output: string }
-  /**
-   * A data block in the window: the text head always; media and the blob
-   * address when known. The core fills `bytes` (base64, memory only) for
-   * the modalities the model declares — the step carries the pixels, the
-   * tape only ever carries the address.
-   */
-  | { kind: 'data'; text: string; media?: string; blob?: string; bytes?: string }
+/**
+ * A message: one unit of the window, and `role` is the machine's own role
+ * vocabulary — exactly the conversation-shaped block types of the tape:
+ * user, assistant, call, result, data. One lexicon through every level;
+ * the projection renames nothing. The machine's roles are wider than any
+ * provider's dialect — the driver reduces call/result/data into its wire
+ * the way a chat template does.
+ *
+ * data: the text head always; media and the blob address when known. The
+ * core fills `bytes` (base64, memory only) for the modalities the model
+ * declares — the step carries the pixels, the tape only the address.
+ */
+export type Message =
+  | { role: 'user'; text: string }
+  | { role: 'assistant'; text: string }
+  | { role: 'call'; id: string; tool: string; args: string }
+  | { role: 'result'; id: string; tool: string; output: string }
+  | { role: 'data'; text: string; media?: string; blob?: string; bytes?: string }
 
 /**
  * The context of one step: the image (standing text + table) and the
- * window — what a processor actually sees, assembled at the step and
- * thrown away. The driver renders it into its wire.
+ * window's messages — what a processor actually sees, assembled at the
+ * step and thrown away. The driver renders it into its wire.
  */
 export type Context = {
   system: string
   tools: ToolDecl[]
-  transcript: TranscriptItem[]
+  messages: Message[]
 }
 
 export type StepOutput = { text: string; calls: Call[] }
@@ -113,13 +128,14 @@ export interface Model {
 export interface Peripheral {
   run(tool: string, text: string, args: Record<string, unknown>): Promise<string>
   /**
-   * DMA in: a peripheral file's bytes as base64, with the media type the
-   * file's name implies (the adapter's knowledge — it owns the filesystem).
-   * Throws if missing or oversized.
+   * DMA in: the bytes at a peripheral address, as base64, with whatever
+   * the peripheral knows about them — the media type and display name its
+   * own addressing implies. What an address names is the adapter's affair;
+   * the core hands it over opaque. Throws if missing or oversized.
    */
-  load(path: string): Promise<{ data: string; size: number; media?: string }>
-  /** DMA out: write base64 bytes to a peripheral file. Returns bytes written. */
-  store(path: string, data: string): Promise<number>
+  load(addr: string): Promise<{ data: string; size: number; media?: string; name?: string }>
+  /** DMA out: write base64 bytes at a peripheral address. Returns bytes written. */
+  store(addr: string, data: string): Promise<number>
 }
 
 /**

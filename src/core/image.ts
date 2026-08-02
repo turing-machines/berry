@@ -38,11 +38,50 @@ export const visibleTo = (v: unknown, role: 'model' | 'surface'): boolean => {
   return Array.isArray(vis) ? vis.map(String).includes(role) : role === 'model'
 }
 
+/**
+ * One liveness rule for a cell: a set block leaves its key alive when it
+ * carries a value, an address, or a set-time pin (the merge's second
+ * parent); bare of all three it is a clearing. The fold and the resolver
+ * decide by this one predicate — a key the fold shows is a key an address
+ * finds, always.
+ */
+export const alive = (b: Block): boolean => {
+  const { value, at } = b.payload as { value?: unknown; at?: unknown }
+  return value != null || (typeof at === 'string' && at !== '') || b.parents[1] != null
+}
+
+/**
+ * An address, resolved against a chain: a line name (its live head), a
+ * durable name, the key of a cell laid along the chain, or a block hash —
+ * in that order; the head shadows the birth name, the live thing wins. A
+ * key whose nearest set block is a clearing is absent, though its blocks
+ * stay reachable by hash. One meaning everywhere: dispatch, the systools,
+ * and the fold resolve alike.
+ */
+export function resolve(tape: TapeReader, addr: string, tip?: Hash): Hash | undefined {
+  if (!addr) return undefined
+  const head = tape.heads.get(addr)
+  if (head) return head
+  const named = tape.names.get(addr)
+  if (named) return named
+  for (const b of tape.chain(tip)) {
+    if (b.type === 'set' && b.payload?.key === addr) return alive(b) ? b.hash : undefined
+  }
+  return tape.get(addr)?.hash
+}
+
 export type Image = {
   /** "system/" cells: values joined into the system role, in the order first laid. */
   system: Map<string, string>
   /** "tools/" cells: the table this point of the tape projects, keyed by the stripped name. */
   tools: Record<string, Entry>
+  /**
+   * "view/" cells: the window's own region, keyed by the stripped name and
+   * resolved to a block at every fold. One key today: "floor" — the block
+   * the window walk grounds at (inclusive). Compaction is this cell plus a
+   * summary: policy over one mechanism.
+   */
+  view: Map<string, Hash>
 }
 
 /** Apply one set block — a cell — to an image. */
@@ -56,8 +95,15 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
     // text wholesale, the same late binding every tool has.
     if (value != null) img.system.set(key, typeof value === 'string' ? value : JSON.stringify(value))
     else {
-      const addr = typeof at === 'string' && at !== '' ? at : b.parents[1]
-      const text = addr ? tape.text(tape.refs.get(addr) ?? addr) : undefined
+      // The address as written, resolved by the one resolver every other
+      // address goes through: a name follows, a hash pins. When it no
+      // longer resolves to text, the set-time pin (the merge's second
+      // parent) still speaks — an address is never silently mute.
+      const addr = typeof at === 'string' && at !== '' ? at : undefined
+      const target = addr ? resolve(tape, addr, b.hash) : undefined
+      const text =
+        (target ? tape.text(target) : undefined) ??
+        (b.parents[1] ? tape.text(b.parents[1]) : undefined)
       if (text !== undefined) img.system.set(key, text)
       else img.system.delete(key)
     }
@@ -66,16 +112,30 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
     // The address as the author gave it; the merge's second parent is the
     // set-time resolution — the pin, when no address rides the payload.
     const attached = typeof at === 'string' && at !== '' ? at : b.parents[1]
-    // No value and no address clears the key. No value WITH one is a bare
-    // link — callable, declaring nothing: the value is the caller's own
-    // knowledge, and a caller may hold none.
-    if (value == null && !attached) delete img.tools[name]
+    // Cleared or alive is alive()'s one call. No value WITH an address is a
+    // bare link — callable, declaring nothing: the value is the caller's
+    // own knowledge, and a caller may hold none.
+    if (!alive(b)) delete img.tools[name]
     else img.tools[name] = { value: value ?? null, ...(attached ? { at: attached } : {}), from: b.hash }
+  } else if (key.startsWith('view/')) {
+    const name = key.slice('view/'.length)
+    if (!alive(b)) img.view.delete(name)
+    else {
+      // The cell carries an ADDRESS — "at" as written, or charitably a
+      // string value — resolved by the one resolver at every fold; the
+      // set-time pin speaks when the address no longer does.
+      const addr =
+        (typeof at === 'string' && at !== '' ? at : undefined) ??
+        (typeof value === 'string' && value !== '' ? value : undefined)
+      const target = (addr ? resolve(tape, addr, b.hash) : undefined) ?? b.parents[1]
+      if (target) img.view.set(name, target)
+      else img.view.delete(name)
+    }
   }
 }
 
 export function foldImage(tape: TapeReader, tip?: Hash, stop?: Hash, into?: Image): Image {
-  const img: Image = into ?? { system: new Map(), tools: {} }
+  const img: Image = into ?? { system: new Map(), tools: {}, view: new Map() }
 
   const line: Block[] = []
   for (const b of tape.chain(tip)) {
@@ -124,7 +184,7 @@ export function imageAt(
   if (!start) return { text: '', tools: {} }
   const anchor = tape.get(from) ?? start
 
-  const img: Image = { system: new Map(), tools: {} }
+  const img: Image = { system: new Map(), tools: {}, view: new Map() }
   const line: Block[] = []
   for (const b of tape.chain(anchor.hash)) {
     if (b.by !== anchor.by) break

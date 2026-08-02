@@ -56,7 +56,7 @@ WebGL, and neither is wrong.
 
 ## Screens are projections; the client is a compositor
 
-Every line of the tape has a screen: its transcript by default, its drawn
+Every line of the tape has a screen: its feed by default, its drawn
 face when it draws. The client arranges projections — it holds no state of
 its own and can be rewritten entirely without touching the machine. Devices
 announce their capabilities on the tape, so the machine never guesses what

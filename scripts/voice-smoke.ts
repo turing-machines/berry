@@ -8,8 +8,8 @@ import { FsBlobStore } from '../src/adapters/blobs.ts'
 import { DeviceBus, type DeviceRun } from '../src/adapters/devices.ts'
 import { redact } from '../src/adapters/env.ts'
 import { geminiVoice, type GeminiConnect } from '../src/adapters/gemini-live.ts'
+import { FsRegisterStore } from '../src/adapters/registers.ts'
 import { JsonlStore } from '../src/adapters/jsonl-store.ts'
-import { FsRefStore } from '../src/adapters/refs.ts'
 import { readSeed } from '../src/adapters/seed.ts'
 import { sha256 } from '../src/adapters/sha256.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
@@ -17,7 +17,7 @@ import { boot } from '../src/core/genesis.ts'
 import { Machine } from '../src/core/machine.ts'
 import type { Model, Context, StepOutput } from '../src/core/ports.ts'
 import { Tape } from '../src/core/tape.ts'
-import { voiceDoor, type Voice, type VoiceInput, type VoiceJob, type VoiceWires } from '../src/voice.ts'
+import { voiceDoor, type Voice, type VoiceInput, type VoiceWires } from '../src/voice.ts'
 
 /**
  * The voice path run offline: a scripted dialect instead of a vendor, a
@@ -65,7 +65,7 @@ const file = join(dir, 'tape.jsonl')
 const tape = new Tape(
   new JsonlStore(file),
   sha256,
-  new FsRefStore(file + '.refs'),
+  new FsRegisterStore(file + '.regs'),
   new FsBlobStore(file + '.blobs'),
 )
 const devices = new Map<string, DeviceRun>()
@@ -77,44 +77,12 @@ const machine = new Machine({
 })
 boot(machine.main, readSeed(new URL('../seed', import.meta.url).pathname))
 
-// The port's inbox, miniature — the reactive law included: wakes carry no
-// identity, and a turn is earned only by unseen input past machine.saw.
+// The port, miniature: acts land at the act — the door writes asks to the
+// tape itself — and the port only wakes the machine. The reactive law
+// lives inside the core: wakes carry no identity, collapse by
+// construction, and a wake over a seen line earns nothing.
 let door!: ReturnType<typeof voiceDoor>
-const queue: VoiceJob[] = []
-let running = false
-const pending = () => {
-  const sawAt = machine.saw ? (tape.indexOf(machine.saw) ?? -1) : -1
-  for (const b of tape.chain(machine.main.tip)) {
-    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
-    if (b.type === 'user') return true
-  }
-  return false
-}
-const drain = async () => {
-  if (running) return
-  running = true
-  while (queue.length) {
-    const job = queue.shift()!
-    const text = redact(job.text)
-    if (!text.trim()) {
-      while (queue.length && !queue[0]!.text.trim()) queue.shift()
-      if (!pending()) {
-        door.turned()
-        continue
-      }
-    } else {
-      machine.main.append('user', text, job.by)
-    }
-    await machine.turn()
-    door.turned()
-  }
-  running = false
-}
-const enqueue = (job: VoiceJob) => {
-  queue.push(job)
-  void drain()
-  return true
-}
+const wake = () => machine.wake().then(() => door.turned())
 
 // ── the fake dialect and the fake socket ─────────────────────────────────────
 
@@ -174,7 +142,7 @@ const jsonSent = () => wsSent.filter((d): d is string => typeof d === 'string').
 
 process.env.SMOKE_VOICE_KEY = 'sk-voice-supersecret-77'
 
-door = voiceDoor({ machine, voice: fakeVoice, redact, enqueue, changed: () => {} })
+door = voiceDoor({ machine, voice: fakeVoice, redact, wake, changed: () => {} })
 devices.set('voice', door.dial)
 // The port feeds the organ every appended block — the observer's wire.
 tape.onAppend = (b) => door.onBlock(b)
@@ -194,7 +162,8 @@ const site = tape.blocks.find(
 )!
 assert.ok(site, 'the call site lands on main')
 lineName = `voice@${site.hash.slice(0, 12)}`
-assert.ok(tape.refs.has(lineName), 'the line is a named branch')
+assert.ok(tape.heads.has(lineName), 'the line is a living head')
+assert.ok(tape.names.has(lineName), 'and its birth ref is on the tape')
 
 // The pickup: a display attaches its media — only now the vendor dials.
 door.connection(fakeWs, new URL('http://berry/voice'))
@@ -334,8 +303,7 @@ const reportsAfter = tape.blocks.filter(
 ).length
 assert.equal(mainSteps, 5, 'two asks in one breath earn one turn')
 assert.equal(reportsAfter, reportsBefore + 1, 'one covering turn, one report — never one per ask')
-enqueue({ text: '', by: 'voice' })
-await sleep(20)
+await wake()
 assert.equal(mainSteps, 5, 'a wake over a line already seen is a no-op')
 
 // The caller's mic crosses as opaque bytes.
@@ -411,7 +379,7 @@ const session = await dialect.connect(
 )
 const wire = () => dials.at(-1)!
 
-// Incremental transcripts settle into utterances; audio wears the minted
+// Incremental speech text settles into utterances; audio wears the minted
 // item; a leaked text part on the audio wire is not speech.
 wire().cb.onmessage({ serverContent: { inputTranscription: { text: 'hel' } } })
 wire().cb.onmessage({ serverContent: { inputTranscription: { text: 'lo' } } })
@@ -431,7 +399,7 @@ assert.equal(events[2].item, 't1')
 wire().cb.onmessage({ serverContent: { outputTranscription: { text: 'hej' }, turnComplete: true } })
 const said = events.find((e) => e.kind === 'spoke')
 assert.ok(said && said.item === 't1' && said.text === 'hej hej', 'one spoke per turn')
-assert.ok(!said.text.includes('}'), 'a leaked text part never enters the transcript')
+assert.ok(!said.text.includes('}'), 'a leaked text part never enters the record')
 
 // A tool ask carries the vendor identity back on the answer.
 wire().cb.onmessage({ toolCall: { functionCalls: [{ id: 'fc9', name: 'task', args: { text: 'x' } }] } })

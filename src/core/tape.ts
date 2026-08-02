@@ -1,6 +1,6 @@
 import type { Block, BlockBody, BlockType, Hash } from './block.ts'
 import { fromBase64, utf8Decode } from './bytes.ts'
-import type { Address, BlobStore, BlockStore, RefStore, TapeReader } from './ports.ts'
+import type { Address, BlobStore, BlockStore, RegisterStore, TapeReader } from './ports.ts'
 
 /**
  * The writer's I-JSON guard (docs/block.md §4): what the address hashes, the
@@ -49,29 +49,44 @@ const HEX64 = /^[0-9a-f]{64}$/
 export class Tape implements TapeReader {
   readonly blocks: Block[] = []
   /**
-   * The ref table — the machine's only mutable state: durable names (from
-   * 'ref' blocks) and the heads of named branches. Persisted through the
-   * RefStore, like .git/refs; the sidecar overlays the replayed blocks.
+   * Durable names — tape CONTENT, never state: every 'ref' block binds one,
+   * and the table here is nothing but the replay of those blocks, rebuilt
+   * from the log at every load. Nothing else writes it.
    */
-  readonly refs = new Map<string, Hash>()
+  readonly names = new Map<string, Hash>()
+  /**
+   * The heads of named lines — with the eye below, the machine's ONLY
+   * mutable state, persisted through the RegisterStore like
+   * .git/refs/heads. A head moves exclusively by its line's own advance:
+   * no block type, no systool, no name gesture can express moving one —
+   * the two concepts share a table nowhere.
+   */
+  readonly heads = new Map<string, Hash>()
+  /**
+   * The eye: the newest main block the machine's latest turn had in view —
+   * its own statement of coverage, a register beside the heads. Persisted
+   * so a restart never re-earns a turn over a line already covered; the
+   * reactive law reads it, the view build moves it.
+   */
+  private eye: Hash | undefined
   /**
    * Bytes beside the blocks: data blocks reference into it by hash. Part of
    * the tape's memory — a tape without it speaks no data block's text.
    */
   readonly blobs: BlobStore | undefined
-  /** Refs are observable: the outside world watches the tape grow. */
+  /** The tape is observable: the outside world watches it grow. */
   onAppend?: (block: Block) => void
 
   private readonly store: BlockStore
   private readonly address: Address
-  private readonly refStore: RefStore | undefined
+  private readonly registers: RegisterStore | undefined
   private readonly byHash = new Map<Hash, Block>()
   private readonly at = new Map<Hash, number>()
 
-  constructor(store: BlockStore, address: Address, refStore?: RefStore, blobs?: BlobStore) {
+  constructor(store: BlockStore, address: Address, registers?: RegisterStore, blobs?: BlobStore) {
     this.store = store
     this.address = address
-    this.refStore = refStore
+    this.registers = registers
     this.blobs = blobs
     for (const b of store.load()) {
       // A verified hash proves self-consistency, not well-formedness: a
@@ -94,19 +109,35 @@ export class Tape implements TapeReader {
         throw new Error(`tape corrupt: block ${b.hash} does not hash to its content`)
       this.index({ hash: b.hash, ...body })
     }
-    for (const [name, at] of Object.entries(refStore?.load() ?? {})) {
-      if (this.byHash.has(at)) this.refs.set(name, at)
+    const regs = registers?.load()
+    for (const [name, at] of Object.entries(regs?.heads ?? {})) {
+      if (this.byHash.has(at)) this.heads.set(name, at)
     }
+    if (regs?.saw && this.byHash.has(regs.saw)) this.eye = regs.saw
   }
 
-  /** Move a ref. The only mutation the machine has; persisted immediately. */
-  setRef(name: string, at: Hash): void {
-    this.refs.set(name, at)
-    this.refStore?.save(Object.fromEntries(this.refs))
+  /** Move a head; persisted immediately. */
+  setHead(name: string, at: Hash): void {
+    this.heads.set(name, at)
+    this.persist()
   }
 
-  private persistRefs(): void {
-    this.refStore?.save(Object.fromEntries(this.refs))
+  /** The eye — where the machine's coverage of main stands. */
+  get saw(): Hash | undefined {
+    return this.eye
+  }
+
+  /** Move the eye; persisted immediately, beside the heads. */
+  setSaw(at: Hash): void {
+    this.eye = at
+    this.persist()
+  }
+
+  private persist(): void {
+    this.registers?.save({
+      heads: Object.fromEntries(this.heads),
+      ...(this.eye ? { saw: this.eye } : {}),
+    })
   }
 
   /**
@@ -118,7 +149,6 @@ export class Tape implements TapeReader {
     const body = { type, payload, by, parents }
     const block: Block = { hash: this.address(body), ...body }
     this.index(block)
-    if (type === 'ref') this.persistRefs()
     this.store.save(block)
     this.onAppend?.(block)
     return block
@@ -161,21 +191,21 @@ export class Tape implements TapeReader {
     this.blocks.push(b)
     this.byHash.set(b.hash, b)
     this.at.set(b.hash, this.blocks.length - 1)
-    // During load this only fills the map; the sidecar overlays it after.
-    // A ref target that is not on the tape names nothing — a hostile line
-    // must not point main at a hash no walk can reach.
+    // A ref block binds a durable name — content, replayed here at load and
+    // at append alike. A target that is not on the tape names nothing — a
+    // hostile line must not bind a name to a hash no walk can reach.
     if (b.type === 'ref' && b.payload?.name != null && b.payload?.at != null) {
       const at = String(b.payload.at)
-      if (this.byHash.has(at)) this.refs.set(String(b.payload.name), at)
+      if (this.byHash.has(at)) this.names.set(String(b.payload.name), at)
     }
   }
 }
 
 /**
- * A branch: a mutable tip over the immutable tape — the Ref of the concept.
+ * A branch: a mutable tip over the immutable tape — the head of a line.
  * The only mutable thing in the machine. Appending through a Branch is what
  * guarantees the first-parent rule. A named branch persists its head in the
- * ref table on every advance, so a restart resumes exactly there; unnamed
+ * head table on every advance, so a restart resumes exactly there; unnamed
  * branches (tool calls) are ephemeral — a crash strands their blocks as
  * harmless orphans while the named line stays intact.
  *
@@ -190,19 +220,19 @@ export class Branch {
     this.tape = tape
     this._tip = tip
     this.name = name
-    if (name && tip) tape.setRef(name, tip)
+    if (name && tip) tape.setHead(name, tip)
   }
 
   /**
-   * A named branch's head IS its ref (§2: the ref is the only mutable
+   * A named branch's tip IS its head (§2: the head is the only mutable
    * thing — an instance caching a second copy of it is how two handles on
    * one name silently fork a line). Every handle reads the same head, so
-   * concurrent writers stay coherent by construction; re-pointing the ref
-   * is legitimately moving the branch (§9: any state is re-runnable).
-   * Unnamed branches (callees) keep the instance tip — they have no ref.
+   * concurrent writers stay coherent by construction; only the operator's
+   * reset re-points one from outside (§9: any state is re-runnable).
+   * Unnamed branches (callees) keep the instance tip — they have no head.
    */
   get tip(): Hash | undefined {
-    return this.name ? (this.tape.refs.get(this.name) ?? this._tip) : this._tip
+    return this.name ? (this.tape.heads.get(this.name) ?? this._tip) : this._tip
   }
 
   /** Extend this branch: the new block's first parent is the branch's tip. */
@@ -231,6 +261,6 @@ export class Branch {
 
   private advance(to: Hash): void {
     this._tip = to
-    if (this.name) this.tape.setRef(this.name, to)
+    if (this.name) this.tape.setHead(this.name, to)
   }
 }

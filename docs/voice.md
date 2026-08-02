@@ -126,7 +126,7 @@ streaming machinery. The laws:
 | the device bus routing `#!voice` to the organ | `src/adapters/devices.ts`, wired in `src/wiring.ts` |
 | the organ: dial/ring, the door, tape commits, the hand, the dress queue | `src/voice.ts` |
 | the realtime dialect (vendor wire, swappable) | `src/adapters/gemini-live.ts` |
-| the door's set and the shared inbox | `src/server.ts` — upgrade path `/voice` |
+| the door's set and the wake it rides | `src/server.ts` — upgrade path `/voice` |
 | the client engine: mic and playback | `app/src/voice.ts` |
 | the call strip, the incoming ring and the composer's phone button (captions read off the tape) | `app/App.tsx` |
 | what `[voice]` means to the machine | the genesis system prompt |
@@ -161,7 +161,7 @@ lets the platform resample.
 Attaching requires a standing ring: dialing is the `voice_call` tool's
 act, and a socket arriving with nothing ringing is refused. The language
 hint comes from the tool's own args; the client's `?lang=` is the
-fallback, so one call's transcript never scatters across auto-detected
+fallback, so one call's spoken record never scatters across auto-detected
 languages.
 
 ## 4. Scars carried over, on purpose
@@ -176,7 +176,7 @@ path already paid for — the first Berry build included:
   the adapter settles it (a quiet timer for the caller's side, the turn
   boundary for the machine's) and emits whole utterances.
 - **The spoken word has one witness.** Output transcription alone is the
-  transcript; a text part on an audio wire is a leak — observed as stray
+  record; a text part on an audio wire is a leak — observed as stray
   JSON fragments after tool responses, and as duplicates of the
   transcription — and never enters it.
 - **Cut is honest but local.** This wire has no truncate: a barge-in stops

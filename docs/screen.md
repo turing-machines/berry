@@ -42,7 +42,7 @@ core already has. No new systool, no new block type.
 payload says so itself — a full HTML page or a `{"surface"}` spec. The
 newest such block on a line *is* that line's screen — a page always, a spec
 when it asks for the pane (`"placement": "screen"`, §3; by default a spec
-is a card in the transcript); producing one is the whole act of showing it. `ref("screen")` **pins** a particular block
+is a card in the feed); producing one is the whole act of showing it. `ref("screen")` **pins** a particular block
 instead — the way to bring an older artifact back. A pin always
 materializes: a page as a page, a data block by its media, prose as plain
 text — an explicit act must never succeed into silence, so a fumbled pin
@@ -57,10 +57,11 @@ The tape stays the single source of truth; a display holds no UI state that
 is not derivable from the tape.
 
 **Input is an external step.** A user action on a rendered surface returns to
-the machine as a user block — a JSON object with an `"action"` field, posted
-through the same admission path as chat. The system prompt teaches the machine
-to read such messages as screen events, not prose. This is the A2UI action
-loop expressed as tape I/O.
+the machine through the same admission path as chat: an event whose action
+carries a `"call"` runs that tool — the call and result blocks are the act's
+record — and any other event lands as a user block, a JSON object with an
+`"action"` field the system prompt teaches the machine to read as a screen
+event, not prose. This is the A2UI action loop expressed as tape I/O.
 
 **History is free.** Old surfaces are old blocks: any past interface can be
 re-shown by moving the ref back, diffed, or branched — the same way as any
@@ -107,7 +108,7 @@ Rules a renderer enforces (data, not code — the A2UI security model):
   render them.
 
 **Placement.** A spec renders as a card at its message's place in the
-transcript — **the default, matching both the model's prior ("my answer
+feed — **the default, matching both the model's prior ("my answer
 shows in the chat") and the industry's ("every app initially appears
 inline")**. Taking the line's face is the explicit act: `"placement":
 "screen"` inside the surface object, next to `root` — for dashboards and
@@ -123,7 +124,7 @@ message (one markdown fence is tolerated); prose around a page is a
 quotation and stays text. A spec, by contrast, may ride with prose — models
 caption their artifacts, and fighting that prior loses: exactly one fenced
 `{"surface"}` in a message renders (face or card per its placement), and
-the surrounding words stay in the transcript as its caption. Two fenced
+the surrounding words stay in the feed as its caption. Two fenced
 specs in one message is a discussion, not an interface — both stay text.
 Nested component objects inside `children` are read charitably and
 flattened; ids remain the canonical form.
@@ -134,13 +135,13 @@ JSON Pointer into that data, resolved at render (the A2UI binding model;
 literals stay legal everywhere). A later block `{"surface": {"at": <hash>,
 "data": {...}}}` — no components — is a **merge patch** (RFC 7386: objects
 merge deep, `null` deletes) feeding the surface it names; without `at` it
-feeds the line's current face. The transcript shows it as `⊕ data updated`;
+feeds the line's current face. The feed shows it as `⊕ data updated`;
 the surface re-renders in place, nothing is redrawn. Inputs write into the
 data at their `"path"` (default `/<component id>`), and **every action
 event carries `"data"`** — the overlay of what the user changed — beside
 `action`, `screen`, `at`: Action.Submit semantics with no wiring. A full
 spec carrying `"at"` is an **update**: it replaces the surface at that
-block in place — face or card — and shows in the transcript as
+block in place — face or card — and shows in the feed as
 `⊕ screen updated`; a surface-called tool may return one, or a patch, and
 the screen follows.
 
@@ -148,9 +149,13 @@ the screen follows.
 "surface"]`; absent means model-only. A tool visible to `surface` answers
 screen events directly: an event whose action is `{"call": "name", "args":
 {...}}` is executed by the port through the core's dispatch — no model
-step runs, the call and result land on the main line, and args are the
-event's `data` overridden by explicit `args`. Gates are never
-surface-callable. A tool not visible to `model` is projected by the image
+step runs, the call and result blocks ARE the act's record on the main
+line (no message doubles it), and args are the event's `data` overridden
+by explicit `args`. The machine sees the pair in its window on its next
+turn; a FAULTED result is unseen input under the reactive law, so the wake
+after the event earns a repair turn with the fault in view. Systools are
+never surface-callable — the gate sits where systool-ness is decided, and
+no cell's claimed visibility reopens it. A tool not visible to `model` is projected by the image
 but neither declared to nor callable from a step — the MCP Apps visibility
 split, expressed as a field of the cell value. A surface tool that answers with a
 data patch is a surface that updates itself without spending a model step.
@@ -188,7 +193,7 @@ that outlive the outside world.
 ## 5. Every line has a screen; the client is a compositor
 
 §7's definition, taken literally: a screen is a projection of the tape.
-A transcript is a projection; a drawn surface is a projection; so both are
+A feed is a projection; a drawn surface is a projection; so both are
 faces of the same thing, and "window" is not an entity of this architecture
 — at most it is the frame the compositor draws around a screen. The
 vocabulary is two words: a **display** is hardware that materializes
@@ -197,26 +202,26 @@ projections (§4); a **screen** is the projection of one line of the tape.
 - **berry's line is the root screen** — the chat and the surface berry
   draws, two faces of one screen. A wide display composes them side by
   side behind the draggable separator; a narrow one lets the drawing take
-  the front, the transcript a toggle away. The composer stays under both —
+  the front, the feed a toggle away. The composer stays under both —
   the shell of the language computer.
 - **Every prompt-bodied call forks a line, and that line is a screen**,
-  titled by the tool. In the caller's transcript the call renders as a
+  titled by the tool. In the caller's feed the call renders as a
   **chip** — pressing it opens the screen beside the root (over it, on
   narrow displays; the separator drags). A **taskbar** lists screens,
   running first.
-- **The transcript is the default projection; a drawing takes the front.**
+- **The feed is the default projection; a drawing takes the front.**
   The newest self-declaring interface a line produces becomes its screen's
-  face (a newer `screen/<name>` ref can pin another), and the transcript
+  face (a newer `screen/<name>` ref can pin another), and the feed
   stays one toggle away (the log view) — an OS shows an app's UI, not its
   stdout. Action events carry a `"screen"` field naming the surface they
   came from — and `"at"`, the block hash, when they come from an inline
   card (§3).
 - **Screens spawn screens.** An agent calling an agent forks again; the chip
-  appears in the parent's transcript, and the title bar is a breadcrumb of
+  appears in the parent's feed, and the title bar is a breadcrumb of
   the spawn path, "berry" at the root. The call stack is the topology of the
   DAG, and the breadcrumb renders that topology, literally.
 - **A merge completes the screen.** The result lands in the caller's
-  transcript; the screen stays on the tape, reopenable forever — screens are
+  feed; the screen stays on the tape, reopenable forever — screens are
   history, not ephemera.
 
 The client derives all of it from `parents[]`, with no core support: a

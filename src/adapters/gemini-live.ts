@@ -14,7 +14,7 @@ import type { Voice, VoiceEvent, VoiceInput, VoiceOpts, VoiceSession, VoiceWires
  * The dialect's gaps, degraded honestly at this seam:
  * - No item ids on the wire: a model turn is the unit of speech, so the
  *   adapter mints one item per turn (t1, t2, …) — every audio frame and the
- *   turn's transcript wear it.
+ *   turn's spoken record wear it.
  * - No truncate API: a cut stops the item here (its remaining frames drop),
  *   but the vendor keeps its own belief — the model may think it said the
  *   tail it never played.
@@ -100,7 +100,7 @@ export function geminiVoice(connect: GeminiConnect = sdkConnect): Voice | undefi
       }))
       const config: LiveConnectConfig = {
         responseModalities: [Modality.AUDIO],
-        // The caller's language rides as a hint, so one call's transcript
+        // The caller's language rides as a hint, so one call's spoken record
         // never scatters across auto-detected languages — while a caller
         // who switches tongues mid-call is still heard.
         inputAudioTranscription: opts.language
@@ -129,7 +129,7 @@ export function geminiVoice(connect: GeminiConnect = sdkConnect): Voice | undefi
         if (!closed) wires.event(event)
       }
 
-      // Per-turn accounting: the minted item, the two transcript
+      // Per-turn accounting: the minted item, the two speech-text
       // accumulators, and the flush that keeps world-before-agent order.
       let items = 0
       let item: string | null = null
@@ -279,7 +279,7 @@ export function geminiVoice(connect: GeminiConnect = sdkConnect): Voice | undefi
             }
             return
           }
-          // The old wire's open turn folds first, so its transcripts land.
+          // The old wire's open turn folds first, so its spoken words land.
           closeTurn()
           const old = active
           active = fresh

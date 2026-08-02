@@ -4,7 +4,7 @@ import Markdown from '@ronradtke/react-native-markdown-display'
 import { C, mono } from './theme'
 
 /**
- * The transcript's markdown: the machine speaks in bold, inline code and
+ * The feed's markdown: the machine speaks in bold, inline code and
  * tables, and a bubble must render them, not their syntax. One component,
  * themed to the palette, used wherever machine prose lands.
  *

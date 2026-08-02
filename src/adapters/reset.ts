@@ -9,11 +9,13 @@ import { join } from 'node:path'
  * The tape FILE is the single source of truth. The log is truncated after
  * the chosen block — file order, and every parent precedes its child in
  * the file, so any prefix is a closed DAG — and everything else is
- * DERIVED from what survives: the ref table is rebuilt by replaying the
- * surviving ref blocks with main moved to the chosen block, and blobs
- * unreachable from surviving data blocks are swept. The caller rebuilds
- * the in-memory world from the files afterwards; a display rebuilds from
- * the port's fresh snapshot. Nothing holds state the file does not.
+ * DERIVED from what survives: durable names replay from the surviving ref
+ * blocks at the next load (they are content, no sidecar to mend), the head
+ * table shrinks to main at the chosen block — other lines survive as
+ * content, findable by their birth refs — and blobs unreachable from
+ * surviving data blocks are swept. The caller rebuilds the in-memory world
+ * from the files afterwards; a display rebuilds from the port's fresh
+ * snapshot. Nothing holds state the file does not.
  */
 export function resetTape(
   file: string,
@@ -40,18 +42,14 @@ export function resetTape(
   writeFileSync(tmp, lines.slice(0, cut + 1).join('\n') + '\n')
   renameSync(tmp, file)
 
-  // The ref table: derived — surviving ref blocks replayed in tape order,
-  // then main moved to the chosen block. Branch heads that lived only in
-  // the sidecar die with it; their lines survive as content.
-  const alive = new Set(kept.map((b) => b.hash))
-  const refs: Record<string, string> = {}
-  for (const b of kept)
-    if (b.type === 'ref' && b.payload?.name != null && alive.has(String(b.payload.at)))
-      refs[String(b.payload.name)] = String(b.payload.at)
-  refs.main = at
-  const rtmp = `${file}.refs.${process.pid}.tmp`
-  writeFileSync(rtmp, JSON.stringify(refs, null, 2) + '\n')
-  renameSync(rtmp, `${file}.refs`)
+  // The register file: main moves to the chosen block and the eye is
+  // dropped — the machine re-derives a conservative one from the surviving
+  // log at its next start. Every other head dies with the rewind — those
+  // lines survive as content, reachable by the birth refs the surviving
+  // log still carries.
+  const rtmp = `${file}.regs.${process.pid}.tmp`
+  writeFileSync(rtmp, JSON.stringify({ heads: { main: at } }, null, 2) + '\n')
+  renameSync(rtmp, `${file}.regs`)
 
   // The blobs: mark from surviving data blocks, sweep everything else.
   const marked = new Set(

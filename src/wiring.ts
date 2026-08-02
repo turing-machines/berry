@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { FsBlobStore } from './adapters/blobs.ts'
 import { DeviceBus, type DeviceRun } from './adapters/devices.ts'
 import { redact } from './adapters/env.ts'
+import { FsRegisterStore } from './adapters/registers.ts'
 import { JsonlStore } from './adapters/jsonl-store.ts'
 import { lockTape } from './adapters/lock.ts'
-import { FsRefStore } from './adapters/refs.ts'
 import { OpenRouterProvider } from './adapters/openrouter.ts'
 import { materializeSeed, readSeed } from './adapters/seed.ts'
 import { sha256 } from './adapters/sha256.ts'
@@ -31,7 +31,7 @@ const summarize = (args: Record<string, unknown>) =>
 export const consoleTrace: Trace = {
   step(i: number, input: Context) {
     const size = Math.round(JSON.stringify(input).length / 1024)
-    console.log(dim(`  [step ${i}: ${input.transcript.length} items, ${size}KB]`))
+    console.log(dim(`  [step ${i}: ${input.messages.length} messages, ${size}KB]`))
   },
   call(depth: number, tool: string, args: Record<string, unknown>) {
     console.log(dim(`  ${'  '.repeat(depth)}→ ${tool}(${summarize(args)})`))
@@ -64,7 +64,7 @@ export function createBerry(
   const tape = new Tape(
     new JsonlStore(file),
     sha256,
-    new FsRefStore(file + '.refs'),
+    new FsRegisterStore(file + '.regs'),
     new FsBlobStore(file + '.blobs'),
   )
   const model = new OpenRouterProvider()

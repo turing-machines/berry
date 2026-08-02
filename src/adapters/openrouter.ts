@@ -1,4 +1,4 @@
-import type { Model, Context, StepOutput, ToolDecl, TranscriptItem } from '../core/ports.ts'
+import type { Model, Context, StepOutput, ToolDecl, Message } from '../core/ports.ts'
 
 /**
  * The provider driver: below the waist. OpenRouter is a provider, not the
@@ -25,7 +25,7 @@ type WireMsg =
  * bytes along — one switch to extend per modality. Without bytes (a text-only
  * model, an unsupported type, over budget) the text head speaks for it.
  */
-const mediaMsg = (it: TranscriptItem & { kind: 'data' }): WireMsg => {
+const mediaMsg = (it: Message & { role: 'data' }): WireMsg => {
   if (it.bytes && it.media?.startsWith('image/'))
     return {
       role: 'user',
@@ -96,15 +96,15 @@ function messages(input: Context): WireMsg[] {
   // result answers the earliest not-yet-answered call bearing its id:
   // pairing is positional, consumed as a queue, never a global id → result
   // map that would hand one late result to every same-id call in view.
-  const answers = new Map<string, Array<TranscriptItem & { kind: 'result' }>>()
-  for (const it of input.transcript)
-    if (it.kind === 'result') {
+  const answers = new Map<string, Array<Message & { role: 'result' }>>()
+  for (const it of input.messages)
+    if (it.role === 'result') {
       const q = answers.get(it.id) ?? []
       q.push(it)
       answers.set(it.id, q)
     }
 
-  let batch: Array<TranscriptItem & { kind: 'call' }> = []
+  let batch: Array<Message & { role: 'call' }> = []
   const flush = () => {
     const answered = batch.filter((c) => answers.get(c.id)?.length)
     batch = []
@@ -122,15 +122,15 @@ function messages(input: Context): WireMsg[] {
     }
   }
 
-  for (const it of input.transcript) {
-    if (it.kind === 'call') {
+  for (const it of input.messages) {
+    if (it.role === 'call') {
       batch.push(it)
       continue
     }
     flush()
-    if (it.kind === 'user') out.push({ role: 'user', content: it.text })
-    else if (it.kind === 'agent') out.push({ role: 'assistant', content: it.text })
-    else if (it.kind === 'data') out.push(mediaMsg(it))
+    if (it.role === 'user') out.push({ role: 'user', content: it.text })
+    else if (it.role === 'assistant') out.push({ role: 'assistant', content: it.text })
+    else if (it.role === 'data') out.push(mediaMsg(it))
     // results were consumed by flush(), keyed by id
   }
   flush()

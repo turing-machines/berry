@@ -4,7 +4,7 @@ import type { Block, Hash } from './core/block.ts'
 import type { Machine } from './core/machine.ts'
 import type { Redactor } from './core/ports.ts'
 import { Branch } from './core/tape.ts'
-import { BUDGETS, stringify, transcript } from './core/view.ts'
+import { BUDGETS, messages, stringify } from './core/view.ts'
 
 /**
  * The voice: a live speech device on the port plane (§7 of the concept —
@@ -155,17 +155,16 @@ const frame = (item: string, data: Uint8Array): Uint8Array => {
   return out
 }
 
-export type VoiceJob = { text: string; by: string }
-
 export type VoiceDeps = {
   machine: Machine
   voice: Voice
   redact: Redactor
   /**
-   * The port's inbox: a handed task rides the same mailbox as a typed
-   * message, so turns stay serialized. Returns false when the inbox is full.
+   * Wake the machine: the ask is already on the tape (acts land at the
+   * act); waking only schedules the catching-up, and the machine's own
+   * reactive law decides whether a turn is earned.
    */
-  enqueue(job: VoiceJob): boolean
+  wake(): Promise<void>
   /** Device state moved (ringing, attached, ended) — the port tells displays. */
   changed(): void
 }
@@ -206,7 +205,7 @@ export type VoiceOrgan = {
  * tape cannot rebuild, except the live wire itself.
  */
 export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
-  const { machine, voice, redact, enqueue, changed } = deps
+  const { machine, voice, redact, wake, changed } = deps
   let live = false
   let observer: ((block: Block) => void) | undefined
   let onTurned: (() => void) | undefined
@@ -225,10 +224,10 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
 
   /** The conversation so far, rendered for the voice's own context. */
   const tail = () => {
-    const items = transcript(machine.tape, machine.main.tip, 'berry', { ...BUDGETS, ...TAIL })
+    const items = messages(machine.tape, machine.main.tip, { ...BUDGETS, ...TAIL })
     return items
-      .filter((it) => it.kind === 'user' || it.kind === 'agent')
-      .map((it) => `${it.kind === 'user' ? 'caller' : 'you'}: ${it.text}`)
+      .filter((it) => it.role === 'user' || it.role === 'assistant')
+      .map((it) => `${it.role === 'user' ? 'caller' : 'you'}: ${it.text}`)
       .join('\n')
   }
 
@@ -421,9 +420,9 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       if (b.type !== 'user') return
       if (b.by === 'user' || b.by === 'voice' || b.by === 'port') return
       // On the call line: its first parent is the line's head — the append
-      // observes before the ref advances, so the head still names the
+      // observes before the head advances, so the head still names the
       // parent, not the block itself.
-      if (machine.tape.refs.get(lineName) !== b.parents[0]) return
+      if (machine.tape.heads.get(lineName) !== b.parents[0]) return
       const text = String(b.payload)
       const clipped = text.length > REPORT ? `${text.slice(0, REPORT)} … (the full text is in the chat)` : text
       reports++
@@ -495,14 +494,12 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
           const ask = machine.main.merge('user', `[voice → ${lineName}] ${text}`, 'voice', line.tip!)
           hands.push(text.length > 80 ? `${text.slice(0, 80)}…` : text)
           pendingAsks.push({ index: machine.tape.indexOf(ask.hash)! })
-          const taken = enqueue({ text: '', by: 'voice' })
+          void wake()
           session?.send({
             kind: 'answer',
             id: e.id,
             name: e.name,
-            text: taken
-              ? `handed and on the tape (${ask.hash.slice(0, 8)}) — the machine works beside the call; you will see its report`
-              : `handed and on the tape (${ask.hash.slice(0, 8)}) — the machine is far behind; it reaches the ask when it catches up`,
+            text: `handed and on the tape (${ask.hash.slice(0, 8)}) — the machine works beside the call; you will see its report`,
           })
           note()
         } else if (e.kind === 'fault') {

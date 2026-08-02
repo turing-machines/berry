@@ -4,7 +4,7 @@ import type { Block } from './machine'
  * Screens: every line of the tape has one — §7 of the concept made literal,
  * a screen being a projection of the tape. The main line is berry's own
  * screen; every prompt-bodied call forks a line, and that line shows as a
- * screen of its own. The transcript is a screen's default projection; a
+ * screen of its own. The feed is a screen's default projection; a
  * surface its owner draws (a screen* ref) takes the front. All of it is
  * derived from parents[] — the client composes projections, the core
  * knows nothing.

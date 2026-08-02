@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, extname, isAbsolute, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { Peripheral } from '../core/ports.ts'
@@ -128,12 +128,19 @@ export class ShellPeripheral implements Peripheral {
     }
   }
 
-  async load(path: string): Promise<{ data: string; size: number; media?: string }> {
+  async load(path: string): Promise<{ data: string; size: number; media?: string; name?: string }> {
     const full = this.resolve(path)
     const size = statSync(full).size
     if (size > DMA_LIMIT) throw new Error(`${path}: ${size} bytes is over the ${DMA_LIMIT} byte put limit`)
     const buf = readFileSync(full)
-    return { data: buf.toString('base64'), size: buf.length, media: MEDIA[extname(full).slice(1).toLowerCase()] }
+    // The display name and the media type are what a path implies — the
+    // filesystem's knowledge, reported here, never parsed by the core.
+    return {
+      data: buf.toString('base64'),
+      size: buf.length,
+      media: MEDIA[extname(full).slice(1).toLowerCase()],
+      name: basename(full),
+    }
   }
 
   async store(path: string, data: string): Promise<number> {

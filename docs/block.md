@@ -5,6 +5,12 @@
 changes freely; this document does not change. An incompatible need is a new
 container format under a new header — never a revision of this one.*
 
+*Revised once at design stage (2026-08-02): the living registries — block
+types, payload conventions, reserved actors — moved out to
+[registry.md](registry.md), where they grow additively the way protocol
+numbers grow beside a packet spec. A frozen document states invariants
+only; with nothing growable left inside, the freeze holds by construction.*
+
 ## 1. The block
 
 Five fields. The set never grows.
@@ -12,38 +18,23 @@ Five fields. The set never grows.
 | Field | Type | Meaning |
 |---|---|---|
 | `type` | string | The block's self-declaration — like the protocol field of an IP packet. |
-| `payload` | JSON value | The content. Must be a JSON value; its shape is a convention per type (§3). |
+| `payload` | JSON value | The content. Must be a JSON value; its shape is a convention per type ([registry.md](registry.md)). |
 | `by` | string | Claimed provenance: an opaque actor name. A claim, not a proof — attestation layers above (§6). |
 | `parents` | array of hashes | The DAG. **The first-parent law:** `parents[0]` is the continuation of this block's own line; every other parent attaches content (a merge). Every walk that needs an order follows the first-parent chain. |
 | `hash` | string | Derived — the address (§4). Never part of the preimage. |
 
 ## 2. Types
 
-Seven types are defined. The set may grow; the reader rules (§5) keep growth
-compatible.
-
-| Type | Meaning |
-|---|---|
-| `user` | Addressed to the line's owner: outside words, a call's args seeding a callee branch, or the kernel's fault report. Authorship is in `by`. |
-| `assistant` | What a model produced. |
-| `call` | A tool invocation — the call site on the caller's line. |
-| `result` | What the invocation returned; two parents when it merges a callee's branch. |
-| `mount` | An entry for a region of the image. |
-| `ref` | A durable name bound to a block. |
-| `data` | Raw bytes put on the tape by reference; never enters a window. |
+The set of types is a registry, not part of the format: it grows
+additively in [registry.md](registry.md), and the reader rules (§5) keep
+growth compatible — an unknown type is carried and verified, never acted
+on.
 
 ## 3. Payload conventions
 
-Normative for kernel-authored blocks; readers apply §5 to everything else.
-
-| Type | Payload |
-|---|---|
-| `user`, `assistant` | the text (a string) |
-| `call` | `{ id, name, args }` — `args` is the raw string the caller emitted |
-| `result` | `{ id, name, output, fault? }` — `fault: true` marks a refused or failed act |
-| `mount` | `{ region, key, value }` — `value: null` removes the key |
-| `ref` | `{ name, at }` |
-| `data` | `{ blob, size, media?, name? }` — `blob` is the full sha256 (lowercase hex) of the raw bytes in the container's blob store |
+Per-type payload shapes are conventions of the layer above the wire; they
+live in [registry.md](registry.md) beside the types they belong to. The
+format constrains a payload only to be an I-JSON value (§4).
 
 ## 4. The address
 
@@ -104,7 +95,6 @@ claiming an occupied address is a refusal, not a choice.
 - An unknown `type` is inert content: carried, displayed at most as a header,
   never acted on.
 - Unknown fields inside a `payload` pass through untouched.
-- An unknown `region` in a mount is ignored by the image fold.
 - A writer never adds a sixth top-level field. Anything a block must carry
   goes in `payload`; anything a store must remember goes in the container (§7).
 - A verified hash proves self-consistency, not shape: a reader also refuses a
@@ -119,12 +109,9 @@ claiming an occupied address is a refusal, not a choice.
 
 ## 6. Actors
 
-`by` is an opaque string. Three names are reserved: `user` (the outside actor
-at the port), `kernel` (the machine itself), `port` (the port's own acts).
-`berry` is the default main agent's name — configuration, not protocol. Any
-other name is free. Binding a name to a key, and signing blocks, are
-conventions layered above: a signature is detached (over the address), never
-a field.
+`by` is an opaque string — a claim, not a proof (§1). Which names are
+reserved, and for whom, is a registry: [registry.md](registry.md). The
+format itself reserves nothing.
 
 ## 7. The container
 
@@ -141,11 +128,13 @@ A tape travels as one JSONL file plus sidecars.
   parses but lost its terminator is healed by appending the terminator — a
   parsed block is never dropped. A torn interior line, or a line with
   duplicate JSON keys, is corruption — refuse to load.
-- **Sidecars:** `<tape>.refs` — the ref table, `{name: hash}`; `<tape>.blobs/`
-  — one file per blob, named by the full sha256 of its raw bytes (the
-  header's declared function fixes this hash primitive too — untagged, over
-  raw bytes; a new function is a new header for blocks and blobs alike);
-  `<tape>.lock` — the single-writer pid lock.
+- **Sidecar:** `<tape>.blobs/` — one file per blob, named by the full
+  sha256 of its raw bytes (the header's declared function fixes this hash
+  primitive too — untagged, over raw bytes; a new function is a new header
+  for blocks and blobs alike). Blobs are content: a tape travels as the
+  JSONL plus its blobs. Anything else a machine keeps beside the file — its
+  register file, a writer lock — is local state, derived from or owned by
+  one machine, never part of the interchange artifact.
 - **Annotations.** A container may annotate a block's line with storage
   metadata (e.g. `at`, the moment the store observed the block — reflog
   semantics, an observation, never a claim). Annotations never enter the
@@ -165,9 +154,10 @@ Decided, permanent — each lives where it belongs instead:
 ## 9. What freezing means
 
 The five fields, the first-parent law, the address function, the container
-format, the payload conventions, and the reader rules — that is the whole
-surface. Signatures, anchoring a head hash externally, Merkle checkpoint
-trees, boards, view policies, new regions, new tools: all of it lands above
-this line without reopening it. The reference implementation of this
-document: `src/core/block.ts` (fields), `src/adapters/sha256.ts` (address),
-`src/adapters/jsonl-store.ts` (container).
+format, and the reader rules — that is the whole surface. Everything
+enumerable grows in [registry.md](registry.md); signatures, anchoring a
+head hash externally, Merkle checkpoint trees, boards, view policies, new
+tools: all of it lands above this line without reopening it. The reference
+implementation of this document: `src/core/block.ts` (fields),
+`src/adapters/sha256.ts` (address), `src/adapters/jsonl-store.ts`
+(container).

@@ -10,8 +10,8 @@ import Thumb from './thumb'
 import { C, mono } from './theme'
 
 /**
- * One block of a transcript, rendered. Shared by berry's own screen (the
- * main line) and every line's screen — a transcript is the default
+ * One block of a feed, rendered. Shared by berry's own screen (the
+ * main line) and every line's screen — a feed is the default
  * projection of any line.
  */
 function RowBody({
@@ -221,7 +221,7 @@ function Tiles({
 }
 
 /**
- * A screen's handle, sitting in the caller's transcript where the call
+ * A screen's handle, sitting in the caller's feed where the call
  * happened — the way a taskbar entry stands for a running app.
  */
 function ScreenChip({ screen, onOpen }: { screen: Screen; onOpen: (id: string) => void }) {

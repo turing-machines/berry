@@ -238,7 +238,7 @@ function parse(block: Block, pinned = false): Parsed {
  * strict content path. An explicitly PINNED block needs no such test: a pin
  * always materializes (a page as a page, media by type, prose as text) — an
  * act must never succeed into silence, or a fumbled pin hides instead of
- * showing itself. An inline-placed spec is content for the transcript, not
+ * showing itself. An inline-placed spec is content for the feed, not
  * a face — `inline` below tells it apart.
  */
 export const renderable = (block: Block): boolean => {
@@ -259,7 +259,7 @@ export const versionFor = (rows: Block[], hash: string): Block | undefined => {
   return undefined
 }
 
-/** A spec that asks for the transcript, not the face (screen.md §3). */
+/** A spec that asks for the feed, not the face (screen.md §3). */
 export const inline = (block: Block): boolean => {
   const p = parse(block)
   return p.kind === 'tree' && p.spec.placement !== 'screen' && !p.spec.at
@@ -385,7 +385,7 @@ const fold = (spec: Spec, patches: Data[] | undefined, overlay: Data): Data =>
   mergeData((patches ?? []).reduce(mergeData, spec.data ?? {}), overlay)
 
 /**
- * The same tree at its message's place in the transcript — full width, no
+ * The same tree at its message's place in the feed — full width, no
  * bubble, no height cap: the spec's own components frame it, and clipping
  * an interface hides controls. Only `{"surface"}` specs render inline —
  * HTML stays on the face, where the sandbox is.

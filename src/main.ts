@@ -23,6 +23,7 @@ const short = (v: unknown, n: number) =>
 const blocks: Block[] = []
 let tools: Tool[] = []
 let names: Record<string, string> = {}
+let heads: Record<string, string> = {}
 let model = ''
 
 let onIdle: (() => void) | undefined
@@ -44,6 +45,7 @@ ws.on('message', (raw) => {
     model = msg.model
     tools = msg.tools
     names = msg.names ?? {}
+    heads = msg.heads ?? {}
     if (msg.history) blocks.splice(0, blocks.length, ...msg.history)
     onState?.()
   } else if (msg.type === 'block') {
@@ -56,6 +58,11 @@ ws.on('message', (raw) => {
 })
 
 function print(b: Block) {
+  // The machine's own abort trace is worth the eyes, unlike the seed plumbing.
+  if (b.type === 'user' && b.by === 'core') {
+    console.log(`\x1b[31m  ✗ ${short(b.payload, 140)}\x1b[0m`)
+    return
+  }
   if (b.by === 'core') return // the seed is systool level — never shown
   if (b.type === 'assistant') {
     const byline = b.by === 'berry' ? '' : dim(`[${b.by}] `)
@@ -94,8 +101,11 @@ for (;;) {
     continue
   }
   if (line === '.names') {
-    const entries = Object.entries(names)
-    console.log(entries.length ? entries.map(([k, v]) => `  ${k} → ${v}`).join('\n') : '  (none)')
+    const rows = [
+      ...Object.entries(names).map(([k, v]) => `  ${k} → ${v}`),
+      ...Object.entries(heads).map(([k, v]) => `  ${k} → ${v}  ${dim('(line head)')}`),
+    ]
+    console.log(rows.length ? rows.join('\n') : '  (none)')
     continue
   }
   if (line === '.tape') {
