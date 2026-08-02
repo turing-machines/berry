@@ -23,9 +23,10 @@ import { voiceDoor, type Voice, type VoiceInput, type VoiceWires } from '../src/
  * The voice path run offline: a scripted dialect instead of a vendor, a
  * fake socket instead of a browser. Proves the call-is-a-line contract —
  * a `call` block and a seeded, named branch open on dial; utterances commit
- * to that line only; a handed task merges onto main and its reply merges
- * back; a result completes the screen on hang — and the Gemini dialect's
- * mapping, against a scripted session.
+ * to that line only; a handed task merges onto the root line and its reply
+ * merges back; a dispatched agent delivers onto the call line by itself; a
+ * result completes the screen on hang — and the Gemini dialect's mapping,
+ * against a scripted session.
  */
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -75,7 +76,7 @@ const machine = new Machine({
   peripheral: new DeviceBus(new ShellPeripheral(join(dir, '.berry')), devices),
   redact,
 })
-boot(machine.main, readSeed(new URL('../seed', import.meta.url).pathname))
+boot(machine.root, readSeed(new URL('../seed', import.meta.url).pathname))
 
 // The port, miniature: acts land at the act — the door writes asks to the
 // tape itself — and the port only wakes the machine. The reactive law
@@ -267,9 +268,10 @@ assert.equal(sessionSent.filter((i) => i.kind === 'text').length, dressed, 'the 
 wires.event({ kind: 'turn', open: false })
 assert.equal(sessionSent.filter((i) => i.kind === 'text').length, dressed + 1, 'the turn close speaks it')
 
-// Dispatch: the machine names the worker, spawns it with deliver aimed at
-// the call line, and reports the start; the job's reply lands on the line
-// by itself and the observer speaks it — no machine turn wakes for it.
+// Dispatch: the machine names the worker, spawns it as an AGENT with
+// deliver aimed at the call line, and reports the start; the agent's reply
+// lands on the line by itself and the observer speaks it — no machine turn
+// wakes for it, and the agent lives on, a resident of the channel.
 wires.event({ kind: 'ask', id: 'a3', name: 'task', input: { text: 'find posters' } })
 await sleep(50)
 // Each dress provokes a spoken generation; the scripted session mimes the
@@ -285,13 +287,17 @@ assert.ok(
   'the dispatch reply is spoken',
 )
 const jobReply = tape.blocks.find((b) => b.type === 'user' && b.by === 'posters')!
-assert.ok(jobReply, 'the job delivers onto the call line')
+assert.ok(jobReply, 'the agent delivers onto the call line')
 assert.ok(onLine(jobReply.hash), 'the delivery sits on the call line')
-assert.equal(jobReply.parents.length, 2, 'a delivery merges: the line continues, the job attaches')
-assert.equal(jobReply.payload?.head, '[job posters done]', 'the delivery is a quoting envelope')
+assert.equal(jobReply.parents.length, 2, 'a delivery merges: the line continues, the agent attaches')
+assert.equal(jobReply.payload?.head, '[posters]', 'the delivery is a quoting envelope')
 assert.ok(
   String(tape.get(jobReply.parents[1]!)!.payload).includes('found three posters'),
-  'the reply lives once — on the job line the delivery quotes',
+  'the reply lives once — on the agent line the delivery quotes',
+)
+assert.ok(
+  tape.heads.has('posters'),
+  'the delivery ended a turn, never the life — the dispatched agent waits on its channel',
 )
 assert.ok(
   sessionSent.some((i) => i.kind === 'text' && i.text.includes('found three posters')),
@@ -301,7 +307,7 @@ assert.equal(mainSteps, 4, 'the dispatch took two steps and the delivery woke no
 const noteAfterJob = sessionSent.filter((i) => i.kind === 'note').at(-1)!
 assert.ok(
   noteAfterJob.kind === 'note' && noteAfterJob.text.includes('running now: (nothing)'),
-  'a delivered job no longer reads as running — the note carries the register truth',
+  'a waiting agent is not running work — the note carries the register truth',
 )
 
 // The class-death proof: two asks in one breath earn ONE turn and ONE

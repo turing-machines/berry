@@ -141,7 +141,7 @@ export default function App() {
   // at the top of history is their only trace; a row that renders nothing
   // would still cost the list a gap, so they never enter the feed at all.
   const root = useMemo(
-    () => (screens.rows.get('main') ?? []).filter((b) => b.by !== 'core'),
+    () => (screens.rows.get('berry') ?? []).filter((b) => b.by !== 'core'),
     [screens],
   )
 
@@ -201,7 +201,7 @@ export default function App() {
   }, [blocks])
   const surface = useMemo((): { block: Block; pinned: boolean } | null => {
     let content: Block | null = null
-    const main = screens.rows.get('main') ?? []
+    const main = screens.rows.get('berry') ?? []
     for (let k = main.length - 1; k >= 0; k--) {
       const b = main[k]!
       if (b.type === 'assistant' && renderable(b)) {
@@ -257,7 +257,7 @@ export default function App() {
   const facePatches = useMemo(
     () =>
       surface
-        ? patchesFor(screens.rows.get('main') ?? [], surface.block.hash, true)
+        ? patchesFor(screens.rows.get('berry') ?? [], surface.block.hash, true)
         : undefined,
     [surface, screens],
   )
@@ -304,9 +304,14 @@ export default function App() {
     requestAnimationFrame(() => input.current?.focus())
   }
 
+  // Sending never waits for a turn: acts land at the act (the port has no
+  // busy door), and the RUNNING turn refolds its view every step, so words
+  // thrown mid-turn reach the model as new input — or, landing after its
+  // last look, earn the follow-up turn by the reactive law. The busy strip
+  // only informs; it must never gate the composer.
   const send = async () => {
     const text = draft.trim()
-    if ((!text && !tray.length) || busy || !connected || sending) return
+    if ((!text && !tray.length) || !connected || sending) return
     if (tray.length) {
       setSending(true)
       setTrayError(null)
@@ -346,7 +351,7 @@ export default function App() {
     else send()
   }
 
-  const idle = busy || !connected || sending || (!draft.trim() && !tray.length)
+  const idle = !connected || sending || (!draft.trim() && !tray.length)
   const screenFront = !!surface && front === 'screen'
   // Where the surface lives: beside the chat (wide; an opened sub-screen
   // takes the slot), or in place of the transcript (narrow).

@@ -65,24 +65,38 @@ export const TapeGraph = forwardRef<
   { blocks, screens, selected, onSelect, refsAt, matched, exhausted, loadOlder, full, onToggleFull },
   handle,
 ) {
-  // ── Layout: git-graph lanes. 'main' owns column 0; every other line
-  // takes the lowest column free across its lifespan on the tape.
+  // ── Layout: git-graph lanes. 'berry' owns column 0; every other line
+  // takes the lowest column free across its lifespan on the tape; floating
+  // content roots hang in the gutter column left of the root.
   const { nodes, edges, byHash, bounds } = useMemo(() => {
     const homeOf = new Map<string, string>()
     for (const [id, rows] of screens.rows) for (const b of rows) homeOf.set(b.hash, id)
 
+    // Floating content roots: a parentless block nobody continues as a
+    // first parent is on NO line — the seed's texts, any brought-in root
+    // content. The FILE interleaves them with the lines (append order);
+    // the graph must not: they hang in the content gutter LEFT of the
+    // root column, held to the lines only by dashed pin edges (a merge's
+    // second parent) and by their ⊗ name chips — content is pointed at,
+    // never lived through.
+    const continued = new Set<string>()
+    for (const b of blocks) if (b.parents[0]) continued.add(b.parents[0])
+    const floating = new Set<string>()
+    for (const b of blocks) if (b.parents.length === 0 && !continued.has(b.hash)) floating.add(b.hash)
+
     const span = new Map<string, { first: number; last: number }>()
     blocks.forEach((b, i) => {
-      const id = homeOf.get(b.hash) ?? 'main'
+      if (floating.has(b.hash)) return
+      const id = homeOf.get(b.hash) ?? 'berry'
       const sp = span.get(id)
       if (!sp) span.set(id, { first: i, last: i })
       else sp.last = i
     })
 
-    const colOf = new Map<string, number>([['main', 0]])
+    const colOf = new Map<string, number>([['berry', 0]])
     const busyUntil: number[] = [Infinity]
     for (const [id, sp] of [...span.entries()].sort((a, b) => a[1].first - b[1].first)) {
-      if (id === 'main') continue
+      if (id === 'berry') continue
       let c = 1
       while ((busyUntil[c] ?? -1) >= sp.first) c++
       busyUntil[c] = sp.last
@@ -90,7 +104,9 @@ export const TapeGraph = forwardRef<
     }
 
     const nodes: Node[] = blocks.map((b, i) => {
-      const id = homeOf.get(b.hash) ?? 'main'
+      if (floating.has(b.hash))
+        return { b, row: i, col: -1, x: PAD_X - COL, y: PAD_Y + i * ROW, color: C.dim }
+      const id = homeOf.get(b.hash) ?? 'berry'
       const col = colOf.get(id) ?? 0
       return {
         b,
@@ -119,9 +135,13 @@ export const TapeGraph = forwardRef<
       })
 
     let maxCol = 0
-    for (const n of nodes) maxCol = Math.max(maxCol, n.col)
+    let minCol = 0
+    for (const n of nodes) {
+      maxCol = Math.max(maxCol, n.col)
+      minCol = Math.min(minCol, n.col)
+    }
     const bounds = {
-      x0: PAD_X - NODE_W / 2 - 48,
+      x0: PAD_X + minCol * COL - NODE_W / 2 - 48,
       y0: PAD_Y - NODE_H / 2 - 48,
       x1: PAD_X + maxCol * COL + NODE_W / 2 + 48,
       y1: PAD_Y + Math.max(0, nodes.length - 1) * ROW + NODE_H / 2 + 48,
@@ -295,6 +315,112 @@ export const TapeGraph = forwardRef<
   // ── The scene: memoized world, so panning only rewrites one transform.
   const scene = useMemo(() => {
     const dim = (h: string) => (matched ? !matched.has(h) : false)
+
+    // Corridor slots: every long edge picks a vertical channel (the
+    // child's column when clear, else the parent's, else the gutter
+    // between them), and edges whose row spans OVERLAP inside one channel
+    // must not collapse onto one line — each takes a lane, and the lanes
+    // spread evenly across the channel's width. Deterministic: the same
+    // tape always draws the same picture.
+    const CHANNEL = 28
+    const longs: Array<{ e: Edge; base: number }> = []
+    for (const e of edges) {
+      if (e.to.row - e.from.row <= 1) continue
+      const x1 = e.from.x
+      const x2 = e.to.x + e.off
+      let childBlocked = false
+      let parentBlocked = false
+      for (let k = e.from.row + 1; k < e.to.row; k++) {
+        if (nodes[k]!.col === e.to.col) childBlocked = true
+        if (nodes[k]!.col === e.from.col) parentBlocked = true
+      }
+      const base = !childBlocked
+        ? x2
+        : !parentBlocked
+          ? x1
+          : x2 + (x1 === x2 ? (e.to.col === 0 ? -1 : 1) : Math.sign(x1 - x2)) * (COL / 2)
+      longs.push({ e, base })
+    }
+    // The guarantee, not a hope: a drop must CLEAR every pill standing
+    // between its rows — blocks never cover edges. The pill boxes of the
+    // intermediate rows merge into forbidden intervals; the free GAP
+    // around the channel base is what the drop may use, and the group's
+    // lanes spread EVENLY inside it (windowed to CHANNEL when the gap is
+    // wide, the whole gap when it is narrow) — never sliding onto one
+    // shared boundary line.
+    const M = 6
+    const dropX = (e: Edge, base: number, li: number, lanes: number): number => {
+      const bad: Array<[number, number]> = []
+      for (let k = e.from.row + 1; k < e.to.row; k++) {
+        const n = nodes[k]!
+        bad.push([n.x - NODE_W / 2 - M, n.x + NODE_W / 2 + M])
+      }
+      bad.sort((a, b) => a[0] - b[0])
+      const merged: Array<[number, number]> = []
+      for (const iv of bad) {
+        const last = merged[merged.length - 1]
+        if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1])
+        else merged.push([iv[0], iv[1]])
+      }
+      // The free gaps between the forbidden intervals; pick the one
+      // holding the base, else the nearest.
+      const gaps: Array<[number, number]> = []
+      let edge = -Infinity
+      for (const [a, b] of merged) {
+        gaps.push([edge, a])
+        edge = b
+      }
+      gaps.push([edge, Infinity])
+      let gap = gaps.find(([a, b]) => base >= a && base <= b)
+      if (!gap)
+        gap = gaps.reduce((best, g) =>
+          Math.min(Math.abs(g[0] - base), Math.abs(g[1] - base)) <
+          Math.min(Math.abs(best[0] - base), Math.abs(best[1] - base))
+            ? g
+            : best,
+        )
+      let lo = Math.max(gap[0], base - CHANNEL / 2)
+      let hi = Math.min(gap[1], base + CHANNEL / 2)
+      if (lo > hi) {
+        if (base < gap[0]) {
+          lo = gap[0]
+          hi = Math.min(gap[1], gap[0] + CHANNEL)
+        } else {
+          hi = gap[1]
+          lo = Math.max(gap[0], gap[1] - CHANNEL)
+        }
+      }
+      if (lanes === 1) return Math.min(Math.max(base, lo), hi)
+      return lo + (li * (hi - lo)) / (lanes - 1)
+    }
+
+    const xtOf = new Map<Edge, number>()
+    const groups = new Map<number, Array<{ e: Edge; base: number }>>()
+    for (const l of longs) {
+      const key = Math.round(l.base)
+      const g = groups.get(key) ?? []
+      g.push(l)
+      groups.set(key, g)
+    }
+    for (const [key, g] of groups) {
+      g.sort(
+        (a, b) =>
+          a.e.from.row - b.e.from.row ||
+          a.e.to.row - b.e.to.row ||
+          (a.e.to.b.hash < b.e.to.b.hash ? -1 : 1),
+      )
+      const laneEnd: number[] = []
+      const laneOf = new Map<Edge, number>()
+      for (const l of g) {
+        let li = 0
+        while ((laneEnd[li] ?? -Infinity) >= l.e.from.row) li++
+        laneEnd[li] = l.e.to.row
+        laneOf.set(l.e, li)
+      }
+      const lanes = laneEnd.length
+      for (const l of g) xtOf.set(l.e, dropX(l.e, key, laneOf.get(l.e)!, lanes))
+    }
+
     return (
       <>
         <Rect
@@ -306,7 +432,7 @@ export const TapeGraph = forwardRef<
         />
         {nodes.length > 0 && exhausted && (
           <SvgText
-            x={nodes[0]!.x}
+            x={PAD_X}
             y={bounds.y0 + 24}
             fill={C.dim}
             fontSize={11}
@@ -326,7 +452,9 @@ export const TapeGraph = forwardRef<
           // row holds exactly one node, so a column is checkable in one
           // sweep; the long run goes down the child's column when that is
           // clear, else the parent's, else the gutter beside the child —
-          // gutters hold no pills by construction. The horizontal jogs
+          // gutters hold no pills by construction. Overlapping edges in
+          // one channel ride separate lanes (xtOf above), so parallel
+          // drops never collapse onto one line. The horizontal jogs
           // happen inside the first and last row gaps, above and below any
           // pill. A clear straight path stays a straight path.
           let d: string
@@ -336,19 +464,7 @@ export const TapeGraph = forwardRef<
                 ? `M ${x1} ${y1} L ${x2} ${ay}`
                 : `M ${x1} ${y1} C ${x1} ${y1 + (ay - y1) * 0.6} ${x2} ${ay - (ay - y1) * 0.6} ${x2} ${ay}`
           } else {
-            let childBlocked = false
-            let parentBlocked = false
-            for (let k = e.from.row + 1; k < e.to.row; k++) {
-              if (nodes[k]!.col === e.to.col) childBlocked = true
-              if (nodes[k]!.col === e.from.col) parentBlocked = true
-            }
-            const xt = !childBlocked
-              ? x2
-              : !parentBlocked
-                ? x1
-                : x2 +
-                  (x1 === x2 ? (e.to.col === 0 ? -1 : 1) : Math.sign(x1 - x2)) * (COL / 2) +
-                  ((e.to.b.hash.charCodeAt(0) % 5) - 2) * 2
+            const xt = xtOf.get(e) ?? x2
             const parts = [
               xt === x1
                 ? `M ${x1} ${y1} L ${xt} ${y1 + 20}`
@@ -407,9 +523,10 @@ export const TapeGraph = forwardRef<
                 width={NODE_W}
                 height={NODE_H}
                 rx={10}
-                fill={C.bg}
+                fill={n.col < 0 ? C.surface : C.bg}
                 stroke={on ? C.accent : C.border}
                 strokeWidth={on ? 2 : 1}
+                strokeDasharray={n.col < 0 && !on ? '5,4' : undefined}
               />
               <Rect x={left + 8} y={n.y - 9} width={3} height={18} rx={1.5} fill={t.color} />
               <SvgText x={left + 17} y={n.y + 4} fill={t.color} fontSize={11} fontWeight="700" fontFamily={mono}>

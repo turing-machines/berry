@@ -88,11 +88,11 @@ export function TapeView({
     const depthOf = new Map<string, number>()
     for (const [id, scr] of screens.all) {
       let d = 1
-      for (let p = scr; p && p.parent !== 'main'; p = screens.all.get(p.parent)!) d++
+      for (let p = scr; p && p.parent !== 'berry'; p = screens.all.get(p.parent)!) d++
       depthOf.set(id, d)
     }
     for (const [id, rows] of screens.rows) {
-      if (id === 'main') continue
+      if (id === 'berry') continue
       for (const b of rows)
         home.set(b.hash, { depth: depthOf.get(id) ?? 1, color: laneColor(id) })
     }

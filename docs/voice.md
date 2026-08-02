@@ -22,14 +22,14 @@ it commits. The core gained nothing: no new block type, no new systool, no
 streaming machinery. The laws:
 
 - **A call is a line.** Dialing applies the §6 calling convention from the
-  port's side: a `call` block lands on main, a named branch is seeded
+  port's side: a `call` block lands on the root line, a named branch is seeded
   there — exactly the callee shape — and the live session is that line's
   stepper. Because the shape is the callee's, every display already shows
   the call as a screen of its own, chip, taskbar entry and all, without
   learning anything new. Chatter, the transcription witness's drift, the
   voice's paraphrases — all of it stays on the call line, quarantined
-  from the machine's working context; main's window is never spent on it.
-  The first build ran the call on main itself and the braid of work steps
+  from the machine's working context; the root line's window is never spent
+  on it. The first build ran the call on the root line itself and the braid of work steps
   and small talk that produced is why this law exists.
 - **Dialing is a tool; the persona is tape.** `voice_call` sits in the
   seed on disk with a code body whose interpreter is the "voice"
@@ -49,14 +49,14 @@ streaming machinery. The laws:
 - **Mouth attribution is structural.** The caller's utterance lands as a
   `user` block by `user` (ASR is the keyboard); the voice's reply as an
   `assistant` block by `voice` — on the call line. An `assistant` block on
-  main is the machine. No heuristics, just geometry.
+  the root line is the machine. No heuristics, just geometry.
 - **The two lines talk only by merge-messages.** Work handed by the voice
   is a `user` block `[voice → <line> — dispatch, not work: …] …` by
-  `voice` merged onto main, second parent the call line's tip — an
+  `voice` merged onto the root line, second parent the call line's tip — an
   externally initiated step. The arrow names the call line, and the head
   carries the dispatch protocol at the point of use — spawn with
   `deliver` aimed back at the line, answer in one spoken line: the law
-  alone, a window away, proved too far to hold a working model. Words back — the covering turn's `[report] …` by `berry`, a job's
+  alone, a window away, proved too far to hold a working model. Words back — the covering turn's `[report] …` by `berry`, a worker's
   delivery by its name — are `user` blocks merged onto the call line,
   second parent what they relay. The DAG records the cross-talk in both
   directions.
@@ -69,11 +69,11 @@ streaming machinery. The laws:
   covering turn, and it earns exactly one report — whose words are read
   off the tape (the newest machine reply), never threaded through a
   callback. Two asks in one breath: one turn, one report, one narration.
-- **The machine is the dispatcher; jobs are the workers.** A voice ask is
-  never worked inline on main: the machine sets what the job needs,
-  spawns it with `deliver` aimed at the call line, and answers in one
-  short spoken line what it started. Several asks are several jobs on
-  their own lines — parallel by construction, each a screen with a chip —
+- **The machine is the dispatcher; spawned lines are the workers.** A
+  voice ask is never worked inline on the root line: the machine sets
+  what the worker needs, spawns it with `deliver` aimed at the call line,
+  and answers in one short spoken line what it started. Several asks are
+  several workers on their own lines — parallel by construction, each a screen with a chip —
   and the conversation line stays free for the next word, typed or
   spoken. Genesis teaches the discipline; the mechanism is `sys_spawn`'s
   `deliver` generalized to any named line, with the line's head derived
@@ -81,7 +81,7 @@ streaming machinery. The laws:
 - **The organ is its line's observer.** §7 taken literally: output is
   reading, and the session materializes its line the way a display plays
   audio. Anything user-typed landing on the call line from beyond the call
-  — the port's report, a job's delivery, whoever wrote it — is dressed and
+  — the port's report, a worker's delivery, whoever wrote it — is dressed and
   spoken through one path. There is no private delivery channel to the
   voice; there is only the tape, watched.
 - **An act lands at the act, not at the answer.** The ask's block is
@@ -105,7 +105,7 @@ streaming machinery. The laws:
   is screen.md's display law applied to the last non-conforming component,
   and it kills the confabulation class the way §5's image does for every
   other processor: truth in front of the eyes, every step.
-- **Hang completes the screen.** A `result` on main, second parent the
+- **Hang completes the screen.** A `result` on the root line, second parent the
   call line's tip — the call folds back the way every callee does. The
   line lives on by its name (`voice@<site>`); past calls are history, not
   ephemera, and a curious machine can `read` them.
@@ -216,7 +216,7 @@ path already paid for — the first Berry build included:
 - **The witness drifts; the ear does not.** ASR occasionally transcribes
   an utterance in the wrong script entirely while the model still
   understands the audio and acts correctly. The drifted witness lands on
-  the call line as it was heard — and stays off main by construction.
+  the call line as it was heard — and stays off the root line by construction.
 - **Mute keeps the track flowing silence**, so server VAD never reads mute
   as a dead line. Echo cancellation is the browser's, at capture.
 - **The mic opens with the dial**, so permission and device spin-up ride

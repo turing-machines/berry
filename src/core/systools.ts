@@ -3,7 +3,7 @@ import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
 import { binding, foldImage, resolve } from './image.ts'
 import type { BlobStore, Peripheral, Redactor } from './ports.ts'
-import type { Branch, Tape } from './tape.ts'
+import { Branch, type Tape } from './tape.ts'
 import { closes, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
@@ -12,8 +12,8 @@ import { closes, spoken, stringify, tryParse, type Budgets } from './view.ts'
  * vocabulary and its ack formats. Invariant: an ack states what the fold
  * (or the next read) will see — a clearing says cleared, a binding shows a
  * glimpse of what stands at the address, liveness is stated on every line
- * read. The sixth gesture, sys_spawn, is the run lifecycle's act and lives
- * with it (runs.ts); dispatch routes it there.
+ * read. One gesture, sys_spawn, is the birth act of stepped lines and jobs
+ * and lives with the machine that steps them; dispatch routes it there.
  */
 
 /**
@@ -28,6 +28,7 @@ export const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
   'sys_read',
   'sys_set',
   'sys_spawn',
+  'sys_end',
   'sys_in',
   'sys_out',
 ])
@@ -41,6 +42,12 @@ export type Sys = {
   budgets: Budgets
   /** Reading a data block refocuses the READER's eye — the eye owns the set. */
   focus(branch: Branch): Set<Hash>
+  /** A block landed on a stepped line wakes it; an unstepped name no-ops. */
+  wake(line: string): void
+  /** End a stepped line: no further turn; the close follows its own mailbox. */
+  end(line: string): void
+  /** Whether the machine steps this line — derived from the tape, never a table. */
+  stepped(line: string): boolean
 }
 
 /**
@@ -187,10 +194,14 @@ export async function systool(
     // the tip's child, invisible to a backward walk, so without this
     // line a reader waiting on a finished run would wait forever. The
     // closing act's signature is structural — closes(), the one liveness
-    // reader every projection shares.
+    // reader every projection shares. The hint states the LAW, never an
+    // invitation to poll: blocks land at the act and a delivery wakes its
+    // target, so a re-read inside the same turn shows nothing sooner.
     let status = ''
-    if (tape.heads.has(given)) {
-      status = `[line "${given}" is LIVE — it may still advance; read again for newer blocks]`
+    if (sys.stepped(given)) {
+      status = `[line "${given}" is LIVE — the machine steps it: blocks landing on its line wake it, and its replies arrive as messages; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
+    } else if (tape.heads.has(given)) {
+      status = `[line "${given}" is LIVE — it may still advance, and its delivery will arrive as a message; a re-read in this same turn shows nothing sooner]`
     } else if (tape.names.has(given)) {
       const bound = binding(tape, given)
       const b = bound ? tape.get(bound) : undefined
@@ -219,6 +230,34 @@ export async function systool(
           depth ? `depth: ${depth}, ` : ''
         }from: ${from + page}}) continues]`
       : slice || '(empty)'
+  }
+
+  if (name === 'sys_end') {
+    // Death is an act, never a shape: a reply without calls ends a TURN;
+    // only this gesture ends a LIFE. Bare, an agent ends its own line —
+    // this turn is its last, and the final reply still delivers. Named,
+    // it ends that agent now. The close runs behind the line's own
+    // mailbox, so a turn in flight finishes first; the closing ref then
+    // binds the name to the line's newest reply and the head retires —
+    // content stays on the tape forever.
+    if (args.name == null || args.name === '') {
+      const line = branch.name
+      if (!line || !sys.stepped(line) || by !== line)
+        fault(
+          'a bare sys_end ends your own line, and only a stepped line may, from its own step. To end another agent, pass its name.',
+        )
+      sys.end(line)
+      return `ending — this turn is line "${line}"'s last: the final reply still delivers, then the line closes and its name binds the finished work`
+    }
+    const target = String(args.name)
+    if (!sys.stepped(target))
+      fault(
+        `the machine steps no line named "${target}" — stepped now: ${
+          [...tape.heads.keys()].filter((n) => sys.stepped(n)).join(', ') || '(none)'
+        }. A job ends by exiting; a closed line is already ended.`,
+      )
+    sys.end(target)
+    return `ended "${target}" — its line closes and its name binds the finished work; the content stays on the tape, readable by name`
   }
 
   // in/out: the machine's port I/O — bytes cross between the peripheral
@@ -252,8 +291,24 @@ export async function systool(
     const hash = resolve(tape, String(args.at ?? ''), branch.tip)
     if (!hash) fault(`nothing named "${args.at}"`)
     if (typeof args.to !== 'string' || !args.to)
-      fault('sys_out needs "to" — a peripheral address to write to. To look at content, use sys_read.')
+      fault(
+        'sys_out needs "to" — a peripheral address, or a living line\'s name to write into it. To look at content, use sys_read.',
+      )
     const b = tape.get(hash)!
+    // A living line is an address too: the write is a quoting merge onto
+    // the line, and whatever reads that line receives the text — an agent
+    // on its next turn (the wake schedules it), an observer at the act.
+    // Discriminated by the head table — shape, never content — and the
+    // line reading wins: a line's name is chosen at spawn, a file path
+    // merely typed.
+    if (tape.heads.has(args.to)) {
+      if (branch.name === args.to)
+        fault(`"${args.to}" is this very line — to put words here, say them`)
+      const text = spoken(tape, hash) ?? stringify(b.payload)
+      new Branch(tape, tape.heads.get(args.to), args.to).merge('user', { head: `[${by}]` }, by, hash)
+      sys.wake(args.to)
+      return `${utf8Encode(text).length} bytes → line "${args.to}" as a quoting block; whatever reads the line receives it`
+    }
     const data =
       b.type === 'data'
         ? sys.blobs.load(String(b.payload?.blob ?? ''))

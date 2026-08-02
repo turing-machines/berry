@@ -31,7 +31,7 @@ const broadcast = (msg: unknown) => clients.forEach((ws) => send(ws, msg))
 
 
 const state = () => {
-  const img = foldImage(tape, machine.main.tip)
+  const img = foldImage(tape, machine.root.tip)
   return {
     type: 'state' as const,
     model,
@@ -73,10 +73,10 @@ const sansViewport = (t: string) => t.replace(/viewport ≈\d+×\d+/g, 'viewport
 
 function attachDisplay() {
   if (!announced) return
-  const img = foldImage(tape, machine.main.tip)
+  const img = foldImage(tape, machine.root.tip)
   const current = img.system.get('system/displays')
   if (current !== undefined && sansViewport(current) === sansViewport(announced)) return
-  machine.main.append('set', { key: 'system/displays', value: announced }, 'port')
+  machine.root.append('set', { key: 'system/displays', value: announced }, 'port')
 }
 
 /**
@@ -179,7 +179,7 @@ const http = createServer((req, res) => {
       resetting = true
       try {
         const at = String(JSON.parse(Buffer.concat(chunks).toString() || '{}').at ?? '')
-        const stats = resetTape(file, at)
+        const stats = resetTape(file, at, machine.root.name)
         ;({ machine, tape, seeded, devices } = createBerry())
         organ = wire()
         clients.forEach((ws) => hello(ws))
@@ -256,7 +256,7 @@ const http = createServer((req, res) => {
       const name = q.get('name')
       if (media) payload.media = redact(media)
       if (name) payload.name = redact(name)
-      const b = machine.main.append('data', payload, 'user')
+      const b = machine.root.append('data', payload, 'user')
       res.end(JSON.stringify({ hash: b.hash }))
     })
     return
@@ -393,7 +393,7 @@ wss.on('connection', (ws) => {
     // without words.
     const text = redact(msg.text.trim())
     const call = text ? surfaceCall(text) : null
-    if (!call && text) machine.main.append('user', text, 'user')
+    if (!call && text) machine.root.append('user', text, 'user')
     if (call) {
       begin()
       void machine

@@ -14,12 +14,12 @@ export class FsRegisterStore implements RegisterStore {
     if (!existsSync(this.file)) return { heads: {} }
     try {
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Registers
+      const table = (v: unknown) =>
+        v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : undefined
       return {
         heads: raw.heads ?? {},
-        ...(typeof raw.saw === 'string' ? { saw: raw.saw } : {}),
-        ...(raw.runs && typeof raw.runs === 'object' && !Array.isArray(raw.runs)
-          ? { runs: raw.runs }
-          : {}),
+        ...(table(raw.saw) ? { saw: table(raw.saw) } : {}),
+        ...(table(raw.runs) ? { runs: table(raw.runs) } : {}),
       }
     } catch {
       return { heads: {} }

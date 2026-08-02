@@ -224,7 +224,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
 
   /** The conversation so far, rendered for the voice's own context. */
   const tail = () => {
-    const items = messages(machine.tape, machine.main.tip, { ...BUDGETS, ...TAIL })
+    const items = messages(machine.tape, machine.root.tip, { ...BUDGETS, ...TAIL })
     return items
       .filter((it) => it.role === 'user' || it.role === 'assistant')
       .map((it) => `${it.role === 'user' ? 'caller' : 'you'}: ${it.text}`)
@@ -264,7 +264,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
   const unrung = (output: string) => {
     if (!ring) return
     clearTimeout(ring.timer)
-    machine.main.merge(
+    machine.root.merge(
       'result',
       { id: ring.callId, name: 'voice', output },
       'port',
@@ -296,13 +296,13 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     if (voice.voice) dialed.voice = voice.voice
     if (language) dialed.language = language
     const callId = `call_${machine.tape.blocks.length.toString(36)}`
-    const site = machine.main.append(
+    const site = machine.root.append(
       'call',
       { id: callId, name: 'voice', args: JSON.stringify(dialed) },
       'port',
     )
     const lineName = `voice@${site.hash.slice(0, 12)}`
-    machine.main.append('ref', { name: lineName, at: site.hash }, 'port')
+    machine.root.append('ref', { name: lineName, at: site.hash }, 'port')
     const line = new Branch(machine.tape, site.hash, lineName)
     line.append('user', stringify(dialed), 'port')
     provenance(line)
@@ -349,7 +349,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       // tip — the call folds back the way every callee does (§6) — and
       // the line closes: its words live on under the name, headless.
       if (line.tip) {
-        machine.main.merge(
+        machine.root.merge(
           'result',
           {
             id: callId,
@@ -419,8 +419,8 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       // from inside the core. No words newer than the asks yet? They stay
       // pending; a later turn settles them.
       let reply: Block | undefined
-      for (const b of machine.tape.chain(machine.main.tip)) {
-        if (b.type === 'assistant' && b.by === 'berry') {
+      for (const b of machine.tape.chain(machine.root.tip)) {
+        if (b.type === 'assistant' && b.by === machine.root.name) {
           reply = b
           break
         }
@@ -430,7 +430,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       for (const a of covered) pendingAsks.splice(pendingAsks.indexOf(a), 1)
       // A quoting message: the reply stays where the machine said it — the
       // merge's second parent names it, the observer below materializes it.
-      line.merge('user', { head: '[report]' }, 'berry', reply.hash)
+      line.merge('user', { head: '[report]' }, machine.root.name!, reply.hash)
     }
 
     /**
@@ -524,7 +524,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
           // it waits in the mailbox. The arrow names the call line, and the
           // head carries the dispatch protocol AT THE POINT OF USE — the law
           // alone, a window away, proved too far to hold a working model.
-          const ask = machine.main.merge(
+          const ask = machine.root.merge(
             'user',
             `[voice → ${lineName} — dispatch, not work: sys_spawn each job with deliver: "${lineName}"; answer in one short line, it is spoken] ${text}`,
             'voice',

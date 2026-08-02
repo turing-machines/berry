@@ -42,7 +42,7 @@ const turnStarts: number[] = []
 for (const text of turns) {
   console.log(`\n\x1b[1m> ${text.slice(0, 80)}\x1b[0m`)
   turnStarts.push(tape.blocks.length)
-  machine.main.append('user', redact(text), 'user')
+  machine.root.append('user', redact(text), 'user')
   const answer = await machine.turn()
   answers.push(answer)
   console.log(`\x1b[36m${answer.slice(0, 300)}\x1b[0m`)
@@ -75,7 +75,7 @@ check(
 // Detected by shape, not by name — the model names its tools as it likes.
 // The interface is the cell's value; the implementation is the image at
 // the cell's second parent, folded from the tape.
-const img = foldImage(tape, machine.main.tip)
+const img = foldImage(tape, machine.root.tip)
 const entries = Object.entries(img.tools)
 const images = new Map(entries.filter(([, e]) => e.at).map(([n, e]) => [n, machine.load(String(e.at))]))
 const searchTool = entries.find(([n, e]) => {

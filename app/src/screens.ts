@@ -19,7 +19,7 @@ export type Screen = {
   tool: string
   /** The durable name the line was born under (the birth ref) — a spawned run, a call line. */
   name?: string
-  /** The screen this line was spawned from; 'main' is berry's line. */
+  /** The screen this line was spawned from; 'berry' is the root agent's line. */
   parent: string
   /** True once the line ENDED: merged back into its caller (a synchronous
    * callee), or closed by re-binding its own name (a named run — the core's
@@ -33,7 +33,7 @@ export const isSurfaceName = (name: unknown): boolean =>
 
 export type Screens = {
   all: Map<string, Screen>
-  /** Screen id (or 'main') → the blocks on that line, in tape order. */
+  /** Screen id (or 'berry') → the blocks on that line, in tape order. */
   rows: Map<string, Block[]>
 }
 
@@ -55,7 +55,7 @@ export type Screens = {
  */
 export function screensOf(blocks: Block[]): Screens {
   const all = new Map<string, Screen>()
-  const rows = new Map<string, Block[]>([['main', []]])
+  const rows = new Map<string, Block[]>([['berry', []]])
   const home = new Map<string, string>() // block hash → screen id
   const byHash = new Map<string, Block>()
   const nameOf = new Map<string, string>() // call-site hash → the line's durable name (its birth ref)
@@ -72,11 +72,19 @@ export function screensOf(blocks: Block[]): Screens {
     const p = b.parents[0]
     const site = p ? byHash.get(p) : undefined
 
-    if (b.type === 'user' && b.by !== 'user' && site?.type === 'call') {
+    // A line's first block continues a call block: a 'user' seed (a callee's
+    // args, a job's) or a 'set' cell (an agent's birth equipment — the law
+    // and the granted cells land ON the new line before any word does). A
+    // sys_set act also lays a set over its own call block — the birth ref
+    // tells them apart: a spawn binds the site's name BEFORE the equipment.
+    if (
+      site?.type === 'call' &&
+      ((b.type === 'user' && b.by !== 'user') || (b.type === 'set' && nameOf.has(site.hash)))
+    ) {
       const scr: Screen = {
         id: site.hash,
         tool: String(site.payload?.name ?? b.by),
-        parent: home.get(site.hash) ?? 'main',
+        parent: home.get(site.hash) ?? 'berry',
         done: false,
       }
       // The birth ref may precede the seed (spawn refs, then steps): the
@@ -91,14 +99,14 @@ export function screensOf(blocks: Block[]): Screens {
       continue
     }
 
-    let where = p ? home.get(p) : 'main'
+    let where = p ? home.get(p) : 'berry'
     if (where === undefined) {
       // The replayed tail was clipped mid-line: group strays by author so
       // they land on a screen instead of littering berry's own.
       const owner = b.by === 'user' || b.by === 'berry' || b.by === 'core' || b.by === 'port'
-      where = owner ? 'main' : `lost:${b.by}`
+      where = owner ? 'berry' : `lost:${b.by}`
       if (!owner && !all.has(where))
-        all.set(where, { id: where, tool: b.by, parent: 'main', done: false })
+        all.set(where, { id: where, tool: b.by, parent: 'berry', done: false })
     }
     put(where, b)
 

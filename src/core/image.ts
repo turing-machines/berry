@@ -149,6 +149,21 @@ const entryOf = (tape: TapeReader, b: Block, hops: number): Entry => {
   return { value: value ?? null, ...(attached ? { at: attached } : {}), from: b.hash }
 }
 
+/**
+ * The text standing at a block, for a reader that needs prose: what the
+ * tape speaks (a string payload, a data block's decoded bytes) — and a
+ * SET block speaks its string value: a cell key is a legal address for a
+ * standing text (an agent's law may live in a cell), and the fold and the
+ * resolver already agree the key names its nearest set block.
+ */
+const textAt = (tape: TapeReader, at: Hash): string | undefined => {
+  const t = tape.text(at)
+  if (t !== undefined) return t
+  const b = tape.get(at)
+  const v = (b?.payload as { value?: unknown } | null)?.value
+  return b?.type === 'set' && typeof v === 'string' ? v : undefined
+}
+
 /** Apply one set block — a cell — to an image. */
 const cell = (tape: TapeReader, img: Image, b: Block): void => {
   const { key, value, at } = b.payload as { key?: unknown; value?: unknown; at?: unknown }
@@ -167,8 +182,8 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
       const addr = typeof at === 'string' && at !== '' ? at : undefined
       const target = addr ? resolve(tape, addr, b.hash) : undefined
       const text =
-        (target ? tape.text(target) : undefined) ??
-        (b.parents[1] ? tape.text(b.parents[1]) : undefined)
+        (target ? textAt(tape, target) : undefined) ??
+        (b.parents[1] ? textAt(tape, b.parents[1]) : undefined)
       if (text !== undefined) img.system.set(key, text)
       else img.system.delete(key)
     }

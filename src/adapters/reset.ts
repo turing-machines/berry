@@ -11,15 +11,20 @@ import { join } from 'node:path'
  * the file, so any prefix is a closed DAG — and everything else is
  * DERIVED from what survives: durable names replay from the surviving ref
  * blocks at the next load (they are content, no sidecar to mend), the head
- * table shrinks to main at the chosen block — other lines survive as
- * content, findable by their birth refs — and blobs unreachable from
- * surviving data blocks are swept. The caller rebuilds the in-memory world
+ * table shrinks to the root line at the chosen block — other lines
+ * survive as content, findable by their birth refs — and blobs unreachable
+ * from surviving data blocks are swept. The caller rebuilds the in-memory world
  * from the files afterwards; a display rebuilds from the port's fresh
  * snapshot. Nothing holds state the file does not.
+ *
+ * `root` is the reset vector — the fixed line name the machine opens at
+ * power-on: wiring configuration, like a CPU's boot address, so the
+ * operator states it here rather than the file remembering it.
  */
 export function resetTape(
   file: string,
   at: string,
+  root = 'berry',
 ): { kept: number; dropped: number; swept: number } {
   const lines = readFileSync(file, 'utf8')
     .split('\n')
@@ -42,14 +47,14 @@ export function resetTape(
   writeFileSync(tmp, lines.slice(0, cut + 1).join('\n') + '\n')
   renameSync(tmp, file)
 
-  // The register file: main moves to the chosen block and the eye is
-  // dropped — the machine re-derives a conservative one from the surviving
-  // log at its next start. Every other head dies with the rewind — those
-  // lines survive as content, reachable by the birth refs the surviving
-  // log still carries — and the run table empties with them: a rewound
-  // world owes no deliveries.
+  // The register file: the root line moves to the chosen block and the
+  // eyes are dropped — the machine re-derives conservative ones from the
+  // surviving log at its next start. Every other head dies with the
+  // rewind — those lines survive as content, reachable by the birth refs
+  // the surviving log still carries — and the run table empties with
+  // them: a rewound world owes no deliveries.
   const rtmp = `${file}.regs.${process.pid}.tmp`
-  writeFileSync(rtmp, JSON.stringify({ heads: { main: at } }, null, 2) + '\n')
+  writeFileSync(rtmp, JSON.stringify({ heads: { [root]: at } }, null, 2) + '\n')
   renameSync(rtmp, `${file}.regs`)
 
   // The blobs: mark from surviving data blocks, sweep everything else.

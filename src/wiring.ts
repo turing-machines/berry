@@ -85,7 +85,7 @@ export function createBerry(
   // into its home as plain files, and boot lands whatever lies there on
   // the tape — put, ref, set. Everything after this, the machine grows itself.
   const seedDir = materializeSeed(new URL('../seed', import.meta.url).pathname, home)
-  const seeded = boot(machine.main, readSeed(seedDir))
+  const seeded = boot(machine.root, readSeed(seedDir))
 
   // Runs the last process left in flight re-step now: the register file
   // holds what is still owed, and a restart pays it.

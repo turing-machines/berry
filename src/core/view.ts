@@ -18,8 +18,8 @@ export type Budgets = {
   turnSteps: number // steps a turn may take
   toolSteps: number // steps a called tool may take
   depth: number // call nesting
-  jobs: number // detached jobs alive at once
-  graces: number // challenges of a detached run's workless silence before it delivers
+  jobs: number // peripheral jobs alive at once
+  lines: number // lines this machine steps at once, the root included
 }
 
 export const BUDGETS: Budgets = {
@@ -31,7 +31,7 @@ export const BUDGETS: Budgets = {
   toolSteps: 64,
   depth: 4,
   jobs: 8,
-  graces: 1,
+  lines: 8,
 }
 
 export const clip = (text: string, hash: Hash, budget: number): string =>

@@ -149,7 +149,7 @@ the screen follows.
 "surface"]`; absent means model-only. A tool visible to `surface` answers
 screen events directly: an event whose action is `{"call": "name", "args":
 {...}}` is executed by the port through the core's dispatch — no model
-step runs, the call and result blocks ARE the act's record on the main
+step runs, the call and result blocks ARE the act's record on the root
 line (no message doubles it), and args are the event's `data` overridden
 by explicit `args`. The machine sees the pair in its window on its next
 turn; a FAULTED result is unseen input under the reactive law, so the wake
@@ -243,7 +243,7 @@ whose first parent is a `call` block — which opens a line; a `result`
 carrying that call's id completes it. When the replayed tail clips a branch,
 the display **backfills**: missing first-parents of agent-owned blocks (and
 of seeds) are fetched by hash through the port until the line reaches its
-call site — the main line's own past is deliberately excluded, that is what
+call site — the root line's own past is deliberately excluded, that is what
 paging is for. Code-bodied calls (`bash` and friends) run on the peripheral
 without a branch and correctly stay inline — not every tool deserves a
 screen, exactly as not every process gets a terminal.

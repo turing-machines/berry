@@ -2,11 +2,12 @@ import type { Block } from './block.ts'
 import type { Branch } from './tape.ts'
 
 /**
- * Genesis: the reset vector. The only thing baked into the machine is the
- * systool interfaces — the declarations of its own operations. Everything
- * else a fresh machine runs arrives from the seed directory on disk: plain
- * files anyone can edit, landed on the tape by boot through the machine's
- * own three gestures, in this order:
+ * Genesis: what fills a fresh machine. The only thing baked into the
+ * machine is the systool interfaces — the declarations of its own
+ * operations. The machine merely opens the line at its reset vector (a
+ * fixed name, like a CPU's boot address); boot lands the seed directory
+ * — plain files anyone can edit — on that line through the machine's own
+ * gestures, in this order:
  *
  *   1. IN — each seed text file crosses to the tape as a data block, a
  *      root line of its own: bytes in the blob store, the block a reference.
@@ -17,6 +18,11 @@ import type { Branch } from './tape.ts'
  *      text under system/ becomes the thin cell "system/<name>"
  *      {at: "text/<name>"} — the standing text resolves through the name
  *      at every fold.
+ *
+ * So the first agent is born the way every agent is born — by cells
+ * landing on its line, the system cell making it steppable — and no line
+ * is special: the birth is readable on the tape, and the seed, not the
+ * machine, decides who wakes to the first word.
  *
  * The name is the seam. Editing a seed file and restarting brings it in
  * again and re-binds; every cell holds the name and follows — the same late binding
@@ -62,13 +68,20 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_spawn: {
     description:
-      'Run whatever lies at an address, detached: return at once. Text opening with #! runs once on the peripheral; any other text steps on a fresh line of its own. The run is a named branch — sys_read(name) watches it live — and its reply arrives later as a message that wakes this line.',
+      "Run whatever lies at an address, detached: return at once. Text opening with #! is a JOB — one run on the peripheral; its result delivers as a message and its line closes. Any other text is born as an AGENT: a named line this machine steps — the args land as its opening message and earn its first turn; each turn's final reply delivers as a message; between turns it WAITS, woken by any block landing on its line (sys_out(at, to: name), a spawn delivering there, a reply); it lives until sys_end. Either way sys_read(name) watches the line live.",
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
-      args: 'optional: the arguments object, delivered as the opening message',
-      name: 'optional: a durable name for the run; defaults to <address>@<call site>, and a taken name is qualified the same way — the ack states the name that stands',
+      args: 'optional: the arguments object, delivered as the opening message (and as environment variables to a job)',
+      name: "optional: a durable name for the line; defaults to <address>@<call site>. A closed line's name re-binds — the respawn is its next incarnation; only a LIVING line's name is qualified with the site, and the ack states the name that stands",
       deliver:
-        'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — sys_read it by name; an existing line name delivers onto that line, for its observers',
+        'optional: where each reply lands as a message — a living line\'s name; "none" for silence (sys_read it by name); omitted, replies come to the line that spawned it',
+    },
+  },
+  sys_end: {
+    description:
+      'End an agent: its line closes — the name re-binds to the finished work, the head retires — and nothing further will arrive from it; the content stays on the tape forever. Bare (no name) ends YOUR OWN line after this turn: the final reply still delivers. A reply without calls only ends a turn; ending a life is this act.',
+    params: {
+      name: 'optional: the agent to end; omit to end your own line',
     },
   },
   sys_in: {
@@ -80,10 +93,11 @@ export const SYSTOOLS: Record<string, unknown> = {
     },
   },
   sys_out: {
-    description: "Write a block's bytes OUT of the tape to a peripheral address.",
+    description:
+      'Write a block\'s bytes OUT of the tape to a peripheral address — or into a living line: "to" naming a line lands the block on it as a quote, and whatever reads that line receives the text (an agent on its next turn, an observer at the act).',
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
-      to: 'the peripheral address to write to',
+      to: "the peripheral address to write to, or a living line's name to write into it",
     },
   },
 }
@@ -108,8 +122,8 @@ const textName = (key: string) => `text/${key.split('/').pop()}`
  * so far is the core's own — whatever the machine or the user has amended
  * about itself is never touched. Returns the number of blocks written.
  */
-export function boot(main: Branch, seed: Seed[]): number {
-  const tape = main.tape
+export function boot(root: Branch, seed: Seed[]): number {
+  const tape = root.tape
   const blobs = tape.blobs
   if (!blobs) throw new Error('boot needs a tape with a blob store — seed texts are data blocks')
 
@@ -117,7 +131,7 @@ export function boot(main: Branch, seed: Seed[]): number {
   // name. The core may update only what it alone has written — and only
   // when the seed actually changed.
   const history = new Map<string, { by: Set<string>; latest: Block }>()
-  for (const b of tape.chain(main.tip)) {
+  for (const b of tape.chain(root.tip)) {
     if (b.type !== 'set' || typeof b.payload?.key !== 'string') continue
     const key = b.payload.key
     const h = history.get(key)
@@ -157,7 +171,7 @@ export function boot(main: Branch, seed: Seed[]): number {
     const same = (b: Block) =>
       JSON.stringify(b.payload.value) === JSON.stringify(value) && b.payload.at == null
     if (!writable(`tools/${name}`, same)) continue
-    main.append('set', { key: `tools/${name}`, value }, 'core')
+    root.append('set', { key: `tools/${name}`, value }, 'core')
     written++
   }
 
@@ -181,7 +195,7 @@ export function boot(main: Branch, seed: Seed[]): number {
 
   // Step 2 — REF: bind each name to the block just brought in.
   for (const p of ins) {
-    main.append('ref', { name: p.name, at: p.at }, 'core')
+    root.append('ref', { name: p.name, at: p.at }, 'core')
     written++
   }
 
@@ -199,9 +213,9 @@ export function boot(main: Branch, seed: Seed[]): number {
       const at = tape.names.get(name)
       if (!at) continue // another's name, and gone — nothing to attach
       const payload = { key: s.key, ...(s.value !== undefined ? { value: s.value } : {}), at: name }
-      main.merge('set', payload, 'core', at)
+      root.merge('set', payload, 'core', at)
     } else {
-      main.append('set', { key: s.key, value }, 'core')
+      root.append('set', { key: s.key, value }, 'core')
     }
     written++
   }

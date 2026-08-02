@@ -63,19 +63,23 @@ export class Tape implements TapeReader {
    */
   readonly heads = new Map<string, Hash>()
   /**
-   * The eye: the newest main block the machine's latest turn had in view —
-   * its own statement of coverage, a register beside the heads. Persisted
-   * so a restart never re-earns a turn over a line already covered; the
-   * reactive law reads it, the view build moves it.
+   * The eyes: per agent, the newest block of its line that its latest turn
+   * had in view — the line's own statement of coverage, a register beside
+   * the heads. Persisted so a restart never re-earns a turn over a line
+   * already covered; the reactive law reads it, and it moves only when a
+   * turn ENDS — a turn a crash cut short left its input unseen, so the
+   * next start replays it from the tape.
    */
-  private eye: Hash | undefined
+  private readonly eyes = new Map<string, Hash>()
   /**
-   * The run table: detached runs still owing their delivery — each name to
-   * its call site, a register beside the heads and the eye. A spawn records
-   * its run here; only the delivery LANDING ON THE TAPE clears it, so a
-   * restart re-steps whatever remains. At least once, never a lost reply:
-   * a crash between the delivery and the clearing costs one redundant
-   * delivery, never a promise the tape cannot keep.
+   * The run table: peripheral jobs still owing their delivery — each name
+   * to its call site, a register beside the heads and the eyes. A code
+   * spawn records its job here; only the delivery LANDING ON THE TAPE
+   * clears it, so a restart re-runs whatever remains. At least once, never
+   * a lost reply: a crash between the delivery and the clearing costs one
+   * redundant delivery, never a promise the tape cannot keep. (Stepped
+   * lines need no such table: their debt is unseen input past their eye,
+   * replayed from the tape itself.)
    */
   readonly runs = new Map<string, Hash>()
   /**
@@ -122,7 +126,9 @@ export class Tape implements TapeReader {
     for (const [name, at] of Object.entries(regs?.heads ?? {})) {
       if (this.byHash.has(at)) this.heads.set(name, at)
     }
-    if (regs?.saw && this.byHash.has(regs.saw)) this.eye = regs.saw
+    for (const [name, at] of Object.entries(regs?.saw ?? {})) {
+      if (typeof at === 'string' && this.byHash.has(at)) this.eyes.set(name, at)
+    }
     for (const [name, at] of Object.entries(regs?.runs ?? {})) {
       if (typeof at === 'string' && this.byHash.has(at)) this.runs.set(name, at)
     }
@@ -142,27 +148,31 @@ export class Tape implements TapeReader {
    * the finished tip before the head goes.
    */
   dropHead(name: string): void {
-    if (this.heads.delete(name)) this.persist()
+    // The eye retires with the head: an eye is coverage of a line that may
+    // still advance, and a closed line never will.
+    const had = this.heads.delete(name)
+    const eyed = this.eyes.delete(name)
+    if (had || eyed) this.persist()
   }
 
-  /** The eye — where the machine's coverage of main stands. */
-  get saw(): Hash | undefined {
-    return this.eye
+  /** An agent's eye — where its coverage of its own line stands. */
+  sawOf(line: string): Hash | undefined {
+    return this.eyes.get(line)
   }
 
-  /** Move the eye; persisted immediately, beside the heads. */
-  setSaw(at: Hash): void {
-    this.eye = at
+  /** Move an agent's eye; persisted immediately, beside the heads. */
+  setSaw(line: string, at: Hash): void {
+    this.eyes.set(line, at)
     this.persist()
   }
 
-  /** Record a run in flight; persisted immediately, beside the heads. */
+  /** Record a job in flight; persisted immediately, beside the heads. */
   setRun(name: string, site: Hash): void {
     this.runs.set(name, site)
     this.persist()
   }
 
-  /** Clear a run whose delivery is on the tape; persisted immediately. */
+  /** Clear a job whose delivery is on the tape; persisted immediately. */
   dropRun(name: string): void {
     if (this.runs.delete(name)) this.persist()
   }
@@ -170,7 +180,7 @@ export class Tape implements TapeReader {
   private persist(): void {
     this.registers?.save({
       heads: Object.fromEntries(this.heads),
-      ...(this.eye ? { saw: this.eye } : {}),
+      ...(this.eyes.size ? { saw: Object.fromEntries(this.eyes) } : {}),
       ...(this.runs.size ? { runs: Object.fromEntries(this.runs) } : {}),
     })
   }
