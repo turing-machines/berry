@@ -109,7 +109,7 @@ export type Voice = {
 // A realtime model converses well and works badly (the proven scar), so the
 // working tools never ride the line: the session holds exactly one hand, and
 // it routes the ask to the machine — whose reply is dressed back to be
-// spoken. The hand is the ABI of being a voice and stays in the driver; the
+// spoken. The hand is the contract of being a voice and stays in the driver; the
 // PERSONA is the call tool's text on the tape — never a constant here.
 
 const BYE: VoiceTool = {
@@ -250,11 +250,13 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
    * A call line that ended closes like a finished run: the name re-binds
    * to the line's tip — reading by name keeps working — and the head
    * retires, for a line that will never advance again holds no promise.
+   * The closing ref is authored by the line's own name — the structural
+   * signature every reader recognizes closure by, machine and port alike.
    */
   const closeLine = (lineName: string) => {
     const tip = machine.tape.heads.get(lineName)
     if (!tip) return
-    new Branch(machine.tape, tip, lineName).append('ref', { name: lineName, at: tip }, 'port')
+    new Branch(machine.tape, tip, lineName).append('ref', { name: lineName, at: tip }, lineName)
     machine.tape.dropHead(lineName)
   }
 

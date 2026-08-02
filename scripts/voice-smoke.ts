@@ -343,6 +343,11 @@ door.decline()
 // main, then a closing ref re-binds the name and the head retires.
 const closing = tape.blocks.at(-1)!
 assert.equal(closing.type, 'ref', 'the declined line closes — the name outlives the head')
+assert.equal(
+  closing.by,
+  String(closing.payload.name),
+  'the line signs its own closing — the one signature every reader recognizes',
+)
 assert.ok(!tape.heads.has(String(closing.payload.name)), 'the dead line holds no head')
 const declined = tape.blocks.at(-2)!
 assert.equal(declined.type, 'result')

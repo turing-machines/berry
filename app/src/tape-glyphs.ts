@@ -32,11 +32,28 @@ export const oneLine = (v: unknown, n: number) =>
     .trim()
     .slice(0, n)
 
+/**
+ * The core's one liveness rule, mirrored for the display plane: a set
+ * block leaves its key ALIVE when it carries a value, an address, or a
+ * set-time pin (the merge's second parent); bare of all three it is a
+ * clearing. A grant or a bare link ({key, at}) is a live cell — a
+ * projection deciding by `value == null` alone renders a grant as a
+ * clearing, lying about the image.
+ */
+export const aliveCell = (b: Block): boolean => {
+  const { value, at } = (b.payload ?? {}) as { value?: unknown; at?: unknown }
+  return value != null || (typeof at === 'string' && at !== '') || (b.parents?.length ?? 0) > 1
+}
+
 export function summary(b: Block): string {
   const p = b.payload
   if (b.type === 'call') return `${p?.name}(${oneLine(p?.args ?? '', 70)})`
-  if (b.type === 'result') return `${p?.name} ← ${oneLine(p?.output ?? '', 70)}`
-  if (b.type === 'set') return `${p?.key}${p?.value == null ? ' (cleared)' : ''}`
+  if (b.type === 'result')
+    return `${p?.name} ← ${oneLine(p?.output ?? (b.parents.length > 1 ? '(speaks its merge)' : ''), 70)}`
+  if (b.type === 'set')
+    return `${p?.key}${
+      aliveCell(b) ? (p?.value == null && p?.at ? ` → ${p.at}` : '') : ' (cleared)'
+    }`
   if (b.type === 'ref') return `${p?.name} → ${String(p?.at ?? '').slice(0, 8)}`
   if (b.type === 'data') return `${p?.media ?? 'bytes'}, ${p?.size ?? '?'} b`
   return oneLine(p, 90)

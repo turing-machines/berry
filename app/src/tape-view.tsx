@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native'
 
@@ -59,6 +61,41 @@ export function TapeView({
   const feed = useRef<FeedHandle>(null)
   const graph = useRef<TapeGraphHandle>(null)
   const shell = useRef<View>(null)
+
+  // The drawer rides behind a draggable separator — the same split gesture
+  // the chat's two panes use — remembered as its own fraction of the window.
+  const winW = useWindowDimensions().width
+  const [ratio, setRatio] = useState(() => {
+    const v = Number((globalThis as any).localStorage?.getItem('berry.tape.split'))
+    return Number.isFinite(v) && v >= 0.2 && v <= 0.8 ? v : 0.35
+  })
+  const [dragging, setDragging] = useState(false)
+  const sideWidth = Math.round(winW * ratio)
+  const startW = useRef(0)
+  const widthRef = useRef(sideWidth)
+  widthRef.current = sideWidth
+  const ratioRef = useRef(ratio)
+  ratioRef.current = ratio
+  const sep = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 2,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          startW.current = widthRef.current
+          setDragging(true)
+        },
+        onPanResponderMove: (_e, g) =>
+          setRatio(Math.min(Math.max((startW.current - g.dx) / winW, 0.2), 0.8)),
+        onPanResponderRelease: () => {
+          setDragging(false)
+          ;(globalThis as any).localStorage?.setItem('berry.tape.split', String(ratioRef.current))
+        },
+        onPanResponderTerminate: () => setDragging(false),
+      }),
+    [winW],
+  )
 
   // Fullscreen is the graph alone — the filter bar and the docked drawer
   // step aside; on the web the browser itself goes fullscreen with it,
@@ -329,11 +366,19 @@ export function TapeView({
           follow={live}
         />
         )}
-        {wide && !(view === 'graph' && full) && drawer()}
+        {wide && !(view === 'graph' && full) && sel && (
+          <>
+            <View style={s.handle} {...sep.panHandlers}>
+              <View style={s.handleBar} />
+            </View>
+            {drawer({ width: sideWidth, borderLeftWidth: 0 })}
+          </>
+        )}
       </View>
 
       {!wide && sel && <View style={s.overlay}>{drawer(s.drawerFill)}</View>}
 
+      {dragging && <View style={s.shield} />}
     </View>
   )
 }
@@ -486,6 +531,23 @@ const s = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: C.bg,
+  },
+
+  handle: {
+    width: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: C.bg,
+    ...(Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null),
+  },
+  handleBar: { width: 2, borderRadius: 1, height: '100%', backgroundColor: C.border },
+  shield: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    ...(Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null),
   },
 
   jump: {

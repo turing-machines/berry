@@ -483,7 +483,12 @@ the finished tip — reading by name keeps meeting the newest work — and the
 head retires, for a head is the machine's promise that a line may still
 advance, and a delivered run never will. Content outlives state; the
 register file holds only the living. An ended call line closes the same
-way, at the port. And a taken run name never faults: it is qualified with
+way, at the port. The closing act's signature is structural — the newest
+ref binding the name is authored by the name itself — and LIVENESS IS
+READABLE: sys_read states, at every read of a line, whether it is live
+(the head stands) or closed (nothing further will arrive), because the
+closing ref is the tip's child, invisible to a backward walk, and a
+reader told "done" only once can misread it once and then wait forever. And a taken run name never faults: it is qualified with
 the site — models reuse memorable names, and a refusal whose recovery is
 mechanical is a refusal the machine absorbs — the ack states the name that
 stands. A reply aimed at a line that closed meanwhile falls back to main.
@@ -549,9 +554,9 @@ every reform pinned as an assertion.
 3. **Admission rule shape.** Per-ref ACLs? Capability entries? Undecided.
 4. **Multi-process.** One writer per tape is law; the mailbox serializes one
    machine. The cross-machine shape — several cores, one world — is open.
-5. **The prose ABI.** The seed is interpreted by the model itself; replacing
-   the model can shift the machine's semantics. How is a system prompt
-   tested against a model?
+5. **The prose contract.** The seed is interpreted by the model itself;
+   replacing the model can shift the machine's semantics. How is a system
+   prompt tested against a model?
 6. **Secrets.** An append-only tape cannot forget; redaction happens at the
    boundary or not at all. What encryption or expiry discipline the tape and
    blobs need is undecided.

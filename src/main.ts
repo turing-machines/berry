@@ -83,8 +83,16 @@ function print(b: Block) {
     console.log(dim(`  → ${b.payload.name}(${short(b.payload.args, 60)})`))
   else if (b.type === 'result')
     console.log(dim(`  ← ${short(b.payload.output ?? quoted(b), 100)}`))
-  else if (b.type === 'set') console.log(dim(`  ⊕ ${b.payload.key}`))
-  else if (b.type === 'ref') console.log(dim(`  ⊗ ${b.payload.name} → ${b.payload.at}`))
+  else if (b.type === 'set') {
+    // Cleared-ness mirrors the core's one liveness rule: value, address,
+    // or set-time pin keeps the cell alive — a grant ({key, at}) is live.
+    const { key, value, at } = b.payload ?? {}
+    const live =
+      value != null || (typeof at === 'string' && at !== '') || (b.parents?.length ?? 0) > 1
+    console.log(
+      dim(`  ${live ? '⊕' : '⊖ cleared'} ${key}${live && value == null && at ? ` → ${at}` : ''}`),
+    )
+  } else if (b.type === 'ref') console.log(dim(`  ⊗ ${b.payload.name} → ${b.payload.at}`))
 }
 
 await new Promise<void>((resolve) => (onState = resolve))

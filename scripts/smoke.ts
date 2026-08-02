@@ -1002,6 +1002,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
   const rmain = new Branch(rt, undefined, 'main')
   rmain.append('user', 'go', 'user')
   rmain.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
+  rmain.append('set', { key: 'tools/sys_read', value: { description: 'read' } }, 'berry')
   const fin = rmain.append('assistant', 'You are a finisher. Say finish-ok.', 'berry')
   rmain.append('ref', { name: 'agent/fin', at: fin.hash }, 'berry')
   const site = rmain.append(
@@ -1051,6 +1052,17 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
         }
       }
       if (phase === 3) return { text: 'respawned', calls: [] }
+      if (phase === 4) {
+        phase = 5
+        return {
+          text: '',
+          calls: [
+            { id: 'rd1', tool: 'sys_read', args: JSON.stringify({ at: 'fin-job' }) },
+            { id: 'rd2', tool: 'sys_read', args: JSON.stringify({ at: 'main' }) },
+          ],
+        }
+      }
+      if (phase === 5) return { text: 'checked', calls: [] }
       return { text: 'noted', calls: [] } // main, woken by the deliveries
     },
   }
@@ -1115,6 +1127,26 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     String(reborn.get(reborn.names.get(q)!)!.payload),
     'finish-ok',
     'its name re-bound to its own finished tip',
+  )
+
+  // Liveness is READABLE: a closed line states its closure at every read
+  // â€” the closing ref is the tip's child, invisible to a backward walk,
+  // so without the statement a reader waiting on a finished run would
+  // wait forever â€” and a live head states that it may still advance.
+  rm.main.append('user', 'check', 'user')
+  phase = 4
+  await rm.turn()
+  const rd1 = reborn.blocks.find((b) => b.type === 'result' && b.payload?.id === 'rd1')!
+  assert.match(
+    String(rd1.payload.output),
+    /^\[line "fin-job" is CLOSED â€” it ended and will never advance/,
+    'reading a finished run says so, on every read',
+  )
+  const rd2 = reborn.blocks.find((b) => b.type === 'result' && b.payload?.id === 'rd2')!
+  assert.match(
+    String(rd2.payload.output),
+    /^\[line "main" is LIVE/,
+    'reading a live line says it may still advance',
   )
 }
 

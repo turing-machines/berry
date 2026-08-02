@@ -37,7 +37,7 @@ const K_MAX = 3
 const MAIN_EDGE = '#c9d2dd'
 const WEB = Platform.OS === 'web'
 
-type Node = { b: Block; x: number; y: number; col: number; color: string }
+type Node = { b: Block; x: number; y: number; row: number; col: number; color: string }
 type Edge = { from: Node; to: Node; merge: boolean; color: string; off: number }
 type XF = { x: number; y: number; k: number }
 
@@ -94,6 +94,7 @@ export const TapeGraph = forwardRef<
       const col = colOf.get(id) ?? 0
       return {
         b,
+        row: i,
         col,
         x: PAD_X + col * COL,
         y: PAD_Y + i * ROW,
@@ -206,24 +207,35 @@ export const TapeGraph = forwardRef<
     },
   }))
 
-  // ── Gestures: a still finger is a tap (the nodes take it); a moving one
-  // pans; two fingers pinch about their midpoint. Deltas are incremental,
-  // so pinch→pan handoffs never jump.
+  // ── Gestures: the canvas owns every touch. A still finger is a tap —
+  // resolved by our own hit test against the pills (SVG onPress rides a
+  // Touchable the web renderer no longer has); a moving one pans; two
+  // fingers pinch about their midpoint. Deltas are incremental, so
+  // pinch→pan handoffs never jump.
   const last = useRef({ dx: 0, dy: 0 })
   const pinch = useRef<{ dist: number; mid: { x: number; y: number }; v: XF } | null>(null)
+  const tap = useRef(false)
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
   const pan = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) + Math.abs(g.dy) > 4,
+        onStartShouldSetPanResponder: () => true,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
           last.current = { dx: 0, dy: 0 }
           pinch.current = null
+          tap.current = true
+          ;(host.current as any)?.measureInWindow?.((px: number, py: number) => {
+            origin.current = { px, py }
+          })
         },
         onPanResponderMove: (e, g) => {
           const t = e.nativeEvent.touches
           if (t.length >= 2) {
+            tap.current = false
             const [a, b] = [t[0]!, t[1]!]
             const dist = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY)
             const mid = {
@@ -240,13 +252,24 @@ export const TapeGraph = forwardRef<
             }
           } else {
             pinch.current = null
+            if (Math.abs(g.dx) + Math.abs(g.dy) > 4) tap.current = false
             const v = vref.current
             apply({ ...v, x: v.x + g.dx - last.current.dx, y: v.y + g.dy - last.current.dy })
           }
           last.current = { dx: g.dx, dy: g.dy }
         },
+        onPanResponderRelease: (e, g) => {
+          if (!tap.current || Math.abs(g.dx) + Math.abs(g.dy) > 6) return
+          const v = vref.current
+          const wx = (e.nativeEvent.pageX - origin.current.px - v.x) / v.k
+          const wy = (e.nativeEvent.pageY - origin.current.py - v.y) / v.k
+          const hit = nodesRef.current.find(
+            (n) => Math.abs(wx - n.x) <= NODE_W / 2 + 4 && Math.abs(wy - n.y) <= NODE_H / 2 + 4,
+          )
+          onSelect(hit ? (hit.b.hash === selectedRef.current ? null : hit.b.hash) : null)
+        },
       }),
-    [apply],
+    [apply, onSelect],
   )
 
   // Web wheel: scroll pans, ⌘/ctrl-scroll (and the trackpad pinch, which
@@ -280,7 +303,6 @@ export const TapeGraph = forwardRef<
           width={bounds.x1 - bounds.x0 + 8000}
           height={bounds.y1 - bounds.y0 + 8000}
           fill="url(#dots)"
-          onPress={() => onSelect(null)}
         />
         {nodes.length > 0 && exhausted && (
           <SvgText
@@ -300,12 +322,42 @@ export const TapeGraph = forwardRef<
           const y1 = e.from.y + NODE_H / 2
           const x2 = e.to.x + e.off
           const ay = e.to.y - NODE_H / 2 - 7
-          const bow = x1 === x2 && ay - y1 > ROW * 1.2 ? (e.from.col === 0 ? -46 : 46) : 0
-          const dy = Math.min(120, Math.max(10, (ay - y1) * 0.4))
-          const d =
-            x1 === x2 && !bow
-              ? `M ${x1} ${y1} L ${x2} ${ay}`
-              : `M ${x1} ${y1} C ${x1 + bow} ${y1 + dy} ${x2 + bow} ${ay - dy} ${x2} ${ay}`
+          // Routing: an edge never crosses a pill it does not touch. Every
+          // row holds exactly one node, so a column is checkable in one
+          // sweep; the long run goes down the child's column when that is
+          // clear, else the parent's, else the gutter beside the child —
+          // gutters hold no pills by construction. The horizontal jogs
+          // happen inside the first and last row gaps, above and below any
+          // pill. A clear straight path stays a straight path.
+          let d: string
+          if (e.to.row - e.from.row <= 1) {
+            d =
+              x1 === x2
+                ? `M ${x1} ${y1} L ${x2} ${ay}`
+                : `M ${x1} ${y1} C ${x1} ${y1 + (ay - y1) * 0.6} ${x2} ${ay - (ay - y1) * 0.6} ${x2} ${ay}`
+          } else {
+            let childBlocked = false
+            let parentBlocked = false
+            for (let k = e.from.row + 1; k < e.to.row; k++) {
+              if (nodes[k]!.col === e.to.col) childBlocked = true
+              if (nodes[k]!.col === e.from.col) parentBlocked = true
+            }
+            const xt = !childBlocked
+              ? x2
+              : !parentBlocked
+                ? x1
+                : x2 +
+                  (x1 === x2 ? (e.to.col === 0 ? -1 : 1) : Math.sign(x1 - x2)) * (COL / 2) +
+                  ((e.to.b.hash.charCodeAt(0) % 5) - 2) * 2
+            const parts = [
+              xt === x1
+                ? `M ${x1} ${y1} L ${xt} ${y1 + 20}`
+                : `M ${x1} ${y1} C ${x1} ${y1 + 18} ${xt} ${y1 + 2} ${xt} ${y1 + 20}`,
+              `L ${xt} ${ay - 13}`,
+              xt === x2 ? `L ${x2} ${ay}` : `C ${xt} ${ay - 2} ${x2} ${ay - 11} ${x2} ${ay}`,
+            ]
+            d = parts.join(' ')
+          }
           return (
             <G key={`${e.from.b.hash}:${e.to.b.hash}:${e.off}`}>
               <Path
@@ -358,7 +410,6 @@ export const TapeGraph = forwardRef<
                 fill={C.bg}
                 stroke={on ? C.accent : C.border}
                 strokeWidth={on ? 2 : 1}
-                onPress={() => onSelect(on ? null : n.b.hash)}
               />
               <Rect x={left + 8} y={n.y - 9} width={3} height={18} rx={1.5} fill={t.color} />
               <SvgText x={left + 17} y={n.y + 4} fill={t.color} fontSize={11} fontWeight="700" fontFamily={mono}>
@@ -375,7 +426,7 @@ export const TapeGraph = forwardRef<
         })}
       </>
     )
-  }, [nodes, edges, bounds, selected, matched, refsAt, exhausted, onSelect])
+  }, [nodes, edges, bounds, selected, matched, refsAt, exhausted])
 
   const zoomCenter = (f: number) => zoomAt(sizeRef.current.w / 2, sizeRef.current.h / 2, f)
 
@@ -399,7 +450,7 @@ export const TapeGraph = forwardRef<
             <Circle cx="1.2" cy="1.2" r="1.2" fill="#e7eaef" />
           </Pattern>
         </Defs>
-        <Rect width="100%" height="100%" fill={C.bg} onPress={() => onSelect(null)} />
+        <Rect width="100%" height="100%" fill={C.bg} />
         <G transform={`translate(${xf.x.toFixed(2)}, ${xf.y.toFixed(2)}) scale(${xf.k.toFixed(4)})`}>
           {scene}
         </G>

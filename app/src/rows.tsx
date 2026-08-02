@@ -3,6 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './machine'
 import { http } from './net'
+import { aliveCell } from './tape-glyphs'
 import { Md } from './markdown'
 import type { Screen } from './screens'
 import { SurfaceCard, type Action } from './surface'
@@ -158,11 +159,15 @@ function RowBody({
   if (block.type === 'set') {
     // The seed is systool level: core cells never draw.
     if (block.by === 'core') return null
-    const { key, value } = block.payload
+    // Cleared-ness mirrors the core's one liveness rule (aliveCell): a
+    // grant or bare link ({key, at}) is a LIVE cell — its address shows.
+    const { key, value, at } = block.payload
+    const live = aliveCell(block)
     return (
       <Text style={[s.trace, { color: C.accent }]}>
-        {value == null ? '⊖ cleared ' : '⊕ '}
+        {live ? '⊕ ' : '⊖ cleared '}
         {key}
+        {live && value == null && typeof at === 'string' && at !== '' ? ` → ${at}` : ''}
       </Text>
     )
   }

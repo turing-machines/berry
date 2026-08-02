@@ -25,7 +25,7 @@ import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './
  */
 
 /**
- * The calling convention, stated to every callee. Not policy — the ABI of
+ * The calling convention, stated to every callee. Not policy — the law of
  * being called: a reply without tool calls ends the call, and its text is
  * what merges back to the caller. It lives here, not on the tape, because it
  * is the prose form of what the loop below mechanically does (§6).
@@ -953,7 +953,8 @@ export class Machine {
     }
 
     if (name === 'sys_read') {
-      const hash = this.resolve(String(args.at ?? ''), branch.tip)
+      const given = String(args.at ?? '')
+      const hash = this.resolve(given, branch.tip)
       if (hash && this.tape.get(hash)?.type === 'data') this.focusOf(branch).add(hash)
       if (!hash) {
         // A systool is callable but is not tape content — say so, or the model
@@ -969,6 +970,20 @@ export class Machine {
           }. The systools (${[...SYSTOOL_NAMES].join(', ')}) are always callable.`,
         )
       }
+      // Liveness is a fact the machine STATES wherever the model looks — a
+      // closed line must never read like a running one: the closing ref is
+      // the tip's child, invisible to a backward walk, so without this
+      // line a reader waiting on a finished run would wait forever. The
+      // closing act's signature is structural: the newest ref binding the
+      // name is authored by the name itself.
+      let status = ''
+      if (this.tape.heads.has(given)) {
+        status = `[line "${given}" is LIVE — it may still advance; read again for newer blocks]`
+      } else if (this.tape.names.has(given)) {
+        const bound = this.binding(given)
+        if (bound && this.tape.get(bound)?.by === given)
+          status = `[line "${given}" is CLOSED — it ended and will never advance; nothing further will arrive from it]`
+      }
       const out: string[] = []
       const depth = Math.max(0, Number(args.depth ?? 0))
       let i = 0
@@ -982,7 +997,7 @@ export class Machine {
       // The hint carries the whole question — and PINS it by hash: a name
       // resolves to a moving head, and page two of a moving walk is a
       // different walk. The name stays the way to a fresh look.
-      const whole = out.join('\n\n')
+      const whole = (status ? [status, ...out] : out).join('\n\n')
       const from = Math.max(0, Number(args.from ?? 0))
       const page = Math.max(1, this.budgets.block - 200)
       const slice = whole.slice(from, from + page)

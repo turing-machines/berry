@@ -49,7 +49,10 @@ Text runs one of two ways — same resolution, same args, different start:
 - sys_spawn, detached: needs only an address — any durable name or hash
   runs straight from the disk, on its own named branch. sys_read(name)
   watches it live; the reply arrives later as a message. Work that
-  takes minutes is always spawned.
+  takes minutes is always spawned. A "[job done]" delivery is FINAL —
+  the line has closed, nothing further will arrive; a reply that reads
+  unfinished means the run ended early: spawn a continuation, passing
+  what it already produced.
 Addresses: a NAME follows its ref — re-binding upgrades what runs; a
 HASH pins one text forever. A LINE's name (main, a running job, a live
 call) is a head, not a name: it moves only by the line's own steps, and
@@ -77,7 +80,11 @@ Equip, text, bind — the binding last:
    through yours — value and entry point alike — systool cells the same
    way; write a full value only when its schema must diverge from yours.
    No cells, no hands: it would see only itself.
-2. Text: say or put its prompt (either order with equipping).
+2. Text: say or put its prompt (either order with equipping). Write the
+   calling convention into it: words ride WITH tool calls in one step —
+   a reply without calls is its FINAL answer, however unfinished it
+   sounds; an agent that announces a plan and stops has answered with
+   the plan.
 3. Bind: sys_ref("agent/<name>") right after the prompt. That is all —
    no tools cell needed: sys_spawn("agent/<name>", args) runs it.
 The binding SEALS the equipment: everything you set before it, back to
