@@ -246,6 +246,18 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       line.append('set', { key: 'config/voice', value: cfg }, 'port')
   }
 
+  /**
+   * A call line that ended closes like a finished run: the name re-binds
+   * to the line's tip — reading by name keeps working — and the head
+   * retires, for a line that will never advance again holds no promise.
+   */
+  const closeLine = (lineName: string) => {
+    const tip = machine.tape.heads.get(lineName)
+    if (!tip) return
+    new Branch(machine.tape, tip, lineName).append('ref', { name: lineName, at: tip }, 'port')
+    machine.tape.dropHead(lineName)
+  }
+
   /** An unanswered or refused ring folds back the way every call does. */
   const unrung = (output: string) => {
     if (!ring) return
@@ -256,6 +268,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       'port',
       ring.line.tip!,
     )
+    closeLine(ring.lineName)
     ring = undefined
     changed()
   }
@@ -331,8 +344,9 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       session?.close()
       changed()
       // The screen completes: a result on main, second parent the line's
-      // tip — the call folds back the way every callee does (§6).
-      if (line.tip)
+      // tip — the call folds back the way every callee does (§6) — and
+      // the line closes: its words live on under the name, headless.
+      if (line.tip) {
         machine.main.merge(
           'result',
           {
@@ -343,6 +357,8 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
           'port',
           line.tip,
         )
+        closeLine(lineName)
+      }
       say({ type: 'closed', cause, ...(message ? { message } : {}) })
       ws.close()
     }

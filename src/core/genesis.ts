@@ -65,7 +65,7 @@ export const SYSTOOLS: Record<string, unknown> = {
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
       args: 'optional: the arguments object, delivered as the opening message',
-      name: 'optional: a durable name for the run; defaults to <address>@<call site>',
+      name: 'optional: a durable name for the run; defaults to <address>@<call site>, and a taken name is qualified the same way — the ack states the name that stands',
       deliver:
         'optional: "main" (default) delivers the reply and wakes you; "none" runs silent — sys_read it by name; an existing line name delivers onto that line, for its observers',
     },

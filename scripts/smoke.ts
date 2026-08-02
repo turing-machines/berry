@@ -693,7 +693,7 @@ const find = (id: string) => ({
 const sp1 = find('sp1')
 assert.match(sp1.result.payload.output, /spawned "star-job"/)
 assert.equal(sp1.result.parents.length, 1)
-assert.ok(tape.names.get('star-job') && tape.heads.get('star-job'), 'the job is named at birth — a birth ref, and a living head')
+assert.ok(tape.names.get('star-job'), 'the job is named at birth — a birth ref')
 
 // The birth manifest: the table a callee is born with is a fact the
 // machine STATES at the birth — a missing tool is visible right in the
@@ -719,6 +719,17 @@ assert.ok(
 )
 
 await machine.settled()
+
+// The finished runs CLOSED their lines: heads retired — the register file
+// holds only the living — while each name re-bound to its finished tip,
+// so reading by name keeps meeting the newest work.
+for (const n of ['star-job', 'bg-job', 'quiet-job', 'courier-job'])
+  assert.ok(!tape.heads.has(n), `"${n}" retired its head at delivery`)
+assert.equal(
+  String(tape.get(tape.names.get('star-job')!)!.payload),
+  'a verse about stars',
+  'the closing ref re-binds the name to the finished tip',
+)
 
 // The delivery: a QUOTING message from the job — the envelope rides the
 // block, the verse stays where it was said (the run's tip, named by the
@@ -768,7 +779,7 @@ assert.ok(
   'deliver "none" stays silent',
 )
 assert.ok(
-  [...tape.chain(tape.heads.get('quiet-job')!)].some((b) =>
+  [...tape.chain(tape.names.get('quiet-job')!)].some((b) =>
     String(b.payload).includes('a verse about silence'),
   ),
 )
@@ -776,7 +787,7 @@ assert.ok(
 // The ref-only agent ran from the disk: no tools cell anywhere, the ref
 // was the entry point, and its work lives on its named branch.
 assert.ok(
-  [...tape.chain(tape.heads.get('courier-job')!)].some((b) =>
+  [...tape.chain(tape.names.get('courier-job')!)].some((b) =>
     String(b.payload).includes('delivered'),
   ),
   'a bare ref is a complete agent — spawned by name, equipped by its span',
@@ -990,6 +1001,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   const rblobs = new FsBlobStore(rfile + '.blobs')
   const rmain = new Branch(rt, undefined, 'main')
   rmain.append('user', 'go', 'user')
+  rmain.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
   const fin = rmain.append('assistant', 'You are a finisher. Say finish-ok.', 'berry')
   rmain.append('ref', { name: 'agent/fin', at: fin.hash }, 'berry')
   const site = rmain.append(
@@ -1024,10 +1036,21 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     site.hash,
     'the run table survives the restart — a register, not RAM',
   )
+  let phase = 1
   const finisher: Model = {
     id: 'scripted',
-    async complete(input: Context): Promise<StepOutput> {
-      if (input.system.startsWith('You are a finisher')) return { text: 'finish-ok', calls: [] }
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are a finisher')) return { text: 'finish-ok', calls: [] }
+      if (phase === 2) {
+        phase = 3
+        return {
+          text: '',
+          calls: [
+            { id: 'sp9', tool: 'sys_spawn', args: JSON.stringify({ at: 'agent/fin', name: 'fin-job' }) },
+          ],
+        }
+      }
+      if (phase === 3) return { text: 'respawned', calls: [] }
       return { text: 'noted', calls: [] } // main, woken by the deliveries
     },
   }
@@ -1049,10 +1072,14 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     'an inner result is not a completion — the run re-stepped, never delivered its noise',
   )
   assert.equal(rdel.parents.length, 2, 'the delivery merges the run branch')
-  const seeds = [...reborn.chain(reborn.heads.get('fin-job')!)].filter(
+  const seeds = [...reborn.chain(reborn.names.get('fin-job')!)].filter(
     (b) => b.type === 'user' && b.by === 'berry',
   )
   assert.equal(seeds.length, 1, 'the seed is laid once, at birth — a resumed line already holds it')
+
+  // The paid runs closed their lines: heads retired, names re-bound.
+  assert.ok(!reborn.heads.has('fin-job') && !reborn.heads.has('done-job'), 'delivered runs hold no heads')
+  assert.equal(String(reborn.get(reborn.names.get('fin-job')!)!.payload), 'finish-ok')
 
   const ddel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'done-job')!
   assert.equal(ddel.payload.head, '[job done-job done]')
@@ -1066,6 +1093,28 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     JSON.parse(readFileSync(rfile + '.regs', 'utf8')).runs,
     undefined,
     'the register file holds no runs once every debt is paid',
+  )
+
+  // A TAKEN name never faults: models reuse memorable names, and a refusal
+  // whose recovery is mechanical is a refusal the machine absorbs — the
+  // name is qualified with the site, and the ack states what stands.
+  rm.main.append('user', 'again', 'user')
+  phase = 2
+  await rm.turn()
+  await rm.settled()
+  const sp9 = reborn.blocks.find((b) => b.type === 'result' && b.payload?.id === 'sp9')!
+  assert.notEqual(sp9.payload.fault, true, 'reusing a finished run name is not a fault')
+  assert.match(
+    String(sp9.payload.output),
+    /spawned "fin-job@[0-9a-f]{12}"/,
+    'the taken name is qualified with the site — the ack states the name that stands',
+  )
+  const q = String(sp9.payload.output).match(/"(fin-job@[0-9a-f]{12})"/)![1]!
+  assert.ok(!reborn.heads.has(q), 'the second run closed its line too')
+  assert.equal(
+    String(reborn.get(reborn.names.get(q)!)!.payload),
+    'finish-ok',
+    'its name re-bound to its own finished tip',
   )
 }
 

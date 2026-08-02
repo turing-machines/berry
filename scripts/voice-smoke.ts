@@ -339,7 +339,12 @@ assert.ok(
 const rangAgain = await machine.invoke('voice_call', {})
 assert.ok(rangAgain.includes('ringing'), 'the machine can ring again after a call')
 door.decline()
-const declined = tape.blocks.at(-1)!
+// The declined line closes like a finished run: the result folds back on
+// main, then a closing ref re-binds the name and the head retires.
+const closing = tape.blocks.at(-1)!
+assert.equal(closing.type, 'ref', 'the declined line closes — the name outlives the head')
+assert.ok(!tape.heads.has(String(closing.payload.name)), 'the dead line holds no head')
+const declined = tape.blocks.at(-2)!
 assert.equal(declined.type, 'result')
 assert.ok(String(declined.payload.output).includes('declined'), 'the refusal is on the tape')
 assert.equal(connects, 1, 'a declined ring never dialed the vendor')

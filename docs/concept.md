@@ -478,6 +478,16 @@ lost reply — a crash between the delivery and the clearing costs one
 redundant delivery, and a rewind empties the table: a rewound world owes
 no deliveries.
 
+A delivered run CLOSES its line: a closing ref re-binds the run's name to
+the finished tip — reading by name keeps meeting the newest work — and the
+head retires, for a head is the machine's promise that a line may still
+advance, and a delivered run never will. Content outlives state; the
+register file holds only the living. An ended call line closes the same
+way, at the port. And a taken run name never faults: it is qualified with
+the site — models reuse memorable names, and a refusal whose recovery is
+mechanical is a refusal the machine absorbs — the ack states the name that
+stands. A reply aimed at a line that closed meanwhile falls back to main.
+
 ## 11. Non-goals of the waist
 
 Deliberately **not** in the core, because they pass the purity test or belong

@@ -597,10 +597,16 @@ export class Machine {
     const script = code(img.text)
     if (this.live.size >= this.budgets.jobs)
       fault(`the job table is full (${this.live.size} running) — wait for a reply, or spawn less at once`)
+    // Naming reads the caller's INTENT, never faults on a taken name:
+    // models reuse memorable names, and a refusal whose recovery is
+    // mechanical (add a suffix) is a refusal the machine absorbs. A taken
+    // name is qualified with the site — always fresh — and the ack states
+    // the name that stands.
+    const asked = typeof args.name === 'string' && args.name ? args.name : `${given}@${site.slice(0, 12)}`
     const name =
-      typeof args.name === 'string' && args.name ? args.name : `${given}@${site.slice(0, 12)}`
-    if (this.tape.heads.has(name) || this.tape.names.has(name))
-      fault(`"${name}" is already bound — pick a fresh job name`)
+      this.tape.heads.has(asked) || this.tape.names.has(asked)
+        ? `${asked}@${site.slice(0, 12)}`
+        : asked
     const deliver =
       args.deliver == null || args.deliver === 'main'
         ? 'main'
@@ -700,9 +706,14 @@ export class Machine {
     }
     this.live.delete(name)
     try {
+      // A target line that closed while the run worked cannot receive —
+      // the reply falls back to main: never a lost reply.
+      if (deliver !== null && deliver !== 'main' && !this.tape.heads.has(deliver)) deliver = 'main'
       if (deliver === null) {
-        // Nothing owed: the run's register clears with the work itself.
+        // Nothing owed: the run's register clears with the work itself,
+        // and the finished line closes.
         this.tape.dropRun(name)
+        this.closeRun(name, branch.tip!)
         return
       }
       // The delivery is a QUOTING message: the envelope rides the block, the
@@ -727,6 +738,7 @@ export class Machine {
           branch.tip!,
         )
         this.tape.dropRun(name)
+        this.closeRun(name, branch.tip!)
         return
       }
       this.jobInbox.push({ payload: reply, by: name, from: branch.tip! })
@@ -748,9 +760,31 @@ export class Machine {
       for (const m of this.jobInbox.splice(0)) {
         this.main.merge('user', m.payload, m.by, m.from)
         this.tape.dropRun(m.by)
+        this.closeRun(m.by, m.from)
       }
       await this.turnRaw('berry', this.main)
     }).catch(() => {}) // a wake that dies has left its fault block on the line
+  }
+
+  /**
+   * The line's closing act, after its delivery is on the tape: the name
+   * re-binds to the finished tip — reading by name keeps meeting the
+   * newest work — and the head retires: a head is the machine's promise
+   * that a line may still advance, and a delivered run never will.
+   * Content outlives state; the register file holds only the living.
+   */
+  private closeRun(name: string, tip: Hash): void {
+    try {
+      new Branch(this.tape, this.tape.heads.get(name) ?? tip, name).append(
+        'ref',
+        { name, at: tip },
+        name,
+      )
+      this.tape.dropHead(name)
+    } catch {
+      // A refused closing write leaves the head standing — stale state,
+      // never lost content; the line still reads by its head.
+    }
   }
 
   /** Names of detached jobs alive in this process — the operator's guard. */

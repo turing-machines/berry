@@ -134,6 +134,17 @@ export class Tape implements TapeReader {
     this.persist()
   }
 
+  /**
+   * Retire a head: the line is closed — it will never advance again. A
+   * head is the machine's promise that a line may still move; keeping one
+   * for a finished line is a lie in the register file. The line itself is
+   * content, forever: blocks stay, and a closing ref re-binds the name to
+   * the finished tip before the head goes.
+   */
+  dropHead(name: string): void {
+    if (this.heads.delete(name)) this.persist()
+  }
+
   /** The eye — where the machine's coverage of main stands. */
   get saw(): Hash | undefined {
     return this.eye
