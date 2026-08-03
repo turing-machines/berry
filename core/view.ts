@@ -1,6 +1,6 @@
 import type { Block, Hash } from './block.ts'
 import { input } from './image.ts'
-import type { Message, TapeReader } from './ports.ts'
+import type { Args, Message, TapeReader } from './ports.ts'
 
 /**
  * The view: the machine's MMU. Linearizes a branch of the unbounded tape into
@@ -227,6 +227,21 @@ export function messages(
 
 export const stringify = (v: unknown): string =>
   typeof v === 'string' ? v : JSON.stringify(v, null, 2)
+
+/**
+ * What something spawns or runs with — the caller's args read charitably,
+ * total over every shape a model says: an object is named args, a bare
+ * string (JSON or not) is the words themselves, an array is positional,
+ * a scalar speaks as text. The caller's words never silently vanish into
+ * an empty opening — the shape every drop-to-{} bug grew from.
+ */
+export const argsOf = (v: unknown): Args => {
+  const raw = typeof v === 'string' ? tryParse(v) : v
+  if (raw == null) return {}
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'object') return raw as Record<string, unknown>
+  return String(raw)
+}
 
 export const tryParse = (s: string): unknown => {
   try {

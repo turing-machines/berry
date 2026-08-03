@@ -157,13 +157,22 @@ export type Pipe = {
  * The peripheral classical computer. ONE way anything runs on it: open a
  * process — the pipe. A one-shot command and a daemon are the same open;
  * they differ only in when exit() fires. How args reach the process is
- * the peripheral's own dialect — the shell exports them as environment
- * variables, a device reads them directly; stdin, stdout and the end of
+ * the peripheral's own dialect — the shell passes named args as
+ * `--key value` argv pairs and exports them as environment variables
+ * (the two vectors of one execve), a bare string or an array as
+ * positionals; a device reads them directly. stdin, stdout and the end of
  * the process flow through the pipe. No timeout lives here: how long a
  * caller waits is the caller's budget, never the process's law.
  */
+/**
+ * Every shape a caller's args take, total: named (an object — the shell's
+ * `--key value` pairs and environment), positional (an array or a bare
+ * string), never silently empty.
+ */
+export type Args = Record<string, unknown> | unknown[] | string
+
 export interface Peripheral {
-  open(tool: string, text: string, args: Record<string, unknown>, io: PipeIO): Pipe
+  open(tool: string, text: string, args: Args, io: PipeIO): Pipe
   /**
    * DMA in: the bytes at a peripheral address, as base64, with whatever
    * the peripheral knows about them — the media type and display name its

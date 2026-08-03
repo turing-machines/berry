@@ -22,7 +22,7 @@ import { SYSTOOL_NAMES } from '../core/systools.ts'
 import { foldImage, imageAt } from '../core/image.ts'
 import { BUDGETS, closes, messages, spoken } from '../core/view.ts'
 import { Machine } from '../core/machine.ts'
-import type { Model, Context, Peripheral, StepOutput } from '../core/ports.ts'
+import type { Args, Model, Context, Peripheral, StepOutput } from '../core/ports.ts'
 import { Branch, Tape } from '../core/tape.ts'
 
 /**
@@ -60,7 +60,7 @@ const until = async (cond: () => boolean, what: string, ms = 8_000) => {
 }
 
 /** Drive a pipe the way a caller does: open, collect, resolve at the exit. */
-const exec = (p: Peripheral, tool: string, text: string, args: Record<string, unknown>) =>
+const exec = (p: Peripheral, tool: string, text: string, args: Args) =>
   new Promise<string>((resolve, reject) => {
     let out = ''
     p.open(tool, text, args, {
@@ -2769,6 +2769,259 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.equal(gt.blocks.length, gq, 'ratified by gesture — a further wake is a no-op')
 }
 
+// ── the caller's words never vanish: string args ARE the opening ────────────
+
+// The dropped-question tape: a model spawns an agent with args as a bare
+// string — the shape its priors reach for first — and the machine, expecting
+// an object, silently seeded "{}": the agent woke to an empty ask and the
+// question was gone without a trace. argsOf reads every shape a model says;
+// a string opens the line verbatim.
+{
+  const afile = join(dir, 'string-args.jsonl')
+  const at2 = new Tape(
+    new JsonlStore(afile),
+    sha256,
+    new FsRegisterStore(afile + '.regs'),
+    new FsBlobStore(afile + '.blobs'),
+  )
+  const aScript = script([
+    {
+      text: '',
+      calls: [
+        call('sa1', 'sys_spawn', {
+          at: 'agent/asker',
+          name: 'asker',
+          deliver: 'none',
+          args: 'what is the answer to everything?',
+        }),
+      ],
+    },
+    { text: 'spawned', calls: [] },
+  ])
+  const amodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are the asker')) return { text: '42', calls: [call('ae1', 'sys_kill', {})] }
+      return aScript()
+    },
+  }
+  const am = new Machine({
+    tape: at2,
+    model: amodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  am.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  am.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'core')
+  am.root.append('set', { key: 'tools/sys_kill', value: { description: 'end' } }, 'berry')
+  const aprompt = am.root.append('assistant', 'You are the asker. Answer.', 'berry')
+  am.root.append('ref', { name: 'agent/asker', at: aprompt.hash }, 'berry')
+  am.root.append('user', 'spawn the asker', 'user')
+  await am.wake()
+  await am.settled()
+  const opening = at2.blocks.find(
+    (b) => b.type === 'user' && b.by === 'berry' && b.payload === 'what is the answer to everything?',
+  )
+  assert.ok(opening, 'the string args land verbatim as the opening message — never a silent "{}"')
+  await until(() => !at2.heads.has('asker'), 'the asker closes by its own gesture')
+  assert.equal(
+    String(at2.get(at2.names.get('asker')!)!.payload),
+    '42',
+    'the born line answered the words it was actually given',
+  )
+}
+
+// ── a cell never shadows a name: set on a name or a line refuses ────────────
+
+// The clear-and-rewrite tape: a model mis-bound a text/ name and repaired
+// by sys_set(key: "text/...", value: "") — two dead cells landed, the ref
+// stood untouched, and the ack claimed effect the fold would never read
+// (names answer before cell keys). The ack invariant is "state what the
+// fold will see"; a set that cannot be seen refuses at the cause and
+// names the lawful amendment.
+{
+  const cfile = join(dir, 'set-collide.jsonl')
+  const ct = new Tape(
+    new JsonlStore(cfile),
+    sha256,
+    new FsRegisterStore(cfile + '.regs'),
+    new FsBlobStore(cfile + '.blobs'),
+  )
+  const cScript = script([
+    { text: '', calls: [call('cc1', 'sys_ref', { name: 'text/x', at: 'system/berry' })] },
+    {
+      text: '',
+      calls: [
+        call('cc2', 'sys_set', { key: 'text/x', value: '' }),
+        call('cc3', 'sys_set', { key: 'berry', value: 'zap' }),
+      ],
+    },
+    { text: 'done', calls: [] },
+  ])
+  const cmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return cScript()
+    },
+  }
+  const cm = new Machine({
+    tape: ct,
+    model: cmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  cm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  cm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  cm.root.append('set', { key: 'tools/sys_set', value: { description: 'set' } }, 'core')
+  cm.root.append('user', 'try the mistaken repairs', 'user')
+  await cm.turn()
+  const cc2 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc2')!
+  assert.equal(cc2.payload.fault, true, 'a set on a durable name refuses')
+  assert.match(String(cc2.payload.output), /re-binds by sys_ref/, 'the refusal names the lawful amendment')
+  const cc3 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc3')!
+  assert.equal(cc3.payload.fault, true, 'a set on a line refuses')
+  assert.match(String(cc3.payload.output), /is a line/, 'the refusal names the concept')
+  assert.ok(
+    !ct.blocks.some((b) => b.type === 'set' && (b.payload as any)?.key === 'text/x'),
+    'no dead cell landed — the tape never carries the shadowed write',
+  )
+}
+
+// ── sys_out speaks: "text" is the inline source — no file minted for a nudge ─
+
+// The nudge-detour tape, twice in one evening: to say one phrase to a
+// spawned line a model minted a file — write_file → sys_in → sys_out —
+// because sys_out demanded a block address and the words existed nowhere
+// yet. The anti-copy law's own clause (inline ONLY for what exists
+// nowhere else) completes the gesture: one source per call, read by
+// shape — "at" a block, "text" the words themselves — both destinations.
+{
+  const ofile = join(dir, 'out-text.jsonl')
+  const ot = new Tape(
+    new JsonlStore(ofile),
+    sha256,
+    new FsRegisterStore(ofile + '.regs'),
+    new FsBlobStore(ofile + '.blobs'),
+  )
+  const oScript = script([
+    { text: '', calls: [call('os1', 'sys_spawn', { at: 'agent/echoer', name: 'echoer', deliver: 'none' })] },
+    {
+      text: '',
+      calls: [
+        call('os2', 'sys_out', { text: 'the nudge words', to: 'echoer' }),
+        call('os3', 'sys_out', { text: 'to the workshop', to: 'nudge-note.txt' }),
+        call('os4', 'sys_out', { at: 'system/berry', text: 'both', to: 'echoer' }),
+        call('os5', 'sys_out', { to: 'echoer' }),
+      ],
+    },
+    { text: 'sent', calls: [] },
+  ])
+  const omodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are the echoer')) {
+        const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+        const text = newest && 'text' in newest ? newest.text : ''
+        return { text: `echo:${text}`, calls: [] }
+      }
+      return oScript()
+    },
+  }
+  const om = new Machine({
+    tape: ot,
+    model: omodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  om.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  om.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'core')
+  om.root.append('set', { key: 'tools/sys_out', value: { description: 'out' } }, 'core')
+  const oprompt = om.root.append('assistant', 'You are the echoer. Echo.', 'berry')
+  om.root.append('ref', { name: 'agent/echoer', at: oprompt.hash }, 'berry')
+  om.root.append('user', 'nudge the echoer', 'user')
+  await om.wake()
+  const landed = ot.blocks.find(
+    (b) => b.type === 'user' && b.by === 'berry' && b.payload === 'the nudge words',
+  )
+  assert.ok(landed, 'the words land as the line\'s own plain input — no file, no quote, no copy')
+  await until(
+    () =>
+      ot.blocks.some(
+        (b) => b.type === 'assistant' && b.by === 'echoer' && b.payload === 'echo:the nudge words',
+      ),
+    'the woken line answers the said words',
+  )
+  assert.equal(
+    readFileSync(join(work, 'nudge-note.txt'), 'utf8'),
+    'to the workshop',
+    'the same source writes bytes out — one gesture, both destinations',
+  )
+  const os4 = ot.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'os4')!
+  assert.equal(os4.payload.fault, true, 'two sources refuse')
+  assert.match(String(os4.payload.output), /ONE source/)
+  const os5 = ot.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'os5')!
+  assert.equal(os5.payload.fault, true, 'no source refuses')
+  assert.match(String(os5.payload.output), /needs a source/)
+}
+
+// ── the revision seam is STATED: sys_in notes a name still on the old bytes ──
+
+// The fetch_url tape: both fixed scripts ingested, one name re-bound, and
+// "fixed" claimed twice while the table ran the stale text — proof lived
+// on the disk, the call on the tape. The seam cannot be closed (files are
+// scratch, the tape runs) but it CAN be stated where it is cheap: the
+// ingest ack notes every name still bound to an older ingest of this
+// same file. A correlation makes only a note — a name moves by sys_ref.
+{
+  const rfile = join(dir, 'rev-note.jsonl')
+  const rt = new Tape(
+    new JsonlStore(rfile),
+    sha256,
+    new FsRegisterStore(rfile + '.regs'),
+    new FsBlobStore(rfile + '.blobs'),
+  )
+  const rScript = script([
+    { text: '', calls: [call('rv1', 'sys_in', { from: 'rev.txt' })] },
+    { text: '', calls: [call('rv2', 'sys_ref', { name: 'text/rev' })] },
+    { text: 'bound', calls: [] },
+    { text: '', calls: [call('rv3', 'sys_in', { from: 'rev.txt' })] },
+    { text: 'again', calls: [] },
+  ])
+  const rmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return rScript()
+    },
+  }
+  const rm = new Machine({
+    tape: rt,
+    model: rmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  rm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  rm.root.append('set', { key: 'tools/sys_in', value: { description: 'in' } }, 'core')
+  rm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  writeFileSync(join(work, 'rev.txt'), 'first revision\n')
+  rm.root.append('user', 'ingest and bind', 'user')
+  await rm.turn()
+  writeFileSync(join(work, 'rev.txt'), 'second revision\n')
+  rm.root.append('user', 'ingest again', 'user')
+  await rm.turn()
+  const rv1 = rt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'rv1')!
+  assert.ok(!String(rv1.payload.output).includes('NOTE:'), 'a first ingest carries no note')
+  const rv3 = rt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'rv3')!
+  assert.match(
+    String(rv3.payload.output),
+    /NOTE: "text\/rev" still binds an older "rev.txt" — a bare sys_ref re-binds it/,
+    'the stale binding is stated at the moment of the miss',
+  )
+}
+
 // ── the pipe decodes UTF-8 across chunk boundaries — never U+FFFD on tape ───
 
 // A multi-byte character split by the kernel's 64 KiB pipe buffer must
@@ -2800,6 +3053,36 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.equal((await exec(p, 'greet', '#!/bin/sh\necho two', {})).trim(), 'two')
   assert.equal(readFileSync(f, 'utf8'), '#!/bin/sh\necho two', 'a revised body swaps in under the same name')
   assert.deepEqual(readdirSync(join(pdir, 'bin')), ['greet'], 'one run, one file — no mints, no leftovers')
+}
+
+// ── args ride the classical path: argv pairs, standing in the environment ───
+
+// The serper landmine: a model authors its tool as a CLI (sys.argv — the
+// prior every model is trained on), proves it through bash with argv, and
+// registers it in the table — where the call once fed only env, so the
+// registered tool and the proven one silently diverged. One source, the
+// two vectors of one execve: the argparse CLI and the $UPPER reader are
+// both fed, and no script author is taught against their priors.
+{
+  const p = new ShellPeripheral(join(dir, 'peri'))
+  const sh = await exec(p, 'both-vectors', '#!/bin/sh\necho "argv:$1=$2 env:$QUERY"', {
+    query: 'deep',
+  })
+  assert.equal(sh.trim(), 'argv:--query=deep env:deep', 'one source, two canonical vectors')
+  const py = await exec(
+    p,
+    'cli-tool',
+    '#!/usr/bin/env python3\nimport argparse\np = argparse.ArgumentParser()\np.add_argument("--query")\np.add_argument("--num")\na = p.parse_args()\nprint(f"{a.query}/{a.num}")\n',
+    { query: 'deep', num: 3 },
+  )
+  assert.equal(py.trim(), 'deep/3', 'a CLI written by prior parses the table call unchanged')
+
+  // The positional half of the canon: a bare string is `tool "the words"`,
+  // an array is argv[] — the caller's words never vanish into an empty env.
+  const pos = await exec(p, 'pos-tool', '#!/bin/sh\necho "got:$1"', 'just these words')
+  assert.equal(pos.trim(), 'got:just these words', 'a bare string arrives as one positional')
+  const arr = await exec(p, 'arr-tool', '#!/bin/sh\necho "$1-$2"', ['a', 'b'])
+  assert.equal(arr.trim(), 'a-b', 'an array arrives as positionals, in order')
 }
 
 // ── the pipe: a daemon is the same open — stdin, settled answers, the kill ──

@@ -2,7 +2,7 @@ import type { WebSocket } from 'ws'
 
 import type { Block, Hash } from './core/block.ts'
 import type { Machine } from './core/machine.ts'
-import type { Redactor } from './core/ports.ts'
+import type { Args, Redactor } from './core/ports.ts'
 import { Branch } from './core/tape.ts'
 import { BUDGETS, messages, spoken, stringify } from './core/view.ts'
 
@@ -175,7 +175,7 @@ export type VoiceOrgan = {
    * here. Opens the call line at once — the ring is tape state — and
    * returns; the vendor leg waits for a display to attach its microphone.
    */
-  dial(text: string, args: Record<string, unknown>): Promise<string>
+  dial(text: string, args: Args): Promise<string>
   /** The door: a display attaches the media path to the ringing line here. */
   connection(ws: WebSocket, url: URL): void
   /** The user refused the ring: it folds back as a declined result. */
@@ -283,18 +283,26 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
    * past its shebang: the voice's image assembles from the tape, the way
    * every model's does. The vendor leg waits for the pickup.
    */
-  const dial = async (text: string, args: Record<string, unknown>): Promise<string> => {
+  const dial = async (text: string, args: Args): Promise<string> => {
     if (live) return 'a call is already live — one line at a time'
     if (ring) return `the call is already ringing on "${ring.lineName}" — waiting for a pickup`
     const nl = text.indexOf('\n')
     const instruction = (nl < 0 ? '' : text.slice(nl + 1)).trim()
     if (!instruction)
       return 'fault: voice_call has no text past its shebang — the voice would join with no instruction'
+    // The device's charitable dialect: named args carry "language";
+    // positional words are not dropped — they ride into the call line's
+    // opening, where the voice reads them like any first input.
+    const named = (typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<
+      string,
+      unknown
+    >
     const language =
-      typeof args.language === 'string' && args.language ? String(args.language) : undefined
+      typeof named.language === 'string' && named.language ? String(named.language) : undefined
     const dialed: Record<string, unknown> = { model: voice.id }
     if (voice.voice) dialed.voice = voice.voice
     if (language) dialed.language = language
+    if (typeof args === 'string' || Array.isArray(args)) dialed.args = args
     const callId = `call_${machine.tape.blocks.length.toString(36)}`
     const site = machine.root.append(
       'call',

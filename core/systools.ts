@@ -121,6 +121,19 @@ export async function systool(
     // makes a badly declared tool, and that is its author's own error.
     if (typeof args.key !== 'string' || !args.key)
       fault('sys_set needs "key" — a path like "tools/<name>" or "system/<name>"')
+    // A key that is a LINE or a durable NAME would lay a cell resolution
+    // never reads — names answer first — while the ack claimed effect
+    // (the clear-and-rewrite tape: two dead "text/..." cells and the ref
+    // untouched). The mistaken act has a fixed shape; refuse at the cause
+    // and name the lawful amendment.
+    if (tape.heads.has(args.key))
+      fault(
+        `"${args.key}" is a line — its head moves only by its line's own steps; there is no cell here to set`,
+      )
+    if (tape.names.has(args.key))
+      fault(
+        `"${args.key}" is a durable NAME, not a cell — a name re-binds by sys_ref(name, at); a cell at this key would be shadowed by the name and never read`,
+      )
     const raw = typeof args.value === 'string' ? tryParse(args.value) : (args.value ?? null)
     // Providers force "value" to be an object, so a model that means null
     // can only say {} — read the empty object as the removal it intends.
@@ -350,28 +363,80 @@ export async function systool(
     const b = branch.append('data', payload, by)
     // An empty sys_in is total — an empty file is legal — but it is
     // almost always the wrong address; the smell is named at the cause.
-    return size === 0
-      ? `0 bytes in → ${b.hash} — EMPTY: check the address; your own text never needs sys_in — a bare sys_ref names it`
-      : `${size} bytes in → ${b.hash} — sys_ref(name) binds a durable name to it`
+    if (size === 0)
+      return `0 bytes in → ${b.hash} — EMPTY: check the address; your own text never needs sys_in — a bare sys_ref names it`
+    // The revision seam, STATED where it is cheap to state: a name still
+    // bound to an older ingest of this same file is invisible until the
+    // next call runs the old text (the fetch_url tape: the fix proven on
+    // disk through bash, the table still running the stale revision, and
+    // "fixed" claimed twice). A correlation makes only a NOTE, never an
+    // act — a name moves by sys_ref alone.
+    const stale = loaded.name
+      ? [...tape.names]
+          .filter(([, at]) => {
+            const prior = tape.get(at)
+            return (
+              prior?.type === 'data' &&
+              (prior.payload as { name?: unknown })?.name === loaded.name &&
+              (prior.payload as { blob?: unknown })?.blob !== blob
+            )
+          })
+          .map(([n]) => n)
+      : []
+    const note = stale.length
+      ? `. NOTE: ${stale.map((n) => `"${n}"`).join(', ')} still binds an older "${loaded.name}" — a bare sys_ref re-binds it to this revision`
+      : ''
+    return `${size} bytes in → ${b.hash} — sys_ref(name) binds a durable name to it${note}`
   }
 
   if (name === 'sys_out') {
-    const hash = resolve(tape, String(args.at ?? ''), branch.tip)
-    if (!hash) fault(`nothing named "${args.at}"`)
+    // ONE act, one source, read by SHAPE: "at" carries a block already on
+    // the tape; "text" carries words that exist nowhere yet — the inline
+    // clause of the anti-copy law (inline only for what exists nowhere
+    // else), completed for the one gesture that lands content anywhere.
+    // Before it, a model minting a nudge for another line took the file
+    // detour: write_file → sys_in → sys_out, three gestures for one phrase.
+    const words = typeof args.text === 'string' && args.text ? String(args.text) : undefined
+    const addr = args.at != null && String(args.at) !== '' ? String(args.at) : undefined
+    if (words !== undefined && addr !== undefined)
+      fault('sys_out takes ONE source — "at" (a block on the tape) or "text" (new words) — never both')
+    if (words === undefined && addr === undefined)
+      fault(
+        'sys_out needs a source — "at" names a block on the tape; "text" carries new words that exist nowhere on it yet',
+      )
     if (typeof args.to !== 'string' || !args.to)
       fault(
         'sys_out needs "to" — a peripheral address, or a living line\'s name to write into it. To look at content, use sys_read.',
       )
+    // A living line is an address too — discriminated by the head table
+    // (shape, never content), and the line reading wins: a line's name is
+    // chosen at spawn, a file path merely typed.
+    const line = tape.heads.has(args.to)
+    if (line && branch.name === args.to)
+      fault(`"${args.to}" is this very line — to put words here, say them`)
+    if (words !== undefined) {
+      if (line) {
+        // New words land as the line's own input — a plain user block, the
+        // same shape the port lands a user's words in; the wake schedules
+        // the reader. Redacted at the boundary where text becomes a block.
+        const said = sys.redact(words)
+        new Branch(tape, tape.heads.get(args.to), args.to).append('user', said, by)
+        sys.wake(args.to)
+        return `${utf8Encode(said).length} bytes said → line "${args.to}"; whatever reads the line receives it`
+      }
+      return `${await sys.peripheral.store(args.to, toBase64(utf8Encode(words)))} bytes out → ${args.to}`
+    }
+    const hash = resolve(tape, String(args.at), branch.tip)
+    if (!hash)
+      fault(
+        `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; to say NEW words to a line, pass "text" instead of "at"`,
+      )
     const b = tape.get(hash)!
-    // A living line is an address too: the write is a quoting merge onto
-    // the line, and whatever reads that line receives the text — an agent
-    // on its next turn (the wake schedules it), an observer at the act.
-    // Discriminated by the head table — shape, never content — and the
-    // line reading wins: a line's name is chosen at spawn, a file path
-    // merely typed.
-    if (tape.heads.has(args.to)) {
-      if (branch.name === args.to)
-        fault(`"${args.to}" is this very line — to put words here, say them`)
+    // A block onto a line is a QUOTING merge — the tape carries the
+    // address, the projection carries the content; whatever reads the
+    // line receives the text (an agent on its next turn — the wake
+    // schedules it — an observer at the act).
+    if (line) {
       const text = spoken(tape, hash) ?? stringify(b.payload)
       new Branch(tape, tape.heads.get(args.to), args.to).merge('user', { head: `[${by}]` }, by, hash)
       sys.wake(args.to)

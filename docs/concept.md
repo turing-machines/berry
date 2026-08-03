@@ -251,12 +251,15 @@ moment, on the folded result:
 
 - Text opening with `#!` — bare, or as the first `#!`-fenced block of a chat
   message (models say scripts as prose around a fence; the reader peels it) —
-  runs on the peripheral classical computer. Args arrive as environment
-  variables; stdout is the result. The interpreter may be bare (`#!python3`)
+  runs on the peripheral classical computer. Args arrive the classical way —
+  an object as `--key value` pairs in argv, standing in the environment as
+  well; a bare string or an array as positionals; stdout is the result. The
+  interpreter may be bare (`#!python3`)
   or a path; an attached device is an interpreter too (`#!voice`).
 - Any other text runs on the language processor: it becomes the system prompt
-  of a fresh line, and the call's args arrive as its opening message, as
-  JSON. It starts clean — its text and the args, never the caller's context.
+  of a fresh line, and the call's args arrive as its opening message — an
+  object as JSON, a bare string verbatim. It starts clean — its text and the
+  args, never the caller's context.
 
 Text must be self-contained: files are scratch, the tape runs.
 
@@ -382,7 +385,7 @@ instrument — content on the tape, never core.
 | `sys_spawn(at, args?, name?, deliver?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; a living line's name — there). | How does a step begin without a caller waiting? |
 | `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. Bare, the gesture stays charitably read as "I am done": an endable line ends itself at this turn — the final reply still delivers, and no completion follows the farewell; on the ROOT, which no gesture ends (the reset vector must keep naming a steppable line), the turn alone ends — and never over unanswered mail: done-ness never buries an ask, the silence law in gesture form. | How does a life end? Only by an act — silence is waiting, never death. |
 | `sys_in(from, media?)` | Brings bytes in: appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
-| `sys_out(at, to)` | Writes a block's bytes out to a peripheral address — or into a living line: `to` naming one lands the block on it as a quote, and whatever reads the line receives it. | How do bytes leave the tape, equally outside any context? |
+| `sys_out(at\|text, to)` | Writes content out to a peripheral address — or into a living line: `to` naming one lands it there as input, and whatever reads the line receives it. One source per call: `at` for a block on the tape (landed as a quote), `text` for new words that exist nowhere yet (landed inline — the anti-copy law's own clause). | How does content leave the tape, equally outside any context? |
 
 The call itself is not a systool — a CPU has no instruction named CALL's
 name: invocation is the step. Within one response, systools run first, in

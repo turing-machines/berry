@@ -68,10 +68,10 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_spawn: {
     description:
-      "Run whatever lies at an address, detached: return at once. Text opening with #! is a PROCESS on its own line — args arrive as environment variables, its settled output lands on the line as blocks, sys_out(at, to: name) writes into its stdin, each settled answer to a write delivers as a message, and its exit delivers and closes the line (a one-shot command is simply a process that exits at once; a daemon is one that stays). Any other text is born as an AGENT: a named line this machine steps — the args land as its opening message and earn its first turn; each turn's final reply delivers as a message; between turns it WAITS, woken by any block landing on its line (sys_out(at, to: name), a spawn delivering there, a reply); it lives until sys_kill. Either way sys_read(name) watches the line live.",
+      "Run whatever lies at an address, detached: return at once. Text opening with #! is a PROCESS on its own line — args arrive the classical way, as `--key value` argv pairs (and stand in the environment too), its settled output lands on the line as blocks, sys_out(at, to: name) writes into its stdin, each settled answer to a write delivers as a message, and its exit delivers and closes the line (a one-shot command is simply a process that exits at once; a daemon is one that stays). Any other text is born as an AGENT: a named line this machine steps — the args land as its opening message and earn its first turn; each turn's final reply delivers as a message; between turns it WAITS, woken by any block landing on its line (sys_out(at, to: name), a spawn delivering there, a reply); it lives until sys_kill. Either way sys_read(name) watches the line live.",
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
-      args: 'optional: the arguments object, delivered as the opening message (and as environment variables to a process)',
+      args: 'optional: the arguments — an object (named: the opening message as JSON; to a process, `--key value` argv pairs standing in the environment too), or a bare string (the opening words themselves; to a process, one positional argument)',
       name: "optional: a durable name for the line; defaults to <address>@<call site>. A closed line's name re-binds — the respawn is its next incarnation; only a LIVING line's name is qualified with the site, and the ack states the name that stands",
       deliver:
         'optional: where each reply lands as a message — a living line\'s name; "none" for silence (sys_read it by name); omitted, replies come to the line that spawned it',
@@ -94,9 +94,10 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_out: {
     description:
-      'Write a block\'s bytes OUT of the tape to a peripheral address — or into a living line: "to" naming a line lands the block on it as a quote, and whatever reads that line receives the text (an agent on its next turn, an observer at the act).',
+      'Write content OUT of the tape to a peripheral address — or into a living line: "to" naming a line lands it there as input, and whatever reads that line receives the text (an agent on its next turn, an observer at the act). One source per call: "at" for a block already on the tape, "text" for new words that exist nowhere yet — never mint a file just to speak to a line.',
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
+      text: 'new words to send, when they exist nowhere on the tape — the inline alternative to "at"',
       to: "the peripheral address to write to, or a living line's name to write into it",
     },
   },

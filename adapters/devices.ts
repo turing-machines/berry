@@ -1,4 +1,4 @@
-import type { Peripheral, Pipe, PipeIO } from '../core/ports.ts'
+import type { Args, Peripheral, Pipe, PipeIO } from '../core/ports.ts'
 
 /**
  * The device bus: one Peripheral that routes a code body by its interpreter.
@@ -10,7 +10,7 @@ import type { Peripheral, Pipe, PipeIO } from '../core/ports.ts'
  * machine without the hardware simply fails the open, honestly.
  */
 
-export type DeviceRun = (text: string, args: Record<string, unknown>, io: PipeIO) => Pipe
+export type DeviceRun = (text: string, args: Args, io: PipeIO) => Pipe
 
 export class DeviceBus implements Peripheral {
   private readonly shell: Peripheral
@@ -21,7 +21,7 @@ export class DeviceBus implements Peripheral {
     this.devices = devices
   }
 
-  open(tool: string, text: string, args: Record<string, unknown>, io: PipeIO): Pipe {
+  open(tool: string, text: string, args: Args, io: PipeIO): Pipe {
     const nl = text.indexOf('\n')
     const interpreter = (nl < 0 ? text : text.slice(0, nl)).slice(2).trim()
     const device = this.devices.get(interpreter)

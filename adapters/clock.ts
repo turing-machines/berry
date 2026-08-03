@@ -18,7 +18,10 @@ export function clockDevice(): DeviceRun {
   return (_text, args, io) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     let dead = false
-    const given = args.at ?? args.AT
+    // The device's own charitable dialect: named it is "at"; positional —
+    // a bare string or an array's first — IS the target.
+    const given =
+      typeof args === 'string' ? args : Array.isArray(args) ? args[0] : (args.at ?? args.AT)
     const target =
       typeof given === 'number'
         ? epoch(given)

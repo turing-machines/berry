@@ -16,7 +16,7 @@ import type {
 import { Runs } from './runs.ts'
 import { SYSTOOL_NAMES, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, clip, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { argsOf, BUDGETS, clip, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -559,7 +559,7 @@ export class Machine {
     if (mail.length && (charge.buried || charge.over))
       vector = `[mail] ${
         charge.over
-          ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Otherwise do and answer ONLY what is missing.'
+          ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Never announce or describe the ratification — words about it ARE the double answer this law forbids. Otherwise do and answer ONLY what is missing.'
           : 'this turn answers the standing mail below — each newer ask earns its own turn.'
       }\n${mail
         .map((b) => clip(spoken(this.tape, b.hash) ?? '', b.hash, this.budgets.block))
@@ -877,9 +877,11 @@ export class Machine {
             : fault(
                 `deliver must be "none" or a living line's name — no line is named "${args.deliver}"; omit it to deliver here`,
               )
-    const raw = typeof args.args === 'string' ? tryParse(args.args) : args.args
-    const opening =
-      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    // THE mail reader for args (argsOf): an object opens as named args, a
+    // bare string IS the opening words, an array is positional — the shape
+    // models reach for first ("args": "the task itself") once silently
+    // dropped to {} and the born agent woke to an empty ask.
+    const opening = argsOf(args.args)
     const routed =
       deliver === 'none'
         ? 'it delivers nowhere — read it by name when you need it'

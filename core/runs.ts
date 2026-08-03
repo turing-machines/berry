@@ -1,9 +1,9 @@
 import type { Block, Hash } from './block.ts'
 import { fault } from './fault.ts'
 import { binding, code, foldImage, imageAt, input, resolve } from './image.ts'
-import type { Defer, Peripheral, Pipe, Redactor } from './ports.ts'
+import type { Args, Defer, Peripheral, Pipe, Redactor } from './ports.ts'
 import { Branch, type Tape } from './tape.ts'
-import { closes, quoteText, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { argsOf, closes, quoteText, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
@@ -139,7 +139,7 @@ export class Runs {
     name: string
     given: string
     script: string
-    args: Record<string, unknown>
+    args: Args
     caller: Branch
     site: Hash
     by: string
@@ -171,7 +171,7 @@ export class Runs {
   async call(r: {
     tool: string
     script: string
-    args: Record<string, unknown>
+    args: Args
     branch: Branch
     caller: Branch
     site: Hash
@@ -304,17 +304,17 @@ export class Runs {
       // the run re-runs exactly what it was born to.
       const p = call.payload as { name?: unknown; args?: unknown }
       let given: string
-      let raw: unknown
+      let args: Args
       if (p?.name === 'sys_spawn') {
         const a = (tryParse(String(p.args ?? '{}')) ?? {}) as Record<string, unknown>
         given = String(a.at ?? '')
-        raw = typeof a.args === 'string' ? tryParse(a.args) : a.args
+        // The SAME charitable reader the spawn ran (argsOf): a restart
+        // re-opens the run with the very args it was born to.
+        args = argsOf(a.args)
       } else {
         given = String(p?.name ?? '')
-        raw = tryParse(String(p?.args ?? '{}'))
+        args = argsOf(p?.args)
       }
-      const args =
-        raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
       const t = foldImage(tape, site).tools
       const entry = t[given]
       const addr = String(entry?.at ?? given)
@@ -394,7 +394,7 @@ export class Runs {
 
   /**
    * The open: seed once, aim the eye past the seed (args entered through
-   * the environment, never through stdin), open the process, land what it
+   * argv and the environment, never through stdin), open the process, land what it
    * says. One io, every path: chunks land as the line's own blocks —
    * redacted at the boundary, metered against the flood budget — a chunk
    * answering stdin delivers at once, and the exit resolves an awaited
@@ -405,7 +405,7 @@ export class Runs {
     given: string
     owner: string
     script: string
-    args: Record<string, unknown>
+    args: Args
     branch: Branch
     site: Hash
     by: string

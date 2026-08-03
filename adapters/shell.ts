@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 
-import type { Peripheral, Pipe, PipeIO } from '../core/ports.ts'
+import type { Args, Peripheral, Pipe, PipeIO } from '../core/ports.ts'
 
 /**
  * Raw stream bytes settle into a chunk when the process goes quiet for
@@ -54,7 +54,8 @@ export const MEDIA: Record<string, string> = {
  * process — the pipe. stdout and stderr interleave in arrival order (what
  * a terminal shows) and settle into chunks; stdin is the write end; the
  * end of the process reports its exit code, or the cause when it never
- * ran or was killed. Params arrive as environment variables, plain and
+ * ran or was killed. Params arrive the classical way — `--key value`
+ * argv pairs — and stand in the environment as well, plain and
  * upper-cased. Output is scrubbed of the machine's own host paths — its
  * one secret; credential redaction is the core's duty, applied at the
  * boundary where text becomes a block.
@@ -68,7 +69,7 @@ export class ShellPeripheral implements Peripheral {
     this.work = join(root, 'work')
   }
 
-  open(tool: string, script: string, args: Record<string, unknown>, io: PipeIO): Pipe {
+  open(tool: string, script: string, args: Args, io: PipeIO): Pipe {
     mkdirSync(this.bin, { recursive: true })
     mkdirSync(this.work, { recursive: true })
 
@@ -100,22 +101,41 @@ export class ShellPeripheral implements Peripheral {
     const shebang = text.slice(2, nl === -1 ? undefined : nl).trim()
     const [interpreter = '/bin/sh', ...flags] = shebang.split(/\s+/)
 
+    // Args ride the CLASSICAL path — the one every model's priors are
+    // trained on. Named args (an object): each becomes a `--key value`
+    // argv pair, in emission order, values as given (non-strings as
+    // JSON), and the same values stand in the environment as well — argv
+    // is a call's parameters, env is where config and secrets canonically
+    // live (and never show in ps). One source, one projection, the two
+    // vectors of the same execve: an argparse CLI and an $UPPER reader
+    // are both fed. A bare string or an array is POSITIONAL — `tool "the
+    // words"` — the other half of the same canon.
+    const asStr = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+    const argv: string[] = []
     const env: NodeJS.ProcessEnv = { ...process.env }
-    for (const [k, v] of Object.entries(args)) {
-      const value = typeof v === 'string' ? v : JSON.stringify(v)
-      env[k] = value
-      // The uppercase alias must never clobber an inherited system variable:
-      // a param named "path" would overwrite PATH and break interpreter
-      // resolution for this and every following run.
-      const upper = k.toUpperCase()
-      if (upper === k || !(upper in process.env)) env[upper] = value
-    }
+    if (typeof args === 'string') argv.push(args)
+    else if (Array.isArray(args)) argv.push(...args.map(asStr))
+    else
+      for (const [k, v] of Object.entries(args)) {
+        const value = asStr(v)
+        argv.push(`--${k}`, value)
+        env[k] = value
+        // The uppercase alias must never clobber an inherited system variable:
+        // a param named "path" would overwrite PATH and break interpreter
+        // resolution for this and every following run.
+        const upper = k.toUpperCase()
+        if (upper === k || !(upper in process.env)) env[upper] = value
+      }
 
     // detached makes the interpreter a process-group leader, so the kill
     // can reach the WHOLE group: the script's own children inherit the
     // pipe, and a survivor would keep the stream open past the corpse —
     // a killed flood that keeps flooding.
-    const child = spawn(interpreter, [...flags, file], { env, cwd: this.work, detached: true })
+    const child = spawn(interpreter, [...flags, file, ...argv], {
+      env,
+      cwd: this.work,
+      detached: true,
+    })
     child.stdin?.on('error', () => {}) // a closed stdin refuses writes; not the machine's fault
 
     // The settle policy: buffer both streams interleaved, flush a chunk on
