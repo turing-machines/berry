@@ -1,9 +1,7 @@
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -74,13 +72,21 @@ export class ShellPeripheral implements Peripheral {
     mkdirSync(this.bin, { recursive: true })
     mkdirSync(this.work, { recursive: true })
 
-    // The script file is content-addressed and written atomically: parallel
-    // calls of the same tool share one file instead of racing on it, and a
-    // revised body gets a fresh file instead of a truncation window.
+    // The script file wears the run's OWN name — identity from our system,
+    // never a digest mint: a traceback then names an address the tape
+    // resolves (`File "tg_poll"` → sys_read("tg_poll") answers), instead of
+    // a foreign `tg_poll-0ac21b4b` no gesture knows. A revised body swaps
+    // in by atomic rename — an interpreter already running keeps the inode
+    // it opened — and an unchanged body writes nothing, so parallel calls
+    // of the same tool never race. Between two revisions the newest body
+    // wins the path: names late-bind, on disk as on the tape.
     const text = script.replace(/\r\n/g, '\n')
-    const digest = createHash('sha256').update(text).digest('hex').slice(0, 8)
-    const file = join(this.bin, `${tool.replace(/[^\w.-]/g, '_')}-${digest}`)
-    if (!existsSync(file)) {
+    const file = join(this.bin, tool.replace(/[^\w.-]/g, '_'))
+    let same = false
+    try {
+      same = readFileSync(file, 'utf8') === text
+    } catch {}
+    if (!same) {
       const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`
       writeFileSync(tmp, text)
       chmodSync(tmp, 0o755)

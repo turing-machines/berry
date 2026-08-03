@@ -559,7 +559,7 @@ export class Machine {
     if (mail.length && (charge.buried || charge.over))
       vector = `[mail] ${
         charge.over
-          ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, answer with an EMPTY reply — no words, no calls: silence ratifies it, and nothing lands in the conversation; otherwise do and answer ONLY what is missing.'
+          ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Otherwise do and answer ONLY what is missing.'
           : 'this turn answers the standing mail below — each newer ask earns its own turn.'
       }\n${mail
         .map((b) => clip(spoken(this.tape, b.hash) ?? '', b.hash, this.budgets.block))

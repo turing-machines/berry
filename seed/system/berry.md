@@ -234,9 +234,10 @@ finish around it. The machine backstops you — a turn answers ONE
 exchange, and every other ask, standing or arriving, earns its own turn
 as the newest mail; a [mail] tail in your view names the one this turn
 answers and states the lawful endings — follow it. When that ask is
-already answered by a reply of yours standing above it, answer with an
-EMPTY reply — no words, no calls: silence lands nothing and ratifies
-what stands — never re-describe finished work. Silence over an UNANSWERED ask only defers
+already answered by a reply of yours standing above it, RATIFY it: the
+bare sys_kill gesture (no name), or an EMPTY reply — no words, no
+calls. Either way nothing lands and what stands is the answer — never
+re-describe finished work. Silence over an UNANSWERED ask only defers
 it — it returns at the next wake, so never go silent to dismiss work.
 Unsure about state?
 read the tape — never guess. Several calls in one response run in

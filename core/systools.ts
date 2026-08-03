@@ -136,7 +136,15 @@ export async function systool(
     let at: Hash | undefined
     if (args.at != null && String(args.at) !== '') {
       at = resolve(tape, String(args.at), branch.tip)
-      if (!at) fault(`nothing named "${args.at}" to attach — pass a durable name or a block hash`)
+      // The fault names the mending act: the address models reach for
+      // first is a FILE they just wrote — a peripheral name, not a tape
+      // one — and the way in has a fixed shape.
+      if (!at)
+        fault(
+          `nothing named "${args.at}" to attach — pass a durable name or a block hash. ` +
+            `A file on the peripheral is not on the tape: sys_in(from: "${args.at}") brings ` +
+            'it in, a bare sys_ref names it, then attach that name.',
+        )
     }
     const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
     const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
@@ -164,7 +172,9 @@ export async function systool(
       at = resolve(tape, String(args.at), branch.tip)
       if (!at)
         fault(
-          `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; omit "at" to name the newest block you produced`,
+          `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; ` +
+            'omit "at" to name the newest block you produced. A file on the peripheral is ' +
+            `not on the tape: sys_in(from: "${args.at}") brings it in first.`,
         )
     } else {
       // The intent of a bare ref is "name what I just produced" — and the
@@ -259,20 +269,25 @@ export async function systool(
     // its mailbox, the closing ref binds the name to the newest reply,
     // the head retires); the root — wiring, not content — and a called
     // tool end their turn alone. The silence law holds in gesture form
-    // too: done-ness never buries an ask.
+    // too: done-ness never buries an ask — and over mail a standing reply
+    // already covers, done IS the ratification: the one silence a
+    // processor that cannot emit an empty completion can still say (the
+    // mute-ratify tape: four no-op bash calls and a delivered monologue
+    // about "answering with silence", for want of a sayable act).
     if (args.name == null || args.name === '') {
       const line = branch.name
       if (line === sys.root) {
         if (sys.open(line))
           return (
             'nothing killed: the mail below still stands unanswered, and done-ness never buries ' +
-            'an ask — answer it now; a reply of yours already standing over it is ratified by ' +
-            'an empty reply. The root line itself is the machine and never dies.'
+            'an ask — answer it now; once a reply of yours stands over the mail, this same bare ' +
+            'gesture ratifies it. The root line itself is the machine and never dies.'
           )
         sys.done(branch)
         return (
           'nothing to kill — read as: done — this turn ends here; a reply already laid still ' +
-          'delivers. The root line lives on, and a reply without calls is how a turn ends.'
+          'delivers, and mail a reply of yours already covers is RATIFIED: nothing else lands. ' +
+          'The root line lives on, and a reply without calls is how a turn ends.'
         )
       }
       if (!line || by !== line) {

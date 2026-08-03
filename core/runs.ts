@@ -487,7 +487,11 @@ export class Runs {
         run.finish({ out: run.out, died, reason })
       },
     }
-    run.pipe = this.d.peripheral.open(r.given, r.script, r.args, io)
+    // The identity handed to the peripheral is the run's OWN name — the
+    // line for a detached run, the tool for a call — so whatever the world
+    // reflects back (a traceback's File, a ps listing) is an address the
+    // tape resolves; `given` stays what the caller wrote, for the record.
+    run.pipe = this.d.peripheral.open(r.owner, r.script, r.args, io)
     return run
   }
 

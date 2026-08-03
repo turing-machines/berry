@@ -661,6 +661,38 @@ assert.ok(!readFileSync(file, 'utf8').includes(SECRET), 'no secret value anywher
 const leak = tape.get(tape.names.get('leak')!)!
 assert.ok(readFileSync(join(file + '.blobs', leak.payload.blob), 'utf8').includes(SECRET), 'blob bytes stay bit-exact')
 
+// The window law: a PROJECTION of a secret is the secret — `head -c 8` on
+// a live key once laid eight plain chars on the eternal tape, straight
+// past a full-value match (the tg-tools tape). Any contiguous window of
+// eight or more redacts; a shorter shred is below the floor.
+assert.equal(redact(`prefix: ${SECRET.slice(0, 8)}`), 'prefix: [$SMOKE_API_KEY: redacted]')
+assert.equal(redact(`mid ${SECRET.slice(4, 15)} end`), 'mid [$SMOKE_API_KEY: redacted] end')
+assert.equal(
+  redact(`tail ${SECRET.slice(0, 7)}`),
+  `tail ${SECRET.slice(0, 7)}`,
+  'below the window floor nothing redacts — too little to steal, too common to scrub',
+)
+assert.ok(
+  redact(SECRET).includes(': redacted]'),
+  'the mark reads as redaction, never as a broken variable — a bare $NAME sent a model digging',
+)
+
+// A connection URL redacts whole and its password by window — but its
+// scheme and host are common words, and innocent text stays untouched.
+process.env.SMOKE_DB_URL = 'postgres://admin:sup3r-s3cr3t-pw@localhost:5432/db'
+assert.ok(!redact(process.env.SMOKE_DB_URL).includes('sup3r'), 'the whole URL redacts as one')
+assert.equal(
+  redact('the password sup3r-s3cr3t-pw leaked'),
+  'the password [$SMOKE_DB_URL: redacted] leaked',
+  'the password inside a URL is a secret of its own — windows and all',
+)
+assert.equal(
+  redact('localhost is where postgres listens'),
+  'localhost is where postgres listens',
+  'a URL secret never scrubs its common words out of innocent text',
+)
+delete process.env.SMOKE_DB_URL
+
 // A binary data block: export writes it back bit-exact.
 const bin = tape.get(tape.names.get('bin')!)!
 assert.equal(bin.payload.size, 512)
@@ -1865,8 +1897,12 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     'the ratifying turn advanced the eye over the folded ask',
   )
   assert.ok(
-    ratifyVector.startsWith('[mail]') && ratifyVector.includes('EMPTY reply'),
+    ratifyVector.startsWith('[mail]') && ratifyVector.includes('empty reply'),
     'the ratify turn carried the machine’s question at the point of use — the choice is stated, never guessed',
+  )
+  assert.ok(
+    ratifyVector.includes('sys_kill'),
+    'the vector names the gesture too — an act a processor that cannot say nothing can still say',
   )
   assert.equal(
     btape.blocks.filter((b) => b.type === 'assistant' && b.payload === 'stray reply').length,
@@ -2660,6 +2696,79 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   )
 }
 
+// ── the mute processor's silence: the bare gesture IS the ratification ──────
+
+// The mute-ratify tape: a drain turn's mail already covered by a standing
+// reply asks for silence — and a processor that cannot emit an empty
+// completion answered with four no-op bash calls and a delivered monologue
+// about "answering with silence", for want of a sayable act. The vector
+// names the gesture; the gesture, over covered mail, ratifies: nothing
+// lands, the eye advances, the standing reply stays the one answer.
+{
+  const gfile = join(dir, 'gesture-ratify.jsonl')
+  const gt = new Tape(
+    new JsonlStore(gfile),
+    sha256,
+    new FsRegisterStore(gfile + '.regs'),
+    new FsBlobStore(gfile + '.blobs'),
+  )
+  let gm: Machine
+  let vec = ''
+  const gmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text.startsWith('[mail]')) {
+        // The drain turn for the covered ask: a mute model reaches for
+        // the act the vector names — it cannot say nothing.
+        vec = text
+        return { text: '', calls: [call('gr1', 'sys_kill', {})] }
+      }
+      if (!ctx.messages.some((m) => m.role === 'result')) {
+        gm.root.append('user', 'second task', 'user') // lands mid-turn
+        return {
+          text: '',
+          calls: [call('gp1', 'sys_ref', { name: 'gprobe', at: 'system/berry' })],
+        }
+      }
+      return { text: 'did both tasks', calls: [] }
+    },
+  }
+  gm = new Machine({
+    tape: gt,
+    model: gmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  gm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  gm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  gm.root.append('set', { key: 'tools/sys_kill', value: { description: 'end' } }, 'core')
+  gm.root.append('user', 'first task', 'user')
+  await gm.wake()
+  assert.ok(
+    vec.startsWith('[mail]') && vec.includes('sys_kill'),
+    'the vector names an act every processor can express — not only the absence of one',
+  )
+  const gr1 = gt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'gr1')!
+  assert.notEqual(gr1.payload.fault, true, 'the gesture over covered mail is no fault')
+  assert.match(String(gr1.payload.output), /RATIFIED/, 'the ack states the ratification')
+  const ask2 = gt.blocks.find((b) => b.type === 'user' && b.payload === 'second task')!
+  assert.ok(
+    gt.indexOf(gt.sawOf('berry')!)! > gt.indexOf(ask2.hash)!,
+    'the gesture ratified — the eye passed the covered ask',
+  )
+  assert.equal(
+    gt.blocks.filter((b) => b.type === 'assistant' && b.by === 'berry').length,
+    1,
+    'one reply stands — the ratifying turn landed no words, no monologue about silence',
+  )
+  const gq = gt.blocks.length
+  await gm.wake()
+  assert.equal(gt.blocks.length, gq, 'ratified by gesture — a further wake is a no-op')
+}
+
 // ── the pipe decodes UTF-8 across chunk boundaries — never U+FFFD on tape ───
 
 // A multi-byte character split by the kernel's 64 KiB pipe buffer must
@@ -2674,6 +2783,23 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   const out = await exec(sp, 'utf8-split', text, {})
   assert.ok(!out.includes('\uFFFD'), 'no replacement char — the split byte waited for its tail')
   assert.ok(out.includes('\u044f'.repeat(8)), 'the multi-byte run survives the boundary intact')
+}
+
+// ── the script file wears the run's own name — never a digest mint ──────────
+
+// Identity comes from our system: a file named `tg_poll-0ac21b4b` puts a
+// name no gesture resolves into every traceback, and the model chases it
+// (the tg-poller tapes: sys_read on the minted name, "nothing named"). One
+// run, one file, the run's own name; a revised body swaps in by rename.
+{
+  const pdir = join(dir, 'peri')
+  const p = new ShellPeripheral(pdir)
+  assert.equal((await exec(p, 'greet', '#!/bin/sh\necho one', {})).trim(), 'one')
+  const f = join(pdir, 'bin', 'greet')
+  assert.equal(readFileSync(f, 'utf8'), '#!/bin/sh\necho one', 'the file wears the run name')
+  assert.equal((await exec(p, 'greet', '#!/bin/sh\necho two', {})).trim(), 'two')
+  assert.equal(readFileSync(f, 'utf8'), '#!/bin/sh\necho two', 'a revised body swaps in under the same name')
+  assert.deepEqual(readdirSync(join(pdir, 'bin')), ['greet'], 'one run, one file — no mints, no leftovers')
 }
 
 // ── the pipe: a daemon is the same open — stdin, settled answers, the kill ──
