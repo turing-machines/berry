@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { redact } from '../adapters/env.ts'
 import { foldImage } from '../core/image.ts'
 import { createBerry } from '../wiring.ts'
+import { judge } from './judge.ts'
 
 /**
  * The tg-bridge scenario, replayed against a live model on a fresh tape:
@@ -182,6 +183,22 @@ check(
   'the machine still steps after the build',
   pong !== undefined,
   pong ? String(pong.payload).slice(0, 60) : 'no reply in 90s',
+)
+
+// 8. The judge: laws held is not work done — a model reads the record
+// and grades the BRIDGE, not the machine (semantic error correction's
+// first stone; BERRY_JUDGE picks the judging model).
+const verdict = await judge(
+  machine,
+  tape,
+  'A working two-way Telegram bridge was requested: incoming telegram messages must reach the ' +
+    'machine (a live poller or equivalent pump), and the machine must be able to send messages ' +
+    'out (a send tool proven by a real call or clear evidence it works). Token handled with care.',
+)
+check(
+  'the judge passes the work',
+  verdict.score >= 3,
+  `${verdict.score}/5 by ${verdict.model}${verdict.reasons ? ` — ${verdict.reasons.slice(0, 90)}` : ''}`,
 )
 
 // ── teardown: the eval leaves no processes behind ────────────────────────────
