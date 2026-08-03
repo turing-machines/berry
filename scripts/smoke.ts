@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { FsBlobStore } from '../src/adapters/blobs.ts'
 import { clockDevice } from '../src/adapters/clock.ts'
 import { DeviceBus } from '../src/adapters/devices.ts'
+import { nodeDefer } from '../src/adapters/defer.ts'
 import { redact } from '../src/adapters/env.ts'
 import { JsonlStore } from '../src/adapters/jsonl-store.ts'
 import { FsRegisterStore } from '../src/adapters/registers.ts'
@@ -13,7 +14,8 @@ import { sha256 } from '../src/adapters/sha256.ts'
 import { resetTape } from '../src/adapters/reset.ts'
 import { materializeSeed, readSeed } from '../src/adapters/seed.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
-import { boot } from '../src/core/genesis.ts'
+import { SYSTOOLS, boot } from '../src/core/genesis.ts'
+import { SYSTOOL_NAMES } from '../src/core/systools.ts'
 import { foldImage, imageAt } from '../src/core/image.ts'
 import { BUDGETS, closes, messages, spoken } from '../src/core/view.ts'
 import { Machine } from '../src/core/machine.ts'
@@ -401,6 +403,7 @@ const machine = new Machine({
   model,
   peripheral: new ShellPeripheral(join(dir, '.berry')),
   redact,
+  defer: nodeDefer,
 })
 
 // The seed: creating the machine lays the stock files into its home as
@@ -416,6 +419,15 @@ assert.ok(seeded >= 2, 'genesis seeds the systools and the disk seed')
 // same gesture every spawn performs. No preinstalled agents, no agent
 // register: which lines the machine steps is derived from the tape.
 assert.ok(tape.heads.has('berry'), 'the root line stands at the reset vector')
+
+// The machine's own gestures are stated twice â€” the genesis cells and the
+// dispatch set â€” and the two statements are ONE list, pinned: a gesture
+// unseeded, or a seeded dead key, ships the moment they drift.
+assert.deepEqual(
+  Object.keys(SYSTOOLS).sort(),
+  [...SYSTOOL_NAMES].sort(),
+  'genesis seeds exactly the gestures dispatch knows',
+)
 assert.ok(
   tape.blocks.some((b) => b.type === 'set' && b.by === 'core' && b.payload?.key === 'system/berry'),
   "the root's birth is a block ON the tape â€” the seed's system cell",
@@ -1140,6 +1152,7 @@ const m2 = new Machine({
   model: dead,
   peripheral: new ShellPeripheral(join(dir, '.berry')),
   redact,
+  defer: nodeDefer,
 })
 assert.equal(m2.saw, machine.saw, 'the eye survives the restart â€” a register, not RAM')
 const quiet2 = resumedTape.blocks.length
@@ -1182,6 +1195,7 @@ const m3 = new Machine({
   model: dead,
   peripheral: new ShellPeripheral(join(dir, '.berry')),
   redact,
+  defer: nodeDefer,
 })
 assert.ok(m3.saw && woundFull.get(m3.saw)?.type === 'assistant', 'the eye re-derives from the tape')
 const quiet3 = woundFull.blocks.length
@@ -1362,6 +1376,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: rmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   assert.deepEqual(
     rm.resume().sort(),
@@ -1497,6 +1512,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: amodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   await am.wake()
   await am.settled()
@@ -1540,6 +1556,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: qmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   const mtext = qm.root.append('assistant', 'You are mute. Say nothing.', 'berry')
   qm.root.append('ref', { name: 'text/mute', at: mtext.hash }, 'berry')
@@ -1596,6 +1613,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
       new Map([['clock', clockDevice()]]),
     ),
     redact,
+    defer: nodeDefer,
   })
   km.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   for (const t of ['sys_ref', 'sys_spawn'])
@@ -1664,6 +1682,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
       new Map([['clock', clockDevice()]]),
     ),
     redact,
+    defer: nodeDefer,
   })
   assert.deepEqual(dm.resume(), ['overdue'], 'the surviving alarm re-arms at start')
   await dm.settled()
@@ -1713,6 +1732,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: mmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   mmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   mmachine.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
@@ -1813,6 +1833,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: bmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   bmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   bmachine.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
@@ -1884,6 +1905,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: flaky,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { rewake: 100 },
   })
   wm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
@@ -1951,6 +1973,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: dmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { rewake: 100 },
   })
   dm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
@@ -2018,6 +2041,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: gmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   gm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   gm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
@@ -2092,6 +2116,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: nmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   nm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   for (const t of ['sys_ref', 'sys_spawn', 'sys_kill'])
@@ -2180,6 +2205,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: lmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { rewake: 100 },
   })
   lm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
@@ -2264,6 +2290,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: pmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { rewake: 100 },
   })
   pm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
@@ -2381,6 +2408,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: ymodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { mediaBytes: 64 },
   })
   for (const t of ['sys_in', 'sys_ref', 'sys_read'])
@@ -2436,6 +2464,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: gmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   gmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   gmachine.root.append('user', 'hi', 'user')
@@ -2484,6 +2513,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: cmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   cmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   cmachine.root.append('user', 'an endless task', 'user')
@@ -2552,6 +2582,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: emodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   em.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   // By 'berry': the worker's span reads the binder's own cells.
@@ -2715,6 +2746,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: pmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   pm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   for (const t of ['sys_ref', 'sys_set', 'sys_read', 'sys_spawn', 'sys_kill', 'sys_out'])
@@ -2830,6 +2862,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: smodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { sync: 250 },
   })
   sm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
@@ -2889,6 +2922,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: fmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
     budgets: { pipe: 10_000 },
   })
   fm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
@@ -2964,6 +2998,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: zmodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   assert.deepEqual(zm.resume(), ['catd'], 'the leashed daemon re-opens at start')
   await until(() => zreborn.blocks.some((b) => b.type === 'user' && b.by === 'catd'), 'the replayed write earns its answer')
@@ -3015,6 +3050,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative â
     model: omodel,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    defer: nodeDefer,
   })
   om.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   const otext = om.root.append('assistant', '#!/bin/sh\nsleep 30', 'berry')

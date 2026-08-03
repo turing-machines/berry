@@ -34,6 +34,10 @@ session it admitted, never read from the wire (concept §7):
 
 `user` is the default name for the outside actor at a single-user port;
 `berry` is the default name of the root line — the reset vector (concept
-§8) — both configuration, not protocol. Any other name is free. Binding a name to a key, and signing
+§8) — both configuration, not protocol. Any other name is free. An actor
+name is never a LINE's name: a spawn asking for `core`, `port` or `user`
+is qualified with its site, the way a living line's name is — a block
+authored by an actor and a block landing on a line of the same name must
+never be confusable. Binding a name to a key, and signing
 blocks, are conventions layered above: a signature is detached (over the
 address), never a field.

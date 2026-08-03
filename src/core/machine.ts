@@ -5,6 +5,7 @@ import { binding, code, foldImage, imageAt, input, resolve, visibleTo, type Entr
 import type {
   BlobStore,
   Call,
+  Defer,
   Peripheral,
   Model,
   Redactor,
@@ -68,6 +69,8 @@ export type MachineDeps = {
   tape: Tape
   model: Model
   peripheral: Peripheral
+  /** The scheduler behind every time-shaped debt: re-wakes, re-lands, graces, budgets. */
+  defer: Defer
   redact?: Redactor
   trace?: Trace
   budgets?: Partial<Budgets>
@@ -91,6 +94,7 @@ export class Machine {
   private readonly model: Model
   private readonly peripheral: Peripheral
   private readonly redact: Redactor
+  private readonly defer: Defer
   private readonly trace: Trace
   private readonly budgets: Budgets
   /** The organs, each hiding its own decision — wired at birth. */
@@ -148,10 +152,7 @@ export class Machine {
    * RAM, like the mailbox chains: a crash loses the timers, and the
    * boot sweep at the door pays the same debt from the tape.
    */
-  private readonly rewakes = new Map<
-    string,
-    { timer: ReturnType<typeof setTimeout>; delay: number }
-  >()
+  private readonly rewakes = new Map<string, { cancel: () => void; delay: number }>()
   /**
    * Deliveries the store refused: the reply already lives on its line,
    * but its ROUTING exists nowhere else — so the port re-lands it,
@@ -167,7 +168,7 @@ export class Machine {
     by: string
     from: Hash
   }> = []
-  private relanding?: { timer?: ReturnType<typeof setTimeout>; delay: number }
+  private relanding?: { cancel?: () => void; delay: number }
 
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
@@ -176,6 +177,7 @@ export class Machine {
     this.model = deps.model
     this.peripheral = deps.peripheral
     this.redact = deps.redact ?? ((t) => t)
+    this.defer = deps.defer
     this.trace = deps.trace ?? {}
     this.budgets = { ...BUDGETS, ...deps.budgets }
 
@@ -214,6 +216,7 @@ export class Machine {
       budgets: this.budgets,
       peripheral: this.peripheral,
       redact: this.redact,
+      defer: this.defer,
       route: (site) => this.route(site),
       land: (target, payload, by, from) => this.land(target, payload, by, from),
     })
@@ -303,6 +306,16 @@ export class Machine {
   /** Names of processes alive on the peripheral — the operator's guard. */
   get procs(): string[] {
     return this.runs.procs
+  }
+
+  /**
+   * Lines mid-step right now — the operator's and the witness's
+   * quiescence question, read off the cancel handles: a slow provider
+   * holds a step for minutes with no block landing, and tape-quiet
+   * alone would call a working machine idle.
+   */
+  get steppingNow(): string[] {
+    return [...this.stepping.keys()]
   }
 
   /**
@@ -647,18 +660,16 @@ export class Machine {
    */
   private rewake(line: string): void {
     const prior = this.rewakes.get(line)
-    if (prior) clearTimeout(prior.timer)
+    prior?.cancel()
     const delay = Math.min(prior ? prior.delay * 2 : this.budgets.rewake, this.budgets.rewake * 16)
-    const timer = setTimeout(() => void this.wake(line), delay)
-    ;(timer as unknown as { unref?: () => void }).unref?.()
-    this.rewakes.set(line, { timer, delay })
+    this.rewakes.set(line, { cancel: this.defer(delay, () => void this.wake(line)), delay })
   }
 
   /** The weather cleared for this line: the owed wake stands down. */
   private calm(line: string): void {
     const r = this.rewakes.get(line)
     if (!r) return
-    clearTimeout(r.timer)
+    r.cancel()
     this.rewakes.delete(line)
   }
 
@@ -795,18 +806,17 @@ export class Machine {
    * a clean drain resets the backoff.
    */
   private reland(): void {
-    if (this.relanding?.timer) return
+    if (this.relanding?.cancel) return
     const delay = Math.min(
       this.relanding ? this.relanding.delay * 2 : this.budgets.rewake,
       this.budgets.rewake * 16,
     )
-    const timer = setTimeout(() => {
+    const cancel = this.defer(delay, () => {
       this.relanding = { delay }
       for (const d of this.undelivered.splice(0)) this.land(d.target, d.payload, d.by, d.from)
       if (!this.undelivered.length) this.relanding = undefined
-    }, delay)
-    ;(timer as unknown as { unref?: () => void }).unref?.()
-    this.relanding = { timer, delay }
+    })
+    this.relanding = { cancel, delay }
   }
 
   /**

@@ -6,6 +6,7 @@ import type { WebSocket } from 'ws'
 
 import { FsBlobStore } from '../src/adapters/blobs.ts'
 import { DeviceBus, type DeviceRun } from '../src/adapters/devices.ts'
+import { nodeDefer } from '../src/adapters/defer.ts'
 import { redact } from '../src/adapters/env.ts'
 import { geminiVoice, type GeminiConnect } from '../src/adapters/gemini-live.ts'
 import { FsRegisterStore } from '../src/adapters/registers.ts'
@@ -75,6 +76,7 @@ const machine = new Machine({
   model,
   peripheral: new DeviceBus(new ShellPeripheral(join(dir, '.berry')), devices),
   redact,
+  defer: nodeDefer,
 })
 boot(machine.root, readSeed(new URL('../seed', import.meta.url).pathname))
 

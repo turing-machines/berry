@@ -157,8 +157,9 @@ const TUNING: Array<
   // reasoning stream — never exclude reasoning; needs headroom. Multimodal.
   ['moonshotai/kimi', { max_tokens: 32_000 }, ['image/']],
   // minimax: mis-splits the think/content boundary and eats the answer's
-  // first characters unless reasoning is excluded from the response.
-  ['minimax/', { temperature: 0.3, reasoning: { exclude: true } }, []],
+  // first characters unless reasoning is excluded from the response; a
+  // thinking family — headroom, or the truncation eats the tool call.
+  ['minimax/', { temperature: 0.3, max_tokens: 16_000, reasoning: { exclude: true } }, []],
   // claude via openrouter: classic knobs; thinking stays provider-managed.
   ['anthropic/', { temperature: 0.3, max_tokens: 16_000 }, ['image/']],
   // gpt reasoning models ignore temperature; give agentic headroom.
@@ -174,7 +175,8 @@ const modelFor = (id: string): [Record<string, unknown>, string[]] => {
 }
 
 export class OpenRouterProvider implements Model {
-  readonly id = process.env.BERRY_MODEL ?? 'moonshotai/kimi-k3'
+  /** The project baseline — debug here first; smarter models only after it holds. */
+  readonly id = process.env.BERRY_MODEL ?? 'minimax/minimax-m3'
   readonly config = modelFor(this.id)[0]
   /** What the model natively sees beyond text — the core's sight budget keys on this. */
   readonly modalities = modelFor(this.id)[1]

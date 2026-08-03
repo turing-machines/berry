@@ -33,7 +33,12 @@ export const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
   'sys_out',
 ])
 
-/** What the gestures need of the machine — the waist, stated here. */
+/**
+ * What the gestures need of the machine — the waist, stated here and
+ * COUNTED: thirteen members. Every addition must name the gesture that
+ * cannot act without it — this seam is where "one more small thing"
+ * knocks first, and the count is the tripwire.
+ */
 export type Sys = {
   tape: Tape
   blobs: BlobStore

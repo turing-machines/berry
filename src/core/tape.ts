@@ -134,7 +134,12 @@ export class Tape implements TapeReader {
     }
   }
 
-  /** Move a head; persisted immediately. */
+  /**
+   * Move a head; persisted immediately. Lawful writers: a named Branch's
+   * own advance (and its constructor registering an opened line) — an
+   * adapter READS heads, never moves one; the operator's reset re-derives
+   * them from the log instead.
+   */
   setHead(name: string, at: Hash): void {
     this.heads.set(name, at)
     this.persist()
@@ -187,9 +192,12 @@ export class Tape implements TapeReader {
 
   /**
    * Append a block. Parents are explicit and ordered: parents[0] must be the
-   * tip of the branch this block continues — use a Branch, which enforces it.
-   * Every parent must be ON the tape: a dangling edge would silently
-   * truncate every walk through it — refused at the write, at the cause.
+   * tip of the branch this block continues — the first-parent law is
+   * Branch's to enforce, and every line writer goes through one; this raw
+   * door exists for the parentless roots boot lays (data blocks with no
+   * line), and a caller here owes the law itself. Every parent must be ON
+   * the tape: a dangling edge would silently truncate every walk through
+   * it — refused at the write, at the cause.
    */
   append(type: BlockType, payload: any, by: string, parents: Hash[]): Block {
     assertJson(payload, 'payload')

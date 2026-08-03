@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { FsBlobStore } from './adapters/blobs.ts'
 import { clockDevice } from './adapters/clock.ts'
 import { DeviceBus, type DeviceRun } from './adapters/devices.ts'
+import { nodeDefer } from './adapters/defer.ts'
 import { redact } from './adapters/env.ts'
 import { FsRegisterStore } from './adapters/registers.ts'
 import { JsonlStore } from './adapters/jsonl-store.ts'
@@ -79,6 +80,7 @@ export function createBerry(
   const machine = new Machine({
     tape,
     model,
+    defer: nodeDefer,
     peripheral: new DeviceBus(new ShellPeripheral(home), devices),
     redact,
     trace: opts.quiet ? {} : consoleTrace,

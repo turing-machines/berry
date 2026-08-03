@@ -58,16 +58,38 @@ const covered = () => {
   return saw !== undefined && (tape.indexOf(saw) ?? -1) >= askAt
 }
 
+const quiesce = async (t0: number) => {
+  for (;;) {
+    const n = tape.blocks.length
+    await sleep(QUIET_MS)
+    // Quiescence is tape-quiet AND no step in flight: a slow provider can
+    // hold a step for longer than the quiet window with no blocks landing.
+    if (tape.blocks.length === n && covered() && machine.steppingNow.length === 0) break
+    if (Date.now() - t0 > CAP_MS) {
+      console.log('cap reached — reading the tape as it stands')
+      break
+    }
+  }
+}
+
 const t0 = Date.now()
 await machine.wake()
-for (;;) {
-  const n = tape.blocks.length
-  await sleep(QUIET_MS)
-  if (tape.blocks.length === n && covered()) break
-  if (Date.now() - t0 > CAP_MS) {
-    console.log('cap reached — reading the tape as it stands')
-    break
-  }
+await quiesce(t0)
+// The clarification path: a careful model verifies and ASKS before it
+// builds — a lawful ending the one-shot ask never answered. The user
+// answers once, the way the real one would, and the build gets its cap.
+if ([...tape.runs.keys()].length === 0) {
+  console.log('no pump yet — answering the clarification, once')
+  machine.root.append(
+    'user',
+    redact(
+      'two-way: telegram chat <-> you. Poll telegram for my messages, answer them there yourself, and let me send outbound through you too. You decide every detail — build it now, do not ask me anything else.',
+    ),
+    'user',
+  )
+  const t1 = Date.now()
+  await machine.wake()
+  await quiesce(t1)
 }
 const buildMs = Date.now() - t0
 

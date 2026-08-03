@@ -1,7 +1,7 @@
 import type { Block, Hash } from './block.ts'
 import { fault } from './fault.ts'
 import { binding, code, foldImage, imageAt, input, resolve } from './image.ts'
-import type { Peripheral, Pipe, Redactor } from './ports.ts'
+import type { Defer, Peripheral, Pipe, Redactor } from './ports.ts'
 import { Branch, type Tape } from './tape.ts'
 import { closes, quoteText, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
@@ -44,6 +44,8 @@ export type RunDeps = {
   budgets: Budgets
   peripheral: Peripheral
   redact: Redactor
+  /** The scheduler behind the sync budget and the announcement's grace. */
+  defer: Defer
   /** Where a run's site says its replies land: a living line's name, or null for silence. */
   route(site: Hash): string | null
   /** Land a delivery: merge the envelope onto the target line and wake it. */
@@ -77,8 +79,8 @@ type Run = {
   landed: number
   /** Blocks landed — a clean exit with none delivers plain text, never a quote of the seed. */
   chunks: number
-  /** The pending announcement of the run's FIRST settled words (see open). */
-  announce?: ReturnType<typeof setTimeout>
+  /** The pending announcement of the run's FIRST settled words (see open): its cancel. */
+  announce?: () => void
   /** The stream so far, for the synchronous result. Straight concatenation. */
   out: string
   /** An end-act reason: the exit is then a lawful ending, never a fault. */
@@ -187,9 +189,9 @@ export class Runs {
       detached: false,
     })
 
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let cancelBudget: (() => void) | undefined
     const budget = new Promise<'budget'>((res) => {
-      timer = setTimeout(() => res('budget'), this.d.budgets.sync)
+      cancelBudget = this.d.defer(this.d.budgets.sync, () => res('budget'))
     })
     const onAbort = () => this.kill(run, 'step cancelled by the operator')
     r.signal?.addEventListener('abort', onAbort, { once: true })
@@ -210,7 +212,7 @@ export class Runs {
       const name = this.degrade(run, r.tool, r.caller, r.by)
       return { out: run.out, died: false, degraded: name }
     } finally {
-      if (timer) clearTimeout(timer)
+      cancelBudget?.()
       r.signal?.removeEventListener('abort', onAbort)
     }
   }
@@ -458,11 +460,10 @@ export class Runs {
             // envelope, never two.
             const name = run.name
             const at = b.hash
-            run.announce = setTimeout(() => {
+            run.announce = this.d.defer(ANNOUNCE_MS, () => {
               if (!run.exited && !run.ended && !run.flood)
                 this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, at)
-            }, ANNOUNCE_MS)
-            ;(run.announce as unknown as { unref?: () => void }).unref?.()
+            })
           }
         } catch {
           // A refused write loses no bytes for an awaited caller — `out`
@@ -477,7 +478,7 @@ export class Runs {
         run.exited = e
         // The exit speaks for the words the announcement had not yet
         // delivered — one envelope per fact.
-        if (run.announce) clearTimeout(run.announce)
+        run.announce?.()
         const died = !run.ended && (e.code !== 0 || run.flood !== undefined)
         const reason = run.ended ?? run.flood ?? e.cause ?? (e.code === 0 ? undefined : `exit code ${e.code}`)
         if (run.detached) this.close(run, died, reason)

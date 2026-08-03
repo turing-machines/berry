@@ -176,6 +176,16 @@ export interface Peripheral {
 }
 
 /**
+ * Deferred scheduling — the core's one relation to wall time: run `fn`
+ * after `ms` and return the cancel, total before and after firing. The
+ * core OWES time-shaped debts — the re-wake, the re-land, the
+ * announcement's grace, the sync budget — but WHEN is the platform's
+ * affair: behind this port the core stays free of platform APIs, and a
+ * test or another runtime brings its own clock.
+ */
+export type Defer = (ms: number, fn: () => void) => () => void
+
+/**
  * Replace secret values before foreign text reaches the tape. The tape is
  * append-only and eternal; redaction happens at the boundary or not at all.
  * The core applies it to every path where outside text becomes a block —

@@ -696,11 +696,16 @@ Berry deliberately steals the best parts of:
 A TypeScript implementation, structured to port to Rust as-is: the core
 (tape, image, view, machine) is pure logic over ports; adapters fill them on
 Node (an OpenRouter driver, the shell peripheral, JSONL storage, blob store,
-register store, the operator's reset). A port process exposes the tape over
+register store, the scheduler behind the core's time-shaped debts, the
+operator's reset). A port process exposes the tape over
 WebSocket/HTTP; an Expo client composes screens, renders surfaces, carries
 voice calls, and offers the tape view with per-block reset. The offline
 smokes are the executable spec: the machine run against a scripted model,
-every reform pinned as an assertion.
+every reform pinned as an assertion. One duplication is kept deliberately
+and paid at every rename: the systool semantics are stated three times —
+the genesis cells (machine-facing), the table in §6 (intent), the seed law
+(the machine's own summary); the NAME lists are pinned equal by a witness,
+the prose is three hands by design.
 
 ## 14. Open questions
 
