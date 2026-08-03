@@ -73,7 +73,7 @@ export function screensOf(blocks: Block[]): Screens {
     const site = p ? byHash.get(p) : undefined
 
     // A line's first block continues a call block: a 'user' seed (a callee's
-    // args, a job's) or a 'set' cell (an agent's birth equipment — the law
+    // args, a process's) or a 'set' cell (an agent's birth equipment — the law
     // and the granted cells land ON the new line before any word does). A
     // sys_set act also lays a set over its own call block — the birth ref
     // tells them apart: a spawn binds the site's name BEFORE the equipment.

@@ -39,9 +39,9 @@ export type Registers = {
  * a leaf heuristic a crash mid-call would poison), the eyes (`saw`) — per
  * line, the newest block its latest turn had in view, so a restart never
  * re-earns a turn over a line it already covered — and the run table
- * (`runs`): peripheral jobs still owing their delivery, each name to its
- * call site, cleared only once the delivery is ON the tape, so a restart
- * re-runs what a crash cut short. Nothing else is state: durable names are
+ * (`runs`): peripheral processes still owing their exit's delivery, each
+ * name to its call site, cleared only once the delivery is ON the tape, so
+ * a restart re-opens what a crash cut short. Nothing else is state: durable names are
  * tape content (ref blocks) replayed at load, and WHICH lines the machine
  * steps is derived from the tape at every look — a named head whose fold
  * yields a standing prefix. Derived, not stored.
@@ -133,9 +133,37 @@ export interface Model {
   complete(context: Context, signal?: AbortSignal): Promise<StepOutput>
 }
 
-/** The peripheral classical computer: runs a code text, returns its output. */
+/**
+ * What an open process tells the machine: settled output, then its end.
+ * The adapter settles raw stream bytes into chunks (quiet or a size cap);
+ * the core lands each chunk as a block. `exit` fires exactly once, after
+ * the final flush — code null means the process never ran or was killed,
+ * and `cause` names why in either case.
+ */
+export type PipeIO = {
+  chunk(text: string): void
+  exit(e: { code: number | null; cause?: string }): void
+}
+
+/** The write end and the kill switch of an open process. */
+export type Pipe = {
+  /** Write text into the process's stdin. */
+  write(text: string): void
+  /** Kill the process; exit() still fires, once. */
+  kill(): void
+}
+
+/**
+ * The peripheral classical computer. ONE way anything runs on it: open a
+ * process — the pipe. A one-shot command and a daemon are the same open;
+ * they differ only in when exit() fires. How args reach the process is
+ * the peripheral's own dialect — the shell exports them as environment
+ * variables, a device reads them directly; stdin, stdout and the end of
+ * the process flow through the pipe. No timeout lives here: how long a
+ * caller waits is the caller's budget, never the process's law.
+ */
 export interface Peripheral {
-  run(tool: string, text: string, args: Record<string, unknown>): Promise<string>
+  open(tool: string, text: string, args: Record<string, unknown>, io: PipeIO): Pipe
   /**
    * DMA in: the bytes at a peripheral address, as base64, with whatever
    * the peripheral knows about them — the media type and display name its

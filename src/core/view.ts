@@ -1,4 +1,5 @@
 import type { Block, Hash } from './block.ts'
+import { input } from './image.ts'
 import type { Message, TapeReader } from './ports.ts'
 
 /**
@@ -6,6 +7,15 @@ import type { Message, TapeReader } from './ports.ts'
  * bounded messages for a concrete step. Fill from the newest block
  * backwards until the budget runs out; clip any oversized block, leaving a
  * pointer to read the whole of it by hash. Nothing is lost — only unseen.
+ *
+ * THE FRESHNESS LAW, for words: the current exchange — everything since
+ * the outside input that opened it, the opening run included — reads
+ * WHOLE, clipped only at the window's own share; older blocks pay the
+ * block rent, their tails one sys_read away. Rationing what a turn just
+ * earned re-runs the work instead of re-reading it (the refetch tape:
+ * three fetches of one page, each clipped to the same 4k the window had
+ * room to exceed). The one outside-input predicate decides freshness
+ * here exactly as it does for the eye's byte budgets.
  *
  * All pure functions. Rust: free fns over &impl TapeReader.
  */
@@ -18,8 +28,11 @@ export type Budgets = {
   turnSteps: number // steps a turn may take
   toolSteps: number // steps a called tool may take
   depth: number // call nesting
-  jobs: number // peripheral jobs alive at once
+  procs: number // peripheral processes alive at once
   lines: number // lines this machine steps at once, the root included
+  sync: number // ms a synchronous code call is awaited before it degrades to a detached run
+  pipe: number // chars one process may land on its line before it is killed for flooding
+  rewake: number // ms before an infrastructure-killed turn re-earns its wake; doubles while the weather lasts, capped at 16x
 }
 
 export const BUDGETS: Budgets = {
@@ -30,8 +43,11 @@ export const BUDGETS: Budgets = {
   turnSteps: 24,
   toolSteps: 64,
   depth: 4,
-  jobs: 8,
+  procs: 8,
   lines: 8,
+  sync: 120_000,
+  pipe: 256_000,
+  rewake: 30_000,
 }
 
 export const clip = (text: string, hash: Hash, budget: number): string =>
@@ -100,7 +116,7 @@ export const quoteText = (tape: TapeReader, b: Block): string | undefined => {
  * THE QUOTE RULE — the tape carries addresses; the window carries content.
  * A user payload `{head}` is a quoting message: the envelope line rides
  * the block, its content is the merged line's tip, materialized here the
- * way a data block's bytes are (a job's delivery, the port's report). A
+ * way a data block's bytes are (a process's delivery, the port's report). A
  * merged result WITHOUT output speaks its callee's tip the same way — the
  * reply lives once, on the line that said it. A string payload and an
  * inline output are literal words, never quoted. The clip hint names the
@@ -156,6 +172,8 @@ const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
  * the walk ends after it (inclusive), the way a summary stands for what
  * it summarizes. Older blocks are unseen, never lost. A floor not on this
  * chain is simply never met — the budget alone bounds the window then.
+ * `owner` is whose eye this is — the freshness law's author test; without
+ * it any non-core word opens the exchange, the spectator's reading.
  */
 export function messages(
   tape: TapeReader,
@@ -163,20 +181,38 @@ export function messages(
   budgets: Budgets,
   stop?: Hash,
   floor?: Hash,
+  owner?: string,
 ): Message[] {
   const items: Message[] = []
   let budget = budgets.window
+  // The current exchange's clip: a share of the window, never below the
+  // rent — derived, not a knob. Newest-first through the contiguous run
+  // of input blocks that opened the exchange, the same walk as the eye's.
+  const cap = Math.max(budgets.block, budgets.window >> 2)
+  let opened = false
+  let fresh = true
 
   for (const b of tape.chain(tip)) {
     if (b.hash === stop) break
+    if (fresh) {
+      const outside = input(b, owner)
+      if (opened && !outside) fresh = false
+      else if (outside) opened = true
+    }
     // Everything conversation-shaped ON the line is the line's context,
     // whoever authored it: words, bytes, calls and results alike — a
     // surface call the periphery ran is an act the owner must see, or it
     // could never repair a broken button. Acts that are not conversation
     // (set, ref, config) are dropped by item() below.
-    const it = item(tape, b, budgets.block)
+    let it = item(tape, b, fresh ? cap : budgets.block)
     if (it) {
-      const size = JSON.stringify(it).length
+      let size = JSON.stringify(it).length
+      if (size > budget && fresh) {
+        // Generosity never starves the walk below it: an oversized fresh
+        // block falls back to the rent before the window closes on it.
+        it = item(tape, b, budgets.block)!
+        size = JSON.stringify(it).length
+      }
       if (size > budget) break
       budget -= size
       items.unshift(it)

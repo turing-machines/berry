@@ -12,7 +12,7 @@ import { closes, spoken, stringify, tryParse, type Budgets } from './view.ts'
  * vocabulary and its ack formats. Invariant: an ack states what the fold
  * (or the next read) will see — a clearing says cleared, a binding shows a
  * glimpse of what stands at the address, liveness is stated on every line
- * read. One gesture, sys_spawn, is the birth act of stepped lines and jobs
+ * read. One gesture, sys_spawn, is the birth act of stepped lines and processes
  * and lives with the machine that steps them; dispatch routes it there.
  */
 
@@ -28,7 +28,7 @@ export const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
   'sys_read',
   'sys_set',
   'sys_spawn',
-  'sys_end',
+  'sys_kill',
   'sys_in',
   'sys_out',
 ])
@@ -40,14 +40,22 @@ export type Sys = {
   peripheral: Peripheral
   redact: Redactor
   budgets: Budgets
+  /** The reset vector's name — the one line no gesture may ever end. */
+  root: string
   /** Reading a data block refocuses the READER's eye — the eye owns the set. */
   focus(branch: Branch): Set<Hash>
   /** A block landed on a stepped line wakes it; an unstepped name no-ops. */
   wake(line: string): void
-  /** End a stepped line: no further turn; the close follows its own mailbox. */
+  /** End a line: a stepped one closes behind its mailbox; a process is killed. */
   end(line: string): void
   /** Whether the machine steps this line — derived from the tape, never a table. */
   stepped(line: string): boolean
+  /** Whether a live process runs on this line — its stdin reachable by sys_out. */
+  running(line: string): boolean
+  /** The step's own "I am done": the loop stops stepping after this batch. */
+  done(branch: Branch): void
+  /** Unanswered mail stands on the line — an ask none of its own words cover. */
+  open(line: string): boolean
 }
 
 /**
@@ -200,6 +208,8 @@ export async function systool(
     let status = ''
     if (sys.stepped(given)) {
       status = `[line "${given}" is LIVE — the machine steps it: blocks landing on its line wake it, and its replies arrive as messages; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
+    } else if (sys.running(given)) {
+      status = `[line "${given}" is LIVE — a process runs on it: sys_out(at, to: "${given}") writes into its stdin, each settled answer delivers as a message, and its exit delivers and closes the line; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
     } else if (tape.heads.has(given)) {
       status = `[line "${given}" is LIVE — it may still advance, and its delivery will arrive as a message; a re-read in this same turn shows nothing sooner]`
     } else if (tape.names.has(given)) {
@@ -232,32 +242,70 @@ export async function systool(
       : slice || '(empty)'
   }
 
-  if (name === 'sys_end') {
+  if (name === 'sys_kill') {
     // Death is an act, never a shape: a reply without calls ends a TURN;
-    // only this gesture ends a LIFE. Bare, an agent ends its own line —
-    // this turn is its last, and the final reply still delivers. Named,
-    // it ends that agent now. The close runs behind the line's own
-    // mailbox, so a turn in flight finishes first; the closing ref then
-    // binds the name to the line's newest reply and the head retires —
-    // content stays on the tape forever.
+    // this gesture ends a LIFE. It wears the KILL's name because a name
+    // is a magnet: the act was once called *end*, and every model's
+    // end-of-turn prior reached for it at every farewell (the gesture-tax
+    // tapes: seventeen bare ends in one run) — no prior finishes a reply
+    // with "kill", and Unix taught every model what kill(name) does. The
+    // reader stays charitable for the stray reach: BARE, the gesture says
+    // "I am done" — an endable line ends its life (the close runs behind
+    // its mailbox, the closing ref binds the name to the newest reply,
+    // the head retires); the root — wiring, not content — and a called
+    // tool end their turn alone. The silence law holds in gesture form
+    // too: done-ness never buries an ask.
     if (args.name == null || args.name === '') {
       const line = branch.name
-      if (!line || !sys.stepped(line) || by !== line)
-        fault(
-          'a bare sys_end ends your own line, and only a stepped line may, from its own step. To end another agent, pass its name.',
+      if (line === sys.root) {
+        if (sys.open(line))
+          return (
+            'nothing killed: the mail below still stands unanswered, and done-ness never buries ' +
+            'an ask — answer it now; a reply of yours already standing over it is ratified by ' +
+            'an empty reply. The root line itself is the machine and never dies.'
+          )
+        sys.done(branch)
+        return (
+          'nothing to kill — read as: done — this turn ends here; a reply already laid still ' +
+          'delivers. The root line lives on, and a reply without calls is how a turn ends.'
         )
+      }
+      if (!line || by !== line) {
+        // A called tool's step: its "done" ends the call — the reply
+        // already laid merges back to the caller as the result.
+        sys.done(branch)
+        return 'done — this call ends here; the reply already laid merges back to the caller as its result.'
+      }
       sys.end(line)
+      sys.done(branch)
       return `ending — this turn is line "${line}"'s last: the final reply still delivers, then the line closes and its name binds the finished work`
     }
     const target = String(args.name)
-    if (!sys.stepped(target))
+    if (target === sys.root)
       fault(
-        `the machine steps no line named "${target}" — stepped now: ${
-          [...tape.heads.keys()].filter((n) => sys.stepped(n)).join(', ') || '(none)'
-        }. A job ends by exiting; a closed line is already ended.`,
+        `"${target}" is the machine's reset vector — wiring, not content: no gesture ends it; powering the machine off is the operator's act`,
       )
+    if (sys.running(target)) {
+      sys.end(target)
+      return `killed "${target}" — the process dies; its exit delivers and the line closes, its name binding the finished work`
+    }
+    if (!sys.stepped(target)) {
+      // A death already done is the intent fulfilled: idempotent acks,
+      // never faults a model would only retry.
+      if (tape.heads.has(target))
+        return `"${target}" is already ending — its line closes behind its mailbox; nothing further will arrive from it`
+      const bound = binding(tape, target)
+      const b = bound ? tape.get(bound) : undefined
+      if (b && closes(b) === target)
+        return `"${target}" already ended — its line is closed and its name binds the finished work, readable by name`
+      fault(
+        `nothing alive is named "${target}" — stepped now: ${
+          [...tape.heads.keys()].filter((n) => sys.stepped(n)).join(', ') || '(none)'
+        }; processes running: ${[...tape.runs.keys()].join(', ') || '(none)'}.`,
+      )
+    }
     sys.end(target)
-    return `ended "${target}" — its line closes and its name binds the finished work; the content stays on the tape, readable by name`
+    return `killed "${target}" — its line closes and its name binds the finished work; the content stays on the tape, readable by name`
   }
 
   // in/out: the machine's port I/O — bytes cross between the peripheral

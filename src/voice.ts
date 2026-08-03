@@ -38,9 +38,9 @@ import { BUDGETS, messages, spoken, stringify } from './core/view.ts'
  * - work handed     → a `user` block "[voice → line] …" by "voice" merged
  *                     onto main at the act — an externally initiated step
  *                     (axiom 2); the arrow names the call line, so the
- *                     machine dispatches jobs with deliver aimed back at it
+ *                     machine dispatches work with deliver aimed back at it
  * - words back      → `user` blocks landing on the call line from beyond the
- *                     call — the port's "[report] …" by "berry", a job's
+ *                     call — the port's "[report] …" by "berry", a process's
  *                     delivery by its name — spoken by the organ, which
  *                     observes its own line (§7: output is reading)
  * - hang            → a `result` on main, second parent the call line's tip —
@@ -185,7 +185,7 @@ export type VoiceOrgan = {
   /**
    * The organ observes the tape (§7: output is reading) — the port feeds it
    * every appended block, and whatever lands on the live call line from
-   * beyond the call — the port's report, a job's delivery — is spoken.
+   * beyond the call — the port's report, a spawn's delivery — is spoken.
    */
   onBlock(block: Block): void
   /**
@@ -371,10 +371,10 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     // confabulates from silence — so the organ keeps the silence filled: a
     // [machine state] note, derived from the tape's own acts, enters the
     // session's context on every change. Asks and reports are listed as the
-    // tape's facts, and RUNNING work is the machine's own jobs register —
+    // tape's facts, and RUNNING work is the machine's own run table —
     // a voice that cannot see what runs invents work that ended (the
     // "research continues" confabulation). The note fires at the ask and
-    // at every delivery; a finished job has already left the register by
+    // at every delivery; a finished run has already left the register by
     // the time its delivery is observed, so the note never lags.
     const hands: string[] = []
     let reports = 0
@@ -385,7 +385,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
           `[machine state — the tape's record for this call; the WHOLE truth: an ask not listed was never handed, work not listed as running is NOT running, whatever you remember] ` +
           `handed: ${hands.length ? hands.map((t) => `"${t}"`).join('; ') : '(nothing)'}` +
           `; reports delivered: ${reports}` +
-          `; running now: ${machine.jobs.join(', ') || '(nothing)'}`,
+          `; running now: ${machine.procs.join(', ') || '(nothing)'}`,
       })
     }
 
@@ -437,7 +437,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
      * The line's observer (§7: output is reading — the session materializes
      * its line's content the way a display plays audio). Anything
      * user-typed landing on the call line from beyond the call — the port's
-     * report, a job's delivery, whoever wrote it — is dressed and spoken.
+     * report, a spawn's delivery, whoever wrote it — is dressed and spoken.
      */
     const onLineBlock = (b: Block) => {
       if (ended) return
@@ -526,7 +526,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
           // alone, a window away, proved too far to hold a working model.
           const ask = machine.root.merge(
             'user',
-            `[voice → ${lineName} — dispatch, not work: sys_spawn each job with deliver: "${lineName}"; answer in one short line, it is spoken] ${text}`,
+            `[voice → ${lineName} — dispatch, not work: sys_spawn each task with deliver: "${lineName}"; answer in one short line, it is spoken] ${text}`,
             'voice',
             line.tip!,
           )

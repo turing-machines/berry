@@ -56,8 +56,8 @@ const model: Model = {
           call('s1', 'sys_spawn', { at: 'poster', name: 'posters', deliver: lineName }),
         ],
       }
-    if (mainSteps === 4) return { text: 'started the poster job', calls: [] }
-    return { text: 'both jobs dispatched', calls: [] }
+    if (mainSteps === 4) return { text: 'started the poster task', calls: [] }
+    return { text: 'both tasks dispatched', calls: [] }
   },
 }
 
@@ -144,7 +144,17 @@ const jsonSent = () => wsSent.filter((d): d is string => typeof d === 'string').
 process.env.SMOKE_VOICE_KEY = 'sk-voice-supersecret-77'
 
 door = voiceDoor({ machine, voice: fakeVoice, redact, wake, changed: () => {} })
-devices.set('voice', door.dial)
+// The pipe dress the port wears too: the dial's answer is the one chunk.
+devices.set('voice', (text, args, io) => {
+  door.dial(text, args).then(
+    (said) => {
+      io.chunk(said)
+      io.exit({ code: 0 })
+    },
+    (e) => io.exit({ code: null, cause: String((e as Error)?.message ?? e) }),
+  )
+  return { write: () => {}, kill: () => {} }
+})
 // The port feeds the organ every appended block — the observer's wire.
 tape.onAppend = (b) => door.onBlock(b)
 
@@ -283,16 +293,16 @@ await sleep(10)
 wires.event({ kind: 'turn', open: true })
 wires.event({ kind: 'turn', open: false })
 assert.ok(
-  sessionSent.some((i) => i.kind === 'text' && i.text.includes('started the poster job')),
+  sessionSent.some((i) => i.kind === 'text' && i.text.includes('started the poster task')),
   'the dispatch reply is spoken',
 )
-const jobReply = tape.blocks.find((b) => b.type === 'user' && b.by === 'posters')!
-assert.ok(jobReply, 'the agent delivers onto the call line')
-assert.ok(onLine(jobReply.hash), 'the delivery sits on the call line')
-assert.equal(jobReply.parents.length, 2, 'a delivery merges: the line continues, the agent attaches')
-assert.equal(jobReply.payload?.head, '[posters]', 'the delivery is a quoting envelope')
+const taskReply = tape.blocks.find((b) => b.type === 'user' && b.by === 'posters')!
+assert.ok(taskReply, 'the agent delivers onto the call line')
+assert.ok(onLine(taskReply.hash), 'the delivery sits on the call line')
+assert.equal(taskReply.parents.length, 2, 'a delivery merges: the line continues, the agent attaches')
+assert.equal(taskReply.payload?.head, '[posters]', 'the delivery is a quoting envelope')
 assert.ok(
-  String(tape.get(jobReply.parents[1]!)!.payload).includes('found three posters'),
+  String(tape.get(taskReply.parents[1]!)!.payload).includes('found three posters'),
   'the reply lives once — on the agent line the delivery quotes',
 )
 assert.ok(
@@ -304,9 +314,9 @@ assert.ok(
   'the observer dresses the delivery to be spoken',
 )
 assert.equal(mainSteps, 4, 'the dispatch took two steps and the delivery woke no further turn')
-const noteAfterJob = sessionSent.filter((i) => i.kind === 'note').at(-1)!
+const noteAfterTask = sessionSent.filter((i) => i.kind === 'note').at(-1)!
 assert.ok(
-  noteAfterJob.kind === 'note' && noteAfterJob.text.includes('running now: (nothing)'),
+  noteAfterTask.kind === 'note' && noteAfterTask.text.includes('running now: (nothing)'),
   'a waiting agent is not running work — the note carries the register truth',
 )
 

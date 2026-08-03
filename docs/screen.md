@@ -244,9 +244,11 @@ carrying that call's id completes it. When the replayed tail clips a branch,
 the display **backfills**: missing first-parents of agent-owned blocks (and
 of seeds) are fetched by hash through the port until the line reaches its
 call site — the root line's own past is deliberately excluded, that is what
-paging is for. Code-bodied calls (`bash` and friends) run on the peripheral
-without a branch and correctly stay inline — not every tool deserves a
-screen, exactly as not every process gets a terminal.
+paging is for. Code-bodied calls (`bash` and friends) open on a line like
+every callee — the same seed, the same merge — so every process has a
+terminal by construction; whether a trivial, already-closed process line
+earns a visible chip is the display's own policy, read off the tape, never
+a different topology.
 
 ### The port protocol
 

@@ -91,6 +91,11 @@ function RowBody({
   if (screen && block.type === 'call') return <ScreenChip screen={screen} onOpen={onOpen} />
 
   if (block.type === 'user') {
+    // The machine's own trace (by "core") is a NOTICE, never a bubble:
+    // dressed as the reader's words it reads as something they said. It
+    // sits centered and quiet, the way a missed call sits in a thread;
+    // a fault wears the warning tint and keeps its full reason.
+    if (block.by === 'core') return <Notice text={String(block.payload).trim()} />
     const head = block.payload && typeof block.payload === 'object' ? block.payload.head : undefined
     if (typeof head === 'string')
       return (
@@ -184,6 +189,17 @@ export const Row = memo(RowBody, (a: RowProps, b: RowProps) =>
   a.screen?.name === b.screen?.name &&
   a.quoted === b.quoted,
 )
+
+/**
+ * A machine trace in the feed: one thin centered gray line, the iMessage
+ * date-stamp register — present, never loud. A fault reads "turn failed —
+ * <reason>" in the same quiet voice; the tape view keeps the raw block
+ * for anyone who needs the full record.
+ */
+function Notice({ text }: { text: string }) {
+  const body = text.startsWith('fault:') ? `turn failed — ${text.slice(6).trim()}` : text
+  return <Text style={s.notice}>{body}</Text>
+}
 
 /**
  * Attachments as tiles: a run of consecutive data blocks by one author is
@@ -282,6 +298,16 @@ const s = StyleSheet.create({
   byline: { color: C.accent, fontSize: 11, fontFamily: mono, marginBottom: 4 },
 
   trace: { color: C.dim, fontSize: 11.5, fontFamily: mono, lineHeight: 17, paddingHorizontal: 2 },
+
+  notice: {
+    alignSelf: 'center',
+    textAlign: 'center',
+    color: C.dim,
+    fontSize: 12,
+    lineHeight: 17,
+    maxWidth: 480,
+    paddingVertical: 2,
+  },
 
   chip: {
     flexDirection: 'row',

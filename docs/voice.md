@@ -92,8 +92,8 @@ streaming machinery. The laws:
   externally initiated step, and the append is the initiation.
 - **The session is a display.** It holds no machine-state belief the tape
   did not produce: a `[machine state]` note — the asks handed, the count
-  of reports delivered, and the jobs running NOW (the machine's own jobs
-  register) — enters the session's context on every change, as context
+  of reports delivered, and the processes running NOW (the machine's own
+  run table) — enters the session's context on every change, as context
   without generation. A realtime model asked about work it never handed
   confabulates from silence — and one that cannot see what runs invents
   work that already ended; the organ keeps the silence filled, so the

@@ -5,7 +5,7 @@ import type { Model, Context, StepOutput, ToolDecl, Message } from '../core/port
  * model — the model is whatever the id names; this adapter plugs it into
  * the Model port by rendering the core's neutral step input into the
  * provider's wire format and parsing the response back — the chat
- * template's job, done at the API layer. Swap this class and the machine
+ * template's work, done at the API layer. Swap this class and the machine
  * runs on a different provider.
  */
 

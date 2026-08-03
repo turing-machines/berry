@@ -15,9 +15,9 @@ import { materializeSeed, readSeed } from '../src/adapters/seed.ts'
 import { ShellPeripheral } from '../src/adapters/shell.ts'
 import { boot } from '../src/core/genesis.ts'
 import { foldImage, imageAt } from '../src/core/image.ts'
-import { BUDGETS, closes, messages } from '../src/core/view.ts'
+import { BUDGETS, closes, messages, spoken } from '../src/core/view.ts'
 import { Machine } from '../src/core/machine.ts'
-import type { Model, Context, StepOutput } from '../src/core/ports.ts'
+import type { Model, Context, Peripheral, StepOutput } from '../src/core/ports.ts'
 import { Branch, Tape } from '../src/core/tape.ts'
 
 /**
@@ -27,7 +27,7 @@ import { Branch, Tape } from '../src/core/tape.ts'
  * tip as second parent — and the ONE kind of agent: a named line the machine
  * steps, born by a spawn (the root by the reset vector), living in turns
  * earned by unseen input on its line, delivering each turn's reply as a
- * quoting message, dying only by the sys_end act. A reply without calls ends
+ * quoting message, dying only by the sys_kill act. A reply without calls ends
  * a turn, never a life.
  */
 
@@ -44,6 +44,37 @@ const call = (id: string, tool: string, args: unknown) => ({
   tool,
   args: JSON.stringify(args),
 })
+
+/** Wait for a fact to land on the tape — daemons settle on their own clock. */
+const until = async (cond: () => boolean, what: string, ms = 8_000) => {
+  const t0 = Date.now()
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting: ${what}`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+/** Drive a pipe the way a caller does: open, collect, resolve at the exit. */
+const exec = (p: Peripheral, tool: string, text: string, args: Record<string, unknown>) =>
+  new Promise<string>((resolve, reject) => {
+    let out = ''
+    p.open(tool, text, args, {
+      chunk: (t) => (out += t),
+      exit: (e) =>
+        e.code === 0
+          ? resolve(out || '(no output)')
+          : reject(new Error(`${e.cause ?? `exit code ${e.code}`}${out ? `\n${out}` : ''}`)),
+    })
+  })
+
+/**
+ * What a result answered: its inline output, or — a clean merge — the
+ * quoted callee tip, through the same readers every projection runs.
+ */
+const answered = (t: Tape, result: { payload: any; parents: string[] }): string =>
+  result.payload.output !== undefined
+    ? String(result.payload.output)
+    : (spoken(t, result.parents[1]!) ?? '')
 
 const ECHO_TEXT = '#!/bin/sh\nsleep 0.4\necho "out:$A"'
 const POET_TEXT = 'You are a poet. Your opening message is JSON args: write a verse about its "topic".'
@@ -169,22 +200,22 @@ const mainScript = script([
   // A ref-only agent, NO tools cell — and the equip cells laid AFTER the
   // text: only the REF-binding seal can reach them, a head-anchored fold
   // cannot. The ref is the birth certificate, same as a declaration. The
-  // sys_end cell is the courier's own hand on its own death.
+  // sys_kill cell is the courier's own hand on its own death.
   {
     text: 'You are a courier. Answer with exactly one word: delivered',
     calls: [
       call('m12', 'sys_set', { key: 'tools/echo3', at: 'text/echo' }),
-      call('m13', 'sys_set', { key: 'tools/sys_end', value: { description: 'end your own line' } }),
+      call('m13', 'sys_set', { key: 'tools/sys_kill', value: { description: 'end your own line' } }),
     ],
   },
   { text: '', calls: [call('r4', 'sys_ref', { name: 'agent/courier' })] },
   // The detached call: spawn returns at once. Prose is an AGENT — a line
-  // the machine steps; code is a JOB — one peripheral run, a closed line.
+  // the machine steps; code is a PROCESS on its own line, closed by its exit.
   {
     text: '',
     calls: [
       call('sp1', 'sys_spawn', { at: 'poet', args: { topic: 'stars' }, name: 'star-poet' }),
-      call('sp2', 'sys_spawn', { at: 'bash', args: { command: 'echo bg-ok' }, name: 'bg-job' }),
+      call('sp2', 'sys_spawn', { at: 'bash', args: { command: 'echo bg-ok' }, name: 'bg-proc' }),
       call('sp3', 'sys_spawn', { at: 'poet', args: { topic: 'silence' }, name: 'quiet-poet', deliver: 'none' }),
       call('sp4', 'sys_spawn', { at: 'agent/courier', name: 'courier', deliver: 'none' }),
     ],
@@ -217,7 +248,7 @@ const phases = new Map<string, StepOutput[]>([
   [
     'end the poet',
     [
-      { text: '', calls: [call('en1', 'sys_end', { name: 'star-poet' })] },
+      { text: '', calls: [call('en1', 'sys_kill', { name: 'star-poet' })] },
       { text: 'ended', calls: [] },
     ],
   ],
@@ -239,8 +270,8 @@ const phases = new Map<string, StepOutput[]>([
 
 const courierScript = script([
   // The courier answers and ends its OWN line in the same turn: the bare
-  // sys_end is the act — the reply above is the line's last word.
-  { text: 'delivered', calls: [call('ce1', 'sys_end', {})] },
+  // sys_kill is the act — the reply above is the line's last word.
+  { text: 'delivered', calls: [call('ce1', 'sys_kill', {})] },
   { text: '', calls: [] },
 ])
 
@@ -295,7 +326,7 @@ const model: Model = {
       // Spawned by durable name, bound by ref alone: the ref seals the
       // span — the cells laid before it equip the agent, nothing leaks.
       const names = input.tools.map((t) => t.name)
-      assert.ok(names.includes('echo3') && names.includes('sys_end'), 'the ref-binding seals the span: the cells equip the courier')
+      assert.ok(names.includes('echo3') && names.includes('sys_kill'), 'the ref-binding seals the span: the cells equip the courier')
       assert.ok(!names.includes('sys_read') && !names.includes('poet'), 'nothing outside the span leaks in')
       return courierScript()
     }
@@ -438,31 +469,49 @@ const lastSite = Math.max(...['e1', 'e2', 'p1'].map((id) => order.indexOf(byId(i
 const firstResult = Math.min(...['e1', 'e2', 'p1'].map((id) => order.indexOf(byId(id).result.hash)))
 assert.ok(lastSite < firstResult, 'batch fanned out before any result landed')
 
-// Code tools return on the caller's line: one parent, output intact.
+// A code call is a PROCESS on a line forked at the site — the same shape
+// every callee gets: the result merges back quoting the line's tip, and
+// the inline copy is omitted because the one settled chunk IS the answer.
 for (const [id, expected] of [['e1', 'out:1'], ['e2', 'out:2']] as const) {
   const { result } = byId(id)
-  assert.equal(result.parents.length, 1)
-  assert.equal(String(result.payload.output).trim(), expected)
+  assert.equal(result.parents.length, 2, 'a process runs on a branch — no inline exception left')
+  assert.equal(result.payload.output, undefined, 'a clean single-chunk exit carries no copy')
+  assert.equal(answered(tape, result).trim(), expected)
+  assert.equal(
+    tape.get(result.parents[1]!)!.type,
+    'assistant',
+    "the quoted tip is the process's own settled chunk, on its line",
+  )
 }
 
 // The bare link ran: a cell with "at" alone is a callable tool whose
 // declaration is empty — the value is the caller's knowledge, and a
 // caller may hold none.
-assert.equal(String(byId('e3').result.payload.output).trim(), 'out:3')
+assert.equal(answered(tape, byId('e3').result).trim(), 'out:3')
 
 // The fenced script ran as CODE on the peripheral — the fence body peeled
-// out of its chat clothes, no callee branch, no recursion tower.
-assert.equal(String(byId('f1').result.payload.output).trim(), 'fenced:9')
-assert.equal(byId('f1').result.parents.length, 1, 'a fenced script steps no model')
+// out of its chat clothes; a process line steps no model.
+assert.equal(answered(tape, byId('f1').result).trim(), 'fenced:9')
+{
+  const own: string[] = []
+  for (const b of tape.chain(byId('f1').result.parents[1]!)) {
+    if (b.hash === byId('f1').call.hash) break
+    own.push(b.type)
+  }
+  assert.deepEqual(
+    own.sort(),
+    ['assistant', 'user'],
+    'a fenced script steps no model — its line holds the seed and the stream, nothing nested',
+  )
+}
 
 // A data block is a legal entry point: put(file, name) + set(at: name) —
 // the file prior made whole; the blob's decoded text is what runs.
-assert.equal(String(byId('d1').result.payload.output).trim(), 'disk:7')
-assert.equal(byId('d1').result.parents.length, 1, 'a brought-in script steps no model')
+assert.equal(answered(tape, byId('d1').result).trim(), 'disk:7')
 
 // The stale-tool class is dead by construction: "at" held a NAME, the name
 // was re-bound to a new text, and the very next call runs the new text.
-assert.equal(String(byId('e4').result.payload.output).trim(), 'new:4')
+assert.equal(answered(tape, byId('e4').result).trim(), 'new:4')
 
 // The said-head agent stepped as prose with the span's table (asserted
 // inside the scripted model) and merged back like any callee. The reply
@@ -731,18 +780,18 @@ assert.equal(tape.blocks.length, quiescent, 'a wake over a seen line is a no-op'
 // ── file tools: the edit contract, exercised on the real peripheral ──────────
 
 const aci = new ShellPeripheral(join(dir, 'aci'))
-await aci.run('write_file', seedText('tools/write_file'), {
+await exec(aci, 'write_file', seedText('tools/write_file'), {
   file: 'a.py',
   content: 'def f():\n    return 1\n\ndef g():\n    return 1\n',
 })
-assert.match(await aci.run('read_file', seedText('tools/read_file'), { file: 'a.py' }), /1\tdef f/)
+assert.match(await exec(aci, 'read_file', seedText('tools/read_file'), { file: 'a.py' }), /1\tdef f/)
 await assert.rejects(
-  aci.run('edit_file', seedText('tools/edit_file'), { file: 'a.py', old: '    return 1', new: 'x' }),
+  exec(aci, 'edit_file', seedText('tools/edit_file'), { file: 'a.py', old: '    return 1', new: 'x' }),
   /found 2 matches.*lines 2, 5/s,
   'ambiguity names the collisions',
 )
 assert.match(
-  await aci.run('edit_file', seedText('tools/edit_file'), {
+  await exec(aci, 'edit_file', seedText('tools/edit_file'), {
     file: 'a.py',
     old: 'def f():\n    return 1',
     new: 'def f():\n    return 2',
@@ -751,7 +800,7 @@ assert.match(
   'a unique edit lands and shows a snippet',
 )
 await assert.rejects(
-  aci.run('edit_file', seedText('tools/edit_file'), {
+  exec(aci, 'edit_file', seedText('tools/edit_file'), {
     file: 'a.py',
     old: 'def g():',
     new: 'def g(:',
@@ -760,7 +809,7 @@ await assert.rejects(
   'the lint systool rejects without applying',
 )
 await assert.rejects(
-  aci.run('edit_file', seedText('tools/edit_file'), { file: 'a.py', old: 'def h():', new: 'x' }),
+  exec(aci, 'edit_file', seedText('tools/edit_file'), { file: 'a.py', old: 'def h():', new: 'x' }),
   /no match.*Did you mean/s,
   'a miss offers the nearest real lines',
 )
@@ -781,10 +830,15 @@ const poetScreen = [...scr.all.values()].find((w) => w.tool === 'poet')
 assert.ok(poetScreen, 'a prose call is a screen of its own')
 assert.equal(poetScreen!.parent, 'berry')
 assert.ok(poetScreen!.done, 'the merge completes the screen')
-assert.ok(![...scr.all.values()].some((w) => w.tool === 'echo'), 'code tools spawn no screen')
+// Every process is a line, and every line has a screen — code included;
+// how prominently a display shows a trivial closed one is display policy,
+// never a different topology.
+const echoScreen = [...scr.all.values()].find((w) => w.tool === 'echo')
+assert.ok(echoScreen, 'a code call forks a line — its screen exists like any callee')
+assert.ok(echoScreen!.done, 'the merged result completes it')
 assert.ok(!scr.rows.get('berry')!.some((b) => b.by === 'poet'), 'branch blocks stay off the root')
 
-// ── sys_spawn: prose is an AGENT, code is a JOB ─────────────────────────────
+// ── sys_spawn: prose is an AGENT, code is a PROCESS ─────────────────────────
 
 machine.root.append('user', 'now spawn', 'user')
 await machine.turn()
@@ -811,13 +865,13 @@ assert.match(
 )
 assert.match(
   String(find('sp4').result.payload.output),
-  /with tools: echo3, sys_end/,
+  /with tools: echo3, sys_kill/,
   'a ref-only agent manifests its sealed span too',
 )
 
-// Code detaches as a JOB — one peripheral run, one delivery, a closed line.
+// Code detaches as a PROCESS on its own line — the exit delivers and closes.
 const sp2 = find('sp2')
-assert.match(String(sp2.result.payload.output), /spawned "bg-job"/)
+assert.match(String(sp2.result.payload.output), /spawned "bg-proc"/)
 assert.ok(
   !String(sp2.result.payload.output).includes('with tools'),
   'a code run carries no table — no manifest to state',
@@ -871,24 +925,28 @@ const lastSaid = [...tape.chain(machine.root.tip)].find(
 )!
 assert.equal(String(lastSaid.payload), 'the verse arrived')
 
-// The code job delivered and CLOSED: its run is a block on its named
-// branch, the delivery quotes that result block — stdout lives once too —
-// and delivery is the job's whole life.
-const bgDelivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'bg-job')!
-assert.ok(bgDelivery, 'the code job delivers as a message')
-assert.equal(bgDelivery.payload.head, '[job bg-job done]')
-assert.match(String(tape.get(bgDelivery.parents[1]!)!.payload?.output), /bg-ok/)
+// The code process delivered and CLOSED: its settled output lives on its
+// named line as its own blocks — stdout lives once — the exit's delivery
+// quotes the tip, and the line signs its closing before delivering.
+const bgDelivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'bg-proc')!
+assert.ok(bgDelivery, 'the exit delivers as a message')
+assert.equal(bgDelivery.payload.head, '[process bg-proc done]')
+assert.match(String(tape.get(bgDelivery.parents[1]!)!.payload), /bg-ok/)
 const bgChain = [...tape.chain(bgDelivery.parents[1]!)]
 assert.ok(
-  bgChain.some((b) => b.type === 'result' && /bg-ok/.test(String(b.payload?.output))),
-  'the run result lives on the job branch',
+  bgChain.some((b) => b.type === 'assistant' && b.by === 'bg-proc' && /bg-ok/.test(String(b.payload))),
+  "the stream lives on the process's line, as its own blocks",
 )
-assert.ok(bgChain.map((b) => b.hash).includes(sp2.call.hash), 'the code job roots at its call site')
-assert.ok(!tape.heads.has('bg-job'), "a job's delivery closes its line — code has no life to keep")
+assert.ok(bgChain.map((b) => b.hash).includes(sp2.call.hash), 'the process line roots at its call site')
+assert.ok(!tape.heads.has('bg-proc'), 'the exit closes the line — a one-shot process has no life to keep')
 assert.match(
-  String(tape.get(tape.names.get('bg-job')!)!.payload?.output),
+  String(tape.get(tape.names.get('bg-proc')!)!.payload),
   /bg-ok/,
   'the closing ref re-binds the name to the finished tip',
+)
+assert.ok(
+  tape.blocks.some((b) => closes(b) === 'bg-proc'),
+  'the line signs its own closing — the one signature every reader recognizes',
 )
 assert.equal(tape.runs.size, 0, 'a delivery on the tape clears its register')
 
@@ -906,7 +964,7 @@ assert.ok(
 )
 assert.ok(tape.heads.has('quiet-poet'), 'silence delivers nothing and ends nothing — the agent lives')
 
-// BARE sys_end: the courier answered and ended its OWN line from its own
+// BARE sys_kill: the courier answered and ended its OWN line from its own
 // step — death is an act, never a shape.
 const ce1 = tape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'ce1')!
 assert.match(String(ce1.payload.output), /ending — this turn is line "courier"'s last/)
@@ -968,14 +1026,14 @@ assert.match(String(g8.payload.output), /^\[line "star-poet" is LIVE — the mac
   assert.ok(!star!.done, "a living agent's screen never reads done — deliveries are turns, not closure")
 }
 
-// ── death is an act: sys_end ────────────────────────────────────────────────
+// ── death is an act: sys_kill ────────────────────────────────────────────────
 
 machine.root.append('user', 'end the poet', 'user')
 await machine.turn()
 await machine.settled()
 
 const en1 = tape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'en1')!
-assert.match(String(en1.payload.output), /ended "star-poet"/)
+assert.match(String(en1.payload.output), /killed "star-poet"/)
 assert.ok(!tape.heads.has('star-poet'), 'the head retires — the register file holds only the living')
 assert.equal(
   String(tape.get(tape.names.get('star-poet')!)!.payload),
@@ -1211,11 +1269,11 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.ok(cy.tools['c1'] && cy.tools['c2'], 'the fold terminates and both cells stand')
 }
 
-// ── the run table: a restart re-runs the jobs a crash cut short ─────────────
+// ── the run table: a restart re-opens the runs a crash cut short ────────────
 
 // A spawn's promise — "its reply will arrive" — is backed by the tape and
-// the registers, never by a process. Stage the crash: a job registered,
-// its seed laid, never run; and a job finished but undelivered. A fresh
+// the registers, never by a process. Stage the crash: a run registered,
+// its seed laid, never opened; and a run finished but undelivered. A fresh
 // machine must pay both debts, then hold no registers. (Agents need no
 // such table — their witness is the block after this one.)
 {
@@ -1231,27 +1289,43 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   rmain.append('ref', { name: 'text/sh', at: sh.hash }, 'berry')
   const site = rmain.append(
     'call',
-    { id: 'spR', name: 'sys_spawn', args: JSON.stringify({ at: 'text/sh', name: 'redo-job' }) },
+    { id: 'spR', name: 'sys_spawn', args: JSON.stringify({ at: 'text/sh', name: 'redo-proc' }) },
     'berry',
   )
-  rmain.append('ref', { name: 'redo-job', at: site.hash }, 'berry')
-  rt.setRun('redo-job', site.hash)
-  new Branch(rt, site.hash, 'redo-job').append('user', '{}', 'berry')
+  rmain.append('ref', { name: 'redo-proc', at: site.hash }, 'berry')
+  rt.setRun('redo-proc', site.hash)
+  new Branch(rt, site.hash, 'redo-proc').append('user', '{}', 'berry')
 
   const dsite = rmain.append(
     'call',
-    { id: 'spD', name: 'sys_spawn', args: JSON.stringify({ at: 'text/x', name: 'done-job' }) },
+    { id: 'spD', name: 'sys_spawn', args: JSON.stringify({ at: 'text/x', name: 'done-proc' }) },
     'berry',
   )
-  rmain.append('ref', { name: 'done-job', at: dsite.hash }, 'berry')
-  rt.setRun('done-job', dsite.hash)
-  const dbr = new Branch(rt, dsite.hash, 'done-job')
+  rmain.append('ref', { name: 'done-proc', at: dsite.hash }, 'berry')
+  rt.setRun('done-proc', dsite.hash)
+  const dbr = new Branch(rt, dsite.hash, 'done-proc')
   dbr.append('user', '{}', 'berry')
-  dbr.append('result', { id: 'done-job', name: 'text/x', output: 'already-done' }, 'done-job')
+  const dout = dbr.append('assistant', 'already-done', 'done-proc')
+  // The crash landed between the closing signature and the delivery: the
+  // line signed itself finished — resume re-delivers, never re-runs.
+  dbr.append('ref', { name: 'done-proc', at: dout.hash }, 'done-proc')
+
+  // A DEGRADED call's leash: the site is the TOOL's own call block — no
+  // sys_spawn anywhere — and resume derives the text from the site itself:
+  // the tool name in the payload, the table folded at the site.
+  rmain.append('set', { key: 'tools/sh-tool', at: 'text/sh' }, 'berry')
+  const gsite = rmain.append(
+    'call',
+    { id: 'spG', name: 'sh-tool', args: JSON.stringify({ a: '5' }) },
+    'berry',
+  )
+  rmain.append('ref', { name: 'deg-proc', at: gsite.hash }, 'berry')
+  rt.setRun('deg-proc', gsite.hash)
+  new Branch(rt, gsite.hash, 'deg-proc').append('user', JSON.stringify({ a: '5' }), 'berry')
 
   const reborn = new Tape(new JsonlStore(rfile), sha256, new FsRegisterStore(rfile + '.regs'), rblobs)
   assert.equal(
-    reborn.runs.get('redo-job'),
+    reborn.runs.get('redo-proc'),
     site.hash,
     'the run table survives the restart — a register, not RAM',
   )
@@ -1264,7 +1338,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
         return {
           text: '',
           calls: [
-            { id: 'sp9', tool: 'sys_spawn', args: JSON.stringify({ at: 'text/sh', name: 'redo-job' }) },
+            { id: 'sp9', tool: 'sys_spawn', args: JSON.stringify({ at: 'text/sh', name: 'redo-proc' }) },
           ],
         }
       }
@@ -1274,7 +1348,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
         return {
           text: '',
           calls: [
-            { id: 'rd1', tool: 'sys_read', args: JSON.stringify({ at: 'redo-job' }) },
+            { id: 'rd1', tool: 'sys_read', args: JSON.stringify({ at: 'redo-proc' }) },
             { id: 'rd2', tool: 'sys_read', args: JSON.stringify({ at: 'berry' }) },
           ],
         }
@@ -1289,31 +1363,47 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
   })
-  assert.deepEqual(rm.resume().sort(), ['done-job', 'redo-job'], 'registered jobs re-run at start')
+  assert.deepEqual(
+    rm.resume().sort(),
+    ['deg-proc', 'done-proc', 'redo-proc'],
+    'registered runs re-open at start — spawned and degraded leashes alike',
+  )
   await rm.settled()
 
-  const rdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'redo-job')!
-  assert.ok(rdel, 'the resumed job delivers')
-  assert.equal(rdel.payload.head, '[job redo-job done]', 'the envelope rides the block')
+  const rdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'redo-proc')!
+  assert.ok(rdel, 'the resumed run delivers')
+  assert.equal(rdel.payload.head, '[process redo-proc done]', 'the envelope rides the block')
   assert.match(
-    String(reborn.get(rdel.parents[1]!)!.payload?.output),
+    String(reborn.get(rdel.parents[1]!)!.payload),
     /re-run-ok/,
-    'the unrun job re-ran on the peripheral and delivered its result',
+    'the unrun process re-opened on the peripheral and delivered its stream',
   )
-  assert.equal(rdel.parents.length, 2, 'the delivery merges the job branch')
-  const seeds = [...reborn.chain(reborn.names.get('redo-job')!)].filter(
+  assert.equal(rdel.parents.length, 2, 'the delivery merges the process line')
+  const seeds = [...reborn.chain(reborn.names.get('redo-proc')!)].filter(
     (b) => b.type === 'user' && b.by === 'berry',
   )
   assert.equal(seeds.length, 1, 'the seed is laid once, at birth — a resumed line already holds it')
 
-  // The paid jobs closed their lines: heads retired, names re-bound.
-  assert.ok(!reborn.heads.has('redo-job') && !reborn.heads.has('done-job'), 'delivered jobs hold no heads')
-  const ddel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'done-job')!
-  assert.equal(ddel.payload.head, '[job done-job done]')
+  // The degraded leash paid its debt through the site's own shape.
+  const gdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'deg-proc')!
+  assert.ok(gdel, "a degraded call's leash resumes — the site names the tool, the fold names the text")
+  assert.match(
+    String(reborn.get(gdel.parents[1]!)!.payload),
+    /re-run-ok/,
+    'the degraded run re-opened on the peripheral and delivered its stream',
+  )
+
+  // The paid runs closed their lines: heads retired, names re-bound.
+  assert.ok(
+    !reborn.heads.has('redo-proc') && !reborn.heads.has('done-proc') && !reborn.heads.has('deg-proc'),
+    'delivered runs hold no heads',
+  )
+  const ddel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'done-proc')!
+  assert.equal(ddel.payload.head, '[process done-proc done]')
   assert.equal(
-    String(reborn.get(ddel.parents[1]!)!.payload?.output),
+    String(reborn.get(ddel.parents[1]!)!.payload),
     'already-done',
-    'finished code delivers its result without touching the peripheral twice',
+    'a line that signed its closing delivers without touching the peripheral twice',
   )
   assert.equal(reborn.runs.size, 0, 'a delivery on the tape clears its register')
   assert.equal(
@@ -1322,29 +1412,29 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     'the register file holds no runs once every debt is paid',
   )
 
-  // A closed job's name re-binds: the respawn is its next incarnation —
+  // A closed process's name re-binds: the respawn is its next incarnation —
   // no fault, no suffix; the closing ref will re-bind it to the new tip.
   rm.root.append('user', 'again', 'user')
   rphase = 2
   await rm.turn()
   await rm.settled()
   const sp9 = reborn.blocks.find((b) => b.type === 'result' && b.payload?.id === 'sp9')!
-  assert.notEqual(sp9.payload.fault, true, 'reusing a finished job name is not a fault')
-  assert.match(String(sp9.payload.output), /spawned "redo-job"/)
+  assert.notEqual(sp9.payload.fault, true, 'reusing a finished process name is not a fault')
+  assert.match(String(sp9.payload.output), /spawned "redo-proc"/)
   assert.ok(
-    !String(sp9.payload.output).includes('redo-job@'),
+    !String(sp9.payload.output).includes('redo-proc@'),
     "a closed name re-binds — the respawn is the name's next incarnation",
   )
-  assert.ok(!reborn.heads.has('redo-job'), 'the second run closed its line too')
+  assert.ok(!reborn.heads.has('redo-proc'), 'the second run closed its line too')
   assert.match(
-    String(reborn.get(reborn.names.get('redo-job')!)!.payload?.output),
+    String(reborn.get(reborn.names.get('redo-proc')!)!.payload),
     /re-run-ok/,
     'the name re-bound to its own new finished tip',
   )
 
   // Liveness is READABLE: a closed line states its closure at every read
   // — the closing ref is the tip's child, invisible to a backward walk,
-  // so without the statement a reader waiting on a finished job would
+  // so without the statement a reader waiting on a finished process would
   // wait forever — and a living agent states its life and the law.
   rm.root.append('user', 'check', 'user')
   rphase = 4
@@ -1352,8 +1442,8 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   const rd1 = reborn.blocks.find((b) => b.type === 'result' && b.payload?.id === 'rd1')!
   assert.match(
     String(rd1.payload.output),
-    /^\[line "redo-job" is CLOSED — it ended and will never advance/,
-    'reading a finished job says so, on every read',
+    /^\[line "redo-proc" is CLOSED — it ended and will never advance/,
+    'reading a finished process says so, on every read',
   )
   const rd2 = reborn.blocks.find((b) => b.type === 'result' && b.payload?.id === 'rd2')!
   assert.match(
@@ -1472,7 +1562,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
 // ── the clock: a device on the bus — time enters the world only as content ──
 
 // The machine is timeless; the RTC is peripheral hardware. An alarm is an
-// ordinary JOB whose text names the clock device (#!clock) and whose args
+// ordinary PROCESS whose text names the clock device (#!clock) and whose args
 // carry an ABSOLUTE target — so the run table makes schedules crash-proof
 // for free, and the tick arrives as an ordinary delivery: the interrupt.
 {
@@ -1494,7 +1584,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     async complete(ctx: Context): Promise<StepOutput> {
       const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
       const text = newest && 'text' in newest ? newest.text : ''
-      if (text.startsWith('[job alarm-9am done]')) return { text: 'the tick woke me', calls: [] }
+      if (text.startsWith('[process alarm-9am done]')) return { text: 'the tick woke me', calls: [] }
       return armScript()
     },
   }
@@ -1512,11 +1602,11 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     km.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
   km.root.append('user', 'arm the alarm', 'user')
   await km.turn()
-  assert.equal(kt.runs.size, 1, 'an armed alarm is a job in the run table — a register, not RAM')
+  assert.equal(kt.runs.size, 1, 'an armed alarm is a run in the run table — a register, not RAM')
   await km.settled()
   const tick = kt.blocks.find((b) => b.type === 'user' && b.by === 'alarm-9am')!
   assert.ok(tick, 'the tick delivers as a message — the interrupt of the clock')
-  assert.match(String(kt.get(tick.parents[1]!)!.payload?.output), /^tick @ /)
+  assert.match(String(kt.get(tick.parents[1]!)!.payload), /^tick @ /)
   assert.equal(
     String([...kt.chain(kt.heads.get('berry'))].find((b) => b.type === 'assistant')!.payload),
     'the tick woke me',
@@ -1580,7 +1670,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   const lateTick = dreborn.blocks.find((b) => b.type === 'user' && b.by === 'overdue')!
   assert.ok(lateTick, 'the overrun alarm still ticks — at least once, never silently dropped')
   assert.match(
-    String(dreborn.get(lateTick.parents[1]!)!.payload?.output),
+    String(dreborn.get(lateTick.parents[1]!)!.payload),
     /late by \d+s/,
     'the late tick says so — the absolute target, not a re-count from the restart',
   )
@@ -1764,13 +1854,15 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.equal(btape.blocks.length, q4, 'silence ratified the standing reply — nothing landed, no double answer')
 }
 
-// ── infrastructure dies mid-turn: contained, and the turn is NOT consumed ───
+// ── infrastructure dies mid-turn: contained, and the machine OWES the wake ──
 
 // A provider out of retries is weather, not a verdict: the trace lands as
 // a block (the tape is the record), the process never dies (a wake is a
-// floating promise), and the EYE stays put — the unseen input earns a
-// retry at the next wake, once the world recovers. A Fault, by contrast,
-// is the machine's own lawful refusal and consumes the turn.
+// floating promise), and the EYE stays put. And THE DEAD HOUR IS DEAD:
+// containment itself arms the line's re-wake, so the unpaid mail
+// re-earns its turn once the weather clears — no nudge from outside, no
+// human typing "continue" three times at a rate-limited provider (the
+// original tape: three asks, three 429 deaths, three pokes; now zero).
 {
   const wfile = join(dir, 'weather.jsonl')
   const wt = new Tape(
@@ -1779,11 +1871,11 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     new FsRegisterStore(wfile + '.regs'),
     new FsBlobStore(wfile + '.blobs'),
   )
-  let up = false
+  let tries = 0
   const flaky: Model = {
     id: 'scripted',
     async complete(): Promise<StepOutput> {
-      if (!up) throw new Error('provider: still failing after 4 tries — 429 rate-limited')
+      if (++tries <= 2) throw new Error('provider: still failing after 4 tries — 429 rate-limited')
       return { text: 'answered at last', calls: [] }
     },
   }
@@ -1792,6 +1884,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     model: flaky,
     peripheral: new ShellPeripheral(join(dir, '.berry')),
     redact,
+    budgets: { rewake: 100 },
   })
   wm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   wm.root.append('user', 'an important question', 'user')
@@ -1806,13 +1899,450 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     ![...wt.chain(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
     'no answer while the weather lasts',
   )
-  up = true
-  await wm.wake() // nothing new landed — yet the turn retries: the eye never covered the question
+  assert.equal(wt.sawOf('berry'), undefined, 'the eye never covered the question')
+  // NOTHING from outside — the armed re-wake retries by itself, dies once
+  // more (the backoff doubles), and the third completion answers.
+  await until(
+    () => [...wt.chain(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
+    'the dead hour pays itself',
+  )
+  assert.equal(tries, 3, 'two deaths, then the answer — the re-wake kept re-earning the turn')
+  assert.equal(
+    wt.blocks.filter((b) => b.type === 'user' && b.by === 'core' && /429/.test(String(b.payload)))
+      .length,
+    2,
+    'each death leaves its trace — an honest record, never a silent spin',
+  )
   const said = [...wt.chain(wt.heads.get('berry'))].find((b) => b.type === 'assistant')!
   assert.equal(
     String(said.payload),
     'answered at last',
-    'an infrastructure death consumes no turn — the next wake replays the unseen input',
+    'an infrastructure death consumes no turn — the owed wake replays the unseen input',
+  )
+  assert.ok(wt.sawOf('berry'), 'the surviving turn commits the eye — the debt is paid, the backoff stands down')
+}
+
+// ── deferred mail still holds a wake: the dead bridge cannot recur ──────────
+
+// One to one from a live tape: one ask, one EMPTY completion — the flaky
+// processor's silence deferred the mail, and the act's wake was already
+// consumed by the turn it earned; nobody owed the next knock, and the
+// bridge ask sat unanswered for thirty-eight minutes until a hand
+// knocked. The drain now arms the re-wake as it ends unpaid — the
+// machine knocks by itself, and the second completion answers: no hand,
+// no second ask.
+{
+  const dfile = join(dir, 'defer.jsonl')
+  const dt = new Tape(
+    new JsonlStore(dfile),
+    sha256,
+    new FsRegisterStore(dfile + '.regs'),
+    new FsBlobStore(dfile + '.blobs'),
+  )
+  let dtries = 0
+  const dmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return ++dtries === 1 ? { text: '', calls: [] } : { text: 'the bridge, built', calls: [] }
+    },
+  }
+  const dm = new Machine({
+    tape: dt,
+    model: dmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    budgets: { rewake: 100 },
+  })
+  dm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  dm.root.append('user', 'make the bridge', 'user')
+  await dm.wake()
+  assert.equal(dt.sawOf('berry'), undefined, 'the empty reply deferred the ask — silence never buries')
+  assert.ok(
+    ![...dt.chain(dt.heads.get('berry'))].some((b) => b.type === 'assistant'),
+    'and nothing landed — the flake left no trace to mistake for an answer',
+  )
+  // NOTHING from outside — no second ask, no hand on the door.
+  await until(
+    () =>
+      [...dt.chain(dt.heads.get('berry'))].some(
+        (b) => b.type === 'assistant' && b.payload === 'the bridge, built',
+      ),
+    'the drain re-armed the wake and the machine knocked by itself',
+  )
+  assert.equal(dtries, 2, 'one flake, one answer — the re-knock is bounded by the mail, never a spin')
+  assert.ok(dt.sawOf('berry'), 'the answering turn commits the eye — the debt is paid')
+}
+
+// ── a route must be able to earn a turn: no reply is buried in a grave ──────
+
+// A spawner ends itself while its child still works. The child's reply
+// routes to the spawner — but a CLOSING line can never earn a turn: a
+// quote landed there would lie buried, never read, never rerouted. The
+// law says a dead target falls back to the root — and closing IS dead as
+// a route, whichever side of the race the delivery lands on.
+{
+  const gfile = join(dir, 'grave.jsonl')
+  const gt = new Tape(
+    new JsonlStore(gfile),
+    sha256,
+    new FsRegisterStore(gfile + '.regs'),
+    new FsBlobStore(gfile + '.blobs'),
+  )
+  const gmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are aa'))
+        return {
+          text: '',
+          calls: [
+            call('ga1', 'sys_spawn', { at: 'agent/bee', name: 'bee' }),
+            call('ga2', 'sys_kill', {}),
+          ],
+        }
+      if (ctx.system.startsWith('You are bee')) {
+        // Deterministic race arm: bee replies only once aa's gesture is
+        // on the tape — the delivery meets a CLOSING (or closed) route.
+        await until(
+          () => gt.blocks.some((b) => b.type === 'result' && b.payload?.id === 'ga2'),
+          "aa's gesture lands",
+        )
+        return { text: 'bee-done', calls: [] }
+      }
+      if (!ctx.messages.some((m) => m.role === 'result'))
+        return { text: '', calls: [call('gs1', 'sys_spawn', { at: 'agent/aa', name: 'aa' })] }
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const gm = new Machine({
+    tape: gt,
+    model: gmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  gm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  gm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
+  gm.root.append('set', { key: 'tools/sys_kill', value: { description: 'end' } }, 'berry')
+  const aat = gm.root.append('assistant', 'You are aa. Spawn bee, then end yourself.', 'berry')
+  gm.root.append('ref', { name: 'agent/aa', at: aat.hash }, 'berry')
+  const beet = gm.root.append('assistant', 'You are bee. Say one word.', 'berry')
+  gm.root.append('ref', { name: 'agent/bee', at: beet.hash }, 'berry')
+  gm.root.append('user', 'go', 'user')
+  await gm.wake()
+  await until(
+    () => !gt.heads.has('aa') && gt.blocks.some((b) => b.type === 'user' && b.by === 'bee'),
+    'aa closes and bee delivers',
+  )
+  await gm.settled()
+  const beeDelivery = gt.blocks.filter((b) => b.type === 'user' && b.by === 'bee')
+  assert.equal(beeDelivery.length, 1, "bee's reply delivers exactly once")
+  assert.ok(
+    [...gt.chain(gt.heads.get('berry'))].some((b) => b.hash === beeDelivery[0]!.hash),
+    "the reply fell back to the root — a closing spawner is dead as a route",
+  )
+  const aaTip = gt.names.get('aa')!
+  assert.ok(
+    ![...gt.chain(aaTip)].some((b) => b.type === 'user' && b.by === 'bee'),
+    'nothing lies buried in the grave — the closed line carries no unread quote',
+  )
+}
+
+// ── the corpse speaks, the newborn announces: no blind debugging ────────────
+
+// The three-deaths tape, one to one: a spawned daemon crashed with the
+// traceback on its own line — the notice said "exit code 1", and the
+// model guessed across two respawns and a hand-rolled bash re-run before
+// digging the words out with a depth read. Now a died exit QUOTES the
+// last words. And a living run's FIRST settled words deliver — the
+// process announces itself, so the poll-watch dies (twenty-two reads at
+// one silent line). A one-shot still speaks exactly once, through its
+// exit: the announcement's grace yields, no double envelope.
+{
+  const nfile = join(dir, 'announce.jsonl')
+  const nt = new Tape(
+    new JsonlStore(nfile),
+    sha256,
+    new FsRegisterStore(nfile + '.regs'),
+    new FsBlobStore(nfile + '.blobs'),
+  )
+  const nScript = script([
+    { text: '#!/bin/sh\n>&2 echo "BOOM: .tg_token missing"\nexit 7', calls: [call('nc0', 'sys_ref', { name: 'text/crash' })] },
+    { text: '#!/bin/sh\necho ready\nsleep 30', calls: [call('nc1', 'sys_ref', { name: 'text/day' })] },
+    { text: '#!/bin/sh\necho quick-done', calls: [call('nc2', 'sys_ref', { name: 'text/quick' })] },
+    {
+      text: '',
+      calls: [
+        call('nc3', 'sys_spawn', { at: 'text/crash', name: 'crash-run' }),
+        call('nc4', 'sys_spawn', { at: 'text/day', name: 'day-run' }),
+        call('nc5', 'sys_spawn', { at: 'text/quick', name: 'quick-run' }),
+      ],
+    },
+    { text: 'armed', calls: [] },
+  ])
+  const nmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text === 'go') return nScript()
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const nm = new Machine({
+    tape: nt,
+    model: nmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  nm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_ref', 'sys_spawn', 'sys_kill'])
+    nm.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  nm.root.append('user', 'go', 'user')
+  await nm.turn()
+
+  // 1. The corpse speaks: the death notice quotes the last words.
+  await until(
+    () => nt.blocks.some((b) => b.type === 'user' && b.by === 'crash-run'),
+    'the crash delivers',
+  )
+  const grave = nt.blocks.find((b) => b.type === 'user' && b.by === 'crash-run')!
+  assert.match(
+    String((grave.payload as { head?: unknown })?.head ?? grave.payload),
+    /\[process crash-run fault\] exit code 7 — its last words:/,
+    'the notice names the death AND points at the words',
+  )
+  assert.match(
+    String(nt.get(grave.parents[1]!)!.payload),
+    /BOOM: \.tg_token missing/,
+    'the quote IS the traceback — no depth read, no guessing, no respawn',
+  )
+
+  // 2. The newborn announces: first settled words of a living run deliver.
+  await until(
+    () =>
+      nt.blocks.some(
+        (b) => b.type === 'user' && b.by === 'day-run' && (b.payload as { head?: unknown })?.head === '[day-run]',
+      ),
+    'the daemon announces itself',
+  )
+  const hello = nt.blocks.find((b) => b.type === 'user' && b.by === 'day-run')!
+  assert.match(String(nt.get(hello.parents[1]!)!.payload), /ready/, 'the announcement quotes the first words')
+  assert.ok(nt.heads.has('day-run') && nt.runs.has('day-run'), 'the daemon lives on — announced, not ended')
+
+  // 3. A one-shot speaks once, through its exit — the grace yields.
+  await until(
+    () => nt.blocks.some((b) => b.type === 'user' && b.by === 'quick-run'),
+    'the one-shot delivers',
+  )
+  await nm.settled()
+  const quick = nt.blocks.filter((b) => b.type === 'user' && b.by === 'quick-run')
+  assert.equal(quick.length, 1, 'one envelope per fact — the exit outran the announcement')
+  assert.match(
+    String((quick[0]!.payload as { head?: unknown })?.head ?? ''),
+    /\[process quick-run done\]/,
+    'and it is the exit, quoting the words',
+  )
+  assert.equal(
+    nt.blocks.filter((b) => b.type === 'user' && b.by === 'crash-run').length,
+    1,
+    'the corpse too spoke once',
+  )
+  nm.end('day-run')
+  await until(() => !nt.heads.has('day-run'), 'the daemon ends by the act')
+  await nm.settled()
+}
+
+// ── the store's weather cannot lose a delivery: the port re-lands it ────────
+
+// The reply lives on its line; the QUOTE that routes it exists nowhere
+// else. A store refusing the quote merge used to drop the routing
+// silently — the one crack where a reply could vanish while the machine
+// lived. Now the port owes the re-land: fault-injected refusals (twice),
+// then the weather turns and the delivery arrives whole, once.
+{
+  const lfile = join(dir, 'reland.jsonl')
+  const lt = new Tape(
+    new JsonlStore(lfile),
+    sha256,
+    new FsRegisterStore(lfile + '.regs'),
+    new FsBlobStore(lfile + '.blobs'),
+  )
+  const lmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are echoer')) return { text: 'hello-from-echoer', calls: [] }
+      if (!ctx.messages.some((m) => m.role === 'result'))
+        return { text: '', calls: [call('ls1', 'sys_spawn', { at: 'agent/echoer', name: 'echoer' })] }
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const lm = new Machine({
+    tape: lt,
+    model: lmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    budgets: { rewake: 100 },
+  })
+  lm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  lm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
+  const et2 = lm.root.append('assistant', 'You are echoer. Say one word.', 'berry')
+  lm.root.append('ref', { name: 'agent/echoer', at: et2.hash }, 'berry')
+  lm.root.append('user', 'go', 'user')
+  // Fault injection at the port: the store refuses exactly the delivery
+  // quote — twice — then recovers. Everything else writes clean.
+  const realAppend = lt.append.bind(lt)
+  let refusals = 2
+  ;(lt as { append: typeof lt.append }).append = (type, payload, by, parents) => {
+    if (
+      refusals > 0 &&
+      type === 'user' &&
+      payload !== null &&
+      typeof payload === 'object' &&
+      'head' in (payload as Record<string, unknown>)
+    ) {
+      refusals--
+      throw new Error('store: refused the write')
+    }
+    return realAppend(type, payload, by, parents)
+  }
+  await lm.wake()
+  await until(
+    () => lt.blocks.some((b) => b.type === 'user' && b.by === 'echoer'),
+    'the delivery re-lands once the weather turns',
+  )
+  await lm.settled()
+  assert.equal(refusals, 0, 'the store refused twice before recovering — the weather was real')
+  const landed = lt.blocks.filter((b) => b.type === 'user' && b.by === 'echoer')
+  assert.equal(landed.length, 1, 'the reply re-lands whole, exactly once')
+  assert.equal(
+    String(lt.get(landed[0]!.parents[1]!)!.payload),
+    'hello-from-echoer',
+    'the quote still names the reply — the routing was owed, never dropped',
+  )
+}
+
+// ── one exchange, one delivery: a dead turn's word is never a reply ─────────
+
+// One to one from a live tape. A spawned line narrates mid-work ("reading
+// the sources now"), runs a call, and the next completion dies at the
+// provider. The narration is NOT the turn's ending — the creator must
+// never be told the spawn finished and waits (the phantom-delivery tape:
+// the root nudged a working agent, which then re-did the work). The armed
+// re-wake retries the exchange; its true ending — here a farewell sealed
+// by the bare gesture — delivers ONCE.
+{
+  const pfile = join(dir, 'phantom.jsonl')
+  const pt = new Tape(
+    new JsonlStore(pfile),
+    sha256,
+    new FsRegisterStore(pfile + '.regs'),
+    new FsBlobStore(pfile + '.blobs'),
+  )
+  let helperSteps = 0
+  const pmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are the root.')) {
+        if (!ctx.messages.some((m) => m.role === 'result'))
+          return {
+            text: '',
+            calls: [call('hs1', 'sys_spawn', { at: 'agent/helper', name: 'helper', args: { topic: 'x' } })],
+          }
+        return { text: 'noted', calls: [] }
+      }
+      helperSteps++
+      if (helperSteps === 1)
+        return {
+          text: 'reading the sources now',
+          calls: [call('hp1', 'sys_ref', { name: 'probe-h', at: 'system/berry' })],
+        }
+      if (helperSteps === 2) throw new Error('provider: still failing after 4 tries — 429')
+      return { text: 'the real findings', calls: [call('he1', 'sys_kill', {})] }
+    },
+  }
+  const pm = new Machine({
+    tape: pt,
+    model: pmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    budgets: { rewake: 100 },
+  })
+  pm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  pm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'core')
+  // The helper's equipment: the span reads the BINDER's own cells.
+  pm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'berry')
+  pm.root.append('set', { key: 'tools/sys_kill', value: { description: 'end' } }, 'berry')
+  const hprompt = pm.root.append('assistant', 'You are a helper. Research the topic.', 'berry')
+  pm.root.append('ref', { name: 'agent/helper', at: hprompt.hash }, 'berry')
+  pm.root.append('user', 'go', 'user')
+  await pm.wake()
+  await pm.settled()
+  const helperLine = () => [...pt.chain(pt.heads.get('helper'))]
+  assert.ok(
+    helperLine().some((b) => b.type === 'assistant' && b.payload === 'reading the sources now'),
+    'the narration lives on the helper line',
+  )
+  assert.ok(
+    helperLine().some((b) => b.type === 'user' && b.by === 'core' && /429/.test(String(b.payload))),
+    'the death left its trace on the line',
+  )
+  assert.ok(
+    !pt.blocks.some((b) => b.type === 'user' && b.by === 'helper'),
+    "a dead turn delivers NOTHING — mid-work narration is never the line's word",
+  )
+  await until(
+    () => pt.blocks.some((b) => b.type === 'user' && b.by === 'helper'),
+    'the retried exchange delivers its true ending',
+  )
+  await until(() => !pt.heads.has('helper'), 'the farewell gesture closes the line')
+  await pm.settled()
+  const deliveries = pt.blocks.filter((b) => b.type === 'user' && b.by === 'helper')
+  assert.equal(deliveries.length, 1, 'one exchange, one delivery — the retry never doubles it')
+  assert.equal(
+    String(pt.get(deliveries[0]!.parents[1]!)!.payload),
+    'the real findings',
+    'what delivers is the ending the loop returned — the gesture-sealed reply included',
+  )
+  assert.equal(helperSteps, 3, 'no completion follows the farewell')
+  assert.equal(
+    String(pt.get(pt.names.get('helper')!)!.payload),
+    'the real findings',
+    'the closing ref binds the name to the ending',
+  )
+}
+
+// ── the current exchange reads whole; history pays the block rent ───────────
+
+// The refetch tape, pinned at the representation: a turn's fresh result
+// was clipped to the same 4k however often the model re-ran the call, so
+// it fetched one page three times and never saw past the clip. The words
+// of the current exchange — since the outside input that opened it — now
+// clip only at the window's share; the previous exchange keeps the rent,
+// its tail one sys_read away.
+{
+  const vfile = join(dir, 'fresh.jsonl')
+  const vt = new Tape(new JsonlStore(vfile), sha256)
+  const vline = new Branch(vt, undefined, 'berry')
+  vline.append('user', 'old ask', 'user')
+  vline.append('call', { id: 'c0', name: 'fetch', args: '{}' }, 'berry')
+  vline.append('result', { id: 'c0', name: 'fetch', output: 'x'.repeat(9_000) + 'OLD-TAIL' }, 'berry')
+  vline.append('assistant', 'answered the old ask', 'berry')
+  vline.append('user', 'new ask', 'user')
+  vline.append('call', { id: 'c1', name: 'fetch', args: '{}' }, 'berry')
+  vline.append('result', { id: 'c1', name: 'fetch', output: 'y'.repeat(9_000) + 'NEW-TAIL' }, 'berry')
+  const win = messages(vt, vline.tip, BUDGETS, undefined, undefined, 'berry')
+  const outs = win.filter((m) => m.role === 'result') as Array<{ output: string }>
+  assert.ok(
+    outs.some((m) => m.output.includes('NEW-TAIL')),
+    "the current exchange's result reads whole — nothing to re-fetch",
+  )
+  const old = outs.find((m) => m.output.startsWith('xxx'))!
+  assert.ok(
+    !old.output.includes('OLD-TAIL') && /clipped at 4000/.test(old.output),
+    'the previous exchange pays the block rent — its tail one sys_read away',
+  )
+  assert.ok(
+    win.some((m) => m.role === 'user' && 'text' in m && m.text === 'old ask'),
+    'generosity never starves the window below the exchange',
   )
 }
 
@@ -1977,17 +2507,546 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   )
 }
 
+// ── "I am done": the bare gesture ends the turn — a fault taught only retries ──
+
+// The suicide tape, second edition: told to ratify with an empty reply, a
+// model reaches for the gesture named "end" — and the old fault answered
+// with three more gestures in one evening, one of them the FIRST act over
+// a fresh ask. The gesture now reads as what it means. Over answered mail
+// the root's turn ends — no fault, no completion after the farewell; over
+// unanswered mail nothing ends and the ack points back at the ask
+// (done-ness never buries — the silence law in gesture form); death by
+// the root's NAME stays refused — wiring, not content; a worker's own
+// gesture closes it at the turn in ONE completion; and ending the dead
+// again acks idempotently, because a fault only teaches the retry.
+{
+  const efile = join(dir, 'root-end.jsonl')
+  const et = new Tape(
+    new JsonlStore(efile),
+    sha256,
+    new FsRegisterStore(efile + '.regs'),
+    new FsBlobStore(efile + '.blobs'),
+  )
+  const eScript = script([
+    { text: 'wrapping up', calls: [call('re1', 'sys_kill', {}), call('re2', 'sys_kill', { name: 'berry' })] },
+    { text: '', calls: [call('re3', 'sys_kill', {})] },
+    { text: 'the answer', calls: [] },
+    { text: '', calls: [call('sp8', 'sys_spawn', { at: 'agent/worker', name: 'worker', deliver: 'none' })] },
+    { text: 'spawned worker', calls: [] },
+    { text: '', calls: [call('re4', 'sys_kill', { name: 'worker' })] },
+    { text: 'cleanup done', calls: [] },
+  ])
+  let wturns = 0
+  const emodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are a worker')) {
+        wturns++
+        return { text: 'work done', calls: [call('we1', 'sys_kill', {})] }
+      }
+      return eScript()
+    },
+  }
+  const em = new Machine({
+    tape: et,
+    model: emodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  em.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  // By 'berry': the worker's span reads the binder's own cells.
+  em.root.append('set', { key: 'tools/sys_kill', value: { description: 'end a line' } }, 'berry')
+  em.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'core')
+  const wprompt = em.root.append('assistant', 'You are a worker. Do the work.', 'berry')
+  em.root.append('ref', { name: 'agent/worker', at: wprompt.hash }, 'berry')
+  em.root.append('user', 'wrap it up', 'user')
+  await em.turn()
+  const re1 = et.blocks.find((b) => b.type === 'result' && b.payload?.id === 're1')!
+  assert.notEqual(re1.payload.fault, true, 'the bare gesture over answered mail is no fault')
+  assert.match(String(re1.payload.output), /done — this turn ends here/, 'the ack reads the intent: done')
+  const re2 = et.blocks.find((b) => b.type === 'result' && b.payload?.id === 're2')!
+  assert.equal(re2.payload.fault, true, 'death by the root name stays refused — wiring, not content')
+  assert.match(String(re2.payload.output), /reset vector/, 'the refusal names the concept')
+  assert.ok(et.heads.has('berry'), 'the root keeps its head')
+  assert.ok(
+    !et.blocks.some((b) => closes(b) === 'berry'),
+    'no closing signature — the reset vector never signed a death',
+  )
+  const wrapAsk = et.blocks.find((b) => b.type === 'user' && b.payload === 'wrap it up')!
+  assert.ok(
+    et.indexOf(et.sawOf('berry')!)! >= et.indexOf(wrapAsk.hash)!,
+    'the gesture-ended turn committed its eye — the mail was answered',
+  )
+
+  // The buried-ask half: the gesture as the FIRST act over a fresh ask.
+  em.root.append('user', 'a hard question', 'user')
+  await em.wake()
+  const re3 = et.blocks.find((b) => b.type === 'result' && b.payload?.id === 're3')!
+  assert.notEqual(re3.payload.fault, true, 'no fault — a fault teaches only the retry')
+  assert.match(String(re3.payload.output), /still stands unanswered/, 'the ack points back at the ask')
+  assert.ok(
+    [...et.chain(et.heads.get('berry'))].some(
+      (b) => b.type === 'assistant' && b.payload === 'the answer',
+    ),
+    'the turn went on and answered — done-ness never buries an ask',
+  )
+
+  // The worker: its own gesture ends turn and life at once — one
+  // completion, the reply the closing binding, the second end idempotent.
+  em.root.append('user', 'make a worker', 'user')
+  await em.wake()
+  await em.settled()
+  await until(() => !et.heads.has('worker'), 'the worker closes by its own gesture')
+  assert.equal(wturns, 1, 'no completion follows the farewell — the gesture ended the turn')
+  assert.equal(
+    String(et.get(et.names.get('worker')!)!.payload),
+    'work done',
+    'the closing ref binds the name to the reply',
+  )
+  assert.ok(et.blocks.some((b) => closes(b) === 'worker'), 'the line signs its own closing')
+  assert.ok(
+    !et.blocks.some((b) => b.type === 'user' && b.by === 'worker'),
+    'deliver "none" stays silent — under the gesture ending too',
+  )
+  em.root.append('user', 'clean up', 'user')
+  await em.wake()
+  const re4 = et.blocks.find((b) => b.type === 'result' && b.payload?.id === 're4')!
+  assert.notEqual(re4.payload.fault, true, 'ending the already-ended is the intent fulfilled')
+  assert.match(String(re4.payload.output), /already end/, 'the ack says so, idempotently')
+  assert.ok(
+    [...et.chain(et.heads.get('berry'))].some(
+      (b) => b.type === 'assistant' && b.payload === 'cleanup done',
+    ),
+    'the root steps on — alive after every attempt on its life',
+  )
+  assert.equal(
+    et.blocks.filter((b) => b.type === 'result' && b.payload?.fault === true).length,
+    1,
+    "one refusal on the whole tape — the machine's own death; every other gesture succeeded",
+  )
+}
+
+// ── the pipe decodes UTF-8 across chunk boundaries — never U+FFFD on tape ───
+
+// A multi-byte character split by the kernel's 64 KiB pipe buffer must
+// reassemble in the adapter: the tape is append-only, and one per-event
+// toString would freeze mojibake into it forever. The child emits 65535
+// ASCII bytes then a run of two-byte characters in ONE write, so the
+// first read ends mid-character — the decoder holds the half byte.
+{
+  const sp = new ShellPeripheral(join(dir, '.berry'))
+  const text =
+    "#!/usr/bin/env python3\nimport sys\nsys.stdout.write('x' * 65535 + '\\u044f' * 8)\n"
+  const out = await exec(sp, 'utf8-split', text, {})
+  assert.ok(!out.includes('\uFFFD'), 'no replacement char — the split byte waited for its tail')
+  assert.ok(out.includes('\u044f'.repeat(8)), 'the multi-byte run survives the boundary intact')
+}
+
+// ── the pipe: a daemon is the same open — stdin, settled answers, the kill ──
+
+// ONE atom: everything spawned is a process on a line, and a daemon
+// differs from a one-shot only in when its exit fires. Its stdin is the
+// line's unseen input (sys_out writes it), each settled answer to a write
+// lands on the line and delivers at once, and sys_kill is the lawful kill:
+// the exit delivers, the line signs its closing, the leash clears. A sync
+// call whose stream settles in several chunks keeps the WHOLE stream
+// inline — the tip alone speaks only the last chunk.
+{
+  const pfile = join(dir, 'pipe.jsonl')
+  const ptape = new Tape(
+    new JsonlStore(pfile),
+    sha256,
+    new FsRegisterStore(pfile + '.regs'),
+    new FsBlobStore(pfile + '.blobs'),
+  )
+  const pphases = new Map<string, StepOutput[]>([
+    [
+      'go',
+      [
+        { text: '#!/bin/sh\necho alpha\nsleep 0.9\necho beta', calls: [call('tw0', 'sys_ref', { name: 'text/two' })] },
+        { text: '', calls: [call('tw1', 'sys_set', { key: 'tools/two', at: 'text/two' })] },
+        { text: '', calls: [call('tw2', 'two', {})] },
+        {
+          text: '#!/bin/sh\nwhile read line; do echo "heard:$line"; done',
+          calls: [call('pd0', 'sys_ref', { name: 'text/listener' })],
+        },
+        { text: '#!/bin/sh\ntrue', calls: [call('pd1', 'sys_ref', { name: 'text/hush' })] },
+        {
+          text: '',
+          calls: [
+            call('pd2', 'sys_spawn', { at: 'text/listener', name: 'listener' }),
+            call('pd3', 'sys_spawn', { at: 'text/hush', name: 'hush' }),
+          ],
+        },
+        { text: 'armed', calls: [] },
+      ],
+    ],
+    [
+      'ping it',
+      [
+        { text: 'ping-1', calls: [call('pd4', 'sys_ref', { name: 'ping' })] },
+        { text: '', calls: [call('pd5', 'sys_out', { at: 'ping', to: 'listener' })] },
+        { text: 'sent', calls: [] },
+      ],
+    ],
+    [
+      'wrap up',
+      [
+        {
+          text: '',
+          calls: [call('pd6', 'sys_read', { at: 'listener' }), call('pd7', 'sys_kill', { name: 'listener' })],
+        },
+        { text: 'ended it', calls: [] },
+      ],
+    ],
+  ])
+  const pmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      const q = pphases.get(text)
+      if (q?.length) return q.shift()!
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const pm = new Machine({
+    tape: ptape,
+    model: pmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  pm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_ref', 'sys_set', 'sys_read', 'sys_spawn', 'sys_kill', 'sys_out'])
+    pm.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  pm.root.append('user', 'go', 'user')
+  await pm.turn()
+
+  // The multi-chunk stream: inline whole, merged — never a quote of the tail.
+  const tw = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'tw2')!
+  assert.match(String(tw.payload.output), /alpha[\s\S]*beta/, 'the result is the WHOLE stream')
+  assert.equal(tw.parents.length, 2, 'the process line still merges back')
+
+  // The birth ack states the pipe: the line, the stdin, the exit.
+  const pd2 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd2')!
+  assert.match(String(pd2.payload.output), /spawned "listener" — a process on the peripheral, on its own line/)
+  assert.match(String(pd2.payload.output), /writes into its stdin/)
+
+  // A silent clean exit delivers plain text — never a quote of the seed.
+  await until(() => ptape.blocks.some((b) => b.type === 'user' && b.by === 'hush'), 'the silent exit delivers')
+  const hdel = ptape.blocks.find((b) => b.type === 'user' && b.by === 'hush')!
+  assert.equal(String(hdel.payload), '[process hush done] (no output)')
+
+  // The daemon waits: leashed in the run table, its head standing.
+  assert.ok(ptape.heads.has('listener'), 'a daemon holds its head — the line may still advance')
+  assert.ok(ptape.runs.has('listener'), 'and its leash — a crash re-opens it')
+  assert.ok(pm.procs.includes('listener'), 'the operator sees it running')
+
+  // The exchange: sys_out writes the daemon's stdin; the settled answer
+  // lands on ITS line and delivers at once — the process's turn-reply.
+  pm.root.append('user', 'ping it', 'user')
+  await pm.turn()
+  await until(
+    () => ptape.blocks.some((b) => b.type === 'user' && b.by === 'listener' && b.payload?.head === '[listener]'),
+    "the daemon's answer delivers",
+  )
+  const ldel = ptape.blocks.find((b) => b.type === 'user' && b.by === 'listener')!
+  assert.equal(ldel.parents.length, 2, 'the answer delivers as a quoting merge')
+  assert.match(String(ptape.get(ldel.parents[1]!)!.payload), /heard:ping-1/, 'the words live once, on the daemon line')
+  assert.ok(
+    [...ptape.chain(ptape.heads.get('listener')!)].some(
+      (b) => b.type === 'assistant' && b.by === 'listener' && /heard:ping-1/.test(String(b.payload)),
+    ),
+    "the settled chunk is the daemon's own block on its own line",
+  )
+  assert.ok(ptape.heads.has('listener') && ptape.runs.has('listener'), 'an answer ends no life — the daemon waits on')
+
+  // The kill: sys_read states the process law, sys_kill is the lawful end.
+  pm.root.append('user', 'wrap up', 'user')
+  await pm.turn()
+  const pd6 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd6')!
+  assert.match(String(pd6.payload.output), /a process runs on it/)
+  assert.match(String(pd6.payload.output), /sys_out\(at, to: "listener"\) writes into its stdin/)
+  const pd7 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd7')!
+  assert.match(String(pd7.payload.output), /killed "listener" — the process dies/)
+  await until(
+    () => ptape.blocks.some((b) => b.type === 'user' && b.by === 'listener' && String(b.payload).startsWith('[process listener ended]')),
+    'the kill delivers',
+  )
+  const edel = ptape.blocks.find(
+    (b) => b.type === 'user' && b.by === 'listener' && typeof b.payload === 'string',
+  )!
+  assert.equal(String(edel.payload), '[process listener ended] ended by sys_kill')
+  assert.ok(!ptape.heads.has('listener'), 'the exit closes the line')
+  assert.ok(
+    ptape.blocks.some((b) => closes(b) === 'listener'),
+    'the line signs its own closing — the one signature every reader recognizes',
+  )
+  assert.match(
+    String(ptape.get(ptape.names.get('listener')!)!.payload),
+    /heard:ping-1/,
+    'the closing ref re-binds the name to the finished work',
+  )
+  assert.equal(ptape.runs.size, 0, 'the leash clears with the delivery')
+  await pm.settled() // quiescence is reachable again once the daemon is gone
+  assert.equal(pm.procs.length, 0, 'nothing runs')
+}
+
+// ── the sync budget: a slow call DEGRADES to a leashed line — never shot ────
+
+// The timeout-kill class dies constructively: past the sync budget the
+// same run is named, leashed in the run table, and lives on — the caller
+// gets an ack naming the line instead of a corpse, the result appends
+// without merging (the line still runs), and the exit delivers back as a
+// message like any spawn's.
+{
+  const sfile = join(dir, 'sync.jsonl')
+  const stape = new Tape(
+    new JsonlStore(sfile),
+    sha256,
+    new FsRegisterStore(sfile + '.regs'),
+    new FsBlobStore(sfile + '.blobs'),
+  )
+  const sScript = script([
+    { text: '#!/bin/sh\nsleep 1\necho "slow-done"', calls: [call('sl0', 'sys_ref', { name: 'text/slow' })] },
+    { text: '', calls: [call('sl1', 'sys_set', { key: 'tools/slow', at: 'text/slow' })] },
+    // The tool's own args happen to carry a parameter named "deliver" —
+    // the tool's word, never routing: a degraded site must not let it
+    // hijack the exit's delivery (route reads sys_spawn sites alone).
+    { text: '', calls: [call('sl2', 'slow', { deliver: 'none' })] },
+    { text: 'degraded noted', calls: [] },
+  ])
+  const smodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text.startsWith('[')) return { text: 'noted', calls: [] }
+      return sScript()
+    },
+  }
+  const sm = new Machine({
+    tape: stape,
+    model: smodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    budgets: { sync: 250 },
+  })
+  sm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_ref', 'sys_set'])
+    sm.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  sm.root.append('user', 'go', 'user')
+  await sm.turn()
+  const sl2 = stape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'sl2')!
+  const deg = /still running as "([^"]+)"/.exec(String(sl2.payload.output))
+  assert.ok(deg, 'the sync budget names the survivor instead of shooting it')
+  const dname = deg![1]!
+  assert.match(dname, /^slow@/, 'the degraded line qualifies with the site')
+  assert.equal(sl2.parents.length, 1, 'a degraded call appends without merging — the line still runs')
+  assert.notEqual(sl2.payload.fault, true, 'a degrade is an ack, never a fault')
+  assert.ok(stape.heads.has(dname), 'the survivor holds a head')
+  const ssite = stape.blocks.find((b) => b.type === 'call' && b.payload?.id === 'sl2')!
+  assert.equal(stape.runs.get(dname), ssite.hash, 'and a leash at its site — a crash re-opens it')
+  await until(() => stape.blocks.some((b) => b.type === 'user' && b.by === dname), 'the degraded exit delivers')
+  const sdel = stape.blocks.find((b) => b.type === 'user' && b.by === dname)!
+  assert.equal(sdel.payload.head, `[process ${dname} done]`)
+  assert.match(String(stape.get(sdel.parents[1]!)!.payload), /slow-done/, 'the late answer arrives whole, as a message')
+  await sm.settled()
+  assert.ok(!stape.heads.has(dname), 'the exit closed the degraded line')
+  assert.equal(stape.runs.size, 0, 'and cleared the leash')
+}
+
+// ── the flood budget: a runaway stream is killed and says why ───────────────
+
+// The meter guards the tape: a process may land only so many chars on its
+// line; past the budget the machine kills it and the exit delivers as a
+// fault NAMING the flood — never a silent truncation, never an unbounded
+// tape.
+{
+  const ffile = join(dir, 'flood.jsonl')
+  const ftape = new Tape(
+    new JsonlStore(ffile),
+    sha256,
+    new FsRegisterStore(ffile + '.regs'),
+    new FsBlobStore(ffile + '.blobs'),
+  )
+  const fScript = script([
+    { text: '#!/bin/sh\nyes flood-line', calls: [call('fl0', 'sys_ref', { name: 'text/flood' })] },
+    { text: '', calls: [call('fl1', 'sys_spawn', { at: 'text/flood', name: 'flooder' })] },
+    { text: 'unleashed', calls: [] },
+  ])
+  const fmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text.startsWith('[')) return { text: 'noted', calls: [] }
+      return fScript()
+    },
+  }
+  const fm = new Machine({
+    tape: ftape,
+    model: fmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    budgets: { pipe: 10_000 },
+  })
+  fm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_ref', 'sys_spawn'])
+    fm.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  fm.root.append('user', 'go', 'user')
+  await fm.turn()
+  await until(() => ftape.blocks.some((b) => b.type === 'user' && b.by === 'flooder'), 'the flood kill delivers')
+  const fdel = ftape.blocks.find((b) => b.type === 'user' && b.by === 'flooder')!
+  assert.match(
+    String((fdel.payload as { head?: unknown })?.head ?? fdel.payload),
+    /^\[process flooder fault\] its output passed the 10000 char budget — killed — its last words:/,
+    'the delivery names the flood AND quotes what flooded — never a mute corpse',
+  )
+  assert.ok(
+    [...ftape.chain(ftape.names.get('flooder')!)].some(
+      (b) => b.type === 'result' && b.by === 'flooder' && b.payload?.fault === true,
+    ),
+    'the fault lands on the line — the record of how it died',
+  )
+  assert.ok(!ftape.heads.has('flooder'), 'the kill closes the line')
+  assert.equal(ftape.runs.size, 0, 'and clears the leash')
+  await fm.settled()
+}
+
+// ── resume replays unseen stdin: a crashed daemon's debt is on the tape ─────
+
+// A crash cuts a daemon mid-conversation: its leash survives in the run
+// table and its unpaid debt is the unseen input past its eye. The next
+// start re-opens the process and the feed writes that input from the tape
+// into the fresh stdin — at least once, never a lost write. The
+// operator's end() is the same lawful kill sys_kill runs.
+{
+  const zfile = join(dir, 'replay.jsonl')
+  const zt = new Tape(
+    new JsonlStore(zfile),
+    sha256,
+    new FsRegisterStore(zfile + '.regs'),
+    new FsBlobStore(zfile + '.blobs'),
+  )
+  const zmain = new Branch(zt, undefined, 'berry')
+  zmain.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  zmain.append('user', 'go', 'user')
+  const ztext = zmain.append('assistant', '#!/bin/sh\nwhile read line; do echo "got:$line"; done', 'berry')
+  zmain.append('ref', { name: 'text/cat', at: ztext.hash }, 'berry')
+  const zsite = zmain.append(
+    'call',
+    { id: 'spZ', name: 'sys_spawn', args: JSON.stringify({ at: 'text/cat', name: 'catd' }) },
+    'berry',
+  )
+  zmain.append('ref', { name: 'catd', at: zsite.hash }, 'berry')
+  zt.setRun('catd', zsite.hash)
+  const zline = new Branch(zt, zsite.hash, 'catd')
+  zline.append('user', '{}', 'berry')
+  const zping = zmain.append('assistant', 'hello-daemon', 'berry')
+  zline.merge('user', { head: '[berry]' }, 'berry', zping.hash)
+  // The crash: the write is on the tape, the process never saw it.
+
+  const zreborn = new Tape(
+    new JsonlStore(zfile),
+    sha256,
+    new FsRegisterStore(zfile + '.regs'),
+    new FsBlobStore(zfile + '.blobs'),
+  )
+  const zmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const zm = new Machine({
+    tape: zreborn,
+    model: zmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  assert.deepEqual(zm.resume(), ['catd'], 'the leashed daemon re-opens at start')
+  await until(() => zreborn.blocks.some((b) => b.type === 'user' && b.by === 'catd'), 'the replayed write earns its answer')
+  const zdel = zreborn.blocks.find((b) => b.type === 'user' && b.by === 'catd')!
+  assert.equal(zdel.payload.head, '[catd]', 'the answer to a write delivers — the daemon is mid-conversation')
+  assert.match(
+    String(zreborn.get(zdel.parents[1]!)!.payload),
+    /got:hello-daemon/,
+    'the unseen write reached the fresh stdin from the tape itself',
+  )
+  assert.ok(zreborn.heads.has('catd'), 'the daemon lives on — resume is a re-open, never a re-run to exit')
+  zm.end('catd') // the operator's hand: the same lawful kill sys_kill runs
+  await until(() => !zreborn.heads.has('catd'), 'the kill closes the line')
+  assert.ok(
+    zreborn.blocks.some((b) => closes(b) === 'catd'),
+    'the line signs its closing',
+  )
+  assert.equal(zreborn.runs.size, 0, 'the leash clears with the exit delivery')
+  await zm.settled()
+}
+
+// ── the operator's cancel kills the callee process: no orphan survives ──────
+
+// A cancelled turn holds no orphan: the abort threads the dispatch into
+// the run, the process is killed with the operator's reason, and the
+// fault result names it — the same containment the model's own death gets.
+{
+  const ofile = join(dir, 'orphan.jsonl')
+  const ot = new Tape(
+    new JsonlStore(ofile),
+    sha256,
+    new FsRegisterStore(ofile + '.regs'),
+    new FsBlobStore(ofile + '.blobs'),
+  )
+  let armed = false
+  const omodel: Model = {
+    id: 'scripted',
+    async complete(_ctx: Context, signal?: AbortSignal): Promise<StepOutput> {
+      if (signal?.aborted) throw new Error('the wire dropped')
+      if (!armed) {
+        armed = true
+        return { text: '', calls: [call('oc1', 'sleeper', {})] }
+      }
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const om = new Machine({
+    tape: ot,
+    model: omodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  om.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  const otext = om.root.append('assistant', '#!/bin/sh\nsleep 30', 'berry')
+  om.root.append('ref', { name: 'text/sleeper', at: otext.hash }, 'berry')
+  om.root.append('set', { key: 'tools/sleeper', at: 'text/sleeper' }, 'berry')
+  om.root.append('user', 'run forever', 'user')
+  const orun = om.wake()
+  await until(() => ot.blocks.some((b) => b.type === 'call' && b.payload?.id === 'oc1'), 'the call landed')
+  await new Promise((r) => setTimeout(r, 50))
+  om.interrupt()
+  await orun
+  const ocr = ot.blocks.find((b) => b.type === 'result' && b.payload?.id === 'oc1')!
+  assert.equal(ocr.payload.fault, true, 'the cancelled call is a fault, on the record')
+  assert.match(String(ocr.payload.output), /cancelled by the operator/, "the kill names the operator's hand")
+  assert.equal(om.procs.length, 0, 'no orphan process survives the cancel')
+  assert.equal(ot.runs.size, 0, 'and nothing leashed — the anonymous callee dies with its turn')
+}
+
 // ── the project speaks English — no Cyrillic in any source, structurally ────
 
 // A rule is a check, never a hope: every source tree is scanned, and one
 // Cyrillic character anywhere — code, comments, docs, seed, witness string
 // literals — fails the suite naming the exact file and line. Conversation
-// tapes are runtime data and are not sources; nothing else is exempt.
+// tapes are runtime data and are not sources — the root tape lives outside
+// the trees, and eval/runs holds recorded runs; nothing else is exempt.
 {
   const root = join(import.meta.dirname, '..')
   const trees = ['src', 'docs', 'seed', 'scripts', 'eval', 'app/src', 'app/App.tsx', 'README.md']
+  const artifacts = new Set([join(root, 'eval/runs')])
   const offenders: string[] = []
   const scan = (path: string): void => {
+    if (artifacts.has(path)) return
     if (statSync(path).isDirectory()) {
       for (const name of readdirSync(path)) scan(join(path, name))
       return

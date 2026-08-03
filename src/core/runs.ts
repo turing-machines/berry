@@ -1,21 +1,43 @@
-import type { Hash } from './block.ts'
-import { Fault, fault } from './fault.ts'
-import { binding, code, foldImage, imageAt, resolve } from './image.ts'
-import type { Peripheral, Redactor } from './ports.ts'
+import type { Block, Hash } from './block.ts'
+import { fault } from './fault.ts'
+import { binding, code, foldImage, imageAt, input, resolve } from './image.ts'
+import type { Peripheral, Pipe, Redactor } from './ports.ts'
 import { Branch, type Tape } from './tape.ts'
-import { stringify, tryParse, type Budgets } from './view.ts'
+import { closes, quoteText, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
- * The job lifecycle: how a spawned CODE text lives, delivers, and survives
- * a crash. A job is a peripheral run on a named branch — no steps of its
- * own, one result block, one delivery. This module hides ONE decision —
- * everything between the spawn's ack and the closing ref: the birth
- * (register before birth ref), the run, the delivery envelope, the closing
- * act, and resumption from the run table. Invariant: never a lost reply,
- * never a thrown escape — a crash leaves a debt the next start's resume()
- * pays. (Prose spawns are AGENTS — the machine's own concept, not a job:
- * their debt is unseen input past their eye, and no table holds them.)
+ * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
+ * bound to a line: its settled output lands on the line as blocks, unseen
+ * input on the line past its eye is written into its stdin, and its exit
+ * is the closing act. A one-shot command and a daemon are the same run —
+ * they differ only in when the process exits. This module hides ONE
+ * decision — everything between the open and the closing ref: the seed,
+ * the chunk landing, the response deliveries, the exit, the leash (the
+ * run table), and resumption. Invariants: never a lost reply — a crash
+ * leaves a debt the next start's resume() pays; a chunk answering stdin
+ * delivers (it is the process's turn-reply); the FIRST settled words of a
+ * run that keeps running deliver too — the process ANNOUNCES itself, so a
+ * daemon's "ready" reaches its spawner without a poll (the poll-watch
+ * tapes: twenty-two reads at one silent line) — while later unprompted
+ * output lands silently and the exit delivers it; a died exit QUOTES the
+ * line's last words when it spoke them — a bare "exit code 1" with the
+ * traceback one block below is how graves get exhumed three times; the
+ * flood budget bounds what one process may land.
+ *
+ * A synchronous code call is the same run, awaited: the caller holds the
+ * exit within the sync budget and the result quotes the line; past the
+ * budget the run DEGRADES — it is named, leashed in the run table, and
+ * lives on detached, its exit delivering back to the caller's line. The
+ * timeout-kill class dies here: a slow build is degraded and watched,
+ * never shot.
  */
+
+/**
+ * The announcement's grace: first words deliver only once the run has
+ * outlived a one-shot's exit — which follows its final words within one
+ * settle window — so a command's output speaks once, through its exit.
+ */
+const ANNOUNCE_MS = 300
 
 export type RunDeps = {
   tape: Tape
@@ -28,47 +50,94 @@ export type RunDeps = {
   land(target: string | null, payload: unknown, by: string, from: Hash): void
 }
 
+/** What a synchronous await comes back with. */
+export type SyncExit = {
+  out: string
+  died: boolean
+  reason?: string
+  /** Set when the sync budget passed: the run lives on under this name. */
+  degraded?: string
+}
+
+type Run = {
+  /** The line's name — absent while a sync call stays anonymous. */
+  name?: string
+  /** What the call named — the display name faults and results carry. */
+  given: string
+  /** Who authors the line's blocks: the name, or the tool for an anonymous callee. */
+  owner: string
+  branch: Branch
+  site: Hash
+  pipe?: Pipe
+  /** Detached: the exit delivers and closes. Awaited: the exit resolves the caller. */
+  detached: boolean
+  /** stdin written since the last settled chunk — the next chunk is a response and delivers. */
+  owed: boolean
+  /** Chars landed — the flood budget's meter. */
+  landed: number
+  /** Blocks landed — a clean exit with none delivers plain text, never a quote of the seed. */
+  chunks: number
+  /** The pending announcement of the run's FIRST settled words (see open). */
+  announce?: ReturnType<typeof setTimeout>
+  /** The stream so far, for the synchronous result. Straight concatenation. */
+  out: string
+  /** An end-act reason: the exit is then a lawful ending, never a fault. */
+  ended?: string
+  /** A flood kill's reason — outranks the exit's own cause. */
+  flood?: string
+  exited?: { code: number | null; cause?: string }
+  finish: (r: { out: string; died: boolean; reason?: string }) => void
+  done: Promise<{ out: string; died: boolean; reason?: string }>
+}
+
 export class Runs {
-  /** Jobs alive in this process, by name; their branches outlive them on the tape. */
-  private readonly live = new Map<string, { branch: Branch; run: Promise<void> }>()
+  /** Every process alive in this machine — sync-awaited and detached alike. */
+  private readonly live = new Set<Run>()
+  private readonly byName = new Map<string, Run>()
   private readonly d: RunDeps
 
   constructor(d: RunDeps) {
     this.d = d
   }
 
-  /** Names of jobs alive in this process — the operator's guard. */
-  get jobs(): string[] {
-    return [...this.live.keys()]
+  /** Names of processes alive in this machine — the operator's guard. */
+  get procs(): string[] {
+    return [...this.byName.keys()]
   }
 
-  /** True while any job still runs. */
+  /** True while any detached run still owes its exit — quiescence waits on these. */
   get pending(): boolean {
-    return this.live.size > 0
+    return [...this.live].some((r) => r.detached)
   }
 
-  /** Every live job's promise — quiescence waits on these. */
+  /** Every detached run's exit — quiescence awaits them. */
   all(): Promise<unknown> {
-    return Promise.all([...this.live.values()].map((j) => j.run))
+    return Promise.all([...this.live].filter((r) => r.detached).map((r) => r.done))
   }
 
-  /** Room for one more job — checked by spawn before any register is touched. */
+  /** A live process on this name? The one liveness question the machine asks. */
+  alive(name: string): boolean {
+    return this.byName.has(name)
+  }
+
+  /** Room for one more detached run — checked before any register is touched. */
   admit(): void {
-    if (this.live.size >= this.d.budgets.jobs)
-      fault(`the job table is full (${this.live.size} running) — wait for a reply, or spawn less at once`)
+    const detached = [...this.live].filter((r) => r.detached).length
+    if (detached >= this.d.budgets.procs)
+      fault(`the process table is full (${detached} running) — wait for an exit, sys_kill one, or spawn less at once`)
   }
 
   /**
-   * Launch a job: the register is written BEFORE the birth ref — a crash
-   * between the two leaves a resumable job whose name the head still
-   * resolves; the reverse order would leave a named job no restart ever
-   * pays. The branch forks at the site; the args seed it once, at birth.
+   * Launch a detached run: the register is written BEFORE the birth ref —
+   * a crash between the two leaves a resumable run whose name the head
+   * still resolves; the reverse order would leave a named run no restart
+   * ever pays. The branch forks at the site; the args seed it once, at birth.
    */
   launch(r: {
     name: string
     given: string
     script: string
-    jobArgs: Record<string, unknown>
+    args: Record<string, unknown>
     caller: Branch
     site: Hash
     by: string
@@ -76,36 +145,174 @@ export class Runs {
     const branch = new Branch(this.d.tape, r.site, r.name)
     this.d.tape.setRun(r.name, r.site)
     r.caller.append('ref', { name: r.name, at: r.site }, r.by)
-    this.start(r.name, r.given, r.script, r.jobArgs, branch, r.site, r.by)
+    this.open({
+      name: r.name,
+      given: r.given,
+      owner: r.name,
+      script: r.script,
+      args: r.args,
+      branch,
+      site: r.site,
+      by: r.by,
+      detached: true,
+    })
   }
 
   /**
-   * Re-run the jobs the register file still holds — work a crash cut
-   * short. The site block names the address and the arguments; a job that
-   * finished before the crash (its result is the head of its line)
-   * delivers without touching the peripheral twice. At least once, never a
-   * lost reply. The operator calls this once at start; a job already alive
-   * in this process is skipped.
+   * The synchronous code call: the same run, awaited. Within the sync
+   * budget the exit resolves the caller and the result quotes the line.
+   * Past it the run degrades to a detached one: named, leashed, its exit
+   * delivering to the caller's line — a slow process is watched, never
+   * shot. The operator's cancel kills it instead: a cancelled turn holds
+   * no orphan process.
+   */
+  async call(r: {
+    tool: string
+    script: string
+    args: Record<string, unknown>
+    branch: Branch
+    caller: Branch
+    site: Hash
+    by: string
+    signal?: AbortSignal
+  }): Promise<SyncExit> {
+    const run = this.open({
+      given: r.tool,
+      owner: r.tool,
+      script: r.script,
+      args: r.args,
+      branch: r.branch,
+      site: r.site,
+      by: r.by,
+      detached: false,
+    })
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const budget = new Promise<'budget'>((res) => {
+      timer = setTimeout(() => res('budget'), this.d.budgets.sync)
+    })
+    const onAbort = () => this.kill(run, 'step cancelled by the operator')
+    r.signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      const first = await Promise.race([run.done, budget])
+      if (first !== 'budget') return first
+      // The exit may land between the budget firing and this continuation
+      // running — an exited run degrades to nothing; its result is ready.
+      if (run.exited) return await run.done
+
+      // The budget passed. Degrade — or, when the table is full, the run
+      // cannot live on and the honest end is a kill that says why.
+      const detached = [...this.live].filter((x) => x.detached).length
+      if (detached >= this.d.budgets.procs) {
+        this.kill(run, `the ${Math.round(this.d.budgets.sync / 1000)}s sync budget passed and the process table is full — killed`)
+        return await run.done
+      }
+      const name = this.degrade(run, r.tool, r.caller, r.by)
+      return { out: run.out, died: false, degraded: name }
+    } finally {
+      if (timer) clearTimeout(timer)
+      r.signal?.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /**
+   * The degrade: the anonymous callee becomes a named, leashed line — a
+   * birth ref on the caller's line, the head registered at the current
+   * tip, the eye behind any input still unseen, the leash in the run
+   * table. From here the run is indistinguishable from a spawned one.
+   */
+  private degrade(run: Run, tool: string, caller: Branch, by: string): string {
+    const { tape } = this.d
+    const asked = `${tool}@${run.site.slice(0, 12)}`
+    const name = tape.heads.has(asked) || this.byName.has(asked) ? `${asked}-${tape.blocks.length.toString(36)}` : asked
+    caller.append('ref', { name, at: run.site }, by)
+    run.branch = new Branch(tape, run.branch.tip ?? run.site, name)
+    run.name = name
+    run.owner = name
+    run.detached = true
+    this.byName.set(name, run)
+    if (!tape.sawOf(name)) tape.setSaw(name, this.eyeAt(run))
+    tape.setRun(name, run.site)
+    return name
+  }
+
+  /**
+   * Re-run what the register file still holds — work a crash cut short.
+   * A run that finished before the crash left the closing signature (the
+   * one liveness reader): its delivery re-lands without touching the
+   * peripheral twice. An unfinished one re-opens and its unseen stdin
+   * replays from the tape. At least once, never a lost reply. The
+   * operator calls this once at start; a run already alive is skipped.
    */
   resume(): string[] {
     const { tape } = this.d
     const resumed: string[] = []
     for (const [name, site] of [...tape.runs]) {
-      if (this.live.has(name)) continue
+      if (this.byName.has(name)) continue
       const call = tape.get(site)
-      const head = tape.heads.get(name)
-      if (!call || !head) {
+      if (!call) {
         tape.dropRun(name)
         continue
       }
-      const a = (tryParse(String((call.payload as { args?: unknown })?.args ?? '{}')) ??
-        {}) as Record<string, unknown>
-      const given = String(a.at ?? '')
-      const raw = typeof a.args === 'string' ? tryParse(a.args) : a.args
-      const jobArgs =
+      // Finished: the line signed its own closing before the crash.
+      const bound = binding(tape, name)
+      const ref = bound ? tape.get(bound) : undefined
+      if (ref && closes(ref) === name) {
+        const at = String((ref.payload as { at?: unknown }).at ?? '')
+        const work = tape.get(at)
+        const target = this.d.route(site)
+        if (target !== null && work) {
+          const failed = work.type === 'result' && (work.payload as { fault?: unknown })?.fault === true
+          // A died run re-delivers the way it first delivered: quoting
+          // its last words when it spoke them — the same reader close()
+          // wrote by, or a crash-then-resume would bury the traceback
+          // the live machine had surfaced.
+          let words: Hash | undefined
+          if (failed)
+            for (const b of tape.chain(at)) {
+              if (b.type === 'assistant' && b.by === name) {
+                words = b.hash
+                break
+              }
+              if (b.hash === site) break
+            }
+          const reason = String((work.payload as { output?: unknown })?.output ?? '')
+          const payload = failed
+            ? words
+              ? { head: `[process ${name} fault] ${reason} — its last words:` }
+              : `[process ${name} fault] ${reason} — it never spoke`
+            : work.type === 'assistant'
+              ? { head: `[process ${name} done]` }
+              : `[process ${name} done] (no output)`
+          this.d.land(target, payload, name, failed && words ? words : work.hash)
+        }
+        tape.dropRun(name)
+        tape.dropHead(name)
+        resumed.push(name)
+        continue
+      }
+      const head = tape.heads.get(name)
+      if (!head) {
+        tape.dropRun(name)
+        continue
+      }
+      // The same derivation the call ran, by the site's own shape: a spawn
+      // site names an address in its args; a degraded call site names its
+      // tool. The table at the site, the seal at the binding before it —
+      // the run re-runs exactly what it was born to.
+      const p = call.payload as { name?: unknown; args?: unknown }
+      let given: string
+      let raw: unknown
+      if (p?.name === 'sys_spawn') {
+        const a = (tryParse(String(p.args ?? '{}')) ?? {}) as Record<string, unknown>
+        given = String(a.at ?? '')
+        raw = typeof a.args === 'string' ? tryParse(a.args) : a.args
+      } else {
+        given = String(p?.name ?? '')
+        raw = tryParse(String(p?.args ?? '{}'))
+      }
+      const args =
         raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
-      // The same derivation the spawn ran: the table at the site, the seal
-      // at the binding before it — the job re-runs exactly what it was born to.
       const t = foldImage(tape, site).tools
       const entry = t[given]
       const addr = String(entry?.at ?? given)
@@ -114,96 +321,255 @@ export class Runs {
       const img = at ? imageAt(tape, at, seal ?? at) : { text: '', tools: {} }
       const script = img.text ? code(img.text) : undefined
       const branch = new Branch(tape, head, name)
-      const headBlock = tape.get(head)
-      // Finished means the JOB's own completion: a result whose id IS the
-      // job's name — never some other block a crash left at the tip.
-      const finished =
-        headBlock?.type === 'result' &&
-        headBlock.by === name &&
-        (headBlock.payload as { id?: unknown })?.id === name
-          ? String((headBlock.payload as { output?: unknown })?.output ?? '')
-          : undefined
-      if (finished !== undefined) {
-        this.finish(name, site, branch, finished, false)
-      } else if (!script) {
-        this.finish(name, site, branch, `fault: the text of "${given}" is gone or is not code — nothing left to re-run`, true)
+      if (!script) {
+        this.stillborn(name, given, branch, site, `the text of "${given}" is gone or is not code — nothing left to re-run`)
       } else {
-        this.start(name, given, script, jobArgs, branch, site, call.by)
+        const run = this.open({
+          name,
+          given,
+          owner: name,
+          script,
+          args,
+          branch,
+          site,
+          by: call.by,
+          detached: true,
+        })
+        this.feed(name)
+        void run
       }
       resumed.push(name)
     }
     return resumed
   }
 
-  /** The run itself: seed once, run on the peripheral, land the result block. */
-  private start(
-    name: string,
-    given: string,
-    script: string,
-    jobArgs: Record<string, unknown>,
-    branch: Branch,
-    site: Hash,
-    by: string,
-  ): void {
-    const run = (async () => {
-      let out: string
-      let died = false
-      try {
-        if (branch.tip === site) branch.append('user', stringify(jobArgs), by)
-        out = this.d.redact(await this.d.peripheral.run(name, script, jobArgs))
-        branch.append('result', { id: name, name: given, output: out }, name)
-      } catch (e: any) {
-        died = true
-        out = `fault: ${e instanceof Fault ? e.message : this.d.redact(String(e?.message ?? e))}`
-      }
-      this.live.delete(name)
-      this.finish(name, site, branch, out, died)
-    })()
-    this.live.set(name, { branch, run })
+  /**
+   * stdin is the line's unseen input: everything foreign past the eye,
+   * oldest first, one line of text each — the reactive law with a process
+   * for a stepper. The eye commits at the write, and the write marks the
+   * next settled chunk a RESPONSE: it delivers, the way an agent's
+   * turn-reply does.
+   */
+  feed(name: string): void {
+    const { tape } = this.d
+    const run = this.byName.get(name)
+    if (!run?.pipe) return
+    const saw = tape.sawOf(name)
+    const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
+    const pending: Block[] = []
+    for (const b of tape.chain(run.branch.tip)) {
+      if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
+      if (input(b, name)) pending.push(b)
+      if (b.hash === run.site) break
+    }
+    if (!pending.length) return
+    pending.reverse()
+    // The write IS the delivery, and the eye advances with it: a process
+    // that closed its stdin has declared it reads no more — unlike a
+    // model's refused words, a refused pipe write is the process's own
+    // choice, and replaying it could change nothing.
+    for (const b of pending) {
+      const text = quoteText(tape, b) ?? spoken(tape, b.hash) ?? stringify(b.payload)
+      run.pipe.write(text.endsWith('\n') ? text : `${text}\n`)
+    }
+    run.owed = true
+    tape.setSaw(name, pending[pending.length - 1]!.hash)
+  }
+
+  /** End a run by the act: the process is killed, the exit is a lawful ending. */
+  end(name: string): void {
+    const run = this.byName.get(name)
+    if (!run) return
+    run.ended = 'ended by sys_kill'
+    run.pipe?.kill()
+  }
+
+  /** The flood guard and the operator's cancel: a kill that names its reason. */
+  private kill(run: Run, reason: string): void {
+    run.flood = reason
+    run.pipe?.kill()
   }
 
   /**
-   * The delivery, at the act: the envelope merges onto the route's line
-   * (the wake schedules the catching-up), the register clears only once it
-   * is ON the tape, the line closes — never a thrown escape: a delivery
-   * the store refused leaves the debt standing, and the next start's
-   * resume() pays it. A silent route owes nothing: the register clears
-   * with the work itself.
+   * The open: seed once, aim the eye past the seed (args entered through
+   * the environment, never through stdin), open the process, land what it
+   * says. One io, every path: chunks land as the line's own blocks —
+   * redacted at the boundary, metered against the flood budget — a chunk
+   * answering stdin delivers at once, and the exit resolves an awaited
+   * run or finishes a detached one.
    */
-  private finish(name: string, site: Hash, branch: Branch, out: string, died: boolean): void {
+  private open(r: {
+    name?: string
+    given: string
+    owner: string
+    script: string
+    args: Record<string, unknown>
+    branch: Branch
+    site: Hash
+    by: string
+    detached: boolean
+  }): Run {
     const { tape } = this.d
+    let finish!: Run['finish']
+    const done = new Promise<{ out: string; died: boolean; reason?: string }>((res) => {
+      finish = res
+    })
+    const run: Run = {
+      name: r.name,
+      given: r.given,
+      owner: r.owner,
+      branch: r.branch,
+      site: r.site,
+      detached: r.detached,
+      owed: false,
+      landed: 0,
+      chunks: 0,
+      out: '',
+      finish,
+      done,
+    }
+    if (run.branch.tip === run.site) run.branch.append('user', stringify(r.args), r.by)
+    if (run.name && !tape.sawOf(run.name)) tape.setSaw(run.name, this.eyeAt(run))
+    this.live.add(run)
+    if (run.name) this.byName.set(run.name, run)
+
+    const io = {
+      chunk: (text: string) => {
+        // A condemned run lands nothing further: the kill (an end act, a
+        // flood, the operator's cancel) is the boundary — bytes a dying
+        // process still pumps through the pipe's buffers must not grow
+        // the tape past the act that ended it.
+        if (run.exited || run.ended || run.flood) return
+        const t = this.d.redact(text)
+        if (!t) return
+        run.out += t
+        run.landed += t.length
+        try {
+          const b = run.branch.append('assistant', t, run.owner)
+          run.chunks++
+          if (run.detached && run.owed && run.name) {
+            run.owed = false
+            this.d.land(this.d.route(run.site), { head: `[${run.name}]` }, run.name, b.hash)
+          } else if (run.detached && run.name && run.chunks === 1) {
+            // The ANNOUNCEMENT: the first settled words of a run that
+            // keeps running deliver — a daemon's "ready" reaches its
+            // spawner without a poll. The grace lets a one-shot's exit
+            // outrun it and speak for the same words instead: one
+            // envelope, never two.
+            const name = run.name
+            const at = b.hash
+            run.announce = setTimeout(() => {
+              if (!run.exited && !run.ended && !run.flood)
+                this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, at)
+            }, ANNOUNCE_MS)
+            ;(run.announce as unknown as { unref?: () => void }).unref?.()
+          }
+        } catch {
+          // A refused write loses no bytes for an awaited caller — `out`
+          // still carries them; a detached run's tape is the only channel,
+          // and the exit's delivery will still say how the run ended.
+        }
+        if (run.landed > this.d.budgets.pipe)
+          this.kill(run, `its output passed the ${this.d.budgets.pipe} char budget — killed`)
+      },
+      exit: (e: { code: number | null; cause?: string }) => {
+        if (run.exited) return
+        run.exited = e
+        // The exit speaks for the words the announcement had not yet
+        // delivered — one envelope per fact.
+        if (run.announce) clearTimeout(run.announce)
+        const died = !run.ended && (e.code !== 0 || run.flood !== undefined)
+        const reason = run.ended ?? run.flood ?? e.cause ?? (e.code === 0 ? undefined : `exit code ${e.code}`)
+        if (run.detached) this.close(run, died, reason)
+        this.live.delete(run)
+        if (run.name) this.byName.delete(run.name)
+        run.finish({ out: run.out, died, reason })
+      },
+    }
+    run.pipe = this.d.peripheral.open(r.given, r.script, r.args, io)
+    return run
+  }
+
+  /** A leashed run whose text is gone: it ends the way a dead run ends. */
+  private stillborn(name: string, given: string, branch: Branch, site: Hash, reason: string): void {
+    const run: Run = {
+      name,
+      given,
+      owner: name,
+      branch,
+      site,
+      detached: true,
+      owed: false,
+      landed: 0,
+      chunks: 0,
+      out: '',
+      finish: () => {},
+      done: Promise.resolve({ out: '', died: true, reason }),
+    }
+    this.close(run, true, reason)
+  }
+
+  /**
+   * The detached ending, at the exit: the fault (if any) lands on the
+   * line, the line SIGNS ITS CLOSING — the ref binding its own name, the
+   * one signature every reader recognizes, laid before the delivery so a
+   * crash between the two re-delivers without re-running — then the
+   * delivery lands on the route and the leash clears only once it is ON
+   * the tape. Never a thrown escape: a refused write leaves the debt
+   * standing, and the next start's resume() pays it.
+   */
+  private close(run: Run, died: boolean, reason?: string): void {
+    const { tape } = this.d
+    const name = run.name
+    if (!name) return
     try {
-      const target = this.d.route(site)
-      const from = branch.tip ?? site
+      // The corpse's last words, found BEFORE the fault lands on the
+      // line: the newest words the run itself said. A blind "exit code
+      // 1" with the traceback one block below is how graves get exhumed
+      // three times (the three-deaths tape: the same FileNotFoundError,
+      // invisible in the notice, guessed at across two respawns).
+      let words: Hash | undefined
+      for (const b of tape.chain(run.branch.tip)) {
+        if (b.type === 'assistant' && b.by === run.owner) {
+          words = b.hash
+          break
+        }
+        if (b.hash === run.site) break
+      }
+      if (died) run.branch.append('result', { id: name, name: run.given, output: reason ?? 'died', fault: true }, name)
+      const at = run.branch.tip ?? run.site
+      run.branch.append('ref', { name, at }, name)
+      tape.dropHead(name)
+      const target = this.d.route(run.site)
       if (target !== null) {
-        // The delivery is a QUOTING message: the envelope rides the block,
-        // the result stays where it landed — the job line, named by the
-        // merge's second parent and materialized by every projection.
-        const payload = died ? `[job ${name} fault] ${out}` : { head: `[job ${name} done]` }
-        this.d.land(target, payload, name, from)
+        const payload = died
+          ? words
+            ? { head: `[process ${name} fault] ${reason ?? 'died'} — its last words:` }
+            : `[process ${name} fault] ${reason ?? 'died'} — it never spoke`
+          : run.ended
+            ? `[process ${name} ended] ${reason}`
+            : run.chunks
+              ? { head: `[process ${name} done]` }
+              : `[process ${name} done] (no output)`
+        this.d.land(target, payload, name, died && words ? words : at)
       }
       tape.dropRun(name)
-      this.close(name, from)
     } catch {
       return
     }
   }
 
   /**
-   * The line's closing act, after its delivery is on the tape: the name
-   * re-binds to the finished tip — reading by name keeps meeting the work
-   * — and the head retires: a head is the machine's promise that a line
-   * may still advance, and a delivered job never will. Content outlives
-   * state; the register file holds only the living.
+   * A conservative eye for a line without one: the newest block the run
+   * itself answers for — its own words, or its seed (the args entered
+   * through the environment). Everything at or before it is covered;
+   * anything foreign past it is stdin the next feed writes.
    */
-  private close(name: string, tip: Hash): void {
+  private eyeAt(run: Run): Hash {
     const { tape } = this.d
-    try {
-      new Branch(tape, tape.heads.get(name) ?? tip, name).append('ref', { name, at: tip }, name)
-      tape.dropHead(name)
-    } catch {
-      // A refused closing write leaves the head standing — stale state,
-      // never lost content; the line still reads by its head.
+    for (const b of tape.chain(run.branch.tip)) {
+      if (b.by === run.owner || b.parents[0] === run.site || b.hash === run.site) return b.hash
     }
+    return run.branch.tip ?? run.site
   }
 }

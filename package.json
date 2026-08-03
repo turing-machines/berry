@@ -13,6 +13,7 @@
     "setup": "npm install && npm --prefix app install",
     "smoke": "node scripts/smoke.ts && node scripts/voice-smoke.ts",
     "eval": "node --env-file=.env eval/scenario.ts",
+    "eval:tg": "node --env-file=.env eval/tg-bridge.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

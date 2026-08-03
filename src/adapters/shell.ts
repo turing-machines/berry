@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { StringDecoder } from 'node:string_decoder'
 import {
   chmodSync,
   existsSync,
@@ -10,14 +11,18 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
-import { promisify } from 'node:util'
 
-import type { Peripheral } from '../core/ports.ts'
+import type { Peripheral, Pipe, PipeIO } from '../core/ports.ts'
 
-const exec = promisify(execFile)
+/**
+ * Raw stream bytes settle into a chunk when the process goes quiet for
+ * this long — the same move a speech adapter makes settling utterances:
+ * the tape records settled meaning, never keystrokes.
+ */
+const SETTLE_MS = 300
 
-/** A code body's execution budget; a kill for overrunning it names it. */
-const EXEC_TIMEOUT_MS = 120_000
+/** A chunk flushes early past this size, so one block stays block-sized. */
+const CHUNK_CAP = 32_768
 
 /** in/out move at most this many raw bytes in one block. */
 const DMA_LIMIT = 4 << 20
@@ -47,11 +52,14 @@ export const MEDIA: Record<string, string> = {
 }
 
 /**
- * The peripheral classical computer: runs a code body (a #! script) and
- * returns its output as a block-sized string; failures throw. Params arrive
- * as environment variables, plain and upper-cased. Output is scrubbed of the
- * machine's own host paths — its one secret; credential redaction is the
- * core's duty, applied at the boundary where text becomes a block.
+ * The peripheral classical computer: opens a code body (a #! script) as a
+ * process — the pipe. stdout and stderr interleave in arrival order (what
+ * a terminal shows) and settle into chunks; stdin is the write end; the
+ * end of the process reports its exit code, or the cause when it never
+ * ran or was killed. Params arrive as environment variables, plain and
+ * upper-cased. Output is scrubbed of the machine's own host paths — its
+ * one secret; credential redaction is the core's duty, applied at the
+ * boundary where text becomes a block.
  */
 export class ShellPeripheral implements Peripheral {
   private readonly bin: string
@@ -62,7 +70,7 @@ export class ShellPeripheral implements Peripheral {
     this.work = join(root, 'work')
   }
 
-  async run(tool: string, script: string, args: Record<string, unknown>): Promise<string> {
+  open(tool: string, script: string, args: Record<string, unknown>, io: PipeIO): Pipe {
     mkdirSync(this.bin, { recursive: true })
     mkdirSync(this.work, { recursive: true })
 
@@ -97,34 +105,75 @@ export class ShellPeripheral implements Peripheral {
       if (upper === k || !(upper in process.env)) env[upper] = value
     }
 
-    try {
-      const { stdout, stderr } = await exec(interpreter, [...flags, file], {
-        env,
-        cwd: this.work,
-        timeout: EXEC_TIMEOUT_MS,
-        maxBuffer: 8 << 20,
-      })
-      return this.clean(stdout || stderr || '(no output)').slice(0, 40_000)
-    } catch (e: any) {
-      if (e?.code === 'ENOENT')
-        throw new Error(
-          `interpreter "${interpreter}" is not installed — install it with bash, or write the tool for one that is`,
-        )
-      // A failure must name its cause — a silent fault sends the machine
-      // debugging phantoms. Say how it died (timeout, signal, exit code) and
-      // show whatever it managed to print on either stream before dying.
-      const why = e?.killed
-        ? `killed after the ${EXEC_TIMEOUT_MS / 1000}s budget — the process hung or overran it`
-        : e?.signal
-          ? `killed by signal ${e.signal}`
-          : `exit code ${e?.code ?? '?'}`
-      const said = [e?.stdout, e?.stderr].filter(Boolean).join('\n---\n').trim()
-      throw new Error(
-        this.clean(`${why}${said ? `\n${said}` : ' — the process produced no output at all'}`).slice(
-          0,
-          8_000,
-        ),
-      )
+    // detached makes the interpreter a process-group leader, so the kill
+    // can reach the WHOLE group: the script's own children inherit the
+    // pipe, and a survivor would keep the stream open past the corpse —
+    // a killed flood that keeps flooding.
+    const child = spawn(interpreter, [...flags, file], { env, cwd: this.work, detached: true })
+    child.stdin?.on('error', () => {}) // a closed stdin refuses writes; not the machine's fault
+
+    // The settle policy: buffer both streams interleaved, flush a chunk on
+    // quiet or on the size cap, always flush at the end. A one-shot command
+    // whose output and exit arrive together lands as one chunk with no
+    // added latency — the flush at close outruns the quiet timer. Each
+    // stream decodes through its OWN StringDecoder: a multi-byte character
+    // split across pipe chunks must never land as U+FFFD on the
+    // append-only tape — a per-event toString would corrupt it forever.
+    const outDec = new StringDecoder('utf8')
+    const errDec = new StringDecoder('utf8')
+    let buf = ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let done = false
+    const flush = () => {
+      if (timer) clearTimeout(timer)
+      timer = undefined
+      if (!buf) return
+      const out = buf
+      buf = ''
+      io.chunk(this.clean(out))
+    }
+    const push = (text: string) => {
+      if (done) return
+      buf += text
+      if (buf.length >= CHUNK_CAP) return flush()
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(flush, SETTLE_MS)
+    }
+    child.stdout?.on('data', (d: Buffer) => push(outDec.write(d)))
+    child.stderr?.on('data', (d: Buffer) => push(errDec.write(d)))
+
+    const finish = (code: number | null, cause?: string) => {
+      if (done) return
+      // A tail the decoders still hold is genuinely truncated bytes — the
+      // process died mid-character; ending the decoders says so honestly.
+      buf += outDec.end() + errDec.end()
+      done = true
+      flush()
+      io.exit({ code, ...(cause ? { cause: this.clean(cause) } : {}) })
+    }
+    child.on('error', (e: NodeJS.ErrnoException) =>
+      finish(
+        null,
+        e?.code === 'ENOENT'
+          ? `interpreter "${interpreter}" is not installed — install it with bash, or write the tool for one that is`
+          : String(e?.message ?? e),
+      ),
+    )
+    // 'close' fires after both streams flushed — a chunk never trails its exit.
+    child.on('close', (code, signal) =>
+      finish(code, signal ? `killed by signal ${signal}` : undefined),
+    )
+
+    return {
+      write: (t: string) => void child.stdin?.write(t),
+      kill: () => {
+        try {
+          if (child.pid) process.kill(-child.pid, 'SIGKILL')
+          else child.kill('SIGKILL')
+        } catch {
+          child.kill('SIGKILL')
+        }
+      },
     }
   }
 

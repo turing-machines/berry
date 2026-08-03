@@ -72,10 +72,10 @@ export class Tape implements TapeReader {
    */
   private readonly eyes = new Map<string, Hash>()
   /**
-   * The run table: peripheral jobs still owing their delivery — each name
-   * to its call site, a register beside the heads and the eyes. A code
-   * spawn records its job here; only the delivery LANDING ON THE TAPE
-   * clears it, so a restart re-runs whatever remains. At least once, never
+   * The run table: peripheral processes still owing their exit's delivery —
+   * each name to its call site, a register beside the heads and the eyes. A
+   * code spawn records its run here; only the delivery LANDING ON THE TAPE
+   * clears it, so a restart re-opens whatever remains. At least once, never
    * a lost reply: a crash between the delivery and the clearing costs one
    * redundant delivery, never a promise the tape cannot keep. (Stepped
    * lines need no such table: their debt is unseen input past their eye,
@@ -166,13 +166,13 @@ export class Tape implements TapeReader {
     this.persist()
   }
 
-  /** Record a job in flight; persisted immediately, beside the heads. */
+  /** Record a run in flight; persisted immediately, beside the heads. */
   setRun(name: string, site: Hash): void {
     this.runs.set(name, site)
     this.persist()
   }
 
-  /** Clear a job whose delivery is on the tape; persisted immediately. */
+  /** Clear a run whose delivery is on the tape; persisted immediately. */
   dropRun(name: string): void {
     if (this.runs.delete(name)) this.persist()
   }

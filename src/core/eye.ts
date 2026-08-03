@@ -24,8 +24,8 @@ export class Eye {
   /**
    * Data blocks read, per line — read IS the act of refocusing that
    * line's eye. Scoped by branch, never machine-global: a callee's read
-   * aims the callee's eye, a job's read never re-aims main's, and main's
-   * next turn never blinds a running job. Turn state belongs to the line
+   * aims the callee's eye, a spawned line's read never re-aims main's, and
+   * main's next turn never blinds a running callee. Turn state belongs to the line
    * that owns it.
    */
   private readonly focus = new WeakMap<Branch, Set<Hash>>()

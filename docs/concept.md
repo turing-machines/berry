@@ -190,7 +190,13 @@ each level below a discardable projection of the one above.
 **The window is bounded; the tape is not.** Between them lives the view — the
 language computer's MMU: fill the window from the newest block backwards
 until a character budget is exhausted; clip any oversized block, leaving a
-pointer to `sys_read` the whole of it. Data blocks enter the window as text
+pointer to `sys_read` the whole of it. The clip obeys the FRESHNESS LAW:
+blocks of the current exchange read whole, bounded only by the window's
+own share — rationing what a turn just earned re-runs the work instead
+of re-reading it (the refetch tape: one page fetched three times, each
+result clipped to the same rent the window had room to exceed) — while
+older blocks pay the fixed block rent, their tails one `sys_read` away.
+Data blocks enter the window as text
 heads; those of the CURRENT EXCHANGE — since the last outside input, the
 attachments that opened it included, decided by the same outside-input
 predicate the reactive law and the seal share — are materialized as bytes
@@ -261,11 +267,12 @@ Text runs one of two ways — same resolution, same args, different start:
 - **a tool call**, synchronous: the model names a tool; the name must be in
   its table (declared is callable); the result returns into the same turn;
 - **`sys_spawn`**, detached: needs only an address, and what it becomes is
-  the text's own choice. Code runs once as a JOB — one peripheral run, one
-  delivery, a closed line. Prose is born as a STEPPED LINE (§10) — a
+  the text's own choice. Code opens as a PROCESS on its own line (§10) —
+  its settled output lands there as blocks, its stdin is the line's unseen
+  input, its exit delivers and closes. Prose is born as a STEPPED LINE (§10) — a
   resident the machine keeps stepping: its args are its opening input,
   each turn's final reply delivers as a message, between turns it waits,
-  and it lives until the `sys_end` act. Either way the run gets its own
+  and it lives until the `sys_kill` act. Either way the run gets its own
   named line, watchable live by name.
 
 **Addresses.** An address is a line name (its live head), a durable name, a
@@ -312,15 +319,18 @@ When a model invokes tool T:
 
 1. **site** — the call lands on the caller's line as a call block;
 2. **branch** — a callee line forks at the site, seeded with the args;
-3. **steps** — T's text steps there; it may call further tools, or itself;
+3. **steps** — T's text steps there; it may call further tools, or itself.
+   Code takes the same branch: the process opens on it and its settled
+   output lands there as blocks (§10) — one shape, both processors;
 4. **merge** — the result merges back: a block whose first parent is the
    caller's line and whose second is the callee's tip. The reply lives
    once — on the callee's line — and the merged result QUOTES it through
    that second parent (§5); inline output is for words that exist nowhere
-   else: code returns, systool returns, faults. A delivery is the same
-   quote in message clothes: `{head: "[<name>]"}` merging a stepped
-   line's turn reply, `{head: "[job X done]"}` merging a job's result
-   (§10).
+   else: systool returns, faults, a multi-chunk stream whose tip alone
+   would lose its head. A delivery is the same quote in message clothes:
+   `{head: "[<name>]"}` merging a stepped line's turn reply or a
+   process's settled answer, `{head: "[process X done]"}` merging its
+   exit (§10).
 
 A reply without calls ends a synchronous callee — its text is what merges
 back to the caller, however unfinished it sounds. On a stepped line the
@@ -369,8 +379,8 @@ instrument — content on the tape, never core.
 | `sys_ref(name, at?)` | Binds a durable name to a block; bare, it names the newest block its caller produced. | How is anything kept? A name outlives the window. |
 | `sys_read(at, depth?, from?)` | Returns block content or a walk of its history, paged. | How is anything recovered? Any block, however far outside the window. |
 | `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. | How does the fixed part change? The one path from output back into the image. |
-| `sys_spawn(at, args?, name?, deliver?)` | Runs whatever lies at an address, detached, on a named line: code once as a job, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; a living line's name — there). | How does a step begin without a caller waiting? |
-| `sys_end(name?)` | Ends a stepped line: the closing ref binds its name to the finished work, the head retires; bare, a line ends itself after the current turn — the final reply still delivers. | How does a life end? Only by an act — silence is waiting, never death. |
+| `sys_spawn(at, args?, name?, deliver?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; a living line's name — there). | How does a step begin without a caller waiting? |
+| `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. Bare, the gesture stays charitably read as "I am done": an endable line ends itself at this turn — the final reply still delivers, and no completion follows the farewell; on the ROOT, which no gesture ends (the reset vector must keep naming a steppable line), the turn alone ends — and never over unanswered mail: done-ness never buries an ask, the silence law in gesture form. | How does a life end? Only by an act — silence is waiting, never death. |
 | `sys_in(from, media?)` | Brings bytes in: appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
 | `sys_out(at, to)` | Writes a block's bytes out to a peripheral address — or into a living line: `to` naming one lands the block on it as a quote, and whatever reads the line receives it. | How do bytes leave the tape, equally outside any context? |
 
@@ -480,7 +490,7 @@ next step: creation is installation.
 - **An agent**: grant the cells it may call, say or sys_in its prompt, bind it —
   a tools cell to call it in turns, or a bare `agent/<name>` ref to spawn it
   from the disk. No cells, no hands. Spawned, it is a stepped line (§10):
-  a resident answering each input on its channel until `sys_end`.
+  a resident answering each input on its channel until `sys_kill`.
 - **Composition is content.** The core holds primitives only; compositions —
   a put-then-ref archiver, a review pipeline, an installer for foreign
   formats — are texts on the tape, written by the machine, run like anything
@@ -498,7 +508,7 @@ is, to the machine, nothing but this. One kind of life everywhere: the
 root line differs from a spawned one only in having no creator. Birth is
 the `system/` cell landing on the line — boot lays the root's (§8), a
 spawn lays a callee's as birth equipment (§6) — one gesture, readable on
-the tape. Death is only an act: `sys_end` — a line's own bare gesture, or
+the tape. Death is only an act: `sys_kill` — a line's own bare gesture, or
 another's by name — lets the turn in flight finish and deliver, then
 lands the closing ref (the name re-binds to the newest reply) and retires
 the head. A headless name cannot be stepped, so birth, life and death are
@@ -527,7 +537,18 @@ the fork lies the creator's history, never this line's mail. The line's
 own words and the machine's trace are output, not input — by authorship.
 The eyes are registers beside the heads (§2), committed when a turn ENDS —
 a turn a crash cut short commits nothing, so the next start replays its
-input from the tape. And ONE EXCHANGE PER TURN: a turn's mail is the
+input from the tape. A turn infrastructure kills — a provider out of
+retries, a store refusing — commits nothing either. The machine OWES the
+wake that retries unpaid mail, and the DRAIN decides it as it ends: mail
+still standing — whatever turn left it, a flaky processor's empty reply
+over a fresh ask or an infrastructure death — arms the line's re-wake,
+backing off while the weather lasts, reset by the first drain that ends
+clean; a crash loses the timers, and the boot sweep at the door pays the
+same debt. Unpaid mail always holds a bound wake — the act that landed
+it, the armed re-wake, or the door — so a dead hour is unconstructible:
+the act's wake is consumed by the turn it earns, and the drain re-arms
+before it lets go (the dead-bridge tape: one ask, one empty completion,
+thirty-eight silent minutes waiting on a knock nobody owed). And ONE EXCHANGE PER TURN: a turn's mail is the
 oldest unseen exchange — the contiguous run of input just past the eye,
 read at the turn's start — and the eye stops just below the earliest
 input past it, a later standing ask and a mid-turn arrival alike; the
@@ -568,20 +589,50 @@ tape are covered by however few turns catch up with them.
 **Each turn delivers.** A spawned line's final reply of a turn lands on its
 route's line as a quoting message — `{head: "[<name>]"}` merging the reply,
 which lives once, on the line that said it — and the wake schedules the
-receiver's catching-up. The route is read from the spawn site at every
+receiver's catching-up. The reply is the turn's ENDING — what the step
+loop returned — never a rescan of the line: mid-work narration is not a
+reply, and a turn that died delivers nothing — its unpaid mail replays,
+and the retried turn's ending delivers once. One exchange, one delivery:
+a creator is never told a dead turn's last words were the line's word
+(the phantom-delivery tape: the root nudged a working agent). The route
+is read from the spawn site at every
 delivery: omitted, the spawner's line; `none`, silence — the work stays
-readable by name; a living line's name, there; a dead target falls back to
-the root — never a lost reply. A delivery ends a turn, never the line:
+readable by name; a living line's name, there; a dead target — a closed
+line, a CLOSING one (its act already refused every further turn) — falls
+back to the root: never a lost reply, never a quote buried in a grave. A
+delivery the store refuses is RE-LANDED, backing off while the store's
+weather lasts, the route re-read at every try; the routing rides process
+RAM — its one stated limit: a crash during store weather loses the
+routing alone, the content staying readable on the line that said it. A
+delivery ends a turn, never the line:
 input landing on the line — a reply, `sys_out(at, to: name)`, another
 spawn delivering there — earns the next turn, and the root's watchers need
 no route at all: output is reading (§7).
 
-**Code is a JOB.** A `#!` text spawns one peripheral run on its own named
-line: one result block, one delivery (`{head: "[job X done]"}` quoting the
-result), and the delivery closes the line — code has no life to keep. Jobs
-alone need a register: the run table (§2) holds every job still owing its
-delivery, each name to its call site, cleared only once the delivery is ON
-the tape; a restart re-runs what remains (`resume`) — at least once, never
+**Code is a PROCESS.** A `#!` text opens on the peripheral as a pipe bound
+to its named line: settled output lands there as the line's own blocks,
+unseen input past its eye is written into its stdin (`sys_out(at, to:
+name)` is the write), each settled answer to a write delivers at once, and
+the FIRST settled words of a run that keeps running deliver too — the
+process ANNOUNCES itself, a daemon's "ready" reaching its spawner without
+a poll (a one-shot's exit outruns the announcement's grace and speaks for
+the same words: one envelope per fact). The exit is the closing act —
+`{head: "[process X done]"}` quoting the tip
+when the process spoke, plain text when it did not, a fault naming the
+reason when it died — and a died exit QUOTES the line's last words when
+it spoke them: a bare "exit code 1" with the traceback one block below
+is how graves get exhumed three times. A one-shot command and a daemon are the same open;
+they differ only in when the exit fires — the machine holds no second
+mechanism. The same run, awaited, is the synchronous tool call: within the
+sync budget the exit resolves the caller and the result quotes the line;
+past it the run DEGRADES — named, leashed, alive — and its exit delivers
+later as a message: a slow build is watched, never shot. The flood budget
+bounds what one process may land; past it the machine kills it, and a
+condemned run lands nothing further — the kill is the boundary. Processes
+alone need a register: the run table (§2) holds every run still owing its
+exit's delivery, each name to its call site, cleared only once the
+delivery is ON the tape; a restart re-opens what remains (`resume`) and
+the feed replays unseen stdin from the tape itself — at least once, never
 a lost reply, and a crash between delivery and clearing costs one
 redundant delivery. Stepped lines need no such table: their debt is unseen
 input past their eye, and the next start's wake sweep replays it from the
@@ -589,7 +640,7 @@ tape.
 
 **Closing is structural; liveness is readable.** A line ends by the closing
 signature — the newest ref binding its name, authored by the name itself:
-a job's at its delivery, a stepped line's at `sys_end`, an ended call
+a process's at its exit, a stepped line's at `sys_kill`, an ended call
 line's at the port. Content outlives state — the register file holds only
 the living, and the name keeps meeting the finished work. `sys_read`
 states liveness at every look — stepped, live, or closed — because the
@@ -600,7 +651,8 @@ untouchable — it is qualified with the site, and the ack states the name
 that stands — while a closed line's durable name re-binds: the respawn is
 the name's next incarnation, the same law every ref lives by.
 
-Quiescence (`settled`) is when no job runs and every mailbox is drained;
+Quiescence (`settled`) is when no process still owes its exit and every
+mailbox is drained;
 the operator's reset takes the world only there, and a rewound world owes
 no deliveries.
 
@@ -671,6 +723,6 @@ every reform pinned as an assertion.
 6. **Secrets.** An append-only tape cannot forget; redaction happens at the
    boundary or not at all. What encryption or expiry discipline the tape and
    blobs need is undecided.
-7. **Bounding a step.** Budgets and faults exist (steps, depth, jobs,
-   stepped lines); timeouts and cost metering are open — the mechanism
-   belongs to the hardware.
+7. **Bounding a step.** Budgets and faults exist (steps, depth,
+   processes, stepped lines, the sync, flood and re-wake budgets); cost
+   metering is open — the mechanism belongs to the hardware.

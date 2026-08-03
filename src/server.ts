@@ -161,7 +161,7 @@ const http = createServer((req, res) => {
   // tape file is the single source of truth — resetTape truncates it and
   // derives refs and blobs from what survives; then the whole in-memory
   // world is rebuilt from the files and every display restarts from a
-  // fresh snapshot. Taken only at quiescence: a running turn, live jobs
+  // fresh snapshot. Taken only at quiescence: a running turn, live processes
   // or a live call refuse the rewind instead of racing it.
   if (req.method === 'POST' && req.url === '/reset') {
     const chunks: Buffer[] = []
@@ -347,8 +347,20 @@ function wire() {
   const o = voice
     ? voiceDoor({ machine, voice, redact, wake: awaken, changed: () => broadcast(state()) })
     : undefined
-  // The voice attaches to the device bus: voice_call's #!voice text runs here.
-  if (o) devices.set('voice', o.dial)
+  // The voice attaches to the device bus: voice_call's #!voice text opens
+  // here — a pipe like every process: the dial's answer is its one chunk
+  // (the ring is tape state, so the answer comes at once), the exit closes.
+  if (o)
+    devices.set('voice', (text, args, io) => {
+      o.dial(text, args).then(
+        (said) => {
+          io.chunk(said)
+          io.exit({ code: 0 })
+        },
+        (e) => io.exit({ code: null, cause: String(e?.message ?? e) }),
+      )
+      return { write: () => {}, kill: () => {} }
+    })
   return o
 }
 let organ = wire()
@@ -432,6 +444,11 @@ http.listen(PORT, () => {
   console.log(
     `berry listening on :${PORT}  [${s.model}]  ${s.blocks} blocks, ${s.tools.length} tools in the table`,
   )
+  // The catch-up at the door (§10): debts the last process left — a turn
+  // a crash cut short, a dead hour whose re-wake timers died with it —
+  // are unseen input on the tape, and the door pays them by knocking
+  // once at start. A clean tape makes this a free no-op.
+  void awaken()
 })
 
 const shutdown = () => {

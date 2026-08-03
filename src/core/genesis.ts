@@ -68,20 +68,20 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_spawn: {
     description:
-      "Run whatever lies at an address, detached: return at once. Text opening with #! is a JOB — one run on the peripheral; its result delivers as a message and its line closes. Any other text is born as an AGENT: a named line this machine steps — the args land as its opening message and earn its first turn; each turn's final reply delivers as a message; between turns it WAITS, woken by any block landing on its line (sys_out(at, to: name), a spawn delivering there, a reply); it lives until sys_end. Either way sys_read(name) watches the line live.",
+      "Run whatever lies at an address, detached: return at once. Text opening with #! is a PROCESS on its own line — args arrive as environment variables, its settled output lands on the line as blocks, sys_out(at, to: name) writes into its stdin, each settled answer to a write delivers as a message, and its exit delivers and closes the line (a one-shot command is simply a process that exits at once; a daemon is one that stays). Any other text is born as an AGENT: a named line this machine steps — the args land as its opening message and earn its first turn; each turn's final reply delivers as a message; between turns it WAITS, woken by any block landing on its line (sys_out(at, to: name), a spawn delivering there, a reply); it lives until sys_kill. Either way sys_read(name) watches the line live.",
     params: {
       at: 'the address of a block: a durable name, a cell key, or the hash itself',
-      args: 'optional: the arguments object, delivered as the opening message (and as environment variables to a job)',
+      args: 'optional: the arguments object, delivered as the opening message (and as environment variables to a process)',
       name: "optional: a durable name for the line; defaults to <address>@<call site>. A closed line's name re-binds — the respawn is its next incarnation; only a LIVING line's name is qualified with the site, and the ack states the name that stands",
       deliver:
         'optional: where each reply lands as a message — a living line\'s name; "none" for silence (sys_read it by name); omitted, replies come to the line that spawned it',
     },
   },
-  sys_end: {
+  sys_kill: {
     description:
-      'End an agent: its line closes — the name re-binds to the finished work, the head retires — and nothing further will arrive from it; the content stays on the tape forever. Bare (no name) ends YOUR OWN line after this turn: the final reply still delivers. A reply without calls only ends a turn; ending a life is this act.',
+      'Kill a line: a living agent or a running process, by name. The exit delivers, the line closes, and its name re-binds to the finished work — the content stays on the tape forever, readable by name; killing what is already dead acks and changes nothing. Bare (no name) ends YOUR OWN line after this turn — the final reply still delivers. The root line is the machine itself and cannot be killed.',
     params: {
-      name: 'optional: the agent to end; omit to end your own line',
+      name: 'optional: the line to kill — an agent or a running process; omit to end your own line',
     },
   },
   sys_in: {
