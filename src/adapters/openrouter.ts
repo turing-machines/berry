@@ -180,7 +180,7 @@ export class OpenRouterProvider implements Model {
   readonly modalities = modelFor(this.id)[1]
   private readonly key = process.env.OPENROUTER_API_KEY
 
-  async complete(input: Context): Promise<StepOutput> {
+  async complete(input: Context, signal?: AbortSignal): Promise<StepOutput> {
     if (!this.key) throw new Error('OPENROUTER_API_KEY is not set')
 
     const body = JSON.stringify({
@@ -207,8 +207,11 @@ export class OpenRouterProvider implements Model {
             'X-Title': 'berry',
           },
           body,
+          signal,
         })
       } catch (e: any) {
+        // A cancel is a verdict, not weather: never retried.
+        if (signal?.aborted) throw e
         failure = `network: ${String(e?.message ?? e)}` // a drop is weather too
       }
       if (res) {
@@ -226,6 +229,7 @@ export class OpenRouterProvider implements Model {
         }
       }
       if (attempt >= 4) throw new Error(`${this.id}: still failing after ${attempt} tries — ${failure}`)
+      if (signal?.aborted) throw new Error('cancelled during backoff')
       const after = Number(res?.headers.get('retry-after') ?? 0) * 1000
       await new Promise((r) => setTimeout(r, Math.min(Math.max(after, wait), 30_000)))
     }

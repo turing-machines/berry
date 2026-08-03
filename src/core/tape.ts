@@ -63,12 +63,12 @@ export class Tape implements TapeReader {
    */
   readonly heads = new Map<string, Hash>()
   /**
-   * The eyes: per agent, the newest block of its line that its latest turn
-   * had in view — the line's own statement of coverage, a register beside
-   * the heads. Persisted so a restart never re-earns a turn over a line
-   * already covered; the reactive law reads it, and it moves only when a
-   * turn ENDS — a turn a crash cut short left its input unseen, so the
-   * next start replays it from the tape.
+   * The eyes: per agent, the newest block of its line the line has
+   * answered for — a register beside the heads. It advances one exchange
+   * per turn, never past unanswered mail (§10 of the concept), and only
+   * when a turn ENDS — a turn a crash cut short left its input unseen,
+   * so the next start replays it from the tape. Persisted so a restart
+   * never re-earns a turn over a line already covered.
    */
   private readonly eyes = new Map<string, Hash>()
   /**

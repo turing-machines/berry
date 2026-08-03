@@ -1,4 +1,4 @@
-import type { Hash } from './block.ts'
+import type { Block, Hash } from './block.ts'
 import { Eye } from './eye.ts'
 import { Fault, fault } from './fault.ts'
 import { binding, code, foldImage, imageAt, input, resolve, visibleTo, type Entry, type Table } from './image.ts'
@@ -15,7 +15,7 @@ import type {
 import { Runs } from './runs.ts'
 import { SYSTOOL_NAMES, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, clip, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -123,6 +123,12 @@ export class Machine {
    * endable again — coherent state, never a zombie.
    */
   private readonly closing = new Set<string>()
+  /**
+   * The running step's abort handle, per line — the operator's cancel.
+   * Process RAM, like a live job: turns of one line serialize, so at most
+   * one handle stands per name.
+   */
+  private readonly stepping = new Map<string, AbortController>()
 
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
@@ -310,7 +316,11 @@ export class Machine {
    * catch-up at the door. Queued like any turn, and a no-op when a line
    * holds nothing unseen — consecutive wakes collapse by construction.
    * Input lands on the tape at the act; waking is merely scheduling the
-   * catching-up.
+   * catching-up. The catching-up is a DRAIN: a turn answers one exchange
+   * (§10), so standing mail may need several turns — earned here one at
+   * a time until the line is caught up or silence defers. Progress is
+   * the eye's own movement, so a processor refusing words cannot spin
+   * this loop: the deferred mail simply waits for the next wake.
    */
   wake(line?: string): Promise<void> {
     const names = line ? [line] : [...this.tape.heads.keys()]
@@ -319,10 +329,26 @@ export class Machine {
         .filter((n) => !this.closing.has(n) && this.stepped(n))
         .map((n) =>
           this.queuedOn(n, async () => {
-            if (this.pendingOn(n)) await this.turnOn(n)
+            while (this.pendingOn(n)) {
+              const before = this.tape.sawOf(n)
+              await this.turnOn(n)
+              if (this.tape.sawOf(n) === before) break
+            }
           }),
         ),
     ).then(() => undefined)
+  }
+
+  /**
+   * Cancel the RUNNING step of a line — the operator's hand on the glass.
+   * The in-flight completion aborts and the turn dies as the machine's
+   * own lawful refusal: the trace lands as a block, the mail is consumed
+   * (the operator's word answers it), and the line waits for its next
+   * input. A line not stepping is a no-op — the press need not race the
+   * turn.
+   */
+  interrupt(line?: string): void {
+    this.stepping.get(line ?? this.root.name!)?.abort()
   }
 
   /**
@@ -373,15 +399,90 @@ export class Machine {
    * turn is callable on the very next step. A spawned agent's fold and
    * window are bounded at its birth site: its law and cells are its own,
    * the creator's wider image stays readable through the tape, never
-   * ambient (the same isolation a callee gets). The eye commits when the
-   * turn ENDS — at the newest block the last view held, so input landing
-   * after it stays unseen — and a turn a crash cut short commits nothing:
-   * the next start replays it from the tape.
+   * ambient (the same isolation a callee gets).
+   *
+   * ONE EXCHANGE PER TURN (§10). The turn's MAIL is the oldest unseen
+   * exchange — the contiguous run of input blocks just past the eye, read
+   * once at the turn's start, so a mid-turn arrival is never this turn's
+   * to cover. The eye commits when the turn ENDS, and stops just below
+   * the earliest input past the mail, however that input arrived: a later
+   * ask already standing and a mid-turn arrival alike each earn their own
+   * turn (the wake's drain), in which each is the line's newest mail —
+   * the one slot a language processor provably attends. Coverage claimed
+   * for more than one exchange is coverage claimed for attention no model
+   * gives (the dropped-second-ask tapes). And the interrupt carries its
+   * VECTOR: whenever the window alone leaves the turn's charge ambiguous
+   * — the mail buried under newer input, or a reply already standing
+   * over it — the view states the machine's question at the tail: which
+   * mail this turn answers, and which endings are lawful. A protocol is
+   * stated at the point of use, never left in standing law alone; the
+   * debt and the choice are never guessed from a buried position.
+   *
+   * SILENCE RATIFIES, NEVER BURIES. A turn that laid no words over fresh
+   * mail commits nothing — the mail stays unseen and returns at the next
+   * wake, so a processor's empty reply can never bury an ask. The same
+   * silence over mail whose answer already stands above it — the line's
+   * own words — ratifies the standing reply, and nothing lands: no
+   * double answer. A turn only a FAULT ended is still consumed (the
+   * machine's own lawful refusal answers the input); a turn
+   * infrastructure killed — a provider out of retries, a store refusing —
+   * commits nothing, like a turn a crash cut short: the unseen input
+   * stays unseen and earns a retry at the next wake, once the world
+   * recovers. Either way the death is contained — never a thrown escape:
+   * wakes are floating promises, and one bad hour of a peripheral must
+   * not kill the machine.
    */
   private async turnRaw(by: string, branch: Branch, stop?: Hash): Promise<string> {
     this.eye.focusOf(branch).clear()
     const table = (at?: Hash) => foldImage(this.tape, at ?? branch.tip, stop).tools
+    // The mail, read from the registers at the turn's start — the walk
+    // bounded by the eye and the birth site, like the reactive law's.
+    const sawBefore = branch.name ? this.tape.sawOf(branch.name) : undefined
+    const sawAt = sawBefore ? (this.tape.indexOf(sawBefore) ?? -1) : -1
+    const pre: Block[] = []
+    for (const b of this.tape.chain(branch.tip)) {
+      if ((this.tape.indexOf(b.hash) ?? 0) <= sawAt) break
+      pre.push(b)
+      if (b.hash === stop) break
+    }
+    pre.reverse()
+    const m0 = pre.findIndex((b) => input(b, by))
+    let mEnd = m0
+    while (m0 >= 0 && mEnd + 1 < pre.length && input(pre[mEnd + 1]!, by)) mEnd++
+    const mail = m0 >= 0 ? pre.slice(m0, mEnd + 1) : []
+    // The vector is a property of the WAKE, decided once at the turn's
+    // start over the standing backlog: a drain turn whose mail sits under
+    // later exchanges or under a reply of the line's own gets the
+    // machine's question stated. It never flickers in mid-turn — an
+    // arrival landing during the turn deserves the tail itself (yours to
+    // take), not a machine note displacing it.
+    let vector: string | undefined
+    if (mail.length) {
+      const { buried, over } = this.aboveMail(mail, branch.tip, by)
+      if (buried || over)
+        vector = `[mail] ${
+          over
+            ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, end this turn with an EMPTY reply — silence ratifies it, and nothing lands in the conversation; otherwise do and answer ONLY what is missing.'
+            : 'this turn answers the standing mail below — each newer ask earns its own turn.'
+        }\n${mail
+          .map((b) => clip(spoken(this.tape, b.hash) ?? '', b.hash, this.budgets.block))
+          .join('\n')}`
+    }
     let seen: Hash | undefined
+    let faulted = false
+    // The operator's cancel handle for this turn, standing while it runs.
+    const ctl = new AbortController()
+    if (branch.name) this.stepping.set(branch.name, ctl)
+    // STALE means input landed after the current step's view: a
+    // turn-ending reply composed for that view no longer answers the
+    // newest word, and must not land as if it did.
+    const stale = () => {
+      for (const b of this.tape.chain(branch.tip)) {
+        if (b.hash === seen) break
+        if (input(b, by)) return true
+      }
+      return false
+    }
     try {
       return await this.loop(
         branch,
@@ -391,31 +492,93 @@ export class Machine {
         () => {
           if (branch.tip) seen = branch.tip
           const img = foldImage(this.tape, branch.tip, stop)
+          const view = this.eye.sight(
+            branch,
+            by,
+            messages(this.tape, branch.tip, this.budgets, stop, img.view.get('floor')),
+          )
+          // The machine's question rides every view of the turn it was
+          // decided for — stated at the point of use, never left in
+          // standing law alone (the same move as CALL_PROTOCOL).
+          if (vector) view.push({ role: 'user', text: vector })
           return {
             system: [...img.system.values()].join('\n\n'),
             tools: Object.entries(img.tools)
               .filter(([, e]) => visibleTo(e.value, 'model'))
               .map(([n, e]) => decl(n, e.value)),
-            messages: this.eye.sight(
-              branch,
-              by,
-              messages(this.tape, branch.tip, this.budgets, stop, img.view.get('floor')),
-            ),
+            messages: view,
           }
         },
         table,
+        ctl.signal,
+        stale,
       )
     } catch (e: any) {
       // A turn that dies leaves its trace: the abort is a block, not a lost
       // return value — the tape is the only output channel there is (§7).
-      const message = e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))
-      branch.append('user', `fault: ${message}`, 'core')
-      if (e instanceof Fault) return `fault: ${message}`
-      throw e
+      // A CANCELLED turn died by the operator's word — a lawful refusal
+      // like a Fault, never infrastructure: consumed, not retried.
+      const cancelled = ctl.signal.aborted
+      const message = cancelled
+        ? 'step cancelled by the operator'
+        : e instanceof Fault
+          ? e.message
+          : this.redact(String(e?.message ?? e))
+      try {
+        branch.append('user', `fault: ${message}`, 'core')
+      } catch {
+        // Even the trace refused (the store itself is down): containment
+        // still holds — the eye stays put, the input replays later.
+      }
+      // Infrastructure death consumes no turn: drop the eye commit.
+      if (e instanceof Fault || cancelled) faulted = true
+      else seen = undefined
+      return `fault: ${message}`
     } finally {
-      if (branch.name && seen && this.tape.heads.has(branch.name))
-        this.tape.setSaw(branch.name, seen)
+      if (branch.name && this.stepping.get(branch.name) === ctl)
+        this.stepping.delete(branch.name)
+      if (branch.name && seen && this.tape.heads.has(branch.name)) {
+        // The commit: just below the earliest input past the mail — or the
+        // last view's newest block, so input landing after it stays unseen.
+        let bound: Block | undefined
+        for (const b of this.tape.chain(seen)) {
+          if (mail.length ? b.hash === mail[mail.length - 1]!.hash : (this.tape.indexOf(b.hash) ?? 0) <= sawAt)
+            break
+          if (input(b, by)) bound = b
+          if (b.hash === stop) break
+        }
+        // Answered: the line's own words stand above the mail — this
+        // turn's reply or an earlier one silence now ratifies. The same
+        // reader the vector consulted, so the model was told exactly the
+        // choice this commit now reads off its behavior.
+        const answered =
+          !mail.length || faulted || this.aboveMail(mail, branch.tip, by).over
+        const cover = bound ? bound.parents[0] : seen
+        if (answered && cover) this.tape.setSaw(branch.name, cover)
+      }
     }
+  }
+
+  /**
+   * What stands above the mail on its line — the ONE reader the vector
+   * and the commit share: newer input BURIES the mail (it is no longer
+   * the newest word, and attention must be pointed); the line's own
+   * words stand OVER it (a reply silence may ratify — or contest with
+   * words, the model's judgment either way).
+   */
+  private aboveMail(
+    mail: Block[],
+    tip: Hash | undefined,
+    by: string,
+  ): { buried: boolean; over: boolean } {
+    let buried = false
+    let over = false
+    for (const b of this.tape.chain(tip)) {
+      if (b.hash === mail[mail.length - 1]!.hash) break
+      if (input(b, by)) buried = true
+      else if (b.type === 'assistant' && b.by === by) over = true
+    }
+    return { buried, over }
   }
 
   /**
@@ -635,11 +798,21 @@ export class Machine {
     depth: number,
     view: () => Context,
     table: (at?: Hash) => Table,
+    signal?: AbortSignal,
+    stale?: () => boolean,
   ): Promise<string> {
     for (let i = 0; i < steps; i++) {
       const ctx = view()
       this.trace.step?.(i + 1, ctx)
-      const { text, calls } = await this.model.complete(ctx)
+      const { text, calls } = await this.model.complete(ctx, signal)
+
+      // FRESHNESS AT LANDING (§10): a turn-ending reply composed while new
+      // input was landing answers a window that no longer ends the
+      // conversation — to the reader it is the machine answering
+      // yesterday's word. It lands nowhere; the step reruns over the
+      // refolded view, and one fresh reply answers everything standing.
+      // Mid-work narration still lands — only the ENDING must be current.
+      if (!calls.length && stale?.()) continue
 
       // What lands is what returns: the trimmed text is the block AND the
       // reply, one value.
@@ -655,10 +828,12 @@ export class Machine {
       const t = table(branch.tip)
       const isSystool = (c: Call) => SYSTOOL_NAMES.has(c.tool) && !t[c.tool]?.at
       for (const c of calls) {
-        if (isSystool(c)) await this.dispatch(c, branch, owner, depth, table)
+        if (isSystool(c)) await this.dispatch(c, branch, owner, depth, table, 'model', signal)
       }
       await Promise.all(
-        calls.filter((c) => !isSystool(c)).map((c) => this.dispatch(c, branch, owner, depth, table)),
+        calls
+          .filter((c) => !isSystool(c))
+          .map((c) => this.dispatch(c, branch, owner, depth, table, 'model', signal)),
       )
     }
     return fault('step budget exceeded')
@@ -676,6 +851,7 @@ export class Machine {
     depth: number,
     table: (at?: Hash) => Table,
     origin: 'model' | 'surface' = 'model',
+    signal?: AbortSignal,
   ): Promise<string> {
     const args = (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>
     const site = caller.append('call', { id: call.id, name: call.tool, args: call.args }, by)
@@ -737,7 +913,7 @@ export class Machine {
           out = this.redact(await this.peripheral.run(call.tool, script, args))
         } else {
           callee = caller.fork(site.hash)
-          out = await this.runPrompt(call.tool, entry, img, args, callee, site.hash, by, depth)
+          out = await this.runPrompt(call.tool, entry, img, args, callee, site.hash, by, depth, signal)
         }
       }
     } catch (e: any) {
@@ -776,6 +952,7 @@ export class Machine {
     site: Hash,
     by: string,
     depth: number,
+    signal?: AbortSignal,
   ): Promise<string> {
     // The args block seeding the branch — laid once, at birth.
     if (callee.tip === site) callee.append('user', stringify(args), by)
@@ -816,6 +993,7 @@ export class Machine {
         }
       },
       table,
+      signal,
     )
   }
 }

@@ -38,7 +38,9 @@ const MAIN_EDGE = '#c9d2dd'
 const WEB = Platform.OS === 'web'
 
 type Node = { b: Block; x: number; y: number; row: number; col: number; color: string }
-type Edge = { from: Node; to: Node; merge: boolean; color: string; off: number }
+/** off — the arrival port's x-offset on the child's top side; out — the
+ * departure port's on the parent's bottom side. Assigned by one rule. */
+type Edge = { from: Node; to: Node; merge: boolean; color: string; off: number; out: number }
 type XF = { x: number; y: number; k: number }
 
 export type TapeGraphHandle = { centerOn: (hash: string) => void }
@@ -130,9 +132,47 @@ export const TapeGraph = forwardRef<
           to: n,
           merge: k > 0,
           color: cross ? (n.col !== 0 ? n.color : from.color) : MAIN_EDGE,
-          off: k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 14,
+          off: 0,
+          out: 0,
         })
       })
+
+    // ── Connectors, ONE rule for both sides (SSOT). Every block has ports
+    // on its bottom (departures) and its top (arrivals), PORT_GAP apart —
+    // the same spacing in and out, symmetric by construction. Ports are
+    // assigned in the ANGULAR order of the far endpoints — the standard
+    // port-ordering of layered graph drawing: edges of one block, laid
+    // out in the circular order they actually leave in, cannot cross
+    // each other locally. The angle folds both direction and steepness:
+    // a leftward edge sits left of center, a rightward one right, and of
+    // two same-side edges the shallower (farther, more horizontal) takes
+    // the outer port. The straightest edge holds the center; a crowded
+    // side shrinks its gap instead of leaving the pill.
+    const PORT_GAP = 14
+    const PORT_MAX = 60
+    const allocate = (group: Edge[], keyOf: (e: Edge) => number, put: (e: Edge, o: number) => void) => {
+      if (group.length <= 1) return
+      const sorted = [...group].sort(
+        (a, b) => keyOf(a) - keyOf(b) || a.to.row - b.to.row || a.from.row - b.from.row,
+      )
+      let h = 0
+      for (let i = 1; i < sorted.length; i++)
+        if (Math.abs(keyOf(sorted[i]!)) < Math.abs(keyOf(sorted[h]!))) h = i
+      const gap = Math.min(PORT_GAP, PORT_MAX / Math.max(1, h, sorted.length - 1 - h))
+      sorted.forEach((e, i) => put(e, gap * (i - h)))
+    }
+    const byFrom = new Map<Node, Edge[]>()
+    const byTo = new Map<Node, Edge[]>()
+    for (const e of edges) {
+      byFrom.set(e.from, [...(byFrom.get(e.from) ?? []), e])
+      byTo.set(e.to, [...(byTo.get(e.to) ?? []), e])
+    }
+    // Departures fan by the angle toward the child; arrivals by the angle
+    // toward the parent — 0 is straight along the flow, negative left.
+    for (const [, g] of byFrom)
+      allocate(g, (e) => Math.atan2(e.to.x - e.from.x, e.to.y - e.from.y), (e, o) => (e.out = o))
+    for (const [, g] of byTo)
+      allocate(g, (e) => Math.atan2(e.from.x - e.to.x, e.to.y - e.from.y), (e, o) => (e.off = o))
 
     let maxCol = 0
     let minCol = 0
@@ -312,22 +352,109 @@ export const TapeGraph = forwardRef<
     return () => el.removeEventListener('wheel', onWheel)
   }, [zoomAt, apply])
 
+  // Hover (web): the same hit test the tap uses, fed by the mouse — a
+  // pill under the cursor brightens with its edges, and the cursor turns
+  // pointer. State changes only when the hovered pill changes, so panning
+  // stays cheap.
+  const [hover, setHover] = useState<string | null>(null)
+  useEffect(() => {
+    if (!WEB) return
+    const el = host.current as any
+    if (!el?.addEventListener) return
+    const onMove = (ev: MouseEvent) => {
+      const r = el.getBoundingClientRect()
+      const v = vref.current
+      const wx = (ev.clientX - r.left - v.x) / v.k
+      const wy = (ev.clientY - r.top - v.y) / v.k
+      const hit = nodesRef.current.find(
+        (n) => Math.abs(wx - n.x) <= NODE_W / 2 + 4 && Math.abs(wy - n.y) <= NODE_H / 2 + 4,
+      )
+      const h = hit?.b.hash ?? null
+      setHover((prev) => (prev === h ? prev : h))
+    }
+    const onLeave = () => setHover(null)
+    const onDouble = (ev: MouseEvent) => {
+      const r = el.getBoundingClientRect()
+      zoomAt(ev.clientX - r.left, ev.clientY - r.top, 1.6)
+    }
+    el.addEventListener('mousemove', onMove)
+    el.addEventListener('mouseleave', onLeave)
+    el.addEventListener('dblclick', onDouble)
+    return () => {
+      el.removeEventListener('mousemove', onMove)
+      el.removeEventListener('mouseleave', onLeave)
+      el.removeEventListener('dblclick', onDouble)
+    }
+  }, [zoomAt])
+
   // ── The scene: memoized world, so panning only rewrites one transform.
   const scene = useMemo(() => {
     const dim = (h: string) => (matched ? !matched.has(h) : false)
 
-    // Corridor slots: every long edge picks a vertical channel (the
-    // child's column when clear, else the parent's, else the gutter
-    // between them), and edges whose row spans OVERLAP inside one channel
-    // must not collapse onto one line — each takes a lane, and the lanes
-    // spread evenly across the channel's width. Deterministic: the same
-    // tape always draws the same picture.
-    const CHANNEL = 28
+    // ── Edge routing, two families, both deterministic and both under one
+    // guarantee: a pill never covers an edge.
+    // DIRECT — one smooth curve from the parent's south port to the
+    // child's north port, used whenever the curve PROVABLY clears every
+    // pill between the rows (sampled against the actual boxes): a free
+    // path never grows an elbow.
+    // CORRIDOR — when the direct way is blocked: the edge picks a
+    // vertical channel (the child's column when clear, else the parent's,
+    // else the gutter between them); overlapping edges spread across the
+    // channel's real free gap in lanes; the path is orthogonal with
+    // rounded turns, horizontal runs riding the pill-free bands between
+    // rows and corners no wider than the cleared margin.
+    const CHANNEL = 28 // corridor lane spread
+    const M = 6 // clearance margin around a pill
+    const R = 6 // corner radius — ≤ M, so turns stay inside cleared space
+
+    const cubic = (a: number, b: number, c: number, d: number, t: number) => {
+      const mt = 1 - t
+      return mt * mt * mt * a + 3 * mt * mt * t * b + 3 * mt * t * t * c + t * t * t * d
+    }
+    const ends = (e: Edge) => ({
+      x1: e.from.x + e.out,
+      y1: e.from.y + NODE_H / 2,
+      x2: e.to.x + e.off,
+      y2: e.to.y - NODE_H / 2 - 7,
+    })
+    /** The direct curve's bend: vertical at both ports, gentle in between. */
+    const bendOf = (y1: number, y2: number) => Math.min(60, (y2 - y1) * 0.35)
+    const clearDirect = (e: Edge): boolean => {
+      if (e.to.row - e.from.row <= 1) return true
+      const { x1, y1, x2, y2 } = ends(e)
+      const c = bendOf(y1, y2)
+      // Sample the exact curve we would draw, densely enough that no pill
+      // can hide between samples (a pill is 36px tall).
+      const steps = Math.min(320, Math.max(24, Math.ceil((y2 - y1) / 12)))
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps
+        const x = cubic(x1, x1, x2, x2, t)
+        const y = cubic(y1, y1 + c, y2 - c, y2, t)
+        const k = Math.round((y - PAD_Y) / ROW)
+        for (let kk = k - 1; kk <= k + 1; kk++) {
+          if (kk <= e.from.row || kk >= e.to.row) continue
+          const n = nodes[kk]
+          if (!n) continue
+          if (Math.abs(x - n.x) < NODE_W / 2 + M && Math.abs(y - n.y) < NODE_H / 2 + M) return false
+        }
+      }
+      return true
+    }
+    const directD = (e: Edge): string => {
+      const { x1, y1, x2, y2 } = ends(e)
+      if (Math.abs(x1 - x2) < 0.5) return `M ${x1} ${y1} L ${x2} ${y2}`
+      const c = bendOf(y1, y2)
+      return `M ${x1} ${y1} C ${x1} ${y1 + c} ${x2} ${y2 - c} ${x2} ${y2}`
+    }
+
+    const direct = new Map<Edge, string>()
     const longs: Array<{ e: Edge; base: number }> = []
     for (const e of edges) {
-      if (e.to.row - e.from.row <= 1) continue
-      const x1 = e.from.x
-      const x2 = e.to.x + e.off
+      if (clearDirect(e)) {
+        direct.set(e, directD(e))
+        continue
+      }
+      const { x1, x2 } = ends(e)
       let childBlocked = false
       let parentBlocked = false
       for (let k = e.from.row + 1; k < e.to.row; k++) {
@@ -341,14 +468,12 @@ export const TapeGraph = forwardRef<
           : x2 + (x1 === x2 ? (e.to.col === 0 ? -1 : 1) : Math.sign(x1 - x2)) * (COL / 2)
       longs.push({ e, base })
     }
-    // The guarantee, not a hope: a drop must CLEAR every pill standing
-    // between its rows — blocks never cover edges. The pill boxes of the
-    // intermediate rows merge into forbidden intervals; the free GAP
-    // around the channel base is what the drop may use, and the group's
-    // lanes spread EVENLY inside it (windowed to CHANNEL when the gap is
-    // wide, the whole gap when it is narrow) — never sliding onto one
-    // shared boundary line.
-    const M = 6
+    // The corridor guarantee: the drop must CLEAR every pill standing
+    // between its rows. The pill boxes of the intermediate rows merge
+    // into forbidden intervals; the free GAP around the channel base is
+    // what the drop may use, and the group's lanes spread EVENLY inside
+    // it (windowed to CHANNEL when the gap is wide, the whole gap when it
+    // is narrow) — never sliding onto one shared boundary line.
     const dropX = (e: Edge, base: number, li: number, lanes: number): number => {
       const bad: Array<[number, number]> = []
       for (let k = e.from.row + 1; k < e.to.row; k++) {
@@ -403,22 +528,87 @@ export const TapeGraph = forwardRef<
       groups.set(key, g)
     }
     for (const [key, g] of groups) {
-      g.sort(
-        (a, b) =>
+      // Lane ORDER inside a channel minimizes jog-over-drop crossings:
+      // edges exiting leftward sit left of those exiting rightward, and
+      // within a side the earlier a drop ENDS the closer it sits to its
+      // exit — so a finished edge's horizontal jog never sweeps across a
+      // neighbour still descending. Parallel spans (the common fan)
+      // become crossing-free by construction. And ONLY edges that overlap
+      // in rows spread: lanes are dealt per overlap COMPONENT, so a drop
+      // that shares its channel with nobody at its rows stays exactly on
+      // the base — a straight line never grows an elbow it does not need.
+      const dirOf = (e: Edge) => Math.sign(ends(e).x2 - key) || 1
+      g.sort((a, b) => {
+        const da = dirOf(a.e)
+        const db = dirOf(b.e)
+        if (da !== db) return da - db
+        return (
+          (da < 0 ? a.e.to.row - b.e.to.row : b.e.to.row - a.e.to.row) ||
           a.e.from.row - b.e.from.row ||
-          a.e.to.row - b.e.to.row ||
-          (a.e.to.b.hash < b.e.to.b.hash ? -1 : 1),
-      )
-      const laneEnd: number[] = []
-      const laneOf = new Map<Edge, number>()
-      for (const l of g) {
-        let li = 0
-        while ((laneEnd[li] ?? -Infinity) >= l.e.from.row) li++
-        laneEnd[li] = l.e.to.row
-        laneOf.set(l.e, li)
+          (a.e.to.b.hash < b.e.to.b.hash ? -1 : 1)
+        )
+      })
+      const overlaps = (a: Edge, b: Edge) => a.from.row < b.to.row && b.from.row < a.to.row
+      const comp: number[] = new Array(g.length).fill(-1)
+      let nc = 0
+      for (let i = 0; i < g.length; i++) {
+        if (comp[i] !== -1) continue
+        const stack = [i]
+        comp[i] = nc
+        while (stack.length) {
+          const a = stack.pop()!
+          for (let j = 0; j < g.length; j++)
+            if (comp[j] === -1 && overlaps(g[a]!.e, g[j]!.e)) {
+              comp[j] = nc
+              stack.push(j)
+            }
+        }
+        nc++
       }
-      const lanes = laneEnd.length
-      for (const l of g) xtOf.set(l.e, dropX(l.e, key, laneOf.get(l.e)!, lanes))
+      const depth: number[] = new Array(g.length).fill(0)
+      const lanesOf: number[] = new Array(nc).fill(1)
+      for (let i = 0; i < g.length; i++) {
+        let d = 0
+        for (let j = 0; j < i; j++)
+          if (comp[j] === comp[i] && overlaps(g[i]!.e, g[j]!.e)) d = Math.max(d, depth[j]! + 1)
+        depth[i] = d
+        lanesOf[comp[i]!] = Math.max(lanesOf[comp[i]!]!, d + 1)
+      }
+      for (let i = 0; i < g.length; i++)
+        xtOf.set(g[i]!.e, dropX(g[i]!.e, key, depth[i]!, lanesOf[comp[i]!]!))
+    }
+
+    /**
+     * The corridor path: orthogonal with rounded turns. Horizontal runs
+     * live on the pill-free bands between rows; the drop rides the
+     * cleared channel; every corner radius is capped at the cleared
+     * margin, so no turn can clip a pill it was routed around.
+     */
+    const orthoD = (e: Edge, xt: number): string => {
+      const { x1, y1, x2, y2 } = ends(e)
+      const jy = y1 + 16
+      const by = y2 - 10
+      const p: string[] = [`M ${x1} ${y1}`]
+      const r1 = Math.min(R, Math.abs(xt - x1) / 2)
+      if (r1 < 0.75) p.push(`L ${xt} ${jy}`)
+      else {
+        const s1 = Math.sign(xt - x1)
+        p.push(`L ${x1} ${jy - r1}`)
+        p.push(`Q ${x1} ${jy} ${x1 + s1 * r1} ${jy}`)
+        p.push(`L ${xt - s1 * r1} ${jy}`)
+        p.push(`Q ${xt} ${jy} ${xt} ${jy + r1}`)
+      }
+      const r2 = Math.min(R, Math.abs(x2 - xt) / 2)
+      if (r2 < 0.75) p.push(`L ${x2} ${y2}`)
+      else {
+        const s2 = Math.sign(x2 - xt)
+        p.push(`L ${xt} ${by - r2}`)
+        p.push(`Q ${xt} ${by} ${xt + s2 * r2} ${by}`)
+        p.push(`L ${x2 - s2 * r2} ${by}`)
+        p.push(`Q ${x2} ${by} ${x2} ${by + r2}`)
+        p.push(`L ${x2} ${y2}`)
+      }
+      return p.join(' ')
     }
 
     return (
@@ -443,51 +633,25 @@ export const TapeGraph = forwardRef<
           </SvgText>
         )}
         {edges.map((e) => {
-          const touched = selected && (e.from.b.hash === selected || e.to.b.hash === selected)
-          const x1 = e.from.x
-          const y1 = e.from.y + NODE_H / 2
-          const x2 = e.to.x + e.off
-          const ay = e.to.y - NODE_H / 2 - 7
-          // Routing: an edge never crosses a pill it does not touch. Every
-          // row holds exactly one node, so a column is checkable in one
-          // sweep; the long run goes down the child's column when that is
-          // clear, else the parent's, else the gutter beside the child —
-          // gutters hold no pills by construction. Overlapping edges in
-          // one channel ride separate lanes (xtOf above), so parallel
-          // drops never collapse onto one line. The horizontal jogs
-          // happen inside the first and last row gaps, above and below any
-          // pill. A clear straight path stays a straight path.
-          let d: string
-          if (e.to.row - e.from.row <= 1) {
-            d =
-              x1 === x2
-                ? `M ${x1} ${y1} L ${x2} ${ay}`
-                : `M ${x1} ${y1} C ${x1} ${y1 + (ay - y1) * 0.6} ${x2} ${ay - (ay - y1) * 0.6} ${x2} ${ay}`
-          } else {
-            const xt = xtOf.get(e) ?? x2
-            const parts = [
-              xt === x1
-                ? `M ${x1} ${y1} L ${xt} ${y1 + 20}`
-                : `M ${x1} ${y1} C ${x1} ${y1 + 18} ${xt} ${y1 + 2} ${xt} ${y1 + 20}`,
-              `L ${xt} ${ay - 13}`,
-              xt === x2 ? `L ${x2} ${ay}` : `C ${xt} ${ay - 2} ${x2} ${ay - 11} ${x2} ${ay}`,
-            ]
-            d = parts.join(' ')
-          }
+          const touched =
+            (selected && (e.from.b.hash === selected || e.to.b.hash === selected)) ||
+            (hover && (e.from.b.hash === hover || e.to.b.hash === hover))
+          const { x2, y2: ay } = ends(e)
+          const d = direct.get(e) ?? orthoD(e, xtOf.get(e) ?? x2)
           return (
-            <G key={`${e.from.b.hash}:${e.to.b.hash}:${e.off}`}>
+            <G key={`${e.from.b.hash}:${e.to.b.hash}:${e.off}:${e.out}`}>
               <Path
                 d={d}
                 stroke={e.color}
                 strokeWidth={touched ? 2.4 : 1.6}
-                strokeOpacity={selected && !touched ? 0.3 : 0.95}
+                strokeOpacity={selected && !touched ? 0.3 : touched ? 1 : 0.95}
                 strokeDasharray={e.merge ? '5,4' : undefined}
                 fill="none"
               />
               <Path
                 d={`M ${x2 - 4.5} ${ay} L ${x2 + 4.5} ${ay} L ${x2} ${ay + 7} Z`}
                 fill={e.color}
-                fillOpacity={selected && !touched ? 0.3 : 0.95}
+                fillOpacity={selected && !touched ? 0.3 : touched ? 1 : 0.95}
               />
             </G>
           )
@@ -495,6 +659,7 @@ export const TapeGraph = forwardRef<
         {nodes.map((n) => {
           const t = TYPE[n.b.type] ?? { mark: '?', color: C.dim }
           const on = selected === n.b.hash
+          const hv = !on && hover === n.b.hash
           const left = n.x - NODE_W / 2
           const names = refsAt.get(n.b.hash)
           return (
@@ -524,8 +689,8 @@ export const TapeGraph = forwardRef<
                 height={NODE_H}
                 rx={10}
                 fill={n.col < 0 ? C.surface : C.bg}
-                stroke={on ? C.accent : C.border}
-                strokeWidth={on ? 2 : 1}
+                stroke={on ? C.accent : hv ? '#9fb4d8' : C.border}
+                strokeWidth={on ? 2 : hv ? 1.5 : 1}
                 strokeDasharray={n.col < 0 && !on ? '5,4' : undefined}
               />
               <Rect x={left + 8} y={n.y - 9} width={3} height={18} rx={1.5} fill={t.color} />
@@ -543,14 +708,14 @@ export const TapeGraph = forwardRef<
         })}
       </>
     )
-  }, [nodes, edges, bounds, selected, matched, refsAt, exhausted])
+  }, [nodes, edges, bounds, selected, hover, matched, refsAt, exhausted])
 
   const zoomCenter = (f: number) => zoomAt(sizeRef.current.w / 2, sizeRef.current.h / 2, f)
 
   return (
     <View
       ref={host}
-      style={[s.root, WEB && ({ cursor: 'grab', userSelect: 'none' } as any)]}
+      style={[s.root, WEB && ({ cursor: hover ? 'pointer' : 'grab', userSelect: 'none' } as any)]}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout
         sizeRef.current = { w: width, h: height }

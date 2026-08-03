@@ -129,7 +129,8 @@ export interface Model {
   readonly config?: Record<string, unknown>
   /** Media-type prefixes the model natively accepts ("image/", "audio/"); absent = text only. */
   readonly modalities?: string[]
-  complete(context: Context): Promise<StepOutput>
+  /** One step. An aborted signal cancels the attempt — never retried. */
+  complete(context: Context, signal?: AbortSignal): Promise<StepOutput>
 }
 
 /** The peripheral classical computer: runs a code text, returns its output. */

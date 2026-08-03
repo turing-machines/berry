@@ -527,12 +527,43 @@ the fork lies the creator's history, never this line's mail. The line's
 own words and the machine's trace are output, not input — by authorship.
 The eyes are registers beside the heads (§2), committed when a turn ENDS —
 a turn a crash cut short commits nothing, so the next start replays its
-input from the tape. A start that finds no register derives a conservative
-eye — the line's newest own words — so a lost register costs at most one
-redundant turn, never a lost act. Consecutive wakes collapse and a wake
-over a seen line is a no-op, so there is no inbox and no backpressure: a
-hundred acts on the tape are covered by however few turns catch up with
-them.
+input from the tape. And ONE EXCHANGE PER TURN: a turn's mail is the
+oldest unseen exchange — the contiguous run of input just past the eye,
+read at the turn's start — and the eye stops just below the earliest
+input past it, a later standing ask and a mid-turn arrival alike; the
+wake DRAINS the line one turn per exchange, so every ask gets a turn in
+which it is the newest mail — the one slot a model provably attends
+(the dropped-second-ask tapes: a model deep in its work finishes around
+mail it demonstrably read, wherever it sat in the window). The
+interrupt carries its vector: whenever the window alone leaves the
+turn's charge ambiguous — the mail buried under newer input, or a
+reply already standing over it — the view states the machine's
+question at the tail: which mail this turn answers, and which endings
+are lawful. A protocol is stated at the point of use, never left in
+standing law alone (the callee's CALL_PROTOCOL, the voice's dispatch
+protocol, this vector — one canon), because a machine-scheduled turn
+arriving context-blind turns every law-vs-prior gap into chat noise
+or a lost ask. And SILENCE RATIFIES, NEVER
+BURIES: a turn that lays no words over fresh mail commits nothing —
+the mail stays unseen and returns at the next wake, so a flaky
+processor's empty reply can never bury an ask; the same silence over
+mail whose answer already stands above it ratifies the standing reply,
+and nothing lands — no double answer, no lost ask. And FRESHNESS AT
+LANDING: a turn-ending reply composed while new input was landing
+answers a window that no longer ends the conversation — the reader
+would watch the machine answer yesterday's word — so it lands nowhere;
+the step reruns over the refolded view and one fresh reply answers
+everything standing (mid-work narration still lands — only the ending
+must be current). The operator holds a cancel: interrupting a line
+aborts its in-flight step and the turn dies as the machine's own
+lawful refusal — the trace lands as a block, the mail is consumed by
+the operator's word, and the line waits for fresh input. The design
+errs toward answering, never toward dropping. A start
+that finds no register derives a conservative eye — the line's newest
+own words — so a lost register costs at most one redundant turn, never
+a lost act. Consecutive wakes collapse and a wake over a seen line is a
+no-op, so there is no inbox and no backpressure: a hundred acts on the
+tape are covered by however few turns catch up with them.
 
 **Each turn delivers.** A spawned line's final reply of a turn lands on its
 route's line as a quoting message — `{head: "[<name>]"}` merging the reply,

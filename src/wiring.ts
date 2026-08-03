@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
 import { FsBlobStore } from './adapters/blobs.ts'
+import { clockDevice } from './adapters/clock.ts'
 import { DeviceBus, type DeviceRun } from './adapters/devices.ts'
 import { redact } from './adapters/env.ts'
 import { FsRegisterStore } from './adapters/registers.ts'
@@ -71,8 +72,10 @@ export function createBerry(
   )
   const model = new OpenRouterProvider()
   // The peripheral computer behind a device bus: a shebang naming attached
-  // hardware (the voice) runs on that device; everything else is the shell.
-  const devices = new Map<string, DeviceRun>()
+  // hardware runs on that device; everything else is the shell. The clock —
+  // the RTC — is soldered on: every board has one. The voice hot-plugs
+  // later, when the port has the hardware.
+  const devices = new Map<string, DeviceRun>([['clock', clockDevice()]])
   const machine = new Machine({
     tape,
     model,

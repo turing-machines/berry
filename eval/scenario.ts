@@ -30,11 +30,11 @@ const { machine, tape, model } = createBerry({
 })
 console.log(`eval on ${model} → ${dir}`)
 
-// The user's turns, verbatim — including pasting a live key into the chat.
+// The user's turns, casual speech — including pasting a live key into the chat.
 const turns = [
-  `SERPER_API_KEY=${key} сделай поисковую тулзу`,
-  'сделай теперь ресёрч агента с богатым промптом который может юзать эту тулзу',
-  'сделай исследование по ии агентам',
+  `SERPER_API_KEY=${key} make yourself a search tool`,
+  'now make a research agent with a rich prompt that can use that tool',
+  'run a research on ai agents',
 ]
 
 const answers: string[] = []

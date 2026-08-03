@@ -15,6 +15,14 @@ import { createBerry } from './wiring.ts'
  */
 
 const PORT = Number(process.env.BERRY_PORT ?? 7777)
+
+// The port outlives bad weather: a floating promise that still manages to
+// reject is logged loudly and the process stands — one peripheral's bad
+// hour must never take the tape's door down with it.
+process.on('unhandledRejection', (e) => {
+  console.error('unhandled rejection (the port stays up):', e)
+})
+
 let { machine, tape, model, seeded, devices, file } = createBerry()
 // The voice: a live speech device beside the port (docs/voice.md). Absent
 // without a key — a machine without a voice, not a broken one.
@@ -200,6 +208,15 @@ const http = createServer((req, res) => {
   // refusal itself lands on the tape as the call's declined result.
   if (req.method === 'POST' && req.url === '/voice/decline') {
     organ?.decline()
+    res.setHeader('Content-Type', 'application/json')
+    res.end('{}')
+    return
+  }
+  // The operator's hand: cancel the running step. The turn dies lawfully —
+  // the trace lands on the tape for every display to see — and the busy
+  // strip clears as the wake settles. A no-op while nothing steps.
+  if (req.method === 'POST' && req.url === '/interrupt') {
+    machine.interrupt()
     res.setHeader('Content-Type', 'application/json')
     res.end('{}')
     return

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { FsBlobStore } from '../src/adapters/blobs.ts'
+import { clockDevice } from '../src/adapters/clock.ts'
+import { DeviceBus } from '../src/adapters/devices.ts'
 import { redact } from '../src/adapters/env.ts'
 import { JsonlStore } from '../src/adapters/jsonl-store.ts'
 import { FsRegisterStore } from '../src/adapters/registers.ts'
@@ -1467,6 +1469,353 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   )
 }
 
+// ── the clock: a device on the bus — time enters the world only as content ──
+
+// The machine is timeless; the RTC is peripheral hardware. An alarm is an
+// ordinary JOB whose text names the clock device (#!clock) and whose args
+// carry an ABSOLUTE target — so the run table makes schedules crash-proof
+// for free, and the tick arrives as an ordinary delivery: the interrupt.
+{
+  const kfile = join(dir, 'clock.jsonl')
+  const kt = new Tape(
+    new JsonlStore(kfile),
+    sha256,
+    new FsRegisterStore(kfile + '.regs'),
+    new FsBlobStore(kfile + '.blobs'),
+  )
+  const near = new Date(Date.now() + 400).toISOString()
+  const armScript = script([
+    { text: '#!clock', calls: [call('k1', 'sys_ref', { name: 'text/alarm' })] },
+    { text: '', calls: [call('k2', 'sys_spawn', { at: 'text/alarm', name: 'alarm-9am', args: { at: near } })] },
+    { text: 'armed', calls: [] },
+  ])
+  const kmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text.startsWith('[job alarm-9am done]')) return { text: 'the tick woke me', calls: [] }
+      return armScript()
+    },
+  }
+  const km = new Machine({
+    tape: kt,
+    model: kmodel,
+    peripheral: new DeviceBus(
+      new ShellPeripheral(join(dir, '.berry')),
+      new Map([['clock', clockDevice()]]),
+    ),
+    redact,
+  })
+  km.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_ref', 'sys_spawn'])
+    km.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  km.root.append('user', 'arm the alarm', 'user')
+  await km.turn()
+  assert.equal(kt.runs.size, 1, 'an armed alarm is a job in the run table — a register, not RAM')
+  await km.settled()
+  const tick = kt.blocks.find((b) => b.type === 'user' && b.by === 'alarm-9am')!
+  assert.ok(tick, 'the tick delivers as a message — the interrupt of the clock')
+  assert.match(String(kt.get(tick.parents[1]!)!.payload?.output), /^tick @ /)
+  assert.equal(
+    String([...kt.chain(kt.heads.get('berry'))].find((b) => b.type === 'assistant')!.payload),
+    'the tick woke me',
+    'the tick is ordinary input: the reactive law earns the turn',
+  )
+  assert.equal(kt.runs.size, 0, 'the delivery cleared the register')
+
+  // NO DRIFT ACROSS A CRASH: an alarm the downtime overran re-arms at
+  // resume and ticks immediately, stamped late — at least once, on the
+  // ABSOLUTE target, never re-counted from the restart.
+  const overdue = new Date(Date.now() - 5000).toISOString()
+  const dfile = join(dir, 'clock-resume.jsonl')
+  const dt = new Tape(
+    new JsonlStore(dfile),
+    sha256,
+    new FsRegisterStore(dfile + '.regs'),
+    new FsBlobStore(dfile + '.blobs'),
+  )
+  const dmain = new Branch(dt, undefined, 'berry')
+  dmain.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  dmain.append('user', 'go', 'user')
+  const atext = dmain.append('assistant', '#!clock', 'berry')
+  dmain.append('ref', { name: 'text/alarm', at: atext.hash }, 'berry')
+  const asite = dmain.append(
+    'call',
+    {
+      id: 'kR',
+      name: 'sys_spawn',
+      args: JSON.stringify({ at: 'text/alarm', name: 'overdue', args: { at: overdue } }),
+    },
+    'berry',
+  )
+  dmain.append('ref', { name: 'overdue', at: asite.hash }, 'berry')
+  dt.setRun('overdue', asite.hash)
+  new Branch(dt, asite.hash, 'overdue').append('user', JSON.stringify({ at: overdue }), 'berry')
+  // The crash: the wait never finished — the register still owes the tick.
+
+  const dreborn = new Tape(
+    new JsonlStore(dfile),
+    sha256,
+    new FsRegisterStore(dfile + '.regs'),
+    new FsBlobStore(dfile + '.blobs'),
+  )
+  const dmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const dm = new Machine({
+    tape: dreborn,
+    model: dmodel,
+    peripheral: new DeviceBus(
+      new ShellPeripheral(join(dir, '.berry')),
+      new Map([['clock', clockDevice()]]),
+    ),
+    redact,
+  })
+  assert.deepEqual(dm.resume(), ['overdue'], 'the surviving alarm re-arms at start')
+  await dm.settled()
+  const lateTick = dreborn.blocks.find((b) => b.type === 'user' && b.by === 'overdue')!
+  assert.ok(lateTick, 'the overrun alarm still ticks — at least once, never silently dropped')
+  assert.match(
+    String(dreborn.get(lateTick.parents[1]!)!.payload?.output),
+    /late by \d+s/,
+    'the late tick says so — the absolute target, not a re-count from the restart',
+  )
+}
+
+// ── mail lands mid-turn: ONE EXCHANGE PER TURN, the arrival is never mail ───
+
+// The dropped-second-ask tape: the user throws a second request into a
+// running turn; the model reads it in later views, finishes the first
+// task and replies around it. The eye must NOT cover that mail — a turn
+// answers one exchange, read at its start, so a mid-turn arrival is
+// never this turn's to cover — and the wake's drain earns the arrival
+// its own turn as the newest mail. Answered, never silently lost.
+{
+  const mfile = join(dir, 'midturn.jsonl')
+  const mtape = new Tape(
+    new JsonlStore(mfile),
+    sha256,
+    new FsRegisterStore(mfile + '.regs'),
+    new FsBlobStore(mfile + '.blobs'),
+  )
+  let mmachine: Machine
+  const mmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const spoke = (t: string) =>
+        ctx.messages.some((m) => m.role === 'assistant' && 'text' in m && m.text === t)
+      if (!spoke('working')) {
+        // Mid-step, the user throws in a second ask — it lands at the act,
+        // between this view and the next.
+        mmachine.root.append('user', 'task two', 'user')
+        return { text: 'working', calls: [{ id: 'w1', tool: 'sys_ref', args: JSON.stringify({ name: 'work-1' }) }] }
+      }
+      if (!spoke('did the first')) return { text: 'did the first', calls: [] } // finishes AROUND the new ask
+      return { text: 'did the second', calls: [] } // the drain's turn answers the restated mail
+    },
+  }
+  mmachine = new Machine({
+    tape: mtape,
+    model: mmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  mmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  mmachine.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  mmachine.root.append('user', 'task one', 'user')
+  await mmachine.turn()
+  const ask2 = mtape.blocks.find((b) => b.type === 'user' && b.payload === 'task two')!
+  const sawAt = mtape.indexOf(mtape.sawOf('berry')!)!
+  assert.ok(
+    sawAt < mtape.indexOf(ask2.hash)!,
+    'the eye stops below the mid-turn arrival — scrolled-by mail is not covered',
+  )
+  await mmachine.wake() // the wake the port queued at the arrival
+  const second = [...mtape.chain(mtape.heads.get('berry'))].find(
+    (b) => b.type === 'assistant' && b.payload === 'did the second',
+  )
+  assert.ok(second, 'the drain earns the thrown-in ask its own turn — nothing is ever dropped')
+  const q2 = mtape.blocks.length
+  await mmachine.wake()
+  assert.equal(mtape.blocks.length, q2, 'and the follow-up covered it — a third wake is a no-op')
+}
+
+// ── the dropped-fetch tape: silence defers, the drain restates, none lost ───
+
+// One to one from a live tape. Ask one lands; the turn runs a call and
+// dies into an EMPTY reply (a flaky processor) — silence must DEFER the
+// ask, never cover it. Ask two lands; the wake's drain gives ask one a
+// turn first, restated as [mail] under the newer ask (the interrupt
+// carries its vector), then ask two its own turn as the newest mail.
+// Then the ratification half: a mid-turn arrival the model already
+// folded into its reply earns a turn that ends in silence — the eye
+// advances over it and NOTHING lands: no double answer.
+{
+  const bfile = join(dir, 'exchange.jsonl')
+  const btape = new Tape(
+    new JsonlStore(bfile),
+    sha256,
+    new FsRegisterStore(bfile + '.regs'),
+    new FsBlobStore(bfile + '.blobs'),
+  )
+  let bmachine: Machine
+  const answers = new Map([
+    ['task one', 'did the first'],
+    ['task two', 'did the second'],
+  ])
+  let flaked = false
+  let folded = false
+  let ratifyVector = ''
+  const bmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (!flaked) {
+        if (!ctx.messages.some((m) => m.role === 'result'))
+          return {
+            text: '',
+            calls: [
+              { id: 'p1', tool: 'sys_ref', args: JSON.stringify({ name: 'probe', at: 'system/berry' }) },
+            ],
+          }
+        flaked = true
+        return { text: '', calls: [] } // the flaky empty reply over fresh mail
+      }
+      if (text === 'task three') {
+        // A fourth ask lands mid-step; the reply for THIS view would be
+        // stale, so the model keeps working — the next view holds the ask.
+        bmachine.root.append('user', 'task four', 'user')
+        return {
+          text: '',
+          calls: [
+            { id: 'f1', tool: 'sys_ref', args: JSON.stringify({ name: 'probe2', at: 'system/berry' }) },
+          ],
+        }
+      }
+      if (text === 'task four') {
+        // The refolded view holds the arrival: the model folds it into the
+        // running turn's one reply — YOURS TO TAKE, witnessed.
+        folded = true
+        return { text: 'did three and four', calls: [] }
+      }
+      if (folded && text.startsWith('[mail]') && text.includes('task four')) {
+        // The ratify turn: the model goes silent ONLY because the vector
+        // states the choice — without it this witness lands a double answer.
+        ratifyVector = text
+        return { text: '', calls: [] }
+      }
+      const asked = text.startsWith('[mail]')
+        ? ([...answers.keys()].find((k) => text.includes(k)) ?? '')
+        : text
+      const reply = answers.get(asked)
+      if (!reply) return { text: 'stray reply', calls: [] }
+      answers.delete(asked)
+      return { text: reply, calls: [] }
+    },
+  }
+  bmachine = new Machine({
+    tape: btape,
+    model: bmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  bmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  bmachine.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  bmachine.root.append('user', 'task one', 'user')
+  await bmachine.wake()
+  assert.equal(
+    btape.sawOf('berry'),
+    undefined,
+    'an empty reply over an unanswered ask defers it — the eye stays put, silence never buries',
+  )
+  bmachine.root.append('user', 'task two', 'user')
+  await bmachine.wake()
+  const count = (t: string) =>
+    btape.blocks.filter((b) => b.type === 'assistant' && b.payload === t).length
+  assert.equal(count('did the first'), 1, 'the deferred ask earns the drain’s first turn, restated as [mail]')
+  assert.equal(count('did the second'), 1, 'the newer ask earns its own turn as the newest mail — never dropped')
+  const q3 = btape.blocks.length
+  await bmachine.wake()
+  assert.equal(btape.blocks.length, q3, 'the drain covered everything — a further wake is a no-op')
+  bmachine.root.append('user', 'task three', 'user')
+  await bmachine.wake()
+  assert.equal(count('did three and four'), 1, 'the mid-turn ask was folded into the running reply')
+  const ask4 = btape.blocks.find((b) => b.type === 'user' && b.payload === 'task four')!
+  assert.ok(
+    btape.indexOf(btape.sawOf('berry')!)! > btape.indexOf(ask4.hash)!,
+    'the ratifying turn advanced the eye over the folded ask',
+  )
+  assert.ok(
+    ratifyVector.startsWith('[mail]') && ratifyVector.includes('EMPTY reply'),
+    'the ratify turn carried the machine’s question at the point of use — the choice is stated, never guessed',
+  )
+  assert.equal(
+    btape.blocks.filter((b) => b.type === 'assistant' && b.payload === 'stray reply').length,
+    0,
+    'no turn answered outside its charge — no double answer, no stray reply',
+  )
+  const q4 = btape.blocks.length
+  await bmachine.wake()
+  assert.equal(btape.blocks.length, q4, 'silence ratified the standing reply — nothing landed, no double answer')
+}
+
+// ── infrastructure dies mid-turn: contained, and the turn is NOT consumed ───
+
+// A provider out of retries is weather, not a verdict: the trace lands as
+// a block (the tape is the record), the process never dies (a wake is a
+// floating promise), and the EYE stays put — the unseen input earns a
+// retry at the next wake, once the world recovers. A Fault, by contrast,
+// is the machine's own lawful refusal and consumes the turn.
+{
+  const wfile = join(dir, 'weather.jsonl')
+  const wt = new Tape(
+    new JsonlStore(wfile),
+    sha256,
+    new FsRegisterStore(wfile + '.regs'),
+    new FsBlobStore(wfile + '.blobs'),
+  )
+  let up = false
+  const flaky: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      if (!up) throw new Error('provider: still failing after 4 tries — 429 rate-limited')
+      return { text: 'answered at last', calls: [] }
+    },
+  }
+  const wm = new Machine({
+    tape: wt,
+    model: flaky,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  wm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  wm.root.append('user', 'an important question', 'user')
+  await wm.wake() // the provider is down: the turn dies CONTAINED — no thrown escape
+  assert.ok(
+    wt.blocks.some(
+      (b) => b.type === 'user' && b.by === 'core' && String(b.payload).includes('429'),
+    ),
+    'the abort is a block — the trace is the record',
+  )
+  assert.ok(
+    ![...wt.chain(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
+    'no answer while the weather lasts',
+  )
+  up = true
+  await wm.wake() // nothing new landed — yet the turn retries: the eye never covered the question
+  const said = [...wt.chain(wt.heads.get('berry'))].find((b) => b.type === 'assistant')!
+  assert.equal(
+    String(said.payload),
+    'answered at last',
+    'an infrastructure death consumes no turn — the next wake replays the unseen input',
+  )
+}
+
 // ── the eye's byte budget: items alone bound nothing ────────────────────────
 
 // A block bigger than the budget stays a text head — and an explicit
@@ -1518,6 +1867,139 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     data(views[2]!).some((m) => m.bytes),
     'the fitting block still rides beside the denied one',
   )
+}
+
+// ── a stale reply never lands: freshness at landing, by construction ────────
+
+// The dumb-greeting tape: the user says hi, then asks for real work while
+// the greeting step is still in flight. The reply composed for the
+// hi-only window must NOT land — the machine discards it, refolds, and
+// one fresh reply answers everything standing; the drain then ratifies
+// silently. The reader never watches the machine answer yesterday's word.
+{
+  const gfile = join(dir, 'stale.jsonl')
+  const gtape = new Tape(
+    new JsonlStore(gfile),
+    sha256,
+    new FsRegisterStore(gfile + '.regs'),
+    new FsBlobStore(gfile + '.blobs'),
+  )
+  let gmachine: Machine
+  let greeted = 0
+  const gmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text === 'hi') {
+        greeted++
+        // Mid-step, the real ask lands — the greeting is stale on arrival.
+        gmachine.root.append('user', 'make me a search tool', 'user')
+        return { text: 'Hello! How can I help?', calls: [] }
+      }
+      if (text.startsWith('[mail]')) return { text: '', calls: [] } // silence ratifies
+      return { text: 'hi — building the search tool', calls: [] }
+    },
+  }
+  gmachine = new Machine({
+    tape: gtape,
+    model: gmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  gmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  gmachine.root.append('user', 'hi', 'user')
+  await gmachine.wake()
+  assert.equal(greeted, 1, 'the greeting step ran once — the rerun saw the fresh window')
+  const said = gtape.blocks.filter((b) => b.type === 'assistant')
+  assert.ok(
+    !said.some((b) => String(b.payload).includes('Hello!')),
+    'the stale greeting never lands — a turn-ending reply answers the newest word',
+  )
+  assert.equal(said.length, 1, 'one fresh reply answers everything standing')
+  const ask = gtape.blocks.find((b) => b.type === 'user' && b.payload === 'make me a search tool')!
+  assert.ok(
+    gtape.indexOf(said[0]!.hash)! > gtape.indexOf(ask.hash)!,
+    'the reply lands above the ask — the reader never sees an answer to an older window',
+  )
+  const gq = gtape.blocks.length
+  await gmachine.wake()
+  assert.equal(gtape.blocks.length, gq, 'the drain ratified silently — a further wake is a no-op')
+}
+
+// ── the operator cancels a step: lawful death, on the record, consumed ──────
+
+// A hung completion is cut by the operator's hand: the in-flight attempt
+// aborts, the turn dies as the machine's own refusal — the trace lands as
+// a block for every display to see — and the mail is consumed: the
+// operator's word answered it, so the next wake earns nothing and the
+// line waits for fresh input.
+{
+  const cfile = join(dir, 'cancel.jsonl')
+  const ctape = new Tape(
+    new JsonlStore(cfile),
+    sha256,
+    new FsRegisterStore(cfile + '.regs'),
+    new FsBlobStore(cfile + '.blobs'),
+  )
+  const cmodel: Model = {
+    id: 'scripted',
+    complete: (_ctx: Context, signal?: AbortSignal) =>
+      new Promise<StepOutput>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('the wire dropped')))
+      }),
+  }
+  const cmachine = new Machine({
+    tape: ctape,
+    model: cmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+  })
+  cmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  cmachine.root.append('user', 'an endless task', 'user')
+  const running = cmachine.wake()
+  await new Promise((r) => setTimeout(r, 20))
+  cmachine.interrupt()
+  await running
+  assert.ok(
+    ctape.blocks.some(
+      (b) =>
+        b.type === 'user' && b.by === 'core' && String(b.payload).includes('cancelled by the operator'),
+    ),
+    'the cancel is on the record — the trace block names the operator',
+  )
+  const cq = ctape.blocks.length
+  await cmachine.wake()
+  assert.equal(
+    ctape.blocks.length,
+    cq,
+    'the cancelled mail is consumed — the operator’s word answered it, no retry',
+  )
+}
+
+// ── the project speaks English — no Cyrillic in any source, structurally ────
+
+// A rule is a check, never a hope: every source tree is scanned, and one
+// Cyrillic character anywhere — code, comments, docs, seed, witness string
+// literals — fails the suite naming the exact file and line. Conversation
+// tapes are runtime data and are not sources; nothing else is exempt.
+{
+  const root = join(import.meta.dirname, '..')
+  const trees = ['src', 'docs', 'seed', 'scripts', 'eval', 'app/src', 'app/App.tsx', 'README.md']
+  const offenders: string[] = []
+  const scan = (path: string): void => {
+    if (statSync(path).isDirectory()) {
+      for (const name of readdirSync(path)) scan(join(path, name))
+      return
+    }
+    readFileSync(path, 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        if (/[\u0400-\u04FF]/.test(line)) offenders.push(`${path}:${i + 1}`)
+      })
+  }
+  for (const t of trees) scan(join(root, t))
+  assert.deepEqual(offenders, [], `the project speaks English — Cyrillic found at: ${offenders.join(', ')}`)
 }
 
 rmSync(dir, { recursive: true, force: true })

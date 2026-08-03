@@ -140,8 +140,16 @@ export default function App() {
   // own seed — systool level, not conversation. The "— genesis —" marker
   // at the top of history is their only trace; a row that renders nothing
   // would still cost the list a gap, so they never enter the feed at all.
+  // One exception is load-bearing: the machine's own FAULT TRACE (a turn
+  // that died) is an outcome the reader must see — hiding it is how "the
+  // agent just went silent" bugs are born.
   const root = useMemo(
-    () => (screens.rows.get('berry') ?? []).filter((b) => b.by !== 'core'),
+    () =>
+      (screens.rows.get('berry') ?? []).filter(
+        (b) =>
+          b.by !== 'core' ||
+          (b.type === 'user' && typeof b.payload === 'string' && b.payload.startsWith('fault:')),
+      ),
     [screens],
   )
 
@@ -166,15 +174,41 @@ export default function App() {
     if (open && !screens.all.has(open)) setOpen(null)
   }, [open, screens])
 
-  // The taskbar shows what matters now: running screens, then the freshest
-  // finished ones — not the whole history (that lives in the transcripts).
+  // The taskbar shows the TOP of the spawn tree, not the whole forest:
+  // only lines berry spawned directly — running first, then the freshest
+  // finished. A line's own spawns (ticker's alarms, a worker's workers)
+  // live INSIDE it: its chip carries a live-descendants badge, its feed
+  // holds their rows (each opens on tap), the breadcrumb walks back up.
+  // Depth never floods the level above — that is what hierarchy is for.
+  const topLevel = useMemo(
+    () => [...screens.all.values()].filter((w) => w.parent === 'berry'),
+    [screens],
+  )
   const tasks = useMemo(() => {
-    const all = [...screens.all.values()]
-    const running = all.filter((w) => !w.done).reverse()
-    const done = all.filter((w) => w.done).reverse()
+    const running = topLevel.filter((w) => !w.done).reverse()
+    const done = topLevel.filter((w) => w.done).reverse()
     return [...running, ...done].slice(0, 6)
+  }, [topLevel])
+  const hiddenTasks = topLevel.length - tasks.length
+  // Live descendants per top-level screen — the badge that says "work is
+  // running deeper", without spilling it onto this level.
+  const liveKids = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const w of screens.all.values()) {
+      if (w.done || w.parent === 'berry') continue
+      let cur = w
+      for (;;) {
+        const p = screens.all.get(cur.parent)
+        if (!p) break
+        cur = p
+        if (cur.parent === 'berry') {
+          m.set(cur.id, (m.get(cur.id) ?? 0) + 1)
+          break
+        }
+      }
+    }
+    return m
   }, [screens])
-  const hiddenTasks = screens.all.size - tasks.length
 
   // Every block a screen* name has pointed at renders on a pane, not as a
   // chat bubble — berry's surface and every line's own surface alike.
@@ -433,6 +467,7 @@ export default function App() {
             >
               {tasks.map((w) => {
                 const st = lineStatus(w.done)
+                const kids = liveKids.get(w.id) ?? 0
                 return (
                   <Pressable
                     key={w.id}
@@ -443,6 +478,7 @@ export default function App() {
                     <Text style={s.taskText} numberOfLines={1}>
                       {w.name ?? w.tool}
                     </Text>
+                    {kids > 0 && <Text style={s.taskKids}>{`·${kids}`}</Text>}
                   </Pressable>
                 )
               })}
@@ -598,6 +634,16 @@ export default function App() {
             <>
               <ActivityIndicator size="small" color={C.dim} />
               <Text style={s.busyText}>stepping…</Text>
+              {/* The operator's hand on the glass: cut the running step.
+                  The cancel lands as a trace block in the feed — the strip
+                  never hides what it stopped. */}
+              <Pressable
+                onPress={() => fetch(`${http()}/interrupt`, { method: 'POST' }).catch(() => {})}
+                hitSlop={8}
+                style={({ pressed }) => [s.stop, pressed && { opacity: 0.6 }]}
+              >
+                <Text style={s.stopText}>■ stop</Text>
+              </Pressable>
             </>
           ) : null}
         </View>
@@ -816,6 +862,7 @@ function makeStyles(C: Palette) {
     taskDone: { opacity: FADE },
     taskDot: { width: 6, height: 6, borderRadius: 3 },
     taskText: { color: C.text, fontSize: 12, fontFamily: mono },
+    taskKids: { color: C.dim, fontSize: 11, fontFamily: mono },
     taskMore: { color: C.dim, fontSize: 12, alignSelf: 'center', paddingHorizontal: 4 },
     overlay: {
       position: 'absolute',
@@ -835,6 +882,15 @@ function makeStyles(C: Palette) {
       paddingHorizontal: 18,
     },
     busyText: { color: C.dim, fontSize: 12, fontFamily: mono },
+    stop: {
+      marginLeft: 10,
+      borderWidth: 1,
+      borderColor: C.dim,
+      borderRadius: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 1,
+    },
+    stopText: { color: C.dim, fontSize: 12, fontFamily: mono },
     error: { color: C.down, fontSize: 12, fontFamily: mono, flex: 1 },
     voiceStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
     voiceText: { color: C.dim, fontSize: 12, fontFamily: mono, flex: 1 },

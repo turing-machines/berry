@@ -1,0 +1,6 @@
+{
+  "description": "Arm the machine's clock: it waits until an ABSOLUTE moment and returns one tick. NEVER call this synchronously — a call would sleep your whole turn. ALWAYS sys_spawn it, with deliver aimed at the line the tick must wake (omit deliver: the tick comes back to you as a message). Compute the target first (date via bash): an absolute target survives a restart on time. One alarm, one tick — for a schedule, re-arm on each tick.",
+  "params": {
+    "at": "the absolute moment: ISO 8601 (e.g. 2026-08-03T09:00:00+02:00) or unix seconds"
+  }
+}
