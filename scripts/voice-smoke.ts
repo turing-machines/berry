@@ -4,21 +4,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WebSocket } from 'ws'
 
-import { FsBlobStore } from '../src/adapters/blobs.ts'
-import { DeviceBus, type DeviceRun } from '../src/adapters/devices.ts'
-import { nodeDefer } from '../src/adapters/defer.ts'
-import { redact } from '../src/adapters/env.ts'
-import { geminiVoice, type GeminiConnect } from '../src/adapters/gemini-live.ts'
-import { FsRegisterStore } from '../src/adapters/registers.ts'
-import { JsonlStore } from '../src/adapters/jsonl-store.ts'
-import { readSeed } from '../src/adapters/seed.ts'
-import { sha256 } from '../src/adapters/sha256.ts'
-import { ShellPeripheral } from '../src/adapters/shell.ts'
-import { boot } from '../src/core/genesis.ts'
-import { Machine } from '../src/core/machine.ts'
-import type { Model, Context, StepOutput } from '../src/core/ports.ts'
-import { Tape } from '../src/core/tape.ts'
-import { voiceDoor, type Voice, type VoiceInput, type VoiceWires } from '../src/voice.ts'
+import { FsBlobStore } from '../adapters/blobs.ts'
+import { DeviceBus, type DeviceRun } from '../adapters/devices.ts'
+import { nodeDefer } from '../adapters/defer.ts'
+import { redact } from '../adapters/env.ts'
+import { geminiVoice, type GeminiConnect } from '../adapters/gemini-live.ts'
+import { FsRegisterStore } from '../adapters/registers.ts'
+import { JsonlStore } from '../adapters/jsonl-store.ts'
+import { STOCK_SEED, readSeed } from '../adapters/seed.ts'
+import { sha256 } from '../adapters/sha256.ts'
+import { ShellPeripheral } from '../adapters/shell.ts'
+import { boot } from '../core/genesis.ts'
+import { Machine } from '../core/machine.ts'
+import type { Model, Context, StepOutput } from '../core/ports.ts'
+import { Tape } from '../core/tape.ts'
+import { voiceDoor, type Voice, type VoiceInput, type VoiceWires } from '../voice.ts'
 
 /**
  * The voice path run offline: a scripted dialect instead of a vendor, a
@@ -78,7 +78,7 @@ const machine = new Machine({
   redact,
   defer: nodeDefer,
 })
-boot(machine.root, readSeed(new URL('../seed', import.meta.url).pathname))
+boot(machine.root, readSeed(STOCK_SEED))
 
 // The port, miniature: acts land at the act — the door writes asks to the
 // tape itself — and the port only wakes the machine. The reactive law

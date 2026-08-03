@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Dimensions } from 'react-native'
 
-import type { TapeReader } from '../../src/core/ports.ts'
+import type { TapeReader } from '../../core/ports.ts'
 import { catalogText } from './catalog'
 import { endpoint, http } from './net'
 

@@ -158,6 +158,6 @@ format, and the reader rules — that is the whole surface. Everything
 enumerable grows in [registry.md](registry.md); signatures, anchoring a
 head hash externally, Merkle checkpoint trees, boards, view policies, new
 tools: all of it lands above this line without reopening it. The reference
-implementation of this document: `src/core/block.ts` (fields),
-`src/adapters/sha256.ts` (address), `src/adapters/jsonl-store.ts`
+implementation of this document: `core/block.ts` (fields),
+`adapters/sha256.ts` (address), `adapters/jsonl-store.ts`
 (container).

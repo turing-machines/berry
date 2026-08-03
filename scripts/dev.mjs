@@ -73,19 +73,16 @@ console.log(c.bold('berry dev'))
 // ── a fresh machine ──────────────────────────────────────────────────────────
 
 if (process.argv.includes('--fresh')) {
-  const tape = process.env.BERRY_TAPE ?? join(ROOT, 'tape.jsonl')
-  const work = join(ROOT, '.berry')
-
-  if (existsSync(tape)) {
-    const blocks = readFileSync(tape, 'utf8').split('\n').filter(Boolean).length
-    rmSync(tape, { force: true })
-    rmSync(tape + '.blobs', { recursive: true, force: true })
-    rmSync(tape + '.heads', { force: true })
-    console.log(c.dim(`  wiped the tape — ${blocks} blocks gone (and its blobs and refs)`))
-  }
-  if (existsSync(work)) {
-    rmSync(work, { recursive: true, force: true })
-    console.log(c.dim('  wiped .berry (its seed, the tools it had written, and their working directory)'))
+  const home = process.env.BERRY_HOME ?? join(ROOT, '.berry')
+  if (existsSync(home)) {
+    const tape = join(home, 'tape.jsonl')
+    const blocks = existsSync(tape)
+      ? readFileSync(tape, 'utf8').split('\n').filter(Boolean).length
+      : 0
+    rmSync(home, { recursive: true, force: true })
+    console.log(
+      c.dim(`  wiped the machine home — ${blocks} blocks gone, with its blobs, registers, index, seed and workshop`),
+    )
   }
   console.log(c.dim('  the machine will boot from the stock seed'))
 }
@@ -150,7 +147,10 @@ process.on('exit', () => {
   }
 })
 
-start('core', process.execPath, ['--env-file=.env', 'src/server.ts'])
+start('core', process.execPath, ['--env-file=.env', 'server.ts'])
+// The recall projection tails the tape beside the port (docs/recall.md);
+// without it the seed's recall instrument fails honestly.
+start('recall', process.execPath, ['--env-file=.env', 'indexer/serve.ts'])
 start('expo', 'npx', ['expo', 'start'], {
   cwd: join(ROOT, 'app'),
   stdio: ['inherit', 'inherit', 'inherit'], // expo's interactive keys need stdin

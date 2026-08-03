@@ -42,7 +42,7 @@ core), `npm run smoke` (the offline spec: the machine on a scripted model).
 ## The machine
 
 ```
-src/core/       the machine itself — pure logic, no platform APIs (ports to Rust as-is)
+core/       the machine itself — pure logic, no platform APIs (ports to Rust as-is)
   block.ts        the data model: blocks, and the first-parent rule
   tape.ts         the tape (a Merkle DAG) and Branch — the mutable ref over it
   image.ts        the image: cells folded along a line; the image at an entry point
@@ -50,16 +50,16 @@ src/core/       the machine itself — pure logic, no platform APIs (ports to Ru
   machine.ts       the six systools, dispatch, the calling convention, the step loop
   genesis.ts      boot: only the systools live in code — the rest lands from the seed, put/ref/set
   ports.ts        the interfaces the core needs filled: Model, Peripheral, BlockStore
-src/adapters/   what fills the ports on Node
+adapters/   what fills the ports on Node
   openrouter.ts   the provider driver: renders the context into the wire, like a chat template
   shell.ts        the peripheral classical computer
   seed.ts         the seed on disk: stock files copied into the machine's home, read for boot
   reset.ts        the operator's hard reset: truncate the tape, derive the rest
   jsonl-store.ts  the tape on disk; blobs.ts, registers.ts, sha256.ts, env.ts, lock.ts
 seed/           the stock seed: the system prompt and the instruments, as plain editable files
-src/wiring.ts   the composition root: which adapter fills which port
-src/server.ts   the port: clients watch the tape and append to it
-src/main.ts     a terminal chat, no client needed
+wiring.ts   the composition root: which adapter fills which port
+server.ts   the port: clients watch the tape and append to it
+main.ts     a terminal chat, no client needed
 app/            the chat client (Expo / React Native) — a compositor of
                 screens: every line of the tape has one, and a message that
                 IS an interface draws by itself (docs/screen.md)
@@ -96,8 +96,12 @@ other text runs on the language processor with the call's args as its opening
 message. A tool is callable on the very next step after its cell is set —
 creation is installation.
 
-The tape is `tape.jsonl`. Delete it to boot a fresh machine, or reset to any
-block from the tape view — everything after it (blocks, names, blobs) is
-derived away, like `git reset --hard`. One core owns a tape at a time (a
-`.lock` file beside it enforces this); every other process — the app, the
-CLI — talks through the port.
+One directory is one machine: the home (`.berry/`, or `BERRY_HOME`) holds
+the tape (`tape.jsonl` and its sidecars — blobs, registers, the recall
+index), the seed (the machine's editable firmware) and the workshop its
+tools work in. Copy the home and you have moved the machine; delete it and
+a stock one boots. Reset to any block from the tape view — everything
+after it (blocks, names, blobs) is derived away, like `git reset --hard`.
+One core owns a tape at a time (a `.lock` file beside it enforces this);
+every other process — the app, the CLI, the recall indexer — talks through
+the port or reads the tape.

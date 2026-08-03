@@ -131,11 +131,11 @@ streaming machinery. The laws:
 | Piece | Home |
 |---|---|
 | the `voice_call` tool: `#!voice` plus the persona | the seed on disk, `seed/tools/voice_call.{txt,json}` |
-| the device bus routing `#!voice` to the organ | `src/adapters/devices.ts`, wired in `src/wiring.ts` |
-| the organ: dial/ring, the door, tape commits, the hand, the dress queue | `src/voice.ts` |
-| the realtime dialect (vendor wire, swappable) | `src/adapters/gemini-live.ts` |
-| the door's set and the wake it rides | `src/server.ts` — upgrade path `/voice` |
-| the client engine: mic and playback | `app/src/voice.ts` |
+| the device bus routing `#!voice` to the organ | `adapters/devices.ts`, wired in `src/wiring.ts` |
+| the organ: dial/ring, the door, tape commits, the hand, the dress queue | `voice.ts` |
+| the realtime dialect (vendor wire, swappable) | `adapters/gemini-live.ts` |
+| the door's set and the wake it rides | `server.ts` — upgrade path `/voice` |
+| the client engine: mic and playback | `app/voice.ts` |
 | the call strip, the incoming ring and the composer's phone button (captions read off the tape) | `app/App.tsx` |
 | what `[voice]` means to the machine | the genesis system prompt |
 

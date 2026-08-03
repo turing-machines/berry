@@ -7,9 +7,9 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:fresh": "node scripts/dev.mjs --fresh",
-    "server": "node --env-file=.env src/server.ts",
+    "server": "node --env-file=.env server.ts",
     "app": "npm --prefix app run start",
-    "cli": "node --env-file=.env src/main.ts",
+    "cli": "node --env-file=.env main.ts",
     "setup": "npm install && npm --prefix app install",
     "smoke": "node scripts/smoke.ts && node scripts/voice-smoke.ts",
     "eval": "node --env-file=.env eval/scenario.ts",

@@ -1,0 +1,9 @@
+{
+  "description": "Recall by MEANING across the WHOLE tape — far beyond your window. CALL IT before re-deriving or re-asking anything that may already be on the tape: past decisions, names, values, designs, who said what. Returns a page of ADDRESSES with glimpses, best matches first — recall returns addresses, the tape returns content: follow with sys_read(<hash>) on the hits that matter. Needs the recall indexer running beside the machine; without it the call fails honestly.",
+  "params": {
+    "query": "what to find, stated by meaning",
+    "k": "optional: hits to return, default 8",
+    "by": "optional: only blocks authored by this actor or line",
+    "before": "optional: only blocks before this tape position (a number)"
+  }
+}

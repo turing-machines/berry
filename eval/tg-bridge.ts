@@ -1,9 +1,9 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { redact } from '../src/adapters/env.ts'
-import { foldImage } from '../src/core/image.ts'
-import { createBerry } from '../src/wiring.ts'
+import { redact } from '../adapters/env.ts'
+import { foldImage } from '../core/image.ts'
+import { createBerry } from '../wiring.ts'
 
 /**
  * The tg-bridge scenario, replayed against a live model on a fresh tape:
@@ -29,8 +29,7 @@ const dir = join(import.meta.dirname, 'runs', `tg-${stamp}`)
 mkdirSync(dir, { recursive: true })
 
 const { machine, tape, model } = createBerry({
-  tapeFile: join(dir, 'tape.jsonl'),
-  workRoot: join(dir, '.berry'),
+  home: join(dir, '.berry'),
 })
 console.log(`eval tg-bridge on ${model} → ${dir}`)
 

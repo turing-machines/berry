@@ -1,4 +1,4 @@
-import { closes } from '../../src/core/view.ts'
+import { closes } from '../../core/view.ts'
 
 import type { Block } from './machine'
 

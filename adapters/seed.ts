@@ -16,6 +16,14 @@ import { MEDIA } from './shell.ts'
  * "text/<name>". system/berry.md + tools/bash.{json,sh} is the whole idea.
  */
 
+/**
+ * Where the stock seed ships: beside the code, derived from THIS module's
+ * own location — adapters/ sits one level below the package root, so the
+ * path survives any move of the callers (the wiring once computed it
+ * relative to itself and a relayout aimed it above the repo).
+ */
+export const STOCK_SEED = new URL('../seed', import.meta.url).pathname
+
 const files = (dir: string): string[] =>
   readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())

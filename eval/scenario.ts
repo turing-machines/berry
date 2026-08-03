@@ -1,9 +1,9 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { redact } from '../src/adapters/env.ts'
-import { foldImage } from '../src/core/image.ts'
-import { createBerry } from '../src/wiring.ts'
+import { redact } from '../adapters/env.ts'
+import { foldImage } from '../core/image.ts'
+import { createBerry } from '../wiring.ts'
 
 /**
  * The scenario the machine failed on 2026-07-31, replayed against a live
@@ -25,8 +25,7 @@ const dir = join(import.meta.dirname, 'runs', stamp)
 mkdirSync(dir, { recursive: true })
 
 const { machine, tape, model } = createBerry({
-  tapeFile: join(dir, 'tape.jsonl'),
-  workRoot: join(dir, '.berry'),
+  home: join(dir, '.berry'),
 })
 console.log(`eval on ${model} → ${dir}`)
 

@@ -3,24 +3,27 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { FsBlobStore } from '../src/adapters/blobs.ts'
-import { clockDevice } from '../src/adapters/clock.ts'
-import { DeviceBus } from '../src/adapters/devices.ts'
-import { nodeDefer } from '../src/adapters/defer.ts'
-import { redact } from '../src/adapters/env.ts'
-import { JsonlStore } from '../src/adapters/jsonl-store.ts'
-import { FsRegisterStore } from '../src/adapters/registers.ts'
-import { sha256 } from '../src/adapters/sha256.ts'
-import { resetTape } from '../src/adapters/reset.ts'
-import { materializeSeed, readSeed } from '../src/adapters/seed.ts'
-import { ShellPeripheral } from '../src/adapters/shell.ts'
-import { SYSTOOLS, boot } from '../src/core/genesis.ts'
-import { SYSTOOL_NAMES } from '../src/core/systools.ts'
-import { foldImage, imageAt } from '../src/core/image.ts'
-import { BUDGETS, closes, messages, spoken } from '../src/core/view.ts'
-import { Machine } from '../src/core/machine.ts'
-import type { Model, Context, Peripheral, StepOutput } from '../src/core/ports.ts'
-import { Branch, Tape } from '../src/core/tape.ts'
+import { FsBlobStore } from '../adapters/blobs.ts'
+import { clockDevice } from '../adapters/clock.ts'
+import { DeviceBus } from '../adapters/devices.ts'
+import { trigramEmbed } from '../indexer/embed.ts'
+import { startIndexer } from '../indexer/serve.ts'
+import { nodeDefer } from '../adapters/defer.ts'
+import { redact } from '../adapters/env.ts'
+import { JsonlStore } from '../adapters/jsonl-store.ts'
+import { FsRegisterStore } from '../adapters/registers.ts'
+import { sha256 } from '../adapters/sha256.ts'
+import { resetTape } from '../adapters/reset.ts'
+import { STOCK_SEED, materializeSeed, readSeed } from '../adapters/seed.ts'
+import { ShellPeripheral } from '../adapters/shell.ts'
+import { toBase64, utf8Encode } from '../core/bytes.ts'
+import { SYSTOOLS, boot } from '../core/genesis.ts'
+import { SYSTOOL_NAMES } from '../core/systools.ts'
+import { foldImage, imageAt } from '../core/image.ts'
+import { BUDGETS, closes, messages, spoken } from '../core/view.ts'
+import { Machine } from '../core/machine.ts'
+import type { Model, Context, Peripheral, StepOutput } from '../core/ports.ts'
+import { Branch, Tape } from '../core/tape.ts'
 
 /**
  * The machine run offline: a scripted processor instead of a provider.
@@ -409,7 +412,7 @@ const machine = new Machine({
 // The seed: creating the machine lays the stock files into its home as
 // plain files; boot lands whatever lies there — put, ref, set.
 const seed = readSeed(
-  materializeSeed(new URL('../seed', import.meta.url).pathname, join(dir, '.berry')),
+  materializeSeed(STOCK_SEED, join(dir, '.berry')),
 )
 const seeded = boot(machine.root, seed)
 assert.ok(seeded >= 2, 'genesis seeds the systools and the disk seed')
@@ -3069,6 +3072,72 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.equal(ot.runs.size, 0, 'and nothing leashed — the anonymous callee dies with its turn')
 }
 
+// ── recall: the projection answers by meaning — addresses, never content ────
+
+// The associative floor (docs/recall.md), witnessed offline on the
+// dependency-free card: the indexer tails the CONTAINER from disk like
+// any watcher (output is reading — no hook, no wiring), indexes what
+// blocks SPEAK through the core's own readers, and answers with
+// addresses the tape can speak. The tail is live, a restart re-reads
+// nothing it stored (keys are content addresses), and the seed's recall
+// instrument renders the page end to end.
+{
+  const xfile = join(dir, 'recall.jsonl')
+  const xt = new Tape(new JsonlStore(xfile), sha256, undefined, new FsBlobStore(xfile + '.blobs'))
+  const xline = new Branch(xt, undefined, 'berry')
+  xline.append('user', 'please build me a telegram bridge with long polling', 'user')
+  const bridge = xline.append('assistant', 'the bridge daemon is ready and polling for updates', 'berry')
+  xline.append('user', 'unrelated: what is the capital of france', 'user')
+  const paris = xline.append('assistant', 'paris is the capital of france, down on the seine', 'berry')
+  const saved = xt.blobs!.save(toBase64(utf8Encode('the garden gate code is 4711, keep it safe')))
+  const gate = xline.append(
+    'data',
+    { blob: saved.blob, size: saved.size, media: 'text/plain', name: 'gate.txt' },
+    'user',
+  )
+
+  const search = async (url: string, q: string) => {
+    const r = await fetch(`${url}/search?q=${encodeURIComponent(q)}`)
+    return (await r.json()) as { hits: Array<{ at: string }>; indexed: number }
+  }
+
+  const ix = await startIndexer({ tape: xfile, embed: trigramEmbed(), pollMs: 50 })
+  await ix.caughtUp()
+  const h1 = await search(ix.url, 'daemon ready and polling for updates')
+  assert.equal(h1.hits[0]?.at, bridge.hash, 'meaning finds the bridge reply first')
+  const h2 = await search(ix.url, 'paris down on the seine')
+  assert.equal(h2.hits[0]?.at, paris.hash, 'meaning separates topics')
+  const h3 = await search(ix.url, 'garden gate code')
+  assert.equal(h3.hits[0]?.at, gate.hash, "a data blob's decoded text is memory too")
+
+  // The tail is live: a block landed after the start is found — no restart.
+  const late = xline.append('assistant', 'the quarterly report shows revenue growth in autumn', 'berry')
+  await ix.caughtUp()
+  const h4 = await search(ix.url, 'quarterly revenue report growth')
+  assert.equal(h4.hits[0]?.at, late.hash, 'the projection follows the growing tape')
+  const indexedOnce = h4.indexed
+  await ix.close()
+
+  // The restart: same sidecar, nothing re-indexed — idempotent by address.
+  const ix2 = await startIndexer({ tape: xfile, embed: trigramEmbed(), pollMs: 50 })
+  await ix2.caughtUp()
+  const h5 = await search(ix2.url, 'paris down on the seine')
+  assert.equal(h5.indexed, indexedOnce, 'a restart re-reads nothing it stored')
+  assert.equal(h5.hits[0]?.at, paris.hash, 'and the reloaded sidecar still answers')
+
+  // The seed instrument, end to end: the page carries addresses — recall
+  // returns addresses, the tape returns content.
+  const page = await exec(
+    new ShellPeripheral(join(dir, '.berry')),
+    'recall',
+    readFileSync(join(import.meta.dirname, '../seed/tools/recall.py'), 'utf8'),
+    { RECALL_URL: ix2.url, query: 'paris down on the seine' },
+  )
+  assert.ok(page.includes(paris.hash), 'the instrument renders the address page')
+  assert.match(page, /sys_read a hit's address/, 'and points at the tape for content')
+  await ix2.close()
+}
+
 // ── the project speaks English — no Cyrillic in any source, structurally ────
 
 // A rule is a check, never a hope: every source tree is scanned, and one
@@ -3078,7 +3147,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
 // the trees, and eval/runs holds recorded runs; nothing else is exempt.
 {
   const root = join(import.meta.dirname, '..')
-  const trees = ['src', 'docs', 'seed', 'scripts', 'eval', 'app/src', 'app/App.tsx', 'README.md']
+  const trees = ['core', 'adapters', 'indexer', 'server.ts', 'voice.ts', 'wiring.ts', 'main.ts', 'docs', 'seed', 'scripts', 'eval', 'app/src', 'app/App.tsx', 'README.md']
   const artifacts = new Set([join(root, 'eval/runs')])
   const offenders: string[] = []
   const scan = (path: string): void => {

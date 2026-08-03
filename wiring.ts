@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { FsBlobStore } from './adapters/blobs.ts'
@@ -9,7 +10,7 @@ import { FsRegisterStore } from './adapters/registers.ts'
 import { JsonlStore } from './adapters/jsonl-store.ts'
 import { lockTape } from './adapters/lock.ts'
 import { OpenRouterProvider } from './adapters/openrouter.ts'
-import { materializeSeed, readSeed } from './adapters/seed.ts'
+import { STOCK_SEED, materializeSeed, readSeed } from './adapters/seed.ts'
 import { sha256 } from './adapters/sha256.ts'
 import { ShellPeripheral } from './adapters/shell.ts'
 import { boot } from './core/genesis.ts'
@@ -56,11 +57,16 @@ export type Berry = {
   file: string
 }
 
-export function createBerry(
-  opts: { tapeFile?: string; workRoot?: string; quiet?: boolean } = {},
-): Berry {
-  const file = opts.tapeFile ?? process.env.BERRY_TAPE ?? join(process.cwd(), 'tape.jsonl')
-  const home = opts.workRoot ?? join(process.cwd(), '.berry')
+export function createBerry(opts: { home?: string; quiet?: boolean } = {}): Berry {
+  // ONE directory is one machine: the home holds the tape and its
+  // sidecars (the machine itself — the operator's artifact), the seed
+  // (its editable firmware) and the workshop (its tools' cwd). Copy the
+  // home and you have moved the machine; wipe it and a stock one boots.
+  const home = opts.home ?? process.env.BERRY_HOME ?? join(process.cwd(), '.berry')
+  const file = join(home, 'tape.jsonl')
+  // The home exists before anything claims a place in it — the lock is
+  // the first claimant, and it cannot land in a directory that is not there.
+  mkdirSync(home, { recursive: true })
 
   // One core per tape; every other process talks through the port.
   lockTape(file)
@@ -89,7 +95,7 @@ export function createBerry(
   // The reset vector, from disk: creating a machine lays the stock seed
   // into its home as plain files, and boot lands whatever lies there on
   // the tape — put, ref, set. Everything after this, the machine grows itself.
-  const seedDir = materializeSeed(new URL('../seed', import.meta.url).pathname, home)
+  const seedDir = materializeSeed(STOCK_SEED, home)
   const seeded = boot(machine.root, readSeed(seedDir))
 
   // Runs the last process left in flight re-step now: the register file

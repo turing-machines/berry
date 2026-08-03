@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
-import { alive } from '../../src/core/image.ts'
+import { alive } from '../../core/image.ts'
 import type { Block } from './machine'
 import { http } from './net'
 import { Md } from './markdown'

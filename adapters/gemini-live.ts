@@ -6,7 +6,7 @@ import type { Voice, VoiceEvent, VoiceInput, VoiceOpts, VoiceSession, VoiceWires
 /**
  * The realtime speech driver: below the waist, beside the port. Gemini Live
  * carries the call — hearing, answering and speaking in one vendor session —
- * behind the neutral Voice port of src/voice.ts; swap this module and the
+ * behind the neutral Voice port of voice.ts; swap this module and the
  * voice rides a different wire. The official SDK owns the socket, auth,
  * framing and keepalive; `connect` is injected so the mapping proves offline
  * against a scripted session.
