@@ -486,10 +486,34 @@ export class Machine {
     if (this.closing.has(name)) return ''
     if (name !== this.root.name && !this.tape.heads.has(name)) return ''
     const site = this.siteOf(name)
-    const branch =
-      name === this.root.name ? this.root : new Branch(this.tape, this.tape.heads.get(name), name)
+    const before = this.tape.heads.get(name)
+    const branch = name === this.root.name ? this.root : new Branch(this.tape, before, name)
     const { said, at } = await this.turnRaw(name, branch, site)
-    if (site && at) this.land(this.route(site), { head: `[${name}]` }, name, at)
+    if (site && at) {
+      // The envelope states what the machine knows and the reader cannot
+      // see. Between turns a stepped line never works — it WAITS, and
+      // "the agent is working on it" is a state this machine cannot be
+      // in (the stalled-researcher tape: a worker announced its next
+      // steps and ended its turn, and the spawner "waited" for
+      // background work no machine runs). Work not listed as running is
+      // NOT running — the voice's law, completed for the delivery
+      // channel; and the turn's faults ride the same envelope — the job
+      // tally's law, completed for turn deliveries. A line its own
+      // gesture just closed keeps the bare envelope: the closing ref
+      // says done.
+      let faults = 0
+      for (const b of this.tape.chain(branch.tip)) {
+        if (b.hash === before) break
+        if (b.type === 'result' && (b.payload as { fault?: unknown })?.fault === true) faults++
+      }
+      const alive = this.tape.heads.has(name) && !this.closing.has(name)
+      const head = alive
+        ? `[${name} — ${
+            faults ? `${faults} call${faults === 1 ? '' : 's'} faulted this turn; ` : ''
+          }the line WAITS: it acts again only when input lands on it]`
+        : `[${name}]`
+      this.land(this.route(site), { head }, name, at)
+    }
     return said
   }
 
@@ -585,7 +609,7 @@ export class Machine {
         by,
         this.budgets.turnSteps,
         0,
-        () => {
+        (note?: string) => {
           if (branch.tip) seen = branch.tip
           const img = foldImage(this.tape, branch.tip, stop)
           const view = this.eye.sight(
@@ -595,8 +619,10 @@ export class Machine {
           )
           // The machine's question rides every view of the turn it was
           // decided for — stated at the point of use, never left in
-          // standing law alone (the same move as CALL_PROTOCOL).
+          // standing law alone (the same move as CALL_PROTOCOL). The
+          // budget meter lands last: the freshest line is the gauge.
           if (vector) view.push({ role: 'user', text: vector })
+          if (note) view.push({ role: 'user', text: note })
           return {
             system: [...img.system.values()].join('\n\n'),
             tools: Object.entries(img.tools)
@@ -943,7 +969,7 @@ export class Machine {
     owner: string,
     steps: number,
     depth: number,
-    view: () => Context,
+    view: (note?: string) => Context,
     table: (at?: Hash) => Table,
     signal?: AbortSignal,
     stale?: () => boolean,
@@ -951,7 +977,18 @@ export class Machine {
     let reply: Block | undefined
     this.gestured.delete(branch)
     for (let i = 0; i < steps; i++) {
-      const ctx = view()
+      // THE METER: a ceiling the machine will enforce is stated while it
+      // still matters — the last quarter of the turn's steps counts down
+      // at the view's tail, so the model wraps up or spawns long work
+      // instead of dying blind at the wall (the budget-fault tapes: eight
+      // runs killed mid-work with no warning). Enforcement without
+      // visibility is a trap; the gauge rides the dashboard.
+      const left = steps - i
+      const note =
+        left <= Math.max(2, steps >> 2)
+          ? `[budget] ${left} of ${steps} steps remain in this turn — finish now: land what stands, move long work to its own line (sys_spawn), and reply. A fresh turn continues from whatever remains on the line.`
+          : undefined
+      const ctx = view(note)
       this.trace.step?.(i + 1, ctx)
       const { text, calls } = await this.model.complete(ctx, signal)
 
@@ -1093,10 +1130,19 @@ export class Machine {
               this.budgets.sync / 1000,
             )}s sync budget passed; its output lands on its line (sys_read("${r.degraded}") watches it), sys_out(at, to: "${r.degraded}") writes into its stdin, and its exit will deliver here as a message`
           } else if (r.died) {
+            // The fault names the call's WORLD, not only the corpse: which
+            // text ran (the stale-binding class — a disk fix proven via
+            // bash while the table ran the old tape text, three identical
+            // usage-faults deep) and how the args arrived (the convention-
+            // mismatch class — a parser written for a dialect the machine
+            // does not speak). Both misdiagnoses die at the first fault.
+            const world = `\nran "${String(entry.at ?? call.tool)}" → ${at}${
+              r.how ? `; ${this.redact(r.how)}` : ''
+            }`
             fault(
               r.out
-                ? `${r.reason}\n${r.out.slice(-2_000)}`
-                : `${r.reason} — the process produced no output at all`,
+                ? `${r.reason}\n${r.out.slice(-2_000)}${world}`
+                : `${r.reason} — the process produced no output at all${world}`,
             )
           } else {
             out = r.out || '(no output)'
@@ -1170,8 +1216,14 @@ export class Machine {
       name,
       this.budgets.toolSteps,
       depth + 1,
-      () => {
+      (note?: string) => {
         const fimg = fold(callee.tip)
+        const view = this.eye.sight(
+          callee,
+          name,
+          messages(this.tape, callee.tip, this.budgets, site, fimg.view.get('floor'), name),
+        )
+        if (note) view.push({ role: 'user', text: note })
         return {
           system: `${img.text}\n\n${CALL_PROTOCOL}`,
           tools: Object.entries(fimg.tools)
@@ -1180,11 +1232,7 @@ export class Machine {
           // Isolated view: the walk stops at the call site, so the callee sees
           // args and its own steps — not the caller's context. A policy, not
           // architecture (§6 of the concept). Its own floor grounds it too.
-          messages: this.eye.sight(
-            callee,
-            name,
-            messages(this.tape, callee.tip, this.budgets, site, fimg.view.get('floor'), name),
-          ),
+          messages: view,
         }
       },
       table,

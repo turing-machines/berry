@@ -9,7 +9,7 @@ def num(name, default):
     except ValueError: return default
 
 if not f: die('Error: "file" is required')
-if not os.path.exists(f): die('Error: no file "%s" — paths are relative to the working directory' % f)
+if not os.path.exists(f): die('Error: no file "%s" (cwd %s) — relative paths resolve here' % (f, os.getcwd()))
 if os.path.isdir(f): die('Error: "%s" is a directory — list it with bash' % f)
 offset = num('offset', 1); limit = num('limit', 2000)
 text = open(f, encoding='utf-8', errors='replace').read()

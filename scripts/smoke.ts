@@ -944,11 +944,17 @@ assert.match(String(openingArgs.payload), /"topic": "stars"/, 'the args are the 
 
 // THE DELIVERY: each turn's final reply lands on the spawner's line as a
 // quoting message — the reply lives once, on the line that said it — and
-// the agent LIVES ON: a delivery ends a turn, never a life.
+// the agent LIVES ON: a delivery ends a turn, never a life. The envelope
+// states the truth the reader cannot see: between turns the line WAITS —
+// there is no background work to wait for.
 const delivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'star-poet')!
 assert.ok(delivery, 'the reply arrives as a message')
 assert.equal(delivery.parents.length, 2, "the delivery merges the agent's line")
-assert.equal(delivery.payload.head, '[star-poet]', 'the envelope rides the block')
+assert.equal(
+  delivery.payload.head,
+  '[star-poet — the line WAITS: it acts again only when input lands on it]',
+  'the envelope rides the block and states the waiting truth',
+)
 assert.equal(
   String(tape.get(delivery.parents[1]!)!.payload),
   'a verse about stars',
@@ -957,7 +963,7 @@ assert.equal(
 assert.ok(tape.heads.has('star-poet'), 'a delivered reply closes NOTHING — the agent waits for its next input')
 {
   const win = messages(tape, machine.root.tip, BUDGETS)
-  const it = win.find((m) => m.role === 'user' && m.text.startsWith('[star-poet]'))
+  const it = win.find((m) => m.role === 'user' && m.text.startsWith('[star-poet'))
   assert.ok(
     it && 'text' in it && it.text.includes('a verse about stars'),
     'the window speaks the delivery quote',
@@ -1553,7 +1559,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   await am.settled()
   const fdel = reAgents.blocks.find((b) => b.type === 'user' && b.by === 'fin')!
   assert.ok(fdel, 'the resumed agent turned and delivered — its debt was the unseen opening input')
-  assert.equal(fdel.payload.head, '[fin]')
+  assert.equal(fdel.payload.head, '[fin — the line WAITS: it acts again only when input lands on it]')
   assert.equal(String(reAgents.get(fdel.parents[1]!)!.payload), 'finish-ok')
   assert.ok(reAgents.heads.has('fin'), 'the delivery ended a turn, never the life — the agent still waits')
   const q = reAgents.blocks.length
@@ -2791,12 +2797,12 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
         call('sa1', 'sys_spawn', {
           at: 'agent/asker',
           name: 'asker',
-          deliver: 'none',
           args: 'what is the answer to everything?',
         }),
       ],
     },
     { text: 'spawned', calls: [] },
+    { text: 'noted', calls: [] },
   ])
   const amodel: Model = {
     id: 'scripted',
@@ -2830,6 +2836,72 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
     '42',
     'the born line answered the words it was actually given',
   )
+  // A line its own gesture just closed keeps the bare envelope — the
+  // closing ref says done; only a line that lives on wears the WAITS truth.
+  const adel = at2.blocks.find((b) => b.type === 'user' && b.by === 'asker')!
+  assert.equal(adel.payload.head, '[asker]', 'a closed line delivers without the waiting clause')
+}
+
+// ── the envelope tells the truth: between turns a stepped line WAITS ────────
+
+// The stalled-researcher tape: a worker announced its next steps, ended
+// its turn, and the spawner said "waiting for the agent" — waiting for
+// background work no machine runs. Work not listed as running is NOT
+// running (the voice's law), completed for the delivery channel; the
+// turn's faults ride the same envelope (the job tally's law, completed
+// for turn deliveries) — the spawner sees the stall AND the breakage in
+// the one line it actually reads.
+{
+  const wfile = join(dir, 'waits.jsonl')
+  const wt = new Tape(
+    new JsonlStore(wfile),
+    sha256,
+    new FsRegisterStore(wfile + '.regs'),
+    new FsBlobStore(wfile + '.blobs'),
+  )
+  const wScript = script([
+    { text: '', calls: [call('ws1', 'sys_spawn', { at: 'agent/stitcher', name: 'stitcher' })] },
+    { text: 'spawned', calls: [] },
+    { text: 'noted', calls: [] },
+  ])
+  let wstep = 0
+  const wmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      if (ctx.system.startsWith('You are the stitcher')) {
+        wstep++
+        return wstep === 1
+          ? { text: '', calls: [call('wf1', 'sys_ref', { name: 'nope', at: 'no/such/address' })] }
+          : { text: 'stitched one — next I will keep stitching', calls: [] }
+      }
+      return wScript()
+    },
+  }
+  const wm = new Machine({
+    tape: wt,
+    model: wmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  wm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  wm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'core')
+  wm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'berry')
+  const wprompt = wm.root.append('assistant', 'You are the stitcher. Stitch.', 'berry')
+  wm.root.append('ref', { name: 'agent/stitcher', at: wprompt.hash }, 'berry')
+  wm.root.append('user', 'spawn the stitcher', 'user')
+  await wm.wake()
+  await until(
+    () => wt.blocks.some((b) => b.type === 'assistant' && b.payload === 'noted'),
+    'the spawner answers the delivery',
+  )
+  const wdel = wt.blocks.find((b) => b.type === 'user' && b.by === 'stitcher')!
+  assert.equal(
+    wdel.payload.head,
+    '[stitcher — 1 call faulted this turn; the line WAITS: it acts again only when input lands on it]',
+    'the envelope carries the stall truth and the turn tally in the one line the spawner reads',
+  )
+  assert.ok(wt.heads.has('stitcher'), 'the line indeed lives on — the truth was about waiting, not death')
 }
 
 // ── a cell never shadows a name: set on a name or a line refuses ────────────
@@ -3022,6 +3094,52 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   )
 }
 
+// ── a died call names its WORLD: which text ran, how the args arrived ───────
+
+// The json-argv tape: a tool parsed for `tool '<json args>'` met argv
+// pairs and died with a bare usage line — the model guessed a wrong
+// serialization, rewrote the DISK file while the table ran the old tape
+// text, and burned eighty blocks plus an operator interrupt on what one
+// stated line shows: the executed address and the delivered convention.
+{
+  const dfile = join(dir, 'died-world.jsonl')
+  const dt = new Tape(
+    new JsonlStore(dfile),
+    sha256,
+    new FsRegisterStore(dfile + '.regs'),
+    new FsBlobStore(dfile + '.blobs'),
+  )
+  const dScript = script([
+    { text: '', calls: [call('dw1', 'bad', { q: 'x' })] },
+    { text: 'done', calls: [] },
+  ])
+  const dmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return dScript()
+    },
+  }
+  const dm = new Machine({
+    tape: dt,
+    model: dmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  dm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  const dscriptBlock = dm.root.append('assistant', '#!/bin/sh\necho "usage: bad <json>" >&2\nexit 2', 'berry')
+  dm.root.append('ref', { name: 'text/bad', at: dscriptBlock.hash }, 'berry')
+  dm.root.append('set', { key: 'tools/bad', value: { description: 'a json-convention tool' }, at: 'text/bad' }, 'berry')
+  dm.root.append('user', 'call it', 'user')
+  await dm.turn()
+  const dw1 = dt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'dw1')!
+  assert.equal(dw1.payload.fault, true)
+  const out = String(dw1.payload.output)
+  assert.match(out, /ran "text\/bad" → [0-9a-f]{64}/, 'the fault names the executed text by address')
+  assert.match(out, /argv pairs \["--q", "x"\]/, 'the fault states the delivered argv')
+  assert.match(out, /\$ARGS/, 'the fault names the JSON channel the parser could read instead')
+}
+
 // ── the pipe decodes UTF-8 across chunk boundaries — never U+FFFD on tape ───
 
 // A multi-byte character split by the kernel's 64 KiB pipe buffer must
@@ -3083,6 +3201,98 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.equal(pos.trim(), 'got:just these words', 'a bare string arrives as one positional')
   const arr = await exec(p, 'arr-tool', '#!/bin/sh\necho "$1-$2"', ['a', 'b'])
   assert.equal(arr.trim(), 'a-b', 'an array arrives as positionals, in order')
+
+  // The whole-JSON prior is fed too — the json-argv tape: a model wrote
+  // both its tools for `tool '<json args>'`, and argv cannot carry that
+  // dialect beside the pairs; $ARGS carries the whole value as JSON.
+  const js = await exec(
+    p,
+    'json-tool',
+    '#!/usr/bin/env python3\nimport json, os\na = json.loads(os.environ["ARGS"])\nprint(f"{a[\'query\']}/{a[\'num\']}")\n',
+    { query: 'deep', num: 3 },
+  )
+  assert.equal(js.trim(), 'deep/3', 'a JSON-convention tool reads $ARGS and works unchanged')
+
+  // The home is the machine's one secret, in EVERY shape: a bare `pwd`
+  // (no trailing slash for a prefix match to catch) once landed the host
+  // path on the eternal tape inside a probe's JSON — and the mask must be
+  // a WORKING address, or the model cannot orient (the lost-file tape: a
+  // pwd stripped to "work" left no way to build a path, and find / ate
+  // the sync budget hunting the model's own file). $BERRY_HOME stands in
+  // every call's environment; the shell expands it, the port reads it.
+  const pw = await exec(p, 'pwd-tool', '#!/bin/sh\npwd', {})
+  assert.equal(pw.trim(), '$BERRY_HOME/work', 'a bare cwd masks as a working reference')
+  const hm = await exec(p, 'home-tool', '#!/bin/sh\necho "home is $(dirname "$PWD")"', {})
+  assert.equal(hm.trim(), 'home is $BERRY_HOME', 'a bare home masks the same way')
+  const xp = await exec(p, 'expand-tool', '#!/bin/sh\ncat "$BERRY_HOME/work/rt.txt" 2>/dev/null || echo missing', {})
+  assert.equal(xp.trim(), 'missing', 'the mask EXPANDS in the shell — a live variable, never a broken path')
+  await exec(p, 'writer-tool', '#!/bin/sh\necho hi > rt.txt', {})
+  const back = await p.load('$BERRY_HOME/work/rt.txt')
+  assert.equal(
+    Buffer.from(back.data, 'base64').toString().trim(),
+    'hi',
+    'the port reads its own dialect back — a quoted address always lands',
+  )
+
+  // The tape records settled MEANING: a chunk whose decode provably lost
+  // bytes (a PDF stream, gzip pumped raw — the research tape's megabytes
+  // of mojibake) lands as its true name, never as noise.
+  const noise = await exec(
+    p,
+    'noise-tool',
+    "#!/usr/bin/env python3\nimport sys\nsys.stdout.buffer.write(b'\\xff' * 4096)\n",
+    {},
+  )
+  assert.ok(noise.includes('undecodable binary output dropped'), 'binary lands as a statement')
+  assert.ok(!noise.includes('�'), 'no mojibake reaches the tape')
+}
+
+// ── the budget is a gauge on the dashboard, not a hidden wall ───────────────
+
+// The budget-fault tapes: eight runs killed mid-work at step 24 with no
+// warning — enforcement without visibility is a trap. The last quarter
+// of a turn's steps counts down at the view's tail; the model wraps up
+// or spawns instead of dying blind. Past the wall the fault still lands:
+// the meter is a gauge, never a new ceiling.
+{
+  const mfile = join(dir, 'meter.jsonl')
+  const mt = new Tape(
+    new JsonlStore(mfile),
+    sha256,
+    new FsRegisterStore(mfile + '.regs'),
+    new FsBlobStore(mfile + '.blobs'),
+  )
+  const notes: (string | undefined)[] = []
+  const mmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const last = ctx.messages[ctx.messages.length - 1]
+      notes.push(last && 'text' in last && last.text.startsWith('[budget]') ? last.text : undefined)
+      return {
+        text: '',
+        calls: [call(`mt${notes.length}`, 'sys_ref', { name: `m${notes.length}`, at: 'system/berry' })],
+      }
+    },
+  }
+  const mm = new Machine({
+    tape: mt,
+    model: mmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+    budgets: { turnSteps: 3 },
+  })
+  mm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  mm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  mm.root.append('user', 'work until the wall', 'user')
+  await mm.wake()
+  assert.equal(notes[0], undefined, 'the meter stays silent while the road is long')
+  assert.match(String(notes[1]), /^\[budget\] 2 of 3 steps remain/, 'the countdown starts in the last quarter')
+  assert.match(String(notes[2]), /^\[budget\] 1 of 3 steps remain/, 'and counts down to the wall')
+  assert.ok(
+    mt.blocks.some((b) => b.type === 'user' && b.by === 'core' && /step budget exceeded/.test(String(b.payload))),
+    'past the wall the fault still lands — a gauge, not a new ceiling',
+  )
 }
 
 // ── the pipe: a daemon is the same open — stdin, settled answers, the kill ──

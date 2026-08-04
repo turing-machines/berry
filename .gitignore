@@ -3,3 +3,4 @@ node_modules/
 tape.jsonl*
 .berry/
 eval/runs/
+__pycache__/

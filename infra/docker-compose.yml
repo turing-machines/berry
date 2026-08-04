@@ -1,0 +1,23 @@
+# The machine's supporting infrastructure — every service berry leans on,
+# declared here and raised by `npm run dev` when it is not already up
+# (scripts/dev.mjs preflight). One file, one truth: if a service is not
+# in this manifest, the machine does not depend on it.
+
+services:
+  # The recall indexer's embedder (EMBED_URL in .env points at it). A
+  # CPU-inference container pins every core per batch — capped, so the
+  # box stays usable: uncapped it averaged nine cores for five days
+  # embedding one research session's mojibake.
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-latest
+    container_name: berry-embed
+    command: --model-id Qwen/Qwen3-Embedding-0.6B --auto-truncate --max-batch-tokens 2048
+    ports:
+      - '127.0.0.1:8600:80'
+    cpus: 2
+    restart: unless-stopped
+    volumes:
+      - berry-embed-cache:/data
+
+volumes:
+  berry-embed-cache:

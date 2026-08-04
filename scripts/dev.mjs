@@ -87,6 +87,54 @@ if (process.argv.includes('--fresh')) {
   console.log(c.dim('  the machine will boot from the stock seed'))
 }
 
+// ── infra: check the manifests, raise what is down (infra/) ─────────────────
+
+// The machine leans on services declared in infra/docker-compose.yml —
+// checked by health, raised only when absent, so an already-running
+// provider (whoever owns it) is reused, never fought over.
+async function ensureInfra() {
+  const embedUrl = process.env.EMBED_URL ?? readEnvFile('EMBED_URL')
+  if (!embedUrl) return console.log(c.dim('  infra: no EMBED_URL — recall runs on the built-in trigram embedder'))
+  const health = embedUrl.replace(/\/embed\/?$/, '/health')
+  const up = async () => {
+    try {
+      const r = await fetch(health, { signal: AbortSignal.timeout(2000) })
+      return r.ok
+    } catch {
+      return false
+    }
+  }
+  if (await up()) return console.log(c.dim(`  infra: embedder ok at ${health}`))
+  console.log(c.dim('  infra: embedder is down — raising infra/docker-compose.yml'))
+  const compose = spawnSync('docker', ['compose', '-f', join(ROOT, 'infra', 'docker-compose.yml'), 'up', '-d'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  if (compose.status !== 0) {
+    console.log(c.red(`  infra: docker compose failed — recall will degrade honestly until the embedder is up`))
+    if (compose.stderr) console.log(c.dim(`  ${compose.stderr.trim().split('\n').slice(-2).join('\n  ')}`))
+    return
+  }
+  // A first pull downloads the model — wait a bounded while, then let the
+  // system start anyway: the indexer re-reads through an embedder outage.
+  for (let waited = 0; waited < 60_000; waited += 2000) {
+    if (await up()) return console.log(c.dim('  infra: embedder is up'))
+    spawnSync('sleep', ['2'])
+  }
+  console.log(c.red('  infra: embedder still warming after 60s — starting anyway; recall catches up by itself'))
+}
+
+function readEnvFile(key) {
+  try {
+    const m = readFileSync(join(ROOT, '.env'), 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'))
+    return m ? m[1].trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+await ensureInfra()
+
 freePort(BERRY_PORT)
 freePort(METRO_PORT)
 

@@ -59,6 +59,8 @@ export type SyncExit = {
   reason?: string
   /** Set when the sync budget passed: the run lives on under this name. */
   degraded?: string
+  /** The peripheral's one-line statement of how args were delivered. */
+  how?: string
 }
 
 type Run = {
@@ -88,8 +90,8 @@ type Run = {
   /** A flood kill's reason — outranks the exit's own cause. */
   flood?: string
   exited?: { code: number | null; cause?: string }
-  finish: (r: { out: string; died: boolean; reason?: string }) => void
-  done: Promise<{ out: string; died: boolean; reason?: string }>
+  finish: (r: { out: string; died: boolean; reason?: string; how?: string }) => void
+  done: Promise<{ out: string; died: boolean; reason?: string; how?: string }>
 }
 
 export class Runs {
@@ -413,7 +415,7 @@ export class Runs {
   }): Run {
     const { tape } = this.d
     let finish!: Run['finish']
-    const done = new Promise<{ out: string; died: boolean; reason?: string }>((res) => {
+    const done = new Promise<{ out: string; died: boolean; reason?: string; how?: string }>((res) => {
       finish = res
     })
     const run: Run = {
@@ -484,7 +486,7 @@ export class Runs {
         if (run.detached) this.close(run, died, reason)
         this.live.delete(run)
         if (run.name) this.byName.delete(run.name)
-        run.finish({ out: run.out, died, reason })
+        run.finish({ out: run.out, died, reason, how: run.pipe?.how })
       },
     }
     // The identity handed to the peripheral is the run's OWN name — the
@@ -541,7 +543,16 @@ export class Runs {
         }
         if (b.hash === run.site) break
       }
-      if (died) run.branch.append('result', { id: name, name: run.given, output: reason ?? 'died', fault: true }, name)
+      if (died) {
+        // The call manifest rides the corpse: which convention the args
+        // arrived in is exactly what a usage-fault reader needs to see.
+        const how = run.pipe?.how ? `\n${this.d.redact(run.pipe.how)}` : ''
+        run.branch.append(
+          'result',
+          { id: name, name: run.given, output: `${reason ?? 'died'}${how}`, fault: true },
+          name,
+        )
+      }
       const at = run.branch.tip ?? run.site
       run.branch.append('ref', { name, at }, name)
       tape.dropHead(name)

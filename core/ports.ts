@@ -151,6 +151,13 @@ export type Pipe = {
   write(text: string): void
   /** Kill the process; exit() still fires, once. */
   kill(): void
+  /**
+   * One line stating how this open delivered its args — the peripheral's
+   * own dialect, spoken for the record: a died run's fault quotes it, so
+   * a tool parsed for a different convention shows the mismatch at the
+   * corpse instead of sending the model probing blind.
+   */
+  how?: string
 }
 
 /**

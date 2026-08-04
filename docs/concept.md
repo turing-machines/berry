@@ -253,7 +253,9 @@ moment, on the folded result:
   message (models say scripts as prose around a fence; the reader peels it) —
   runs on the peripheral classical computer. Args arrive the classical way —
   an object as `--key value` pairs in argv, standing in the environment as
-  well; a bare string or an array as positionals; stdout is the result. The
+  well; a bare string or an array as positionals; and always whole in
+  `$ARGS` as one JSON string, so every parser a model naturally writes is
+  fed. stdout is the result. The
   interpreter may be bare (`#!python3`)
   or a path; an attached device is an interpreter too (`#!voice`).
 - Any other text runs on the language processor: it becomes the system prompt

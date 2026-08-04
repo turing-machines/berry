@@ -61,10 +61,12 @@ export const MEDIA: Record<string, string> = {
  * boundary where text becomes a block.
  */
 export class ShellPeripheral implements Peripheral {
+  private readonly root: string
   private readonly bin: string
   private readonly work: string
 
   constructor(root: string = join(process.cwd(), '.berry')) {
+    this.root = root
     this.bin = join(root, 'bin')
     this.work = join(root, 'work')
   }
@@ -113,6 +115,17 @@ export class ShellPeripheral implements Peripheral {
     const asStr = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
     const argv: string[] = []
     const env: NodeJS.ProcessEnv = { ...process.env }
+    // The WHOLE args value stands in $ARGS as one JSON string — the
+    // "hand me the args as JSON" convention models also write for. It
+    // rides the environment because argv cannot carry both dialects at
+    // once: a JSON positional breaks every argparse tool. Set first, so
+    // an explicit arg named "args" outranks it.
+    env.ARGS = JSON.stringify(args)
+    // The home's WORKING reference: clean() masks the secret path as
+    // $BERRY_HOME, and this is what makes the mask a live address — the
+    // shell expands it, a script reads it from the environment, the
+    // port's resolve reads it back. The redaction-mark move, for paths.
+    env.BERRY_HOME = this.root
     if (typeof args === 'string') argv.push(args)
     else if (Array.isArray(args)) argv.push(...args.map(asStr))
     else
@@ -126,6 +139,21 @@ export class ShellPeripheral implements Peripheral {
         const upper = k.toUpperCase()
         if (upper === k || !(upper in process.env)) env[upper] = value
       }
+
+    // The delivery, STATED for the record: a died run's fault quotes this
+    // line, so a tool whose parser expects a different convention shows
+    // the mismatch at the corpse — the model rewrites one side instead of
+    // probing blind (the json-argv tape: three identical usage-faults,
+    // two wrong guesses, an operator interrupt).
+    const shown = (s: string) => JSON.stringify(s.length > 64 ? `${s.slice(0, 64)}…` : s)
+    const how =
+      typeof args === 'string'
+        ? `args arrived as one positional — argv: [${shown(args)}] — and whole in $ARGS as JSON`
+        : Array.isArray(args)
+          ? `args arrived as positionals — argv: [${argv.map(shown).join(', ')}] — and whole in $ARGS as JSON`
+          : argv.length
+            ? `args arrived as argv pairs [${argv.map(shown).join(', ')}], upper-cased in the environment, and whole in $ARGS as JSON`
+            : 'no args arrived — argv past the script is empty, $ARGS = "{}"'
 
     // detached makes the interpreter a process-group leader, so the kill
     // can reach the WHOLE group: the script's own children inherit the
@@ -156,7 +184,18 @@ export class ShellPeripheral implements Peripheral {
       if (!buf) return
       const out = buf
       buf = ''
-      io.chunk(this.clean(out))
+      // The tape records settled MEANING — and a chunk whose decode
+      // provably lost bytes (replacement-char soup: a PDF stream, gzip
+      // pumped raw) carries none: the bytes are already gone, landing
+      // the noise preserves nothing (the research tape: megabytes of
+      // mojibake on the eternal record). Density is a STRUCTURAL signal
+      // of decode failure, never content sniffing; real text stays.
+      const bad = out.match(/�/g)?.length ?? 0
+      const text =
+        bad > 64 && bad * 8 > out.length
+          ? `[${out.length} chars of undecodable binary output dropped — the pipe carries text; write binary to a file and move it with sys_in/sys_out]`
+          : out
+      io.chunk(this.clean(text))
     }
     const push = (text: string) => {
       if (done) return
@@ -191,6 +230,7 @@ export class ShellPeripheral implements Peripheral {
     )
 
     return {
+      how,
       write: (t: string) => void child.stdin?.write(t),
       kill: () => {
         try {
@@ -205,7 +245,17 @@ export class ShellPeripheral implements Peripheral {
 
   async load(path: string): Promise<{ data: string; size: number; media?: string; name?: string }> {
     const full = this.resolve(path)
-    const size = statSync(full).size
+    let size: number
+    try {
+      size = statSync(full).size
+    } catch {
+      // The miss states the world: a bare ENOENT with the guessed path
+      // sent a model disk-scanning for its own file (the lost-file tape:
+      // find / ate the sync budget and left a zombie line).
+      throw new Error(
+        `nothing at "${path}" — a relative path resolves in the workshop ($BERRY_HOME/work), the cwd every call shares; ls with bash to see what stands there`,
+      )
+    }
     if (size > DMA_LIMIT) throw new Error(`${path}: ${size} bytes is over the ${DMA_LIMIT} byte sys_in limit`)
     const buf = readFileSync(full)
     // The display name and the media type are what a path implies — the
@@ -227,11 +277,36 @@ export class ShellPeripheral implements Peripheral {
   }
 
   private resolve(path: string): string {
+    // The port reads the dialect it speaks: clean() masks the home as
+    // $BERRY_HOME, so an address quoted back from any output must land
+    // where it pointed.
+    if (path === '$BERRY_HOME') return this.root
+    if (path.startsWith('$BERRY_HOME/')) return join(this.root, path.slice('$BERRY_HOME/'.length))
     return isAbsolute(path) ? path : join(this.work, path)
   }
 
-  /** Host paths confuse the model and leak the machine's own layout. */
+  /**
+   * Host paths confuse the model and leak the machine's own layout — and
+   * they leak in more shapes than a file prefix: a bare `pwd`, a $PWD in
+   * a probe's JSON (the probe tape: the home path landed on the eternal
+   * tape verbatim past a slash-suffixed match). Specific prefixes first
+   * (a traceback names files workshop-relative — the canonical address);
+   * a bare directory masks as $BERRY_HOME — never `~`, which the shell
+   * expands to the WRONG home — and $BERRY_HOME stands in every call's
+   * environment, so the mask is a working address in bash, in a script,
+   * and at the port alike.
+   */
   private clean(text: string): string {
-    return text.split(this.bin + '/').join('').split(this.work + '/').join('')
+    return text
+      .split(this.bin + '/')
+      .join('')
+      .split(this.work + '/')
+      .join('')
+      .split(this.work)
+      .join('$BERRY_HOME/work')
+      .split(this.root + '/')
+      .join('$BERRY_HOME/')
+      .split(this.root)
+      .join('$BERRY_HOME')
   }
 }

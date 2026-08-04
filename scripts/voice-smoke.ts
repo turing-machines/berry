@@ -302,7 +302,11 @@ const taskReply = tape.blocks.find((b) => b.type === 'user' && b.by === 'posters
 assert.ok(taskReply, 'the agent delivers onto the call line')
 assert.ok(onLine(taskReply.hash), 'the delivery sits on the call line')
 assert.equal(taskReply.parents.length, 2, 'a delivery merges: the line continues, the agent attaches')
-assert.equal(taskReply.payload?.head, '[posters]', 'the delivery is a quoting envelope')
+assert.equal(
+  taskReply.payload?.head,
+  '[posters — the line WAITS: it acts again only when input lands on it]',
+  'the delivery is a quoting envelope, stating the waiting truth',
+)
 assert.ok(
   String(tape.get(taskReply.parents[1]!)!.payload).includes('found three posters'),
   'the reply lives once — on the agent line the delivery quotes',

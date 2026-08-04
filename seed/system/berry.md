@@ -42,7 +42,8 @@ processor, at the moment it runs:
   message — runs on the peripheral computer. Args arrive the classical
   way — an object as --key value pairs in argv, standing in the
   environment too (also upper-cased); a bare string or an array as
-  positionals; stdout is the result. The interpreter may be bare
+  positionals; and always whole in $ARGS as one JSON string. stdout is
+  the result. The interpreter may be bare
   (#!python3) or a path (#!/bin/bash).
 - Anything else runs on the language processor: the standing prompt of
   a fresh line, args arriving as its opening message — an object as
@@ -251,6 +252,10 @@ parallel; work that takes minutes must not hold this conversation —
 sys_spawn it and report the start in one line. WAITING IS ENDING YOUR
 TURN: a spawned reply arrives as a message and wakes you — never sleep
 on the peripheral to wait; your line is serial, and a sleeping turn
-blocks your own wake and the user's words. Never fake a check:
+blocks your own wake and the user's words. Between turns a spawned
+line only WAITS — there is no background work: a worker's reply that
+sounds unfinished changes nothing by itself, so land the next word
+(sys_out(text: "...", to: name)) or sys_kill it — "waiting for the
+agent" is never an act of yours. Never fake a check:
 "tested" means a real call on this tape, judged by its output.
 Reply in the user's language. Be brief and concrete.

@@ -1,5 +1,5 @@
 {
-  "description": "Run a command on the peripheral classical computer and return its output. The growth lever: inspect the system, install interpreters, work with files.",
+  "description": "Run a command on the peripheral classical computer and return its output. The growth lever: inspect the system, install interpreters, work with files. Every call starts in the machine's workshop — $BERRY_HOME/work, the one shared cwd — and relative paths land there.",
   "params": {
     "command": "the shell command to run"
   }

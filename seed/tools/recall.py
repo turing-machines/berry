@@ -31,11 +31,24 @@ def main():
         ) as r:
             data = json.load(r)
     except (urllib.error.URLError, OSError) as e:
-        print(
-            f"the recall index is not answering at {url} ({e}) — the indexer "
-            "service is not running beside this machine; recall degrades to "
-            "sys_read by address until it is."
-        )
+        # The fault states the true cause, read off the error's SHAPE: a
+        # refused connection means nobody listens; a timeout means the
+        # service lives but answers slowly (a busy embedder) — collapsing
+        # the two once sent the reader fixing a service that was running.
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, TimeoutError) or "timed out" in str(reason):
+            print(
+                f"the recall index at {url} is answering too slowly (timed out) — "
+                "the embedder behind it is likely busy; ask again in a moment, or "
+                "sys_read by address meanwhile."
+            )
+        elif isinstance(reason, ConnectionRefusedError):
+            print(
+                f"nothing listens at {url} — the indexer service is not running "
+                "beside this machine; recall degrades to sys_read by address until it is."
+            )
+        else:
+            print(f"the recall index at {url} failed ({reason}) — recall degrades to sys_read by address.")
         return 1
     if "error" in data:
         print(f"recall failed: {data['error']}")
