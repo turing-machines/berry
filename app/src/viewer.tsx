@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Linking } from 'react-native'
 
-import type { Block } from './machine'
+import type { Block } from './tape'
 import { http } from './net'
 
 /** Native fallback: the OS owns playback until a native viewer lands. */

@@ -11,16 +11,10 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 
-import type { Args, Peripheral, Pipe, PipeIO } from '../core/ports.ts'
+import { SETTLE_MS, type Args, type Peripheral, type Pipe, type PipeIO } from '../core/ports.ts'
 
 import { hostCredentials } from './env.ts'
 
-/**
- * Raw stream bytes settle into a chunk when the process goes quiet for
- * this long — the same move a speech adapter makes settling utterances:
- * the tape records settled meaning, never keystrokes.
- */
-const SETTLE_MS = 300
 
 /** A chunk flushes early past this size, so one block stays block-sized. */
 const CHUNK_CAP = 32_768

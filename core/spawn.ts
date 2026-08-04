@@ -2,9 +2,8 @@ import type { Hash } from './block.ts'
 import { fault } from './fault.ts'
 import { binding, birthOf, closes, code, foldImage, imageAt, resolve, resolveAt, type Table } from './image.ts'
 import type { Args } from './ports.ts'
-import type { Runs } from './runs.ts'
 import { Branch, type Tape } from './tape.ts'
-import { argsOf, glimpse, stringify, tryParse, type Budgets } from './view.ts'
+import { argsOf, glimpse, opens, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The birth of a line — the detached call (§6). This module hides ONE
@@ -27,8 +26,27 @@ export type SpawnDeps = {
   budgets: Budgets
   /** Whether the machine steps this line — the lines-budget count reads it. */
   stepped(name: string): boolean
-  /** The process organ's door: admit against the table, launch the run. */
-  runs: Pick<Runs, 'admit' | 'launch'>
+  /**
+   * The process organ's door, stated as this module's own requirement —
+   * never a reach into the organ's type: birth depends on runs, runs
+   * depends on the birth reader (bornTo), and the dependency arrow must
+   * point one way even for types.
+   */
+  runs: {
+    /** Room for one more detached run — checked before any register is touched. */
+    admit(): void
+    /** Launch a detached run: register, birth ref, open — in that order. */
+    launch(r: {
+      name: string
+      given: string
+      script: string
+      args: Args
+      caller: Branch
+      site: Hash
+      by: string
+      stream?: boolean
+    }): void
+  }
   /** Wake the born line — its opening input earns the first turn. */
   wake(name: string): void
   /**
@@ -40,6 +58,28 @@ export type SpawnDeps = {
    */
   fresh(at: Hash): Promise<string>
 }
+
+/**
+ * The deliver word as a SITE spoke it — the one reader of the birth
+ * certificate's routing half. Only a sys_spawn site carries the word: a
+ * degraded call's site holds the TOOL's args, where a parameter named
+ * "deliver" is the tool's business and must never hijack the delivery.
+ * route() reads it at every delivery, bornTo re-arms the stream by it —
+ * three inline dialects of this read once stood, one drift from a
+ * delivery and a resume disagreeing on where a reply lands.
+ */
+export const deliverAt = (tape: Tape, site: Hash): string | undefined => {
+  const call = tape.get(site)
+  const p = call?.payload as { name?: unknown; args?: unknown } | undefined
+  if (p?.name !== 'sys_spawn') return undefined
+  const a = tryParse(String(p.args ?? '')) as Record<string, unknown> | string | null
+  const d = a && typeof a === 'object' && !Array.isArray(a) ? a.deliver : undefined
+  return typeof d === 'string' ? d : undefined
+}
+
+/** NAMING a target ("here" included) is the stream opt-in; "none" and omitted stay quiet. */
+export const streams = (word: string | undefined): boolean =>
+  word !== undefined && word !== 'none'
 
 /**
  * What a site was born to run — THE one reader of a birth certificate.
@@ -68,10 +108,10 @@ export function bornTo(
     given = String(a.at ?? '')
     // The SAME charitable reader the spawn ran (argsOf): a re-run opens
     // with the very args it was born to — and the same deliver word
-    // re-arms the stream. The proof covenant rides here too: the birth
-    // certificate is its ONE home, read back at the death.
+    // (deliverAt) re-arms the stream. The proof covenant rides here too:
+    // the birth certificate is its ONE home, read back at the death.
     args = argsOf(a.args)
-    stream = typeof a.deliver === 'string' && a.deliver !== 'none'
+    stream = streams(deliverAt(tape, site))
     proof = typeof a.proof === 'string' && a.proof ? a.proof : undefined
   } else {
     given = String(p?.name ?? '')
@@ -186,7 +226,7 @@ export async function spawn(
   // The stream opt-in: NAMING a target is subscribing it — every settled
   // chunk of the process delivers there (a pushing daemon's frames are
   // mail); omitted keeps the quiet default a build wants.
-  const stream = deliver !== undefined && deliver !== 'none'
+  const stream = streams(deliver)
   // THE mail reader for args (argsOf): an object opens as named args, a
   // bare string IS the opening words, an array is positional — the shape
   // models reach for first ("args": "the task itself") once silently
@@ -330,12 +370,10 @@ export async function spawn(
   // without a first turn is not an option — an agent whose law IS the
   // task would stand inert until nudged, the stall class the envelope
   // law exists to kill.
-  const said = stringify(opening)
+  const said = opens(opening)
   line.append(
     'user',
-    said && said !== '{}'
-      ? said
-      : '[born with no opening words — the standing law is the ask; input landing here wakes this line]',
+    said ?? '[born with no opening words — the standing law is the ask; input landing here wakes this line]',
     by,
   )
   d.wake(name)

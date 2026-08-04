@@ -139,6 +139,12 @@ mkdirSync(work, { recursive: true })
       calls: [
         call('cc2', 'sys_set', { key: 'text/x', value: '' }),
         call('cc3', 'sys_set', { key: 'berry', value: 'zap' }),
+        // The mirror: a NEW name over a live cell's key would shadow the
+        // cell (names answer first) while the ack claimed a clean bind.
+        call('cc4', 'sys_ref', { name: 'tools/sys_set', at: 'system/berry' }),
+        // An already-bound name re-binds freely — re-binding is the one
+        // lawful amendment, never caught by the mirror.
+        call('cc5', 'sys_ref', { name: 'text/x', at: 'system/berry' }),
       ],
     },
     { text: 'done', calls: [] },
@@ -171,6 +177,15 @@ mkdirSync(work, { recursive: true })
     !ct.blocks.some((b) => b.type === 'set' && (b.payload as any)?.key === 'text/x'),
     'no dead cell landed — the tape never carries the shadowed write',
   )
+  const cc4 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc4')!
+  assert.equal(cc4.payload.fault, true, 'a NEW name over a live cell key refuses — the mirror of set-on-name')
+  assert.match(String(cc4.payload.output), /live cell/, 'the refusal names the shadow')
+  assert.ok(
+    !ct.blocks.some((b) => b.type === 'ref' && (b.payload as any)?.name === 'tools/sys_set'),
+    'no shadowing ref landed — the cell stays readable',
+  )
+  const cc5 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc5')!
+  assert.notEqual(cc5.payload.fault, true, 'an already-bound name re-binds — the lawful amendment stays open')
 }
 
 // ── sys_out speaks: "text" is the inline source — no file minted for a nudge ─

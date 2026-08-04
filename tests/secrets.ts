@@ -244,6 +244,109 @@ mkdirSync(work, { recursive: true })
   )
 }
 
+// ── every model-visible field passes the boundary: args, output, vector ─────
+
+// The projection boundary is only as wide as the fields it covers. A
+// scrub that walked .text alone re-served a pre-declaration retype
+// through the CALL channel forever — the token in a call's recorded
+// args and in its result's output, both landed before the declaration
+// existed, both served raw in every later window while the same value
+// in prose wore the mark. And the [mail] vector QUOTES covered mail
+// from the raw tape at ratification — a covered paste rode it raw past
+// the scrubbed view. Every field a model sees passes the one redactor.
+{
+  const vhome = join(dir, 'field-home')
+  mkdirSync(vhome, { recursive: true })
+  const vfile = join(vhome, 'tape.jsonl')
+  const vt = new Tape(
+    new JsonlStore(vfile),
+    sha256,
+    new FsRegisterStore(vfile + '.regs'),
+    new FsBlobStore(vfile + '.blobs'),
+  )
+  const vsecrets = new Secrets(vhome)
+  const VTOKEN = '5544332211:CC-call-channel-retyped-token-QRST'
+  let vstep = 0
+  let lateView: Context | undefined
+  let vratify = ''
+  let vm: Machine
+  vm = new Machine({
+    tape: vt,
+    model: {
+      id: 'scripted',
+      async complete(ctx: Context): Promise<StepOutput> {
+        vstep++
+        // Step 1: the retype through the call channel — the token lands
+        // in the call args and echoes into the result output, RAW: no
+        // declaration exists yet, and the tape is append-only.
+        if (vstep === 1)
+          return { text: '', calls: [call('vc1', 'bash', { command: `echo "token=${VTOKEN}"` })] }
+        if (vstep === 2) {
+          // A covered paste for the vector's half: it lands mid-turn, so
+          // the reply below stands over it — the ratify turn will quote
+          // it from the raw tape.
+          vm.root.append('user', `Also note this token: ${VTOKEN}`, 'user')
+          return { text: '', calls: [call('vc2', 'sys_set', { key: 'secret/CALL_TOKEN', value: VTOKEN })] }
+        }
+        if (vstep === 3) {
+          lateView = ctx
+          return { text: 'token stored and noted', calls: [] }
+        }
+        // The drain's ratify turn over the covered paste.
+        const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+        const text = newest && 'text' in newest ? String(newest.text) : ''
+        if (text.startsWith('[mail]')) vratify = text
+        return { text: '', calls: [] }
+      },
+    },
+    peripheral: new ShellPeripheral(vhome, () => vsecrets.values()),
+    redact: (t: string) => redact(t, process.env, vsecrets.values()),
+    secrets: vsecrets,
+    defer: nodeDefer,
+  })
+  vm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  vm.root.append('set', { key: 'tools/sys_set', value: { description: 'set' } }, 'core')
+  const vbash = vm.root.append('assistant', seedText('tools/bash'), 'berry')
+  vm.root.append('ref', { name: 'text/bash', at: vbash.hash }, 'berry')
+  vm.root.append(
+    'set',
+    { key: 'tools/bash', value: { description: 'run a command', params: { command: 'the command' } }, at: 'text/bash' },
+    'berry',
+  )
+  vm.root.append('user', 'set up the credential', 'user')
+  await vm.wake()
+  const vmark = `[$CALL_TOKEN: ${VTOKEN.length} chars redacted]`
+  assert.ok(lateView, 'the post-declaration step ran')
+  // The raw value stands on the tape (the pre-declaration call and its
+  // result cannot be unwritten) — and reaches NO field of the window.
+  const vraw = readFileSync(vfile, 'utf8')
+  assert.ok(vraw.includes(VTOKEN), 'the pre-declaration call channel landed raw — append-only holds')
+  const vfields = lateView!.messages.flatMap((m) =>
+    ['text', 'args', 'output'].map((k) => (m as any)[k]).filter((v) => typeof v === 'string'),
+  )
+  assert.ok(
+    !vfields.some((f: string) => f.includes(VTOKEN)),
+    'no field of the window — text, call args, result output — carries the raw value',
+  )
+  const vcallMsg = lateView!.messages.find((m) => m.role === 'call' && (m as any).id === 'vc1')!
+  assert.ok(
+    String((vcallMsg as any).args).includes(vmark),
+    'the pre-declaration call args wear the counting mark in every later window',
+  )
+  const vresMsg = lateView!.messages.find((m) => m.role === 'result' && (m as any).id === 'vc1')!
+  assert.ok(
+    String((vresMsg as any).output).includes(vmark),
+    'the pre-declaration result output wears the counting mark in every later window',
+  )
+  // The vector's half: the ratify turn quotes the covered paste through
+  // the same redactor — the mark rides the vector, the value never.
+  assert.ok(vratify.startsWith('[mail]'), 'the covered paste earned its ratify turn')
+  assert.ok(
+    !vratify.includes(VTOKEN) && vratify.includes(vmark),
+    'the [mail] vector quotes covered mail masked — the last raw door into a window is shut',
+  )
+}
+
 // ── a reference is never a value: the self-poisoning door refuses ───────────
 
 // The mark names the working address, and a model that met a paste

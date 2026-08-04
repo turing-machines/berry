@@ -12,6 +12,7 @@
     "cli": "node --env-file=.env main.ts",
     "setup": "npm install && npm --prefix app install",
     "smoke": "node tests/run.ts",
+    "arch": "node scripts/arch.ts",
     "eval": "node --env-file=.env eval/scenario.ts",
     "eval:tg": "node --env-file=.env eval/tg-bridge.ts",
     "typecheck": "tsc --noEmit"

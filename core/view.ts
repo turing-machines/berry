@@ -1,6 +1,7 @@
 import type { Block, Hash } from './block.ts'
 import { input } from './image.ts'
 import type { Args, Message, TapeReader } from './ports.ts'
+import type { Tape } from './tape.ts'
 
 /**
  * The view: the machine's MMU. Linearizes a branch of the unbounded tape into
@@ -50,10 +51,73 @@ export const BUDGETS: Budgets = {
   rewake: 30_000,
 }
 
+/**
+ * The re-wake backoff law: start at the base, double while the weather
+ * lasts, cap at 16× — ONE law for a line's re-wakes and the owed
+ * re-lands alike (two inline copies once stood, one tuning away from a
+ * machine that retries its mail and its deliveries on different clocks).
+ */
+export const backoff = (prior: number | undefined, base: number): number =>
+  Math.min(prior ? prior * 2 : base, base * 16)
+
 export const clip = (text: string, hash: Hash, budget: number): string =>
   text.length <= budget
     ? text
     : `${text.slice(0, budget)}\n… [clipped at ${budget} of ${text.length} chars — sys_read("${hash}", {from: ${budget}}) continues]`
+
+/**
+ * The unseen stretch of a line under the reactive law (§10): from `tip`
+ * down to the eye (exclusive) and the birth `site` (inclusive), newest
+ * first, with `below` an optional exclusive extra floor. THE one walk:
+ * mailOf segments the stretch into exchanges, a process's feed writes
+ * its input into stdin — a second walk is how divergence bugs are born
+ * (feed had grown its own, character for character, one drift away from
+ * a process and a model disagreeing on what is unseen).
+ */
+export const unseen = (
+  tape: Tape,
+  name: string,
+  tip: Hash | undefined,
+  site: Hash | undefined,
+  below?: Hash,
+): Block[] => {
+  const saw = tape.sawOf(name)
+  const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
+  const out: Block[] = []
+  for (const b of tape.chain(tip)) {
+    if (b.hash === below) break
+    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
+    out.push(b)
+    if (b.hash === site) break
+  }
+  return out
+}
+
+/**
+ * The words an args value actually SPEAKS as an opening — undefined when
+ * it says nothing: a provider-forced "{}" is a model that meant no args,
+ * and landing it as a message is a lie the reader answers ("it looks
+ * like you've sent an empty message", three times on the bridge tape).
+ * The one predicate for every opening — a call's seed, a spawn's first
+ * input, a resumed run's replay (three inline tests once stood).
+ */
+export const opens = (args: Args): string | undefined => {
+  const s = stringify(args)
+  return s && s !== '{}' ? s : undefined
+}
+
+/**
+ * A data block's face — the ONE spelling of a raw-bytes head, spoken
+ * wherever a projection must name bytes it does not inline (three
+ * inline copies once stood across the quote reader, the window and the
+ * eye's reread).
+ */
+export const dataHead = (
+  at: Hash,
+  by: string,
+  p: { size?: number; media?: string; name?: string },
+): string =>
+  `[${at} data by ${by}] ${p.size ?? '?'} bytes${p.media ? ` (${p.media})` : ''}${p.name ? ` ${p.name}` : ''}`
 
 /**
  * What a block SPEAKS when another block quotes it: a message its words, a
@@ -64,36 +128,11 @@ export const spoken = (tape: TapeReader, at: Hash): string | undefined => {
   const b = tape.get(at)
   if (!b) return undefined
   if (b.type === 'result') return String((b.payload as { output?: unknown })?.output ?? '')
-  if (b.type === 'data') {
-    const { size, media, name } = b.payload as { size?: number; media?: string; name?: string }
+  if (b.type === 'data')
     return (
-      tape.text(at) ??
-      `[${at} data by ${b.by}] ${size ?? '?'} bytes${media ? ` (${media})` : ''}${name ? ` ${name}` : ''}`
+      tape.text(at) ?? dataHead(at, b.by, b.payload as { size?: number; media?: string; name?: string })
     )
-  }
   return typeof b.payload === 'string' ? b.payload : undefined
-}
-
-/**
- * The settlement signature — the machine's own exit envelope: a user
- * block whose author is a run reporting its OWN end ("[process X
- * done/fault/ended] …"). A settlement is MAIL — it earns its turn like
- * any input — but it is never URGENCY: it reports work already
- * finished, so it cuts no running sync wait and stales no composed
- * reply. Before this reader every exit notice counted as a fresh word,
- * and the machine woke itself on its own echoes: a sleep-probe's wait
- * was cut by the corpse notice of the PREVIOUS probe, the cut degraded
- * the probe into a line whose own exit cut the next wait — twenty-five
- * degraded bash lines in one session, even a file edit degraded
- * mid-write (the probe-avalanche tape). One reader, like closes(): a
- * projection deciding settlement-ness by its own rule is how the
- * avalanche returns.
- */
-export const settles = (b: Block): boolean => {
-  if (b.type !== 'user') return false
-  const p = b.payload as { head?: unknown } | string | null
-  const head = typeof p === 'string' ? p : typeof p?.head === 'string' ? p.head : ''
-  return head.startsWith(`[process ${b.by} `)
 }
 
 /**
@@ -185,7 +224,7 @@ const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
     }
     return {
       role: 'data',
-      text: `[${b.hash} data by ${b.by}] ${size ?? '?'} bytes${media ? ` (${media})` : ''}${name ? ` ${name}` : ''}`,
+      text: dataHead(b.hash, b.by, { size, media, name }),
       ...(media ? { media } : {}),
       ...(blob ? { blob } : {}),
     }

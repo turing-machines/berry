@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native'
 
-import type { Block } from './machine'
+import type { Block } from './tape'
 import type { Screens } from './screens'
 import { Feed, type FeedHandle } from './feed'
 import { http } from './net'

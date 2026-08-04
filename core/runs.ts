@@ -1,10 +1,11 @@
 import type { Block, Hash } from './block.ts'
 import { fault } from './fault.ts'
 import { binding, closes, code, imageAt, input } from './image.ts'
-import type { Args, Defer, Peripheral, Pipe, Redactor } from './ports.ts'
+import { SETTLE_MS, type Args, type Defer, type Peripheral, type Pipe, type Redactor } from './ports.ts'
+import { exitEnvelope, type Exit } from './protocol.ts'
 import { bornTo } from './spawn.ts'
 import { Branch, type Tape } from './tape.ts'
-import { quoteText, spoken, stringify, type Budgets } from './view.ts'
+import { opens, quoteText, spoken, stringify, unseen, type Budgets } from './view.ts'
 
 /**
  * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
@@ -35,13 +36,6 @@ import { quoteText, spoken, stringify, type Budgets } from './view.ts'
  * timeout-kill class dies here: a slow build is degraded and watched,
  * never shot.
  */
-
-/**
- * The announcement's grace: first words deliver only once the run has
- * outlived a one-shot's exit — which follows its final words within one
- * settle window — so a command's output speaks once, through its exit.
- */
-const ANNOUNCE_MS = 300
 
 /** The coalesced-repeat statement — the one spelling both flush sites land. */
 const repeated = (n: number): string =>
@@ -318,11 +312,24 @@ export class Runs {
         const work = tape.get(at)
         const target = this.d.route(site)
         if (target !== null && work) {
+          // The ending is a tape fact, re-read as laid: a fault
+          // certificate (the ref's own target — a crash's biography IS
+          // its fault) re-delivers quoting the corpse's last words when
+          // it spoke them, or a crash-then-resume would bury the
+          // traceback the live machine had surfaced; an ended
+          // certificate (the ref's own first parent — the ref itself
+          // binds the finished words) re-delivers the act's ending,
+          // never "done"; bare last words re-deliver as done. ONE
+          // composer (exitEnvelope) spells all of it, shared with
+          // close().
           const failed = work.type === 'result' && (work.payload as { fault?: unknown })?.fault === true
-          // A died run re-delivers the way it first delivered: quoting
-          // its last words when it spoke them — the same reader close()
-          // wrote by, or a crash-then-resume would bury the traceback
-          // the live machine had surfaced.
+          const p0 = ref.parents[0] ? tape.get(ref.parents[0]) : undefined
+          const cert =
+            p0?.type === 'result' &&
+            String((p0.payload as { id?: unknown })?.id ?? '') === name &&
+            (p0.payload as { fault?: unknown })?.fault !== true
+              ? p0
+              : undefined
           let words: Hash | undefined
           if (failed)
             for (const b of tape.chain(at)) {
@@ -333,17 +340,20 @@ export class Runs {
               if (b.hash === site) break
             }
           const reason = String((work.payload as { output?: unknown })?.output ?? '')
-          const payload = failed
-            ? words
-              ? { head: `[process ${name} fault] ${reason} — its last words:` }
-              : `[process ${name} fault] ${reason} — it never spoke`
-            : work.type === 'assistant'
-              ? { head: `[process ${name} done]` }
-              : `[process ${name} done] (no output)`
-          this.d.land(target, payload, name, failed && words ? words : work.hash)
+          const exit: Exit = failed
+            ? { kind: 'fault', reason, spoke: !!words }
+            : cert
+              ? { kind: 'ended', reason: String((cert.payload as { output?: unknown })?.output ?? '') }
+              : { kind: 'done', spoke: work.type === 'assistant' }
+          // The head retires FIRST so the landed hook can pay the
+          // register; a delivery the store still refuses keeps the debt
+          // for the next start — at least once, never a lost reply.
+          tape.dropHead(name)
+          this.d.land(target, exitEnvelope(name, exit), name, failed && words ? words : work.hash)
+        } else {
+          tape.dropRun(name)
+          tape.dropHead(name)
         }
-        tape.dropRun(name)
-        tape.dropHead(name)
         resumed.push(name)
         continue
       }
@@ -396,14 +406,9 @@ export class Runs {
     const { tape } = this.d
     const run = this.byName.get(name)
     if (!run?.pipe) return
-    const saw = tape.sawOf(name)
-    const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
-    const pending: Block[] = []
-    for (const b of tape.chain(run.branch.tip)) {
-      if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
-      if (input(b, name)) pending.push(b)
-      if (b.hash === run.site) break
-    }
+    // THE one walk (unseen): a process and a model must never disagree
+    // on what a line's unseen stretch is.
+    const pending = unseen(tape, name, run.branch.tip, run.site).filter((b) => input(b, name))
     if (!pending.length) return
     pending.reverse()
     // The write IS the delivery, and the eye advances with it: a process
@@ -475,9 +480,8 @@ export class Runs {
     // The args echo is the RECORD of the ask (the bytes travel as argv and
     // $ARGS); an empty ask records nothing — a bare "{}" block is noise on
     // the eternal tape (three of them on the tg-bridge tape), not an ask.
-    const opening = stringify(r.args)
-    if (run.branch.tip === run.site && opening && opening !== '{}')
-      run.branch.append('user', opening, r.by)
+    const opening = opens(r.args)
+    if (run.branch.tip === run.site && opening) run.branch.append('user', opening, r.by)
     if (run.name && !tape.sawOf(run.name)) tape.setSaw(run.name, this.eyeAt(run))
     this.live.add(run)
     if (run.name) this.byName.set(run.name, run)
@@ -528,7 +532,7 @@ export class Runs {
             run.frameAt = b.hash
             if (!run.frame) {
               const name = run.name
-              run.frame = this.d.defer(ANNOUNCE_MS, () => {
+              run.frame = this.d.defer(SETTLE_MS, () => {
                 run.frame = undefined
                 if (!run.exited && !run.ended && !run.flood)
                   this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, run.frameAt!)
@@ -540,12 +544,13 @@ export class Runs {
           } else if (run.detached && run.name && run.chunks === 1) {
             // The ANNOUNCEMENT: the first settled words of a run that
             // keeps running deliver — a daemon's "ready" reaches its
-            // spawner without a poll. The grace lets a one-shot's exit
-            // outrun it and speak for the same words instead: one
-            // envelope, never two.
+            // spawner without a poll. The grace (one settle window, the
+            // pipe contract's own number) lets a one-shot's exit outrun
+            // it and speak for the same words instead: one envelope,
+            // never two.
             const name = run.name
             const at = b.hash
-            run.announce = this.d.defer(ANNOUNCE_MS, () => {
+            run.announce = this.d.defer(SETTLE_MS, () => {
               if (!run.exited && !run.ended && !run.flood)
                 this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, at)
             })
@@ -638,6 +643,7 @@ export class Runs {
         }
         if (b.hash === run.site) break
       }
+      let at = run.branch.tip ?? run.site
       if (died) {
         // The call manifest rides the corpse: which convention the args
         // arrived in is exactly what a usage-fault reader needs to see.
@@ -647,27 +653,35 @@ export class Runs {
           { id: name, name: run.given, output: `${reason ?? 'died'}${how}`, fault: true },
           name,
         )
+        // A crash's biography IS its fault: the closing ref binds it.
+        at = run.branch.tip ?? run.site
+      } else if (run.ended) {
+        // The ending certificate: an act's ending is a tape fact like a
+        // fault's, laid as the closing ref's own first parent — a crash
+        // between the closing and the delivery re-delivers the TRUE
+        // ending (resume once knew no ended, and a killed run
+        // re-delivered as done). The ref still binds the finished WORDS:
+        // a name answers its biography, never a bureaucratic notice.
+        run.branch.append('result', { id: name, name: run.given, output: reason }, name)
       }
-      const at = run.branch.tip ?? run.site
       run.branch.append('ref', { name, at }, name)
       tape.dropHead(name)
       const target = this.d.route(run.site)
       if (target !== null) {
         // A clean exit that still carries a reason (a survivor killed
         // with the group) states it on the envelope — the ending never
-        // swallows what the peripheral knows.
-        const payload = died
-          ? words
-            ? { head: `[process ${name} fault] ${reason ?? 'died'} — its last words:` }
-            : `[process ${name} fault] ${reason ?? 'died'} — it never spoke`
+        // swallows what the peripheral knows. ONE composer spells it
+        // (exitEnvelope) for this writer and resume()'s alike. The run
+        // register clears when the delivery LANDS (the landed hook) —
+        // never here: a store that refused the quote leaves the debt
+        // standing for the re-land, or for the next start's resume().
+        const exit: Exit = died
+          ? { kind: 'fault', reason: reason ?? 'died', spoke: !!words }
           : run.ended
-            ? `[process ${name} ended] ${reason}`
-            : run.chunks
-              ? { head: `[process ${name} done]${reason ? ` ${reason}` : ''}` }
-              : `[process ${name} done] ${reason ?? '(no output)'}`
-        this.d.land(target, payload, name, died && words ? words : at)
-      }
-      tape.dropRun(name)
+            ? { kind: 'ended', reason: reason ?? run.ended }
+            : { kind: 'done', reason, spoke: !!run.chunks }
+        this.d.land(target, exitEnvelope(name, exit), name, died && words ? words : at)
+      } else tape.dropRun(name)
     } catch {
       return
     }

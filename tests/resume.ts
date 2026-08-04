@@ -67,6 +67,30 @@ mkdirSync(work, { recursive: true })
   // line signed itself finished — resume re-delivers, never re-runs.
   dbr.append('ref', { name: 'done-proc', at: dout.hash }, 'done-proc')
 
+  // A KILLED run's debt: the ending certificate (the result the close
+  // lays for an act's ending, mirror of the fault certificate) rides as
+  // the closing ref's own first parent — the ref itself binds the
+  // finished words, a name answers its biography — and the crash cut
+  // only the delivery. resume re-reads the certificate and re-delivers
+  // the TRUE ending: it once knew no ended, and a killed run
+  // re-delivered as "done".
+  const ksite = rmain.append(
+    'call',
+    { id: 'spK', name: 'sys_spawn', args: JSON.stringify({ at: 'text/sh', name: 'killed-proc' }) },
+    'berry',
+  )
+  rmain.append('ref', { name: 'killed-proc', at: ksite.hash }, 'berry')
+  rt.setRun('killed-proc', ksite.hash)
+  const kbr = new Branch(rt, ksite.hash, 'killed-proc')
+  kbr.append('user', '{}', 'berry')
+  const kwork = kbr.append('assistant', 'polling…', 'killed-proc')
+  kbr.append(
+    'result',
+    { id: 'killed-proc', name: 'text/sh', output: 'ended by sys_kill' },
+    'killed-proc',
+  )
+  kbr.append('ref', { name: 'killed-proc', at: kwork.hash }, 'killed-proc')
+
   // A DEGRADED call's leash: the site is the TOOL's own call block — no
   // sys_spawn anywhere — and resume derives the text from the site itself:
   // the tool name in the payload, the table folded at the site.
@@ -140,7 +164,7 @@ mkdirSync(work, { recursive: true })
   })
   assert.deepEqual(
     rm.resume().sort(),
-    ['deg-proc', 'done-proc', 'redo-proc', 'shared'],
+    ['deg-proc', 'done-proc', 'killed-proc', 'redo-proc', 'shared'],
     'registered runs re-open at start — spawned and degraded leashes alike',
   )
   await rm.settled()
@@ -182,9 +206,21 @@ mkdirSync(work, { recursive: true })
 
   // The paid runs closed their lines: heads retired, names re-bound.
   assert.ok(
-    !reborn.heads.has('redo-proc') && !reborn.heads.has('done-proc') && !reborn.heads.has('deg-proc'),
+    !reborn.heads.has('redo-proc') &&
+      !reborn.heads.has('done-proc') &&
+      !reborn.heads.has('deg-proc') &&
+      !reborn.heads.has('killed-proc'),
     'delivered runs hold no heads',
   )
+  // The killed run's re-delivery wears its TRUE ending — the certificate
+  // spoke, one composer spelled it, "done" never lied about a kill.
+  const kdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'killed-proc')!
+  assert.equal(
+    kdel.payload,
+    '[process killed-proc ended] ended by sys_kill',
+    'a killed run re-delivers as ended — the certificate outlives the crash',
+  )
+
   const ddel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'done-proc')!
   assert.equal(ddel.payload.head, '[process done-proc done]')
   assert.equal(

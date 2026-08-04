@@ -2,7 +2,7 @@ import type { Block, Hash } from './block.ts'
 import { Delivery } from './delivery.ts'
 import { Eye } from './eye.ts'
 import { Fault, fault } from './fault.ts'
-import { code, content, foldImage, imageAt, input, resolve, visibleTo, type Entry, type Table } from './image.ts'
+import { code, content, foldImage, imageAt, input, visibleTo, type Entry, type Table } from './image.ts'
 import type {
   BlobStore,
   Call,
@@ -15,12 +15,12 @@ import type {
   ToolDecl,
   Trace,
 } from './ports.ts'
-import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, secretReference } from './protocol.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, secretReference, settles } from './protocol.ts'
 import { Runs } from './runs.ts'
 import { bornTo, spawn, type SpawnDeps } from './spawn.ts'
 import { SYSTOOL_NAMES, envName, freshNote, secretValue, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, messages, settles, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, argsOf, backoff, messages, opens, spoken, stringify, tryParse, unseen, type Budgets } from './view.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -65,8 +65,6 @@ export type MachineDeps = {
   secrets?: SecretStore
   trace?: Trace
   budgets?: Partial<Budgets>
-  /** The reset vector: the fixed name of the line opened at power-on. */
-  root?: string
 }
 
 export class Machine {
@@ -177,8 +175,11 @@ export class Machine {
     // The reset vector (§8): open the line at the fixed name, like a CPU
     // fetching from a fixed address at power-on. Opening is not birth —
     // the line is stepped only once a standing prefix lies on it, and
-    // laying one is the seed's act (boot), readable on the tape.
-    const rootName = deps.root ?? 'berry'
+    // laying one is the seed's act (boot), readable on the tape. The
+    // name is FIXED, not a knob: the seed's own cell key (system/berry)
+    // already speaks it, and a knob nobody turns is a lie about what
+    // varies.
+    const rootName = 'berry'
     this.root = new Branch(deps.tape, deps.tape.heads.get(rootName), rootName)
 
     this.eye = new Eye({
@@ -203,9 +204,15 @@ export class Machine {
       stepped: (line) => !this.closing.has(line) && this.stepped(line),
       running: (line) => this.runs.alive(line),
       done: (branch) => this.gestured.add(branch),
-      open: (line) => this.mailOf(line, this.tape.heads.get(line)).open,
-      over: (line) => this.mailOf(line, this.tape.heads.get(line)).over,
-      spoke: (branch) => this.voiced.has(branch),
+      ratify: (branch) => {
+        // The bare gesture's one question, answered from THE mail reader
+        // and the turn's own voice: an open ask outranks everything, a
+        // turn that already spoke has its answer standing, covered mail
+        // with no words this turn is the one ratifiable state.
+        const line = branch.name ?? rootName
+        const { open, over } = this.mailOf(line, this.tape.heads.get(line))
+        return open ? 'open' : this.voiced.has(branch) ? 'spoke' : over ? 'covered' : 'none'
+      },
     }
     this.runs = new Runs({
       tape: deps.tape,
@@ -226,6 +233,12 @@ export class Machine {
       closing: (n) => this.closing.has(n),
       stepped: (n) => this.stepped(n),
       wake: (n) => void this.wake(n),
+      // The exit-debt payment: only a CLOSED run's delivery clears its
+      // register — a live run's head still stands, and its streamed
+      // chunks must never eat the leash.
+      landed: (n) => {
+        if (!this.tape.heads.has(n)) this.tape.dropRun(n)
+      },
     })
     this.spawnDeps = {
       tape: deps.tape,
@@ -309,18 +322,25 @@ export class Machine {
   private scrubbed<M>(view: M[]): M[] {
     // One redactor pass over the whole view, not one per message — the
     // credential scan re-reads a mutable environment every call, so the
-    // call count is the cost. NUL never occurs in a block's text or in a
-    // credential, so the seam survives the scrub intact.
-    const texted = (view as Array<{ text?: unknown }>).filter((m) => typeof m.text === 'string')
-    if (!texted.length) return view
-    const joined = texted.map((m) => m.text as string).join('\u0000')
+    // call count is the cost. EVERY model-visible field passes: text,
+    // call args, result output (the materialized quote rides there) — a
+    // scrub that covered only .text re-served a pre-declaration retype
+    // through the call channel forever, while the same value in prose
+    // was masked. NUL never occurs in a block's text or in a credential,
+    // so the seam survives the scrub intact.
+    const slots: Array<{ m: Record<string, unknown>; key: string }> = []
+    for (const m of view as Array<Record<string, unknown>>)
+      for (const key of ['text', 'args', 'output'])
+        if (typeof m[key] === 'string') slots.push({ m, key })
+    if (!slots.length) return view
+    const joined = slots.map((s) => s.m[s.key] as string).join('\u0000')
     const red = this.redact(joined)
     if (red !== joined) {
       const parts = red.split('\u0000')
       // The seam count is the correctness proof; a redactor that ever ate
       // one would misfile every text after it — fall back to the slow walk.
-      if (parts.length === texted.length) parts.forEach((t, i) => (texted[i]!.text = t))
-      else for (const m of texted) m.text = this.redact(m.text as string)
+      if (parts.length === slots.length) parts.forEach((t, i) => (slots[i]!.m[slots[i]!.key] = t))
+      else for (const s of slots) s.m[s.key] = this.redact(s.m[s.key] as string)
     }
     return view
   }
@@ -426,18 +446,10 @@ export class Machine {
     tip: Hash | undefined,
     below?: Hash,
   ): { pending: boolean; mail: Block[]; open: boolean; over: boolean; buried: boolean } {
-    const site = this.siteOf(name)
-    const saw = this.tape.sawOf(name)
-    const sawAt = saw ? (this.tape.indexOf(saw) ?? -1) : -1
-    const stretch: Block[] = []
-    let pending = false
-    for (const b of this.tape.chain(tip)) {
-      if (b.hash === below) break
-      if ((this.tape.indexOf(b.hash) ?? 0) <= sawAt) break
-      stretch.push(b)
-      if (input(b, name) || (b.type === 'result' && b.payload?.fault === true)) pending = true
-      if (b.hash === site) break
-    }
+    const stretch = unseen(this.tape, name, tip, this.siteOf(name), below)
+    const pending = stretch.some(
+      (b) => input(b, name) || (b.type === 'result' && b.payload?.fault === true),
+    )
     stretch.reverse()
     const m0 = stretch.findIndex((b) => input(b, name))
     let mEnd = m0
@@ -695,8 +707,12 @@ export class Machine {
           // The machine's question rides every view of the turn it was
           // decided for — stated at the point of use, never left in
           // standing law alone (the same move as CALL_PROTOCOL). The
-          // budget meter lands last: the freshest line is the gauge.
-          if (vector) view.push({ role: 'user', text: vector })
+          // vector QUOTES the mail from the raw tape, so it passes the
+          // redactor like every other look — scrubbed at each push, not
+          // at construction, so a secret declared mid-turn masks in the
+          // remaining steps too. The budget meter lands last: the
+          // freshest line is the gauge.
+          if (vector) view.push({ role: 'user', text: this.redact(vector) })
           if (note) view.push({ role: 'user', text: note })
           return {
             system: this.redact([...img.system.values()].join('\n\n')),
@@ -762,7 +778,7 @@ export class Machine {
   private rewake(line: string): void {
     const prior = this.rewakes.get(line)
     prior?.cancel()
-    const delay = Math.min(prior ? prior.delay * 2 : this.budgets.rewake, this.budgets.rewake * 16)
+    const delay = backoff(prior?.delay, this.budgets.rewake)
     this.rewakes.set(line, { cancel: this.defer(delay, () => void this.wake(line)), delay })
   }
 
@@ -1001,7 +1017,15 @@ export class Machine {
     signal?: AbortSignal,
     fresh?: () => boolean,
   ): Promise<string> {
-    const args = (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>
+    // THE charitable args reader (argsOf), at the dispatch too: JSON is
+    // read as written, and what does not parse IS the ask — a truncated
+    // or bare-words args once dropped silently to {}, the very class
+    // argsOf exists to kill. Gestures reading named params off a scalar
+    // fault with their teaching text; a tool receives the words themselves.
+    const args = argsOf(call.args ? (tryParse(call.args) ?? call.args) : {}) as Record<
+      string,
+      unknown
+    >
     // A SECRET MOVES OFF THE RECORD BEFORE THE RECORD IS WRITTEN: the
     // one act whose call block must not carry its own args — the value a
     // sys_set("secret/…") introduces is exactly what may never land, and
@@ -1023,8 +1047,16 @@ export class Machine {
           call = { ...call, args: JSON.stringify({ ...args, value: redactionMark(name, value.length) }) }
       }
     }
-    const site = caller.append('call', { id: call.id, name: call.tool, args: call.args }, by)
-    this.trace.call?.(depth, call.tool, (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>)
+    // The call block is the FOURTH door onto the tape (user input, tool
+    // output and the model's landing words are the other three): args are
+    // the model's own words, and a declared credential retyped into them
+    // must land as the mark, never the value.
+    const site = caller.append(
+      'call',
+      { id: call.id, name: call.tool, args: call.args ? this.redact(call.args) : call.args },
+      by,
+    )
+    this.trace.call?.(depth, call.tool, args)
 
     let out = ''
     let isFault = false
@@ -1201,10 +1233,10 @@ export class Machine {
     // step answers (the spawn learned this law first; the call's opening
     // obeys the same one).
     if (callee.tip === site) {
-      const said = stringify(args)
+      const said = opens(args)
       callee.append(
         'user',
-        said && said !== '{}' ? said : '[called with no args — the tool text itself is the ask]',
+        said ? this.redact(said) : '[called with no args — the tool text itself is the ask]',
         by,
       )
     }

@@ -281,11 +281,18 @@ Text runs one of two ways — same resolution, same args, different start:
   named line, watchable live by name.
 
 **Addresses.** An address is a line name (its live head), a durable name, a
-cell key, or a block hash — resolved in that order, by one resolver
-everywhere: the head shadows the birth name, the live thing wins, and a
-cell key names its nearest living set block. A NAME follows its ref at
-every call — re-binding upgrades what runs; a HASH pins one text forever.
-The address a cell carries is kept exactly as its author gave it.
+cell key, or a block hash. TWO readers answer it, split by what asks — the
+split is law, not accident. A GESTURE reads the live world (`resolve`:
+head, then name, then cell, then hash — `sys_read` watches a line,
+`sys_out` speaks to it; the live thing wins). Anything that LOADS TEXT to
+run or fold (`content`/`resolveAt`) follows deliberate refs only — never a
+line's head: a birth ref binds a name to its own SITE and a closing to its
+finished words — biography, not meaning — so a head-lookup over a lived
+name would serve the line's newest words as its law (the bridge tape: an
+agent named after its code, and its law flickered into its own last
+reply). A NAME follows its ref at every call — re-binding upgrades what
+runs; a HASH pins one text forever. The address a cell carries is kept
+exactly as its author gave it.
 
 ### The image at an address
 
@@ -396,8 +403,8 @@ instrument — content on the tape, never core.
 | `sys_ref(name, at?)` | Binds a durable name to a block; bare, it names the newest block its caller produced. | How is anything kept? A name outlives the window. |
 | `sys_read(at, depth?, from?)` | Returns block content or a walk of its history, paged. | How is anything recovered? Any block, however far outside the window. |
 | `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. The `secret/<NAME>` region is the environment's door: the machine moves the value OFF the record before the call block lands — the tape keeps only the counting mark (`[$NAME: 46 chars redacted]` — evidence that many live chars stood there, never a placeholder), `$NAME` stands in the environment of every call and process, and any window of the value redacts wherever it later appears. | How does the fixed part change? The one path from output back into the image — and the one door a secret enters by. |
-| `sys_spawn(at, args?, name?, deliver?, tools?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; `"here"` or a living line's name — there, and NAMING a target subscribes it to a process: every settled output streams as a message, the push channel a daemon is built on). `tools` grants a born agent names from the caller's OWN table, atomically at birth — the ack states the table it was born with. | How does a step begin without a caller waiting? |
-| `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. Bare, the gesture stays charitably read as "I am done": an endable line ends itself at this turn — the final reply still delivers, and no completion follows the farewell; on the ROOT, which no gesture ends (the reset vector must keep naming a steppable line), the turn alone ends — and never over unanswered mail: done-ness never buries an ask, the silence law in gesture form. | How does a life end? Only by an act — silence is waiting, never death. |
+| `sys_spawn(at, args?, name?, deliver?, tools?, proof?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; `"here"` or a living line's name — there, and NAMING a target subscribes it to a process: every settled output streams as a message, the push channel a daemon is built on). `tools` grants a born agent names from the caller's OWN table, atomically at birth — the ack states the table it was born with. `proof` hands the callee its finish line — the covenant §10 states. | How does a step begin without a caller waiting? |
+| `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. Bare, the gesture stays charitably read: an endable line ends its life at this turn — the final reply still delivers; a called tool's bare gesture ends its call alone; on the ROOT, which no gesture ends (the reset vector must keep naming a steppable line), it is the EMPTY REPLY in sayable form — lawful exactly where the empty reply would ratify: covered mail stands and this turn laid no words of its own — there it acks RATIFIED and ends the turn. Anywhere else it is a no-op that TEACHES — over an open ask it points back at the ask (done-ness never buries an ask, the silence law in gesture form), over the turn's own fresh reply it names the reply as what answers — and the turn RUNS ON: a reply without calls is the one ending, all by itself, and the bare gesture is never rewarded as a terminator (rewarding it once trained a farewell habit no law has). | How does a life end? Only by an act — silence is waiting, never death. |
 | `sys_in(from, media?)` | Brings bytes in: appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
 | `sys_out(at\|text, to)` | Writes content out to a peripheral address — or into a living line: `to` naming one lands it there as input, and whatever reads the line receives it. One source per call: `at` for a block on the tape (landed as a quote), `text` for new words that exist nowhere yet (landed inline — the anti-copy law's own clause). | How does content leave the tape, equally outside any context? |
 
@@ -694,6 +701,18 @@ reads the caller's intent and never faults: only a LIVING line's name is
 untouchable — it is qualified with the site, and the ack states the name
 that stands — while a closed line's durable name re-binds: the respawn is
 the name's next incarnation, the same law every ref lives by.
+
+**The proof covenant.** `sys_spawn` may hand the callee its finish line —
+`proof`: an address the machine ITSELF runs at the line's closing. "Done"
+is a claim, and the claim's check belongs to the moment it is made — the
+closing, never the birth — so the covenant's one home is the birth
+certificate (the spawn call's own args), read back at the death. The proof
+is an ordinary spawn of the declared address; its verdict lands on the
+same route as the ending. A proof that cannot run delivers its ABSENCE as
+a statement naming what the claim is now worth — the line's work stands
+UNCHECKED, and the reader decides what unchecked work is worth believing:
+work "verified" by nothing failing is the state this covenant exists to
+kill.
 
 Quiescence (`settled`) is when no process still owes its exit and every
 mailbox is drained;

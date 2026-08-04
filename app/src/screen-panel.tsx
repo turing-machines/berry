@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 
-import type { Block } from './machine'
+import type { Block } from './tape'
 import { quoteText } from '../../core/view.ts'
 import { Feed } from './feed'
-import { tapeView } from './machine'
+import { tapeView } from './tape'
 import { Row } from './rows'
 import Surface, {
   inline,

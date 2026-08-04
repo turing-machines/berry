@@ -10,7 +10,7 @@ import {
 import { PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from 'react-native-svg'
 
-import type { Block } from './machine'
+import type { Block } from './tape'
 import type { Screens } from './screens'
 import { TYPE, laneColor, summary } from './tape-glyphs'
 import { C, mono } from './theme'

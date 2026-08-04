@@ -2,7 +2,7 @@ import type { Hash } from './block.ts'
 import { input } from './image.ts'
 import type { BlobStore, Message, TapeReader } from './ports.ts'
 import type { Branch } from './tape.ts'
-import type { Budgets } from './view.ts'
+import { dataHead, type Budgets } from './view.ts'
 
 /**
  * The eye: what bytes a step actually carries. This module hides ONE
@@ -92,7 +92,7 @@ export class Eye {
       const bytes = blobs.load(blob)
       if (bytes === undefined) continue
       seen.add(blob)
-      const head = `[${hash} data by ${b.by}] ${size ?? '?'} bytes (${media})${name ? ` ${name}` : ''}`
+      const head = dataHead(hash, b.by, { size, media, name })
       if (bytes.length > budget) {
         // An explicit ask deserves the answer stated: the head returns,
         // the bytes did not fit beside what is already in the eye.

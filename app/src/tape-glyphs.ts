@@ -1,6 +1,6 @@
 import { alive } from '../../core/image.ts'
 import { quoteText } from '../../core/view.ts'
-import { tapeView, type Block } from './machine'
+import { tapeView, type Block } from './tape'
 
 /**
  * The tape's shared lexicon: the type marks and colors, the lane palette,

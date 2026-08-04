@@ -18,11 +18,10 @@ import { FsRegisterStore } from '../adapters/registers.ts'
 import { sha256 } from '../adapters/sha256.ts'
 import { resetTape } from '../adapters/reset.ts'
 import { ShellPeripheral } from '../adapters/shell.ts'
-import { SYSTOOL_NAMES } from '../core/systools.ts'
 import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { STOCK_SEED, materializeSeed, readSeed } from '../adapters/seed.ts'
-import { SYSTOOLS, boot } from '../core/genesis.ts'
+import { boot } from '../core/genesis.ts'
 import { foldImage, imageAt } from '../core/image.ts'
 import { closes } from '../core/image.ts'
 import { BUDGETS, messages } from '../core/view.ts'
@@ -384,14 +383,10 @@ assert.ok(seeded >= 2, 'genesis seeds the systools and the disk seed')
 // register: which lines the machine steps is derived from the tape.
 assert.ok(tape.heads.has('berry'), 'the root line stands at the reset vector')
 
-// The machine's own gestures are stated twice — the genesis cells and the
-// dispatch set — and the two statements are ONE list, pinned: a gesture
-// unseeded, or a seeded dead key, ships the moment they drift.
-assert.deepEqual(
-  Object.keys(SYSTOOLS).sort(),
-  [...SYSTOOL_NAMES].sort(),
-  'genesis seeds exactly the gestures dispatch knows',
-)
+// The machine's own gestures are ONE list by construction: SYSTOOL_NAMES
+// derives from the genesis cells' keys — a drift between the seeded
+// interfaces and the dispatch set is unconstructible, and every gesture's
+// behavior is witnessed by the suites that call it.
 assert.ok(
   tape.blocks.some((b) => b.type === 'set' && b.by === 'core' && b.payload?.key === 'system/berry'),
   "the root's birth is a block ON the tape — the seed's system cell",
@@ -1312,5 +1307,24 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   assert.ok(cy.tools['c1'] && cy.tools['c2'], 'the fold terminates and both cells stand')
 }
 
+// ── a handle never moves a head: opening lays it, only steps advance it ─────
+
+// The head is the only mutable thing, and it moves by the line's own
+// steps alone — yet the Branch constructor once re-pointed an existing
+// head to whatever tip the handle was built with: every stale-tipped
+// handle a silent rewind. Opening a NEW line lays its head; a second
+// handle with an older tip changes nothing and reads the live head.
+{
+  const hfile = join(dir, 'head-guard.jsonl')
+  const ht = new Tape(new JsonlStore(hfile), sha256, new FsRegisterStore(hfile + '.regs'))
+  const hb = new Branch(ht, undefined, 'guarded')
+  const first = hb.append('user', 'one', 'user')
+  const second = hb.append('user', 'two', 'user')
+  new Branch(ht, first.hash, 'guarded')
+  assert.equal(ht.heads.get('guarded'), second.hash, 'a stale-tipped handle moves no head')
+  const opened = new Branch(ht, first.hash, 'opened')
+  assert.equal(ht.heads.get('opened'), first.hash, 'opening a new line lays its head')
+  void opened
+}
 
 rmSync(dir, { recursive: true, force: true })

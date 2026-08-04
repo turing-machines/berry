@@ -87,6 +87,17 @@ export const redactionMark = (name: string, chars: number): string =>
   `[$${name}: ${chars} chars redacted]`
 
 /**
+ * The redaction window: any printed window of a value at least this
+ * long IS the secret leaking — shorter shreds carry too little entropy
+ * to redact without mangling innocent text, and a value shorter than
+ * the window is not redactable at all. One constant beside the mark it
+ * feeds: the redactor scrubs by it, and the secret gesture states the
+ * unscrubable case AT THE ACT (an adapter constant and a core literal 8
+ * had to agree by luck before).
+ */
+export const REDACTION_WINDOW = 8
+
+/**
  * A REFERENCE is never a value — the mark's converse, read wherever a
  * "secret value" arrives. A model that met a scrubbed paste holds only
  * the projection, and what it reaches for is the working address the
@@ -130,3 +141,50 @@ export const deliveryHead = (name: string, faults: number, alive: boolean): stri
         faults ? `${faults} call${faults === 1 ? '' : 's'} faulted this turn; ` : ''
       }the line WAITS: it acts again only when input lands on it]`
     : `[${name}]`
+
+/**
+ * How a process ended — the facts the close records on the tape and a
+ * crash-then-resume re-reads: a fault (the exit's own cause, quoting the
+ * corpse's last words when it spoke), a lawful ending by an act
+ * (sys_kill), or done. ONE composer spells the envelope for both
+ * writers — close() at the live exit and resume()'s re-delivery — so the
+ * spelling cannot diverge (it had: resume knew no ended, and a killed
+ * run whose crash split the closing from the delivery re-delivered as
+ * done — a lie about how it ended).
+ */
+export type Exit =
+  | { kind: 'fault'; reason: string; spoke: boolean }
+  | { kind: 'ended'; reason: string }
+  | { kind: 'done'; reason?: string; spoke: boolean }
+
+export const exitEnvelope = (name: string, exit: Exit): string | { head: string } =>
+  exit.kind === 'fault'
+    ? exit.spoke
+      ? { head: `[process ${name} fault] ${exit.reason} — its last words:` }
+      : `[process ${name} fault] ${exit.reason} — it never spoke`
+    : exit.kind === 'ended'
+      ? `[process ${name} ended] ${exit.reason}`
+      : exit.spoke
+        ? { head: `[process ${name} done]${exit.reason ? ` ${exit.reason}` : ''}` }
+        : `[process ${name} done] ${exit.reason ?? '(no output)'}`
+
+/**
+ * The settlement signature — the exit envelope's ONE reader, beside its
+ * one composer: a user block whose author is a run reporting its OWN
+ * end. A settlement is MAIL — it earns its turn like any input — but it
+ * is never URGENCY: it reports work already finished, so it cuts no
+ * running sync wait and stales no composed reply. Before this reader
+ * every exit notice counted as a fresh word, and the machine woke
+ * itself on its own echoes: a sleep-probe's wait was cut by the corpse
+ * notice of the PREVIOUS probe, the cut degraded the probe into a line
+ * whose own exit cut the next wait — twenty-five degraded bash lines in
+ * one session, even a file edit degraded mid-write (the probe-avalanche
+ * tape). One reader, like closes(): a projection deciding
+ * settlement-ness by its own rule is how the avalanche returns.
+ */
+export const settles = (b: Block): boolean => {
+  if (b.type !== 'user') return false
+  const p = b.payload as { head?: unknown } | string | null
+  const head = typeof p === 'string' ? p : typeof p?.head === 'string' ? p.head : ''
+  return head.startsWith(`[process ${b.by} `)
+}

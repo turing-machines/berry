@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import { alive } from '../../core/image.ts'
-import type { Block } from './machine'
+import type { Block } from './tape'
 import { http } from './net'
 import { Md } from './markdown'
 import type { Screen } from './screens'

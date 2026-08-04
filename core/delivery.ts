@@ -1,7 +1,8 @@
 import type { Hash } from './block.ts'
 import type { Defer } from './ports.ts'
+import { deliverAt } from './spawn.ts'
 import { Branch, type Tape } from './tape.ts'
-import { tryParse, type Budgets } from './view.ts'
+import { backoff, type Budgets } from './view.ts'
 
 /**
  * Where a reply lands — routing and the owed re-land. This module hides
@@ -28,6 +29,15 @@ export type DeliveryDeps = {
   stepped(name: string): boolean
   /** Wake the receiving line — the delivery landed at the act. */
   wake(name: string): void
+  /**
+   * The delivery is ON the tape: the sender's exit debt, if any, is
+   * paid. The run register clears HERE, never at the close — a store
+   * that refused the quote left the debt standing, and a crash in that
+   * window must find the register for resume() to pay (the close once
+   * dropped it unconditionally while land() swallowed the refusal into
+   * RAM: a lost delivery with no debt).
+   */
+  landed(by: string): void
 }
 
 export class Delivery {
@@ -58,22 +68,12 @@ export class Delivery {
    */
   route(site: Hash): string | null {
     const { tape } = this.d
-    const call = tape.get(site)
-    // Routing is the spawn's OWN word (at, name, deliver) and only a
-    // sys_spawn site carries it: a degraded call's site holds the TOOL's
-    // args, where a parameter named "deliver" is the tool's business and
-    // must never hijack the delivery — the same shape test resume()
-    // derives by.
-    const p = call?.payload as { name?: unknown; args?: unknown } | undefined
-    const a =
-      p?.name === 'sys_spawn'
-        ? (tryParse(String(p.args ?? '')) as Record<string, unknown> | string | null)
-        : null
-    const d = a && typeof a === 'object' && !Array.isArray(a) ? a.deliver : undefined
+    // Routing is the spawn's OWN word, read by THE deliver reader
+    // (deliverAt) — the same one bornTo re-arms the stream by.
+    const d = deliverAt(tape, site)
     if (d === 'none') return null
-    if (typeof d === 'string' && d && d !== 'here')
-      return tape.heads.has(d) && !this.d.closing(d) ? d : this.d.root
-    const by = call?.by
+    if (d && d !== 'here') return tape.heads.has(d) && !this.d.closing(d) ? d : this.d.root
+    const by = tape.get(site)?.by
     return by && !this.d.closing(by) && this.d.stepped(by) ? by : this.d.root
   }
 
@@ -91,6 +91,7 @@ export class Delivery {
       this.reland()
       return
     }
+    this.d.landed(by)
     this.d.wake(line)
   }
 
@@ -102,10 +103,7 @@ export class Delivery {
    */
   private reland(): void {
     if (this.relanding?.cancel) return
-    const delay = Math.min(
-      this.relanding ? this.relanding.delay * 2 : this.d.budgets.rewake,
-      this.d.budgets.rewake * 16,
-    )
+    const delay = backoff(this.relanding?.delay, this.d.budgets.rewake)
     const cancel = this.d.defer(delay, () => {
       this.relanding = { delay }
       for (const x of this.undelivered.splice(0)) this.land(x.target, x.payload, x.by, x.from)

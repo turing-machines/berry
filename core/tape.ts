@@ -277,7 +277,11 @@ export class Branch {
     this.tape = tape
     this._tip = tip
     this.name = name
-    if (name && tip) tape.setHead(name, tip)
+    // OPENING a line lays its head; a handle on a line that already has
+    // one never moves it — a head moves only by its line's own steps
+    // (advance), and a constructor that re-pointed heads made every
+    // stale-tipped handle a silent rewind.
+    if (name && tip && !tape.heads.has(name)) tape.setHead(name, tip)
   }
 
   /**

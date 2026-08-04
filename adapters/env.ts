@@ -1,7 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { redactionMark, secretReference } from '../core/protocol.ts'
+import { REDACTION_WINDOW as WINDOW, redactionMark, secretReference } from '../core/protocol.ts'
 
 /**
  * The machine's environment: the redaction the boundary applies, and the
@@ -14,15 +14,6 @@ import { redactionMark, secretReference } from '../core/protocol.ts'
  */
 
 const CREDENTIAL = /(_API_KEY|_TOKEN|_SECRET|_KEY|_URL)$/
-
-/**
- * The smallest projection worth stealing: any contiguous window of a secret
- * this long IS the secret leaking — `head -c 8` on a live key once laid
- * eight plain chars on the eternal tape, straight past a full-value match.
- * Shorter shreds carry too little entropy to redact without mangling
- * innocent text; a value shorter than the window is not redactable at all.
- */
-const WINDOW = 8
 
 /**
  * The environment file: `secrets.env` in the machine's home, dotenv

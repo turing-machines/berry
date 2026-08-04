@@ -1,9 +1,10 @@
 import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
+import { SYSTOOLS } from './genesis.ts'
 import { binding, closes, foldImage, resolve } from './image.ts'
 import type { BlobStore, Peripheral, Redactor, SecretStore } from './ports.ts'
-import { redactionMark, secretReference } from './protocol.ts'
+import { REDACTION_WINDOW, redactionMark, secretReference } from './protocol.ts'
 import { Branch, type Tape } from './tape.ts'
 import { glimpse, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
@@ -22,17 +23,11 @@ import { glimpse, spoken, stringify, tryParse, type Budgets } from './view.ts'
  * holds only their implementations — their interfaces are ordinary cells
  * (genesis seeds them, without an entry point), so an image that lacks the
  * cell lacks the systool: visible, revocable, equipped per agent like anything
- * else. A cell with no entry point whose key is not here is a dead key.
+ * else. The name set IS the seeded declarations' keys — one list by
+ * construction, never two statements pinned by a witness: dispatch owns
+ * the behavior, genesis owns the names and interfaces.
  */
-export const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
-  'sys_ref',
-  'sys_read',
-  'sys_set',
-  'sys_spawn',
-  'sys_kill',
-  'sys_in',
-  'sys_out',
-])
+export const SYSTOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(SYSTOOLS))
 
 /**
  * The environment variable a secret/ key names, read charitably: models
@@ -94,12 +89,14 @@ export type Sys = {
   running(line: string): boolean
   /** The step's own "I am done": the loop stops stepping after this batch. */
   done(branch: Branch): void
-  /** Unanswered mail stands on the line — an ask none of its own words cover. */
-  open(line: string): boolean
-  /** Covered mail stands — input the line's own newest words already answer: the ratification state. */
-  over(line: string): boolean
-  /** This turn already laid the line's own words — the gesture-ratification's bound. */
-  spoke(branch: Branch): boolean
+  /**
+   * The bare gesture's ONE question — what the line's mail stands as:
+   * an unanswered ask (open), covered mail with this turn's own words
+   * already laid (spoke), covered mail a standing reply may ratify
+   * (covered), or nothing at all (none). Three waist members once
+   * answered this — one decision, one question.
+   */
+  ratify(branch: Branch): 'open' | 'spoke' | 'covered' | 'none'
 }
 
 /**
@@ -234,7 +231,7 @@ export async function systool(
       // Below the redaction window a value is unscrubable by design —
       // stated at the act, not discovered at the leak.
       const short =
-        value.length < 8
+        value.length < REDACTION_WINDOW
           ? ` NOTE: the value is shorter than the redaction window — if it is ever printed, nothing can scrub it`
           : ''
       // The ack is the epistemic anchor a stateless reader keeps: it
@@ -305,6 +302,18 @@ export async function systool(
     // the gesture, so hijacking a running line is unrepresentable.
     if (tape.heads.has(args.name))
       fault(`"${args.name}" is a line — a head moves only by its line's own steps; choose another name`)
+    // The mirror of sys_set's refusal: a NEW name over a live cell's key
+    // would shadow the cell — resolution answers names first — while the
+    // ack claimed a clean bind. An already-bound name re-binds freely:
+    // that shadow, if any, is standing law.
+    if (!tape.names.has(args.name)) {
+      const hit = resolve(tape, args.name, branch.tip)
+      const cell = hit ? tape.get(hit) : undefined
+      if (cell?.type === 'set' && (cell.payload as { key?: unknown })?.key === args.name)
+        fault(
+          `"${args.name}" is a live cell's key — a name here would shadow the cell and it would never be read again; a cell amends by sys_set("${args.name}", …), or choose another name`,
+        )
+    }
     let at: Hash | undefined
     if (args.at != null && String(args.at) !== '') {
       // An explicit target that does not resolve is a mistake to surface,
@@ -440,7 +449,8 @@ export async function systool(
     if (args.name == null || args.name === '') {
       const line = branch.name
       if (line === sys.root) {
-        if (sys.open(line))
+        const state = sys.ratify(branch)
+        if (state === 'open')
           return (
             'nothing killed: the mail below still stands unanswered, and done-ness never buries ' +
             'an ask — answer it now; once a reply of yours stands over the mail, this same bare ' +
@@ -455,13 +465,13 @@ export async function systool(
         // itself taught the habit of a bare kill as every farewell (the
         // terminator tapes). Now the ack teaches, the turn runs on, and
         // the reply — or nothing more — ends it by itself.
-        if (sys.over(line) && !sys.spoke(branch)) {
+        if (state === 'covered') {
           sys.done(branch)
           return 'RATIFIED — the standing reply stays the one answer: nothing new lands, the covered mail is consumed. The root line lives on.'
         }
         return (
           'nothing killed, nothing to ratify — ' +
-          (sys.spoke(branch)
+          (state === 'spoke'
             ? 'the reply you laid this turn already answers the mail and stands on its own. '
             : 'no covered mail stands. ') +
           'A turn is NEVER ended by a gesture: a reply without tool calls is the ending, all by ' +

@@ -134,6 +134,17 @@ export interface Model {
 }
 
 /**
+ * The settle window, part of THIS contract: raw stream bytes settle into
+ * a chunk once the process stays quiet this long (the same move a speech
+ * adapter makes settling utterances — the tape records settled meaning,
+ * never keystrokes), and the core's announce grace waits out exactly one
+ * such window before first words deliver. Two constants once stated it
+ * independently — a tuning of one side away from a grace that no longer
+ * covers a one-shot's exit.
+ */
+export const SETTLE_MS = 300
+
+/**
  * What an open process tells the machine: settled output, then its end.
  * The adapter settles raw stream bytes into chunks (quiet or a size cap);
  * the core lands each chunk as a block. `exit` fires exactly once, after

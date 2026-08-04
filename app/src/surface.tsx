@@ -11,7 +11,7 @@ import {
 
 import HtmlSurface from './html-surface'
 import { quoteText } from '../../core/view.ts'
-import { tapeView, type Block } from './machine'
+import { tapeView, type Block } from './tape'
 import { http } from './net'
 import { C, mono } from './theme'
 

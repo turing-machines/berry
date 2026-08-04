@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 
-import type { Block } from './machine'
+import type { Block } from './tape'
 import { http } from './net'
 import { C, mono } from './theme'
 

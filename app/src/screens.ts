@@ -1,6 +1,6 @@
 import { closes } from '../../core/image.ts'
 
-import type { Block } from './machine'
+import type { Block } from './tape'
 
 /**
  * Screens: every line of the tape has one — §7 of the concept made literal,
