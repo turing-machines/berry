@@ -51,11 +51,23 @@ export function spawn(
   // cell key spawns what its cell attaches, and any durable name or
   // hash spawns the block it names — no cell needed first.
   const given = String(args.at ?? '')
-  const entry = t[given]
+  // The table speaks bare names; the cells that declared them wear the
+  // "tools/" prefix — and a model reaches for the very string it just
+  // sys_set (the fresh-boot tape: spawn at "tools/tg_bridge" faulted
+  // "empty" over a living cell). The same charity the grants carry.
+  const entry = t[given] ?? t[given.replace(/^tools\//, '')]
   const addr = String(entry?.at ?? given)
   const at = resolve(tape, addr, caller.tip)
+  // The fault names the mending act: the address models reach for first
+  // is a FILE they just wrote — a peripheral name, not a tape one — and
+  // the way in has a fixed shape (the same clause sys_set and sys_ref
+  // faults carry; this one's absence cost the tg-bridge tape a guess).
   if (!at)
-    fault(`nothing at "${given}" to spawn — pass a cell key, a durable name, or a block hash`)
+    fault(
+      `nothing at "${given}" to spawn — pass a cell key, a durable name, or a block hash. ` +
+        `A file on the peripheral is not on the tape: sys_in(from: "${given}") brings it in, ` +
+        'a bare sys_ref names it, then spawn that name.',
+    )
   // The seal: a table entry anchors at its declaring cell; a bare name
   // anchors at the ref block that bound it — either binding is the birth
   // certificate the equipment folds back from. Bounded by the site: a
@@ -82,32 +94,79 @@ export function spawn(
       ? undefined
       : args.deliver === 'none'
         ? 'none'
-        : tape.heads.has(String(args.deliver))
-          ? String(args.deliver)
-          : fault(
-              `deliver must be "none" or a living line's name — no line is named "${args.deliver}"; omit it to deliver here`,
-            )
+        : args.deliver === 'here'
+          ? 'here'
+          : tape.heads.has(String(args.deliver))
+            ? String(args.deliver)
+            : fault(
+                `deliver must be "none", "here", or a living line's name — no line is named "${args.deliver}". Omitted, a process delivers only its stdin answers, first words, and exit; NAMING a target ("here" included) streams every settled output there`,
+              )
+  // The stream opt-in: NAMING a target is subscribing it — every settled
+  // chunk of the process delivers there (a pushing daemon's frames are
+  // mail); omitted keeps the quiet default a build wants.
+  const stream = deliver !== undefined && deliver !== 'none'
   // THE mail reader for args (argsOf): an object opens as named args, a
   // bare string IS the opening words, an array is positional — the shape
   // models reach for first ("args": "the task itself") once silently
   // dropped to {} and the born agent woke to an empty ask.
   const opening = argsOf(args.args)
+  // THE ATOMIC GRANT: tools named ON the spawn are handed from the
+  // caller's OWN table — you can only grant what you hold, so spawning
+  // still amplifies no authority. The equip-then-bind ritual stays lawful
+  // for standing agents, but it is racy in a live machine — any delivery
+  // landing between the cells and the binding is foreign input that cuts
+  // the span, and a grant laid after the binding is sealed out until a
+  // re-bind (the tg-bridge tape: four spawns in a row born "with no
+  // tools" while the grants stood one block too late). One gesture, one
+  // birth, the table stated in the ack — never assembled by timing.
+  const granted: Array<[string, (typeof t)[string]]> = []
+  {
+    const asked = args.tools
+    const names =
+      typeof asked === 'string'
+        ? asked
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : Array.isArray(asked)
+          ? asked.map((x) => String(x).trim()).filter(Boolean)
+          : []
+    for (const g of names) {
+      const n = g.startsWith('tools/') ? g.slice('tools/'.length) : g
+      const e = t[n]
+      if (!e)
+        fault(
+          `nothing to hand: no tool named "${n}" in your own table — you can only grant what you hold. Callable here: ${
+            Object.keys(t).join(', ') || '(none)'
+          }`,
+        )
+      granted.push([n, e])
+    }
+  }
   const routed =
     deliver === 'none'
       ? 'it delivers nowhere — read it by name when you need it'
-      : deliver
+      : deliver && deliver !== 'here'
         ? `each reply lands on "${deliver}" as a message`
         : 'each reply arrives here as a message that wakes this line'
 
   if (script) {
     d.runs.admit()
-    d.runs.launch({ name, given, script, args: opening, caller, site, by })
-    return `spawned "${name}" — a process on the peripheral, on its own line; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
+    d.runs.launch({ name, given, script, args: opening, caller, site, by, stream })
+    // A process runs code, not a table — a tools grant on it is a category
+    // slip the ack states instead of silently absorbing: the spawner must
+    // not believe an equipment that cannot exist.
+    const slipped = granted.length
+      ? ` (tools were NOT granted — a process runs code, not a table; a secret it needs stands in its environment as $NAME)`
+      : ''
+    return `spawned "${name}" — a process on the peripheral, on its own line${slipped}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
       deliver === 'none'
         ? 'it delivers nowhere — read it by name when you need it'
-        : deliver
-          ? `each settled answer and its exit land on "${deliver}"`
-          : 'each settled answer and its exit arrive here as messages that wake this line'
+        : stream && deliver !== 'here'
+          ? `EVERY settled output and its exit land on "${deliver}" as messages`
+          : stream
+            ? 'EVERY settled output and its exit arrive here as messages that wake this line'
+            : 'its answers to stdin writes, its first words, and its exit arrive here as messages (deliver: "here" would stream every settled output)'
     }; the exit closes the line`
   }
 
@@ -131,12 +190,30 @@ export function spawn(
     if (e.at != null) cell.at = e.at
     line.append('set', cell, by)
   }
+  // The spawn-time grants land the same way the sealed equipment does —
+  // cells on the new line — but as REFERENCES through the caller's own
+  // key, pinned at the declaring cell: the one resolver reads the
+  // caller's cell through the fork, and the pin still speaks when the
+  // address does not resolve on this chain (a table seeded off-chain).
+  // A name the sealed span already equips is the agent's own and stands.
+  for (const [tn, e] of granted) {
+    if (tn in img.tools) continue
+    if (e.from) line.merge('set', { key: `tools/${tn}`, value: null, at: `tools/${tn}` }, by, e.from)
+    else {
+      const cell: Record<string, unknown> = { key: `tools/${tn}`, value: e.value ?? null }
+      if (e.at != null) cell.at = e.at
+      line.append('set', cell, by)
+    }
+  }
   // The opening message is the first INPUT: it earns the first turn —
   // spawn runs the agent now, and waiting is what comes after.
   line.append('user', stringify(opening), by)
   d.wake(name)
-  const manifest = Object.keys(img.tools).length
-    ? ` with tools: ${Object.keys(img.tools).join(', ')}`
-    : ' with no tools — only itself'
+  const equipped = [...new Set([...Object.keys(img.tools), ...granted.map(([n]) => n)])]
+  // The ack names the table AND, when it is empty, the mending act: four
+  // spawns in a row once read "with no tools" with no way said to fix it.
+  const manifest = equipped.length
+    ? ` with tools: ${equipped.join(', ')}`
+    : ' with no tools — only itself; tools: ["bash", …] on the spawn hands it yours from your own table'
   return `spawned agent "${name}"${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill`
 }

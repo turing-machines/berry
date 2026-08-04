@@ -1,7 +1,6 @@
 import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 
-import { redact } from './adapters/env.ts'
 import { resetTape } from './adapters/reset.ts'
 import { geminiVoice } from './adapters/gemini-live.ts'
 import { fromBase64, utf8Decode } from './core/bytes.ts'
@@ -23,7 +22,7 @@ process.on('unhandledRejection', (e) => {
   console.error('unhandled rejection (the port stays up):', e)
 })
 
-let { machine, tape, model, seeded, devices, file } = createBerry()
+let { machine, tape, model, seeded, devices, file, redact } = createBerry()
 // The voice: a live speech device beside the port (docs/voice.md). Absent
 // without a key — a machine without a voice, not a broken one.
 const voice = geminiVoice()
@@ -35,6 +34,25 @@ const send = (ws: WebSocket, msg: unknown) => {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
 }
 const broadcast = (msg: unknown) => clients.forEach((ws) => send(ws, msg))
+
+/**
+ * The admission duty, mirrored for BLOCKS the way /blob mirrors it for
+ * bytes: a secret's value always lands before its declaration (the
+ * BotFather paste on the tg-bridge tape carried the live token into a
+ * user block sys_set only learned about a moment later), so every block
+ * leaving through this door re-reads its text through the redactor — a
+ * later declaration scrubs every future serving of the earlier paste.
+ * Hashes stay intact; only spoken text wears the mark.
+ */
+const scrubValue = (v: unknown): unknown =>
+  typeof v === 'string'
+    ? redact(v)
+    : Array.isArray(v)
+      ? v.map(scrubValue)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubValue(x)]))
+        : v
+const scrubBlock = <T extends { payload: unknown }>(b: T): T => ({ ...b, payload: scrubValue(b.payload) })
 
 
 
@@ -188,7 +206,7 @@ const http = createServer((req, res) => {
       try {
         const at = String(JSON.parse(Buffer.concat(chunks).toString() || '{}').at ?? '')
         const stats = resetTape(file, at, machine.root.name)
-        ;({ machine, tape, seeded, devices } = createBerry())
+        ;({ machine, tape, seeded, devices, redact } = createBerry())
         organ = wire()
         clients.forEach((ws) => hello(ws))
         console.log(
@@ -234,7 +252,9 @@ const http = createServer((req, res) => {
     }
     const n = Math.min(500, Number(page[2] ?? 200))
     const start = Math.max(0, i - n)
-    res.end(JSON.stringify({ blocks: tape.blocks.slice(start, i), start, done: start === 0 }))
+    res.end(
+      JSON.stringify({ blocks: tape.blocks.slice(start, i).map(scrubBlock), start, done: start === 0 }),
+    )
     return
   }
 
@@ -316,7 +336,7 @@ const http = createServer((req, res) => {
       res.end('{}')
       return
     }
-    res.end(JSON.stringify({ block: tape.blocks[i], i }))
+    res.end(JSON.stringify({ block: scrubBlock(tape.blocks[i]!), i }))
     return
   }
   res.end('berry\n')
@@ -339,7 +359,7 @@ function wire() {
   // Every block travels with its tape index, so a display can slot pages,
   // live appends, and single fetched blocks into one ordered projection.
   tape.onAppend = (block) => {
-    broadcast({ type: 'block', block, i: tape.blocks.length - 1 })
+    broadcast({ type: 'block', block: scrubBlock(block), i: tape.blocks.length - 1 })
     // The voice observes the tape like any display (§7: output is reading):
     // what lands on a live call line gets spoken.
     organ?.onBlock(block)
@@ -381,7 +401,7 @@ http.on('upgrade', (req, socket, head) => {
 
 /** The full snapshot a display starts from — at connect, and after a reset. */
 const hello = (ws: WebSocket) => {
-  const history = tape.blocks.slice(-300)
+  const history = tape.blocks.slice(-300).map(scrubBlock)
   send(ws, { ...state(), history, historyStart: tape.blocks.length - history.length })
   send(ws, { type: outstanding > 0 ? 'busy' : 'idle' })
 }

@@ -5,7 +5,7 @@ import { FsBlobStore } from './adapters/blobs.ts'
 import { clockDevice } from './adapters/clock.ts'
 import { DeviceBus, type DeviceRun } from './adapters/devices.ts'
 import { nodeDefer } from './adapters/defer.ts'
-import { redact } from './adapters/env.ts'
+import { Secrets, redact } from './adapters/env.ts'
 import { FsRegisterStore } from './adapters/registers.ts'
 import { JsonlStore } from './adapters/jsonl-store.ts'
 import { lockTape } from './adapters/lock.ts'
@@ -55,6 +55,13 @@ export type Berry = {
   devices: Map<string, DeviceRun>
   /** The tape file — the single source of truth the whole world derives from. */
   file: string
+  /**
+   * THE machine's redactor — host credentials plus the environment file,
+   * live. Every boundary the port owns (user input, blob egress, voice)
+   * must scrub by this one, never the bare host-env function: a secret
+   * declared at runtime is invisible to the latter.
+   */
+  redact: (text: string) => string
 }
 
 export function createBerry(opts: { home?: string; quiet?: boolean } = {}): Berry {
@@ -78,6 +85,13 @@ export function createBerry(opts: { home?: string; quiet?: boolean } = {}): Berr
     new FsBlobStore(file + '.blobs'),
   )
   const model = new OpenRouterProvider()
+  // The machine's environment: secrets.env beside the tape — the redactor
+  // scrubs by it, the peripheral delivers it into every run as $NAME, and
+  // sys_set("secret/<NAME>") is the door that grows it at runtime. One
+  // source, three readers: the mark on the tape, the variable in the
+  // environment, the file under the operator's editor are the same fact.
+  const secrets = new Secrets(home)
+  const redactor = (t: string) => redact(t, process.env, secrets.values())
   // The peripheral computer behind a device bus: a shebang naming attached
   // hardware runs on that device; everything else is the shell. The clock —
   // the RTC — is soldered on: every board has one. The voice hot-plugs
@@ -87,8 +101,9 @@ export function createBerry(opts: { home?: string; quiet?: boolean } = {}): Berr
     tape,
     model,
     defer: nodeDefer,
-    peripheral: new DeviceBus(new ShellPeripheral(home), devices),
-    redact,
+    peripheral: new DeviceBus(new ShellPeripheral(home, () => secrets.values()), devices),
+    redact: redactor,
+    secrets,
     trace: opts.quiet ? {} : consoleTrace,
   })
 
@@ -104,5 +119,5 @@ export function createBerry(opts: { home?: string; quiet?: boolean } = {}): Berr
   if (resumed.length && !opts.quiet)
     console.log(dim(`  [resumed: ${resumed.join(', ')}]`))
 
-  return { machine, tape, model: model.id, seeded, resumed, devices, file }
+  return { machine, tape, model: model.id, seeded, resumed, devices, file, redact: redactor }
 }

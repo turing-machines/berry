@@ -59,11 +59,11 @@ export const SYSTOOLS: Record<string, unknown> = {
   },
   sys_set: {
     description:
-      'Set a key of your image to a value — one cell. Keys are paths: "tools/<name>" puts the name in your tool list — the value is the schema a caller sees, "at" attaches the address of what runs; "at" alone naming an existing tools cell is a GRANT — the new cell speaks through it, value and entry point alike (so sys_set("tools/bash", at: "tools/bash") hands your own cell to an agent); "at" alone on anything else is a bare link. "system/<key>" is standing text; "view/floor" grounds your window at the block its "at" names — older blocks leave the window yet stay readable; any other key is inert on the tape. Set neither value nor "at" to clear the key.',
+      'Set a key of your image to a value — one cell. Keys are paths: "tools/<name>" puts the name in your tool list — the value is the schema a caller sees, "at" attaches the address of what runs; "at" alone naming an existing tools cell is a GRANT — the new cell speaks through it, value and entry point alike (so sys_set("tools/bash", at: "tools/bash") hands your own cell to an agent); "at" alone on anything else is a bare link. "system/<key>" is standing text; "view/floor" grounds your window at the block its "at" names — older blocks leave the window yet stay readable. "secret/<NAME>" is the environment\'s door: the machine moves the value OFF the record before anything lands — the tape keeps only a mark counting the chars it scrubbed ([$NAME: 46 chars redacted]), $NAME stands in the environment of every call and every spawned process, and any window of the value redacts wherever it later appears; set it without a value to drop the secret. Any other key is inert on the tape. Set neither value nor "at" to clear the key.',
     params: {
-      key: 'the path, e.g. "tools/<name>" or "system/<key>"',
-      value: 'optional: the value — what a caller sees for tools, standing text for system',
-      at: 'optional: the address of what runs — a durable name follows its ref (re-binding changes what runs), a block hash pins that exact text',
+      key: 'the path, e.g. "tools/<name>", "system/<key>", or "secret/<NAME>"',
+      value: 'optional: the value — what a caller sees for tools, standing text for system, the secret itself for secret/ (it never lands; the tape keeps the mark)',
+      at: 'optional: the address of what runs — a durable name follows its ref (re-binding changes what runs), a block hash pins that exact text. Never for secret/: a block on the tape is already public',
     },
   },
   sys_spawn: {
@@ -74,7 +74,9 @@ export const SYSTOOLS: Record<string, unknown> = {
       args: 'optional: the arguments — an object (named: the opening message as JSON; to a process, `--key value` argv pairs standing in the environment too), or a bare string (the opening words themselves; to a process, one positional argument); a process also finds the whole value in $ARGS as one JSON string',
       name: "optional: a durable name for the line; defaults to <address>@<call site>. A closed line's name re-binds — the respawn is its next incarnation; only a LIVING line's name is qualified with the site, and the ack states the name that stands",
       deliver:
-        'optional: where each reply lands as a message — a living line\'s name; "none" for silence (sys_read it by name); omitted, replies come to the line that spawned it',
+        'optional: where each reply lands as a message — a living line\'s name, or "here" for the line that spawns; "none" for silence (sys_read it by name). NAMING a target subscribes it to a process: EVERY settled output delivers there — a pushing daemon (a poller, a bridge) needs this. Omitted, replies come to the spawning line, and a process delivers only its stdin answers, first words, and exit — the quiet default a build wants',
+      tools:
+        'optional: tool names to hand a born AGENT, granted from YOUR OWN table at birth — ["bash", "sys_kill", …]; you can only grant what you hold, and the ack states the table it was born with. Meaningless for a process (code runs no table)',
     },
   },
   sys_kill: {

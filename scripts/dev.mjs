@@ -95,30 +95,115 @@ if (process.argv.includes('--fresh')) {
 async function ensureInfra() {
   const embedUrl = process.env.EMBED_URL ?? readEnvFile('EMBED_URL')
   if (!embedUrl) return console.log(c.dim('  infra: no EMBED_URL — recall runs on the built-in trigram embedder'))
+  // Two probes, two questions. READINESS is /health — but TEI routes it
+  // through the inference queue, so a busy embedder times it out BY
+  // DESIGN. LIVENESS is /info: metadata off the router thread, 1-2ms
+  // even under full load. Only both silent says the process itself is
+  // stuck.
   const health = embedUrl.replace(/\/embed\/?$/, '/health')
-  const up = async () => {
+  const info = embedUrl.replace(/\/embed\/?$/, '/info')
+  const probe = async (url, ms = 2000) => {
     try {
-      const r = await fetch(health, { signal: AbortSignal.timeout(2000) })
+      const r = await fetch(url, { signal: AbortSignal.timeout(ms) })
       return r.ok
     } catch {
       return false
     }
   }
+  const up = (ms = 2000) => probe(health, ms)
   if (await up()) return console.log(c.dim(`  infra: embedder ok at ${health}`))
-  console.log(c.dim('  infra: embedder is down — raising infra/docker-compose.yml'))
-  const compose = spawnSync('docker', ['compose', '-f', join(ROOT, 'infra', 'docker-compose.yml'), 'up', '-d'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  if (compose.status !== 0) {
-    console.log(c.red(`  infra: docker compose failed — recall will degrade honestly until the embedder is up`))
-    if (compose.stderr) console.log(c.dim(`  ${compose.stderr.trim().split('\n').slice(-2).join('\n  ')}`))
-    return
+  const manifest = join(ROOT, 'infra', 'docker-compose.yml')
+  // Every state of the manifest's containers, one docker walk — the
+  // diagnosis below reads it, never guesses from the health probe alone.
+  const services = () => {
+    const q = spawnSync('docker', ['compose', '-f', manifest, 'ps', '-aq'], { encoding: 'utf8' })
+    if (q.status !== 0) return []
+    const out = []
+    for (const id of q.stdout.trim().split('\n').filter(Boolean)) {
+      const i = spawnSync('docker', ['inspect', id, '--format', '{{.Name}}\t{{.State.Status}}'], {
+        encoding: 'utf8',
+      })
+      if (i.status !== 0) continue
+      const [name, status] = i.stdout.trim().split('\t')
+      out.push({ name: name.replace(/^\//, ''), status })
+    }
+    return out
   }
-  // A first pull downloads the model — wait a bounded while, then let the
-  // system start anyway: the indexer re-reads through an embedder outage.
+  // Health silence over a RUNNING container has three truths, told
+  // apart without ever punishing work: BUSY answers /info in
+  // milliseconds while the embed queue grinds; STARTING has no server
+  // yet but its log flows (model loading); only WEDGED — no /info, no
+  // log line for five minutes — is restarted, because restarting a
+  // working container reloads the model and re-grinds the backlog: it
+  // manufactures the very outage it claims to heal (the restart-loop
+  // evening: three restarts of an embedder that was merely embedding).
+  const running = services().filter((s) => s.status === 'running')
+  if (running.length) {
+    if (await probe(info))
+      return console.log(
+        c.dim(
+          '  infra: embedder is BUSY — alive (/info answers) with a deep embed queue; starting now, recall catches up on its own',
+        ),
+      )
+    const quiet = []
+    for (const s of running) {
+      const log = spawnSync('docker', ['logs', '--since', '300s', s.name], { encoding: 'utf8' })
+      if (`${log.stdout ?? ''}${log.stderr ?? ''}`.trim()) {
+        console.log(
+          c.dim(`  infra: ${s.name} is starting up (log alive, no server yet) — not touched; recall catches up`),
+        )
+      } else quiet.push(s)
+    }
+    if (!quiet.length) return
+    console.log(
+      c.red(
+        `  infra: ${quiet.map((s) => s.name).join(', ')}: running, yet no /health, no /info, no log line for 5 minutes — wedged, restarting`,
+      ),
+    )
+    for (const s of quiet)
+      spawnSync('docker', ['restart', s.name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  } else {
+    console.log(c.dim('  infra: embedder is down — raising infra/docker-compose.yml'))
+    const compose = spawnSync('docker', ['compose', '-f', manifest, 'up', '-d'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    if (compose.status !== 0) {
+      console.log(c.red(`  infra: docker compose failed — recall will degrade honestly until the embedder is up`))
+      if (compose.stderr) console.log(c.dim(`  ${compose.stderr.trim().split('\n').slice(-2).join('\n  ')}`))
+      return
+    }
+  }
+  // A service that keeps dying after the raise is not warming — it is
+  // sick, and waiting on it is lying to the operator (a DNS-broken
+  // embedder once ate 60s of every start while "raising"). The wait is
+  // for the honest slow path alone: a first pull downloading the model.
+  const sick = () =>
+    services().filter((s) => ['restarting', 'exited', 'dead'].includes(s.status))
   for (let waited = 0; waited < 60_000; waited += 2000) {
     if (await up()) return console.log(c.dim('  infra: embedder is up'))
+    const bad = sick()
+    if (bad.length) {
+      for (const s of bad) {
+        const log = spawnSync('docker', ['logs', '--tail', '5', s.name], { encoding: 'utf8' })
+        const lines = `${log.stdout}\n${log.stderr}`
+          .replace(/\x1b\[[0-9;]*m/g, '')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+        const cause = lines.find((l) => /error/i.test(l)) ?? lines.at(-1) ?? ''
+        console.log(
+          c.red(`  infra: ${s.name} is ${s.status} — not waiting on it${cause ? ` (${cause.slice(0, 140)})` : ''}`),
+        )
+      }
+      return console.log(
+        c.dim('  starting without it — recall degrades honestly; fix the cause, then: docker compose -f infra/docker-compose.yml up -d'),
+      )
+    }
+    // The wait is never silent: a quiet minute reads as a hang (the very
+    // report that led here) — the heartbeat states what is being waited on.
+    if (waited > 0 && waited % 10_000 === 0)
+      console.log(c.dim(`  infra: still warming (${waited / 1000}s) — model loading; the machine starts once it answers`))
     spawnSync('sleep', ['2'])
   }
   console.log(c.red('  infra: embedder still warming after 60s — starting anyway; recall catches up by itself'))

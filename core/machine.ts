@@ -10,14 +10,15 @@ import type {
   Peripheral,
   Model,
   Redactor,
+  SecretStore,
   Context,
   ToolDecl,
   Trace,
 } from './ports.ts'
-import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector } from './protocol.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, redactionMark } from './protocol.ts'
 import { Runs } from './runs.ts'
 import { spawn, type SpawnDeps } from './spawn.ts'
-import { SYSTOOL_NAMES, systool, type Sys } from './systools.ts'
+import { SYSTOOL_NAMES, envName, secretValue, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
 import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
@@ -60,6 +61,8 @@ export type MachineDeps = {
   /** The scheduler behind every time-shaped debt: re-wakes, re-lands, graces, budgets. */
   defer: Defer
   redact?: Redactor
+  /** The environment: where sys_set("secret/…") moves a value off the tape. */
+  secrets?: SecretStore
   trace?: Trace
   budgets?: Partial<Budgets>
   /** The reset vector: the fixed name of the line opened at power-on. */
@@ -143,6 +146,15 @@ export class Machine {
    * boot sweep at the door pays the same debt from the tape.
    */
   private readonly rewakes = new Map<string, { cancel: () => void; delay: number }>()
+  /**
+   * Fresh-input pulses: sync waits subscribed per line, fired at every
+   * wake of that line. A word landing mid-turn must cut the peripheral
+   * wait it would otherwise sit behind — responsiveness is bounded by
+   * the input, never by the sync budget (the tg-in tape: a user's
+   * "what's happening???" waited out a stuck call's full 120s). Step
+   * RAM: the subscription lives exactly as long as the awaited call.
+   */
+  private readonly pulses = new Map<string, Set<() => void>>()
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
     if (!deps.tape.blobs) throw new Error('the machine needs a tape with a blob store')
@@ -173,6 +185,7 @@ export class Machine {
       peripheral: this.peripheral,
       redact: this.redact,
       budgets: this.budgets,
+      secrets: deps.secrets,
       root: rootName,
       focus: (branch) => this.eye.focusOf(branch),
       // A gesture that lands a block on a stepped line wakes it — the
@@ -270,6 +283,37 @@ export class Machine {
     return at && this.tape.get(at)?.type === 'call' ? at : undefined
   }
 
+  /**
+   * The boundary redactor over a step's VIEW. A secret's value always
+   * lands BEFORE its declaration — the machine cannot know a secret
+   * before it is told — so the paste that introduced it stays raw in its
+   * block forever (append-only, content-addressed), and the projection
+   * is the boundary that remains: every look re-reads the tape through
+   * the redactor, so a later declaration scrubs every future sight of
+   * the earlier paste (the tg-bridge tape: the BotFather message, token
+   * inline, landed before sys_set("secret/TG_TOKEN") existed — and every
+   * later window re-served it raw, one retype away from a second
+   * landing).
+   */
+  private scrubbed<M>(view: M[]): M[] {
+    // One redactor pass over the whole view, not one per message — the
+    // credential scan re-reads a mutable environment every call, so the
+    // call count is the cost. NUL never occurs in a block's text or in a
+    // credential, so the seam survives the scrub intact.
+    const texted = (view as Array<{ text?: unknown }>).filter((m) => typeof m.text === 'string')
+    if (!texted.length) return view
+    const joined = texted.map((m) => m.text as string).join('\u0000')
+    const red = this.redact(joined)
+    if (red !== joined) {
+      const parts = red.split('\u0000')
+      // The seam count is the correctness proof; a redactor that ever ate
+      // one would misfile every text after it — fall back to the slow walk.
+      if (parts.length === texted.length) parts.forEach((t, i) => (texted[i]!.text = t))
+      else for (const m of texted) m.text = this.redact(m.text as string)
+    }
+    return view
+  }
+
   /** Runs work in a line's mailbox: after everything that line queued so far. */
   private queuedOn<T>(line: string, work: () => Promise<T>): Promise<T> {
     this.inFlight++
@@ -340,7 +384,16 @@ export class Machine {
    * asks it. `pending`: unseen input — foreign words or bytes — or an
    * unseen fault result stands, and a turn is earned (a broken button
    * is the machine's problem). `mail`: the oldest unseen exchange — the
-   * contiguous run of input just past the eye, oldest-first. `over` and
+   * contiguous run of input just past the eye, oldest-first — UNLESS
+   * the line's own words already stand over it: then the mail is the
+   * whole covered span, every unseen input below the newest such words,
+   * because the ratification unit is what one standing reply covers —
+   * one judgment, one turn (the eight-kill tape: a long working turn's
+   * backlog replayed one exchange per turn, each burning a completion
+   * on the same bare gesture, and the oldest stale notice — "[process
+   * tg done]" — replayed alone read as current state and killed the
+   * live bridge). Uncovered mail keeps the contiguous-run law: one
+   * exchange, the newest slot. `over` and
    * `buried`: what stands above the mail — the line's own words (a
    * reply silence may ratify) and newer input (attention must be
    * pointed). `open`: an ask stands that none of the line's own words
@@ -378,13 +431,22 @@ export class Machine {
     const m0 = stretch.findIndex((b) => input(b, name))
     let mEnd = m0
     while (m0 >= 0 && mEnd + 1 < stretch.length && input(stretch[mEnd + 1]!, name)) mEnd++
-    const mail = m0 >= 0 ? stretch.slice(m0, mEnd + 1) : []
     let over = false
-    let buried = false
     for (let i = mEnd + 1; i < stretch.length; i++) {
       const b = stretch[i]!
-      if (input(b, name)) buried = true
-      else if (b.type === 'assistant' && b.by === name) over = true
+      if (b.type === 'assistant' && b.by === name) over = true
+    }
+    let mail = m0 >= 0 ? stretch.slice(m0, mEnd + 1) : []
+    let buried = false
+    if (over) {
+      // The covered span: every unseen input below the newest own words —
+      // the ratification unit. Input above those words is newer arrivals,
+      // each earning its own turn.
+      const w = stretch.findLastIndex((b) => b.type === 'assistant' && b.by === name)
+      mail = stretch.slice(0, w).filter((b) => input(b, name))
+      buried = stretch.slice(w + 1).some((b) => input(b, name))
+    } else {
+      for (let i = mEnd + 1; i < stretch.length; i++) if (input(stretch[i]!, name)) buried = true
     }
     return { pending, mail, open: mail.length > 0 && !over, over, buried }
   }
@@ -415,6 +477,11 @@ export class Machine {
     // process: unseen input past its eye is written into its stdin, the
     // reactive law with a pipe for a processor.
     for (const n of line ? [line] : this.runs.procs) this.runs.feed(n)
+    // The fresh-input pulse: a wake of a line that is MID-STEP inside a
+    // sync wait cuts that wait — the subscriber re-checks the tape, so a
+    // spurious pulse costs nothing.
+    for (const n of line ? [line] : [...this.pulses.keys()])
+      for (const cb of this.pulses.get(n) ?? []) cb()
     const names = line ? [line] : [...this.tape.heads.keys()]
     return Promise.all(
       names
@@ -520,7 +587,12 @@ export class Machine {
    * turn (the wake's drain), in which each is the line's newest mail —
    * the one slot a language processor provably attends. Coverage claimed
    * for more than one exchange is coverage claimed for attention no model
-   * gives (the dropped-second-ask tapes). And the interrupt carries its
+   * gives (the dropped-second-ask tapes). One exception, and it is the
+   * RATIFICATION UNIT: mail the line's own words already stand over is
+   * one span, judged whole in one turn — per-exchange replay of covered
+   * mail buys no attention (the model faces its own standing reply, not
+   * work) and costs a completion per backlog entry while replaying stale
+   * notices as if current (the eight-kill tape). And the interrupt carries its
    * VECTOR: whenever the window alone leaves the turn's charge ambiguous
    * — the mail buried under newer input, or a reply already standing
    * over it — the view states the machine's question at the tail: which
@@ -593,10 +665,12 @@ export class Machine {
         (note?: string) => {
           if (branch.tip) seen = branch.tip
           const img = foldImage(this.tape, branch.tip, stop)
-          const view = this.eye.sight(
-            branch,
-            by,
-            messages(this.tape, branch.tip, this.budgets, stop, img.view.get('floor'), by),
+          const view = this.scrubbed(
+            this.eye.sight(
+              branch,
+              by,
+              messages(this.tape, branch.tip, this.budgets, stop, img.view.get('floor'), by),
+            ),
           )
           // The machine's question rides every view of the turn it was
           // decided for — stated at the point of use, never left in
@@ -605,7 +679,7 @@ export class Machine {
           if (vector) view.push({ role: 'user', text: vector })
           if (note) view.push({ role: 'user', text: note })
           return {
-            system: [...img.system.values()].join('\n\n'),
+            system: this.redact([...img.system.values()].join('\n\n')),
             tools: Object.entries(img.tools)
               .filter(([, e]) => visibleTo(e.value, 'model'))
               .map(([n, e]) => decl(n, e.value)),
@@ -793,8 +867,11 @@ export class Machine {
       if (!calls.length && stale?.()) continue
 
       // What lands is what returns: the trimmed text is the block AND the
-      // reply, one value.
-      const said = text.trim()
+      // reply, one value — passed through the boundary redactor first: the
+      // model's own words are the third door onto the tape (user input and
+      // tool output already pass it), and a model retyping a credential it
+      // met in an old block must land the mark, never the value.
+      const said = this.redact(text).trim()
       if (said) reply = branch.append('assistant', said, owner)
       if (!calls.length) return { said: said || '(empty)', at: reply?.hash }
 
@@ -811,7 +888,7 @@ export class Machine {
       await Promise.all(
         calls
           .filter((c) => !isSystool(c))
-          .map((c) => this.dispatch(c, branch, owner, depth, table, 'model', signal)),
+          .map((c) => this.dispatch(c, branch, owner, depth, table, 'model', signal, stale)),
       )
 
       // The bare gesture said "I am done" (systools set the mark): the
@@ -842,10 +919,29 @@ export class Machine {
     table: (at?: Hash) => Table,
     origin: 'model' | 'surface' = 'model',
     signal?: AbortSignal,
+    fresh?: () => boolean,
   ): Promise<string> {
     const args = (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>
+    // A SECRET MOVES OFF THE RECORD BEFORE THE RECORD IS WRITTEN: the
+    // one act whose call block must not carry its own args — the value a
+    // sys_set("secret/…") introduces is exactly what may never land, and
+    // the block lands before the gesture runs. The mask is decided by
+    // SHAPE (an unshadowed systool, the region prefix) and rebuilt from
+    // the same reader the gesture runs (secretValue), so the mark on the
+    // tape and the value in the environment can never disagree. The raw
+    // args still ride to the gesture in memory — its store half needs
+    // them; only the tape never does.
+    if (call.tool === 'sys_set' && origin === 'model' && !table(caller.tip)['sys_set']?.at) {
+      const key = args.key
+      if (typeof key === 'string' && key.startsWith('secret/')) {
+        const name = envName(key.slice('secret/'.length))
+        const value = secretValue(args.value)
+        if (name && value !== null)
+          call = { ...call, args: JSON.stringify({ ...args, value: redactionMark(name, value.length) }) }
+      }
+    }
     const site = caller.append('call', { id: call.id, name: call.tool, args: call.args }, by)
-    this.trace.call?.(depth, call.tool, args)
+    this.trace.call?.(depth, call.tool, (tryParse(call.args || '{}') ?? {}) as Record<string, unknown>)
 
     let out = ''
     let isFault = false
@@ -906,6 +1002,10 @@ export class Machine {
           // named, leashed line and lives on — a slow process is watched,
           // never shot.
           callee = caller.fork(site.hash)
+          // The fresh-input interrupt rides only a named, stepped caller:
+          // a word landing on that line pulses the wait, and the stale
+          // reader decides whether it is genuinely new to this step.
+          const line = caller.name
           const r = await this.runs.call({
             tool: call.tool,
             script,
@@ -915,12 +1015,29 @@ export class Machine {
             site: site.hash,
             by,
             signal,
+            interrupt:
+              fresh && line
+                ? {
+                    fresh,
+                    wait: (cb) => {
+                      const set = this.pulses.get(line) ?? new Set()
+                      set.add(cb)
+                      this.pulses.set(line, set)
+                      return () => {
+                        set.delete(cb)
+                        if (!set.size) this.pulses.delete(line)
+                      }
+                    },
+                  }
+                : undefined,
           })
           if (r.degraded) {
             detached = true
-            out = `still running as "${r.degraded}" — the ${Math.round(
-              this.budgets.sync / 1000,
-            )}s sync budget passed; its output lands on its line (sys_read("${r.degraded}") watches it), sys_out(at, to: "${r.degraded}") writes into its stdin, and its exit will deliver here as a message`
+            out = r.cut
+              ? `new input landed on your line — the wait ended early and the run lives on as "${r.degraded}": its output lands on its line (sys_read("${r.degraded}") watches it), sys_out(at, to: "${r.degraded}") writes into its stdin, and its exit will deliver here as a message. Answer the new word first.`
+              : `still running as "${r.degraded}" — the ${Math.round(
+                  this.budgets.sync / 1000,
+                )}s sync budget passed; its output lands on its line (sys_read("${r.degraded}") watches it), sys_out(at, to: "${r.degraded}") writes into its stdin, and its exit will deliver here as a message`
           } else if (r.died) {
             // The fault names the call's WORLD, not only the corpse: which
             // text ran (the stale-binding class — a disk fix proven via
@@ -937,7 +1054,10 @@ export class Machine {
                 : `${r.reason} — the process produced no output at all${world}`,
             )
           } else {
-            out = r.out || '(no output)'
+            // A clean exit still carrying a reason (survivors killed with
+            // the group) states it — the result never swallows what the
+            // peripheral knows.
+            out = (r.out || '(no output)') + (r.reason ? `\n[${r.reason}]` : '')
           }
         } else {
           callee = caller.fork(site.hash)
@@ -965,8 +1085,11 @@ export class Machine {
     // that ends a screen, and this line still runs — its own closing
     // signature ends it.
     const payload: Record<string, unknown> = { id: call.id, name: call.tool }
+    // Inline output passes the boundary redactor at landing: an ack or a
+    // fault may quote foreign text (an address, a glimpse), and a window
+    // of a known credential inside it must land as the mark.
     if (isFault || detached || !callee?.tip || spoken(this.tape, callee.tip) !== out)
-      payload.output = out
+      payload.output = this.redact(out)
     if (isFault) payload.fault = true
     !detached && callee?.tip
       ? caller.merge('result', payload, by, callee.tip)
@@ -1010,14 +1133,16 @@ export class Machine {
       depth + 1,
       (note?: string) => {
         const fimg = fold(callee.tip)
-        const view = this.eye.sight(
-          callee,
-          name,
-          messages(this.tape, callee.tip, this.budgets, site, fimg.view.get('floor'), name),
+        const view = this.scrubbed(
+          this.eye.sight(
+            callee,
+            name,
+            messages(this.tape, callee.tip, this.budgets, site, fimg.view.get('floor'), name),
+          ),
         )
         if (note) view.push({ role: 'user', text: note })
         return {
-          system: `${img.text}\n\n${CALL_PROTOCOL}`,
+          system: this.redact(`${img.text}\n\n${CALL_PROTOCOL}`),
           tools: Object.entries(fimg.tools)
             .filter(([, e]) => visibleTo(e.value, 'model'))
             .map(([n, e]) => decl(n, e.value)),

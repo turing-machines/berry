@@ -15,7 +15,32 @@ services:
     ports:
       - '127.0.0.1:8600:80'
     cpus: 2
-    restart: unless-stopped
+    # THREADS MATCH THE QUOTA. The cgroup caps CPU time, not what nproc
+    # reports: the container saw all 24 host cores and candle/rayon
+    # spawned an inference thread per core — 59 threads thrashing a
+    # 2-CPU quota. Batches ground for 10-40s and the HTTP router starved
+    # whole seconds between slices, so /health timed out while the box
+    # WORKED — the "running yet unresponsive" mornings, misread as a
+    # wedge. Two inference threads on two CPUs: faster batches, and the
+    # router always has a sliver to say it is alive.
+    environment:
+      RAYON_NUM_THREADS: 2
+      OMP_NUM_THREADS: 2
+      MKL_NUM_THREADS: 2
+      TOKENIZERS_PARALLELISM: 'false'
+    # Public resolvers, stated: the WSL host resolver answers UDP only,
+    # and glibc's TCP fallback inside the container dies with "Temporary
+    # failure in name resolution" — 52 silent restarts before the model
+    # ever downloaded. musl tools resolve fine, which is why the loop
+    # hid from an alpine probe.
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    # Bounded: a service that cannot start five times straight stays
+    # down with its logs — the dev preflight raises it again at the next
+    # start; unbounded restarts churned in the background for hours and
+    # read as "the infra keeps rebooting".
+    restart: on-failure:5
     volumes:
       - berry-embed-cache:/data
 

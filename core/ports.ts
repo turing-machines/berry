@@ -209,6 +209,19 @@ export type Defer = (ms: number, fn: () => void) => () => void
  */
 export type Redactor = (text: string) => string
 
+/**
+ * The machine's environment: where a runtime secret's VALUE lives — beside
+ * the tape, never on it. The sys_set("secret/<NAME>") gesture moves a value
+ * in here before anything lands; the adapter behind this port is the same
+ * source the redactor scrubs by and the peripheral delivers into every
+ * call's and process's environment as $NAME. A machine wired without one
+ * has no environment, and the gesture says so instead of losing the value.
+ */
+export interface SecretStore {
+  set(name: string, value: string): void
+  clear(name: string): void
+}
+
 /** Observability. Everything optional; the core works silently without it. */
 export interface Trace {
   step?(index: number, context: Context): void

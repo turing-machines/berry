@@ -314,6 +314,18 @@ spawner re-derives or assumes. For a spawned line the sealed equipment LANDS
 on the new line itself, as cells carrying addresses (`system/<name>` plus
 the granted tools cells) — so re-binding a name upgrades a living agent the
 way it upgrades any tool, and the birth is readable on the tape.
+
+The sealed span is not the only door: **the spawn itself grants** —
+`sys_spawn(…, tools: ["bash", …])` hands names from the caller's own table
+to the born line, atomically at birth. In a live machine the span ritual is
+racy: a delivery from any living line is foreign input that cuts the span,
+and a grant laid after the binding is sealed out until a re-bind — an
+equipment assembled by timing (the tg-bridge tape: four spawns in a row
+born bare while the grants stood one block too late). The spawn-time grant
+lands the same grant cells on the new line — a reference through the
+caller's own key, pinned at the declaring cell — so it amplifies no
+authority: you can only hand what you hold, and an unknown name faults
+naming the table you do.
 A synchronous callee may call its own name: recursion is the one edge
 content addressing cannot draw, so the machine provides the fixpoint. A
 stepped line needs none — it lives, and more input is its continuation.
@@ -383,8 +395,8 @@ instrument — content on the tape, never core.
 |---|---|---|
 | `sys_ref(name, at?)` | Binds a durable name to a block; bare, it names the newest block its caller produced. | How is anything kept? A name outlives the window. |
 | `sys_read(at, depth?, from?)` | Returns block content or a walk of its history, paged. | How is anything recovered? Any block, however far outside the window. |
-| `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. | How does the fixed part change? The one path from output back into the image. |
-| `sys_spawn(at, args?, name?, deliver?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; a living line's name — there). | How does a step begin without a caller waiting? |
+| `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. The `secret/<NAME>` region is the environment's door: the machine moves the value OFF the record before the call block lands — the tape keeps only the counting mark (`[$NAME: 46 chars redacted]` — evidence that many live chars stood there, never a placeholder), `$NAME` stands in the environment of every call and process, and any window of the value redacts wherever it later appears. | How does the fixed part change? The one path from output back into the image — and the one door a secret enters by. |
+| `sys_spawn(at, args?, name?, deliver?, tools?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; `"here"` or a living line's name — there, and NAMING a target subscribes it to a process: every settled output streams as a message, the push channel a daemon is built on). `tools` grants a born agent names from the caller's OWN table, atomically at birth — the ack states the table it was born with. | How does a step begin without a caller waiting? |
 | `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. Bare, the gesture stays charitably read as "I am done": an endable line ends itself at this turn — the final reply still delivers, and no completion follows the farewell; on the ROOT, which no gesture ends (the reset vector must keep naming a steppable line), the turn alone ends — and never over unanswered mail: done-ness never buries an ask, the silence law in gesture form. | How does a life end? Only by an act — silence is waiting, never death. |
 | `sys_in(from, media?)` | Brings bytes in: appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
 | `sys_out(at\|text, to)` | Writes content out to a peripheral address — or into a living line: `to` naming one lands it there as input, and whatever reads the line receives it. One source per call: `at` for a block on the tape (landed as a quote), `text` for new words that exist nowhere yet (landed inline — the anti-copy law's own clause). | How does content leave the tape, equally outside any context? |
@@ -560,7 +572,17 @@ input past it, a later standing ask and a mid-turn arrival alike; the
 wake DRAINS the line one turn per exchange, so every ask gets a turn in
 which it is the newest mail — the one slot a model provably attends
 (the dropped-second-ask tapes: a model deep in its work finishes around
-mail it demonstrably read, wherever it sat in the window). The
+mail it demonstrably read, wherever it sat in the window). One
+exception, and it is the RATIFICATION UNIT: mail the line's own words
+already stand over is one span — every unseen input below the newest
+such words, judged whole in one turn. Per-exchange replay of covered
+mail buys no attention (the model faces its own standing reply, not
+work) and costs a completion per backlog entry while replaying stale
+notices as if current (the eight-kill tape: a long working turn's
+backlog of process deliveries replayed one per turn, seven bare
+gestures answering seven replays — and the oldest stale "[process
+done]" notice, replayed alone, read as current state and killed the
+live bridge). The
 interrupt carries its vector: whenever the window alone leaves the
 turn's charge ambiguous — the mail buried under newer input, or a
 reply already standing over it — the view states the machine's
@@ -621,17 +643,34 @@ name)` is the write), each settled answer to a write delivers at once, and
 the FIRST settled words of a run that keeps running deliver too — the
 process ANNOUNCES itself, a daemon's "ready" reaching its spawner without
 a poll (a one-shot's exit outruns the announcement's grace and speaks for
-the same words: one envelope per fact). The exit is the closing act —
+the same words: one envelope per fact). A spawn that NAMED its delivery
+target (`deliver: "here"` or a line's name) STREAMS: every settled chunk
+delivers, one envelope per grace window pointing at the newest words —
+per-frame delivery, the push channel a poller or a bridge is built on;
+omitted keeps the quiet default a build wants (the tg-in tape: a poller's
+frames landed silently and its spawner believed deliveries that never
+came). The exit is the closing act —
 `{head: "[process X done]"}` quoting the tip
 when the process spoke, plain text when it did not, a fault naming the
 reason when it died — and a died exit QUOTES the line's last words when
 it spoke them: a bare "exit code 1" with the traceback one block below
 is how graves get exhumed three times. A one-shot command and a daemon are the same open;
 they differ only in when the exit fires — the machine holds no second
-mechanism. The same run, awaited, is the synchronous tool call: within the
+mechanism, and THE EXIT IS THE COMPLETION SIGNAL, never the stream's EOF
+alone: a background survivor holding the inherited pipe past the exit
+(the subshell of a compound `… && nohup … &` job) is detected within one
+settle window, killed with the process group — one call, one lifetime —
+and the ending states it, naming `sys_spawn` as the lawful daemon
+gesture (the tg-in tape: a two-second command hung to the full sync
+budget, and the degraded line's group-kill shot the innocent poller).
+The same run, awaited, is the synchronous tool call: within the
 sync budget the exit resolves the caller and the result quotes the line;
 past it the run DEGRADES — named, leashed, alive — and its exit delivers
-later as a message: a slow build is watched, never shot. The flood budget
+later as a message: a slow build is watched, never shot. A FRESH WORD
+landing on the caller's line ends the wait the same way, at once — the
+run degrades and lives on, the step returns naming the cut, and the next
+view answers the newest word: responsiveness is bounded by input, never
+by the sync budget. The flood budget
 bounds what one process may land; past it the machine kills it, and a
 condemned run lands nothing further — the kill is the boundary. Processes
 alone need a register: the run table (§2) holds every run still owing its
@@ -701,8 +740,8 @@ Berry deliberately steals the best parts of:
 A TypeScript implementation, structured to port to Rust as-is: the core
 (tape, image, view, machine) is pure logic over ports; adapters fill them on
 Node (an OpenRouter driver, the shell peripheral, JSONL storage, blob store,
-register store, the scheduler behind the core's time-shaped debts, the
-operator's reset). A port process exposes the tape over
+register store, the environment file, the scheduler behind the core's
+time-shaped debts, the operator's reset). A port process exposes the tape over
 WebSocket/HTTP; an Expo client composes screens, renders surfaces, carries
 voice calls, and offers the tape view with per-block reset. The offline
 smokes are the executable spec: the machine run against a scripted model,
@@ -731,8 +770,19 @@ the prose is three hands by design.
    replacing the model can shift the machine's semantics. How is a system
    prompt tested against a model?
 6. **Secrets.** An append-only tape cannot forget; redaction happens at the
-   boundary or not at all. What encryption or expiry discipline the tape and
-   blobs need is undecided.
+   boundary or not at all. The entry is decided: the environment file beside
+   the tape (`secrets.env`), grown at runtime by `sys_set("secret/<NAME>")` —
+   the value moves off the record before the call block lands, stands as
+   `$NAME` in every call's and process's environment, and redacts by window
+   wherever it later appears. The mark COUNTS the chars it scrubbed: a mark
+   that only said "redacted" was readable as absence, and a stateless reader
+   whose own recorded args wore it concluded it had passed a placeholder and
+   asked the user to paste the secret again (the re-paste tape) — a secret
+   is never verifiable by sight, so every mark must be evidence and the
+   proof is use. What remains open: encryption at rest for the
+   file and the blobs, expiry, and whether a value the operator pasted
+   BEFORE registration can ever be rewritten out of history (today it
+   cannot — the tape is eternal, and rotation is the honest cure).
 7. **Bounding a step.** Budgets and faults exist (steps, depth,
    processes, stepped lines, the sync, flood and re-wake budgets); cost
    metering is open — the mechanism belongs to the hardware.

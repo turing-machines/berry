@@ -51,8 +51,10 @@ export class Delivery {
 
   /**
    * Where a spawned line's replies land, read from its site at every
-   * delivery: "none" is silence; a named line, while it lives; omitted,
-   * the line that spawned it. A dead target falls back to the root.
+   * delivery: "none" is silence; "here" the line that spawned it, said
+   * out loud (the stream opt-in reads the same word); a named line,
+   * while it lives; omitted, the line that spawned it. A dead target
+   * falls back to the root.
    */
   route(site: Hash): string | null {
     const { tape } = this.d
@@ -69,7 +71,7 @@ export class Delivery {
         : null
     const d = a && typeof a === 'object' && !Array.isArray(a) ? a.deliver : undefined
     if (d === 'none') return null
-    if (typeof d === 'string' && d)
+    if (typeof d === 'string' && d && d !== 'here')
       return tape.heads.has(d) && !this.d.closing(d) ? d : this.d.root
     const by = call?.by
     return by && !this.d.closing(by) && this.d.stepped(by) ? by : this.d.root

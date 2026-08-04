@@ -58,6 +58,23 @@ export const budgetNote = (left: number, steps: number): string | undefined =>
     : undefined
 
 /**
+ * The redaction mark — the ONE spelling of a scrubbed secret, spoken
+ * wherever a value must not stand: the boundary redactor writes it over
+ * every window of a known value, and the secret gesture lands it in
+ * place of the value it moved off the tape. It must read as redaction,
+ * name the variable that still expands to the value — a bare $NAME
+ * reads as an unexpanded variable and sends an honest model digging for
+ * the "real" value; the dig is the leak — AND count the real chars it
+ * scrubbed: a mark that only says "redacted" is readable as absence,
+ * and a stateless reader whose own recorded args wear it concludes it
+ * passed a placeholder and asks the user to paste the secret again (the
+ * re-paste tape) — the redaction so good it solicits the second leak.
+ * The count makes every mark EVIDENCE: that many live chars stood here.
+ */
+export const redactionMark = (name: string, chars: number): string =>
+  `[$${name}: ${chars} chars redacted]`
+
+/**
  * The delivery envelope states what the machine knows and the reader
  * cannot see: between turns a stepped line never works — it WAITS ("the
  * agent is working on it" is a state this machine cannot be in), and the

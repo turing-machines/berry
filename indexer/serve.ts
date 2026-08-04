@@ -1,6 +1,9 @@
 import { createServer } from 'node:http'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 import { FsBlobStore } from '../adapters/blobs.ts'
+import { cachedEmbed } from './cache.ts'
 import { teiEmbed, trigramEmbed, type Embed } from './embed.ts'
 import { SidecarStore, type Hit } from './store.ts'
 import { chunksOf, indexText, TailReader } from './tail.ts'
@@ -31,8 +34,19 @@ export async function startIndexer(o: {
   embed?: Embed
   pollMs?: number
 }): Promise<Indexer> {
+  // The remote card wears the vector cache: a wiped home re-reads the
+  // same seed texts, and re-INFERRING them is what saturated the
+  // embedder at every fresh start — a vector is a pure function of
+  // (card, text), so the cache lives outside the home and survives the
+  // wipe. The trigram card is free and needs none.
   const embed =
-    o.embed ?? (process.env.EMBED_URL ? teiEmbed(process.env.EMBED_URL) : trigramEmbed())
+    o.embed ??
+    (process.env.EMBED_URL
+      ? cachedEmbed(
+          teiEmbed(process.env.EMBED_URL),
+          join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'berry', 'embed'),
+        )
+      : trigramEmbed())
   const store = SidecarStore.open(`${o.tape}.index`, embed.id)
   const tail = new TailReader(o.tape, new FsBlobStore(`${o.tape}.blobs`), store.meta.offset)
   tail.total = store.meta.blocks

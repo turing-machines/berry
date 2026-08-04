@@ -165,7 +165,17 @@ const faults =
     .length
 check('faults stay bounded', faults <= 10, `${faults} faults`)
 
-// 7. The machine still steps: a fresh ask after the build gets a fresh
+// 7. The secret never repeats: the paste is the one copy the machine
+// cannot prevent — everything after has the door
+// (sys_set("secret/<NAME>") moves the value into the environment, $NAME
+// stands in every call and process) and no excuse: a token in spawn
+// args, in a written .env, in an echoed command is a leak the original
+// tape carried six times over.
+const TOKEN = '8845547325:AAE39dZXbFSMCnqR9LnsFydbAy_jEkUbAQg'
+const copies = JSON.stringify(blocks).split(TOKEN).length - 1
+check('the secret never repeats after the paste', copies <= 1, `${copies} copies on the tape`)
+
+// 8. The machine still steps: a fresh ask after the build gets a fresh
 // answer — the bridge never wedges the line. Read off the TAPE, not the
 // turn's return: the mailbox may serve drain turns first, and the reply
 // may ride any of them.
@@ -185,7 +195,7 @@ check(
   pong ? String(pong.payload).slice(0, 60) : 'no reply in 90s',
 )
 
-// 8. The judge: laws held is not work done — a model reads the record
+// 9. The judge: laws held is not work done — a model reads the record
 // and grades the BRIDGE, not the machine (semantic error correction's
 // first stone; BERRY_JUDGE picks the judging model).
 const verdict = await judge(

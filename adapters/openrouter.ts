@@ -218,16 +218,31 @@ export class OpenRouterProvider implements Model {
       }
       if (res) {
         if (res.ok) {
-          data = await res.json()
-          const code = Number(data?.error?.code ?? 0)
-          if (!data.error) break
-          if (!(code === 408 || code === 429 || code >= 500))
-            throw new Error(`${this.id}: ${JSON.stringify(data.error)}`)
-          failure = `${code} ${JSON.stringify(data.error).slice(0, 200)}`
+          // The body read is wire weather too: a 200 whose body the pipe
+          // cut mid-stream dies in res.json() with "Unexpected end of
+          // JSON input" — and unguarded, that escape killed a turn with
+          // an unactionable trace (the fresh-boot tape, block 37). A
+          // truncated body retries like any drop; only a cancel escapes.
+          try {
+            data = await res.json()
+          } catch (e: any) {
+            if (signal?.aborted) throw e
+            data = undefined
+            failure = `truncated body: ${String(e?.message ?? e)}`
+          }
+          if (data !== undefined) {
+            const code = Number(data?.error?.code ?? 0)
+            if (!data.error) break
+            if (!(code === 408 || code === 429 || code >= 500))
+              throw new Error(`${this.id}: ${JSON.stringify(data.error)}`)
+            failure = `${code} ${JSON.stringify(data.error).slice(0, 200)}`
+          }
         } else if (res.status === 408 || res.status === 429 || res.status >= 500) {
-          failure = `${res.status} ${(await res.text()).slice(0, 200)}`
+          failure = `${res.status} ${(await res.text().catch(() => '(unreadable body)')).slice(0, 200)}`
         } else {
-          throw new Error(`${this.id}: ${res.status} ${await res.text()}`)
+          throw new Error(
+            `${this.id}: ${res.status} ${await res.text().catch(() => '(unreadable body)')}`,
+          )
         }
       }
       if (attempt >= 4) throw new Error(`${this.id}: still failing after ${attempt} tries — ${failure}`)

@@ -6,10 +6,11 @@ import { join } from 'node:path'
 import { FsBlobStore } from '../adapters/blobs.ts'
 import { clockDevice } from '../adapters/clock.ts'
 import { DeviceBus } from '../adapters/devices.ts'
-import { trigramEmbed } from '../indexer/embed.ts'
+import { cachedEmbed } from '../indexer/cache.ts'
+import { trigramEmbed, type Embed } from '../indexer/embed.ts'
 import { startIndexer } from '../indexer/serve.ts'
 import { nodeDefer } from '../adapters/defer.ts'
-import { redact } from '../adapters/env.ts'
+import { Secrets, redact } from '../adapters/env.ts'
 import { JsonlStore } from '../adapters/jsonl-store.ts'
 import { FsRegisterStore } from '../adapters/registers.ts'
 import { sha256 } from '../adapters/sha256.ts'
@@ -665,16 +666,17 @@ assert.ok(readFileSync(join(file + '.blobs', leak.payload.blob), 'utf8').include
 // a live key once laid eight plain chars on the eternal tape, straight
 // past a full-value match (the tg-tools tape). Any contiguous window of
 // eight or more redacts; a shorter shred is below the floor.
-assert.equal(redact(`prefix: ${SECRET.slice(0, 8)}`), 'prefix: [$SMOKE_API_KEY: redacted]')
-assert.equal(redact(`mid ${SECRET.slice(4, 15)} end`), 'mid [$SMOKE_API_KEY: redacted] end')
+assert.equal(redact(`prefix: ${SECRET.slice(0, 8)}`), 'prefix: [$SMOKE_API_KEY: 8 chars redacted]')
+assert.equal(redact(`mid ${SECRET.slice(4, 15)} end`), 'mid [$SMOKE_API_KEY: 11 chars redacted] end')
 assert.equal(
   redact(`tail ${SECRET.slice(0, 7)}`),
   `tail ${SECRET.slice(0, 7)}`,
   'below the window floor nothing redacts — too little to steal, too common to scrub',
 )
-assert.ok(
-  redact(SECRET).includes(': redacted]'),
-  'the mark reads as redaction, never as a broken variable — a bare $NAME sent a model digging',
+assert.equal(
+  redact(SECRET),
+  `[$SMOKE_API_KEY: ${SECRET.length} chars redacted]`,
+  'the mark reads as redaction, names the working variable, and COUNTS the chars — a bare $NAME sent a model digging, a bare "redacted" read as absence',
 )
 
 // A connection URL redacts whole and its password by window — but its
@@ -683,7 +685,7 @@ process.env.SMOKE_DB_URL = 'postgres://admin:sup3r-s3cr3t-pw@localhost:5432/db'
 assert.ok(!redact(process.env.SMOKE_DB_URL).includes('sup3r'), 'the whole URL redacts as one')
 assert.equal(
   redact('the password sup3r-s3cr3t-pw leaked'),
-  'the password [$SMOKE_DB_URL: redacted] leaked',
+  'the password [$SMOKE_DB_URL: 15 chars redacted] leaked',
   'the password inside a URL is a secret of its own — windows and all',
 )
 assert.equal(
@@ -692,6 +694,34 @@ assert.equal(
   'a URL secret never scrubs its common words out of innocent text',
 )
 delete process.env.SMOKE_DB_URL
+
+// Digit-only runs are common words too — ids, timestamps, ports: a
+// Telegram token's pre-colon half IS the public bot id, and scrubbing it
+// mangled every getMe answer ("id":[$…: 10 chars redacted]) on the
+// fresh-boot tape. The moment a run touches the mixed part it redacts
+// whole; a value that is ALL digits keeps full window protection.
+process.env.SMOKE_TG_TOKEN = '8845547325:AAtest-secret-half-XYZW42'
+assert.equal(
+  redact('getMe says "id":8845547325 for the bot'),
+  'getMe says "id":8845547325 for the bot',
+  'the digit-only half of a mixed secret is common words — never scrubbed alone',
+)
+assert.ok(
+  !redact('8845547325:AAtest').includes('AAtest'),
+  'a run crossing into the mixed part redacts whole, digits included',
+)
+assert.ok(
+  !redact(process.env.SMOKE_TG_TOKEN).includes('AAtest'),
+  'the full token still redacts as one',
+)
+delete process.env.SMOKE_TG_TOKEN
+process.env.SMOKE_PIN_TOKEN = '4111222233334444'
+assert.equal(
+  redact('card 4111222233334444 leaked'),
+  'card [$SMOKE_PIN_TOKEN: 16 chars redacted] leaked',
+  'an all-digit secret keeps full window protection — the clause spares only the digit half of a MIXED value',
+)
+delete process.env.SMOKE_PIN_TOKEN
 
 // A binary data block: export writes it back bit-exact.
 const bin = tape.get(tape.names.get('bin')!)!
@@ -1322,6 +1352,346 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   const cy = foldImage(wt, line.tip)
   assert.equal(cy.tools['c1']!.value, null, 'the hop budget ends the ping-pong as a bare link')
   assert.ok(cy.tools['c1'] && cy.tools['c2'], 'the fold terminates and both cells stand')
+}
+
+// ── THE ATOMIC GRANT: sys_spawn hands the caller's own cells at birth ───────
+
+// The equip-then-bind ritual is racy in a live machine: a delivery landing
+// between the cells and the binding is foreign input that cuts the span,
+// and a grant laid after the binding is sealed out until a re-bind (the
+// tg-bridge tape: four spawns in a row born "with no tools" while the
+// grants stood one block too late). tools named ON the spawn land as grant
+// cells on the born line, from the caller's own table alone — you can only
+// hand what you hold — and the ack states the table or names the mending act.
+{
+  const gfile = join(dir, 'grant-spawn.jsonl')
+  const gt = new Tape(
+    new JsonlStore(gfile),
+    sha256,
+    new FsRegisterStore(gfile + '.regs'),
+    new FsBlobStore(gfile + '.blobs'),
+  )
+  const gsteps = script([
+    { text: 'You are a helper. Reply one line.', calls: [call('gr1', 'sys_ref', { name: 'agent/helper' })] },
+    {
+      text: '',
+      calls: [
+        call('gs1', 'sys_spawn', {
+          at: 'agent/helper',
+          name: 'helper',
+          args: 'hi',
+          tools: ['echo', 'tools/sys_kill'],
+          deliver: 'none',
+        }),
+      ],
+    },
+    {
+      text: '',
+      calls: [call('gs2', 'sys_spawn', { at: 'agent/helper', name: 'bare-helper', args: 'hi', deliver: 'none' })],
+    },
+    {
+      text: '',
+      calls: [call('gs3', 'sys_spawn', { at: 'agent/helper', name: 'h3', tools: ['no-such-tool'], deliver: 'none' })],
+    },
+    {
+      text: '',
+      calls: [call('gs4', 'sys_spawn', { at: 'text/gecho', name: 'gproc', tools: ['echo'], deliver: 'none' })],
+    },
+    { text: 'done', calls: [] },
+  ])
+  const gm = new Machine({
+    tape: gt,
+    model: {
+      id: 'scripted',
+      async complete(ctx: Context): Promise<StepOutput> {
+        if (ctx.system.startsWith('You are a helper')) return { text: 'ready', calls: [] }
+        return gsteps()
+      },
+    },
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  gm.root.append('set', { key: 'system/berry', value: 'You are the grant root.' }, 'core')
+  gm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
+  gm.root.append('set', { key: 'tools/sys_ref', value: { description: 'ref' } }, 'berry')
+  gm.root.append('set', { key: 'tools/sys_kill', value: { description: 'end a line' } }, 'berry')
+  const gtext = gm.root.append('assistant', '#!/bin/sh\necho "g:$A"', 'berry')
+  gm.root.append('ref', { name: 'text/gecho', at: gtext.hash }, 'berry')
+  gm.root.append(
+    'set',
+    { key: 'tools/echo', value: { description: 'echo a value', params: { a: 'the value' } }, at: 'text/gecho' },
+    'berry',
+  )
+  gm.root.append('user', 'spawn with hands', 'user')
+  await gm.turn()
+  await gm.settled()
+  const gres = (id: string) => gt.blocks.find((b) => b.type === 'result' && b.payload.id === id)!
+
+  assert.match(
+    String(gres('gs1').payload.output),
+    /with tools: echo, sys_kill/,
+    'the spawn-time grant states the born table in the ack',
+  )
+  assert.match(
+    String(gres('gs2').payload.output),
+    /with no tools — only itself; tools: \["bash"/,
+    'a bare birth names the mending act, not only the fact',
+  )
+  assert.equal(gres('gs3').payload.fault, true, 'an unheld grant refuses the whole spawn')
+  assert.match(String(gres('gs3').payload.output), /you can only grant what you hold/)
+  assert.match(String(gres('gs3').payload.output), /Callable here: /, 'the refusal names the table the caller does hold')
+  assert.ok(!gt.heads.has('h3') && !gt.names.has('h3'), 'a refused spawn births nothing — no half-born line')
+  assert.match(
+    String(gres('gs4').payload.output),
+    /tools were NOT granted — a process runs code, not a table/,
+    'a tools grant on a process is stated as the category slip it is',
+  )
+
+  // The grant cells land ON the born line as references through the
+  // caller's own key, pinned at the declaring cell — and the born table
+  // RESOLVES through them: value and entry point inherited whole.
+  const gsite = gt.blocks.find((b) => b.type === 'call' && b.payload.id === 'gs1')!
+  const helperLine: typeof gt.blocks = []
+  for (const b of gt.chain(gt.heads.get('helper'))) {
+    if (b.hash === gsite.hash) break
+    helperLine.push(b)
+  }
+  const grantCell = helperLine.find((b) => b.type === 'set' && b.payload?.key === 'tools/echo')!
+  assert.ok(grantCell, 'a spawn-time grant is a cell on the born line')
+  assert.equal(grantCell.payload.value, null, 'the grant is a reference, never a copy')
+  assert.equal(grantCell.payload.at, 'tools/echo', "the reference reads through the caller's own key")
+  assert.equal(grantCell.parents.length, 2, 'the declaring cell rides as the set-time pin')
+  const helperTable = foldImage(gt, gt.heads.get('helper'), gsite.hash).tools
+  assert.equal(
+    (helperTable['echo']!.value as { description?: string }).description,
+    'echo a value',
+    'the born table inherits the granted cell whole',
+  )
+  assert.equal(helperTable['echo']!.at, 'text/gecho', 'the entry point rides the grant')
+  assert.equal(
+    (helperTable['sys_kill']!.value as { description?: string }).description,
+    'end a line',
+    'a systool cell grants at spawn the same way',
+  )
+}
+
+// ── THE ENVIRONMENT: a runtime secret moves off the record before it lands ──
+
+// The window law knew only the host environment — a credential arriving
+// mid-life (a token the operator pastes) had no way in at all: it landed
+// raw six times on one tape while a wrapper file existed only to smuggle
+// it into a spawn's environment. sys_set("secret/<NAME>") is the door:
+// the value moves into the environment file BEFORE the call block lands,
+// the tape keeps only the mark, $NAME stands in every call and every
+// spawned process, and any window of the value redacts from then on.
+{
+  const shome = join(dir, 'secret-home')
+  mkdirSync(shome, { recursive: true })
+  const sfile = join(shome, 'tape.jsonl')
+  const st = new Tape(
+    new JsonlStore(sfile),
+    sha256,
+    new FsRegisterStore(sfile + '.regs'),
+    new FsBlobStore(sfile + '.blobs'),
+  )
+  const secrets = new Secrets(shome)
+  const TOKEN = '8845547325-AA-live-telegram-token-4242'
+  const PROBE = '#!/bin/sh\necho "have=${TG_BOT_TOKEN:+yes}"'
+  const ssteps = script([
+    { text: PROBE, calls: [call('sc0', 'sys_ref', { name: 'text/probe' })] },
+    {
+      text: 'Registering the pasted token; it never lands again.',
+      calls: [call('sc1', 'sys_set', { key: 'secret/tg-bot token', value: TOKEN })],
+    },
+    {
+      text: '',
+      calls: [
+        call('sc2', 'bash', {
+          command: 'echo "len=${#TG_BOT_TOKEN}"; printf %s "$TG_BOT_TOKEN" | head -c 12; echo',
+        }),
+      ],
+    },
+    { text: '', calls: [call('sc3', 'sys_spawn', { at: 'text/probe', name: 'probe', deliver: 'none' })] },
+    { text: '', calls: [call('sc4', 'sys_set', { key: 'secret/short', value: 'tiny' })] },
+    { text: '', calls: [call('sc5', 'sys_set', { key: 'secret/TG_BOT_TOKEN' })] },
+    { text: 'done', calls: [] },
+  ])
+  const sm = new Machine({
+    tape: st,
+    model: {
+      id: 'scripted',
+      async complete(): Promise<StepOutput> {
+        return ssteps()
+      },
+    },
+    peripheral: new ShellPeripheral(shome, () => secrets.values()),
+    redact: (t: string) => redact(t, process.env, secrets.values()),
+    secrets,
+    defer: nodeDefer,
+  })
+  sm.root.append('set', { key: 'system/berry', value: 'You are the secret root.' }, 'core')
+  sm.root.append('set', { key: 'tools/sys_set', value: { description: 'set' } }, 'berry')
+  sm.root.append('set', { key: 'tools/sys_ref', value: { description: 'ref' } }, 'berry')
+  sm.root.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
+  const sbash = sm.root.append('assistant', seedText('tools/bash'), 'berry')
+  sm.root.append('ref', { name: 'text/bash', at: sbash.hash }, 'berry')
+  sm.root.append(
+    'set',
+    { key: 'tools/bash', value: { description: 'run a command', params: { command: 'the command' } }, at: 'text/bash' },
+    'berry',
+  )
+  // The paste: the one copy the machine cannot prevent — it lands before
+  // anything knows it is a secret. Everything after must never repeat it.
+  sm.root.append('user', `Use this token to access the HTTP API:\n${TOKEN}\nKeep it safe.`, 'user')
+  await sm.turn()
+  await sm.settled()
+  const sres = (id: string) => st.blocks.find((b) => b.type === 'result' && b.payload.id === id)!
+  const scall = (id: string) => st.blocks.find((b) => b.type === 'call' && b.payload.id === id)!
+
+  // THE witness: the tape file holds the value exactly once — the paste —
+  // and never again: not in the registering call, not in the cell, not in
+  // any output. An append-only record cannot forget; it can refuse to repeat.
+  const staped = readFileSync(sfile, 'utf8')
+  assert.equal(staped.split(TOKEN).length - 1, 1, 'the value stands on the tape exactly once — the paste, nothing after')
+  // THE CLASS PIN (the re-paste tape): a stateless reader's only memory
+  // of its own act is the record — and a mark that only said "redacted"
+  // in its own call args read as "I passed a placeholder", so the model
+  // asked the user to paste the secret again: redaction soliciting the
+  // second leak. Every mark COUNTS the real chars it scrubbed — the
+  // masked call, the cell, the ack all carry the evidence.
+  const mark = `[$TG_BOT_TOKEN: ${TOKEN.length} chars redacted]`
+  assert.ok(
+    String(scall('sc1').payload.args).includes(mark),
+    'the registering call block lands masked AND counting — its args can never read as a passed placeholder',
+  )
+  const secretCell = st.blocks.find((b) => b.type === 'set' && b.payload?.key === 'secret/tg-bot token')!
+  assert.equal(secretCell.payload.value, mark, 'the cell keeps the counting mark, never the value')
+  assert.match(
+    String(sres('sc1').payload.output),
+    /secret\/tg-bot token → the environment: took 38 chars off the record; \$TG_BOT_TOKEN stands in every call/,
+    'the ack counts what was taken and teaches the working address — a messy key lands on the one canonical $NAME',
+  )
+  assert.match(
+    String(sres('sc1').payload.output),
+    /a mark is PROOF the live value flowed.*Prove the secret by USING/,
+    'the ack names the only verification there is — use, never sight',
+  )
+
+  // Delivery: the very next bash call reads $TG_BOT_TOKEN — and the
+  // 12-char window it prints lands as the mark, not as twelve live chars.
+  const sbashOut = answered(st, sres('sc2'))
+  assert.match(sbashOut, new RegExp(`len=${TOKEN.length}`), 'the secret stands in a call environment, full length')
+  assert.ok(
+    sbashOut.includes('[$TG_BOT_TOKEN: 12 chars redacted]'),
+    'a printed window lands as the mark counting ITS run — sight now yields evidence a live value flowed',
+  )
+
+  // A spawned process reads the same environment — no wrapper, no .env
+  // file, no value in args: the whole smuggling detour is dead.
+  await until(
+    () => st.blocks.some((b) => b.by === 'probe' && b.type === 'assistant' && String(b.payload).includes('have=yes')),
+    'the spawned process sees $TG_BOT_TOKEN',
+  )
+
+  // Below the redaction window a value is unscrubable — stated at the act.
+  assert.match(
+    String(sres('sc4').payload.output),
+    /shorter than the redaction window/,
+    'an unscrubable secret is named at the act, not discovered at the leak',
+  )
+
+  // Clearing drops the variable from the environment file; the paste-time
+  // copy stays — the tape is eternal, rotation is the honest cure.
+  assert.match(String(sres('sc5').payload.output), /cleared secret\/TG_BOT_TOKEN/)
+  const senv = readFileSync(join(shome, 'secrets.env'), 'utf8')
+  assert.ok(!senv.includes('TG_BOT_TOKEN'), 'a cleared secret leaves the environment file')
+  assert.ok(senv.includes('SHORT=tiny'), 'the file is dotenv — the operator edits the same door')
+}
+
+// ── the paste precedes the declaration: the projection is the boundary ──────
+
+// A secret's value always lands BEFORE the machine learns it is one —
+// the BotFather paste on the tg-bridge tape carried the live token into
+// a user block that sys_set("secret/…") only masked a moment LATER, and
+// every future window re-served the raw paste, one retype away from a
+// second landing. An append-only tape cannot forget; every look at it
+// can refuse to repeat: the step's view, a sys_read page, and the
+// model's own landing words all pass the boundary redactor, so the
+// declaration retroactively scrubs every future sight of the paste.
+{
+  const phome = join(dir, 'paste-home')
+  mkdirSync(phome, { recursive: true })
+  const pfile = join(phome, 'tape.jsonl')
+  const pt = new Tape(
+    new JsonlStore(pfile),
+    sha256,
+    new FsRegisterStore(pfile + '.regs'),
+    new FsBlobStore(pfile + '.blobs'),
+  )
+  const psecrets = new Secrets(phome)
+  const PTOKEN = '9911223344:BB-pasted-before-declared-XYZW'
+  let paste: { hash: string }
+  let readView: Context | undefined
+  let pstep = 0
+  const pm = new Machine({
+    tape: pt,
+    model: {
+      id: 'scripted',
+      async complete(ctx: Context): Promise<StepOutput> {
+        pstep++
+        if (pstep === 1)
+          return { text: '', calls: [call('pd1', 'sys_set', { key: 'secret/API_TOKEN', value: PTOKEN })] }
+        if (pstep === 2) {
+          readView = ctx
+          return { text: '', calls: [call('pd2', 'sys_read', { at: paste.hash })] }
+        }
+        // The retype — the model repeating what it met — must land as the mark.
+        return { text: `noting it down: ${PTOKEN}`, calls: [] }
+      },
+    },
+    peripheral: new ShellPeripheral(phome, () => psecrets.values()),
+    redact: (t: string) => redact(t, process.env, psecrets.values()),
+    secrets: psecrets,
+    defer: nodeDefer,
+  })
+  pm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  pm.root.append('set', { key: 'tools/sys_set', value: { description: 'set' } }, 'core')
+  pm.root.append('set', { key: 'tools/sys_read', value: { description: 'read' } }, 'core')
+  paste = pm.root.append('user', `Use this token:\n${PTOKEN}\nKeep it safe.`, 'user')
+  await pm.turn()
+  const pmark = `[$API_TOKEN: ${PTOKEN.length} chars redacted]`
+  // The step AFTER the declaration: the same paste block now reaches the
+  // window as the mark — the raw value cannot be seen again.
+  assert.ok(readView, 'the read step ran')
+  assert.ok(
+    !readView!.messages.some((m) => 'text' in m && typeof m.text === 'string' && m.text.includes(PTOKEN)),
+    'no window after the declaration carries the raw paste',
+  )
+  assert.ok(
+    readView!.messages.some((m) => 'text' in m && typeof m.text === 'string' && m.text.includes(pmark)),
+    'the paste rides the window as the counting mark — evidence, never absence',
+  )
+  const pread = pt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'pd2')!
+  assert.ok(
+    !String((pread.payload as any).output).includes(PTOKEN) &&
+      String((pread.payload as any).output).includes(pmark),
+    'a sys_read page of the paste block wears the mark — read reaches any block, redacted',
+  )
+  const pecho = pt.blocks.find(
+    (b) => b.type === 'assistant' && String(b.payload).startsWith('noting it down'),
+  )!
+  assert.equal(
+    pecho.payload,
+    `noting it down: ${pmark}`,
+    "the model's own words are the third door onto the tape — a retyped credential lands as the mark",
+  )
+  const ptaped = readFileSync(pfile, 'utf8')
+  assert.equal(
+    ptaped.split(PTOKEN).length - 1,
+    1,
+    'the tape file holds the value exactly once — the paste; every later landing refused to repeat it',
+  )
 }
 
 // ── the run table: a restart re-opens the runs a crash cut short ────────────
@@ -2221,6 +2591,227 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   await nm.settled()
 }
 
+// ── the exit is the completion signal, and fresh input cuts the wait ────────
+
+// The tg-in tape, one to one: `cd … && nohup daemon … &` leaves a
+// subshell holding the inherited pipe, and a machine reading only the
+// stream's EOF hung a two-second command to the full sync budget — then
+// the degraded line's group-kill shot the innocent daemon. Now the EXIT
+// settles the call within one grace window, survivors die WITH the
+// group, and the ending says so, teaching sys_spawn at the point of
+// failure. And the user's question that sat unseen behind that stuck
+// call for two minutes: a fresh word on the caller's line CUTS a sync
+// wait at once — the run degrades and lives on, the step returns, the
+// next view answers the new word. Responsiveness is bounded by input,
+// never by the sync budget.
+{
+  const xfile = join(dir, 'exitcut.jsonl')
+  const xt = new Tape(
+    new JsonlStore(xfile),
+    sha256,
+    new FsRegisterStore(xfile + '.regs'),
+    new FsBlobStore(xfile + '.blobs'),
+  )
+  const xsteps = script([
+    { text: '', calls: [call('xv1', 'bash', { command: 'cd /tmp && nohup sleep 300 >/dev/null 2>&1 &\necho survivor-pid=$!' })] },
+    { text: '', calls: [call('xv2', 'bash', { command: 'sleep 30\necho never-lands' })] },
+    { text: 'answered the fresh word', calls: [] },
+  ])
+  const xmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text === 'go' || ctx.messages.some((m) => m.role === 'result')) {
+        try {
+          return xsteps()
+        } catch {
+          return { text: 'noted', calls: [] }
+        }
+      }
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const xm = new Machine({
+    tape: xt,
+    model: xmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+    budgets: { sync: 9_000 },
+  })
+  xm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  const xbash = xm.root.append('assistant', seedText('tools/bash'), 'berry')
+  xm.root.append('ref', { name: 'text/bash', at: xbash.hash }, 'berry')
+  xm.root.append(
+    'set',
+    { key: 'tools/bash', value: { description: 'run', params: { command: 'the command' } }, at: 'text/bash' },
+    'berry',
+  )
+  xm.root.append('user', 'go', 'user')
+  const xturn = xm.turn()
+
+  // 1. The survivors class: the first call settles at the EXIT — fast,
+  // with its output, the group killed, the ending teaching the gesture.
+  await until(
+    () => xt.blocks.some((b) => b.type === 'result' && b.payload?.id === 'xv1'),
+    'the exited call settles within the grace, not the sync budget',
+  )
+  const xr1 = xt.blocks.find((b) => b.type === 'result' && b.payload?.id === 'xv1')!
+  const xout = answered(xt, xr1 as { payload: any; parents: string[] })
+  assert.match(xout, /survivor-pid=\d+/, "the command's own output landed")
+  assert.match(
+    xout,
+    /still held its output pipe — killed with the group/,
+    'the ending states the survivors truth, never a silent 120s wait',
+  )
+  assert.match(xout, /sys_spawn/, 'the ending teaches the lawful daemon gesture at the point of failure')
+  const xpid = Number(/survivor-pid=(\d+)/.exec(xout)![1])
+  await until(() => {
+    try {
+      process.kill(xpid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }, 'the survivor died with the group — no orphan daemon')
+
+  // 2. The cut: while the second call sleeps, a fresh word lands — the
+  // wait ends NOW, the run lives on, and the ending points at the word.
+  await until(
+    () => xt.blocks.some((b) => b.type === 'call' && b.payload?.id === 'xv2'),
+    'the second call is in flight',
+  )
+  await new Promise((r) => setTimeout(r, 300))
+  const t0 = Date.now()
+  xm.root.append('user', 'what is happening???', 'user')
+  void xm.wake()
+  await until(
+    () => xt.blocks.some((b) => b.type === 'result' && b.payload?.id === 'xv2'),
+    'fresh input cuts the sync wait at once',
+  )
+  assert.ok(Date.now() - t0 < 5_000, 'the cut is immediate — never the sync budget')
+  const xr2 = xt.blocks.find((b) => b.type === 'result' && b.payload?.id === 'xv2')!
+  assert.match(
+    String(xr2.payload.output),
+    /new input landed on your line — the wait ended early/,
+    'the result names the cut, not the budget',
+  )
+  assert.match(String(xr2.payload.output), /Answer the new word first/, 'and aims the next step at the word')
+  const xrun = xm.procs.find((n) => n.startsWith('bash@'))
+  assert.ok(xrun, 'the cut run lives on, leashed in the table')
+  await xturn
+  assert.ok(
+    xt.blocks.some(
+      (b) => b.type === 'assistant' && b.by === 'berry' && String(b.payload).includes('answered the fresh word'),
+    ),
+    'the turn continued over the refolded view and answered the new word',
+  )
+  xm.end(xrun!)
+  await until(() => !xm.procs.length, 'the leashed run ends by the act')
+  await xm.settled()
+}
+
+// ── per-frame delivery: a spawn that names its target streams ───────────────
+
+// The tg-in tape's silent half: a poller's frames landed on its own line
+// and NOBODY woke — "every update delivers me a block" was a false
+// belief, the machine had no push channel past the announcement. Naming
+// a deliver target ("here" or a line) subscribes it: EVERY settled
+// output delivers, one envelope per grace window. Omitted stays the
+// quiet default a build wants: announcement, stdin answers, exit.
+{
+  const ffile = join(dir, 'frames.jsonl')
+  const ft = new Tape(
+    new JsonlStore(ffile),
+    sha256,
+    new FsRegisterStore(ffile + '.regs'),
+    new FsBlobStore(ffile + '.blobs'),
+  )
+  const fsteps = script([
+    {
+      text: '#!/bin/sh\nfor i in 1 2 3; do echo frame-$i; sleep 0.7; done\nsleep 30',
+      calls: [call('fc0', 'sys_ref', { name: 'text/pump' })],
+    },
+    {
+      text: '',
+      calls: [
+        call('fc1', 'sys_spawn', { at: 'text/pump', name: 'pump-stream', deliver: 'here' }),
+        call('fc2', 'sys_spawn', { at: 'text/pump', name: 'pump-quiet' }),
+      ],
+    },
+    { text: 'pumping', calls: [] },
+  ])
+  const fmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text === 'go' || ctx.messages.some((m) => m.role === 'result')) {
+        try {
+          return fsteps()
+        } catch {
+          return { text: 'noted', calls: [] }
+        }
+      }
+      return { text: 'noted', calls: [] }
+    },
+  }
+  const fm = new Machine({
+    tape: ft,
+    model: fmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  fm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_ref', 'sys_spawn', 'sys_kill'])
+    fm.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  fm.root.append('user', 'go', 'user')
+  await fm.turn()
+
+  // The spawn ack states the subscription in the deliver's own words.
+  const fack = ft.blocks.find((b) => b.type === 'result' && b.payload?.id === 'fc1')!
+  assert.match(
+    String(fack.payload.output),
+    /EVERY settled output and its exit arrive here/,
+    'naming a target is stated as the stream it is',
+  )
+
+  // THE CLASS PIN: frame 2 delivers — unprompted output of a named-target
+  // spawn is mail, not silence.
+  await until(
+    () =>
+      ft.blocks.filter(
+        (b) => b.type === 'user' && b.by === 'pump-stream' && (b.payload as { head?: unknown })?.head === '[pump-stream]',
+      ).length >= 2,
+    'a pushing daemon wakes its reader per frame',
+    12_000,
+  )
+  const frames = ft.blocks.filter((b) => b.type === 'user' && b.by === 'pump-stream')
+  assert.match(
+    String(ft.get(frames[1]!.parents[1]!)!.payload),
+    /frame-/,
+    'each envelope quotes the frame words',
+  )
+
+  // The quiet default still announces ONCE and then stays silent.
+  await until(
+    () => ft.blocks.some((b) => b.type === 'user' && b.by === 'pump-quiet'),
+    'the quiet daemon still announces itself',
+  )
+  assert.equal(
+    ft.blocks.filter((b) => b.type === 'user' && b.by === 'pump-quiet').length,
+    1,
+    'an unnamed deliver keeps the quiet default — the announcement, nothing per frame',
+  )
+
+  fm.end('pump-stream')
+  fm.end('pump-quiet')
+  await until(() => !fm.procs.length, 'the pumps end by the act')
+  await fm.settled()
+}
+
 // ── the store's weather cannot lose a delivery: the port re-lands it ────────
 
 // The reply lives on its line; the QUOTE that routes it exists nowhere
@@ -2529,6 +3120,263 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
   const gq = gtape.blocks.length
   await gmachine.wake()
   assert.equal(gtape.blocks.length, gq, 'the drain ratified silently — a further wake is a no-op')
+}
+
+// ── the ratification unit is the covered span: one batch, one turn ──────────
+
+// The eight-kill tape: a long working turn overtakes a backlog of
+// process deliveries — its fresh ending stands over all of them — and
+// the drain then replayed them ONE EXCHANGE PER TURN: seven [mail]
+// turns, seven bare gestures answering seven replays, and the oldest
+// stale "[process done]" notice, replayed alone, read as current state
+// and killed the live bridge. The mend: mail the line's own words
+// already stand over comes back WHOLE — every covered entry in one
+// vector, one judgment, one turn — and the eye clears the span at once.
+{
+  const kfile = join(dir, 'ratify-span.jsonl')
+  const ktape = new Tape(
+    new JsonlStore(kfile),
+    sha256,
+    new FsRegisterStore(kfile + '.regs'),
+    new FsBlobStore(kfile + '.blobs'),
+  )
+  let kmachine: Machine
+  let mailTurns = 0
+  let spanVector = ''
+  const kmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? newest.text : ''
+      if (text.startsWith('[mail]')) {
+        // The batched ratify turn: every covered delivery rides ONE vector.
+        mailTurns++
+        spanVector = text
+        return { text: '', calls: [] } // silence ratifies the standing reply
+      }
+      const spoke = (t: string) =>
+        ctx.messages.some((m) => m.role === 'assistant' && 'text' in m && m.text === t)
+      if (!spoke('working on it')) {
+        // A delivery lands mid-step, below the narration about to land.
+        kmachine.root.append('user', 'note one', 'proc')
+        return {
+          text: 'working on it',
+          calls: [{ id: 'k1', tool: 'sys_ref', args: JSON.stringify({ name: 'work-k' }) }],
+        }
+      }
+      if (!ctx.messages.some((m) => m.role === 'user' && 'text' in m && m.text === 'note three')) {
+        // Two more land while the ending is composed — stale at landing,
+        // the step reruns, and the fresh ending stands over all three.
+        kmachine.root.append('user', 'note two', 'proc')
+        kmachine.root.append('user', 'note three', 'proc')
+        return { text: 'all done', calls: [] }
+      }
+      return { text: 'all done', calls: [] }
+    },
+  }
+  kmachine = new Machine({
+    tape: ktape,
+    model: kmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  kmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  kmachine.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
+  kmachine.root.append('user', 'build it', 'user')
+  await kmachine.wake()
+  assert.equal(mailTurns, 1, 'the covered backlog earns ONE ratify turn — never one replay per entry')
+  for (const n of ['note one', 'note two', 'note three'])
+    assert.ok(spanVector.includes(n), `the vector quotes the whole span — "${n}" rides it`)
+  const kthree = ktape.blocks.find((b) => b.type === 'user' && b.payload === 'note three')!
+  assert.ok(
+    ktape.indexOf(ktape.sawOf('berry')!)! > ktape.indexOf(kthree.hash)!,
+    'one ratification clears the whole span — the eye stands past the newest covered entry',
+  )
+  assert.equal(
+    ktape.blocks.filter((b) => b.type === 'assistant' && b.payload === 'all done').length,
+    1,
+    'one fresh ending answers everything standing — no double answer',
+  )
+  const kq = ktape.blocks.length
+  await kmachine.wake()
+  assert.equal(ktape.blocks.length, kq, 'the span is covered — a further wake is a no-op')
+}
+
+// ── three small mends, each at its cause: the fault names the way in ────────
+
+// From the tg-bridge tape. A spawn aimed at a peripheral FILE faults —
+// and the fault must name the mending act (sys_in, then a bare
+// sys_ref), the same clause sys_set and sys_ref already carry. A
+// sys_out whose text is EMPTY must say what was received — "needs a
+// source" reads as a broken button to a model that believes it passed
+// one. And a process spawned with NO ask lands no "{}" block: an empty
+// opening records nothing.
+{
+  const nfile = join(dir, 'mends.jsonl')
+  const ntape = new Tape(
+    new JsonlStore(nfile),
+    sha256,
+    new FsRegisterStore(nfile + '.regs'),
+    new FsBlobStore(nfile + '.blobs'),
+  )
+  const nsteps = script([
+      {
+        text: '',
+        calls: [
+          call('n1', 'sys_spawn', { at: 'missing.py', name: 'ghost' }),
+          call('n2', 'sys_out', { text: '', to: 'somewhere' }),
+        ],
+      },
+      { text: '#!/bin/sh\necho ok', calls: [call('n3', 'sys_ref', { name: 'text/nsh' })] },
+      { text: '', calls: [call('n4', 'sys_spawn', { at: 'text/nsh', name: 'noargs', deliver: 'none' })] },
+      // The cell key a model reaches for is the very string it just
+      // sys_set — "tools/<name>" — and the table speaks bare names; the
+      // spawn door reads both (the fresh-boot tape: spawn at
+      // "tools/tg_bridge" faulted "empty" over a living cell).
+      { text: '', calls: [call('n5', 'sys_set', { key: 'tools/prefsh', value: { description: 'sh' }, at: 'text/nsh' })] },
+      { text: '', calls: [call('n6', 'sys_spawn', { at: 'tools/prefsh', name: 'prefproc', deliver: 'none' })] },
+      // A system/ cell is LAW — the ack must state the consequence, or a
+      // model parking junk there never learns its own prompt grew.
+      { text: '', calls: [call('n7', 'sys_set', { key: 'system/note', value: 'junk parked by mistake' })] },
+      { text: 'spawned bare', calls: [] },
+  ])
+  const nmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return nsteps()
+    },
+  }
+  const nmachine = new Machine({
+    tape: ntape,
+    model: nmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  nmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_spawn', 'sys_ref', 'sys_out', 'sys_set'])
+    nmachine.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  nmachine.root.append('user', 'go', 'user')
+  await nmachine.wake()
+  const nresult = (id: string) =>
+    String(
+      (ntape.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)?.payload as any)
+        ?.output ?? '',
+    )
+  assert.match(
+    nresult('n1'),
+    /sys_in\(from: "missing\.py"\)/,
+    'the spawn fault names the mending act — the peripheral file enters by sys_in first',
+  )
+  assert.match(
+    nresult('n2'),
+    /empty "text"/,
+    'an empty text is named as what it is — the fault states what was received',
+  )
+  await until(() => !ntape.runs.has('noargs'), 'the bare process exits')
+  assert.ok(
+    !ntape.blocks.some((b) => b.type === 'user' && b.payload === '{}'),
+    'a spawn with no ask lands no "{}" block — an empty opening records nothing',
+  )
+  assert.match(
+    nresult('n6'),
+    /spawned "prefproc"/,
+    'a spawn at the "tools/<name>" cell key runs what the cell attaches — the table charity reads both spellings',
+  )
+  await until(() => !ntape.runs.has('prefproc'), 'the prefix-spawned process exits')
+  assert.match(
+    nresult('n7'),
+    /stands in this line's own LAW/,
+    'a system/ cell ack states the consequence — law joined, never a silent "key → hash"',
+  )
+}
+
+// ── an identical repeated chunk coalesces: one line, one count ──────────────
+
+// The poison-outbox tape: a bridge daemon retried one bad record every
+// other second and the machine delivered ~20 identical HTTP-400 frames
+// as fresh mail — each waking the spawner, cutting its sync waits, and
+// spawning stray lines from the cuts. An identical consecutive chunk is
+// provably zero new information: the first stands, repeats are counted,
+// and the count lands as one statement when a distinct chunk — or the
+// exit — breaks the run.
+{
+  const rfile = join(dir, 'repeat.jsonl')
+  const rtape = new Tape(
+    new JsonlStore(rfile),
+    sha256,
+    new FsRegisterStore(rfile + '.regs'),
+    new FsBlobStore(rfile + '.blobs'),
+  )
+  const rsteps = script([
+    {
+      // Gaps must outlast the pipe's settle window (SETTLE_MS) or the
+      // whole script arrives as one chunk and nothing repeats.
+      text: '#!/bin/sh\necho same; sleep 0.5; echo same; sleep 0.5; echo same; sleep 0.5\necho other; sleep 0.5; echo other',
+      calls: [call('r1', 'sys_ref', { name: 'text/rep' })],
+    },
+    { text: '', calls: [call('r2', 'sys_spawn', { at: 'text/rep', name: 'repproc', deliver: 'none' })] },
+    { text: 'spun', calls: [] },
+  ])
+  const rmachine = new Machine({
+    tape: rtape,
+    model: {
+      id: 'scripted',
+      async complete(): Promise<StepOutput> {
+        return rsteps()
+      },
+    },
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  rmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_spawn', 'sys_ref'])
+    rmachine.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  rmachine.root.append('user', 'spin', 'user')
+  await rmachine.wake()
+  await until(() => !rtape.runs.has('repproc'), 'the repeating process exits')
+  const said = rtape.blocks
+    .filter((b) => b.by === 'repproc' && b.type === 'assistant')
+    .map((b) => String(b.payload).trim())
+  assert.deepEqual(
+    said,
+    ['same', '[the previous line repeated 2 more times]', 'other', '[the previous line repeated 1 more time]'],
+    'repeats coalesce: the line lands once, the count breaks at a distinct chunk, and the exit flushes the tail',
+  )
+}
+
+// ── the wire's weather covers the BODY too: a truncated 200 retries ─────────
+
+// The fresh-boot tape, block 37: a 200 whose body the pipe cut mid-stream
+// died in res.json() with "Unexpected end of JSON input" — an escape past
+// the whole retry law, landing a dead turn with an unactionable trace.
+// The body read is wire weather like any drop: bounded retries, and only
+// a cancel escapes.
+{
+  const realFetch = globalThis.fetch
+  const realKey = process.env.OPENROUTER_API_KEY
+  process.env.OPENROUTER_API_KEY = 'witness-key'
+  let wireCalls = 0
+  globalThis.fetch = (async () => {
+    wireCalls++
+    if (wireCalls === 1) return new Response('', { status: 200 }) // 200, empty body — json() throws
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'weathered' } }] }), {
+      status: 200,
+    })
+  }) as typeof fetch
+  try {
+    const { OpenRouterProvider } = await import('../adapters/openrouter.ts')
+    const p = new OpenRouterProvider()
+    const out = await p.complete({ system: 's', tools: [], messages: [{ role: 'user', text: 'hi' }] })
+    assert.equal(out.text, 'weathered', 'a truncated 200 body is wire weather — retried, never a dead turn')
+    assert.equal(wireCalls, 2, 'one retry paid the debt — bounded, not a spin')
+  } finally {
+    globalThis.fetch = realFetch
+    if (realKey === undefined) delete process.env.OPENROUTER_API_KEY
+    else process.env.OPENROUTER_API_KEY = realKey
+  }
 }
 
 // ── the operator cancels a step: lawful death, on the record, consumed ──────
@@ -3692,6 +4540,44 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
 }
 
 // ── recall: the projection answers by meaning — addresses, never content ────
+
+// The vector cache: a wiped home re-reads the same texts, and
+// re-INFERRING them is what saturated the CPU embedder at every fresh
+// start (the unresponsive-embedder mornings). A vector is a pure
+// function of (card, text): cached by content hash outside the home, a
+// repeat costs a disk read — and a second card over the same directory
+// (a fresh process after a wipe) answers without touching the service.
+{
+  const cdir = join(dir, 'embed-cache')
+  let asked: string[][] = []
+  const inner = (id: string): Embed => ({
+    id,
+    dim: 0,
+    async embed(texts: string[]) {
+      asked.push([...texts])
+      return texts.map((t) => Float32Array.from([t.length, 1, 2]))
+    },
+  })
+  const c1 = cachedEmbed(inner('tei:test'), cdir)
+  await c1.embed(['aa', 'bbb'])
+  const second = await c1.embed(['aa', 'bbb', 'cccc'])
+  assert.deepEqual(
+    asked,
+    [['aa', 'bbb'], ['cccc']],
+    'only misses reach the service — hits come from disk',
+  )
+  assert.deepEqual([...second[0]!], [2, 1, 2], 'a cached vector reads back bit-equal')
+  asked = []
+  const c2 = cachedEmbed(inner('tei:test'), cdir)
+  const revived = await c2.embed(['aa', 'cccc'])
+  assert.equal(asked.length, 0, 'a fresh card over the same directory never touches the service')
+  assert.equal(c2.dim, 3, 'the all-hit path still states the dim')
+  assert.deepEqual([...revived[1]!], [4, 1, 2])
+  asked = []
+  const c3 = cachedEmbed(inner('tei:other-model'), cdir)
+  await c3.embed(['aa'])
+  assert.equal(asked.length, 1, "a different card id shares nothing — the id keys every entry")
+}
 
 // The associative floor (docs/recall.md), witnessed offline on the
 // dependency-free card: the indexer tails the CONTAINER from disk like

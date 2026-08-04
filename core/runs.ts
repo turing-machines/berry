@@ -19,7 +19,10 @@ import { argsOf, closes, quoteText, spoken, stringify, tryParse, type Budgets } 
  * run that keeps running deliver too — the process ANNOUNCES itself, so a
  * daemon's "ready" reaches its spawner without a poll (the poll-watch
  * tapes: twenty-two reads at one silent line) — while later unprompted
- * output lands silently and the exit delivers it; a died exit QUOTES the
+ * output lands silently and the exit delivers it: the QUIET DEFAULT a
+ * build wants. A spawn that NAMED its delivery target ("here" or a line)
+ * STREAMS instead: every settled chunk delivers, one envelope per grace
+ * window — a pushing daemon's frames are mail; a died exit QUOTES the
  * line's last words when it spoke them — a bare "exit code 1" with the
  * traceback one block below is how graves get exhumed three times; the
  * flood budget bounds what one process may land.
@@ -39,6 +42,10 @@ import { argsOf, closes, quoteText, spoken, stringify, tryParse, type Budgets } 
  */
 const ANNOUNCE_MS = 300
 
+/** The coalesced-repeat statement — the one spelling both flush sites land. */
+const repeated = (n: number): string =>
+  `[the previous line repeated ${n} more time${n === 1 ? '' : 's'}]`
+
 export type RunDeps = {
   tape: Tape
   budgets: Budgets
@@ -57,8 +64,10 @@ export type SyncExit = {
   out: string
   died: boolean
   reason?: string
-  /** Set when the sync budget passed: the run lives on under this name. */
+  /** Set when the wait ended early: the run lives on under this name. */
   degraded?: string
+  /** The wait was CUT by fresh input on the caller's line, not by the budget. */
+  cut?: boolean
   /** The peripheral's one-line statement of how args were delivered. */
   how?: string
 }
@@ -75,12 +84,22 @@ type Run = {
   pipe?: Pipe
   /** Detached: the exit delivers and closes. Awaited: the exit resolves the caller. */
   detached: boolean
+  /** The spawn NAMED a delivery target: every settled chunk delivers — a pushing daemon's frames are mail. */
+  stream?: boolean
+  /** The pending frame delivery's cancel (stream runs): one envelope per grace window, at the newest words. */
+  frame?: () => void
+  /** The newest undelivered frame — where the pending envelope points. */
+  frameAt?: Hash
   /** stdin written since the last settled chunk — the next chunk is a response and delivers. */
   owed: boolean
   /** Chars landed — the flood budget's meter. */
   landed: number
   /** Blocks landed — a clean exit with none delivers plain text, never a quote of the seed. */
   chunks: number
+  /** The newest landed chunk's text — an identical repeat coalesces against it. */
+  last?: string
+  /** Repeats of `last` not landed yet — flushed as one statement at the next distinct chunk or the exit. */
+  dups?: number
   /** The pending announcement of the run's FIRST settled words (see open): its cancel. */
   announce?: () => void
   /** The stream so far, for the synchronous result. Straight concatenation. */
@@ -145,6 +164,8 @@ export class Runs {
     caller: Branch
     site: Hash
     by: string
+    /** The spawn named its delivery target: stream every settled chunk. */
+    stream?: boolean
   }): void {
     const branch = new Branch(this.d.tape, r.site, r.name)
     this.d.tape.setRun(r.name, r.site)
@@ -159,6 +180,7 @@ export class Runs {
       site: r.site,
       by: r.by,
       detached: true,
+      stream: r.stream,
     })
   }
 
@@ -167,8 +189,12 @@ export class Runs {
    * budget the exit resolves the caller and the result quotes the line.
    * Past it the run degrades to a detached one: named, leashed, its exit
    * delivering to the caller's line — a slow process is watched, never
-   * shot. The operator's cancel kills it instead: a cancelled turn holds
-   * no orphan process.
+   * shot. And a FRESH WORD on the caller's line ends the wait the same
+   * way, at once: the caller's responsiveness is bounded by its input,
+   * never by the peripheral (the tg-in tape: a user's "what's
+   * happening???" sat unseen behind a stuck call for the full sync
+   * budget). The operator's cancel kills the run instead: a cancelled
+   * turn holds no orphan process.
    */
   async call(r: {
     tool: string
@@ -179,6 +205,8 @@ export class Runs {
     site: Hash
     by: string
     signal?: AbortSignal
+    /** Fresh-input interrupt: fresh() reads whether input landed past the step's view; wait() subscribes to the caller line's wakes. */
+    interrupt?: { fresh(): boolean; wait(cb: () => void): () => void }
   }): Promise<SyncExit> {
     const run = this.open({
       given: r.tool,
@@ -195,26 +223,49 @@ export class Runs {
     const budget = new Promise<'budget'>((res) => {
       cancelBudget = this.d.defer(this.d.budgets.sync, () => res('budget'))
     })
+    let unwait: (() => void) | undefined
+    const fresh = new Promise<'fresh'>((res) => {
+      const i = r.interrupt
+      if (!i) return
+      const check = () => {
+        if (i.fresh()) res('fresh')
+      }
+      unwait = i.wait(check)
+      // Input may have landed between the step's view and this call —
+      // the wait it would cut must never start.
+      check()
+    })
     const onAbort = () => this.kill(run, 'step cancelled by the operator')
     r.signal?.addEventListener('abort', onAbort, { once: true })
     try {
-      const first = await Promise.race([run.done, budget])
-      if (first !== 'budget') return first
-      // The exit may land between the budget firing and this continuation
+      const first = await Promise.race([run.done, budget, fresh])
+      if (first !== 'budget' && first !== 'fresh') return first
+      // The exit may land between the wait ending and this continuation
       // running — an exited run degrades to nothing; its result is ready.
       if (run.exited) return await run.done
 
-      // The budget passed. Degrade — or, when the table is full, the run
-      // cannot live on and the honest end is a kill that says why.
-      const detached = [...this.live].filter((x) => x.detached).length
+      // The wait ended. Degrade — or, when the table is full, the run
+      // cannot live on: a fresh-input cut then falls back to waiting (a
+      // full table is no reason to shoot a healthy run), and only the
+      // budget's own wall ends with the honest kill that says why.
+      let why = first
+      let detached = [...this.live].filter((x) => x.detached).length
+      if (why === 'fresh' && detached >= this.d.budgets.procs) {
+        const second = await Promise.race([run.done, budget])
+        if (second !== 'budget') return second
+        if (run.exited) return await run.done
+        why = 'budget'
+        detached = [...this.live].filter((x) => x.detached).length
+      }
       if (detached >= this.d.budgets.procs) {
         this.kill(run, `the ${Math.round(this.d.budgets.sync / 1000)}s sync budget passed and the process table is full — killed`)
         return await run.done
       }
       const name = this.degrade(run, r.tool, r.caller, r.by)
-      return { out: run.out, died: false, degraded: name }
+      return { out: run.out, died: false, degraded: name, cut: why === 'fresh' }
     } finally {
       cancelBudget?.()
+      unwait?.()
       r.signal?.removeEventListener('abort', onAbort)
     }
   }
@@ -307,12 +358,15 @@ export class Runs {
       const p = call.payload as { name?: unknown; args?: unknown }
       let given: string
       let args: Args
+      let stream = false
       if (p?.name === 'sys_spawn') {
         const a = (tryParse(String(p.args ?? '{}')) ?? {}) as Record<string, unknown>
         given = String(a.at ?? '')
         // The SAME charitable reader the spawn ran (argsOf): a restart
-        // re-opens the run with the very args it was born to.
+        // re-opens the run with the very args it was born to — and the
+        // same deliver word re-arms the stream.
         args = argsOf(a.args)
+        stream = typeof a.deliver === 'string' && a.deliver !== 'none'
       } else {
         given = String(p?.name ?? '')
         args = argsOf(p?.args)
@@ -338,6 +392,7 @@ export class Runs {
           site,
           by: call.by,
           detached: true,
+          stream,
         })
         this.feed(name)
         void run
@@ -412,6 +467,7 @@ export class Runs {
     site: Hash
     by: string
     detached: boolean
+    stream?: boolean
   }): Run {
     const { tape } = this.d
     let finish!: Run['finish']
@@ -425,6 +481,7 @@ export class Runs {
       branch: r.branch,
       site: r.site,
       detached: r.detached,
+      stream: r.stream,
       owed: false,
       landed: 0,
       chunks: 0,
@@ -432,7 +489,12 @@ export class Runs {
       finish,
       done,
     }
-    if (run.branch.tip === run.site) run.branch.append('user', stringify(r.args), r.by)
+    // The args echo is the RECORD of the ask (the bytes travel as argv and
+    // $ARGS); an empty ask records nothing — a bare "{}" block is noise on
+    // the eternal tape (three of them on the tg-bridge tape), not an ask.
+    const opening = stringify(r.args)
+    if (run.branch.tip === run.site && opening && opening !== '{}')
+      run.branch.append('user', opening, r.by)
     if (run.name && !tape.sawOf(run.name)) tape.setSaw(run.name, this.eyeAt(run))
     this.live.add(run)
     if (run.name) this.byName.set(run.name, run)
@@ -448,10 +510,48 @@ export class Runs {
         if (!t) return
         run.out += t
         run.landed += t.length
+        // A daemon spinning on one poison message repeats one line
+        // forever, and every repeat delivered as fresh mail woke the
+        // spawner into a storm (the poison-outbox tape: ~20 identical
+        // HTTP 400 frames, seven sync waits cut, seven stray lines
+        // spawned by the cuts). An identical consecutive chunk is
+        // provably zero new information: the first stands, repeats are
+        // counted, and the count lands as one statement when a distinct
+        // chunk — or the exit — breaks the run. Every char still meters
+        // the pipe budget, so a spinning daemon stays bounded.
+        if (t === run.last) {
+          run.dups = (run.dups ?? 0) + 1
+          if (run.landed > this.d.budgets.pipe)
+            this.kill(run, `its output passed the ${this.d.budgets.pipe} char budget — killed`)
+          return
+        }
         try {
+          if (run.dups) {
+            run.branch.append('assistant', repeated(run.dups), run.owner)
+            run.dups = 0
+          }
           const b = run.branch.append('assistant', t, run.owner)
+          run.last = t
           run.chunks++
-          if (run.detached && run.owed && run.name) {
+          if (run.detached && run.name && run.stream) {
+            // PER-FRAME DELIVERY: the spawn NAMED its target, so every
+            // settled chunk is mail — a pushing daemon (a poller, a
+            // bridge) wakes its reader per frame instead of pushing into
+            // silence (the tg-in tape: "every update delivers me a
+            // block" was a false belief — frames landed silently and
+            // nobody woke). One envelope per grace window, pointing at
+            // the newest words; the exit's own delivery covers the last
+            // pending frame.
+            run.frameAt = b.hash
+            if (!run.frame) {
+              const name = run.name
+              run.frame = this.d.defer(ANNOUNCE_MS, () => {
+                run.frame = undefined
+                if (!run.exited && !run.ended && !run.flood)
+                  this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, run.frameAt!)
+              })
+            }
+          } else if (run.detached && run.owed && run.name) {
             run.owed = false
             this.d.land(this.d.route(run.site), { head: `[${run.name}]` }, run.name, b.hash)
           } else if (run.detached && run.name && run.chunks === 1) {
@@ -477,10 +577,22 @@ export class Runs {
       },
       exit: (e: { code: number | null; cause?: string }) => {
         if (run.exited) return
+        // The pending repeat count is part of the record — flushed before
+        // the exit closes the line, so the tape states how long the last
+        // line spun; the exit's own delivery then covers it.
+        if (run.dups) {
+          try {
+            run.branch.append('assistant', repeated(run.dups), run.owner)
+          } catch {
+            // A refused write loses only the count; the exit still lands.
+          }
+          run.dups = 0
+        }
         run.exited = e
-        // The exit speaks for the words the announcement had not yet
-        // delivered — one envelope per fact.
+        // The exit speaks for the words the announcement — or the
+        // pending frame — had not yet delivered: one envelope per fact.
         run.announce?.()
+        run.frame?.()
         const died = !run.ended && (e.code !== 0 || run.flood !== undefined)
         const reason = run.ended ?? run.flood ?? e.cause ?? (e.code === 0 ? undefined : `exit code ${e.code}`)
         if (run.detached) this.close(run, died, reason)
@@ -558,6 +670,9 @@ export class Runs {
       tape.dropHead(name)
       const target = this.d.route(run.site)
       if (target !== null) {
+        // A clean exit that still carries a reason (a survivor killed
+        // with the group) states it on the envelope — the ending never
+        // swallows what the peripheral knows.
         const payload = died
           ? words
             ? { head: `[process ${name} fault] ${reason ?? 'died'} — its last words:` }
@@ -565,8 +680,8 @@ export class Runs {
           : run.ended
             ? `[process ${name} ended] ${reason}`
             : run.chunks
-              ? { head: `[process ${name} done]` }
-              : `[process ${name} done] (no output)`
+              ? { head: `[process ${name} done]${reason ? ` ${reason}` : ''}` }
+              : `[process ${name} done] ${reason ?? '(no output)'}`
         this.d.land(target, payload, name, died && words ? words : at)
       }
       tape.dropRun(name)

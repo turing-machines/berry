@@ -64,11 +64,13 @@ export class ShellPeripheral implements Peripheral {
   private readonly root: string
   private readonly bin: string
   private readonly work: string
+  private readonly secrets?: () => Record<string, string>
 
-  constructor(root: string = join(process.cwd(), '.berry')) {
+  constructor(root: string = join(process.cwd(), '.berry'), secrets?: () => Record<string, string>) {
     this.root = root
     this.bin = join(root, 'bin')
     this.work = join(root, 'work')
+    this.secrets = secrets
   }
 
   open(tool: string, script: string, args: Args, io: PipeIO): Pipe {
@@ -126,6 +128,14 @@ export class ShellPeripheral implements Peripheral {
     // shell expands it, a script reads it from the environment, the
     // port's resolve reads it back. The redaction-mark move, for paths.
     env.BERRY_HOME = this.root
+    // The machine's environment file rides into EVERY run: a declared
+    // secret stands as $NAME here the way the redaction mark promises —
+    // env is where secrets canonically live (and never show in ps), so a
+    // spawned daemon reads its token the same way a bash one-liner does,
+    // and no value ever needs to travel through args (the tg-bridge tape:
+    // a token passed as a positional landed raw on the eternal record,
+    // and a wrapper file existed only to smuggle env past the spawn).
+    for (const [k, v] of Object.entries(this.secrets?.() ?? {})) env[k] = v
     if (typeof args === 'string') argv.push(args)
     else if (Array.isArray(args)) argv.push(...args.map(asStr))
     else
@@ -224,10 +234,41 @@ export class ShellPeripheral implements Peripheral {
           : String(e?.message ?? e),
       ),
     )
+    // THE EXIT IS THE COMPLETION SIGNAL, never the stream's EOF alone: a
+    // background survivor that inherits the pipe (the subshell of a
+    // compound `cd … && nohup … &` job waiting on its daemon) keeps the
+    // stream open past the exit, and reading 'close' alone once hung a
+    // two-second command to the full sync budget — then the degraded
+    // line's group-kill shot the innocent daemon (the tg-in tape). On
+    // exit, one settle window of grace lets an honest close flush its
+    // tail; past it the pipe is provably held by survivors: they die
+    // with the group — one call, one lifetime — and the ending SAYS so,
+    // teaching the lawful daemon gesture at the exact point of failure.
+    let grace: ReturnType<typeof setTimeout> | undefined
+    child.on('exit', (code, signal) => {
+      grace = setTimeout(() => {
+        try {
+          if (child.pid) process.kill(-child.pid, 'SIGKILL')
+        } catch {
+          /* the group is already gone — the close raced the grace */
+        }
+        const survivors =
+          'the command exited, but a process it left behind still held its output pipe — killed with the group: a daemon does not outlive a one-shot call; it belongs on its own line — sys_spawn runs code detached and leashed'
+        finish(
+          code,
+          signal
+            ? `killed by signal ${signal}; ${survivors}`
+            : code === 0
+              ? survivors
+              : `exit code ${code}; ${survivors}`,
+        )
+      }, SETTLE_MS)
+    })
     // 'close' fires after both streams flushed — a chunk never trails its exit.
-    child.on('close', (code, signal) =>
-      finish(code, signal ? `killed by signal ${signal}` : undefined),
-    )
+    child.on('close', (code, signal) => {
+      if (grace) clearTimeout(grace)
+      finish(code, signal ? `killed by signal ${signal}` : undefined)
+    })
 
     return {
       how,

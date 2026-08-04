@@ -2,7 +2,8 @@ import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
 import { binding, foldImage, resolve } from './image.ts'
-import type { BlobStore, Peripheral, Redactor } from './ports.ts'
+import type { BlobStore, Peripheral, Redactor, SecretStore } from './ports.ts'
+import { redactionMark } from './protocol.ts'
 import { Branch, type Tape } from './tape.ts'
 import { closes, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
@@ -34,8 +35,37 @@ export const SYSTOOL_NAMES: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * The environment variable a secret/ key names, read charitably: models
+ * write secret/TELEGRAM_BOT_TOKEN and secret/telegram-bot-token alike,
+ * and a refusal whose recovery is mechanical (fix the case, swap a dash)
+ * is a refusal the machine absorbs — every spelling lands on the one
+ * canonical $NAME. Empty after cleaning means no name at all.
+ */
+export const envName = (s: string): string =>
+  s
+    .trim()
+    .replace(/[^A-Za-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase()
+
+/**
+ * The secret gesture's ONE value reader — dispatch (masking the call
+ * block before it lands) and the gesture (moving the value into the
+ * environment) must read the same shape, or the mask and the store
+ * diverge. null is the clearing; a provider-forced {} reads as null the
+ * way sys_set's own reader does; any other value is the literal secret —
+ * never parsed, a token that happens to look like JSON is still a token.
+ */
+export const secretValue = (v: unknown): string | null =>
+  v == null || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0)
+    ? null
+    : typeof v === 'string'
+      ? v
+      : JSON.stringify(v)
+
+/**
  * What the gestures need of the machine — the waist, stated here and
- * COUNTED: thirteen members. Every addition must name the gesture that
+ * COUNTED: fourteen members. Every addition must name the gesture that
  * cannot act without it — this seam is where "one more small thing"
  * knocks first, and the count is the tripwire.
  */
@@ -45,6 +75,8 @@ export type Sys = {
   peripheral: Peripheral
   redact: Redactor
   budgets: Budgets
+  /** Where sys_set("secret/…") moves a value — off the tape; absent, no environment is mounted. */
+  secrets?: SecretStore
   /** The reset vector's name — the one line no gesture may ever end. */
   root: string
   /** Reading a data block refocuses the READER's eye — the eye owns the set. */
@@ -134,6 +166,48 @@ export async function systool(
       fault(
         `"${args.key}" is a durable NAME, not a cell — a name re-binds by sys_ref(name, at); a cell at this key would be shadowed by the name and never read`,
       )
+    // THE ENVIRONMENT'S DOOR: a secret's VALUE moves off the tape, and the
+    // tape keeps only the mark. The machine masked the call block before
+    // it landed (dispatch reads the same shape); this side stores the
+    // value and lands the cell — the name's existence is tape content,
+    // the value never is. Without this door a mid-life credential had no
+    // way in at all: the window law knew only the host environment, and a
+    // token the operator pasted landed raw six times while a wrapper file
+    // existed only to smuggle it into a spawn (the tg-bridge tape).
+    if (args.key.startsWith('secret/')) {
+      const name = envName(args.key.slice('secret/'.length))
+      if (!name)
+        fault(`"${args.key}" names no environment variable — secret/<NAME>: letters, digits, underscores`)
+      if (!sys.secrets)
+        fault(
+          'this machine mounts no environment — there is nowhere off the tape for a secret value to live; the operator wires secrets.env',
+        )
+      if (args.at != null && String(args.at) !== '')
+        fault(
+          'a secret enters by VALUE, never by address — a block on the tape is already public and can never become secret; pass value: "…" and the machine moves it into the environment before anything lands',
+        )
+      const value = secretValue(args.value)
+      if (value === null) {
+        sys.secrets.clear(name)
+        branch.append('set', { key: args.key, value: null }, by)
+        return `cleared ${args.key} — $${name} no longer stands in any call's environment`
+      }
+      sys.secrets.set(name, value)
+      branch.append('set', { key: args.key, value: redactionMark(name, value.length) }, by)
+      // Below the redaction window a value is unscrubable by design —
+      // stated at the act, not discovered at the leak.
+      const short =
+        value.length < 8
+          ? ` NOTE: the value is shorter than the redaction window — if it is ever printed, nothing can scrub it`
+          : ''
+      // The ack is the epistemic anchor a stateless reader keeps: it
+      // COUNTS what was taken and names the only proof there is — use.
+      // Without it, the masked args of this very call read as "a
+      // placeholder was passed" and the model asks for a re-paste (the
+      // re-paste tape); a secret can never be verified by sight, because
+      // a printed value and a printed nothing would look the same.
+      return `${args.key} → the environment: took ${value.length} chars off the record; $${name} stands in every call and every spawned process (bash reads $${name}, a script reads it from its environment). Every printed window of the value lands as a mark counting the chars that stood there — a mark is PROOF the live value flowed, never a placeholder. Prove the secret by USING $${name} in a call; it cannot be seen again.${short}`
+    }
     const raw = typeof args.value === 'string' ? tryParse(args.value) : (args.value ?? null)
     // Providers force "value" to be an object, so a model that means null
     // can only say {} — read the empty object as the removal it intends.
@@ -165,9 +239,17 @@ export async function systool(
     // is a clearing; an address alone lays a live bare link — and a cell
     // with an entry point states what stands at it, the binding-ack law.
     if (value === null && !at) return `cleared ${args.key}`
+    // A system/ cell is LAW, not storage: its text joins the line's own
+    // standing prompt from the very next step — a consequence the bare
+    // "key → hash" ack hid (the stray-law tape: a model parked a filename
+    // in system/tg_bridge while hunting for a way to run it, and junk
+    // stood in its own law from then on, unnoticed).
+    const law = args.key.startsWith('system/')
+      ? ` — this text now stands in this line's own LAW: every following step carries it as standing prompt; sys_set(key, {}) removes it`
+      : ''
     return at
-      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}`
-      : `${args.key} → ${b.hash}`
+      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}${law}`
+      : `${args.key} → ${b.hash}${law}`
   }
 
   if (name === 'sys_ref') {
@@ -259,7 +341,11 @@ export async function systool(
     // The hint carries the whole question — and PINS it by hash: a name
     // resolves to a moving head, and page two of a moving walk is a
     // different walk. The name stays the way to a fresh look.
-    const whole = (status ? [status, ...out] : out).join('\n\n')
+    // The whole page passes the boundary redactor: read reaches ANY block,
+    // including one whose raw value landed before its secret was declared
+    // (the paste precedes the declaration, always) — the projection is
+    // the boundary that remains on an append-only tape.
+    const whole = sys.redact((status ? [status, ...out] : out).join('\n\n'))
     const from = Math.max(0, Number(args.from ?? 0))
     const page = Math.max(1, sys.budgets.block - 200)
     const slice = whole.slice(from, from + page)
@@ -401,8 +487,14 @@ export async function systool(
     if (words !== undefined && addr !== undefined)
       fault('sys_out takes ONE source — "at" (a block on the tape) or "text" (new words) — never both')
     if (words === undefined && addr === undefined)
+      // The ack invariant holds for faults too: state what was received. A
+      // model that PASSED text: "" reads "needs a source" as a broken
+      // button — it believes it passed one (the tg-bridge tape: an empty
+      // write meant as a nudge); the empty case names its own mend.
       fault(
-        'sys_out needs a source — "at" names a block on the tape; "text" carries new words that exist nowhere on it yet',
+        args.text === ''
+          ? 'sys_out with empty "text" says nothing — pass the words themselves; a line is never nudged by an empty write, and a process line ends by sys_kill(name)'
+          : 'sys_out needs a source — "at" names a block on the tape; "text" carries new words that exist nowhere on it yet',
       )
     if (typeof args.to !== 'string' || !args.to)
       fault(
