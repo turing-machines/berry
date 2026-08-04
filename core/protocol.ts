@@ -30,7 +30,13 @@ fault: report it as failure — NEVER invent the result it should have produced.
 /**
  * The turn's charge, stated when the window alone leaves it ambiguous —
  * the mail buried under newer input, or a reply already standing over
- * it: which mail this turn answers, and which endings are lawful.
+ * it: which mail this turn answers, and which endings are lawful. The
+ * covered span WEARS ITS AGE: every block in it is input the line's own
+ * reply already stands over — replayed history, and a projection that
+ * dresses it as current input makes the model act on a world that is
+ * gone (the batching killed the per-exchange replay, and still a stale
+ * "[process ended]" notice in the span read as now: "the bridge is
+ * killed", ratified as completion, while the live bridge polled on).
  */
 export const mailVector = (
   tape: TapeReader,
@@ -40,7 +46,7 @@ export const mailVector = (
 ): string =>
   `[mail] ${
     over
-      ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Never announce or describe the ratification — words about it ARE the double answer this law forbids. Otherwise do and answer ONLY what is missing.'
+      ? 'this turn answers the standing mail below — ALL of it PAST input your own reply already stands over: each block reports the world as it stood when it landed, never as it stands now (a "[process … ended]" notice below may be long since superseded — read the live world fresh before acting on it). If your standing reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Never announce or describe the ratification — words about it ARE the double answer this law forbids. Otherwise do and answer ONLY what is missing.'
       : 'this turn answers the standing mail below — each newer ask earns its own turn.'
   }\n${mail.map((b) => clip(spoken(tape, b.hash) ?? '', b.hash, block)).join('\n')}`
 
@@ -50,11 +56,17 @@ export const mailVector = (
  * wraps up or spawns long work instead of dying blind at the wall (the
  * budget-fault tapes: eight runs killed mid-work with no warning).
  * Enforcement without visibility is a trap; the gauge rides the
- * dashboard. Silent while the road is long.
+ * dashboard. Silent while the road is long. And the gauge must never
+ * promise a continuation nobody owes: "a fresh turn continues from
+ * whatever remains" taught a model a third option the machine does not
+ * have — park mid-task on a promise (the tg-bridge tape: a five-step
+ * plan, "I'll say done and continue next step", and no next step ever
+ * came, because between turns a line WAITS and a next turn is earned by
+ * input alone). The lawful endings are two: finish, or spawn.
  */
 export const budgetNote = (left: number, steps: number): string | undefined =>
   left <= Math.max(2, steps >> 2)
-    ? `[budget] ${left} of ${steps} steps remain in this turn — finish now: land what stands, move long work to its own line (sys_spawn), and reply. A fresh turn continues from whatever remains on the line.`
+    ? `[budget] ${left} of ${steps} steps remain in this turn — finish now: land what stands, move long work to its own line (sys_spawn), and reply. After the reply this line WAITS: a next turn is earned by input, never promised — "I'll continue next step" is a plan nothing runs; finish or spawn.`
     : undefined
 
 /**
@@ -73,6 +85,37 @@ export const budgetNote = (left: number, steps: number): string | undefined =>
  */
 export const redactionMark = (name: string, chars: number): string =>
   `[$${name}: ${chars} chars redacted]`
+
+/**
+ * A REFERENCE is never a value — the mark's converse, read wherever a
+ * "secret value" arrives. A model that met a scrubbed paste holds only
+ * the projection, and what it reaches for is the working address the
+ * mark names: it passes "$NAME", or the mark itself, as the value to
+ * register. Stored, the reference clobbers the live variable in every
+ * call's environment with its own dead spelling, and the redactor —
+ * scrubbing windows of the "value" — starts eating the NAME out of
+ * innocent prose: the key unreadable in its own ack, marks nesting
+ * inside marks, curl expanding to the literal string (the self-poisoned
+ * tg tape: TG_BOT_TOKEN="$TG_BOT_TOKEN", len=13, a 404, and a re-paste
+ * solicited for a token that already stood). Returns the referenced
+ * name, or null when the text is opaque enough to be a value: a bare
+ * $NAME / ${NAME} exactly, or any text carrying a redaction mark — no
+ * real credential contains either.
+ */
+export const secretReference = (value: string): string | null =>
+  /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(value.trim())?.[1] ??
+  /\[\$([A-Za-z_][A-Za-z0-9_]*): \d+ chars redacted\]/.exec(value)?.[1] ??
+  null
+
+/**
+ * The proof's miss — the covenant spoken even when the check cannot run:
+ * a verdict that silently never arrives reads as work verified by
+ * nothing failing. The absence itself delivers, names the cause, and
+ * states plainly what the claim is now worth — the reader decides what
+ * unchecked work is worth believing.
+ */
+export const proofMiss = (name: string, addr: string, why: string): string =>
+  `[proof of ${name}] the proof at "${addr}" did not run — ${why}. The line's work stands UNCHECKED: its "done" is a claim words alone made.`
 
 /**
  * The delivery envelope states what the machine knows and the reader

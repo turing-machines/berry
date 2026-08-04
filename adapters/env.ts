@@ -1,7 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { redactionMark } from '../core/protocol.ts'
+import { redactionMark, secretReference } from '../core/protocol.ts'
 
 /**
  * The machine's environment: the redaction the boundary applies, and the
@@ -106,6 +106,22 @@ export class Secrets {
 }
 
 /**
+ * The host's credentials, by the SAME name convention the redactor reads
+ * — the delivery half of the two-source law: what redacts as [$NAME: …]
+ * must expand as $NAME in a run, or the mask is a dead address and an
+ * honest model digs for the "real" value (the digging tape). One
+ * predicate, two duties — recognition here never widens beyond what
+ * redact() scrubs.
+ */
+export function hostCredentials(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(env)) {
+    if (CREDENTIAL.test(name) && value) out[name] = value
+  }
+  return out
+}
+
+/**
  * Replace any known credential value — or any window of it — before text
  * reaches the tape. The tape is append-only and eternal; redaction must
  * happen at the boundary or not at all. The mark says what it is: a bare
@@ -122,11 +138,18 @@ export function redact(
 ): string {
   let out = text
   const entries: Array<[string, string]> = []
+  // A reference is not a value: an entry holding "$NAME" (or a mark) has
+  // no secret to protect, and scrubbing by its windows would eat the
+  // NAME itself out of innocent prose — keys, acks, marks nesting inside
+  // marks. The gesture refuses such values at the door; this guards the
+  // second door, the operator's editor.
+  const worth = (value: string | undefined): value is string =>
+    !!value && value.length >= WINDOW && secretReference(value) === null
   for (const [name, value] of Object.entries(env)) {
-    if (CREDENTIAL.test(name) && value && value.length >= WINDOW) entries.push([name, value])
+    if (CREDENTIAL.test(name) && worth(value)) entries.push([name, value])
   }
   for (const [name, value] of Object.entries(declared ?? {})) {
-    if (value && value.length >= WINDOW) entries.push([name, value])
+    if (worth(value)) entries.push([name, value])
   }
   for (const [name, value] of entries) {
     if (value.includes('://')) {

@@ -11,7 +11,7 @@
     "app": "npm --prefix app run start",
     "cli": "node --env-file=.env main.ts",
     "setup": "npm install && npm --prefix app install",
-    "smoke": "node scripts/smoke.ts && node scripts/voice-smoke.ts",
+    "smoke": "node tests/run.ts",
     "eval": "node --env-file=.env eval/scenario.ts",
     "eval:tg": "node --env-file=.env eval/tg-bridge.ts",
     "typecheck": "tsc --noEmit"

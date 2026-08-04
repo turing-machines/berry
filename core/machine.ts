@@ -2,7 +2,7 @@ import type { Block, Hash } from './block.ts'
 import { Delivery } from './delivery.ts'
 import { Eye } from './eye.ts'
 import { Fault, fault } from './fault.ts'
-import { code, foldImage, imageAt, input, resolve, visibleTo, type Entry, type Table } from './image.ts'
+import { code, content, foldImage, imageAt, input, resolve, visibleTo, type Entry, type Table } from './image.ts'
 import type {
   BlobStore,
   Call,
@@ -15,12 +15,12 @@ import type {
   ToolDecl,
   Trace,
 } from './ports.ts'
-import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, redactionMark } from './protocol.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, secretReference } from './protocol.ts'
 import { Runs } from './runs.ts'
-import { spawn, type SpawnDeps } from './spawn.ts'
-import { SYSTOOL_NAMES, envName, secretValue, systool, type Sys } from './systools.ts'
+import { bornTo, spawn, type SpawnDeps } from './spawn.ts'
+import { SYSTOOL_NAMES, envName, freshNote, secretValue, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, messages, settles, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -135,6 +135,14 @@ export class Machine {
    */
   private readonly gestured = new WeakSet<Branch>()
   /**
+   * Branches whose running step already laid the line's OWN words — the
+   * bound of the gesture-ratification: bare sys_kill is the EMPTY REPLY
+   * in sayable form, lawful exactly where the empty reply would ratify —
+   * covered mail, no words of this turn's own. Step RAM like `gestured`:
+   * cleared at loop entry, marked when words land.
+   */
+  private readonly voiced = new WeakSet<Branch>()
+  /**
    * The re-wakes the machine OWES (§10): a drain that ends with mail
    * still standing — an infrastructure-killed turn, a flaky processor's
    * empty reply over a fresh ask — leaves a debt, and containment
@@ -196,6 +204,8 @@ export class Machine {
       running: (line) => this.runs.alive(line),
       done: (branch) => this.gestured.add(branch),
       open: (line) => this.mailOf(line, this.tape.heads.get(line)).open,
+      over: (line) => this.mailOf(line, this.tape.heads.get(line)).over,
+      spoke: (branch) => this.voiced.has(branch),
     }
     this.runs = new Runs({
       tape: deps.tape,
@@ -223,6 +233,7 @@ export class Machine {
       stepped: (n) => this.stepped(n),
       runs: this.runs,
       wake: (n) => void this.wake(n),
+      fresh: (at) => freshNote(this.tape, this.blobs, this.peripheral, at),
     }
 
     // Step provenance (§2): which model acts is machine configuration —
@@ -646,13 +657,22 @@ export class Machine {
     // The operator's cancel handle for this turn, standing while it runs.
     const ctl = new AbortController()
     if (branch.name) this.stepping.set(branch.name, ctl)
-    // STALE means input landed after the current step's view: a
+    // STALE means a NEW WORD landed after the current step's view: a
     // turn-ending reply composed for that view no longer answers the
-    // newest word, and must not land as if it did.
+    // newest word, and must not land as if it did. THE ONE URGENCY
+    // READER: this same closure is the fresh() a sync wait consults, so
+    // what it counts is what can CUT. A settlement — the exit notice of
+    // a run already leashed — is mail, never urgency: it earns its turn
+    // through the drain, but it must neither discard a composed ending
+    // nor cut a running wait, or the machine avalanches on its own
+    // echoes — every probe's corpse cutting the next probe's wait, each
+    // cut minting the next corpse (the probe-avalanche tape: 25
+    // degraded bash lines, a file edit degraded mid-write, and a model
+    // twice diagnosing its own machine as "noisy weather").
     const stale = () => {
       for (const b of this.tape.chain(branch.tip)) {
         if (b.hash === seen) break
-        if (input(b, by)) return true
+        if (input(b, by) && !settles(b)) return true
       }
       return false
     }
@@ -782,7 +802,7 @@ export class Machine {
    * blob store the text.
    */
   load(addr: string, from?: Hash): { text: string; tools: Record<string, Entry> } {
-    const at = resolve(this.tape, addr, this.root.tip)
+    const at = content(this.tape, addr, this.root.tip)
     if (!at) return { text: '', tools: {} }
     return imageAt(this.tape, at, from ?? at)
   }
@@ -814,6 +834,19 @@ export class Machine {
     this.calm(name)
     void this.queuedOn(name, async () => {
       this.closing.delete(name)
+      if (!this.tape.heads.has(name)) return
+      // THE PROOF (§V): a process's exit is machine-run truth; an agent's
+      // closing was, until now, a bare claim — the covenant completes the
+      // exit law for prose lines. A birth that declared proof gets the
+      // machine's own check at the death: the dying line's LAST ACT is a
+      // real sys_spawn call block by 'core' running the declared address —
+      // real, so a crashed check resumes through the same reader every
+      // birth answers to (bornTo), and the route reads the verdict's
+      // destination from the landed word. The closing is never gated: the
+      // claim stands, the verdict lands as mail — a false "done" becomes
+      // VISIBLE, and the reactive law does the repair.
+      const born = site ? bornTo(this.tape, site) : undefined
+      if (site && born?.proof) await this.proofOf(name, born.proof, site)
       const tip = this.tape.heads.get(name)
       if (!tip) return
       let at: Hash | undefined
@@ -835,6 +868,44 @@ export class Machine {
   }
 
   /**
+   * Run a closing line's proof: an ordinary spawn of the declared address
+   * — #! code checks the world and judges by its exit, prose is born a
+   * judge agent — with the dying line's name and final block as args,
+   * delivering where the line's own replies delivered. Every failure to
+   * run states itself on the same route (proofMiss): an unchecked "done"
+   * must never read as one that survived its check.
+   */
+  private async proofOf(name: string, addr: string, site: Hash): Promise<void> {
+    const tip0 = this.tape.heads.get(name)
+    if (!tip0) return
+    const dying = new Branch(this.tape, tip0, name)
+    const route = this.delivery.route(site)
+    const asked = {
+      at: addr,
+      name: `${name}.proof`,
+      args: { of: name, tip: dying.tip },
+      deliver: route ?? 'none',
+    }
+    try {
+      const call = dying.append(
+        'call',
+        { id: 'proof', name: 'sys_spawn', args: JSON.stringify(asked) },
+        'core',
+      )
+      const t = foldImage(this.tape, call.hash, site).tools
+      const ack = await spawn(this.spawnDeps, asked, dying, 'core', call.hash, t)
+      dying.append('result', { id: 'proof', output: ack }, 'core')
+    } catch (e) {
+      this.delivery.land(
+        route,
+        proofMiss(name, addr, e instanceof Error ? e.message : String(e)),
+        'core',
+        dying.tip ?? tip0,
+      )
+    }
+  }
+
+  /**
    * The step loop shared by turns and called tools; only the view differs.
    * It returns the ENDING: the reply text and — when words of the owner's
    * landed this loop — the newest such block's hash. A delivery can only
@@ -853,6 +924,7 @@ export class Machine {
   ): Promise<{ said: string; at?: Hash }> {
     let reply: Block | undefined
     this.gestured.delete(branch)
+    this.voiced.delete(branch)
     for (let i = 0; i < steps; i++) {
       const ctx = view(budgetNote(steps - i, steps))
       this.trace.step?.(i + 1, ctx)
@@ -872,7 +944,10 @@ export class Machine {
       // tool output already pass it), and a model retyping a credential it
       // met in an old block must land the mark, never the value.
       const said = this.redact(text).trim()
-      if (said) reply = branch.append('assistant', said, owner)
+      if (said) {
+        reply = branch.append('assistant', said, owner)
+        this.voiced.add(branch)
+      }
       if (!calls.length) return { said: said || '(empty)', at: reply?.hash }
 
       // Systools are ordered acts on the machine: they run before the batch
@@ -901,8 +976,13 @@ export class Machine {
     // The fault names the concept AND the mending act (§10): a bare
     // "exceeded" leaves the next turn re-deriving the world with ps and
     // ls (the re-orientation tapes); the work is unfinished, not wrong.
+    // And it must never promise a continuation nobody owes: "a fresh turn
+    // continues from there" taught a model the parking state — a next
+    // turn is EARNED by input, the WAITS law spoken at the wall too (the
+    // tg-bridge tape: a five-step plan, "I'll say done and continue next
+    // step", and no next step ever came).
     return fault(
-      `step budget exceeded — ${steps} steps ran, and everything they did stands on the line; a fresh turn continues from there. Work that takes minutes belongs on a spawned line (sys_spawn): it runs while you answer.`,
+      `step budget exceeded — ${steps} steps ran, and everything they did stands on the line; the line now WAITS — a fresh turn comes only when input lands on it, never by itself. Work that takes minutes belongs on a spawned line (sys_spawn): it runs while you answer.`,
     )
   }
 
@@ -936,7 +1016,10 @@ export class Machine {
       if (typeof key === 'string' && key.startsWith('secret/')) {
         const name = envName(key.slice('secret/'.length))
         const value = secretValue(args.value)
-        if (name && value !== null)
+        // A reference is public text, and the gesture will refuse it —
+        // masking it would mint FALSE evidence (a mark is proof that
+        // many live chars flowed) over a value that never was one.
+        if (name && value !== null && !secretReference(value))
           call = { ...call, args: JSON.stringify({ ...args, value: redactionMark(name, value.length) }) }
       }
     }
@@ -961,13 +1044,16 @@ export class Machine {
             ? `tool "${call.tool}" answers screen events only — its visibility does not include "model"`
             : `tool "${call.tool}" is not surface-callable — a screen event may call only tools whose visibility includes "surface"`,
         )
-      // The entry point is an address, resolved at the very call: a NAME
-      // follows its ref — re-binding upgrades the tool — a HASH pins. A
-      // cell with no address: the key itself is one — a machine operation
+      // The entry point is an address, resolved at the very call AS
+      // CONTENT: a NAME follows its deliberate ref — re-binding upgrades
+      // the tool — a HASH pins; a line's head never answers (a tool
+      // whose address names a lived line would otherwise run whatever
+      // that line last said — the mirror law, at the call site). A cell
+      // with no address: the key itself is one — a machine operation
       // first, else a durable name.
       const addr =
         entry.at != null ? String(entry.at) : SYSTOOL_NAMES.has(call.tool) ? undefined : call.tool
-      const at = addr === undefined ? undefined : resolve(this.tape, addr, caller.tip)
+      const at = addr === undefined ? undefined : content(this.tape, addr, caller.tip)
       if (entry.at != null && !at)
         fault(
           `the entry point of "${call.tool}" — "${entry.at}" — resolves to nothing; re-bind the name or re-set the cell`,
@@ -984,7 +1070,7 @@ export class Machine {
           fault(`"${call.tool}" is a systool — the machine's own gestures are never surface-callable`)
         out =
           call.tool === 'sys_spawn'
-            ? spawn(this.spawnDeps, args, caller, by, site.hash, t)
+            ? await spawn(this.spawnDeps, args, caller, by, site.hash, t)
             : await systool(this.sys, call.tool, args, caller, by)
       } else if (depth >= this.budgets.depth) {
         fault('call nesting too deep')
@@ -1110,8 +1196,18 @@ export class Machine {
     depth: number,
     signal?: AbortSignal,
   ): Promise<string> {
-    // The args block seeding the branch — laid once, at birth.
-    if (callee.tip === site) callee.append('user', stringify(args), by)
+    // The args block seeding the branch — laid once, at birth. An empty
+    // ask never lands as "{}": that block is a lie the callee's first
+    // step answers (the spawn learned this law first; the call's opening
+    // obeys the same one).
+    if (callee.tip === site) {
+      const said = stringify(args)
+      callee.append(
+        'user',
+        said && said !== '{}' ? said : '[called with no args — the tool text itself is the ask]',
+        by,
+      )
+    }
 
     // The callee's table — the LDT switch (§6): its own image's cells, plus
     // whatever cells it lays on its own branch. Its own name is a given —

@@ -1,11 +1,11 @@
 import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
-import { binding, foldImage, resolve } from './image.ts'
+import { binding, closes, foldImage, resolve } from './image.ts'
 import type { BlobStore, Peripheral, Redactor, SecretStore } from './ports.ts'
-import { redactionMark } from './protocol.ts'
+import { redactionMark, secretReference } from './protocol.ts'
 import { Branch, type Tape } from './tape.ts'
-import { closes, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { glimpse, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The systool gestures: how each of the machine's own operations acts and
@@ -52,12 +52,15 @@ export const envName = (s: string): string =>
  * The secret gesture's ONE value reader — dispatch (masking the call
  * block before it lands) and the gesture (moving the value into the
  * environment) must read the same shape, or the mask and the store
- * diverge. null is the clearing; a provider-forced {} reads as null the
- * way sys_set's own reader does; any other value is the literal secret —
- * never parsed, a token that happens to look like JSON is still a token.
+ * diverge. null, "" and a provider-forced {} are the clearing — the
+ * shapes a provider forces when the model means nothing; any other
+ * value is the literal secret — never parsed, a token that happens to
+ * look like JSON is still a token.
  */
 export const secretValue = (v: unknown): string | null =>
-  v == null || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0)
+  v == null ||
+  v === '' ||
+  (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0)
     ? null
     : typeof v === 'string'
       ? v
@@ -93,6 +96,10 @@ export type Sys = {
   done(branch: Branch): void
   /** Unanswered mail stands on the line — an ask none of its own words cover. */
   open(line: string): boolean
+  /** Covered mail stands — input the line's own newest words already answer: the ratification state. */
+  over(line: string): boolean
+  /** This turn already laid the line's own words — the gesture-ratification's bound. */
+  spoke(branch: Branch): boolean
 }
 
 /**
@@ -103,23 +110,8 @@ export type Sys = {
 const header = (b: Block): string =>
   `[${b.hash} ${b.type} by ${b.by}${b.parents.length ? ` ← ${b.parents.join(' ')}` : ''}]`
 
-/**
- * A block's face and a breath of its content — what every binding ack
- * states, so a name bound to the wrong block is visible AT THE ACT, not
- * at the first read that meets it: a bare ref lands on a throwaway
- * status line, and only the ack can say so while the author still looks.
- */
-function glimpse(tape: Tape, at: Hash): string {
-  const b = tape.get(at)
-  if (!b) return '(missing)'
-  if (b.type === 'data') {
-    const { size, media, name } = b.payload as { size?: number; media?: string; name?: string }
-    return `data${name ? ` "${name}"` : ''} (${size ?? '?'} bytes${media ? `, ${media}` : ''})`
-  }
-  const line = (spoken(tape, at) ?? stringify(b.payload)).replace(/\s+/g, ' ').trim()
-  const cut = line.length > 72 ? `${line.slice(0, 72)}…` : line
-  return `${b.type} by ${b.by}${cut ? `: "${cut}"` : ' (empty)'}`
-}
+// The glimpse — a block's face in an ack — lives in view.ts now: the
+// birth acks (spawn.ts) state it too, and one reader serves them all.
 
 /** Data blocks hold a reference; read shows the text behind it, or the size. */
 function showData(sys: Sys, b: Block): string {
@@ -135,6 +127,40 @@ function showData(sys: Sys, b: Block): string {
   return text !== null
     ? `${head}\n${sys.redact(text)}`
     : `${head} — binary; sys_out(at, to) writes it out to the peripheral`
+}
+
+/**
+ * The revision seam at the RUN. The sys_in ack notes a stale binding at
+ * the NEXT ingest — but the doomed path never ingests again: it edits the
+ * peripheral file, then runs the tape bytes (the tg-bridge tape:
+ * bridge.py edited after its ingest, the binding silently on the pre-edit
+ * bytes, both spawns running a script that could never write the file the
+ * spawner then probed four turns for — the session died on a wrong cwd
+ * guess). So the acts that RUN or ARM tape bytes — sys_spawn, sys_set
+ * with an address — re-read the ingest's recorded source and state a
+ * divergence AT the act. A statement, never an act: a name moves by
+ * sys_ref alone; a vanished source is no divergence — the tape's copy is
+ * simply the only one.
+ */
+export async function freshNote(
+  tape: Tape,
+  blobs: BlobStore,
+  peripheral: Peripheral,
+  at: Hash,
+): Promise<string> {
+  const b = tape.get(at)
+  if (b?.type !== 'data') return ''
+  const { blob, from } = b.payload as { blob?: unknown; from?: unknown }
+  if (typeof from !== 'string' || !from) return ''
+  try {
+    const now = await peripheral.load(from)
+    const then = blobs.load(String(blob ?? ''))
+    if (then !== undefined && now.data !== then)
+      return `. NOTE: "${from}" on the peripheral has changed since this ingest — the OLD bytes are what runs; sys_in(from: "${from}") then a bare sys_ref re-binds the name to the revision`
+  } catch {
+    // Nothing at the source address anymore: no divergence to state.
+  }
+  return ''
 }
 
 /** The five synchronous gestures, dispatched by name. */
@@ -192,6 +218,17 @@ export async function systool(
         branch.append('set', { key: args.key, value: null }, by)
         return `cleared ${args.key} — $${name} no longer stands in any call's environment`
       }
+      // A REFERENCE IS NEVER A VALUE: a model that met a scrubbed paste
+      // holds only the mark, and registering what the mark names would
+      // store the reference's own spelling — clobbering the live
+      // variable in every call's environment and turning the redactor
+      // on the name itself (the self-poisoned tg tape). Refuse at the
+      // door; the mark it copied is PROOF there is nothing to register.
+      const ref = secretReference(value)
+      if (ref)
+        fault(
+          `"${value.trim().slice(0, 60)}" is a REFERENCE, never the secret itself. A mark is proof the live value already rides the environment: $${ref} expands in every call and every spawned process — there is nothing to register, prove it by USING $${ref} in a call. Registering the reference would clobber the live value with its own ${value.length} dead chars. Only if nothing stands behind $${ref} is there anything to do: pass the secret's literal value.`,
+        )
       sys.secrets.set(name, value)
       branch.append('set', { key: args.key, value: redactionMark(name, value.length) }, by)
       // Below the redaction window a value is unscrubable by design —
@@ -210,9 +247,14 @@ export async function systool(
     }
     const raw = typeof args.value === 'string' ? tryParse(args.value) : (args.value ?? null)
     // Providers force "value" to be an object, so a model that means null
-    // can only say {} — read the empty object as the removal it intends.
+    // can only say {} — and a model that means "no value, just the
+    // address" says "" (the ghost tape: a re-share said value: "" beside
+    // at: "tools/bash", and read as standing, the empty string ate the
+    // schema and un-granted the cell). Both shapes are the absence they
+    // intend.
     const value =
-      raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0
+      raw === '' ||
+      (raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0)
         ? null
         : raw
     // The entry point rides in the payload AS GIVEN: a durable name
@@ -247,8 +289,11 @@ export async function systool(
     const law = args.key.startsWith('system/')
       ? ` — this text now stands in this line's own LAW: every following step carries it as standing prompt; sys_set(key, {}) removes it`
       : ''
+    // Arming a cell with tape bytes is a RUN promise — the seam speaks
+    // here too, or a tool attached over a moved-on file lies from birth.
+    const seam = at ? await freshNote(tape, sys.blobs, sys.peripheral, at) : ''
     return at
-      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}${law}`
+      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}${law}${seam}`
       : `${args.key} → ${b.hash}${law}`
   }
 
@@ -346,7 +391,23 @@ export async function systool(
     // (the paste precedes the declaration, always) — the projection is
     // the boundary that remains on an append-only tape.
     const whole = sys.redact((status ? [status, ...out] : out).join('\n\n'))
-    const from = Math.max(0, Number(args.from ?? 0))
+    // "from" pages by char offset — and a model that wants a SECTION
+    // says its words ("from": "TO MAKE AN AGENT"): a non-numeric from
+    // ANCHORS the page where those words stand. Words standing nowhere
+    // are a plain statement — a silent "(empty)" over a living block
+    // read as "the section does not exist" and sent a model through
+    // recall and three blind page walks for a heading one anchor away.
+    let from = 0
+    if (args.from != null && args.from !== '') {
+      const n = Number(args.from)
+      if (Number.isFinite(n)) from = Math.max(0, n)
+      else {
+        const anchor = whole.indexOf(String(args.from))
+        if (anchor === -1)
+          return `"${String(args.from)}" occurs nowhere in this content (${whole.length} chars) — "from" pages by char offset, or by the words the page should open at`
+        from = anchor
+      }
+    }
     const page = Math.max(1, sys.budgets.block - 200)
     const slice = whole.slice(from, from + page)
     return from + page < whole.length
@@ -366,13 +427,16 @@ export async function systool(
     // reader stays charitable for the stray reach: BARE, the gesture says
     // "I am done" — an endable line ends its life (the close runs behind
     // its mailbox, the closing ref binds the name to the newest reply,
-    // the head retires); the root — wiring, not content — and a called
-    // tool end their turn alone. The silence law holds in gesture form
-    // too: done-ness never buries an ask — and over mail a standing reply
-    // already covers, done IS the ratification: the one silence a
-    // processor that cannot emit an empty completion can still say (the
-    // mute-ratify tape: four no-op bash calls and a delivered monologue
-    // about "answering with silence", for want of a sayable act).
+    // the head retires); a called tool ends its call alone; the root —
+    // wiring, not content — has no life to end and NO TURN TO TERMINATE:
+    // its bare gesture is only the ratification of covered mail, the one
+    // silence a processor that cannot emit an empty completion can still
+    // say (the mute-ratify tape: four no-op bash calls and a delivered
+    // monologue about "answering with silence", for want of a sayable
+    // act). The silence law holds in gesture form too: done-ness never
+    // buries an ask — and with nothing to ratify the gesture is a no-op
+    // that TEACHES instead of ending the turn: rewarding it acked every
+    // farewell as "done" and trained a terminator no law has.
     if (args.name == null || args.name === '') {
       const line = branch.name
       if (line === sys.root) {
@@ -382,11 +446,28 @@ export async function systool(
             'an ask — answer it now; once a reply of yours stands over the mail, this same bare ' +
             'gesture ratifies it. The root line itself is the machine and never dies.'
           )
-        sys.done(branch)
+        // The gesture IS the empty reply, in sayable form — lawful exactly
+        // where the empty reply would ratify: covered mail stands, and this
+        // turn laid no words of its own (the mute-ratify tape). Anywhere
+        // else it is the end-of-turn prior reaching for a terminator, and a
+        // terminator must never be REWARDED: the old ack said "read as:
+        // done — this turn ends here" and ended the turn — the machine
+        // itself taught the habit of a bare kill as every farewell (the
+        // terminator tapes). Now the ack teaches, the turn runs on, and
+        // the reply — or nothing more — ends it by itself.
+        if (sys.over(line) && !sys.spoke(branch)) {
+          sys.done(branch)
+          return 'RATIFIED — the standing reply stays the one answer: nothing new lands, the covered mail is consumed. The root line lives on.'
+        }
         return (
-          'nothing to kill — read as: done — this turn ends here; a reply already laid still ' +
-          'delivers, and mail a reply of yours already covers is RATIFIED: nothing else lands. ' +
-          'The root line lives on, and a reply without calls is how a turn ends.'
+          'nothing killed, nothing to ratify — ' +
+          (sys.spoke(branch)
+            ? 'the reply you laid this turn already answers the mail and stands on its own. '
+            : 'no covered mail stands. ') +
+          'A turn is NEVER ended by a gesture: a reply without tool calls is the ending, all by ' +
+          'itself. Drop the habit — bare sys_kill is only the ratification of mail an EARLIER ' +
+          'reply of yours already covers, said when you have nothing new to say (the [mail] ' +
+          'vector names that moment). This call changed nothing.'
         )
       }
       if (!line || by !== line) {
@@ -446,6 +527,12 @@ export async function systool(
     const payload: Record<string, unknown> = { blob, size }
     if (media) payload.media = media
     if (loaded.name) payload.name = loaded.name
+    // The ingest records its source ADDRESS: provenance the revision seam
+    // re-reads — sys_spawn and sys_set(at) compare the peripheral's
+    // current bytes against this block's and state a divergence at the
+    // act (freshNote), and this very gesture correlates repeat ingests by
+    // it, exact where a display name is only a basename.
+    payload.from = args.from
     const b = branch.append('data', payload, by)
     // An empty sys_in is total — an empty file is legal — but it is
     // almost always the wrong address; the smell is named at the cause.
@@ -457,20 +544,18 @@ export async function systool(
     // disk through bash, the table still running the stale revision, and
     // "fixed" claimed twice). A correlation makes only a NOTE, never an
     // act — a name moves by sys_ref alone.
-    const stale = loaded.name
-      ? [...tape.names]
-          .filter(([, at]) => {
-            const prior = tape.get(at)
-            return (
-              prior?.type === 'data' &&
-              (prior.payload as { name?: unknown })?.name === loaded.name &&
-              (prior.payload as { blob?: unknown })?.blob !== blob
-            )
-          })
-          .map(([n]) => n)
-      : []
+    const stale = [...tape.names]
+      .filter(([, at]) => {
+        const prior = tape.get(at)
+        return (
+          prior?.type === 'data' &&
+          (prior.payload as { from?: unknown })?.from === args.from &&
+          (prior.payload as { blob?: unknown })?.blob !== blob
+        )
+      })
+      .map(([n]) => n)
     const note = stale.length
-      ? `. NOTE: ${stale.map((n) => `"${n}"`).join(', ')} still binds an older "${loaded.name}" — a bare sys_ref re-binds it to this revision`
+      ? `. NOTE: ${stale.map((n) => `"${n}"`).join(', ')} still binds an older "${loaded.name ?? args.from}" — a bare sys_ref re-binds it to this revision`
       : ''
     return `${size} bytes in → ${b.hash} — sys_ref(name) binds a durable name to it${note}`
   }

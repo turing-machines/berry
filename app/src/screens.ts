@@ -1,4 +1,4 @@
-import { closes } from '../../core/view.ts'
+import { closes } from '../../core/image.ts'
 
 import type { Block } from './machine'
 
@@ -72,41 +72,50 @@ export function screensOf(blocks: Block[]): Screens {
     const p = b.parents[0]
     const site = p ? byHash.get(p) : undefined
 
-    // A line's first block continues a call block: a 'user' seed (a callee's
-    // args, a process's) or a 'set' cell (an agent's birth equipment — the law
-    // and the granted cells land ON the new line before any word does). A
-    // sys_set act also lays a set over its own call block — the birth ref
-    // tells them apart: a spawn binds the site's name BEFORE the equipment.
+    // A line's first block continues a call block. THREE birth shapes: a
+    // 'user' seed (a callee's args), or — once the site wears its birth
+    // ref — ANY block of the born line: an agent's 'set' equipment, and a
+    // process's own first chunk (a spawn with no args lands no "{}" seed,
+    // so the line opens with its own words — the duplicated-bridge tape:
+    // tg_bridge chunks fell into berry's feed beside the envelopes
+    // quoting them, one content twice on one screen). The birth ref is
+    // the structural seam — it lands before any block of the born line
+    // (launch: ref, then open; an agent: ref, then equipment) — and it
+    // still tells a spawned line's 'set' from a sys_set act laying a
+    // cell over its own call block. The projection follows the tape's
+    // signature, never its own heuristic.
+    let where: string | undefined
     if (
       site?.type === 'call' &&
-      ((b.type === 'user' && b.by !== 'user') || (b.type === 'set' && nameOf.has(site.hash)))
+      ((b.type === 'user' && b.by !== 'user') || nameOf.has(site.hash))
     ) {
-      const scr: Screen = {
-        id: site.hash,
-        tool: String(site.payload?.name ?? b.by),
-        parent: home.get(site.hash) ?? 'berry',
-        done: false,
+      if (!all.has(site.hash)) {
+        const scr: Screen = {
+          id: site.hash,
+          tool: String(site.payload?.name ?? b.by),
+          parent: home.get(site.hash) ?? 'berry',
+          done: false,
+        }
+        // The birth ref may precede the seed (spawn refs, then steps): the
+        // name waits in nameOf either way.
+        const nm = nameOf.get(scr.id)
+        if (nm !== undefined) {
+          scr.name = nm
+          named.set(nm, scr.id)
+        }
+        all.set(scr.id, scr)
       }
-      // The birth ref may precede the seed (spawn refs, then steps): the
-      // name waits in nameOf either way.
-      const nm = nameOf.get(scr.id)
-      if (nm !== undefined) {
-        scr.name = nm
-        named.set(nm, scr.id)
+      where = site.hash
+    } else {
+      where = p ? home.get(p) : 'berry'
+      if (where === undefined) {
+        // The replayed tail was clipped mid-line: group strays by author so
+        // they land on a screen instead of littering berry's own.
+        const owner = b.by === 'user' || b.by === 'berry' || b.by === 'core' || b.by === 'port'
+        where = owner ? 'berry' : `lost:${b.by}`
+        if (!owner && !all.has(where))
+          all.set(where, { id: where, tool: b.by, parent: 'berry', done: false })
       }
-      all.set(scr.id, scr)
-      put(scr.id, b)
-      continue
-    }
-
-    let where = p ? home.get(p) : 'berry'
-    if (where === undefined) {
-      // The replayed tail was clipped mid-line: group strays by author so
-      // they land on a screen instead of littering berry's own.
-      const owner = b.by === 'user' || b.by === 'berry' || b.by === 'core' || b.by === 'port'
-      where = owner ? 'berry' : `lost:${b.by}`
-      if (!owner && !all.has(where))
-        all.set(where, { id: where, tool: b.by, parent: 'berry', done: false })
     }
     put(where, b)
 

@@ -16,7 +16,7 @@ not know applies block.md §5: carry it, verify it, never act on it.*
 | `result` | `{ id, name, output?, fault? }` — `fault: true` marks a refused or failed act; `output` ABSENT on a clean merge means the callee's tip speaks through the second parent (the quote rule) | What the invocation returned; two parents when it merges a callee's branch. Inline `output` is words that exist nowhere else: systool returns, faults, a degraded call's ack, a multi-chunk stream whose tip alone would lose its head. |
 | `set` | `{ key, value?, at? }` — no value and no address clears the key; `at` is an address kept as written; the merge's second parent pins what it resolved to at the act | A cell: the image folds from these (concept §5). |
 | `ref` | `{ name, at }` | A durable name bound to a block; replayed at load — a name is never unbound, re-binding is its only amendment. |
-| `data` | `{ blob, size, media?, name? }` — `blob` is the full sha256 (lowercase hex) of the raw bytes in the container's blob store | Raw bytes on the tape by reference; enters a window as its text head, the bytes stay beside the tape. |
+| `data` | `{ blob, size, media?, name?, from? }` — `blob` is the full sha256 (lowercase hex) of the raw bytes in the container's blob store; `from` is the peripheral address an ingest read the bytes at | Raw bytes on the tape by reference; enters a window as its text head, the bytes stay beside the tape. `from` is provenance the revision seam re-reads: an act that runs or arms these bytes (sys_spawn, sys_set with an address) compares the source's current bytes and states a divergence in its ack. |
 
 Payload conventions are normative for core-authored blocks; readers apply
 block.md §5 to everything else.

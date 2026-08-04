@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["*.ts", "core/**/*.ts", "adapters/**/*.ts", "scripts/**/*.ts", "indexer/**/*.ts", "eval/**/*.ts"]
+  "include": ["*.ts", "core/**/*.ts", "adapters/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "indexer/**/*.ts", "eval/**/*.ts"]
 }

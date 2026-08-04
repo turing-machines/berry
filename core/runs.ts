@@ -1,9 +1,10 @@
 import type { Block, Hash } from './block.ts'
 import { fault } from './fault.ts'
-import { binding, code, foldImage, imageAt, input, resolve } from './image.ts'
+import { binding, closes, code, imageAt, input } from './image.ts'
 import type { Args, Defer, Peripheral, Pipe, Redactor } from './ports.ts'
+import { bornTo } from './spawn.ts'
 import { Branch, type Tape } from './tape.ts'
-import { argsOf, closes, quoteText, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { quoteText, spoken, stringify, type Budgets } from './view.ts'
 
 /**
  * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
@@ -351,31 +352,13 @@ export class Runs {
         tape.dropRun(name)
         continue
       }
-      // The same derivation the call ran, by the site's own shape: a spawn
-      // site names an address in its args; a degraded call site names its
-      // tool. The table at the site, the seal at the binding before it —
-      // the run re-runs exactly what it was born to.
-      const p = call.payload as { name?: unknown; args?: unknown }
-      let given: string
-      let args: Args
-      let stream = false
-      if (p?.name === 'sys_spawn') {
-        const a = (tryParse(String(p.args ?? '{}')) ?? {}) as Record<string, unknown>
-        given = String(a.at ?? '')
-        // The SAME charitable reader the spawn ran (argsOf): a restart
-        // re-opens the run with the very args it was born to — and the
-        // same deliver word re-arms the stream.
-        args = argsOf(a.args)
-        stream = typeof a.deliver === 'string' && a.deliver !== 'none'
-      } else {
-        given = String(p?.name ?? '')
-        args = argsOf(p?.args)
-      }
-      const t = foldImage(tape, site).tools
-      const entry = t[given]
-      const addr = String(entry?.at ?? given)
-      const at = resolve(tape, addr, site)
-      const seal = entry?.from ?? binding(tape, addr, site)
+      // THE one reader of the birth certificate (bornTo): the site's own
+      // shape names the text, the table folds at the site, and the
+      // address resolves AS OF the site — never today's binding, which
+      // the birth ref itself re-bound to the site (the restart tape:
+      // resume resolved the bridge's name into its own spawn site and
+      // declared "text is gone" over a healthy script — then killed it).
+      const { given, args, stream, at, seal } = bornTo(tape, site)
       const img = at ? imageAt(tape, at, seal ?? at) : { text: '', tools: {} }
       const script = img.text ? code(img.text) : undefined
       const branch = new Branch(tape, head, name)

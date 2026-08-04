@@ -70,6 +70,15 @@ if (!existsSync(join(ROOT, 'app', 'node_modules'))) {
 
 console.log(c.bold('berry dev'))
 
+// The write-scope degrades honestly: a guarantee that silently
+// evaporates is worse than none — the boot states the weather once.
+if (spawnSync('bwrap', ['--version'], { stdio: 'ignore' }).status !== 0)
+  console.log(
+    c.dim(
+      '  sandbox: bubblewrap is not installed — runs write anywhere the user can; `sudo apt install bubblewrap` arms the write-scope',
+    ),
+  )
+
 // ── a fresh machine ──────────────────────────────────────────────────────────
 
 if (process.argv.includes('--fresh')) {

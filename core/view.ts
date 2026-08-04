@@ -40,7 +40,7 @@ export const BUDGETS: Budgets = {
   block: 4_000,
   mediaItems: 3,
   mediaBytes: 4_000_000, // ≈3 MB of raw bytes — several screenshots, never a runaway upload
-  turnSteps: 24,
+  turnSteps: 64,
   toolSteps: 64,
   depth: 4,
   procs: 8,
@@ -75,16 +75,46 @@ export const spoken = (tape: TapeReader, at: Hash): string | undefined => {
 }
 
 /**
- * The closing signature — the ONE liveness rule for a named line: a line
- * ends by re-binding its own name to its finished tip, the ref authored by
- * the name itself. Returns the name a block closes, undefined for every
- * other block. The core's writers produce it (a delivered run, an ended
- * call), sys_read states it, and every projection must decide liveness by
- * THIS reader — a display with its own rule is how it comes to lie about
- * the tape.
+ * The settlement signature — the machine's own exit envelope: a user
+ * block whose author is a run reporting its OWN end ("[process X
+ * done/fault/ended] …"). A settlement is MAIL — it earns its turn like
+ * any input — but it is never URGENCY: it reports work already
+ * finished, so it cuts no running sync wait and stales no composed
+ * reply. Before this reader every exit notice counted as a fresh word,
+ * and the machine woke itself on its own echoes: a sleep-probe's wait
+ * was cut by the corpse notice of the PREVIOUS probe, the cut degraded
+ * the probe into a line whose own exit cut the next wait — twenty-five
+ * degraded bash lines in one session, even a file edit degraded
+ * mid-write (the probe-avalanche tape). One reader, like closes(): a
+ * projection deciding settlement-ness by its own rule is how the
+ * avalanche returns.
  */
-export const closes = (b: Block): string | undefined =>
-  b.type === 'ref' && (b.payload as { name?: unknown } | null)?.name === b.by ? b.by : undefined
+export const settles = (b: Block): boolean => {
+  if (b.type !== 'user') return false
+  const p = b.payload as { head?: unknown } | string | null
+  const head = typeof p === 'string' ? p : typeof p?.head === 'string' ? p.head : ''
+  return head.startsWith(`[process ${b.by} `)
+}
+
+/**
+ * A block's face and a breath of its content — what every binding and
+ * every birth ack states, so a name bound to the wrong block — or a
+ * spawn running the wrong text — is visible AT THE ACT, not at the
+ * first read that meets it: a bare ref lands on a throwaway status
+ * line, a respawn lands on a line's last words, and only the ack can
+ * say so while the author still looks.
+ */
+export function glimpse(tape: TapeReader, at: Hash): string {
+  const b = tape.get(at)
+  if (!b) return '(missing)'
+  if (b.type === 'data') {
+    const { size, media, name } = b.payload as { size?: number; media?: string; name?: string }
+    return `data${name ? ` "${name}"` : ''} (${size ?? '?'} bytes${media ? `, ${media}` : ''})`
+  }
+  const line = (spoken(tape, at) ?? stringify(b.payload)).replace(/\s+/g, ' ').trim()
+  const cut = line.length > 72 ? `${line.slice(0, 72)}…` : line
+  return `${b.type} by ${b.by}${cut ? `: "${cut}"` : ' (empty)'}`
+}
 
 /**
  * The quote a block carries, materialized — the ONE implementation of the

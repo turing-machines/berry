@@ -49,6 +49,28 @@ export const input = (b: Block, author?: string): boolean =>
   (b.type === 'user' || b.type === 'data') && b.by !== 'core' && b.by !== author
 
 /**
+ * The closing signature — the ONE liveness rule for a named line: a line
+ * ends by re-binding its own name to its finished tip, the ref authored by
+ * the name itself. Returns the name a block closes, undefined for every
+ * other block. The core's writers produce it (a delivered run, an ended
+ * call), sys_read states it, and every projection must decide liveness by
+ * THIS reader — a display with its own rule is how it comes to lie about
+ * the tape.
+ */
+export const closes = (b: Block): string | undefined =>
+  b.type === 'ref' && (b.payload as { name?: unknown } | null)?.name === b.by ? b.by : undefined
+
+/**
+ * A value a cell HOLDS: null and the empty string alike are absence.
+ * Providers force "" the way they force {} — and read as standing, one
+ * empty string ate a living schema: a re-share said value: "" beside
+ * at: "tools/bash", the cell stopped being a grant, and the un-granted
+ * entry cascaded into the ghost tape. One predicate, read by the
+ * liveness rule, the grant deref, and the system join alike.
+ */
+export const held = (v: unknown): boolean => v != null && v !== ''
+
+/**
  * One liveness rule for a cell: a set block leaves its key alive when it
  * carries a value, an address, or a set-time pin (the merge's second
  * parent); bare of all three it is a clearing. The fold and the resolver
@@ -57,16 +79,20 @@ export const input = (b: Block, author?: string): boolean =>
  */
 export const alive = (b: Block): boolean => {
   const { value, at } = b.payload as { value?: unknown; at?: unknown }
-  return value != null || (typeof at === 'string' && at !== '') || b.parents[1] != null
+  return held(value) || (typeof at === 'string' && at !== '') || b.parents[1] != null
 }
 
 /**
- * An address, resolved against a chain: a line name (its live head), a
- * durable name, the key of a cell laid along the chain, or a block hash —
- * in that order; the head shadows the birth name, the live thing wins. A
- * key whose nearest set block is a clearing is absent, though its blocks
- * stay reachable by hash. One meaning everywhere: dispatch, the systools,
- * and the fold resolve alike.
+ * A GESTURE address, resolved against a chain: a line name (its live
+ * head), a durable name, the key of a cell laid along the chain, or a
+ * block hash — in that order; the head shadows the birth name, the live
+ * thing wins. A key whose nearest set block is a clearing is absent,
+ * though its blocks stay reachable by hash. The systools resolve by
+ * this — sys_read at a name watches the LINE, sys_out speaks to it —
+ * while everything that LOADS TEXT (the fold, the dispatch, the spawn's
+ * derivations) reads content(): a gesture resolves lines, content
+ * resolves words, and one reader serving both is how the mirror law
+ * was born.
  */
 export function resolve(tape: TapeReader, addr: string, tip?: Hash): Hash | undefined {
   if (!addr) return undefined
@@ -96,6 +122,81 @@ export function binding(
   for (let i = cap - 1; i >= 0; i--) {
     const b = tape.blocks[i]!
     if (b.type === 'ref' && (b.payload as { name?: unknown } | null)?.name === name) return b.hash
+  }
+  return undefined
+}
+
+/** The tape shape the bounded readers need: the ordered log, an index, the walks. */
+type OrderedTape = TapeReader & {
+  readonly blocks: readonly Block[]
+  indexOf(hash: Hash): number | undefined
+}
+
+/**
+ * A CONTENT address — what a WORD means, never what a line is doing:
+ * the newest DELIBERATE ref (lifecycle refs are skipped — a birth binds
+ * a name to its own SITE and a death to the finished words: biography,
+ * not meaning), a cell along the chain from `tip`, or a raw hash. Never
+ * a line's head. The one core under both content readers; `cap` bounds
+ * the ref scan (as-of a site, or the whole tape for now-semantics).
+ */
+function wordsAt(tape: TapeReader, addr: string, cap: number, tip?: Hash): Hash | undefined {
+  if (!addr) return undefined
+  for (let i = cap - 1; i >= 0; i--) {
+    const b = tape.blocks[i]!
+    if (b.type !== 'ref' || (b.payload as { name?: unknown } | null)?.name !== addr) continue
+    if (closes(b)) continue
+    const at = String((b.payload as { at?: unknown }).at ?? '')
+    if (tape.get(at)?.type === 'call') continue
+    return tape.get(at)?.hash
+  }
+  for (const b of tape.chain(tip)) {
+    if (b.type === 'set' && b.payload?.key === addr) return alive(b) ? b.hash : undefined
+  }
+  return tape.get(addr)?.hash
+}
+
+/**
+ * A content address resolved AS OF a block — binding time chosen
+ * consciously: only refs laid BEFORE `asOf` answer, and lifecycle refs
+ * never do (the restart tape: resume resolved the bridge's name into
+ * its own spawn site and declared "text is gone" over a healthy script;
+ * and without the lifecycle skip, the SECOND incarnation's closing
+ * would shadow the code from the third). What a moment meant is read
+ * from the tape as that moment stood.
+ */
+export function resolveAt(tape: OrderedTape, addr: string, asOf: Hash): Hash | undefined {
+  return wordsAt(tape, addr, tape.indexOf(asOf) ?? tape.blocks.length, asOf)
+}
+
+/**
+ * A content address resolved NOW — the fold's and the dispatch's reader:
+ * a tool's entry point, a law cell's text, a view ground. Today's
+ * deliberate refs answer (re-binding upgrades, late binding stands);
+ * heads never do — a GESTURE resolves lines (resolve), content resolves
+ * words. The fold once read heads first, and an agent whose law cell
+ * named its own line's name watched its law become whatever its tip
+ * happened to be — its own newest reply when that was a string, the
+ * pinned prompt when it was an envelope: the MIRROR LAW, flickering by
+ * block type (the bridge tape: system/tg_agent at "tg_agent").
+ */
+export function content(tape: TapeReader, addr: string, tip?: Hash): Hash | undefined {
+  return wordsAt(tape, addr, tape.blocks.length, tip)
+}
+
+/**
+ * A line's birth certificate: the newest ref binding `name` to a CALL
+ * block — the spawn (or degrade) site the line was born at. The closing
+ * ref re-binds the name to the finished words, so the current binding
+ * never answers this; the certificate is found by walking the name's
+ * refs back to the one that names a site.
+ */
+export function birthOf(tape: OrderedTape, name: string): Hash | undefined {
+  for (let i = tape.blocks.length - 1; i >= 0; i--) {
+    const b = tape.blocks[i]!
+    if (b.type !== 'ref' || (b.payload as { name?: unknown } | null)?.name !== name) continue
+    const at = String((b.payload as { at?: unknown }).at ?? '')
+    if (tape.get(at)?.type === 'call') return at
   }
   return undefined
 }
@@ -139,14 +240,14 @@ export type Image = {
 const entryOf = (tape: TapeReader, b: Block, hops: number): Entry => {
   const { value, at } = b.payload as { value?: unknown; at?: unknown }
   const attached = typeof at === 'string' && at !== '' ? at : b.parents[1]
-  if (value == null && attached && hops > 0) {
-    const target = resolve(tape, String(attached), b.parents[0]) ?? b.parents[1]
+  if (!held(value) && attached && hops > 0) {
+    const target = content(tape, String(attached), b.parents[0]) ?? b.parents[1]
     const src = target ? tape.get(target) : undefined
     const sk = (src?.payload as { key?: unknown } | null)?.key
     if (src?.type === 'set' && typeof sk === 'string' && sk.startsWith('tools/') && alive(src))
       return { ...entryOf(tape, src, hops - 1), from: b.hash }
   }
-  return { value: value ?? null, ...(attached ? { at: attached } : {}), from: b.hash }
+  return { value: held(value) ? value : null, ...(attached ? { at: attached } : {}), from: b.hash }
 }
 
 /**
@@ -173,14 +274,14 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
     // cell with no value but an address speaks the text AT that address,
     // resolved at every fold — so re-binding the name amends the standing
     // text wholesale, the same late binding every tool has.
-    if (value != null) img.system.set(key, typeof value === 'string' ? value : JSON.stringify(value))
+    if (held(value)) img.system.set(key, typeof value === 'string' ? value : JSON.stringify(value))
     else {
-      // The address as written, resolved by the one resolver every other
-      // address goes through: a name follows, a hash pins. When it no
+      // The address as written, resolved as CONTENT: a deliberate ref
+      // follows, a hash pins — never a head (the mirror law). When it no
       // longer resolves to text, the set-time pin (the merge's second
       // parent) still speaks — an address is never silently mute.
       const addr = typeof at === 'string' && at !== '' ? at : undefined
-      const target = addr ? resolve(tape, addr, b.hash) : undefined
+      const target = addr ? content(tape, addr, b.hash) : undefined
       const text =
         (target ? textAt(tape, target) : undefined) ??
         (b.parents[1] ? textAt(tape, b.parents[1]) : undefined)
@@ -196,12 +297,12 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
     if (!alive(b)) img.view.delete(name)
     else {
       // The cell carries an ADDRESS — "at" as written, or charitably a
-      // string value — resolved by the one resolver at every fold; the
-      // set-time pin speaks when the address no longer does.
+      // string value — resolved as content at every fold; the set-time
+      // pin speaks when the address no longer does.
       const addr =
         (typeof at === 'string' && at !== '' ? at : undefined) ??
         (typeof value === 'string' && value !== '' ? value : undefined)
-      const target = (addr ? resolve(tape, addr, b.hash) : undefined) ?? b.parents[1]
+      const target = (addr ? content(tape, addr, b.hash) : undefined) ?? b.parents[1]
       if (target) img.view.set(name, target)
       else img.view.delete(name)
     }
@@ -257,8 +358,32 @@ export function imageAt(
   at: Hash,
   from: Hash = at,
 ): { text: string; tools: Record<string, Entry> } {
-  const start = tape.get(at)
-  if (!start) return { text: '', tools: {} }
+  const first = tape.get(at)
+  if (!first) return { text: '', tools: {} }
+  let start: Block = first
+  // A TOOLS CELL NEVER SPEAKS ANOTHER LINE'S LAW: asked to RUN, a cell
+  // is what it ATTACHES — the walk follows each cell's address to the
+  // text the tool was declared over (a grant of a grant included),
+  // resolution below the cell so a same-key address names the prior
+  // cell, never itself — entryOf's own convention. The set-head span
+  // reading stays for system cells (an agent's law may live in a cell);
+  // over a tools cell it spoke whatever system cell stood in the walked
+  // span (the ghost tape: a granted "bash" resolved to the grant cell
+  // on the callee's own chain, the span held the DISPATCHER's law, and
+  // an agent named "bash" stepped where a shell was asked — recursing
+  // to the depth wall, three confabulated identities on one line). A
+  // cell attaching nothing ends the walk empty, and the call faults by
+  // name.
+  for (let hops = 16; hops > 0; hops--) {
+    const p = start.payload as { key?: unknown; at?: unknown } | null
+    if (start.type !== 'set' || typeof p?.key !== 'string' || !p.key.startsWith('tools/') || !alive(start))
+      break
+    const addr = typeof p.at === 'string' && p.at !== '' ? p.at : undefined
+    const next = (addr ? content(tape, addr, start.parents[0]) : undefined) ?? start.parents[1]
+    const target = next && next !== start.hash ? tape.get(next) : undefined
+    if (!target) return { text: '', tools: {} }
+    start = target
+  }
   const anchor = tape.get(from) ?? start
 
   const img: Image = { system: new Map(), tools: {}, view: new Map() }

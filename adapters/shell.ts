@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -11,6 +12,8 @@ import {
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 
 import type { Args, Peripheral, Pipe, PipeIO } from '../core/ports.ts'
+
+import { hostCredentials } from './env.ts'
 
 /**
  * Raw stream bytes settle into a chunk when the process goes quiet for
@@ -24,6 +27,27 @@ const CHUNK_CAP = 32_768
 
 /** in/out move at most this many raw bytes in one block. */
 const DMA_LIMIT = 4 << 20
+
+/**
+ * THE WRITE-SCOPE: past the workshop, the filesystem is READ-ONLY for a
+ * run — the grant law's projection onto the OS boundary, the same law
+ * the constructed environment enforces: a run holds exactly what was
+ * handed. The machine's own substance — the tape, the seed, the code —
+ * is protected by NOT being handed: the tape's one-writer law becomes
+ * mechanical, and a stray rm cannot reach past the workshop. /dev and
+ * /tmp stay the host's (a tool writes /dev/null and shares /tmp today),
+ * and the network is untouched — the machine's bread. Enforced through
+ * bubblewrap where the host has it; a host without it runs bare as
+ * ever, and the scope is stated in `how` only when it stands — never
+ * claimed, never silently gone.
+ */
+let bwrap: boolean | undefined
+const scopedRuns = (): boolean =>
+  (bwrap ??= spawnSync('bwrap', ['--version'], { stdio: 'ignore' }).status === 0)
+
+/** The one teaching for a missing interpreter — same words on every weather. */
+const NO_INTERPRETER = (i: string) =>
+  `interpreter "${i}" is not installed — install it with bash, or write the tool for one that is`
 
 /** What a file's name implies about its bytes — the filesystem's knowledge. */
 export const MEDIA: Record<string, string> = {
@@ -50,15 +74,43 @@ export const MEDIA: Record<string, string> = {
 }
 
 /**
+ * A flags tail, split the way a shell reads it: quotes group words,
+ * whitespace separates — no expansions, no escapes; the peripheral is
+ * not a shell, it only reads the dialect the string is written in.
+ */
+const shellSplit = (s: string): string[] => {
+  const out: string[] = []
+  let cur = ''
+  let quoted = false
+  let q: string | undefined
+  for (const ch of s) {
+    if (q) {
+      if (ch === q) q = undefined
+      else cur += ch
+    } else if (ch === "'" || ch === '"') {
+      q = ch
+      quoted = true
+    } else if (/\s/.test(ch)) {
+      if (cur || quoted) out.push(cur)
+      cur = ''
+      quoted = false
+    } else cur += ch
+  }
+  if (cur || quoted) out.push(cur)
+  return out
+}
+
+/**
  * The peripheral classical computer: opens a code body (a #! script) as a
  * process — the pipe. stdout and stderr interleave in arrival order (what
  * a terminal shows) and settle into chunks; stdin is the write end; the
  * end of the process reports its exit code, or the cause when it never
  * ran or was killed. Params arrive the classical way — `--key value`
  * argv pairs — and stand in the environment as well, plain and
- * upper-cased. Output is scrubbed of the machine's own host paths — its
- * one secret; credential redaction is the core's duty, applied at the
- * boundary where text becomes a block.
+ * upper-cased. The environment is constructed, never inherited: a run
+ * holds exactly what was handed. Output is scrubbed of the machine's
+ * own host paths — its one secret; credential redaction is the core's
+ * duty, applied at the boundary where text becomes a block.
  */
 export class ShellPeripheral implements Peripheral {
   private readonly root: string
@@ -116,38 +168,66 @@ export class ShellPeripheral implements Peripheral {
     // words"` — the other half of the same canon.
     const asStr = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
     const argv: string[] = []
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    // The WHOLE args value stands in $ARGS as one JSON string — the
-    // "hand me the args as JSON" convention models also write for. It
-    // rides the environment because argv cannot carry both dialects at
-    // once: a JSON positional breaks every argparse tool. Set first, so
-    // an explicit arg named "args" outranks it.
-    env.ARGS = JSON.stringify(args)
+    // The environment is CONSTRUCTED, never inherited — the grant law at
+    // the execution layer: a run holds exactly what was handed. The host
+    // shell's exported world (its sockets, its config, its unrelated
+    // state) is authority nobody granted, and it stops at the port. The
+    // basis is the interpreter's due: PATH resolves the shebang, HOME
+    // and the locale and TERM are what CLI tools read.
+    const env: NodeJS.ProcessEnv = {}
+    for (const k of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TERM'])
+      if (process.env[k] !== undefined) env[k] = process.env[k]
+    // Credentials ride from BOTH sources of the two-source law (env.ts):
+    // first the host's, by the same name convention the redactor reads —
+    // what redacts as [$NAME: …] must expand as $NAME in a run, or the
+    // mask is a dead address and an honest model digs — so past the
+    // basis, a run's environment is exactly redaction's domain: what
+    // rides, redacts; what would not redact, does not ride.
+    for (const [k, v] of Object.entries(hostCredentials())) env[k] = v
     // The home's WORKING reference: clean() masks the secret path as
     // $BERRY_HOME, and this is what makes the mask a live address — the
     // shell expands it, a script reads it from the environment, the
     // port's resolve reads it back. The redaction-mark move, for paths.
     env.BERRY_HOME = this.root
-    // The machine's environment file rides into EVERY run: a declared
-    // secret stands as $NAME here the way the redaction mark promises —
-    // env is where secrets canonically live (and never show in ps), so a
-    // spawned daemon reads its token the same way a bash one-liner does,
-    // and no value ever needs to travel through args (the tg-bridge tape:
-    // a token passed as a positional landed raw on the eternal record,
-    // and a wrapper file existed only to smuggle env past the spawn).
+    // …then the machine's environment file, declaration outranking
+    // convention: a declared secret stands as $NAME the way the mark
+    // promises — env is where secrets canonically live (and never show
+    // in ps), so a spawned daemon reads its token the same way a bash
+    // one-liner does, and no value ever needs to travel through args
+    // (the tg-bridge tape: a token passed as a positional landed raw on
+    // the eternal record, and a wrapper file existed only to smuggle env
+    // past the spawn).
     for (const [k, v] of Object.entries(this.secrets?.() ?? {})) env[k] = v
-    if (typeof args === 'string') argv.push(args)
+    // Everything above is the machine's own hand — an implicit uppercase
+    // alias below never clobbers it.
+    const held = new Set(Object.keys(env))
+    // The WHOLE args value stands in $ARGS as one JSON string — the
+    // "hand me the args as JSON" convention models also write for. It
+    // rides the environment because argv cannot carry both dialects at
+    // once: a JSON positional breaks every argparse tool. Outside the
+    // held set, so an explicit arg named "args" outranks it.
+    env.ARGS = JSON.stringify(args)
+    // A bare string is the ask itself — ONE positional (`tool "the
+    // words"`) — UNLESS it opens with "-": no ask starts with a dash,
+    // and a string of flags is a command TAIL in every model's prior
+    // (`args: "--offset-file ./x --poll-timeout 25"`). Handing that
+    // tail to argparse as one positional is how bridges die at birth —
+    // the tg-bridge tape: the tool grew a preprocess_argv() workaround
+    // for the machine's own projection, and the "=" it split on glued
+    // three flags into one value, so the offset file it polled for
+    // never existed.
+    if (typeof args === 'string') argv.push(...(args.startsWith('-') ? shellSplit(args) : [args]))
     else if (Array.isArray(args)) argv.push(...args.map(asStr))
     else
       for (const [k, v] of Object.entries(args)) {
         const value = asStr(v)
         argv.push(`--${k}`, value)
         env[k] = value
-        // The uppercase alias must never clobber an inherited system variable:
-        // a param named "path" would overwrite PATH and break interpreter
-        // resolution for this and every following run.
+        // The uppercase alias must never clobber the machine's own hand: a
+        // param named "path" would overwrite PATH and break interpreter
+        // resolution, and one wearing a secret's name would swap the secret.
         const upper = k.toUpperCase()
-        if (upper === k || !(upper in process.env)) env[upper] = value
+        if (upper === k || !held.has(upper)) env[upper] = value
       }
 
     // The delivery, STATED for the record: a died run's fault quotes this
@@ -156,24 +236,64 @@ export class ShellPeripheral implements Peripheral {
     // probing blind (the json-argv tape: three identical usage-faults,
     // two wrong guesses, an operator interrupt).
     const shown = (s: string) => JSON.stringify(s.length > 64 ? `${s.slice(0, 64)}…` : s)
-    const how =
+    const delivered =
       typeof args === 'string'
-        ? `args arrived as one positional — argv: [${shown(args)}] — and whole in $ARGS as JSON`
+        ? args.startsWith('-')
+          ? `args arrived as a shell-split flags tail — argv: [${argv.map(shown).join(', ')}] — and whole in $ARGS as JSON`
+          : `args arrived as one positional — argv: [${shown(args)}] — and whole in $ARGS as JSON`
         : Array.isArray(args)
           ? `args arrived as positionals — argv: [${argv.map(shown).join(', ')}] — and whole in $ARGS as JSON`
           : argv.length
             ? `args arrived as argv pairs [${argv.map(shown).join(', ')}], upper-cased in the environment, and whole in $ARGS as JSON`
             : 'no args arrived — argv past the script is empty, $ARGS = "{}"'
+    // The scope rides `how` — quoted at every died fault, so the wall
+    // names itself at the exact point a write outside the workshop dies:
+    // a statement instead of a detector.
+    const scoped = scopedRuns()
+    const how = scoped
+      ? `${delivered}; writable: $BERRY_HOME/work and /tmp — the rest of the filesystem is read-only for this run`
+      : delivered
 
-    // detached makes the interpreter a process-group leader, so the kill
-    // can reach the WHOLE group: the script's own children inherit the
-    // pipe, and a survivor would keep the stream open past the corpse —
-    // a killed flood that keeps flooding.
-    const child = spawn(interpreter, [...flags, file, ...argv], {
-      env,
-      cwd: this.work,
-      detached: true,
-    })
+    // Under the scope the interpreter resolves HERE, never in bwrap's
+    // exec: the miss must teach the same fault on every weather, and
+    // bwrap's own execvp corpse names no mend.
+    const found = interpreter.includes('/')
+      ? existsSync(interpreter)
+      : (env.PATH ?? '').split(':').some((p) => p && existsSync(join(p, interpreter)))
+    if (scoped && !found) {
+      queueMicrotask(() => io.exit({ code: null, cause: NO_INTERPRETER(interpreter) }))
+      return { how, write: () => {}, kill: () => {} }
+    }
+
+    // detached makes the leader a process-group leader, so the kill can
+    // reach the WHOLE group: the script's own children inherit the pipe,
+    // and a survivor would keep the stream open past the corpse — a
+    // killed flood that keeps flooding. Under the scope, bwrap is that
+    // leader; pids stay the host's, so the group-kill reaches inside
+    // unchanged. Mounts land in order, each later bind owning its
+    // subtree: the world ro, the host's /dev and /tmp, then the home
+    // EXPLICITLY ro — protection by omission is not compositional, and
+    // a home nested under a handed subtree (a test machine under /tmp)
+    // must never inherit its rw — then the workshop rw, carved back out
+    // of the home.
+    const child = scoped
+      ? spawn(
+          'bwrap',
+          [
+            '--ro-bind', '/', '/',
+            '--dev-bind', '/dev', '/dev',
+            '--bind', '/tmp', '/tmp',
+            '--ro-bind', this.root, this.root,
+            '--bind', this.work, this.work,
+            interpreter, ...flags, file, ...argv,
+          ],
+          { env, cwd: this.work, detached: true },
+        )
+      : spawn(interpreter, [...flags, file, ...argv], {
+          env,
+          cwd: this.work,
+          detached: true,
+        })
     child.stdin?.on('error', () => {}) // a closed stdin refuses writes; not the machine's fault
 
     // The settle policy: buffer both streams interleaved, flush a chunk on
@@ -229,9 +349,7 @@ export class ShellPeripheral implements Peripheral {
     child.on('error', (e: NodeJS.ErrnoException) =>
       finish(
         null,
-        e?.code === 'ENOENT'
-          ? `interpreter "${interpreter}" is not installed — install it with bash, or write the tool for one that is`
-          : String(e?.message ?? e),
+        e?.code === 'ENOENT' ? NO_INTERPRETER(interpreter) : String(e?.message ?? e),
       ),
     )
     // THE EXIT IS THE COMPLETION SIGNAL, never the stream's EOF alone: a

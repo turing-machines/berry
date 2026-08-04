@@ -1,9 +1,10 @@
 import type { Hash } from './block.ts'
 import { fault } from './fault.ts'
-import { binding, code, imageAt, resolve, type Table } from './image.ts'
+import { binding, birthOf, closes, code, foldImage, imageAt, resolve, resolveAt, type Table } from './image.ts'
+import type { Args } from './ports.ts'
 import type { Runs } from './runs.ts'
 import { Branch, type Tape } from './tape.ts'
-import { argsOf, stringify, type Budgets } from './view.ts'
+import { argsOf, glimpse, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The birth of a line — the detached call (§6). This module hides ONE
@@ -30,6 +31,58 @@ export type SpawnDeps = {
   runs: Pick<Runs, 'admit' | 'launch'>
   /** Wake the born line — its opening input earns the first turn. */
   wake(name: string): void
+  /**
+   * The revision seam at the run: the NOTE when the bytes' peripheral
+   * source moved on since their ingest — the ack cannot state it without
+   * this, and a spawn of stale bytes said nothing at all (the tg-bridge
+   * tape: bridge.py edited after ingest, both spawns ran the pre-edit
+   * script, and the session died probing for a file it could never write).
+   */
+  fresh(at: Hash): Promise<string>
+}
+
+/**
+ * What a site was born to run — THE one reader of a birth certificate.
+ * A spawn call names an address in its args; a degraded call names its
+ * tool; the table folded AT the site maps it, and the address resolves
+ * AS OF the site (resolveAt) — never through today's binding: the birth
+ * ref re-binds a line's name to the site itself and its death to its
+ * finished words, so a today-lookup over a lived name answers the
+ * biography, not the code (the bridge tape: resume declared "text is
+ * gone" over a healthy script and killed the live poller). resume()
+ * re-runs by this reader, and spawn walks here when its address names
+ * a line that lived.
+ */
+export function bornTo(
+  tape: Tape,
+  site: Hash,
+): { given: string; args: Args; stream: boolean; proof?: string; at?: Hash; seal?: Hash } {
+  const call = tape.get(site)
+  const p = call?.payload as { name?: unknown; args?: unknown } | null
+  let given: string
+  let args: Args
+  let stream = false
+  let proof: string | undefined
+  if (p?.name === 'sys_spawn') {
+    const a = (tryParse(String(p.args ?? '{}')) ?? {}) as Record<string, unknown>
+    given = String(a.at ?? '')
+    // The SAME charitable reader the spawn ran (argsOf): a re-run opens
+    // with the very args it was born to — and the same deliver word
+    // re-arms the stream. The proof covenant rides here too: the birth
+    // certificate is its ONE home, read back at the death.
+    args = argsOf(a.args)
+    stream = typeof a.deliver === 'string' && a.deliver !== 'none'
+    proof = typeof a.proof === 'string' && a.proof ? a.proof : undefined
+  } else {
+    given = String(p?.name ?? '')
+    args = argsOf(p?.args)
+  }
+  const t = foldImage(tape, site).tools
+  const entry = t[given] ?? t[given.replace(/^tools\//, '')]
+  const addr = String(entry?.at ?? given)
+  const at = resolveAt(tape, addr, site)
+  const seal = entry?.from ?? binding(tape, addr, site) ?? at
+  return { given, args, stream, proof, at, seal }
 }
 
 /**
@@ -38,14 +91,14 @@ export type SpawnDeps = {
  * AGENT — a stepped line: born equipped, woken by its opening args,
  * alive until sys_kill.
  */
-export function spawn(
+export async function spawn(
   d: SpawnDeps,
   args: Record<string, unknown>,
   caller: Branch,
   by: string,
   site: Hash,
   t: Table,
-): string {
+): Promise<string> {
   const { tape } = d
   // A systool takes addresses and asks nothing about what lies there: a
   // cell key spawns what its cell attaches, and any durable name or
@@ -57,7 +110,7 @@ export function spawn(
   // "empty" over a living cell). The same charity the grants carry.
   const entry = t[given] ?? t[given.replace(/^tools\//, '')]
   const addr = String(entry?.at ?? given)
-  const at = resolve(tape, addr, caller.tip)
+  let at = resolve(tape, addr, caller.tip)
   // The fault names the mending act: the address models reach for first
   // is a FILE they just wrote — a peripheral name, not a tape one — and
   // the way in has a fixed shape (the same clause sys_set and sys_ref
@@ -73,7 +126,36 @@ export function spawn(
   // certificate the equipment folds back from. Bounded by the site: a
   // ref a concurrent line lands a moment later must not become this
   // birth's certificate.
-  const seal = entry?.from ?? binding(tape, addr, site)
+  let seal = entry?.from ?? binding(tape, addr, site)
+  // THE NAME OF A LINE ANSWERS ITS BIOGRAPHY, NEVER ITS CODE: the birth
+  // ref binds it to its own SITE, a live head to its newest block, the
+  // closing ref to its finished words — and a spawn resolving any of
+  // these ran garbage acked as success (the bridge tape: a respawn
+  // after kill ran the line's LAST WORDS as an agent prompt, and a
+  // second spawn over the live name ran its head block). A spawn at a
+  // lived name asks for the next INCARNATION: what the line was born
+  // to — the birth site's own address, read by the one reader resume()
+  // re-runs by. A deliberate re-bind still wins: sys_ref refuses live
+  // names, and a fresh ref laid after death is neither a closing nor a
+  // site — the lawful amendment stays the newest word.
+  if (!entry) {
+    const bref = binding(tape, addr)
+    const rb = bref ? tape.get(bref) : undefined
+    const rbAt = rb ? String((rb.payload as { at?: unknown }).at ?? '') : ''
+    const lived =
+      tape.heads.has(addr) || (rb && (closes(rb) === addr || tape.get(rbAt)?.type === 'call'))
+    if (lived) {
+      const cert = birthOf(tape, addr)
+      const born = cert ? bornTo(tape, cert) : undefined
+      if (!born?.at)
+        fault(
+          `"${given}" names a line, and its birth no longer resolves to a text — ` +
+            `sys_ref "${given}" to a text block (sys_in brings a file in), then spawn it again`,
+        )
+      at = born.at
+      seal = born.seal
+    }
+  }
   const img = imageAt(tape, at, seal ?? at)
   if (!img.text) fault(`the text at "${given}" is empty — nothing to run`)
   const script = code(img.text)
@@ -110,6 +192,13 @@ export function spawn(
   // models reach for first ("args": "the task itself") once silently
   // dropped to {} and the born agent woke to an empty ask.
   const opening = argsOf(args.args)
+  // THE PROOF COVENANT: the spawner may hand the callee its FINISH LINE
+  // — an address the machine itself runs when the line closes (§V). Read
+  // here only to be STATED: the covenant's one home is this very call's
+  // args — the birth certificate bornTo reads back at the death —
+  // because "done" is a claim, and the claim's check belongs to the
+  // moment it is made: the closing, never the birth.
+  const proof = typeof args.proof === 'string' && args.proof ? args.proof : undefined
   // THE ATOMIC GRANT: tools named ON the spawn are handed from the
   // caller's OWN table — you can only grant what you hold, so spawning
   // still amplifies no authority. The equip-then-bind ritual stays lawful
@@ -122,14 +211,33 @@ export function spawn(
   const granted: Array<[string, (typeof t)[string]]> = []
   {
     const asked = args.tools
+    // THE grant-list reader, charitable like argsOf: a JSON-encoded array
+    // is the shape models reach for first — tools: "[\"bash\", …]" (the
+    // tg-bridge tape: split on commas it refused "[\"bash\"" while LISTING
+    // bash as callable, a fault contradicting its own table, and the first
+    // agent spawn of the session died on it). A comma list stays spoken,
+    // and quote/bracket husks never become a name.
+    let said = typeof asked === 'string' ? tryParse(asked) : asked
+    // A complete array inside a husk IS the list: providers glue
+    // artifacts to the field's tail — a literal "\n", a "</tools>" tag —
+    // and glued junk defeated the whole parse, then rode the comma split
+    // into a "name" (the ghost tape: eight identical faults, `no tool
+    // named "dispatcher"]</tools>"`, each contradicting its own Callable
+    // list — and the workaround that followed un-granted bash).
+    if (typeof said === 'string') {
+      const a = said.indexOf('[')
+      const z = said.lastIndexOf(']')
+      const inner = a !== -1 && z > a ? tryParse(said.slice(a, z + 1)) : undefined
+      if (Array.isArray(inner)) said = inner
+    }
     const names =
-      typeof asked === 'string'
-        ? asked
+      typeof said === 'string'
+        ? said
             .split(',')
-            .map((s) => s.trim())
+            .map((s) => s.trim().replace(/^["'[\]]+|["'[\]]+$/g, ''))
             .filter(Boolean)
-        : Array.isArray(asked)
-          ? asked.map((x) => String(x).trim()).filter(Boolean)
+        : Array.isArray(said)
+          ? said.map((x) => String(x).trim()).filter(Boolean)
           : []
     for (const g of names) {
       const n = g.startsWith('tools/') ? g.slice('tools/'.length) : g
@@ -149,17 +257,24 @@ export function spawn(
       : deliver && deliver !== 'here'
         ? `each reply lands on "${deliver}" as a message`
         : 'each reply arrives here as a message that wakes this line'
+  // The revision seam, stated at the RUN: the sys_in ack notes it at the
+  // next ingest, but the doomed path never ingests again — it edits, then
+  // spawns; the birth ack is the last look before the stale bytes act.
+  const seam = await d.fresh(at)
 
   if (script) {
     d.runs.admit()
     d.runs.launch({ name, given, script, args: opening, caller, site, by, stream })
     // A process runs code, not a table — a tools grant on it is a category
     // slip the ack states instead of silently absorbing: the spawner must
-    // not believe an equipment that cannot exist.
-    const slipped = granted.length
-      ? ` (tools were NOT granted — a process runs code, not a table; a secret it needs stands in its environment as $NAME)`
-      : ''
-    return `spawned "${name}" — a process on the peripheral, on its own line${slipped}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
+    // not believe an equipment that cannot exist. A proof on a process is
+    // the same slip: its exit already IS the machine-run verdict.
+    const slipped =
+      (granted.length
+        ? ` (tools were NOT granted — a process runs code, not a table; a secret it needs stands in its environment as $NAME)`
+        : '') +
+      (proof ? ' (the proof was NOT armed — a process needs none: its exit already is the machine-run verdict)' : '')
+    return `spawned "${name}" from ${glimpse(tape, at)} — a process on the peripheral, on its own line${slipped}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
       deliver === 'none'
         ? 'it delivers nowhere — read it by name when you need it'
         : stream && deliver !== 'here'
@@ -167,7 +282,7 @@ export function spawn(
           : stream
             ? 'EVERY settled output and its exit arrive here as messages that wake this line'
             : 'its answers to stdin writes, its first words, and its exit arrive here as messages (deliver: "here" would stream every settled output)'
-    }; the exit closes the line`
+    }; the exit closes the line${seam}`
   }
 
   const steppedNow = [...tape.heads.keys()].filter((n) => d.stepped(n)).length
@@ -206,8 +321,23 @@ export function spawn(
     }
   }
   // The opening message is the first INPUT: it earns the first turn —
-  // spawn runs the agent now, and waiting is what comes after.
-  line.append('user', stringify(opening), by)
+  // spawn runs the agent now, and waiting is what comes after. An EMPTY
+  // ask never lands as "{}": that block is a LIE — a user message that
+  // says nothing — and the born line's first turn answers the lie ("it
+  // looks like you've sent an empty message", three times on the bridge
+  // tape, each noise delivered to the route). The truth of an argless
+  // spawn is the birth itself, so the opening states it; a birth
+  // without a first turn is not an option — an agent whose law IS the
+  // task would stand inert until nudged, the stall class the envelope
+  // law exists to kill.
+  const said = stringify(opening)
+  line.append(
+    'user',
+    said && said !== '{}'
+      ? said
+      : '[born with no opening words — the standing law is the ask; input landing here wakes this line]',
+    by,
+  )
   d.wake(name)
   const equipped = [...new Set([...Object.keys(img.tools), ...granted.map(([n]) => n)])]
   // The ack names the table AND, when it is empty, the mending act: four
@@ -215,5 +345,10 @@ export function spawn(
   const manifest = equipped.length
     ? ` with tools: ${equipped.join(', ')}`
     : ' with no tools — only itself; tools: ["bash", …] on the spawn hands it yours from your own table'
-  return `spawned agent "${name}"${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill`
+  // The covenant is stated at the birth — the one ack the spawner reads —
+  // so an armed check is never a surprise verdict from nowhere.
+  const covenant = proof
+    ? `; its proof is armed: at its death the machine runs "${proof}" — code judges by its exit, prose is born a judge — and the verdict delivers where its replies do`
+    : ''
+  return `spawned agent "${name}" from ${glimpse(tape, at)}${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill${covenant}${seam}`
 }
