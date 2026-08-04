@@ -1,7 +1,8 @@
 import type { Block, Hash } from './block.ts'
+import { Delivery } from './delivery.ts'
 import { Eye } from './eye.ts'
 import { Fault, fault } from './fault.ts'
-import { binding, code, foldImage, imageAt, input, resolve, visibleTo, type Entry, type Table } from './image.ts'
+import { code, foldImage, imageAt, input, resolve, visibleTo, type Entry, type Table } from './image.ts'
 import type {
   BlobStore,
   Call,
@@ -13,10 +14,12 @@ import type {
   ToolDecl,
   Trace,
 } from './ports.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector } from './protocol.ts'
 import { Runs } from './runs.ts'
+import { spawn, type SpawnDeps } from './spawn.ts'
 import { SYSTOOL_NAMES, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
-import { argsOf, BUDGETS, clip, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
+import { BUDGETS, messages, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -34,28 +37,13 @@ import { argsOf, BUDGETS, clip, messages, spoken, stringify, tryParse, type Budg
  * A reply without calls ends a TURN, never a life. Turns of one line run
  * one at a time, in arrival order; different lines step concurrently. The
  * organs it composes hide their own decisions: the systool gestures and
- * their acks (systools.ts), the process lifecycle (runs.ts), the eye's budgets
- * (eye.ts). Pure orchestration over the ports — no platform APIs.
+ * their acks (systools.ts), the process lifecycle (runs.ts), the eye's
+ * budgets (eye.ts), the birth of a line (spawn.ts), the routing and the
+ * owed re-land (delivery.ts), and the machine's spoken protocol
+ * (protocol.ts). Pure orchestration over the ports — no platform APIs.
  *
  * Rust: struct Machine<P: Model, X: Peripheral> { tape, model, … }.
  */
-
-/**
- * The calling convention, stated to every synchronous callee. Not policy —
- * the law of being called: a reply without tool calls ends the call, and
- * its text is what merges back to the caller. It lives here, not on the
- * tape, because it is the prose form of what the loop below mechanically
- * does (§6). Agents get no such protocol: their reply ends a turn, and
- * their line goes on.
- */
-const CALL_PROTOCOL = `[machine protocol] You are running as a tool on the machine's tape. A reply
-without tool calls ENDS this call, and its text merges back to the caller as
-your entire result. If the task needs your tools, call them now — a reply that
-only announces a plan delivers that announcement as the result. A fault is a
-fault: report it as failure — NEVER invent the result it should have produced.`
-
-/** Actors the port reserves (§7) — never a spawned line's name. */
-const RESERVED = new Set(['core', 'port', 'user'])
 
 /**
  * A tools cell declared to a step: the name and the value as written —
@@ -101,6 +89,8 @@ export class Machine {
   private readonly eye: Eye
   private readonly runs: Runs
   private readonly sys: Sys
+  private readonly delivery: Delivery
+  private readonly spawnDeps: SpawnDeps
   /**
    * The root line's eye — where its coverage of its own line stands.
    * Every stepped line has one (tape.sawOf); the root's is the port's
@@ -153,23 +143,6 @@ export class Machine {
    * boot sweep at the door pays the same debt from the tape.
    */
   private readonly rewakes = new Map<string, { cancel: () => void; delay: number }>()
-  /**
-   * Deliveries the store refused: the reply already lives on its line,
-   * but its ROUTING exists nowhere else — so the port re-lands it,
-   * backing off while the store's weather lasts, the same owed-retry
-   * shape as the re-wakes, the route re-read at every try. Process RAM,
-   * and the one stated limit of containment: a crash during store
-   * weather loses the routing alone — the content survives on its line,
-   * readable by name — never a silent drop while the machine lives.
-   */
-  private readonly undelivered: Array<{
-    target: string
-    payload: unknown
-    by: string
-    from: Hash
-  }> = []
-  private relanding?: { cancel?: () => void; delay: number }
-
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
     if (!deps.tape.blobs) throw new Error('the machine needs a tape with a blob store')
@@ -217,9 +190,27 @@ export class Machine {
       peripheral: this.peripheral,
       redact: this.redact,
       defer: this.defer,
-      route: (site) => this.route(site),
-      land: (target, payload, by, from) => this.land(target, payload, by, from),
+      route: (site) => this.delivery.route(site),
+      land: (target, payload, by, from) => this.delivery.land(target, payload, by, from),
     })
+    // The routing organ and the birth organ, each behind its own waist —
+    // the composer hands itself over in pieces, never whole.
+    this.delivery = new Delivery({
+      tape: deps.tape,
+      root: rootName,
+      budgets: this.budgets,
+      defer: this.defer,
+      closing: (n) => this.closing.has(n),
+      stepped: (n) => this.stepped(n),
+      wake: (n) => void this.wake(n),
+    })
+    this.spawnDeps = {
+      tape: deps.tape,
+      budgets: this.budgets,
+      stepped: (n) => this.stepped(n),
+      runs: this.runs,
+      wake: (n) => void this.wake(n),
+    }
 
     // Step provenance (§2): which model acts is machine configuration —
     // recorded on the tape when it changes, never per block. A block's
@@ -507,12 +498,8 @@ export class Machine {
         if (b.type === 'result' && (b.payload as { fault?: unknown })?.fault === true) faults++
       }
       const alive = this.tape.heads.has(name) && !this.closing.has(name)
-      const head = alive
-        ? `[${name} — ${
-            faults ? `${faults} call${faults === 1 ? '' : 's'} faulted this turn; ` : ''
-          }the line WAITS: it acts again only when input lands on it]`
-        : `[${name}]`
-      this.land(this.route(site), { head }, name, at)
+      const head = deliveryHead(name, faults, alive)
+      this.delivery.land(this.delivery.route(site), { head }, name, at)
     }
     return said
   }
@@ -581,13 +568,7 @@ export class Machine {
     // take), not a machine note displacing it.
     let vector: string | undefined
     if (mail.length && (charge.buried || charge.over))
-      vector = `[mail] ${
-        charge.over
-          ? 'this turn answers the standing mail below. A reply of yours already stands above it: if that reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Never announce or describe the ratification — words about it ARE the double answer this law forbids. Otherwise do and answer ONLY what is missing.'
-          : 'this turn answers the standing mail below — each newer ask earns its own turn.'
-      }\n${mail
-        .map((b) => clip(spoken(this.tape, b.hash) ?? '', b.hash, this.budgets.block))
-        .join('\n')}`
+      vector = mailVector(this.tape, mail, charge.over, this.budgets.block)
     let seen: Hash | undefined
     let faulted = false
     // The operator's cancel handle for this turn, standing while it runs.
@@ -780,184 +761,6 @@ export class Machine {
   }
 
   /**
-   * Where a spawned line's replies land, read from its site at every
-   * delivery: "none" is silence; a named line, while it lives; omitted,
-   * the line that spawned it. A dead target falls back to the root —
-   * never a lost reply. A route must be able to EARN A TURN: a CLOSING
-   * line is dead as a route — its act already refused every further turn,
-   * so a quote landed there would lie buried in the grave, never read,
-   * never rerouted.
-   */
-  private route(site: Hash): string | null {
-    const call = this.tape.get(site)
-    // Routing is the spawn's OWN word (at, name, deliver) and only a
-    // sys_spawn site carries it: a degraded call's site holds the TOOL's
-    // args, where a parameter named "deliver" is the tool's business and
-    // must never hijack the delivery — the same shape test resume()
-    // derives by.
-    const p = call?.payload as { name?: unknown; args?: unknown } | undefined
-    const a =
-      p?.name === 'sys_spawn'
-        ? (tryParse(String(p.args ?? '')) as Record<string, unknown> | string | null)
-        : null
-    const d = a && typeof a === 'object' ? a.deliver : undefined
-    if (d === 'none') return null
-    if (typeof d === 'string' && d)
-      return this.tape.heads.has(d) && !this.closing.has(d) ? d : this.root.name!
-    const by = call?.by
-    return by && !this.closing.has(by) && this.stepped(by) ? by : this.root.name!
-  }
-
-  /** Land a delivery at the act: merge onto the target line, wake it. */
-  private land(target: string | null, payload: unknown, by: string, from: Hash): void {
-    if (target === null) return
-    const line =
-      this.tape.heads.has(target) && !this.closing.has(target) ? target : this.root.name!
-    try {
-      new Branch(this.tape, this.tape.heads.get(line), line).merge('user', payload, by, from)
-    } catch {
-      // The store refused the QUOTE — the reply itself is already on its
-      // line. The routing is owed: re-land once the weather turns.
-      this.undelivered.push({ target, payload, by, from })
-      this.reland()
-      return
-    }
-    void this.wake(line)
-  }
-
-  /**
-   * Arm the owed re-land: one timer drains every refused delivery, each
-   * re-entering land() whole — the route re-read, the fallback re-taken.
-   * Doubling while the store's weather lasts, capped like the re-wakes;
-   * a clean drain resets the backoff.
-   */
-  private reland(): void {
-    if (this.relanding?.cancel) return
-    const delay = Math.min(
-      this.relanding ? this.relanding.delay * 2 : this.budgets.rewake,
-      this.budgets.rewake * 16,
-    )
-    const cancel = this.defer(delay, () => {
-      this.relanding = { delay }
-      for (const d of this.undelivered.splice(0)) this.land(d.target, d.payload, d.by, d.from)
-      if (!this.undelivered.length) this.relanding = undefined
-    })
-    this.relanding = { cancel, delay }
-  }
-
-  /**
-   * The detached call (§6): sys_spawn runs whatever lies at an address.
-   * Code is a PROCESS on its own line — settled output lands there,
-   * unseen input feeds its stdin, the exit delivers and closes (§10).
-   * Prose is an AGENT — a line this machine steps: born equipped (the law
-   * and the granted cells land ON the new line, so re-binding upgrades it
-   * the way it upgrades any tool), woken by its opening args, alive until
-   * sys_kill. Resolution runs against the caller's own table and refs, so
-   * spawning amplifies no authority.
-   */
-  private spawn(
-    args: Record<string, unknown>,
-    caller: Branch,
-    by: string,
-    site: Hash,
-    t: Table,
-  ): string {
-    const { tape } = this
-    // A systool takes addresses and asks nothing about what lies there: a
-    // cell key spawns what its cell attaches, and any durable name or
-    // hash spawns the block it names — no cell needed first.
-    const given = String(args.at ?? '')
-    const entry = t[given]
-    const addr = String(entry?.at ?? given)
-    const at = resolve(tape, addr, caller.tip)
-    if (!at)
-      fault(`nothing at "${given}" to spawn — pass a cell key, a durable name, or a block hash`)
-    // The seal: a table entry anchors at its declaring cell; a bare name
-    // anchors at the ref block that bound it — either binding is the birth
-    // certificate the equipment folds back from. Bounded by the site: a
-    // ref a concurrent line lands a moment later must not become this
-    // birth's certificate.
-    const seal = entry?.from ?? binding(tape, addr, site)
-    const img = imageAt(tape, at, seal ?? at)
-    if (!img.text) fault(`the text at "${given}" is empty — nothing to run`)
-    const script = code(img.text)
-    // Naming reads the caller's INTENT, never faults on a taken name:
-    // models reuse memorable names, and a refusal whose recovery is
-    // mechanical (add a suffix) is a refusal the machine absorbs. Only a
-    // LIVING line's name is untouchable — a head moves by its line's own
-    // steps alone — and is qualified with the site, always fresh. The
-    // durable name of a CLOSED line re-binds by the birth ref: re-binding
-    // upgrades, the same law every ref lives by — a respawn under its own
-    // name IS that name's next incarnation, not a stranger with a suffix.
-    const asked =
-      typeof args.name === 'string' && args.name ? args.name : `${given}@${site.slice(0, 12)}`
-    const name =
-      tape.heads.has(asked) || RESERVED.has(asked) ? `${asked}@${site.slice(0, 12)}` : asked
-    const deliver =
-      args.deliver == null
-        ? undefined
-        : args.deliver === 'none'
-          ? 'none'
-          : tape.heads.has(String(args.deliver))
-            ? String(args.deliver)
-            : fault(
-                `deliver must be "none" or a living line's name — no line is named "${args.deliver}"; omit it to deliver here`,
-              )
-    // THE mail reader for args (argsOf): an object opens as named args, a
-    // bare string IS the opening words, an array is positional — the shape
-    // models reach for first ("args": "the task itself") once silently
-    // dropped to {} and the born agent woke to an empty ask.
-    const opening = argsOf(args.args)
-    const routed =
-      deliver === 'none'
-        ? 'it delivers nowhere — read it by name when you need it'
-        : deliver
-          ? `each reply lands on "${deliver}" as a message`
-          : 'each reply arrives here as a message that wakes this line'
-
-    if (script) {
-      this.runs.admit()
-      this.runs.launch({ name, given, script, args: opening, caller, site, by })
-      return `spawned "${name}" — a process on the peripheral, on its own line; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
-        deliver === 'none'
-          ? 'it delivers nowhere — read it by name when you need it'
-          : deliver
-            ? `each settled answer and its exit land on "${deliver}"`
-            : 'each settled answer and its exit arrive here as messages that wake this line'
-      }; the exit closes the line`
-    }
-
-    const steppedNow = [...tape.heads.keys()].filter((n) => this.stepped(n)).length
-    if (steppedNow >= this.budgets.lines)
-      fault(
-        `the machine already steps ${steppedNow} lines — sys_kill one, or serve the need from a living line`,
-      )
-    // The birth, all of it tape content: the birth ref, then the
-    // genesis-pattern equipment — the law and the granted cells land ON
-    // the new line as cells carrying ADDRESSES, so re-binding a name
-    // upgrades the agent the way it upgrades any tool. The system cell
-    // merges its resolution as the set-time pin — and the system cell IS
-    // what makes the line stepped: the same gesture that births the root.
-    const line = new Branch(tape, site, name)
-    caller.append('ref', { name, at: site }, by)
-    line.merge('set', { key: `system/${name}`, at: addr }, by, at)
-    for (const [tn, e] of Object.entries(img.tools)) {
-      if (e.value == null && e.at == null) continue // a bare pair would read as a clearing
-      const cell: Record<string, unknown> = { key: `tools/${tn}`, value: e.value ?? null }
-      if (e.at != null) cell.at = e.at
-      line.append('set', cell, by)
-    }
-    // The opening message is the first INPUT: it earns the first turn —
-    // spawn runs the agent now, and waiting is what comes after.
-    line.append('user', stringify(opening), by)
-    void this.wake(name)
-    const manifest = Object.keys(img.tools).length
-      ? ` with tools: ${Object.keys(img.tools).join(', ')}`
-      : ' with no tools — only itself'
-    return `spawned agent "${name}"${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill`
-  }
-
-  /**
    * The step loop shared by turns and called tools; only the view differs.
    * It returns the ENDING: the reply text and — when words of the owner's
    * landed this loop — the newest such block's hash. A delivery can only
@@ -977,18 +780,7 @@ export class Machine {
     let reply: Block | undefined
     this.gestured.delete(branch)
     for (let i = 0; i < steps; i++) {
-      // THE METER: a ceiling the machine will enforce is stated while it
-      // still matters — the last quarter of the turn's steps counts down
-      // at the view's tail, so the model wraps up or spawns long work
-      // instead of dying blind at the wall (the budget-fault tapes: eight
-      // runs killed mid-work with no warning). Enforcement without
-      // visibility is a trap; the gauge rides the dashboard.
-      const left = steps - i
-      const note =
-        left <= Math.max(2, steps >> 2)
-          ? `[budget] ${left} of ${steps} steps remain in this turn — finish now: land what stands, move long work to its own line (sys_spawn), and reply. A fresh turn continues from whatever remains on the line.`
-          : undefined
-      const ctx = view(note)
+      const ctx = view(budgetNote(steps - i, steps))
       this.trace.step?.(i + 1, ctx)
       const { text, calls } = await this.model.complete(ctx, signal)
 
@@ -1096,7 +888,7 @@ export class Machine {
           fault(`"${call.tool}" is a systool — the machine's own gestures are never surface-callable`)
         out =
           call.tool === 'sys_spawn'
-            ? this.spawn(args, caller, by, site.hash, t)
+            ? spawn(this.spawnDeps, args, caller, by, site.hash, t)
             : await systool(this.sys, call.tool, args, caller, by)
       } else if (depth >= this.budgets.depth) {
         fault('call nesting too deep')
