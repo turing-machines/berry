@@ -19,7 +19,7 @@ import { ShellPeripheral } from '../adapters/shell.ts'
 import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
-import { chunkHead } from '../core/protocol.ts'
+import { chunkHead } from '../core/aci/protocol.ts'
 import { Tape } from '../core/tape.ts'
 import { answered, call, script, seedText, until } from './lib.ts'
 
@@ -406,6 +406,174 @@ mkdirSync(work, { recursive: true })
     said,
     ['same', '[the previous line repeated 2 more times]', 'other', '[the previous line repeated 1 more time]'],
     'repeats coalesce: the line lands once, the count breaks at a distinct chunk, and the exit flushes the tail',
+  )
+}
+
+// ── a stamped repeat thins its wakes; every chunk still lands ───────────────
+
+// The 409-conflict tape: a bridge stamped wall-clock time onto one
+// repeating "poll err: HTTP Error 409: Conflict" — every eight seconds
+// for eight minutes — and exact equality read every stamp as news: each
+// "distinct" frame woke the deliver target, the target's replies woke
+// the spawner, and half a session's tape restated one fact. A streak of
+// chunks equal modulo digit runs earns thinning attention — the first
+// eight deliver whole (a bridge's "[tg] chat=<id>: <digits>" template
+// gist-matches across REAL user messages; a short run of look-alikes
+// is mail, never noise), then the powers of two, the frame-delivery
+// twin of the re-wake backoff — while EVERY chunk still lands: a
+// digit-varying repeat is not provably empty, so the record stays
+// whole and only the wakes thin.
+{
+  const sfile = join(dir, 'stamped.jsonl')
+  const stape = new Tape(
+    new JsonlStore(sfile),
+    sha256,
+    new FsRegisterStore(sfile + '.regs'),
+    new FsBlobStore(sfile + '.blobs'),
+  )
+  const STAMPED = [1, 9, 17, 25, 33, 41, 49, 57, 65, 73, 81]
+    .map((s) => `echo "[00:00:${String(s).padStart(2, '0')}] poll err: HTTP Error 409: Conflict"; sleep 0.8`)
+    .concat(['111', '222', '333', '444'].map((n) => `echo ${n}; sleep 0.8`))
+    .join('\n')
+  const ssteps = script([
+    {
+      // Gaps must outlast the pipe's settle window (SETTLE_MS) or the
+      // whole script arrives as one chunk and nothing repeats.
+      text: `#!/bin/sh\n${STAMPED}\n`,
+      calls: [call('st1', 'sys_ref', { name: 'text/stamped' })],
+    },
+    { text: '', calls: [call('st2', 'sys_spawn', { at: 'text/stamped', name: 'stampproc', deliver: 'here' })] },
+    { text: 'stamped', calls: [] },
+  ])
+  const smachine = new Machine({
+    tape: stape,
+    model: {
+      id: 'scripted',
+      async complete(): Promise<StepOutput> {
+        try {
+          return ssteps()
+        } catch {
+          return { text: 'noted', calls: [] }
+        }
+      },
+    },
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  smachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_spawn', 'sys_ref'])
+    smachine.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  smachine.root.append('user', 'spin stamped', 'user')
+  await smachine.wake()
+  await until(() => !stape.runs.has('stampproc'), 'the stamped process exits', 15_000)
+  await smachine.settled()
+  const landed = stape.blocks
+    .filter((b) => b.by === 'stampproc' && b.type === 'assistant')
+    .map((b) => String(b.payload).trim())
+  assert.equal(landed.length, 15, 'every stamped repeat still lands — the record is whole, nothing coalesced away')
+  assert.ok(
+    landed.every((t) => /poll err/.test(t) || /^\d+$/.test(t)),
+    'the landed chunks are the frames themselves, never a count statement',
+  )
+  // Stamped streaks 0..10: 0..7 all deliver (the humane window), 8 is a
+  // power of two, 9 and 10 thin — nine wakes of eleven; the pure-number
+  // chunks carry no letter, so no streak grows: each is data and each
+  // wakes — thirteen envelopes in all, never one per stamp. Two due
+  // frames landing inside one grace window share an envelope under
+  // load, so the floor allows one merge; the old always-thin law's nine
+  // stays red either way.
+  const wakes = stape.blocks.filter(
+    (b) =>
+      b.type === 'user' &&
+      b.by === 'stampproc' &&
+      (b.payload as { head?: unknown })?.head === chunkHead('stampproc'),
+  )
+  assert.ok(
+    wakes.length >= 12 && wakes.length <= 13,
+    `a stamped streak delivers whole for eight, then at the powers of two; a pure-number stream never thins (${wakes.length} envelopes)`,
+  )
+}
+
+// ── a look at a silent line SAYS it is silent ───────────────────────────────
+
+// The compacted-ready tape: a bridge's startup blocked thirty seconds in
+// a drain long-poll, the model sys_read the line, met a window with no
+// output — and filled the silence with "the ready line was delivered
+// and compacted away", then reported a send an unread error had
+// refused. The silence is stated where the model looks: a live process
+// line that has said nothing wears it in the status; a line that has
+// spoken does not.
+{
+  const hfile = join(dir, 'hush.jsonl')
+  const htape = new Tape(
+    new JsonlStore(hfile),
+    sha256,
+    new FsRegisterStore(hfile + '.regs'),
+    new FsBlobStore(hfile + '.blobs'),
+  )
+  const hsteps = script([
+    { text: '#!/bin/sh\nsleep 30', calls: [call('hu1', 'sys_ref', { name: 'text/hush' })] },
+    { text: '#!/bin/sh\necho hello-once\nsleep 30', calls: [call('hu2', 'sys_ref', { name: 'text/chatty' })] },
+    { text: '#!/bin/sh\nsleep 1', calls: [call('hu3', 'sys_ref', { name: 'text/nap' })] },
+    { text: '', calls: [call('hu4', 'sys_set', { key: 'tools/nap', value: { description: 'nap' }, at: 'text/nap' })] },
+    {
+      text: '',
+      calls: [
+        call('hu5', 'sys_spawn', { at: 'text/hush', name: 'hushproc' }),
+        call('hu6', 'sys_read', { at: 'hushproc' }),
+        call('hu7', 'sys_spawn', { at: 'text/chatty', name: 'chattyproc' }),
+      ],
+    },
+    // The nap outlasts the settle window: chatty's first words land meanwhile.
+    { text: '', calls: [call('hu8', 'nap', {})] },
+    { text: '', calls: [call('hu9', 'sys_read', { at: 'chattyproc' })] },
+    { text: '', calls: [call('hu10', 'sys_kill', { name: 'hushproc' }), call('hu11', 'sys_kill', { name: 'chattyproc' })] },
+    { text: 'silence stated', calls: [] },
+  ])
+  const hmachine = new Machine({
+    tape: htape,
+    model: {
+      id: 'scripted',
+      async complete(): Promise<StepOutput> {
+        try {
+          return hsteps()
+        } catch {
+          return { text: 'noted', calls: [] }
+        }
+      },
+    },
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  hmachine.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  for (const t of ['sys_spawn', 'sys_ref', 'sys_read', 'sys_set', 'sys_kill'])
+    hmachine.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  hmachine.root.append('user', 'state the silence', 'user')
+  await hmachine.wake()
+  await until(
+    () => !htape.runs.has('hushproc') && !htape.runs.has('chattyproc'),
+    'both probes end by the act',
+    20_000,
+  )
+  await hmachine.settled()
+  const hres = (id: string) =>
+    htape.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)! as any
+  assert.match(
+    String(hres('hu6').payload.output),
+    /it has SAID NOTHING yet — not one chunk has settled from it/,
+    'a silent process line states its silence at the look',
+  )
+  assert.doesNotMatch(
+    String(hres('hu9').payload.output),
+    /SAID NOTHING/,
+    'a line that has spoken never wears the silence clause',
+  )
+  assert.match(
+    String(hres('hu9').payload.output),
+    /hello-once/,
+    'the spoken words stand in the window the look returns',
   )
 }
 

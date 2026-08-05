@@ -1,11 +1,13 @@
+import { chunkHead, exitEnvelope, type Exit } from './aci/protocol.ts'
+import { opens } from './aci/readers.ts'
+import { quoteText, spoken, stringify } from './aci/window.ts'
 import type { Block, Hash } from './block.ts'
+import type { Budgets } from './budgets.ts'
 import { fault } from './fault.ts'
-import { binding, closes, code, imageAt, input } from './image.ts'
+import { binding, closes, code, imageAt, input, unseen } from './image.ts'
 import { SETTLE_MS, type Args, type Defer, type Peripheral, type Pipe, type Redactor } from './ports.ts'
-import { chunkHead, exitEnvelope, type Exit } from './protocol.ts'
 import { bornTo } from './spawn.ts'
 import { Branch, type Tape } from './tape.ts'
-import { opens, quoteText, spoken, stringify, unseen, type Budgets } from './view.ts'
 
 /**
  * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
@@ -24,7 +26,9 @@ import { opens, quoteText, spoken, stringify, unseen, type Budgets } from './vie
  * output lands silently and the exit delivers it: the QUIET DEFAULT a
  * build wants. A spawn that NAMED its delivery target ("here" or a line)
  * STREAMS instead: every settled chunk delivers, one envelope per grace
- * window — a pushing daemon's frames are mail; a died exit QUOTES the
+ * window — a pushing daemon's frames are mail, and a streak of stamped
+ * repeats (equal modulo digit runs) thins its wakes to the powers of
+ * two, every chunk still landing; a died exit QUOTES the
  * line's last words when it spoke them — a bare "exit code 1" with the
  * traceback one block below is how graves get exhumed three times; the
  * flood budget bounds what one process may land.
@@ -40,6 +44,40 @@ import { opens, quoteText, spoken, stringify, unseen, type Budgets } from './vie
 /** The coalesced-repeat statement — the one spelling both flush sites land. */
 const repeated = (n: number): string =>
   `[the previous line repeated ${n} more time${n === 1 ? '' : 's'}]`
+
+/**
+ * The stamped-repeat key: the chunk with its digit runs collapsed. A
+ * daemon stamps wall-clock time and counters onto one repeating message
+ * — the volatile channel is numeric — and exact equality read every
+ * stamp as news (the 409-conflict tape: one poison "poll err: HTTP
+ * Error 409" every eight seconds for eight minutes, each repeat
+ * "distinct" by its timestamp, each frame waking the deliver target,
+ * the target's replies waking the spawner — half a session's tape spent
+ * restating one fact). The residue must still carry a letter: a
+ * pure-number stream is data, never a repeating message. The key thins
+ * ATTENTION only — every chunk still LANDS, because a digit-varying
+ * repeat is not provably empty: "text='1'" then "text='2'" through a
+ * bridge is two user messages, and eating the second would lose mail.
+ */
+const gist = (s: string): string | undefined => {
+  const g = s.replace(/\d+/g, '#')
+  return /\p{L}/u.test(g) ? g : undefined
+}
+
+/**
+ * Repetition earns thinning attention — the frame-delivery twin of the
+ * re-wake backoff (delivery.ts: doubling while the weather lasts): a
+ * streak of stamped repeats delivers WHOLE for its first eight — a
+ * bridge's own template ("[tg] chat=<id> from=<name>: <text>")
+ * gist-matches across REAL user messages whenever the texts are
+ * numeric, and a short run of look-alike frames is mail, never noise —
+ * then at the powers of two, then every 64th: no human produces eight
+ * gist-equal frames in a row, every storm does, and a spinning daemon
+ * becomes a bounded drizzle while the woken reader's window holds
+ * every skipped frame; the record is whole.
+ */
+const due = (streak: number): boolean =>
+  streak < 8 || (streak < 64 ? (streak & (streak - 1)) === 0 : streak % 64 === 0)
 
 export type RunDeps = {
   tape: Tape
@@ -95,6 +133,8 @@ type Run = {
   last?: string
   /** Repeats of `last` not landed yet — flushed as one statement at the next distinct chunk or the exit. */
   dups?: number
+  /** Consecutive landed chunks equal to their predecessor modulo digit runs — the attention-thinning streak. */
+  streak?: number
   /** The pending announcement of the run's FIRST settled words (see open): its cancel. */
   announce?: () => void
   /** The stream so far, for the synchronous result. Straight concatenation. */
@@ -172,10 +212,13 @@ export class Runs {
     by: string
     /** The spawn named its delivery target: stream every settled chunk. */
     stream?: boolean
+    /** What the address resolved to — the birth ref's set-time pin (P2), the certificate's answer when the address never resolves on the tape (a peripheral path ingested at the spawn). */
+    code?: Hash
   }): { pid?: number; how?: string } {
     const branch = new Branch(this.d.tape, r.site, r.name)
     this.d.tape.setRun(r.name, r.site)
-    r.caller.append('ref', { name: r.name, at: r.site }, r.by)
+    if (r.code) r.caller.merge('ref', { name: r.name, at: r.site }, r.by, r.code)
+    else r.caller.append('ref', { name: r.name, at: r.site }, r.by)
     const run = this.open({
       name: r.name,
       given: r.given,
@@ -529,6 +572,9 @@ export class Runs {
             run.branch.append('assistant', repeated(run.dups), run.owner)
             run.dups = 0
           }
+          const g = gist(t)
+          run.streak =
+            run.last !== undefined && g !== undefined && g === gist(run.last) ? (run.streak ?? 0) + 1 : 0
           const b = run.branch.append('assistant', t, run.owner)
           run.last = t
           run.chunks++
@@ -540,9 +586,16 @@ export class Runs {
             // block" was a false belief — frames landed silently and
             // nobody woke). One envelope per grace window, pointing at
             // the newest words; the exit's own delivery covers the last
-            // pending frame.
+            // pending frame. A STAMPED-REPEAT streak earns thinning
+            // attention (due): the 409-conflict tape's timestamped
+            // poison woke its reader per repeat for eight minutes —
+            // every frame still lands, an answer to stdin always
+            // delivers, but an unprompted repeat's wake comes at the
+            // powers of two, then every 64th.
             run.frameAt = b.hash
-            if (!run.frame) {
+            const wanted = run.owed || due(run.streak)
+            run.owed = false
+            if (wanted && !run.frame) {
               const name = run.name
               run.frame = this.d.defer(SETTLE_MS, () => {
                 run.frame = undefined

@@ -133,6 +133,36 @@ type OrderedTape = TapeReader & {
 }
 
 /**
+ * The unseen stretch of a line under the reactive law (§10): from `tip`
+ * down to the eye (exclusive) and the birth `site` (inclusive), newest
+ * first, with `below` an optional exclusive extra floor. THE one walk:
+ * mailOf segments the stretch into exchanges, a process's feed writes
+ * its input into stdin — a second walk is how divergence bugs are born
+ * (feed had grown its own, character for character, one drift away from
+ * a process and a model disagreeing on what is unseen). It reads the
+ * line's eye through the register surface it declares — the one reader
+ * here that looks past the tape's content into its registers.
+ */
+export const unseen = (
+  tape: OrderedTape & { sawOf(line: string): Hash | undefined },
+  name: string,
+  tip: Hash | undefined,
+  site: Hash | undefined,
+  below?: Hash,
+): Block[] => {
+  const saw = tape.sawOf(name)
+  const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
+  const out: Block[] = []
+  for (const b of tape.chain(tip)) {
+    if (b.hash === below) break
+    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
+    out.push(b)
+    if (b.hash === site) break
+  }
+  return out
+}
+
+/**
  * A CONTENT address — what a WORD means, never what a line is doing:
  * the newest DELIBERATE ref (lifecycle refs are skipped — a birth binds
  * a name to its own SITE and a death to the finished words: biography,
@@ -291,7 +321,21 @@ const cell = (tape: TapeReader, img: Image, b: Block): void => {
   } else if (key.startsWith('tools/')) {
     const name = key.slice('tools/'.length)
     if (!alive(b)) delete img.tools[name]
-    else img.tools[name] = entryOf(tape, b, 16)
+    else {
+      // AN AMENDMENT KEEPS WHAT IT DOES NOT NAME: a cell bare of value
+      // whose address lands on plain content re-aims the STANDING cell —
+      // the interface survives. Materializing the unnamed value as null
+      // amputated the schema at a re-aim (the tg_send tape: sys_set(key,
+      // at) after an edit, the params gone from the table, and the model
+      // called its own tool with {} twenty-three times — each fault
+      // unanswerable by a caller with no interface in sight). A grant
+      // already inherited its value through the addressed tools cell; a
+      // FRESH key has nothing to keep and stays the bare link it means.
+      const entry = entryOf(tape, b, 16)
+      const prior = img.tools[name]
+      if (!held(entry.value) && prior && held(prior.value)) entry.value = prior.value
+      img.tools[name] = entry
+    }
   } else if (key.startsWith('view/')) {
     const name = key.slice('view/'.length)
     if (!alive(b)) img.view.delete(name)

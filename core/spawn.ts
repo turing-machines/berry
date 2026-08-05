@@ -1,9 +1,11 @@
+import { argsOf, grants, opens, tryParse } from './aci/readers.ts'
+import { glimpse } from './aci/window.ts'
 import type { Hash } from './block.ts'
+import type { Budgets } from './budgets.ts'
 import { fault } from './fault.ts'
 import { binding, birthOf, closes, code, foldImage, imageAt, resolve, resolveAt, type Table } from './image.ts'
 import type { Args } from './ports.ts'
 import { Branch, type Tape } from './tape.ts'
-import { argsOf, glimpse, opens, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The birth of a line — the detached call (§6). This module hides ONE
@@ -45,6 +47,8 @@ export type SpawnDeps = {
       site: Hash
       by: string
       stream?: boolean
+      /** What the address resolved to — the birth ref's set-time pin (P2). */
+      code?: Hash
     }): { pid?: number; how?: string }
   }
   /** Wake the born line — its opening input earns the first turn. */
@@ -57,6 +61,18 @@ export type SpawnDeps = {
    * script, and the session died probing for a file it could never write).
    */
   fresh(at: Hash): Promise<string>
+  /**
+   * The peripheral fallback — the same landing sys_in does, fused into
+   * the spawn: an address the tape does not hold may name a FILE, and
+   * "spawn the file I just wrote" is every model's first prior (three
+   * tapes in a row opened with this exact fault). A peripheral address
+   * is the machine's own concept — opaque, the peripheral's affair —
+   * so the charity is agnostic: no userland tool's schema is read, the
+   * bytes land as a data block wearing `from` (provenance, the revision
+   * seam's anchor) BEFORE anything runs, and the tape stays the truth
+   * of what ran. Undefined when the peripheral holds nothing readable.
+   */
+  ingest(from: string, onto: Branch, by: string): Promise<{ hash: Hash; size: number } | undefined>
 }
 
 /**
@@ -82,6 +98,23 @@ export const streams = (word: string | undefined): boolean =>
   word !== undefined && word !== 'none'
 
 /**
+ * The birth ref's set-time pin: what the spawn's address resolved to at
+ * the birth — the merge's second parent, the same pin every set block
+ * carries. It speaks when the address never resolves on the tape at all:
+ * a peripheral path ingested at the spawn is no tape address, and
+ * without the pin a resume of the path-born line would declare "text is
+ * gone" over bytes sitting one block above its own site.
+ */
+const birthPin = (tape: Tape, site: Hash): Hash | undefined => {
+  for (let i = tape.blocks.length - 1; i >= 0; i--) {
+    const b = tape.blocks[i]!
+    if (b.type !== 'ref' || String((b.payload as { at?: unknown } | null)?.at ?? '') !== site) continue
+    if (b.parents[1] && tape.get(b.parents[1])) return b.parents[1]
+  }
+  return undefined
+}
+
+/**
  * What a site was born to run — THE one reader of a birth certificate.
  * A spawn call names an address in its args; a degraded call names its
  * tool; the table folded AT the site maps it, and the address resolves
@@ -91,7 +124,9 @@ export const streams = (word: string | undefined): boolean =>
  * biography, not the code (the bridge tape: resume declared "text is
  * gone" over a healthy script and killed the live poller). resume()
  * re-runs by this reader, and spawn walks here when its address names
- * a line that lived.
+ * a line that lived. An address that never resolves on the tape (a
+ * peripheral path, ingested at the spawn) answers through the birth
+ * ref's own pin.
  */
 export function bornTo(
   tape: Tape,
@@ -120,7 +155,7 @@ export function bornTo(
   const t = foldImage(tape, site).tools
   const entry = t[given] ?? t[given.replace(/^tools\//, '')]
   const addr = String(entry?.at ?? given)
-  const at = resolveAt(tape, addr, site)
+  const at = resolveAt(tape, addr, site) ?? birthPin(tape, site)
   const seal = entry?.from ?? binding(tape, addr, site) ?? at
   return { given, args, stream, proof, at, seal }
 }
@@ -151,15 +186,30 @@ export async function spawn(
   const entry = t[given] ?? t[given.replace(/^tools\//, '')]
   const addr = String(entry?.at ?? given)
   let at = resolve(tape, addr, caller.tip)
-  // The fault names the mending act: the address models reach for first
-  // is a FILE they just wrote — a peripheral name, not a tape one — and
-  // the way in has a fixed shape (the same clause sys_set and sys_ref
-  // faults carry; this one's absence cost the tg-bridge tape a guess).
+  // THE PERIPHERAL FALLBACK: "spawn the file I just wrote" is every
+  // model's first prior — three tapes in a row opened with the same
+  // fault and the same three-call mend. An address the tape does not
+  // hold is read as a peripheral one: the bytes land as a data block
+  // FIRST (the sys_in act, from-stamped — a spawn runs TAPE bytes,
+  // always), and re-spawning the path after an edit ingests the
+  // revision, so the stale-bytes seam never opens on this flow. The
+  // tape's own namespace wins: only a resolve miss reaches here.
+  let ingested = ''
+  if (!at) {
+    const got = await d.ingest(given, caller, by)
+    if (got && got.size > 0) {
+      at = got.hash
+      ingested = ` — its ${got.size} bytes landed on the tape first (the block is what runs; re-spawning "${given}" after an edit ingests the revision, a bare sys_ref names it)`
+    } else if (got)
+      fault(`"${given}" ingested empty — 0 bytes on the peripheral; nothing to run`)
+  }
+  // The fault names the mending act: with the peripheral fallback in
+  // place it fires only when NEITHER world holds the address.
   if (!at)
     fault(
-      `nothing at "${given}" to spawn — pass a cell key, a durable name, or a block hash. ` +
-        `A file on the peripheral is not on the tape: sys_in(from: "${given}") brings it in, ` +
-        'a bare sys_ref names it, then spawn that name.',
+      `nothing at "${given}" to spawn — not a cell key, a durable name, or a block hash on the tape, ` +
+        'and the peripheral loads no file there (a relative path resolves in the workshop). ' +
+        `sys_in(from: "…") brings peripheral bytes in by hand; a bare sys_ref names them.`,
     )
   // The seal: a table entry anchors at its declaring cell; a bare name
   // anchors at the ref block that bound it — either binding is the birth
@@ -261,59 +311,21 @@ export async function spawn(
   // re-bind (the tg-bridge tape: four spawns in a row born "with no
   // tools" while the grants stood one block too late). One gesture, one
   // birth, the table stated in the ack — never assembled by timing.
+  // THE grant-list reader (grants, aci/readers.ts) parses every shape a
+  // model says the list in; the lookup stays here, with the act it arms:
+  // you can only grant what you hold, and the table speaks bare names —
+  // "tools/<name>" is the same charity the spawn address gets.
   const granted: Array<[string, (typeof t)[string]]> = []
-  {
-    const asked = args.tools
-    // THE grant-list reader, charitable like argsOf: a JSON-encoded array
-    // is the shape models reach for first — tools: "[\"bash\", …]" (the
-    // tg-bridge tape: split on commas it refused "[\"bash\"" while LISTING
-    // bash as callable, a fault contradicting its own table, and the first
-    // agent spawn of the session died on it). A comma list stays spoken,
-    // and quote/bracket husks never become a name.
-    let said = typeof asked === 'string' ? tryParse(asked) : asked
-    // A complete array inside a husk IS the list: providers glue
-    // artifacts to the field's tail — a literal "\n", a "</tools>" tag —
-    // and glued junk defeated the whole parse, then rode the comma split
-    // into a "name" (the ghost tape: eight identical faults, `no tool
-    // named "dispatcher"]</tools>"`, each contradicting its own Callable
-    // list — and the workaround that followed un-granted bash).
-    if (typeof said === 'string') {
-      const a = said.indexOf('[')
-      const z = said.lastIndexOf(']')
-      const inner = a !== -1 && z > a ? tryParse(said.slice(a, z + 1)) : undefined
-      if (Array.isArray(inner)) said = inner
-    }
-    const names =
-      typeof said === 'string'
-        ? said
-            .split(',')
-            .map((s) => s.trim().replace(/^["'[\]]+|["'[\]]+$/g, ''))
-            .filter(Boolean)
-        : Array.isArray(said)
-          ? said.map((x) => String(x).trim()).filter(Boolean)
-          : said && typeof said === 'object'
-            ? // A DRESSED list: models wrap the names in a schema-shaped
-              // object — tools: {"item": "sys_kill"} (the dispatcher tape:
-              // the grant silently dropped to "no tools" and the born
-              // router could not route). The string VALUES are the names,
-              // one wrapping deep — the keys are the dressing.
-              Object.values(said)
-                .flat()
-                .filter((x): x is string => typeof x === 'string')
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : []
-    for (const g of names) {
-      const n = g.startsWith('tools/') ? g.slice('tools/'.length) : g
-      const e = t[n]
-      if (!e)
-        fault(
-          `nothing to hand: no tool named "${n}" in your own table — you can only grant what you hold. Callable here: ${
-            Object.keys(t).join(', ') || '(none)'
-          }`,
-        )
-      granted.push([n, e])
-    }
+  for (const g of grants(args.tools)) {
+    const n = g.startsWith('tools/') ? g.slice('tools/'.length) : g
+    const e = t[n]
+    if (!e)
+      fault(
+        `nothing to hand: no tool named "${n}" in your own table — you can only grant what you hold. Callable here: ${
+          Object.keys(t).join(', ') || '(none)'
+        }`,
+      )
+    granted.push([n, e])
   }
   const routed =
     deliver === 'none'
@@ -328,7 +340,7 @@ export async function spawn(
 
   if (script) {
     d.runs.admit()
-    const opened = d.runs.launch({ name, given, script, args: opening, caller, site, by, stream })
+    const opened = d.runs.launch({ name, given, script, args: opening, caller, site, by, stream, code: at })
     // A process runs code, not a table — a tools grant on it is a category
     // slip the ack states instead of silently absorbing: the spawner must
     // not believe an equipment that cannot exist. A proof on a process is
@@ -351,7 +363,7 @@ export async function spawn(
     // corpse it reads later (the argless-spawn tape: three identical
     // spawns each omitting args, each learning it only from exit 2).
     const opening_ = opened.how ? `; ${opened.how}` : ''
-    return `spawned "${name}"${renamed} from ${glimpse(tape, at)} — a process on the peripheral, on its own line${osid}${slipped}${opening_}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
+    return `spawned "${name}"${renamed} from ${glimpse(tape, at)}${ingested} — a process on the peripheral, on its own line${osid}${slipped}${opening_}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
       deliver === 'none'
         ? 'it delivers nowhere — read it by name when you need it'
         : stream && deliver !== 'here'
@@ -374,7 +386,10 @@ export async function spawn(
   // merges its resolution as the set-time pin — and the system cell IS
   // what makes the line stepped: the same gesture that births the root.
   const line = new Branch(tape, site, name)
-  caller.append('ref', { name, at: site }, by)
+  // The birth ref carries the set-time pin (P2 = what resolved): the
+  // certificate must answer even for an address the tape never holds —
+  // a peripheral path ingested at this very spawn (bornTo's birthPin).
+  caller.merge('ref', { name, at: site }, by, at)
   line.merge('set', { key: `system/${name}`, at: addr }, by, at)
   for (const [tn, e] of Object.entries(img.tools)) {
     if (e.value == null && e.at == null) continue // a bare pair would read as a clearing
@@ -425,5 +440,5 @@ export async function spawn(
   const covenant = proof
     ? `; its proof is armed: at its death the machine runs "${proof}" — code judges by its exit, prose is born a judge — and the verdict delivers where its replies do`
     : ''
-  return `spawned agent "${name}"${renamed} from ${glimpse(tape, at)}${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill${covenant}${seam}`
+  return `spawned agent "${name}"${renamed} from ${glimpse(tape, at)}${ingested}${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill${covenant}${seam}`
 }

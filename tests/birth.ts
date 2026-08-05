@@ -6,7 +6,7 @@
  * tests/run.ts, standalone with `node tests/birth.ts`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,6 +19,7 @@ import { ShellPeripheral } from '../adapters/shell.ts'
 import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { foldImage } from '../core/image.ts'
+import { bornTo } from '../core/spawn.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
 import { Tape } from '../core/tape.ts'
 import { call, script, until } from './lib.ts'
@@ -550,6 +551,91 @@ mkdirSync(work, { recursive: true })
     String(wopen.payload),
     /^\[born with no opening words/,
     'the opening states the birth — the truth an argless spawn actually holds',
+  )
+}
+
+// ── spawn at a peripheral path: the ingest fuses into the birth ─────────────
+
+// Three tapes in a row opened with the same fault: the model writes a
+// file and spawns it — "spawn the file I just wrote" is every model's
+// first prior — and the mend was the same three-call dance every
+// session. An address the tape does not hold reads as a peripheral one
+// (agnostic: the machine's own load port, no userland tool's schema):
+// the bytes land as a from-stamped data block FIRST — a spawn runs TAPE
+// bytes, always — and the birth ref's set-time pin (P2) makes the
+// certificate answer at resume, where a path resolves to nothing. Both
+// worlds empty still faults, naming both.
+{
+  const ffile = join(dir, 'file-spawn.jsonl')
+  const ft2 = new Tape(
+    new JsonlStore(ffile),
+    sha256,
+    new FsRegisterStore(ffile + '.regs'),
+    new FsBlobStore(ffile + '.blobs'),
+  )
+  writeFileSync(join(work, 'probe_file.sh'), '#!/bin/sh\necho file-probe-ran\n')
+  const fsteps = script([
+    { text: '', calls: [call('fs1', 'sys_spawn', { at: 'probe_file.sh', name: 'fileprobe' })] },
+    { text: '', calls: [call('fs2', 'sys_spawn', { at: 'no/such/file.sh', name: 'ghostprobe' })] },
+    { text: 'file spawned', calls: [] },
+  ])
+  const fmach = new Machine({
+    tape: ft2,
+    model: {
+      id: 'scripted',
+      async complete(): Promise<StepOutput> {
+        try {
+          return fsteps()
+        } catch {
+          return { text: 'noted', calls: [] }
+        }
+      },
+    },
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  fmach.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  fmach.root.append('set', { key: 'tools/sys_spawn', value: { description: 'sys_spawn' } }, 'core')
+  fmach.root.append('user', 'run the file', 'user')
+  await fmach.wake()
+  await until(() => !ft2.runs.has('fileprobe'), 'the file-born run exits', 15_000)
+  await fmach.settled()
+  const fres = (id: string) =>
+    ft2.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)! as any
+  assert.ok(!fres('fs1').payload.fault, 'a path spawn is charity, never the recurring fault')
+  assert.match(
+    String(fres('fs1').payload.output),
+    /bytes landed on the tape first .*re-spawning "probe_file\.sh" after an edit ingests the revision/,
+    'the ack states the ingest and the revision law at the act',
+  )
+  const fdata = ft2.blocks.find(
+    (b) => b.type === 'data' && (b.payload as any)?.from === 'probe_file.sh',
+  )!
+  assert.ok(fdata, 'the bytes land as a from-stamped data block — the tape stays the truth of what ran')
+  await until(
+    () =>
+      ft2.blocks.some(
+        (b) => b.by === 'fileprobe' && b.type === 'assistant' && String(b.payload).includes('file-probe-ran'),
+      ),
+    'the ingested block runs — its words land on the born line',
+  )
+  const fsite = ft2.blocks.find(
+    (b) =>
+      b.type === 'call' &&
+      (b.payload as any)?.name === 'sys_spawn' &&
+      String((b.payload as any)?.args ?? '').includes('probe_file'),
+  )!
+  assert.equal(
+    bornTo(ft2, fsite.hash).at,
+    fdata.hash,
+    "the birth ref's pin answers where the path cannot — a resume re-runs the ingested bytes, never 'text is gone'",
+  )
+  assert.ok(fres('fs2').payload.fault, 'a miss in both worlds still faults')
+  assert.match(
+    String(fres('fs2').payload.output),
+    /the peripheral loads no file there/,
+    'the both-miss fault names both worlds and the mend',
   )
 }
 

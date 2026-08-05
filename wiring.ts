@@ -17,7 +17,7 @@ import { boot } from './core/genesis.ts'
 import { Machine } from './core/machine.ts'
 import type { Context, Trace } from './core/ports.ts'
 import { Tape } from './core/tape.ts'
-import { stringify } from './core/view.ts'
+import { stringify } from './core/aci/window.ts'
 
 /**
  * The composition root: the one place that knows which adapter fills which

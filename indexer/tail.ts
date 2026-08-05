@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { fromBase64, utf8Decode } from '../core/bytes.ts'
 import type { Block, Hash } from '../core/block.ts'
 import type { BlobStore, TapeReader } from '../core/ports.ts'
-import { spoken } from '../core/view.ts'
+import { spoken } from '../core/aci/window.ts'
 
 /**
  * The projection's feed: tail the tape CONTAINER from disk — an outside

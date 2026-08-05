@@ -33,6 +33,21 @@ import { dirname, join, relative, resolve } from 'node:path'
  * a knowledge loop is a knowledge loop, erased or not; above the line
  * (app) type-only back-edges are tolerated as the price of co-located
  * vocabularies.
+ *
+ * Inside core a SECOND wall holds — the ACI tiers (docs/aci.md): the
+ * model-facing codec must never reach back into the mechanics it
+ * serves. Imports point downward only:
+ *
+ *   substrate  block, bytes, fault, tape, ports, budgets — primitives,
+ *              contracts, the machine's numbers.
+ *   semantics  image — the pure interpretation readers every projection
+ *              shares (fold, resolve, input, closes, unseen).
+ *   aci        core/aci/* — the codec between tape-state and model
+ *              dialogue: window and eye (what a step sees), readers
+ *              (what a model's words mean), protocol (what the machine
+ *              says), vocabulary (the systool manual).
+ *   mechanics  machine, systools, spawn, runs, delivery, genesis — the
+ *              reactive law and the organs; may import anything in core.
  */
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -73,6 +88,16 @@ const resolveSpec = (from: string, spec: string): string | null => {
   for (const c of [base, base + '.ts', base + '.tsx', base + '.mjs', join(base, 'index.ts')])
     if (existsSync(c) && statSync(c).isFile()) return c
   return null
+}
+
+/** The core tiers, innermost first — an edge may point same-tier or down. */
+const TIERS = ['substrate', 'semantics', 'aci', 'mechanics']
+const SUBSTRATE = new Set(['block', 'bytes', 'fault', 'tape', 'ports', 'budgets'])
+const tierOf = (f: string): number => {
+  const r = short(f)
+  if (r.startsWith('core/aci/')) return 2
+  const name = r.slice('core/'.length).replace(/\.ts$/, '')
+  return SUBSTRATE.has(name) ? 0 : name === 'image' ? 1 : 3
 }
 
 /** Internal edges a layer may draw. `type:` names layers reachable type-only. */
@@ -123,6 +148,13 @@ for (const f of files) {
     if (!rule.value.has(to) && !(typeOnly && rule.type?.has(to)))
       breaches.push(
         `${at}: ${layer} -> ${to} ("${short(target)}")${typeOnly ? ' [type-only]' : ''} — the wall allows ${[...rule.value].join(', ')}${rule.type ? ` (+ ${[...rule.type].join(', ')} type-only)` : ''}`,
+      )
+    // The ACI wall inside core: an upward edge is the codec reaching into
+    // the mechanics it serves — a knowledge loop by direction, type-only
+    // or not (core forbids type cycles already; this forbids the arrow).
+    if (layer === 'core' && to === 'core' && tierOf(f) < tierOf(target))
+      breaches.push(
+        `${at}: core tier "${TIERS[tierOf(f)]}" imports upward from "${TIERS[tierOf(target)]}" ("${short(target)}") — inside core the wall points downward: substrate < semantics < aci < mechanics`,
       )
   }
   graph.set(f, targets)

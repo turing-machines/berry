@@ -1,17 +1,21 @@
-import type { Block } from './block.ts'
-import type { TapeReader } from './ports.ts'
-import { clip, spoken } from './view.ts'
+import type { Block } from '../block.ts'
+import type { TapeReader } from '../ports.ts'
+import { clip, spoken } from './window.ts'
 
 /**
  * What the machine SAYS to a model — the protocol prose, stated at the
- * point of use, never left in standing law alone. This module hides ONE
- * decision: the machine's spoken vocabulary — the call protocol, the
- * mail vector, the budget meter, the delivery envelope. Words and
- * mechanics change on their own clocks (the ratify clause, the announce
- * ban, the meter all landed as word revisions with zero mechanical
- * ones), so the words live here and the mechanics never carry prose.
- * Invariant: every text names the charge AND the lawful acts — a
- * protocol line a model cannot act on is noise wearing brackets.
+ * point of use, never left in standing law alone: the articulation plane
+ * of the ACI (docs/aci.md). This module hides ONE decision: the
+ * machine's spoken vocabulary — the call protocol, the mail vector, the
+ * budget meter, the delivery envelope. Words and mechanics change on
+ * their own clocks (the ratify clause, the announce ban, the meter all
+ * landed as word revisions with zero mechanical ones), so the words live
+ * here and the mechanics never carry prose. Machine-authored language is
+ * spoken AND read by this one module — each envelope's recognizer stands
+ * beside its composer (settles, routed, secretReference), so a spelling
+ * and its reader cannot diverge. Invariant: every text names the charge
+ * AND the lawful acts — a protocol line a model cannot act on is noise
+ * wearing brackets.
  */
 
 /**

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { Block } from './tape'
-import { quoteText } from '../../core/view.ts'
+import { quoteText } from '../../core/aci/window.ts'
 import { Feed } from './feed'
 import { tapeView } from './tape'
 import { Row } from './rows'

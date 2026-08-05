@@ -90,8 +90,8 @@ mkdirSync(work, { recursive: true })
     )
   assert.match(
     nresult('n1'),
-    /sys_in\(from: "missing\.py"\)/,
-    'the spawn fault names the mending act — the peripheral file enters by sys_in first',
+    /nothing at "missing\.py" to spawn — .*the peripheral loads no file there/,
+    'the spawn fault names BOTH empty worlds — a readable file would have entered by itself',
   )
   assert.match(
     nresult('n2'),
@@ -374,6 +374,11 @@ mkdirSync(work, { recursive: true })
     /NOTE: "text\/rev" still binds an older "rev.txt" — a bare sys_ref re-binds it/,
     'the stale binding is stated at the moment of the miss',
   )
+  assert.match(
+    String(rv3.payload.output),
+    /every entry aimed at the name follows it: no further sys_set needed/,
+    'the note teaches that the re-bind IS the whole upgrade — the re-lay class dies at the decision point',
+  )
 }
 
 // ── the seam at the RUN: spawn and attach state bytes whose source moved on ──
@@ -466,7 +471,11 @@ mkdirSync(work, { recursive: true })
 // attaches (the walk ends at the declared text, never at the span's
 // law), an empty ask lands no "{}" block on a callee line, and a
 // non-numeric "from" anchors the page at its words — words standing
-// nowhere are a statement, never an empty page.
+// nowhere are a statement, never an empty page. A NUMERIC from past the
+// end is the same absence (the 409 tape: from: 6000 over a shorter
+// window answered a bare "(empty)" at the one moment a diagnosis leaned
+// on the page, and the path was abandoned) — the statement carries the
+// length and both lawful pagings.
 {
   const gfile = join(dir, 'ghost-day.jsonl')
   const gt = new Tape(
@@ -505,6 +514,7 @@ mkdirSync(work, { recursive: true })
     { text: LONG, calls: [call('gh10', 'sys_ref', { name: 'text/long' })] },
     { text: '', calls: [call('gh11', 'sys_read', { at: 'text/long', from: 'TO MAKE AN AGENT' })] },
     { text: '', calls: [call('gh12', 'sys_read', { at: 'text/long', from: 'NO SUCH WORDS' })] },
+    { text: '', calls: [call('gh13', 'sys_read', { at: 'text/long', from: 5000 })] },
     { text: 'done', calls: [] },
   ])
   const gmodel: Model = {
@@ -575,6 +585,98 @@ mkdirSync(work, { recursive: true })
     /occurs nowhere in this content .* pages by char offset, or by the words/,
     'words standing nowhere are a plain statement, never a silent empty page',
   )
+  assert.match(
+    String(gres('gh13').payload.output),
+    /nothing at offset 5000 — the content ends at \d+ chars/,
+    'a numeric "from" past the end states the absence and the length, never a silent empty page',
+  )
+}
+
+// ── an amendment keeps what it does not name ────────────────────────────────
+
+// The tg_send tape: after an edit the model re-aimed its own tool —
+// sys_set(key: "tools/tg_send", at: "tg_send") — and the unnamed value
+// materialized as null: the schema vanished from the table, and the
+// model called its own tool with {} twenty-three times, each fault
+// unanswerable by a caller with no interface in sight. The law: a set
+// naming only the address re-aims the STANDING cell — the interface
+// survives — while an explicit value: null still clears, and the ack
+// states what the fold will see.
+{
+  const afile = join(dir, 'amend.jsonl')
+  const at2 = new Tape(
+    new JsonlStore(afile),
+    sha256,
+    new FsRegisterStore(afile + '.regs'),
+    new FsBlobStore(afile + '.blobs'),
+  )
+  const asteps = script([
+    { text: '#!/bin/sh\necho v1-ran', calls: [call('am1', 'sys_ref', { name: 'text/am-one' })] },
+    {
+      text: '',
+      calls: [
+        call('am2', 'sys_set', {
+          key: 'tools/amend',
+          value: { description: 'the amend witness', params: { q: 'the ask' } },
+          at: 'text/am-one',
+        }),
+      ],
+    },
+    { text: '#!/bin/sh\necho v2-ran', calls: [call('am3', 'sys_ref', { name: 'text/am-two' })] },
+    // The re-aim, verbatim from the tape: key and address, no value.
+    { text: '', calls: [call('am4', 'sys_set', { key: 'tools/amend', at: 'text/am-two' })] },
+    { text: '', calls: [call('am5', 'amend', { q: 'go' })] },
+    // The explicit absence still clears — the amendment law never eats it.
+    { text: '', calls: [call('am6', 'sys_set', { key: 'tools/amend', value: null })] },
+    { text: 'amended', calls: [] },
+  ])
+  const am = new Machine({
+    tape: at2,
+    model: {
+      id: 'scripted',
+      async complete(): Promise<StepOutput> {
+        return asteps()
+      },
+    },
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  am.root.append('set', { key: 'system/berry', value: 'You are the amender.' }, 'core')
+  for (const t of ['sys_ref', 'sys_set'])
+    am.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
+  am.root.append('user', 'amend', 'user')
+  await am.turn()
+  await am.settled()
+  const ares = (id: string) =>
+    at2.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)! as any
+  assert.match(
+    String(ares('am4').payload.output),
+    /standing interface keeps — this set re-aims only where it runs/,
+    'the re-aim ack states the amendment law at the act',
+  )
+  assert.match(
+    String(ares('am2').payload.output),
+    /the entry holds the NAME — after an edit, re-binding "text\/am-one" upgrades this tool by itself/,
+    'a name-addressed bind teaches late binding at the act',
+  )
+  const reAim = at2.blocks.find(
+    (b) => b.type === 'set' && (b.payload as any)?.key === 'tools/amend' && (b.payload as any)?.at === 'text/am-two',
+  )!
+  const amended = foldImage(at2, reAim.hash).tools['amend']!
+  assert.equal(
+    (amended.value as { description?: string }).description,
+    'the amend witness',
+    'a set naming only the address keeps the standing interface — the schema survives the re-aim',
+  )
+  const out5 = ares('am5')
+  const said5 =
+    out5.payload.output !== undefined
+      ? String(out5.payload.output)
+      : String(at2.get(out5.parents[1])?.payload ?? '')
+  assert.match(said5, /v2-ran/, 'the re-aim took — the call runs the new text')
+  assert.match(String(ares('am6').payload.output), /cleared tools\/amend/, 'value: null still clears')
+  assert.ok(!foldImage(at2, at2.blocks.at(-1)!.hash).tools['amend'], 'the said absence removes the entry')
 }
 
 // ── bare sys_kill is the empty reply, never a terminator ────────────────────

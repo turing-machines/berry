@@ -45,9 +45,12 @@ core), `npm run smoke` (the offline spec: the machine on a scripted model).
 core/       the machine itself — pure logic, no platform APIs (ports to Rust as-is)
   block.ts        the data model: blocks, and the first-parent rule
   tape.ts         the tape (a Merkle DAG) and Branch — the mutable ref over it
-  image.ts        the image: cells folded along a line; the image at an entry point
-  view.ts         the context: window budget, clipping, the messages of a line
-  machine.ts       the six systools, dispatch, the calling convention, the step loop
+  image.ts        the image: cells folded along a line; the interpretation readers
+  aci/            the ACI — the codec between tape-state and model dialogue (docs/aci.md):
+                  window.ts + eye.ts (what a step sees), readers.ts (what a model's
+                  words mean), protocol.ts (what the machine says), vocabulary.ts
+                  (the systool manual)
+  machine.ts      the reactive law, dispatch, the calling convention, the step loop
   genesis.ts      boot: only the systools live in code — the rest lands from the seed, put/ref/set
   ports.ts        the interfaces the core needs filled: Model, Peripheral, BlockStore
 adapters/   what fills the ports on Node

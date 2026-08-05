@@ -6,8 +6,8 @@
  * tests/run.ts, standalone with `node tests/peripheral.ts`.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,7 +23,7 @@ import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
-import { chunkHead } from '../core/protocol.ts'
+import { chunkHead } from '../core/aci/protocol.ts'
 import { Branch, Tape } from '../core/tape.ts'
 import { call, exec, script, until } from './lib.ts'
 
@@ -274,6 +274,21 @@ mkdirSync(work, { recursive: true })
   )
   assert.equal(py.trim(), 'deep/3', 'a CLI written by prior parses the table call unchanged')
 
+  // Each vector speaks its own dialect — the tg_send tape: a JSON key
+  // "chat_id" met a script declaring "--chat-id" (the spelling argparse
+  // authors write), two identical usage-faults, and the tool grew an
+  // accept-both workaround for the machine's own projection. The flag
+  // hyphenates; the environment keeps the identifier spelling.
+  const hy = await exec(
+    p,
+    'hyphen-tool',
+    '#!/usr/bin/env python3\nimport argparse\nq = argparse.ArgumentParser()\nq.add_argument("--chat-id")\nq.add_argument("--reply-to")\na = q.parse_args()\nprint(f"{a.chat_id}/{a.reply_to}")\n',
+    { chat_id: 42, reply_to: 7 },
+  )
+  assert.equal(hy.trim(), '42/7', 'a JSON key speaks GNU in argv — chat_id arrives as --chat-id')
+  const dial = await exec(p, 'dialect-tool', '#!/bin/sh\necho "$1 $CHAT_ID"', { chat_id: 'x' })
+  assert.equal(dial.trim(), '--chat-id x', 'the flag hyphenates; the environment keeps the identifier')
+
   // The positional half of the canon: a bare string is `tool "the words"`,
   // an array is argv[] — the caller's words never vanish into an empty env.
   const pos = await exec(p, 'pos-tool', '#!/bin/sh\necho "got:$1"', 'just these words')
@@ -375,7 +390,18 @@ mkdirSync(work, { recursive: true })
     how = p.open('scope-how', '#!/bin/sh\ntrue', {}, { chunk: () => {}, exit: () => resolve() }).how ?? ''
   })
   if (armed) {
-    assert.match(how, /writable: \$BERRY_HOME\/work and \/tmp/, 'the wall names itself in how')
+    assert.match(how, /writable: \$BERRY_HOME\/work \(the cwd\) and \/tmp/, 'the wall names itself in how')
+    // The contract names the script's OWN directory as read-only —
+    // "write beside my own file" is the deepest script-writer prior, and
+    // a wall listing only the writable places lets it die as an
+    // unexplained EROFS (the state-file tape: three bridge revisions, a
+    // Read-only crash on Path(__file__).parent, and a confabulated bwrap
+    // theory while bash proved the workshop writable one block later).
+    assert.match(
+      how,
+      /the script's own directory INCLUDED: state lands under the cwd or \/tmp, never beside the script/,
+      'the wall names the beside-the-script prior before it dies',
+    )
     assert.equal(
       (await exec(p, 'scope-in', '#!/bin/sh\necho ok > allowed.txt && cat allowed.txt', {})).trim(),
       'ok',
@@ -385,6 +411,13 @@ mkdirSync(work, { recursive: true })
       exec(p, 'scope-out', '#!/bin/sh\necho x >> "$BERRY_HOME/tape.jsonl"', {}),
       /Read-only file system/i,
       'a run cannot write the tape — the one-writer law is mechanical',
+    )
+    // And the pipe proves the stated wall exactly: beside the script
+    // dies, under the cwd lives.
+    await assert.rejects(
+      exec(p, 'scope-beside', '#!/bin/sh\ncd "$(dirname "$0")" && echo x > beside.txt', {}),
+      /Read-only file system/i,
+      'a write beside the script dies — the prior the contract now names',
     )
     assert.ok(!existsSync(join(sdir, 'tape.jsonl')), 'the substance stayed untouched')
   } else {
@@ -630,5 +663,52 @@ mkdirSync(work, { recursive: true })
   assert.equal(pm.procs.length, 0, 'nothing runs')
 }
 
+// ── a run dies with its machine — the register is the only survivor ─────────
+
+// The hostage tapes, twice in one morning: a wiped tape's bridge
+// outlived its machine (detached, no death tie), held the bot's one
+// getUpdates slot, and the fresh session's bridge died on 409 three
+// times while the model hunted webhooks and CLOSE-WAIT ghosts. The law:
+// a run's OS life is confined to its machine's — resume() RE-OPENS from
+// the register, it never re-attaches — so the scoped spawn ties the
+// sandbox to its parent (--die-with-parent) and even a SIGKILL'd
+// machine takes its runs with it. Scoped weather only: the bare host
+// states its degradation elsewhere.
+{
+  const scoped = spawnSync('bwrap', ['--version'], { stdio: 'ignore' }).status === 0
+  if (scoped) {
+    const childSrc = `import { ShellPeripheral } from ${JSON.stringify(
+      new URL('../adapters/shell.ts', import.meta.url).href,
+    )}
+const p = new ShellPeripheral(process.argv[2])
+const pipe = p.open('orphan-probe', '#!/bin/sh\\nsleep 300', {}, { chunk: () => {}, exit: () => {} })
+console.log(JSON.stringify({ pid: pipe.pid }))
+setInterval(() => {}, 1000)
+`
+    const childFile = join(dir, 'orphan-child.mjs')
+    writeFileSync(childFile, childSrc)
+    const machine = spawn(process.execPath, [childFile, join(dir, 'orphan-home')], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    let out = ''
+    machine.stdout!.on('data', (d) => (out += d))
+    await until(() => out.includes('"pid"'), 'the child machine reports its run', 15_000)
+    const pid = JSON.parse(out.trim().split('\n')[0]!).pid as number
+    assert.ok(pid > 0, 'the run has an OS pid')
+    machine.kill('SIGKILL')
+    await until(
+      () => {
+        try {
+          process.kill(pid, 0)
+          return false
+        } catch {
+          return true
+        }
+      },
+      'the run dies with its machine — no orphan survives a SIGKILL',
+      10_000,
+    )
+  }
+}
 
 rmSync(dir, { recursive: true, force: true })

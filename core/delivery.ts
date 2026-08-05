@@ -1,8 +1,8 @@
 import type { Hash } from './block.ts'
+import type { Budgets } from './budgets.ts'
 import type { Defer } from './ports.ts'
 import { deliverAt } from './spawn.ts'
 import { Branch, type Tape } from './tape.ts'
-import { backoff, type Budgets } from './view.ts'
 
 /**
  * Where a reply lands — routing and the owed re-land. This module hides
@@ -16,6 +16,16 @@ import { backoff, type Budgets } from './view.ts'
  * weather loses the routing alone, never content, and never a silent
  * drop while the machine lives.
  */
+
+/**
+ * The re-wake backoff law: start at the base, double while the weather
+ * lasts, cap at 16× — ONE law for a line's re-wakes and the owed
+ * re-lands alike (two inline copies once stood, one tuning away from a
+ * machine that retries its mail and its deliveries on different clocks).
+ * It lives with the delivery organ; the machine's re-wake reads it here.
+ */
+export const backoff = (prior: number | undefined, base: number): number =>
+  Math.min(prior ? prior * 2 : base, base * 16)
 
 export type DeliveryDeps = {
   tape: Tape

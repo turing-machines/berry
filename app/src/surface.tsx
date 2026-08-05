@@ -10,7 +10,7 @@ import {
 } from 'react-native'
 
 import HtmlSurface from './html-surface'
-import { quoteText } from '../../core/view.ts'
+import { quoteText } from '../../core/aci/window.ts'
 import { tapeView, type Block } from './tape'
 import { http } from './net'
 import { C, mono } from './theme'

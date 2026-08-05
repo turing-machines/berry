@@ -1,8 +1,13 @@
+import { Eye } from './aci/eye.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, routed, secretReference, settles } from './aci/protocol.ts'
+import { argsOf, envName, opens, secretValue, tryParse } from './aci/readers.ts'
+import { SYSTOOL_NAMES } from './aci/vocabulary.ts'
+import { messages, scrub, spoken } from './aci/window.ts'
 import type { Block, Hash } from './block.ts'
-import { Delivery } from './delivery.ts'
-import { Eye } from './eye.ts'
+import { BUDGETS, type Budgets } from './budgets.ts'
+import { Delivery, backoff } from './delivery.ts'
 import { Fault, fault } from './fault.ts'
-import { code, content, foldImage, imageAt, input, visibleTo, type Entry, type Table } from './image.ts'
+import { code, content, foldImage, imageAt, input, unseen, visibleTo, type Entry, type Table } from './image.ts'
 import type {
   BlobStore,
   Call,
@@ -15,12 +20,10 @@ import type {
   ToolDecl,
   Trace,
 } from './ports.ts'
-import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, routed, secretReference, settles } from './protocol.ts'
 import { Runs } from './runs.ts'
 import { bornTo, spawn, type SpawnDeps } from './spawn.ts'
-import { SYSTOOL_NAMES, envName, freshNote, secretValue, systool, type Sys } from './systools.ts'
+import { freshNote, systool, type Sys } from './systools.ts'
 import { Branch, Tape } from './tape.ts'
-import { BUDGETS, argsOf, backoff, messages, opens, spoken, stringify, tryParse, unseen, type Budgets } from './view.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -39,9 +42,10 @@ import { BUDGETS, argsOf, backoff, messages, opens, spoken, stringify, tryParse,
  * one at a time, in arrival order; different lines step concurrently. The
  * organs it composes hide their own decisions: the systool gestures and
  * their acks (systools.ts), the process lifecycle (runs.ts), the eye's
- * budgets (eye.ts), the birth of a line (spawn.ts), the routing and the
- * owed re-land (delivery.ts), and the machine's spoken protocol
- * (protocol.ts). Pure orchestration over the ports — no platform APIs.
+ * budgets (aci/eye.ts), the birth of a line (spawn.ts), the routing and
+ * the owed re-land (delivery.ts), and the machine's spoken protocol
+ * (aci/protocol.ts). Pure orchestration over the ports — no platform
+ * APIs.
  *
  * Rust: struct Machine<P: Model, X: Peripheral> { tape, model, … }.
  */
@@ -267,6 +271,24 @@ export class Machine {
       runs: this.runs,
       wake: (n) => void this.wake(n),
       fresh: (at) => freshNote(this.tape, this.blobs, this.peripheral, at),
+      // The peripheral fallback's landing — the sys_in act, machine-side:
+      // load, blob, a data block wearing `from` on the caller's line. An
+      // unreadable address is an absence, never an escape — the spawn's
+      // both-miss fault speaks then.
+      ingest: async (from, onto, by) => {
+        let loaded: { data: string; size: number; media?: string; name?: string }
+        try {
+          loaded = await this.peripheral.load(from)
+        } catch {
+          return undefined
+        }
+        const { blob, size } = this.blobs.save(loaded.data)
+        const payload: Record<string, unknown> = { blob, size, from }
+        if (loaded.media) payload.media = loaded.media
+        if (loaded.name) payload.name = loaded.name
+        const b = onto.append('data', payload, by)
+        return { hash: b.hash, size }
+      },
     }
 
     // Step provenance (§2): which model acts is machine configuration —
@@ -325,44 +347,6 @@ export class Machine {
   private siteOf(name: string): Hash | undefined {
     const at = this.tape.names.get(name)
     return at && this.tape.get(at)?.type === 'call' ? at : undefined
-  }
-
-  /**
-   * The boundary redactor over a step's VIEW. A secret's value always
-   * lands BEFORE its declaration — the machine cannot know a secret
-   * before it is told — so the paste that introduced it stays raw in its
-   * block forever (append-only, content-addressed), and the projection
-   * is the boundary that remains: every look re-reads the tape through
-   * the redactor, so a later declaration scrubs every future sight of
-   * the earlier paste (the tg-bridge tape: the BotFather message, token
-   * inline, landed before sys_set("secret/TG_TOKEN") existed — and every
-   * later window re-served it raw, one retype away from a second
-   * landing).
-   */
-  private scrubbed<M>(view: M[]): M[] {
-    // One redactor pass over the whole view, not one per message — the
-    // credential scan re-reads a mutable environment every call, so the
-    // call count is the cost. EVERY model-visible field passes: text,
-    // call args, result output (the materialized quote rides there) — a
-    // scrub that covered only .text re-served a pre-declaration retype
-    // through the call channel forever, while the same value in prose
-    // was masked. NUL never occurs in a block's text or in a credential,
-    // so the seam survives the scrub intact.
-    const slots: Array<{ m: Record<string, unknown>; key: string }> = []
-    for (const m of view as Array<Record<string, unknown>>)
-      for (const key of ['text', 'args', 'output'])
-        if (typeof m[key] === 'string') slots.push({ m, key })
-    if (!slots.length) return view
-    const joined = slots.map((s) => s.m[s.key] as string).join('\u0000')
-    const red = this.redact(joined)
-    if (red !== joined) {
-      const parts = red.split('\u0000')
-      // The seam count is the correctness proof; a redactor that ever ate
-      // one would misfile every text after it — fall back to the slow walk.
-      if (parts.length === slots.length) parts.forEach((t, i) => (slots[i]!.m[slots[i]!.key] = t))
-      else for (const s of slots) s.m[s.key] = this.redact(s.m[s.key] as string)
-    }
-    return view
   }
 
   /** Runs work in a line's mailbox: after everything that line queued so far. */
@@ -731,7 +715,8 @@ export class Machine {
         (note?: string) => {
           if (branch.tip) seen = branch.tip
           const img = foldImage(this.tape, branch.tip, stop)
-          const view = this.scrubbed(
+          const view = scrub(
+            this.redact,
             this.eye.sight(
               branch,
               by,
@@ -1302,7 +1287,8 @@ export class Machine {
       depth + 1,
       (note?: string) => {
         const fimg = fold(callee.tip)
-        const view = this.scrubbed(
+        const view = scrub(
+          this.redact,
           this.eye.sight(
             callee,
             name,

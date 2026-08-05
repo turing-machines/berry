@@ -1,5 +1,5 @@
 import { alive } from '../../core/image.ts'
-import { quoteText } from '../../core/view.ts'
+import { quoteText } from '../../core/aci/window.ts'
 import { tapeView, type Block } from './tape'
 
 /**

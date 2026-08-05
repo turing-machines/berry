@@ -1,13 +1,14 @@
-import type { Block, Hash } from './block.ts'
-import { input } from './image.ts'
-import type { Args, Message, TapeReader } from './ports.ts'
-import type { Tape } from './tape.ts'
+import type { Block, Hash } from '../block.ts'
+import type { Budgets } from '../budgets.ts'
+import { input } from '../image.ts'
+import type { Message, Redactor, TapeReader } from '../ports.ts'
 
 /**
- * The view: the machine's MMU. Linearizes a branch of the unbounded tape into
- * bounded messages for a concrete step. Fill from the newest block
- * backwards until the budget runs out; clip any oversized block, leaving a
- * pointer to read the whole of it by hash. Nothing is lost — only unseen.
+ * The window: the machine's MMU — the perception plane of the ACI
+ * (docs/aci.md). Linearizes a branch of the unbounded tape into bounded
+ * messages for a concrete step. Fill from the newest block backwards
+ * until the budget runs out; clip any oversized block, leaving a pointer
+ * to read the whole of it by hash. Nothing is lost — only unseen.
  *
  * THE FRESHNESS LAW, for words: the current exchange — everything since
  * the outside input that opened it, the opening run included — reads
@@ -21,90 +22,10 @@ import type { Tape } from './tape.ts'
  * All pure functions. Rust: free fns over &impl TapeReader.
  */
 
-export type Budgets = {
-  window: number // total window budget, characters
-  block: number // single block budget before clipping
-  mediaItems: number // data blocks of the current exchange materialized as bytes for the model
-  mediaBytes: number // base64 characters of materialized media a step may carry, across all items
-  turnSteps: number // steps a turn may take
-  toolSteps: number // steps a called tool may take
-  depth: number // call nesting
-  procs: number // peripheral processes alive at once
-  lines: number // lines this machine steps at once, the root included
-  sync: number // ms a synchronous code call is awaited before it degrades to a detached run
-  pipe: number // chars one process may land on its line before it is killed for flooding
-  rewake: number // ms before an infrastructure-killed turn re-earns its wake; doubles while the weather lasts, capped at 16x
-}
-
-export const BUDGETS: Budgets = {
-  window: 60_000,
-  block: 4_000,
-  mediaItems: 3,
-  mediaBytes: 4_000_000, // ≈3 MB of raw bytes — several screenshots, never a runaway upload
-  turnSteps: 64,
-  toolSteps: 64,
-  depth: 4,
-  procs: 8,
-  lines: 8,
-  sync: 120_000,
-  pipe: 256_000,
-  rewake: 30_000,
-}
-
-/**
- * The re-wake backoff law: start at the base, double while the weather
- * lasts, cap at 16× — ONE law for a line's re-wakes and the owed
- * re-lands alike (two inline copies once stood, one tuning away from a
- * machine that retries its mail and its deliveries on different clocks).
- */
-export const backoff = (prior: number | undefined, base: number): number =>
-  Math.min(prior ? prior * 2 : base, base * 16)
-
 export const clip = (text: string, hash: Hash, budget: number): string =>
   text.length <= budget
     ? text
     : `${text.slice(0, budget)}\n… [clipped at ${budget} of ${text.length} chars — sys_read("${hash}", {from: ${budget}}) continues]`
-
-/**
- * The unseen stretch of a line under the reactive law (§10): from `tip`
- * down to the eye (exclusive) and the birth `site` (inclusive), newest
- * first, with `below` an optional exclusive extra floor. THE one walk:
- * mailOf segments the stretch into exchanges, a process's feed writes
- * its input into stdin — a second walk is how divergence bugs are born
- * (feed had grown its own, character for character, one drift away from
- * a process and a model disagreeing on what is unseen).
- */
-export const unseen = (
-  tape: Tape,
-  name: string,
-  tip: Hash | undefined,
-  site: Hash | undefined,
-  below?: Hash,
-): Block[] => {
-  const saw = tape.sawOf(name)
-  const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
-  const out: Block[] = []
-  for (const b of tape.chain(tip)) {
-    if (b.hash === below) break
-    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
-    out.push(b)
-    if (b.hash === site) break
-  }
-  return out
-}
-
-/**
- * The words an args value actually SPEAKS as an opening — undefined when
- * it says nothing: a provider-forced "{}" is a model that meant no args,
- * and landing it as a message is a lie the reader answers ("it looks
- * like you've sent an empty message", three times on the bridge tape).
- * The one predicate for every opening — a call's seed, a spawn's first
- * input, a resumed run's replay (three inline tests once stood).
- */
-export const opens = (args: Args): string | undefined => {
-  const s = stringify(args)
-  return s && s !== '{}' ? s : undefined
-}
 
 /**
  * A data block's face — the ONE spelling of a raw-bytes head, spoken
@@ -294,28 +215,42 @@ export function messages(
   return items
 }
 
+/**
+ * The boundary redactor over a step's VIEW. A secret's value always
+ * lands BEFORE its declaration — the machine cannot know a secret
+ * before it is told — so the paste that introduced it stays raw in its
+ * block forever (append-only, content-addressed), and the projection
+ * is the boundary that remains: every look re-reads the tape through
+ * the redactor, so a later declaration scrubs every future sight of
+ * the earlier paste (the tg-bridge tape: the BotFather message, token
+ * inline, landed before sys_set("secret/TG_TOKEN") existed — and every
+ * later window re-served it raw, one retype away from a second
+ * landing). One redactor pass over the whole view, not one per message
+ * — the credential scan re-reads a mutable environment every call, so
+ * the call count is the cost. EVERY model-visible field passes: text,
+ * call args, result output (the materialized quote rides there) — a
+ * scrub that covered only .text re-served a pre-declaration retype
+ * through the call channel forever, while the same value in prose was
+ * masked. NUL never occurs in a block's text or in a credential, so
+ * the seam survives the scrub intact.
+ */
+export function scrub<M>(redact: Redactor, view: M[]): M[] {
+  const slots: Array<{ m: Record<string, unknown>; key: string }> = []
+  for (const m of view as Array<Record<string, unknown>>)
+    for (const key of ['text', 'args', 'output'])
+      if (typeof m[key] === 'string') slots.push({ m, key })
+  if (!slots.length) return view
+  const joined = slots.map((s) => s.m[s.key] as string).join('\u0000')
+  const red = redact(joined)
+  if (red !== joined) {
+    const parts = red.split('\u0000')
+    // The seam count is the correctness proof; a redactor that ever ate
+    // one would misfile every text after it — fall back to the slow walk.
+    if (parts.length === slots.length) parts.forEach((t, i) => (slots[i]!.m[slots[i]!.key] = t))
+    else for (const s of slots) s.m[s.key] = redact(s.m[s.key] as string)
+  }
+  return view
+}
+
 export const stringify = (v: unknown): string =>
   typeof v === 'string' ? v : JSON.stringify(v, null, 2)
-
-/**
- * What something spawns or runs with — the caller's args read charitably,
- * total over every shape a model says: an object is named args, a bare
- * string (JSON or not) is the words themselves, an array is positional,
- * a scalar speaks as text. The caller's words never silently vanish into
- * an empty opening — the shape every drop-to-{} bug grew from.
- */
-export const argsOf = (v: unknown): Args => {
-  const raw = typeof v === 'string' ? tryParse(v) : v
-  if (raw == null) return {}
-  if (Array.isArray(raw)) return raw
-  if (typeof raw === 'object') return raw as Record<string, unknown>
-  return String(raw)
-}
-
-export const tryParse = (s: string): unknown => {
-  try {
-    return JSON.parse(s)
-  } catch {
-    return s
-  }
-}

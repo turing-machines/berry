@@ -1,7 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { REDACTION_WINDOW as WINDOW, redactionMark, secretReference } from '../core/protocol.ts'
+import { REDACTION_WINDOW as WINDOW, redactionMark, secretReference } from '../core/aci/protocol.ts'
 
 /**
  * The machine's environment: the redaction the boundary applies, and the

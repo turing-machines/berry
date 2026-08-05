@@ -1,11 +1,13 @@
-import type { Hash } from './block.ts'
-import { input } from './image.ts'
-import type { BlobStore, Message, TapeReader } from './ports.ts'
-import type { Branch } from './tape.ts'
-import { dataHead, type Budgets } from './view.ts'
+import type { Hash } from '../block.ts'
+import type { Budgets } from '../budgets.ts'
+import { input } from '../image.ts'
+import type { BlobStore, Message, TapeReader } from '../ports.ts'
+import type { Branch } from '../tape.ts'
+import { dataHead } from './window.ts'
 
 /**
- * The eye: what bytes a step actually carries. This module hides ONE
+ * The eye: what bytes a step actually carries — the perception plane of
+ * the ACI, beside the window (docs/aci.md). This module hides ONE
  * decision — which data blocks materialize as bytes and which stand as
  * text heads — behind two budgets (items and base64 characters) and one
  * freshness law. Invariant: the tape carries the address; the step carries

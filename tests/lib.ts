@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { STOCK_SEED, materializeSeed, readSeed } from '../adapters/seed.ts'
 import type { Args, Peripheral, StepOutput } from '../core/ports.ts'
 import type { Tape } from '../core/tape.ts'
-import { spoken } from '../core/view.ts'
+import { spoken } from '../core/aci/window.ts'
 
 /**
  * The shared instruments of the witness suite — and nothing else: no

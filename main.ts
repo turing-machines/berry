@@ -5,7 +5,7 @@ import WebSocket from 'ws'
 import type { Block } from './core/block.ts'
 import { alive } from './core/image.ts'
 import type { TapeReader } from './core/ports.ts'
-import { quoteText } from './core/view.ts'
+import { quoteText } from './core/aci/window.ts'
 
 /**
  * A terminal chat over the port. The CLI is a client like any other display:

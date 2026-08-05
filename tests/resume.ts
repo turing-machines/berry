@@ -19,7 +19,7 @@ import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
-import { chunkHead } from '../core/protocol.ts'
+import { chunkHead } from '../core/aci/protocol.ts'
 import { Branch, Tape } from '../core/tape.ts'
 import { until } from './lib.ts'
 

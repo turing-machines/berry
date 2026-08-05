@@ -1,12 +1,14 @@
+import { REDACTION_WINDOW, redactionMark, secretReference } from './aci/protocol.ts'
+import { envName, secretValue, tryParse } from './aci/readers.ts'
+import { SYSTOOL_NAMES } from './aci/vocabulary.ts'
+import { glimpse, spoken, stringify } from './aci/window.ts'
 import type { Block, Hash } from './block.ts'
+import type { Budgets } from './budgets.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
-import { SYSTOOLS } from './genesis.ts'
-import { binding, closes, code, foldImage, resolve } from './image.ts'
+import { binding, closes, code, foldImage, held, resolve } from './image.ts'
 import type { BlobStore, Peripheral, Redactor, SecretStore } from './ports.ts'
-import { REDACTION_WINDOW, redactionMark, secretReference } from './protocol.ts'
 import { Branch, type Tape } from './tape.ts'
-import { glimpse, spoken, stringify, tryParse, type Budgets } from './view.ts'
 
 /**
  * The systool gestures: how each of the machine's own operations acts and
@@ -17,49 +19,6 @@ import { glimpse, spoken, stringify, tryParse, type Budgets } from './view.ts'
  * read. One gesture, sys_spawn, is the birth act of stepped lines and processes
  * and lives with the machine that steps them; dispatch routes it there.
  */
-
-/**
- * The systools: the operations no model can perform for itself. The core
- * holds only their implementations — their interfaces are ordinary cells
- * (genesis seeds them, without an entry point), so an image that lacks the
- * cell lacks the systool: visible, revocable, equipped per agent like anything
- * else. The name set IS the seeded declarations' keys — one list by
- * construction, never two statements pinned by a witness: dispatch owns
- * the behavior, genesis owns the names and interfaces.
- */
-export const SYSTOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(SYSTOOLS))
-
-/**
- * The environment variable a secret/ key names, read charitably: models
- * write secret/TELEGRAM_BOT_TOKEN and secret/telegram-bot-token alike,
- * and a refusal whose recovery is mechanical (fix the case, swap a dash)
- * is a refusal the machine absorbs — every spelling lands on the one
- * canonical $NAME. Empty after cleaning means no name at all.
- */
-export const envName = (s: string): string =>
-  s
-    .trim()
-    .replace(/[^A-Za-z0-9_]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toUpperCase()
-
-/**
- * The secret gesture's ONE value reader — dispatch (masking the call
- * block before it lands) and the gesture (moving the value into the
- * environment) must read the same shape, or the mask and the store
- * diverge. null, "" and a provider-forced {} are the clearing — the
- * shapes a provider forces when the model means nothing; any other
- * value is the literal secret — never parsed, a token that happens to
- * look like JSON is still a token.
- */
-export const secretValue = (v: unknown): string | null =>
-  v == null ||
-  v === '' ||
-  (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0)
-    ? null
-    : typeof v === 'string'
-      ? v
-      : JSON.stringify(v)
 
 /**
  * What the gestures need of the machine — the waist, stated here and
@@ -315,7 +274,24 @@ export async function systool(
         prior?.at != null && String(prior.at) !== String(args.at)
           ? `; it previously ran "${prior.at}" — this set re-aims the tool`
           : ''
-      rewired = ` — ${nature}${before}`
+      // The ack states what the fold will see (the amendment law: a set
+      // keeps what it does not name): naming only the address keeps the
+      // standing interface — and a bare link on a fresh key SAYS it
+      // declares nothing, or the first {} call discovers it (the tg_send
+      // tape: a re-aim silently ate the params and the model called its
+      // own tool empty twenty-three times).
+      const kept =
+        value === null && prior && held(prior.value)
+          ? '; the standing interface keeps — this set re-aims only where it runs'
+          : value === null && !String(args.at).startsWith('tools/')
+            ? '; the entry declares no interface — callers see only the bare name (pass value to declare params)'
+            : ''
+      // A name-addressed entry LATE-BINDS — said at the bind, or every
+      // revision re-lays the whole cell to be safe (the re-lay tapes).
+      const late = tape.names.has(String(args.at))
+        ? `; the entry holds the NAME — after an edit, re-binding "${args.at}" upgrades this tool by itself`
+        : ''
+      rewired = ` — ${nature}${before}${kept}${late}`
     }
     const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
     const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
@@ -429,9 +405,28 @@ export async function systool(
       // runs the script under the RUN's name, so an outside ps by the
       // source filename meets nothing and reads a live daemon as dead
       // (the 409 tape: the false grave bred a rogue second instance).
+      // AND THE SILENCE IS STATED: a look at a line that has said
+      // nothing must SAY it has said nothing, read from the tape itself
+      // — a model facing a silent window filled the gap with "the ready
+      // line was delivered and compacted away" and reported a send an
+      // unread error had refused (the compacted-ready tape); the walk is
+      // capped — a line this long has visibly spoken, and the clause is
+      // only for the silence.
+      let said = false
+      let walked = 0
+      const site = tape.runs.get(given)
+      for (const b of tape.chain(tape.heads.get(given))) {
+        if (b.type === 'assistant' && b.by === given) {
+          said = true
+          break
+        }
+        if (b.hash === site || ++walked > 512) break
+      }
       status = `[line "${given}" is LIVE — a process runs on it${
         proc.pid ? ` (OS pid ${proc.pid}; its argv wears the line's name "${given}", never the source file's)` : ''
-      }: sys_out(at, to: "${given}") writes into its stdin, each settled answer delivers as a message, and its exit delivers and closes the line; sys_kill("${given}") is its lawful end; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
+      }: sys_out(at, to: "${given}") writes into its stdin, each settled answer delivers as a message, and its exit delivers and closes the line; sys_kill("${given}") is its lawful end${
+        said ? '' : '; it has SAID NOTHING yet — not one chunk has settled from it, and the silence below is the whole story so far'
+      }; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
     } else if (tape.heads.has(given)) {
       status = `[line "${given}" is LIVE — it may still advance, and its delivery will arrive as a message; a re-read in this same turn shows nothing sooner]`
     } else if (tape.names.has(given)) {
@@ -476,12 +471,21 @@ export async function systool(
       }
     }
     const page = Math.max(1, sys.budgets.block - 200)
+    // A numeric offset past the end is the same absence as absent words:
+    // a bare "(empty)" over a living line read as "nothing there" at the
+    // one moment a diagnosis leaned on the page (the 409 tape: from:
+    // 6000 over a shorter window, "(empty)", the path abandoned). The
+    // statement carries the world — the length — and both lawful pagings.
+    if (from >= whole.length)
+      return whole.length
+        ? `nothing at offset ${from} — the content ends at ${whole.length} chars; "from" pages by char offset within it, or by the words the page should open at`
+        : '(empty — this content renders no chars)'
     const slice = whole.slice(from, from + page)
     return from + page < whole.length
       ? `${slice}\n… [${whole.length - from - page} chars left — sys_read("${hash}", {${
           depth ? `depth: ${depth}, ` : ''
         }from: ${from + page}}) continues]`
-      : slice || '(empty)'
+      : slice
   }
 
   if (name === 'sys_kill') {
@@ -644,8 +648,13 @@ export async function systool(
         )
       })
       .map(([n]) => n)
+    // The re-bind is the WHOLE upgrade: a tools entry holding the name
+    // late-binds at every call, so nothing else needs re-laying — unsaid,
+    // every revision grew a redundant full re-set of the schema (the
+    // re-lay tapes: the same tool's value re-stated verbatim after each
+    // edit, two blocks a revision, forever).
     const note = stale.length
-      ? `. NOTE: ${stale.map((n) => `"${n}"`).join(', ')} still binds an older "${loaded.name ?? args.from}" — a bare sys_ref re-binds it to this revision`
+      ? `. NOTE: ${stale.map((n) => `"${n}"`).join(', ')} still binds an older "${loaded.name ?? args.from}" — a bare sys_ref re-binds it to this revision, and every entry aimed at the name follows it: no further sys_set needed`
       : ''
     return `${size} bytes in → ${b.hash} — sys_ref(name) binds a durable name to it${note}`
   }

@@ -4,7 +4,8 @@ import type { Block, Hash } from './core/block.ts'
 import type { Machine } from './core/machine.ts'
 import type { Args, Redactor } from './core/ports.ts'
 import { Branch } from './core/tape.ts'
-import { BUDGETS, messages, spoken, stringify } from './core/view.ts'
+import { messages, spoken, stringify } from './core/aci/window.ts'
+import { BUDGETS } from './core/budgets.ts'
 
 /**
  * The voice: a live speech device on the port plane (§7 of the concept —

@@ -158,8 +158,16 @@ export class ShellPeripheral implements Peripheral {
     // is a call's parameters, env is where config and secrets canonically
     // live (and never show in ps). One source, one projection, the two
     // vectors of the same execve: an argparse CLI and an $UPPER reader
-    // are both fed. A bare string or an array is POSITIONAL — `tool "the
-    // words"` — the other half of the same canon.
+    // are both fed — and EACH VECTOR SPEAKS ITS OWN DIALECT: the flag
+    // spells a multi-word key with hyphens (GNU, the convention argparse
+    // authors write), the environment keeps the identifier spelling. A
+    // JSON key and a CLI flag are one name in two dialects, and passing
+    // the JSON spelling verbatim made every model-authored CLI mismatch
+    // its own calls (the tg_send tape: "chat_id" met "--chat-id", two
+    // identical usage-faults, and the tool grew an accept-both
+    // workaround for the machine's own projection). A bare string or an
+    // array is POSITIONAL — `tool "the words"` — the other half of the
+    // same canon.
     const asStr = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
     const argv: string[] = []
     // The environment is CONSTRUCTED, never inherited — the grant law at
@@ -215,7 +223,7 @@ export class ShellPeripheral implements Peripheral {
     else
       for (const [k, v] of Object.entries(args)) {
         const value = asStr(v)
-        argv.push(`--${k}`, value)
+        argv.push(`--${k.replace(/_/g, '-')}`, value)
         env[k] = value
         // The uppercase alias must never clobber the machine's own hand: a
         // param named "path" would overwrite PATH and break interpreter
@@ -239,13 +247,20 @@ export class ShellPeripheral implements Peripheral {
           ? `args arrived as positionals — argv: [${argv.map(shown).join(', ')}] — and whole in $ARGS as JSON`
           : argv.length
             ? `args arrived as argv pairs [${argv.map(shown).join(', ')}], upper-cased in the environment, and whole in $ARGS as JSON`
-            : 'no args arrived — argv past the script is empty, $ARGS = "{}"'
-    // The scope rides `how` — quoted at every died fault, so the wall
-    // names itself at the exact point a write outside the workshop dies:
-    // a statement instead of a detector.
+            : 'no args arrived — argv past the script is empty, $ARGS = "{}"; the call\'s own JSON fields are the args — each key lands as a --flag with its value'
+    // The scope rides `how` — quoted at the birth ack and at every died
+    // fault, so the wall names itself at the exact point a write outside
+    // the workshop dies: a statement instead of a detector. It names the
+    // script's OWN directory as part of the read-only world, because
+    // "write beside my own file" (Path(__file__).parent) is the deepest
+    // prior a script-writer has, and a contract that only lists the
+    // writable places lets that prior die as an unexplained EROFS the
+    // model then theorizes around (the state-file tape: three bridge
+    // revisions, a Read-only crash, and a confabulated bwrap theory —
+    // while bash proved the workshop writable one block later).
     const scoped = scopedRuns()
     const how = scoped
-      ? `${delivered}; writable: $BERRY_HOME/work and /tmp — the rest of the filesystem is read-only for this run`
+      ? `${delivered}; writable: $BERRY_HOME/work (the cwd) and /tmp — the rest is read-only for this run, the script's own directory INCLUDED: state lands under the cwd or /tmp, never beside the script`
       : delivered
 
     // Under the scope the interpreter resolves HERE, never in bwrap's
@@ -269,11 +284,19 @@ export class ShellPeripheral implements Peripheral {
     // EXPLICITLY ro — protection by omission is not compositional, and
     // a home nested under a handed subtree (a test machine under /tmp)
     // must never inherit its rw — then the workshop rw, carved back out
-    // of the home.
+    // of the home. And THE RUN DIES WITH ITS MACHINE (--die-with-parent):
+    // the register and resume() are the ONLY continuation — resume
+    // re-opens the script, it never re-attaches — so a run outliving its
+    // machine is an orphan twin the next life cannot see or kill by
+    // name (the hostage tapes, twice in one morning: a wiped tape's
+    // bridge survived the machine, held the bot's getUpdates, and the
+    // fresh session's bridge died on 409 three times while the model
+    // hunted webhooks and CLOSE-WAIT ghosts).
     const child = scoped
       ? spawn(
           'bwrap',
           [
+            '--die-with-parent',
             '--ro-bind', '/', '/',
             '--dev-bind', '/dev', '/dev',
             '--bind', '/tmp', '/tmp',

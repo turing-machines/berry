@@ -782,7 +782,12 @@ Berry deliberately steals the best parts of:
 ## 13. What exists
 
 A TypeScript implementation, structured to port to Rust as-is: the core
-(tape, image, view, machine) is pure logic over ports; adapters fill them on
+is pure logic over ports, walled inside along its tiers — the substrate
+(block, tape, ports, budgets), the interpretation readers (image), the
+ACI ([aci.md](aci.md)): the codec between tape-state and model dialogue
+(the window and the eye, the charitable readers, the spoken protocol,
+the systool vocabulary), and the mechanics (machine, systools, spawn,
+runs, delivery, genesis); adapters fill the ports on
 Node (an OpenRouter driver, the shell peripheral, JSONL storage, blob store,
 register store, the environment file, the scheduler behind the core's
 time-shaped debts, the operator's reset). A port process exposes the tape over
