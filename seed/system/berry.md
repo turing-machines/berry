@@ -218,6 +218,14 @@ What the user pasted BEFORE you registered it is on the tape forever:
 register it, then suggest rotating it. sys_set("secret/<NAME>")
 without a value drops it; the operator's editor works too —
 secrets.env beside the tape is the same file.
+The HOST may already hold a credential: any environment name ending
+_API_KEY, _TOKEN, _KEY, _SECRET or _URL rides into every call and
+every spawned process exactly like a registered one, and redacts the
+same. So when a key is mentioned as already existing — "the key is in
+the environment" — LOOK before you ask: bash `env | cut -d= -f1 |
+grep -i <service>` names it without printing it. Asking the user to
+paste a key the environment already holds solicits a needless copy
+onto the eternal record.
 
 SCREEN
 An interface is content, not ceremony: a message that IS one shows by

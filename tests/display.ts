@@ -59,4 +59,43 @@ mkdirSync(work, { recursive: true })
 }
 
 
+// The migrated-feed tape: a caller's head stands ON its call block for the
+// whole synchronous run, and a routed envelope landed in that window — the
+// delivery merge's first parent was the bash CALL block. The seam read the
+// envelope as the callee's seed, and the root line's entire tail — the
+// merged result, every later turn, the user's own next message — rendered
+// inside the dead bash call's screen: "my request showed up in another
+// trajectory". Mail is never a birth: the opening is laid by the call's
+// own author; foreign authorship continues the first parent's line.
+{
+  const mod = './../app/src/screens.ts'
+  const { screensOf } = await import(mod)
+  const blk = (hash: string, type: string, by: string, parents: string[], payload: unknown) =>
+    ({ hash, type, by, parents, payload }) as any
+  const feed = [
+    blk('sc', 'call', 'berry', [], { id: 's', name: 'sys_spawn', args: '{"name":"tg_bridge"}' }),
+    blk('sr', 'ref', 'berry', ['sc'], { name: 'tg_bridge', at: 'sc' }),
+    blk('sa', 'result', 'berry', ['sr'], { id: 's', name: 'sys_spawn', output: 'spawned' }),
+    blk('c1', 'call', 'berry', ['sa'], { id: 'x', name: 'bash', args: '{"command":"date"}' }),
+    blk('sd', 'user', 'berry', ['c1'], '{"command":"date"}'), // the callee's seed — the caller lays it
+    blk('ch', 'assistant', 'tg_bridge', ['sc'], '[tg] poll error'),
+    blk('env', 'user', 'tg_bridge', ['c1', 'ch'], { head: '[tg_bridge]' }), // mail mid-call: first parent IS the call block
+    blk('out', 'assistant', 'bash', ['sd'], 'Wed Aug 5'),
+    blk('res', 'result', 'berry', ['env', 'out'], { id: 'x', name: 'bash', output: '' }),
+    blk('w1', 'assistant', 'berry', ['res'], 'the bridge is alive'),
+    blk('u1', 'user', 'user', ['w1'], 'ok now build the search tool'),
+  ]
+  const scr = screensOf(feed)
+  assert.deepEqual(
+    (scr.rows.get('c1') ?? []).map((b: any) => b.hash),
+    ['sd', 'out'],
+    "the callee's screen holds exactly its seed and its output — never the caller's tail",
+  )
+  assert.deepEqual(
+    (scr.rows.get('berry') ?? []).map((b: any) => b.hash),
+    ['sc', 'sr', 'sa', 'c1', 'env', 'res', 'w1', 'u1'],
+    "mail landing while the caller waits on a call stays on the CALLER's screen, and the line never migrates",
+  )
+}
+
 rmSync(dir, { recursive: true, force: true })

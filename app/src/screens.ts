@@ -84,11 +84,21 @@ export function screensOf(blocks: Block[]): Screens {
     // still tells a spawned line's 'set' from a sys_set act laying a
     // cell over its own call block. The projection follows the tape's
     // signature, never its own heuristic.
+    //
+    // MAIL IS NEVER A BIRTH: a caller's head stands ON its call block for
+    // the whole synchronous run, so words landing on the caller in that
+    // window — a routed envelope (the delivery merge), another line's
+    // sys_out, the outside user typing mid-call, a core fault — continue
+    // the CALLER's line while continuing a call block. Authorship is the
+    // signature that tells them from a birth: every opening is laid by
+    // the call's own author (the caller seeds args, equips, re-lays at
+    // resume), so a 'user' block from any OTHER author is mail into the
+    // line whose tip the call is — the migrated-feed tape: one envelope
+    // read as a bash call's seed, and the root line's whole tail (the
+    // user's own words included) rendered inside that dead call's screen.
+    const mail = b.type === 'user' && b.by !== site?.by
     let where: string | undefined
-    if (
-      site?.type === 'call' &&
-      ((b.type === 'user' && b.by !== 'user') || nameOf.has(site.hash))
-    ) {
+    if (site?.type === 'call' && !mail && (b.type === 'user' || nameOf.has(site.hash))) {
       if (!all.has(site.hash)) {
         const scr: Screen = {
           id: site.hash,
