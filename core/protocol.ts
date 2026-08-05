@@ -46,7 +46,7 @@ export const mailVector = (
 ): string =>
   `[mail] ${
     over
-      ? 'this turn answers the standing mail below — ALL of it PAST input your own reply already stands over: each block reports the world as it stood when it landed, never as it stands now (a "[process … ended]" notice below may be long since superseded — read the live world fresh before acting on it). If your standing reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name), or an empty reply with no words and no calls; either way nothing lands in the conversation, and the standing reply stays the one answer. Never announce or describe the ratification — words about it ARE the double answer this law forbids. Otherwise do and answer ONLY what is missing.'
+      ? 'this turn answers the standing mail below — ALL of it PAST input your own reply already stands over: each block reports the world as it stood when it landed, never as it stands now (a "[process … ended]" notice below may be long since superseded — read the live world fresh before acting on it). If your standing reply truly answers this mail, RATIFY it — the bare sys_kill gesture (no name); a word of your own beside the gesture changes nothing, and an empty reply (no words, no calls) ratifies the same. Otherwise do and answer ONLY what is missing.'
       : 'this turn answers the standing mail below — each newer ask earns its own turn.'
   }\n${mail.map((b) => clip(spoken(tape, b.hash) ?? '', b.hash, block)).join('\n')}`
 
@@ -129,6 +129,20 @@ export const proofMiss = (name: string, addr: string, why: string): string =>
   `[proof of ${name}] the proof at "${addr}" did not run — ${why}. The line's work stands UNCHECKED: its "done" is a claim words alone made.`
 
 /**
+ * The chunk envelope: the head a live run's settled output wears when it
+ * lands on the spawner's line. It names the CHANNEL BACK — a process
+ * hears its stdin alone, and a reply laid on the reader's own line is a
+ * note the process never receives; the head states that invisible fact
+ * at the very block the reader answers (the diary-reply tape: a bridged
+ * user's question, relayed by a daemon's chunk, answered in words on
+ * the root's own line — consumed as covered, and never sent; the
+ * bridge heard nothing, the user got silence, and the model believed
+ * its answer "already stands").
+ */
+export const chunkHead = (name: string): string =>
+  `[${name} — a word back reaches it only through sys_out(to: "${name}")]`
+
+/**
  * The delivery envelope states what the machine knows and the reader
  * cannot see: between turns a stepped line never works — it WAITS ("the
  * agent is working on it" is a state this machine cannot be in), and the
@@ -167,6 +181,22 @@ export const exitEnvelope = (name: string, exit: Exit): string | { head: string 
       : exit.spoke
         ? { head: `[process ${name} done]${exit.reason ? ` ${exit.reason}` : ''}` }
         : `[process ${name} done] ${exit.reason ?? '(no output)'}`
+
+/**
+ * A machine-ROUTED delivery: the quoting envelope ({head} payload) the
+ * machine itself lands when it routes a line's words — an announcement,
+ * a streamed frame, a stdin answer, a turn reply. The structural
+ * discriminator is registry law already: a string payload is literal
+ * words, never quoted; an object is the machine's own envelope. Routed
+ * mail EARNS a turn but is never URGENCY — it cuts no running sync wait
+ * and stales no composed reply: the machine never interrupts itself
+ * (the tg-bridge tape: a daemon's announcement, landing within the
+ * announce grace, cut the spawner's very next probe — every
+ * spawn-then-check degraded into a detached line, deterministically).
+ * Only spoken words and bytes from outside interrupt.
+ */
+export const routed = (b: Block): boolean =>
+  b.type === 'user' && typeof b.payload === 'object' && b.payload !== null
 
 /**
  * The settlement signature — the exit envelope's ONE reader, beside its

@@ -384,6 +384,7 @@ export class ShellPeripheral implements Peripheral {
 
     return {
       how,
+      pid: child.pid,
       write: (t: string) => void child.stdin?.write(t),
       kill: () => {
         try {

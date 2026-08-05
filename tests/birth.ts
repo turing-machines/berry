@@ -112,6 +112,18 @@ mkdirSync(work, { recursive: true })
         }),
       ],
     },
+    {
+      text: '',
+      calls: [
+        call('gs8', 'sys_spawn', {
+          at: 'agent/helper',
+          name: 'h8',
+          args: 'hi',
+          tools: { item: 'sys_kill' },
+          deliver: 'none',
+        }),
+      ],
+    },
     { text: 'done', calls: [] },
   ])
   const gm = new Machine({
@@ -177,6 +189,11 @@ mkdirSync(work, { recursive: true })
     /with tools: echo/,
     'a literal backslash-n glued to the array tail never becomes a name',
   )
+  assert.match(
+    String(gres('gs8').payload.output),
+    /with tools: sys_kill/,
+    'a schema-dressed grant object reads as the list it means — the dispatcher tape\'s silent "no tools" drop is dead',
+  )
 
   // The grant cells land ON the born line as references through the
   // caller's own key, pinned at the declaring cell — and the born table
@@ -238,7 +255,10 @@ mkdirSync(work, { recursive: true })
   const amodel: Model = {
     id: 'scripted',
     async complete(ctx: Context): Promise<StepOutput> {
-      if (ctx.system.startsWith('You are the asker')) return { text: '42', calls: [call('ae1', 'sys_kill', {})] }
+      if (ctx.system.startsWith('You are the asker'))
+        // A life ends only by NAME — one's own included; the bare gesture
+        // teaches and lives (the suicide tape).
+        return { text: '42', calls: [call('ae1', 'sys_kill', { name: 'asker' })] }
       return aScript()
     },
   }

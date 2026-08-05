@@ -64,7 +64,8 @@ mkdirSync(work, { recursive: true })
     },
     { text: '', calls: [call('sc3', 'sys_spawn', { at: 'text/probe', name: 'probe', deliver: 'none' })] },
     { text: '', calls: [call('sc4', 'sys_set', { key: 'secret/short', value: 'tiny' })] },
-    { text: '', calls: [call('sc5', 'sys_set', { key: 'secret/TG_BOT_TOKEN' })] },
+    // A clearing SAYS the absence — a bare key is a touch, never a clear.
+    { text: '', calls: [call('sc5', 'sys_set', { key: 'secret/TG_BOT_TOKEN', value: null })] },
     { text: 'done', calls: [] },
   ])
   const sm = new Machine({
@@ -282,13 +283,16 @@ mkdirSync(work, { recursive: true })
         if (vstep === 1)
           return { text: '', calls: [call('vc1', 'bash', { command: `echo "token=${VTOKEN}"` })] }
         if (vstep === 2) {
-          // A covered paste for the vector's half: it lands mid-turn, so
-          // the reply below stands over it — the ratify turn will quote
-          // it from the raw tape.
+          // A covered paste for the vector's half: it lands mid-step, so
+          // this step is stale and discarded whole — the next steps see
+          // the paste, and the reply below will stand over it; the
+          // ratify turn then quotes it from the raw tape.
           vm.root.append('user', `Also note this token: ${VTOKEN}`, 'user')
-          return { text: '', calls: [call('vc2', 'sys_set', { key: 'secret/CALL_TOKEN', value: VTOKEN })] }
+          return { text: '', calls: [] }
         }
-        if (vstep === 3) {
+        if (vstep === 3)
+          return { text: '', calls: [call('vc2', 'sys_set', { key: 'secret/CALL_TOKEN', value: VTOKEN })] }
+        if (vstep === 4) {
           lateView = ctx
           return { text: 'token stored and noted', calls: [] }
         }

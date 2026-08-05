@@ -234,9 +234,14 @@ const phases = new Map<string, StepOutput[]>([
 ])
 
 const courierScript = script([
-  // The courier answers and ends its OWN line in the same turn: the bare
-  // sys_kill is the act — the reply above is the line's last word.
-  { text: 'delivered', calls: [call('ce1', 'sys_kill', {})] },
+  // The farewell prior reaches for the BARE gesture — and it must never
+  // kill: bare is the empty reply on every line (the suicide tape: a
+  // chat agent with nothing to say died reaching for the ratify word).
+  // The teaching names the lawful death; the courier then ends its OWN
+  // line the one way a life ends — by name. The reply above stays the
+  // line's last word.
+  { text: 'delivered', calls: [call('ce0', 'sys_kill', {})] },
+  { text: '', calls: [call('ce1', 'sys_kill', { name: 'courier' })] },
   { text: '', calls: [] },
 ])
 
@@ -1000,8 +1005,15 @@ assert.ok(
 )
 assert.ok(tape.heads.has('quiet-poet'), 'silence delivers nothing and ends nothing — the agent lives')
 
-// BARE sys_kill: the courier answered and ended its OWN line from its own
-// step — death is an act, never a shape.
+// The bare gesture NEVER kills — on any line: it teaches the lawful
+// death and the line lives on; the courier then ends its OWN life the
+// one way a life ends — by name, from its own step.
+const ce0 = tape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'ce0')!
+assert.match(
+  String(ce0.payload.output),
+  /This line lives on — a life ends only by name: sys_kill\(name: "courier"\)/,
+  'the bare gesture on an agent line teaches the lawful death instead of dying — the suicide class is dead',
+)
 const ce1 = tape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'ce1')!
 assert.match(String(ce1.payload.output), /ending — this turn is line "courier"'s last/)
 assert.ok(!tape.heads.has('courier'), 'the agent is gone — by its own act, never by a silent reply')

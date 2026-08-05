@@ -169,6 +169,16 @@ export type Pipe = {
    * corpse instead of sending the model probing blind.
    */
   how?: string
+  /**
+   * The OS process id, when the peripheral runs a real process (the
+   * outermost pid when sandbox-wrapped). Observation truth for the ack
+   * and the liveness read: the peripheral materializes the script under
+   * the RUN's name, so an OS-side look by the source filename finds
+   * nothing — a model once ps-grepped its live daemon by the file it
+   * wrote, read the empty answer as death, and launched a rogue second
+   * instance (the 409 tape). sys_kill stays the lawful end.
+   */
+  pid?: number
 }
 
 /**

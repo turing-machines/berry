@@ -19,6 +19,7 @@ import { ShellPeripheral } from '../adapters/shell.ts'
 import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
+import { chunkHead } from '../core/protocol.ts'
 import { Tape } from '../core/tape.ts'
 import { answered, call, script, seedText, until } from './lib.ts'
 
@@ -101,7 +102,7 @@ mkdirSync(work, { recursive: true })
   await until(
     () =>
       nt.blocks.some(
-        (b) => b.type === 'user' && b.by === 'day-run' && (b.payload as { head?: unknown })?.head === '[day-run]',
+        (b) => b.type === 'user' && b.by === 'day-run' && (b.payload as { head?: unknown })?.head === chunkHead('day-run'),
       ),
     'the daemon announces itself',
   )
@@ -324,7 +325,7 @@ mkdirSync(work, { recursive: true })
   await until(
     () =>
       ft.blocks.filter(
-        (b) => b.type === 'user' && b.by === 'pump-stream' && (b.payload as { head?: unknown })?.head === '[pump-stream]',
+        (b) => b.type === 'user' && b.by === 'pump-stream' && (b.payload as { head?: unknown })?.head === chunkHead('pump-stream'),
       ).length >= 2,
     'a pushing daemon wakes its reader per frame',
     12_000,

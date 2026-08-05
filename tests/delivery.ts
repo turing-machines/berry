@@ -48,7 +48,8 @@ mkdirSync(work, { recursive: true })
           text: '',
           calls: [
             call('ga1', 'sys_spawn', { at: 'agent/bee', name: 'bee' }),
-            call('ga2', 'sys_kill', {}),
+            // Death only by NAME — aa ends itself explicitly.
+            call('ga2', 'sys_kill', { name: 'aa' }),
           ],
         }
       if (ctx.system.startsWith('You are bee')) {

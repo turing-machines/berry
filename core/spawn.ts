@@ -35,7 +35,7 @@ export type SpawnDeps = {
   runs: {
     /** Room for one more detached run — checked before any register is touched. */
     admit(): void
-    /** Launch a detached run: register, birth ref, open — in that order. */
+    /** Launch a detached run: register, birth ref, open — in that order. Returns the OS identity AND the peripheral's own statement of how args were delivered — the birth ack states both. */
     launch(r: {
       name: string
       given: string
@@ -45,7 +45,7 @@ export type SpawnDeps = {
       site: Hash
       by: string
       stream?: boolean
-    }): void
+    }): { pid?: number; how?: string }
   }
   /** Wake the born line — its opening input earns the first turn. */
   wake(name: string): void
@@ -211,6 +211,19 @@ export async function spawn(
     typeof args.name === 'string' && args.name ? args.name : `${given}@${site.slice(0, 12)}`
   const name =
     tape.heads.has(asked) || RESERVED.has(asked) ? `${asked}@${site.slice(0, 12)}` : asked
+  // A qualified name STATES ITS CAUSE — the living holder: silently
+  // renamed, the spawner believes the old line dead and stacks a second
+  // run against the first's port and state (the twin-bridge tape: a
+  // mis-parsing bridge stayed alive holding :8765, the fresh spawn
+  // qualified without a word, died on "Address already in use", and the
+  // model explained the corpse with PID-namespace fiction while the
+  // broken twin answered its probes).
+  const renamed =
+    name === asked
+      ? ''
+      : RESERVED.has(asked)
+        ? ` (the name "${asked}" is reserved wiring — this run wears the qualified name)`
+        : ` (the name "${asked}" is a LIVING line, untouchable while it runs — this fresh run wears the qualified name; sys_kill("${asked}") ends the live holder first if this is its replacement)`
   const deliver =
     args.deliver == null
       ? undefined
@@ -278,7 +291,18 @@ export async function spawn(
             .filter(Boolean)
         : Array.isArray(said)
           ? said.map((x) => String(x).trim()).filter(Boolean)
-          : []
+          : said && typeof said === 'object'
+            ? // A DRESSED list: models wrap the names in a schema-shaped
+              // object — tools: {"item": "sys_kill"} (the dispatcher tape:
+              // the grant silently dropped to "no tools" and the born
+              // router could not route). The string VALUES are the names,
+              // one wrapping deep — the keys are the dressing.
+              Object.values(said)
+                .flat()
+                .filter((x): x is string => typeof x === 'string')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : []
     for (const g of names) {
       const n = g.startsWith('tools/') ? g.slice('tools/'.length) : g
       const e = t[n]
@@ -304,7 +328,7 @@ export async function spawn(
 
   if (script) {
     d.runs.admit()
-    d.runs.launch({ name, given, script, args: opening, caller, site, by, stream })
+    const opened = d.runs.launch({ name, given, script, args: opening, caller, site, by, stream })
     // A process runs code, not a table — a tools grant on it is a category
     // slip the ack states instead of silently absorbing: the spawner must
     // not believe an equipment that cannot exist. A proof on a process is
@@ -314,7 +338,20 @@ export async function spawn(
         ? ` (tools were NOT granted — a process runs code, not a table; a secret it needs stands in its environment as $NAME)`
         : '') +
       (proof ? ' (the proof was NOT armed — a process needs none: its exit already is the machine-run verdict)' : '')
-    return `spawned "${name}" from ${glimpse(tape, at)} — a process on the peripheral, on its own line${slipped}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
+    // The OS identity, stated at the birth: the peripheral runs the
+    // script under the RUN's name, so an outside ps by the source
+    // filename meets nothing — a model once read that empty answer as
+    // death and launched a rogue second poller (the 409 tape).
+    const osid = opened.pid
+      ? ` (OS pid ${opened.pid} — its argv wears the name "${name}", never the source file's; sys_kill("${name}") is its lawful end)`
+      : ''
+    // The opening, stated at the BIRTH in the peripheral's own words
+    // (Pipe.how — the one spelling the died fault also quotes): "no args
+    // arrived" belongs to the ack the spawner reads NOW, not to the
+    // corpse it reads later (the argless-spawn tape: three identical
+    // spawns each omitting args, each learning it only from exit 2).
+    const opening_ = opened.how ? `; ${opened.how}` : ''
+    return `spawned "${name}"${renamed} from ${glimpse(tape, at)} — a process on the peripheral, on its own line${osid}${slipped}${opening_}; sys_read("${name}") watches it; sys_out(at, to: "${name}") writes into its stdin; ${
       deliver === 'none'
         ? 'it delivers nowhere — read it by name when you need it'
         : stream && deliver !== 'here'
@@ -388,5 +425,5 @@ export async function spawn(
   const covenant = proof
     ? `; its proof is armed: at its death the machine runs "${proof}" — code judges by its exit, prose is born a judge — and the verdict delivers where its replies do`
     : ''
-  return `spawned agent "${name}" from ${glimpse(tape, at)}${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill${covenant}${seam}`
+  return `spawned agent "${name}"${renamed} from ${glimpse(tape, at)}${manifest} — a line this machine steps: any block landing on it wakes it (a reply, sys_out(at, to: "${name}"), a spawn delivering there); ${routed}; it lives until sys_kill("${name}") — or its own bare sys_kill${covenant}${seam}`
 }

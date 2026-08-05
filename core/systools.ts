@@ -2,7 +2,7 @@ import type { Block, Hash } from './block.ts'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
 import { SYSTOOLS } from './genesis.ts'
-import { binding, closes, foldImage, resolve } from './image.ts'
+import { binding, closes, code, foldImage, resolve } from './image.ts'
 import type { BlobStore, Peripheral, Redactor, SecretStore } from './ports.ts'
 import { REDACTION_WINDOW, redactionMark, secretReference } from './protocol.ts'
 import { Branch, type Tape } from './tape.ts'
@@ -85,18 +85,28 @@ export type Sys = {
   end(line: string): void
   /** Whether the machine steps this line — derived from the tape, never a table. */
   stepped(line: string): boolean
-  /** Whether a live process runs on this line — its stdin reachable by sys_out. */
-  running(line: string): boolean
+  /**
+   * A live process on this line, with its OS identity — its stdin
+   * reachable by sys_out, its pid the honest handle for an OS-side look
+   * (the peripheral runs the script under the RUN's name, so ps by the
+   * source filename finds nothing — the 409 tape). undefined: no process.
+   */
+  running(line: string): { pid?: number } | undefined
   /** The step's own "I am done": the loop stops stepping after this batch. */
   done(branch: Branch): void
   /**
-   * The bare gesture's ONE question — what the line's mail stands as:
-   * an unanswered ask (open), covered mail with this turn's own words
-   * already laid (spoke), covered mail a standing reply may ratify
-   * (covered), or nothing at all (none). Three waist members once
-   * answered this — one decision, one question.
+   * The bare gesture's ONE question — what the line's mail stands as,
+   * judged against the TURN'S ENTRY charge (the state the [mail] vector
+   * spoke from, so the vector's offer and the gesture's law cannot
+   * diverge): mail that opened the turn already covered ratifies —
+   * words narrated beside the gesture change nothing (covered); an
+   * uncovered ask outranks everything (open); mail covered only by
+   * this turn's own words is a terminator around an announcement
+   * (spoke); settlement-only mail a silence may consume (settled —
+   * reports of finished work ask nothing); or nothing at all (none).
+   * Three waist members once answered this — one decision, one question.
    */
-  ratify(branch: Branch): 'open' | 'spoke' | 'covered' | 'none'
+  ratify(branch: Branch): 'open' | 'spoke' | 'covered' | 'settled' | 'none'
 }
 
 /**
@@ -189,6 +199,18 @@ export async function systool(
       fault(
         `"${args.key}" is a durable NAME, not a cell — a name re-binds by sys_ref(name, at); a cell at this key would be shadowed by the name and never read`,
       )
+    // A CLEARING MUST SAY THE ABSENCE. A call naming neither value nor
+    // address is a touch, not a write — and reading it as a clear
+    // amputates silently: a model reached for sys_set("tools/edit_file")
+    // meaning to look at its own hand, the machine took the hand off,
+    // the ack said "cleared", and the model rewrote whole files for the
+    // rest of the session never noticing the loss (the amputation
+    // tape). The provider-forced absences ("" and {}) stay absences —
+    // they are SAID; a missing field says nothing at all.
+    if (!('value' in args) && (args.at == null || String(args.at) === ''))
+      fault(
+        `sys_set("${args.key}") names neither a value nor an address — nothing to lay, and a bare key never clears: a standing cell is untouched. To read a cell, sys_read("${args.key}"); to amend it, pass the new value (or at); to CLEAR it — the entry vanishes from this line's table — say the absence itself: value: null.`,
+      )
     // THE ENVIRONMENT'S DOOR: a secret's VALUE moves off the tape, and the
     // tape keeps only the mark. The machine masked the call block before
     // it landed (dispatch reads the same shape); this side stores the
@@ -272,12 +294,41 @@ export async function systool(
             'it in, a bare sys_ref names it, then attach that name.',
         )
     }
+    // A tools cell wired to an address changes WHAT A CALL DOES — and
+    // the change must wear its consequence and its history on the ack:
+    // code runs as a process, prose STEPS AS AN AGENT, and the entry it
+    // replaces is named (the poisoned-bash tape: "granting bash to the
+    // agent" rewrote the caller's OWN tools/bash onto the agent's prose
+    // prompt, the bare glimpse blessed it, and every later bash call
+    // stepped the prompt into a recursion tower that unwound in
+    // confabulated results). Read BEFORE the cell lands: the fold still
+    // holds the entry this set shadows.
+    let rewired = ''
+    if (at && args.key.startsWith('tools/')) {
+      const spoke = spoken(tape, at)
+      const nature =
+        spoke !== undefined && code(spoke)
+          ? 'code: a call RUNS it as a process'
+          : 'prose: a call STEPS it as an agent'
+      const prior = foldImage(tape, branch.tip).tools[args.key.slice('tools/'.length)]
+      const before =
+        prior?.at != null && String(prior.at) !== String(args.at)
+          ? `; it previously ran "${prior.at}" — this set re-aims the tool`
+          : ''
+      rewired = ` — ${nature}${before}`
+    }
     const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
     const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
-    // The reply states what the fold will see: bare of value AND address
-    // is a clearing; an address alone lays a live bare link — and a cell
-    // with an entry point states what stands at it, the binding-ack law.
-    if (value === null && !at) return `cleared ${args.key}`
+    // The reply states what the fold will see: a SAID absence with no
+    // address is a clearing — and a cleared tool wears its consequence,
+    // so an unmeant clear is visible at the act, not at the first call
+    // that meets a missing hand; an address alone lays a live bare link —
+    // and a cell with an entry point states what stands at it, the
+    // binding-ack law.
+    if (value === null && !at)
+      return args.key.startsWith('tools/')
+        ? `cleared ${args.key} — the tool is GONE from this line's table; sys_set("${args.key}", value) lays it anew`
+        : `cleared ${args.key}`
     // A system/ cell is LAW, not storage: its text joins the line's own
     // standing prompt from the very next step — a consequence the bare
     // "key → hash" ack hid (the stray-law tape: a model parked a filename
@@ -290,7 +341,7 @@ export async function systool(
     // here too, or a tool attached over a moved-on file lies from birth.
     const seam = at ? await freshNote(tape, sys.blobs, sys.peripheral, at) : ''
     return at
-      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}${law}${seam}`
+      ? `${args.key} → ${b.hash} — at "${args.at}": ${glimpse(tape, at)}${rewired}${law}${seam}`
       : `${args.key} → ${b.hash}${law}`
   }
 
@@ -370,10 +421,17 @@ export async function systool(
     // invitation to poll: blocks land at the act and a delivery wakes its
     // target, so a re-read inside the same turn shows nothing sooner.
     let status = ''
+    const proc = sys.running(given)
     if (sys.stepped(given)) {
       status = `[line "${given}" is LIVE — the machine steps it: blocks landing on its line wake it, and its replies arrive as messages; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
-    } else if (sys.running(given)) {
-      status = `[line "${given}" is LIVE — a process runs on it: sys_out(at, to: "${given}") writes into its stdin, each settled answer delivers as a message, and its exit delivers and closes the line; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
+    } else if (proc) {
+      // The OS identity rides the liveness statement: the peripheral
+      // runs the script under the RUN's name, so an outside ps by the
+      // source filename meets nothing and reads a live daemon as dead
+      // (the 409 tape: the false grave bred a rogue second instance).
+      status = `[line "${given}" is LIVE — a process runs on it${
+        proc.pid ? ` (OS pid ${proc.pid}; its argv wears the line's name "${given}", never the source file's)` : ''
+      }: sys_out(at, to: "${given}") writes into its stdin, each settled answer delivers as a message, and its exit delivers and closes the line; sys_kill("${given}") is its lawful end; WAITING IS ENDING YOUR TURN — never re-read in a loop]`
     } else if (tape.heads.has(given)) {
       status = `[line "${given}" is LIVE — it may still advance, and its delivery will arrive as a message; a re-read in this same turn shows nothing sooner]`
     } else if (tape.names.has(given)) {
@@ -428,67 +486,81 @@ export async function systool(
 
   if (name === 'sys_kill') {
     // Death is an act, never a shape: a reply without calls ends a TURN;
-    // this gesture ends a LIFE. It wears the KILL's name because a name
-    // is a magnet: the act was once called *end*, and every model's
-    // end-of-turn prior reached for it at every farewell (the gesture-tax
-    // tapes: seventeen bare ends in one run) — no prior finishes a reply
-    // with "kill", and Unix taught every model what kill(name) does. The
-    // reader stays charitable for the stray reach: BARE, the gesture says
-    // "I am done" — an endable line ends its life (the close runs behind
-    // its mailbox, the closing ref binds the name to the newest reply,
-    // the head retires); a called tool ends its call alone; the root —
-    // wiring, not content — has no life to end and NO TURN TO TERMINATE:
-    // its bare gesture is only the ratification of covered mail, the one
-    // silence a processor that cannot emit an empty completion can still
-    // say (the mute-ratify tape: four no-op bash calls and a delivered
-    // monologue about "answering with silence", for want of a sayable
-    // act). The silence law holds in gesture form too: done-ness never
-    // buries an ask — and with nothing to ratify the gesture is a no-op
-    // that TEACHES instead of ending the turn: rewarding it acked every
-    // farewell as "done" and trained a terminator no law has.
+    // this gesture ends a LIFE — and only BY NAME, one's own included.
+    // It wears the KILL's name because a name is a magnet: the act was
+    // once called *end*, and every model's end-of-turn prior reached for
+    // it at every farewell (the gesture-tax tapes: seventeen bare ends
+    // in one run) — no prior finishes a reply with "kill", and Unix
+    // taught every model what kill(name) does. BARE, the gesture is the
+    // EMPTY REPLY in sayable form on EVERY stepped line — ratify covered
+    // mail, consume settlements, teach otherwise — never a death: the
+    // machine itself teaches the bare gesture as ratification vocabulary
+    // (the [mail] vector, the seed), and while bare-on-an-agent still
+    // meant suicide, a chat agent with nothing to say over a bridge
+    // announcement reached for the ratify word and DIED, its bridge
+    // delivering into a grave from then on (the suicide tape). One
+    // gesture, one meaning — which line you stand on changes nothing.
     if (args.name == null || args.name === '') {
       const line = branch.name
-      if (line === sys.root) {
-        const state = sys.ratify(branch)
-        if (state === 'open')
-          return (
-            'nothing killed: the mail below still stands unanswered, and done-ness never buries ' +
-            'an ask — answer it now; once a reply of yours stands over the mail, this same bare ' +
-            'gesture ratifies it. The root line itself is the machine and never dies.'
-          )
-        // The gesture IS the empty reply, in sayable form — lawful exactly
-        // where the empty reply would ratify: covered mail stands, and this
-        // turn laid no words of its own (the mute-ratify tape). Anywhere
-        // else it is the end-of-turn prior reaching for a terminator, and a
-        // terminator must never be REWARDED: the old ack said "read as:
-        // done — this turn ends here" and ended the turn — the machine
-        // itself taught the habit of a bare kill as every farewell (the
-        // terminator tapes). Now the ack teaches, the turn runs on, and
-        // the reply — or nothing more — ends it by itself.
-        if (state === 'covered') {
-          sys.done(branch)
-          return 'RATIFIED — the standing reply stays the one answer: nothing new lands, the covered mail is consumed. The root line lives on.'
-        }
-        return (
-          'nothing killed, nothing to ratify — ' +
-          (state === 'spoke'
-            ? 'the reply you laid this turn already answers the mail and stands on its own. '
-            : 'no covered mail stands. ') +
-          'A turn is NEVER ended by a gesture: a reply without tool calls is the ending, all by ' +
-          'itself. Drop the habit — bare sys_kill is only the ratification of mail an EARLIER ' +
-          'reply of yours already covers, said when you have nothing new to say (the [mail] ' +
-          'vector names that moment). This call changed nothing.'
-        )
-      }
       if (!line || by !== line) {
         // A called tool's step: its "done" ends the call — the reply
         // already laid merges back to the caller as the result.
         sys.done(branch)
         return 'done — this call ends here; the reply already laid merges back to the caller as its result.'
       }
-      sys.end(line)
-      sys.done(branch)
-      return `ending — this turn is line "${line}"'s last: the final reply still delivers, then the line closes and its name binds the finished work`
+      const state = sys.ratify(branch)
+      // The endnote names the lawful death where death was reached for:
+      // the root never dies; any other line dies by its own name.
+      const lives =
+        line === sys.root
+          ? 'The root line itself is the machine and never dies.'
+          : `This line lives on — a life ends only by name: sys_kill(name: "${line}") is this line's own lawful ending.`
+      if (state === 'open')
+        return (
+          'nothing killed: the mail below still stands unanswered, and done-ness never buries ' +
+          'an ask — answer it now; once a reply of yours stands over the mail, this same bare ' +
+          `gesture ratifies it. ${lives}`
+        )
+      // The gesture IS the empty reply, in sayable form — lawful exactly
+      // where the empty reply would ratify: the turn OPENED over covered
+      // mail, the very state the vector offered the gesture for. Words
+      // narrated beside it change nothing — they stand over the same
+      // span and are the ratified answer themselves; reading the turn's
+      // VOICE instead of the mail once turned every narrated gesture
+      // into a fault the model could not escape (the
+      // narrated-ratification tape: five identical faults, three filler
+      // replies, and a model promising "I will not describe the
+      // ratification" while describing it). Elsewhere the gesture is
+      // the end-of-turn prior reaching for a terminator, and a
+      // terminator must never be REWARDED: the ack teaches, the turn
+      // runs on, and the reply — or nothing more — ends it by itself.
+      if (state === 'covered') {
+        sys.done(branch)
+        return `RATIFIED — the standing words stay the one answer: nothing further lands, the covered mail is consumed. ${lives}`
+      }
+      if (state === 'settled') {
+        // A settlement is a report, not an ask — the gesture consumes
+        // it the way the empty reply would: seen, needing no answer,
+        // nothing lands (the waiting-tax tape: seven "waiting" replies
+        // bought only because a finished-work notice demanded words).
+        sys.done(branch)
+        return `consumed — the process reports below needed no answer: nothing lands, the mail is seen. ${lives}`
+      }
+      // The fault names the mending act EXACTLY: "an EARLIER reply of
+      // yours already covers" read as "my reply a moment ago" and the
+      // model repeated the very gesture into the very same fault (the
+      // narrated-ratification tape) — the way out is stated as the one
+      // act it is: end the turn.
+      return (
+        'nothing killed, nothing to ratify — ' +
+        (state === 'spoke'
+          ? 'your own words this turn already stand over the mail and settle it when this turn ends. '
+          : 'no mail stands under this line\'s words. ') +
+        'A turn is NEVER ended by a gesture: end it by replying without tool calls — or by ' +
+        'nothing more at all. The bare gesture ratifies only when a turn OPENS over mail an ' +
+        'earlier turn\'s reply already covers (the [mail] vector names that moment). This call ' +
+        `changed nothing. ${lives}`
+      )
     }
     const target = String(args.name)
     if (target === sys.root)
@@ -513,6 +585,14 @@ export async function systool(
           [...tape.heads.keys()].filter((n) => sys.stepped(n)).join(', ') || '(none)'
         }; processes running: ${[...tape.runs.keys()].join(', ') || '(none)'}.`,
       )
+    }
+    if (target === branch.name && by === target) {
+      // The explicit suicide — the ONE way a line ends itself: the close
+      // runs behind the mailbox, so the turn's final reply still lands
+      // and delivers before the closing ref binds the name to it.
+      sys.end(target)
+      sys.done(branch)
+      return `ending — this turn is line "${target}"'s last: the final reply still delivers, then the line closes and its name binds the finished work`
     }
     sys.end(target)
     return `killed "${target}" — its line closes and its name binds the finished work; the content stays on the tape, readable by name`
@@ -578,9 +658,28 @@ export async function systool(
     // Before it, a model minting a nudge for another line took the file
     // detour: write_file → sys_in → sys_out, three gestures for one phrase.
     const words = typeof args.text === 'string' && args.text ? String(args.text) : undefined
-    const addr = args.at != null && String(args.at) !== '' ? String(args.at) : undefined
-    if (words !== undefined && addr !== undefined)
-      fault('sys_out takes ONE source — "at" (a block on the tape) or "text" (new words) — never both')
+    let addr = args.at != null && String(args.at) !== '' ? String(args.at) : undefined
+    let target = typeof args.to === 'string' && args.to ? String(args.to) : undefined
+    // THE AIMING WORD, read totally: `at` is the machine's universal
+    // "the block this gesture reads" — but a model SAYING words aims at
+    // the LINE, and fills the most salient slot with the destination
+    // (the eleven-fault tape: at:"tg-berry", text, to:"tg-berry" eleven
+    // times, the doc re-read aloud three times between faults, then a
+    // whole FIFO redesign built only to avoid this gesture). And a
+    // teaching fault is not enough: the second spree passed junk in
+    // `at` seven more times against a fault that spelled the exact
+    // mending call — "dropping at" said aloud, `at` emitted again; some
+    // processors cannot omit a parameter once said. text + to is a
+    // COMPLETE call: words and their destination. Whatever rides in
+    // `at` beside them is an echo — the destination restated, or junk —
+    // never a second source: it is ignored, and the ack says so.
+    let stray = ''
+    if (words !== undefined && addr !== undefined) {
+      if (target === undefined && tape.heads.has(addr)) target = addr
+      else if (target !== undefined && addr !== target)
+        stray = ' (the stray "at" was ignored — "text" was the one source)'
+      addr = undefined
+    }
     if (words === undefined && addr === undefined)
       // The ack invariant holds for faults too: state what was received. A
       // model that PASSED text: "" reads "needs a source" as a broken
@@ -591,32 +690,43 @@ export async function systool(
           ? 'sys_out with empty "text" says nothing — pass the words themselves; a line is never nudged by an empty write, and a process line ends by sys_kill(name)'
           : 'sys_out needs a source — "at" names a block on the tape; "text" carries new words that exist nowhere on it yet',
       )
-    if (typeof args.to !== 'string' || !args.to)
+    if (!target)
       fault(
         'sys_out needs "to" — a peripheral address, or a living line\'s name to write into it. To look at content, use sys_read.',
       )
     // A living line is an address too — discriminated by the head table
     // (shape, never content), and the line reading wins: a line's name is
     // chosen at spawn, a file path merely typed.
-    const line = tape.heads.has(args.to)
-    if (line && branch.name === args.to)
-      fault(`"${args.to}" is this very line — to put words here, say them`)
+    const line = tape.heads.has(target)
+    if (line && branch.name === target)
+      fault(`"${target}" is this very line — to put words here, say them`)
     if (words !== undefined) {
       if (line) {
         // New words land as the line's own input — a plain user block, the
         // same shape the port lands a user's words in; the wake schedules
         // the reader. Redacted at the boundary where text becomes a block.
         const said = sys.redact(words)
-        new Branch(tape, tape.heads.get(args.to), args.to).append('user', said, by)
-        sys.wake(args.to)
-        return `${utf8Encode(said).length} bytes said → line "${args.to}"; whatever reads the line receives it`
+        new Branch(tape, tape.heads.get(target), target).append('user', said, by)
+        sys.wake(target)
+        // The ack states the SHAPE the pipe will carry, not only the
+        // count: to a line-reading process a multi-line write is several
+        // inputs, and "N bytes said" hid that a two-paragraph message
+        // arrived as two commands — the second one silently eaten by the
+        // process's own protocol (the split-paragraph tape: half a reply
+        // never reached the bridged user, and nobody said so).
+        const lines = said.split('\n').length
+        const shape =
+          lines > 1 && sys.running(target)
+            ? `${utf8Encode(said).length} bytes in ${lines} lines said → line "${target}" — a process reads its stdin line by line: each line arrives as its own input`
+            : `${utf8Encode(said).length} bytes said → line "${target}"; whatever reads the line receives it`
+        return `${shape}${stray}`
       }
-      return `${await sys.peripheral.store(args.to, toBase64(utf8Encode(words)))} bytes out → ${args.to}`
+      return `${await sys.peripheral.store(target, toBase64(utf8Encode(words)))} bytes out → ${target}${stray}`
     }
-    const hash = resolve(tape, String(args.at), branch.tip)
+    const hash = resolve(tape, String(addr), branch.tip)
     if (!hash)
       fault(
-        `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; to say NEW words to a line, pass "text" instead of "at"`,
+        `nothing named "${addr}" — pass a durable name, a cell key, or a block hash; to say NEW words to a line, pass "text" instead of "at"`,
       )
     const b = tape.get(hash)!
     // A block onto a line is a QUOTING merge — the tape carries the
@@ -625,16 +735,16 @@ export async function systool(
     // schedules it — an observer at the act).
     if (line) {
       const text = spoken(tape, hash) ?? stringify(b.payload)
-      new Branch(tape, tape.heads.get(args.to), args.to).merge('user', { head: `[${by}]` }, by, hash)
-      sys.wake(args.to)
-      return `${utf8Encode(text).length} bytes → line "${args.to}" as a quoting block; whatever reads the line receives it`
+      new Branch(tape, tape.heads.get(target), target).merge('user', { head: `[${by}]` }, by, hash)
+      sys.wake(target)
+      return `${utf8Encode(text).length} bytes → line "${target}" as a quoting block; whatever reads the line receives it`
     }
     const data =
       b.type === 'data'
         ? sys.blobs.load(String(b.payload?.blob ?? ''))
         : toBase64(utf8Encode(stringify(b.payload)))
     if (data === undefined) fault(`blob of ${b.hash} is missing from the blob store`)
-    return `${await sys.peripheral.store(args.to, data)} bytes out → ${args.to}`
+    return `${await sys.peripheral.store(target, data)} bytes out → ${target}`
   }
 
   return fault(`unknown systool ${name}`)

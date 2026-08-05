@@ -23,6 +23,7 @@ import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
+import { chunkHead } from '../core/protocol.ts'
 import { Branch, Tape } from '../core/tape.ts'
 import { call, exec, script, until } from './lib.ts'
 
@@ -439,6 +440,20 @@ mkdirSync(work, { recursive: true })
       ],
     ],
     [
+      'shape it',
+      [
+        { text: '', calls: [call('pd8', 'sys_out', { text: 'first line\n\nthird line', to: 'listener' })] },
+        { text: 'shaped', calls: [] },
+      ],
+    ],
+    [
+      'twin it',
+      [
+        { text: '', calls: [call('pd9', 'sys_spawn', { at: 'text/hush', name: 'listener' })] },
+        { text: 'twinned', calls: [] },
+      ],
+    ],
+    [
       'wrap up',
       [
         {
@@ -486,6 +501,25 @@ mkdirSync(work, { recursive: true })
     /spawned "listener" from assistant by berry: "#!\/bin\/sh[^]*— a process on the peripheral, on its own line/,
   )
   assert.match(String(pd2.payload.output), /writes into its stdin/)
+  // The OS identity rides the birth ack: the peripheral runs the script
+  // under the RUN's name, and a ps by the source filename meets nothing
+  // — a model once read that empty answer as death and launched a rogue
+  // second poller against its own live daemon (the 409 tape).
+  assert.match(
+    String(pd2.payload.output),
+    /OS pid \d+ — its argv wears the name "listener", never the source file's; sys_kill\("listener"\) is its lawful end/,
+    'the birth ack states the OS identity — the false-grave class is dead at the act',
+  )
+  // The OPENING rides the birth ack, in the peripheral's own words (the
+  // one spelling the died fault also quotes): "no args arrived" is read
+  // at the spawn, never first learned from the corpse (the argless-spawn
+  // tape: three identical spawns, each omitting args, each learning it
+  // only from exit 2).
+  assert.match(
+    String(pd2.payload.output),
+    /no args arrived — argv past the script is empty/,
+    'the birth ack states the opening the process will see',
+  )
 
   // A silent clean exit delivers plain text — never a quote of the seed.
   await until(() => ptape.blocks.some((b) => b.type === 'user' && b.by === 'hush'), 'the silent exit delivers')
@@ -502,7 +536,7 @@ mkdirSync(work, { recursive: true })
   pm.root.append('user', 'ping it', 'user')
   await pm.turn()
   await until(
-    () => ptape.blocks.some((b) => b.type === 'user' && b.by === 'listener' && b.payload?.head === '[listener]'),
+    () => ptape.blocks.some((b) => b.type === 'user' && b.by === 'listener' && b.payload?.head === chunkHead('listener')),
     "the daemon's answer delivers",
   )
   const ldel = ptape.blocks.find((b) => b.type === 'user' && b.by === 'listener')!
@@ -516,12 +550,61 @@ mkdirSync(work, { recursive: true })
   )
   assert.ok(ptape.heads.has('listener') && ptape.runs.has('listener'), 'an answer ends no life — the daemon waits on')
 
+  // The shape of the write: a multi-line text into a process line acks
+  // the LINE COUNT — to a line-reading process it is several inputs, and
+  // "N bytes said" hid that a two-paragraph message arrived as two
+  // commands, the second silently eaten by the process's own protocol
+  // (the split-paragraph tape: half a reply never reached the bridged
+  // user, and nobody said so).
+  pm.root.append('user', 'shape it', 'user')
+  await pm.turn()
+  const pd8 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd8')!
+  assert.match(
+    String(pd8.payload.output),
+    /in 3 lines said → line "listener" — a process reads its stdin line by line/,
+    'the ack states the shape the pipe will carry, not only the count',
+  )
+  // And the pipe proves the shape: the process answered LINE BY LINE.
+  await until(
+    () =>
+      [...ptape.chain(ptape.heads.get('listener')!)].some(
+        (b) => b.type === 'assistant' && /heard:third line/.test(String(b.payload)),
+      ),
+    'the multi-line write reached the daemon as separate lines',
+  )
+
+  // A qualified birth name states its cause — the living holder: silently
+  // renamed, the spawner believes the old line dead and stacks a second
+  // run against the first's port and state (the twin-bridge tape: a
+  // mis-parsing bridge stayed alive holding its port, the fresh spawn
+  // qualified without a word, died on "Address already in use", and the
+  // model explained the corpse with PID-namespace fiction).
+  pm.root.append('user', 'twin it', 'user')
+  await pm.turn()
+  const pd9 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd9')!
+  assert.match(
+    String(pd9.payload.output),
+    /^spawned "listener@/,
+    'the living name is untouchable — the fresh run wears the qualified name',
+  )
+  assert.match(
+    String(pd9.payload.output),
+    /"listener" is a LIVING line[^]*sys_kill\("listener"\) ends the live holder/,
+    'the qualification states its cause and the mending act',
+  )
+  assert.ok(ptape.heads.has('listener') && ptape.runs.has('listener'), 'the live holder is untouched by the twin')
+
   // The kill: sys_read states the process law, sys_kill is the lawful end.
   pm.root.append('user', 'wrap up', 'user')
   await pm.turn()
   const pd6 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd6')!
   assert.match(String(pd6.payload.output), /a process runs on it/)
   assert.match(String(pd6.payload.output), /sys_out\(at, to: "listener"\) writes into its stdin/)
+  assert.match(
+    String(pd6.payload.output),
+    /OS pid \d+; its argv wears the line's name "listener", never the source file's/,
+    'the liveness read states the OS identity too — every look tells the same truth',
+  )
   const pd7 = ptape.blocks.find((b) => b.type === 'result' && b.payload?.id === 'pd7')!
   assert.match(String(pd7.payload.output), /killed "listener" — the process dies/)
   await until(
@@ -539,7 +622,7 @@ mkdirSync(work, { recursive: true })
   )
   assert.match(
     String(ptape.get(ptape.names.get('listener')!)!.payload),
-    /heard:ping-1/,
+    /heard:third line/,
     'the closing ref re-binds the name to the finished work',
   )
   assert.equal(ptape.runs.size, 0, 'the leash clears with the delivery')

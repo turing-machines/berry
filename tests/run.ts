@@ -19,6 +19,7 @@ const suites = [
   'display',
   'recall',
   'voice',
+  'provider',
   'hygiene',
 ]
 

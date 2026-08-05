@@ -2,7 +2,7 @@ import type { Block, Hash } from './block.ts'
 import { fault } from './fault.ts'
 import { binding, closes, code, imageAt, input } from './image.ts'
 import { SETTLE_MS, type Args, type Defer, type Peripheral, type Pipe, type Redactor } from './ports.ts'
-import { exitEnvelope, type Exit } from './protocol.ts'
+import { chunkHead, exitEnvelope, type Exit } from './protocol.ts'
 import { bornTo } from './spawn.ts'
 import { Branch, type Tape } from './tape.ts'
 import { opens, quoteText, spoken, stringify, unseen, type Budgets } from './view.ts'
@@ -138,6 +138,17 @@ export class Runs {
     return this.byName.has(name)
   }
 
+  /**
+   * A live run's OS identity — what an outside look actually meets: the
+   * peripheral materializes the script under the RUN's name, so the pid
+   * is the one honest handle for ps/kill -0 priors (the 409 tape: a
+   * ps-grep by the source filename read a live daemon as dead).
+   */
+  info(name: string): { pid?: number } | undefined {
+    const run = this.byName.get(name)
+    return run ? { pid: run.pipe?.pid } : undefined
+  }
+
   /** Room for one more detached run — checked before any register is touched. */
   admit(): void {
     const detached = [...this.live].filter((r) => r.detached).length
@@ -161,11 +172,11 @@ export class Runs {
     by: string
     /** The spawn named its delivery target: stream every settled chunk. */
     stream?: boolean
-  }): void {
+  }): { pid?: number; how?: string } {
     const branch = new Branch(this.d.tape, r.site, r.name)
     this.d.tape.setRun(r.name, r.site)
     r.caller.append('ref', { name: r.name, at: r.site }, r.by)
-    this.open({
+    const run = this.open({
       name: r.name,
       given: r.given,
       owner: r.name,
@@ -177,6 +188,7 @@ export class Runs {
       detached: true,
       stream: r.stream,
     })
+    return { pid: run.pipe?.pid, how: run.pipe?.how }
   }
 
   /**
@@ -535,12 +547,12 @@ export class Runs {
               run.frame = this.d.defer(SETTLE_MS, () => {
                 run.frame = undefined
                 if (!run.exited && !run.ended && !run.flood)
-                  this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, run.frameAt!)
+                  this.d.land(this.d.route(run.site), { head: chunkHead(name) }, name, run.frameAt!)
               })
             }
           } else if (run.detached && run.owed && run.name) {
             run.owed = false
-            this.d.land(this.d.route(run.site), { head: `[${run.name}]` }, run.name, b.hash)
+            this.d.land(this.d.route(run.site), { head: chunkHead(run.name) }, run.name, b.hash)
           } else if (run.detached && run.name && run.chunks === 1) {
             // The ANNOUNCEMENT: the first settled words of a run that
             // keeps running deliver — a daemon's "ready" reaches its
@@ -552,7 +564,7 @@ export class Runs {
             const at = b.hash
             run.announce = this.d.defer(SETTLE_MS, () => {
               if (!run.exited && !run.ended && !run.flood)
-                this.d.land(this.d.route(run.site), { head: `[${name}]` }, name, at)
+                this.d.land(this.d.route(run.site), { head: chunkHead(name) }, name, at)
             })
           }
         } catch {

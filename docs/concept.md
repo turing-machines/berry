@@ -383,7 +383,14 @@ text cannot install itself: a fetched page, a written schema, a said script
 are output until an explicit act — `sys_set` or `sys_ref` — binds them. The
 driver keeps the channel structural: a provider response already separates
 text from tool calls, so acts enter at the boundary, never by scanning
-content. Every cell's provenance records who set it. What this does not buy:
+content. The same boundary refuses a completion the provider PROVABLY
+mangled — a finish reason claiming a tool call that never arrived, or a
+family's native tool markup leaked into the content — as wire weather: a
+resample heals a stochastic template break, where landing it would write
+hallucinated breakage onto the eternal tape as the line's own final words
+(the mangled-completion tape: a leaked `</invoke>` husk ended the turn and
+the session died staring at it). Every cell's provenance records who set
+it. What this does not buy:
 a model holding `sys_set` while reading hostile text can still be talked into
 calling it — the confused deputy; reading untrusted content with a narrowed
 image is policy above the waist.
@@ -402,11 +409,11 @@ instrument — content on the tape, never core.
 |---|---|---|
 | `sys_ref(name, at?)` | Binds a durable name to a block; bare, it names the newest block its caller produced. | How is anything kept? A name outlives the window. |
 | `sys_read(at, depth?, from?)` | Returns block content or a walk of its history, paged. | How is anything recovered? Any block, however far outside the window. |
-| `sys_set(key, value?, at?)` | Lays one cell; no value clears the key; `at` alone is a bare link. The `secret/<NAME>` region is the environment's door: the machine moves the value OFF the record before the call block lands — the tape keeps only the counting mark (`[$NAME: 46 chars redacted]` — evidence that many live chars stood there, never a placeholder), `$NAME` stands in the environment of every call and process, and any window of the value redacts wherever it later appears. | How does the fixed part change? The one path from output back into the image — and the one door a secret enters by. |
+| `sys_set(key, value?, at?)` | Lays one cell; a SAID absence (`value: null`, or the provider-forced `""`/`{}`) clears the key — a call naming neither value nor address is a touch, not a write, and faults with the three lawful acts (read, amend, clear), because reading a bare key as a clear amputates silently (the amputation tape: a model touched `tools/edit_file` meaning to look at its own hand, the machine took the hand off, and the model rewrote whole files for the rest of the session never noticing); `at` alone is a bare link. The `secret/<NAME>` region is the environment's door: the machine moves the value OFF the record before the call block lands — the tape keeps only the counting mark (`[$NAME: 46 chars redacted]` — evidence that many live chars stood there, never a placeholder), `$NAME` stands in the environment of every call and process, and any window of the value redacts wherever it later appears. | How does the fixed part change? The one path from output back into the image — and the one door a secret enters by. |
 | `sys_spawn(at, args?, name?, deliver?, tools?, proof?)` | Runs whatever lies at an address, detached, on a named line: code as a process, prose as a stepped line (§10); each reply delivers as a message (omitted — the spawner's line; `none` — silence; `"here"` or a living line's name — there, and NAMING a target subscribes it to a process: every settled output streams as a message, the push channel a daemon is built on). `tools` grants a born agent names from the caller's OWN table, atomically at birth — the ack states the table it was born with. `proof` hands the callee its finish line — the covenant §10 states. | How does a step begin without a caller waiting? |
-| `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. Bare, the gesture stays charitably read: an endable line ends its life at this turn — the final reply still delivers; a called tool's bare gesture ends its call alone; on the ROOT, which no gesture ends (the reset vector must keep naming a steppable line), it is the EMPTY REPLY in sayable form — lawful exactly where the empty reply would ratify: covered mail stands and this turn laid no words of its own — there it acks RATIFIED and ends the turn. Anywhere else it is a no-op that TEACHES — over an open ask it points back at the ask (done-ness never buries an ask, the silence law in gesture form), over the turn's own fresh reply it names the reply as what answers — and the turn RUNS ON: a reply without calls is the one ending, all by itself, and the bare gesture is never rewarded as a terminator (rewarding it once trained a farewell habit no law has). | How does a life end? Only by an act — silence is waiting, never death. |
+| `sys_kill(name?)` | Kills a line: a stepped one closes behind its mailbox — the closing ref binds its name to the finished work, the head retires; a running process dies, its exit delivering and closing; killing the already-dead acks idempotently — a fault would only teach a model to retry the gesture. It wears the KILL's name because a name is a magnet: the act was once called *end*, and every end-of-turn prior reached for it at every farewell — no prior finishes a reply with "kill", and Unix taught every model what kill(name) does. A life ends only BY NAME — a line's own included: sys_kill(name: "&lt;self&gt;") is the one lawful suicide, its final reply still delivering before the line closes. BARE, the gesture is the EMPTY REPLY in sayable form on EVERY stepped line, never a death: judged against the TURN'S ENTRY charge — the very state the [mail] vector spoke from, so the vector's offer and the gesture's law cannot diverge — it ratifies mail the turn OPENED already covered (words narrated beside the gesture change nothing: they stand over the same span and are themselves the ratified answer — reading the turn's VOICE instead once turned every narrated gesture into an inescapable fault, five identical on the narrated-ratification tape), consumes settlement-only mail, and otherwise is a no-op that TEACHES — over an open ask it points back at the ask (done-ness never buries an ask, the silence law in gesture form), over mail only this turn's own words cover it names the one ending: end the turn — and the turn RUNS ON: a reply without calls is the one ending, all by itself. One gesture, one meaning, whichever line it is said on: the machine itself teaches the bare gesture as ratification vocabulary (the [mail] vector, the seed), and while bare-on-an-agent still meant suicide, a chat agent with nothing to say reached for the ratify word and died (the suicide tape). A called tool's bare gesture ends its call alone; the bare gesture is never rewarded as a terminator (rewarding a turn-ending gesture around a mere announcement once trained a farewell habit no law has — the ratification turn rewards no announcement: the covering reply already stood when the turn began). | How does a life end? Only by an act — silence is waiting, never death. |
 | `sys_in(from, media?)` | Brings bytes in: appends a data block referencing the bytes at a peripheral address. | How do bytes get onto the tape without passing through a model? |
-| `sys_out(at\|text, to)` | Writes content out to a peripheral address — or into a living line: `to` naming one lands it there as input, and whatever reads the line receives it. One source per call: `at` for a block on the tape (landed as a quote), `text` for new words that exist nowhere yet (landed inline — the anti-copy law's own clause). | How does content leave the tape, equally outside any context? |
+| `sys_out(at\|text, to)` | Writes content out to a peripheral address — or into a living line: `to` naming one lands it there as input, and whatever reads the line receives it. One source per call: `at` for a block on the tape (landed as a quote), `text` for new words that exist nowhere yet (landed inline — the anti-copy law's own clause). The reader is total over the aiming prior: `text`+`to` is a complete call, and whatever rides in `at` beside them — the destination restated, or an echo a processor cannot drop — is ignored and said so in the ack; `at` alone naming a living line while `to` is silent reads as the destination (the eleven-fault tape: a model aims its words AT the line, and no teaching text unteaches a parameter a provider re-emits). | How does content leave the tape, equally outside any context? |
 
 The call itself is not a systool — a CPU has no instruction named CALL's
 name: invocation is the step. Within one response, systools run first, in
@@ -604,12 +611,20 @@ the mail stays unseen and returns at the next wake, so a flaky
 processor's empty reply can never bury an ask; the same silence over
 mail whose answer already stands above it ratifies the standing reply,
 and nothing lands — no double answer, no lost ask. And FRESHNESS AT
-LANDING: a turn-ending reply composed while new input was landing
-answers a window that no longer ends the conversation — the reader
-would watch the machine answer yesterday's word — so it lands nowhere;
-the step reruns over the refolded view and one fresh reply answers
-everything standing (mid-work narration still lands — only the ending
-must be current). The operator holds a cancel: interrupting a line
+LANDING, for the WHOLE step: a completion composed while an outside
+word was landing acted on a world that is gone. An ending would answer
+yesterday's word — the reader watching the machine answer what nobody
+asked anymore; an ACT is worse — it would run past a standing word
+that may forbid it (the countermanded-spawn tape: the user's all-caps
+"spawn nothing" landed mid-completion, the machine ran the very spawn
+that completion carried, and the model's announcement of it landed
+above the ban, reading as defiance). Nothing of a stale step lands or
+runs — no words, no calls; the step reruns over the refolded view,
+which now holds the word. Only outside words stale a step: the
+machine's own routed envelopes and settlements never do — the machine
+does not interrupt itself. A corollary: a COVERED span is always mail
+the covering reply's window actually held — a reply can no longer
+stand blind over an ask it never saw. The operator holds a cancel: interrupting a line
 aborts its in-flight step and the turn dies as the machine's own
 lawful refusal — the trace lands as a block, the mail is consumed by
 the operator's word, and the line waits for fresh input. The design
@@ -699,8 +714,18 @@ closing ref is the tip's child, invisible to a backward walk, and a reader
 told "done" only once can misread it once and then wait forever. Naming
 reads the caller's intent and never faults: only a LIVING line's name is
 untouchable — it is qualified with the site, and the ack states the name
-that stands — while a closed line's durable name re-binds: the respawn is
-the name's next incarnation, the same law every ref lives by.
+that stands AND its cause, the living holder (silently renamed, the
+spawner believes the old line dead and stacks a second run against the
+first's port and state — the twin-bridge tape: a mis-parsing bridge kept
+its port, the fresh spawn qualified without a word, died on "Address
+already in use", and the model explained the corpse with PID-namespace
+fiction) — while a closed line's durable name re-binds: the respawn is
+the name's next incarnation, the same law every ref lives by. A process
+birth also states its OPENING in the peripheral's own words (`Pipe.how`,
+the one spelling the died fault quotes): "no args arrived" is read at
+the spawn, never first learned from the corpse (the argless-spawn tape:
+three identical spawns, each omitting args, each learning it only from
+exit 2).
 
 **The proof covenant.** `sys_spawn` may hand the callee its finish line —
 `proof`: an address the machine ITSELF runs at the line's closing. "Done"

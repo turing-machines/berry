@@ -147,6 +147,16 @@ mkdirSync(work, { recursive: true })
         call('cc5', 'sys_ref', { name: 'text/x', at: 'system/berry' }),
       ],
     },
+    {
+      text: '',
+      calls: [
+        // A tools cell wired to an address states WHAT A CALL DOES —
+        // prose steps as an agent, code runs as a process — and a
+        // re-aim names the entry it replaces (the poisoned-bash tape).
+        call('cc6', 'sys_set', { key: 'tools/probe', at: 'text/x' }),
+        call('cc7', 'sys_set', { key: 'tools/probe', at: 'text/sh' }),
+      ],
+    },
     { text: 'done', calls: [] },
   ])
   const cmodel: Model = {
@@ -165,6 +175,8 @@ mkdirSync(work, { recursive: true })
   cm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   cm.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
   cm.root.append('set', { key: 'tools/sys_set', value: { description: 'set' } }, 'core')
+  const csh = cm.root.append('assistant', '#!/bin/sh\necho hi', 'berry')
+  cm.root.append('ref', { name: 'text/sh', at: csh.hash }, 'berry')
   cm.root.append('user', 'try the mistaken repairs', 'user')
   await cm.turn()
   const cc2 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc2')!
@@ -186,6 +198,21 @@ mkdirSync(work, { recursive: true })
   )
   const cc5 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc5')!
   assert.notEqual(cc5.payload.fault, true, 'an already-bound name re-binds — the lawful amendment stays open')
+  // The ack of a wired tools cell wears the CONSEQUENCE and the history:
+  // what a call now does, and what entry this set replaced.
+  const cc6 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc6')!
+  assert.match(
+    String(cc6.payload.output),
+    /prose: a call STEPS it as an agent/,
+    'a prose entry names its nature at the act — the poisoned-bash class is visible where it starts',
+  )
+  const cc7 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cc7')!
+  assert.match(String(cc7.payload.output), /code: a call RUNS it as a process/, 'a code entry names its nature')
+  assert.match(
+    String(cc7.payload.output),
+    /it previously ran "text\/x" — this set re-aims the tool/,
+    'a re-aim names the entry it replaces — a working tool never silently changes hands',
+  )
 }
 
 // ── sys_out speaks: "text" is the inline source — no file minted for a nudge ─
@@ -213,6 +240,11 @@ mkdirSync(work, { recursive: true })
         call('os3', 'sys_out', { text: 'to the workshop', to: 'nudge-note.txt' }),
         call('os4', 'sys_out', { at: 'system/berry', text: 'both', to: 'echoer' }),
         call('os5', 'sys_out', { to: 'echoer' }),
+        // The aiming prior (the eleven-fault tape): a model SAYING words
+        // aims `at` the line — the destination restated is never a
+        // second source, with `to` and without it.
+        call('os6', 'sys_out', { at: 'echoer', text: 'aimed with to', to: 'echoer' }),
+        call('os7', 'sys_out', { at: 'echoer', text: 'aimed bare' }),
       ],
     },
     { text: 'sent', calls: [] },
@@ -258,12 +290,35 @@ mkdirSync(work, { recursive: true })
     'to the workshop',
     'the same source writes bytes out — one gesture, both destinations',
   )
+  // text + to is a COMPLETE call: junk in `at` is an echo some
+  // processors cannot drop (the second spree: seven faults against a
+  // teaching text that spelled the exact call) — ignored, said so.
   const os4 = ot.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'os4')!
-  assert.equal(os4.payload.fault, true, 'two sources refuse')
-  assert.match(String(os4.payload.output), /ONE source/)
+  assert.notEqual(os4.payload.fault, true, 'a stray "at" beside text+to never refuses')
+  assert.match(
+    String(os4.payload.output),
+    /the stray "at" was ignored — "text" was the one source/,
+    'the ack names the echo — reading charity never masks silently',
+  )
+  assert.ok(
+    ot.blocks.some((b) => b.type === 'user' && b.by === 'berry' && b.payload === 'both'),
+    'the words land despite the echo — the two-source fault class is dead',
+  )
   const os5 = ot.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'os5')!
   assert.equal(os5.payload.fault, true, 'no source refuses')
   assert.match(String(os5.payload.output), /needs a source/)
+  // The destination restated is not a second source — with `to` and bare.
+  for (const [id, words] of [
+    ['os6', 'aimed with to'],
+    ['os7', 'aimed bare'],
+  ] as const) {
+    const r = ot.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)!
+    assert.notEqual(r.payload.fault, true, `${id}: at naming the destination reads as the destination`)
+    assert.ok(
+      ot.blocks.some((b) => b.type === 'user' && b.by === 'berry' && b.payload === words),
+      `${id}: the aimed words land on the line — the eleven-fault class is dead`,
+    )
+  }
 }
 
 // ── the revision seam is STATED: sys_in notes a name still on the old bytes ──
@@ -527,10 +582,11 @@ mkdirSync(work, { recursive: true })
 // The terminator tapes: the root ended EVERY turn with sys_kill({}), and
 // the machine rewarded the habit — "read as: done — this turn ends here"
 // plus an ended turn taught a terminator no law has. The gesture is the
-// EMPTY REPLY in sayable form, lawful exactly where the empty reply
-// would ratify: covered mail stands and this turn laid no words of its
-// own. Anywhere else the ack teaches, the turn runs on, and the reply
-// ends it by itself.
+// EMPTY REPLY in sayable form, judged against the TURN'S ENTRY charge —
+// the state the [mail] vector spoke from: a turn that OPENED covered
+// ratifies, words beside the gesture or not; mail covered only by this
+// turn's own words is a terminator around an announcement — the ack
+// teaches, the turn runs on, and the reply ends it by itself.
 {
   const kfile = join(dir, 'terminator.jsonl')
   const kt = new Tape(
@@ -545,8 +601,8 @@ mkdirSync(work, { recursive: true })
     // The lesson did not end the turn — the loop runs on; the empty
     // reply is what ends it.
     { text: '', calls: [] },
-    // The lawful moment: covered mail, no words of this turn's own — the
-    // bare gesture alone ratifies and ends the turn (no further step).
+    // The lawful moment: the turn opens over covered mail — the bare
+    // gesture ratifies and ends the turn (no further step).
     { text: '', calls: [call('t2', 'sys_kill', {})] },
   ])
   const kmodel: Model = {
@@ -575,8 +631,8 @@ mkdirSync(work, { recursive: true })
   )
   assert.match(
     String((kres('t1').payload as any).output),
-    /the reply you laid this turn already answers the mail/,
-    'the ack names what actually answers',
+    /your own words this turn already stand over the mail and settle it when this turn ends/,
+    'the ack names what actually answers — and the one mending act: end the turn',
   )
   assert.ok(kt.heads.has('berry'), 'the root line lives on')
 
@@ -588,14 +644,140 @@ mkdirSync(work, { recursive: true })
   const t2 = kres('t2')
   assert.match(
     String((t2.payload as any).output),
-    /^RATIFIED — the standing reply stays the one answer/,
-    'over covered mail with no words of its own, the bare gesture ratifies',
+    /^RATIFIED — the standing words stay the one answer/,
+    'over covered mail, the bare gesture ratifies',
   )
   assert.ok(
     (kt.indexOf(kt.sawOf('berry')!) ?? -1) >= (kt.indexOf(covering.hash) ?? 0) - 1,
     'the ratifying turn consumed the covered span — the eye stands over it',
   )
   assert.throws(() => ksteps(), /script exhausted/, 'the ratify turn ended at the gesture — no extra step was begged')
+}
+
+// ── narrated ratification: words beside the gesture change nothing ──────────
+
+// The narrated-ratification tape: a ratification turn — covered mail, the
+// vector offering the gesture — met a model that narrates every act. Its
+// "the standing mail is already answered" rode the SAME completion as the
+// bare gesture, and the old law, reading the turn's VOICE instead of the
+// mail, faulted it: five identical faults, three filler replies, a model
+// promising "I will not describe the ratification" while describing it —
+// and every escape it tried was the same gesture into the same wall. The
+// gesture is judged against the turn's ENTRY charge — the very state the
+// vector spoke from: what opened covered ratifies, narrated or mute.
+{
+  const nfile = join(dir, 'narrated-ratify.jsonl')
+  const nt = new Tape(
+    new JsonlStore(nfile),
+    sha256,
+    new FsRegisterStore(nfile + '.regs'),
+    new FsBlobStore(nfile + '.blobs'),
+  )
+  const nsteps = script([
+    // The narrator's ratification: words AND the bare gesture, one step.
+    { text: 'the standing mail is already covered — nothing new to say', calls: [call('n1', 'sys_kill', {})] },
+  ])
+  const nmodel: Model = {
+    id: 'scripted',
+    async complete(): Promise<StepOutput> {
+      return nsteps()
+    },
+  }
+  const nm = new Machine({
+    tape: nt,
+    model: nmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  nm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  nm.root.append('set', { key: 'tools/sys_kill', value: { description: 'kill' } }, 'core')
+  // The ratify state as the machine builds it: unseen input already under
+  // the line's own standing reply when the turn begins.
+  nm.root.append('user', 'a delivery the reply above already covers', 'user')
+  nm.root.append('assistant', 'the standing reply covering it', 'berry')
+  await nm.turn()
+  const n1 = nt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'n1')!
+  assert.notEqual((n1.payload as any).fault, true, 'the narrated gesture is no fault')
+  assert.match(
+    String((n1.payload as any).output),
+    /^RATIFIED — the standing words stay the one answer/,
+    'words beside the gesture change nothing — the turn opened covered, and covered ratifies',
+  )
+  assert.throws(
+    () => nsteps(),
+    /script exhausted/,
+    'one completion did it — no fault loop, no filler reply begged',
+  )
+  const drained = nm.wake()
+  await drained
+  assert.ok(
+    !nt.blocks.some((b) => b.type === 'result' && (b.payload as any)?.fault === true),
+    'the whole exchange holds zero faults — the maze is unconstructible',
+  )
+}
+
+// ── a clearing must SAY the absence: a bare key never amputates ─────────────
+
+// The amputation tape: a model reached for sys_set("tools/edit_file")
+// meaning to look at its own hand, the machine read the missing value as
+// a clear, the ack said "cleared", and the model rewrote whole files for
+// the rest of the session never noticing the loss. A call naming neither
+// value nor address is a touch, not a write — it faults with the three
+// lawful acts; only the SAID absence (value: null) clears, and the
+// clearing ack wears the consequence.
+{
+  const afile = join(dir, 'amputation.jsonl')
+  const at = new Tape(
+    new JsonlStore(afile),
+    sha256,
+    new FsRegisterStore(afile + '.regs'),
+    new FsBlobStore(afile + '.blobs'),
+  )
+  const asteps = script([
+    { text: '', calls: [call('a1', 'sys_set', { key: 'tools/edit_file' })] },
+    { text: '', calls: [call('a2', 'sys_set', { key: 'tools/edit_file', value: null })] },
+    { text: 'done', calls: [] },
+  ])
+  let sawAfterTouch = false
+  let sawAfterClear = false
+  const amodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const names = ctx.tools.map((t) => t.name)
+      const step = asteps()
+      if (step.calls[0]?.id === 'a2') sawAfterTouch = names.includes('edit_file')
+      if (!step.calls.length) sawAfterClear = names.includes('edit_file')
+      return step
+    },
+  }
+  const am = new Machine({
+    tape: at,
+    model: amodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  am.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  am.root.append('set', { key: 'tools/sys_set', value: { description: 'set' } }, 'core')
+  am.root.append('set', { key: 'tools/edit_file', value: { description: 'edit a file' } }, 'core')
+  am.root.append('user', 'go', 'user')
+  await am.turn()
+  const ares = (id: string) => at.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)!
+  assert.equal((ares('a1').payload as any).fault, true, 'the bare touch is refused, never read as a clear')
+  assert.match(
+    String((ares('a1').payload as any).output),
+    /names neither a value nor an address[^]*sys_read\("tools\/edit_file"\)[^]*value: null/,
+    'the fault teaches the three lawful acts: read, amend, clear',
+  )
+  assert.ok(sawAfterTouch, 'the cell STANDS after the touch — the hand is not amputated')
+  assert.notEqual((ares('a2').payload as any).fault, true, 'the said absence clears')
+  assert.match(
+    String((ares('a2').payload as any).output),
+    /cleared tools\/edit_file — the tool is GONE from this line's table/,
+    'the clearing ack wears the consequence',
+  )
+  assert.ok(!sawAfterClear, 'the said absence took the tool out of the table')
 }
 
 rmSync(dir, { recursive: true, force: true })

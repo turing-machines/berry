@@ -157,8 +157,11 @@ const TUNING: Array<
   // reasoning stream — never exclude reasoning; needs headroom. Multimodal.
   ['moonshotai/kimi', { max_tokens: 32_000 }, ['image/']],
   // minimax: mis-splits the think/content boundary and eats the answer's
-  // first characters unless reasoning is excluded from the response; a
-  // thinking family — headroom, or the truncation eats the tool call.
+  // first characters unless reasoning is excluded from the response —
+  // and even excluded, the boundary still occasionally eats a reply's
+  // opening word (a greeting arrived as "! ..." on the mangled-completion
+  // tape — absorbed, harmless); a thinking family — headroom, or the
+  // truncation eats the tool call.
   ['minimax/', { temperature: 0.3, max_tokens: 16_000, reasoning: { exclude: true } }, []],
   // claude via openrouter: classic knobs; thinking stays provider-managed.
   ['anthropic/', { temperature: 0.3, max_tokens: 16_000 }, ['image/']],
@@ -172,6 +175,45 @@ const DEFAULT_TUNING: [Record<string, unknown>, string[]] = [{ temperature: 0.3 
 const modelFor = (id: string): [Record<string, unknown>, string[]] => {
   const hit = TUNING.find(([prefix]) => id.startsWith(prefix))
   return hit ? [hit[1], hit[2]] : DEFAULT_TUNING
+}
+
+/**
+ * Family glitch signatures — the same genus of knowledge as TUNING: a
+ * marker that CANNOT occur in honest text, because it is the family's own
+ * native tool-call delimiter, leaking into content only when the
+ * provider-side template parse breaks. Grown per family as tapes meet
+ * them, like TUNING's rows.
+ */
+const GLITCH: Array<[prefix: string, marker: RegExp]> = [
+  // minimax: its native delimiters leak around a broken tool-call parse
+  // (the mangled-completion tape: a hallucinated widget schema ending in
+  // "]<]minimax[>[</invoke>]<]minimax[>[</error>" landed as the final
+  // reply, the turn ended on it, and the session died staring at it).
+  ['minimax/', /\]<\]minimax\[>\[/],
+]
+
+/**
+ * A completion the provider PROVABLY mangled is wire weather, never a
+ * reply: landing it writes hallucinated garbage onto the eternal tape as
+ * the line's own words and ends the turn as if it answered — a resample
+ * heals a stochastic template break the way a retry heals a dropped
+ * body. Two proofs, both structural: the finish reason claims a tool
+ * call that never arrived (the provider's own confession — the call was
+ * eaten), or a family's native tool markup stands in the content (the
+ * marker no honest text contains). Returns the named cause, or
+ * undefined for a sound completion.
+ */
+const mangled = (id: string, data: any): string | undefined => {
+  const choice = data?.choices?.[0]
+  const msg = choice?.message
+  if (!msg) return undefined // the empty response has its own fault at the parse
+  const finish = `${choice.finish_reason ?? ''}/${choice.native_finish_reason ?? ''}`
+  if (/tool|function/.test(finish) && !msg.tool_calls?.length)
+    return `finish reason "${finish}" claims a tool call, yet none arrived — the provider mangled the call`
+  const g = GLITCH.find(([prefix]) => id.startsWith(prefix))
+  if (g && typeof msg.content === 'string' && g[1].test(msg.content))
+    return `the family's native tool markup (${g[1].source}) leaked into the text — a broken template parse`
+  return undefined
 }
 
 export class OpenRouterProvider implements Model {
@@ -232,10 +274,19 @@ export class OpenRouterProvider implements Model {
           }
           if (data !== undefined) {
             const code = Number(data?.error?.code ?? 0)
-            if (!data.error) break
-            if (!(code === 408 || code === 429 || code >= 500))
+            if (!data.error) {
+              // A provably mangled completion retries like any drop — a
+              // resample heals a stochastic template break; landing it
+              // would write the breakage onto the eternal tape as words.
+              const broken = mangled(this.id, data)
+              if (!broken) break
+              data = undefined
+              failure = broken
+            } else if (!(code === 408 || code === 429 || code >= 500)) {
               throw new Error(`${this.id}: ${JSON.stringify(data.error)}`)
-            failure = `${code} ${JSON.stringify(data.error).slice(0, 200)}`
+            } else {
+              failure = `${code} ${JSON.stringify(data.error).slice(0, 200)}`
+            }
           }
         } else if (res.status === 408 || res.status === 429 || res.status >= 500) {
           failure = `${res.status} ${(await res.text().catch(() => '(unreadable body)')).slice(0, 200)}`

@@ -19,6 +19,7 @@ import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
+import { chunkHead } from '../core/protocol.ts'
 import { Branch, Tape } from '../core/tape.ts'
 import { until } from './lib.ts'
 
@@ -390,7 +391,7 @@ mkdirSync(work, { recursive: true })
   assert.deepEqual(zm.resume(), ['catd'], 'the leashed daemon re-opens at start')
   await until(() => zreborn.blocks.some((b) => b.type === 'user' && b.by === 'catd'), 'the replayed write earns its answer')
   const zdel = zreborn.blocks.find((b) => b.type === 'user' && b.by === 'catd')!
-  assert.equal(zdel.payload.head, '[catd]', 'the answer to a write delivers — the daemon is mid-conversation')
+  assert.equal(zdel.payload.head, chunkHead('catd'), 'the answer to a write delivers — the daemon is mid-conversation')
   assert.match(
     String(zreborn.get(zdel.parents[1]!)!.payload),
     /got:hello-daemon/,

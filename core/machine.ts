@@ -15,7 +15,7 @@ import type {
   ToolDecl,
   Trace,
 } from './ports.ts'
-import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, secretReference, settles } from './protocol.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, routed, secretReference, settles } from './protocol.ts'
 import { Runs } from './runs.ts'
 import { bornTo, spawn, type SpawnDeps } from './spawn.ts'
 import { SYSTOOL_NAMES, envName, freshNote, secretValue, systool, type Sys } from './systools.ts'
@@ -133,13 +133,20 @@ export class Machine {
    */
   private readonly gestured = new WeakSet<Branch>()
   /**
-   * Branches whose running step already laid the line's OWN words — the
-   * bound of the gesture-ratification: bare sys_kill is the EMPTY REPLY
-   * in sayable form, lawful exactly where the empty reply would ratify —
-   * covered mail, no words of this turn's own. Step RAM like `gestured`:
-   * cleared at loop entry, marked when words land.
+   * The turn's CHARGE, as it stood at the turn's entry — whether the
+   * standing mail was already covered by an earlier reply. The gesture
+   * is judged against THIS state, the very one the [mail] vector spoke
+   * from: a ratification turn's gesture ratifies whether or not the
+   * model narrated beside it (the narrated-ratification tape: five
+   * identical faults and three filler replies, a model punished for
+   * saying the very gesture the vector asked of it — the old law read
+   * the turn's VOICE, so any word disqualified the gesture it rode
+   * with). Only mail first covered by THIS turn's own words still
+   * teaches: there the gesture is a terminator ending a turn around an
+   * announcement. Turn RAM keyed by the Branch: written at turn entry,
+   * overwritten by the next turn.
    */
-  private readonly voiced = new WeakSet<Branch>()
+  private readonly charged = new WeakMap<Branch, { over: boolean }>()
   /**
    * The re-wakes the machine OWES (§10): a drain that ends with mail
    * still standing — an infrastructure-killed turn, a flaky processor's
@@ -202,16 +209,29 @@ export class Machine {
       wake: (line) => void this.wake(line),
       end: (line) => this.end(line),
       stepped: (line) => !this.closing.has(line) && this.stepped(line),
-      running: (line) => this.runs.alive(line),
+      running: (line) => this.runs.info(line),
       done: (branch) => this.gestured.add(branch),
       ratify: (branch) => {
         // The bare gesture's one question, answered from THE mail reader
-        // and the turn's own voice: an open ask outranks everything, a
-        // turn that already spoke has its answer standing, covered mail
-        // with no words this turn is the one ratifiable state.
+        // and the turn's ENTRY charge — the same state the [mail] vector
+        // spoke from, so the vector's offer and the gesture's law cannot
+        // diverge: a turn that OPENED covered ratifies (words beside the
+        // gesture change nothing — they stand over the same span), an
+        // uncovered ask outranks everything, mail covered only by this
+        // turn's own words is a terminator around an announcement
+        // (spoke), and settlement-only mail is consumable: it asks
+        // nothing.
         const line = branch.name ?? rootName
-        const { open, over } = this.mailOf(line, this.tape.heads.get(line))
-        return open ? 'open' : this.voiced.has(branch) ? 'spoke' : over ? 'covered' : 'none'
+        const { open, over, mail } = this.mailOf(line, this.tape.heads.get(line))
+        return this.charged.get(branch)?.over && over && mail.length
+          ? 'covered'
+          : open
+            ? 'open'
+            : over
+              ? 'spoke'
+              : mail.length
+                ? 'settled'
+                : 'none'
       },
     }
     this.runs = new Runs({
@@ -471,7 +491,11 @@ export class Machine {
     } else {
       for (let i = mEnd + 1; i < stretch.length; i++) if (input(stretch[i]!, name)) buried = true
     }
-    return { pending, mail, open: mail.length > 0 && !over, over, buried }
+    // A settlement is a REPORT, never an ask: settlement-only mail opens
+    // no question — silence may consume it (the waiting-tax tape: seven
+    // "waiting, no words" replies, each bought because a finished-work
+    // notice demanded a spoken answer and silence would only defer it).
+    return { pending, mail, open: mail.some((b) => !settles(b)) && !over, over, buried }
   }
 
   /**
@@ -655,6 +679,10 @@ export class Machine {
     // The turn's charge, from THE mail reader — the one walk (mailOf).
     const charge = this.mailOf(by, branch.tip)
     const mail = charge.mail
+    // The entry charge, written for the gesture to judge against — the
+    // vector and the gesture must read ONE state, or the machine offers
+    // a ratification its own gesture then refuses.
+    this.charged.set(branch, { over: charge.over && mail.length > 0 })
     // The vector is a property of the WAKE, decided once at the turn's
     // start over the standing backlog: a drain turn whose mail sits under
     // later exchanges or under a reply of the line's own gets the
@@ -680,11 +708,17 @@ export class Machine {
     // echoes — every probe's corpse cutting the next probe's wait, each
     // cut minting the next corpse (the probe-avalanche tape: 25
     // degraded bash lines, a file edit degraded mid-write, and a model
-    // twice diagnosing its own machine as "noisy weather").
+    // twice diagnosing its own machine as "noisy weather"). A ROUTED
+    // envelope is the same genus: the machine's own delivery of a
+    // line's words — a daemon's announcement, landing within the
+    // announce grace, cut the spawner's very next probe on the
+    // tg-bridge tape, so every spawn-then-check degraded. The machine
+    // never interrupts itself: only spoken words and bytes from
+    // outside cut.
     const stale = () => {
       for (const b of this.tape.chain(branch.tip)) {
         if (b.hash === seen) break
-        if (input(b, by) && !settles(b)) return true
+        if (input(b, by) && !settles(b) && !routed(b)) return true
       }
       return false
     }
@@ -761,7 +795,11 @@ export class Machine {
         // gesture consulted — the model was told exactly the choice this
         // commit now reads off its behavior.
         const rest = this.mailOf(by, seen, mail[mail.length - 1]?.hash)
-        const answered = !mail.length || faulted || this.mailOf(by, branch.tip).over
+        // Settlement-only mail is consumed by any ending, words or
+        // silence: a report asks nothing, and deferring it would only
+        // re-report finished work (the waiting-tax tape).
+        const answered =
+          !mail.length || faulted || this.mailOf(by, branch.tip).over || mail.every(settles)
         const cover = rest.mail[0] ? rest.mail[0].parents[0] : seen
         if (answered && cover) this.tape.setSaw(branch.name, cover)
       }
@@ -940,19 +978,25 @@ export class Machine {
   ): Promise<{ said: string; at?: Hash }> {
     let reply: Block | undefined
     this.gestured.delete(branch)
-    this.voiced.delete(branch)
     for (let i = 0; i < steps; i++) {
       const ctx = view(budgetNote(steps - i, steps))
       this.trace.step?.(i + 1, ctx)
       const { text, calls } = await this.model.complete(ctx, signal)
 
-      // FRESHNESS AT LANDING (§10): a turn-ending reply composed while new
-      // input was landing answers a window that no longer ends the
-      // conversation — to the reader it is the machine answering
-      // yesterday's word. It lands nowhere; the step reruns over the
-      // refolded view, and one fresh reply answers everything standing.
-      // Mid-work narration still lands — only the ENDING must be current.
-      if (!calls.length && stale?.()) continue
+      // FRESHNESS AT LANDING (§10), for the WHOLE step: a completion
+      // composed while an outside word was landing acted on a world that
+      // is gone. An ENDING would answer yesterday's word — to the reader,
+      // the machine answering what nobody asked anymore. An ACT is worse:
+      // it runs past a standing word that may forbid it (the
+      // countermanded-spawn tape: the user's all-caps "spawn nothing"
+      // landed mid-completion, the machine ran the very spawn that
+      // completion carried, and the model's "spawning the dispatcher"
+      // landed ABOVE the ban, reading as defiance). Nothing of a stale
+      // step lands or runs — no words, no calls; the step re-earns
+      // against the newest world, which now holds the word. Routed
+      // envelopes and settlements never stale a step (the one urgency
+      // reader): the machine does not interrupt itself.
+      if (stale?.()) continue
 
       // What lands is what returns: the trimmed text is the block AND the
       // reply, one value — passed through the boundary redactor first: the
@@ -960,10 +1004,7 @@ export class Machine {
       // tool output already pass it), and a model retyping a credential it
       // met in an old block must land the mark, never the value.
       const said = this.redact(text).trim()
-      if (said) {
-        reply = branch.append('assistant', said, owner)
-        this.voiced.add(branch)
-      }
+      if (said) reply = branch.append('assistant', said, owner)
       if (!calls.length) return { said: said || '(empty)', at: reply?.hash }
 
       // Systools are ordered acts on the machine: they run before the batch

@@ -30,11 +30,14 @@ mkdirSync(work, { recursive: true })
 // ── mail lands mid-turn: ONE EXCHANGE PER TURN, the arrival is never mail ───
 
 // The dropped-second-ask tape: the user throws a second request into a
-// running turn; the model reads it in later views, finishes the first
-// task and replies around it. The eye must NOT cover that mail — a turn
-// answers one exchange, read at its start, so a mid-turn arrival is
-// never this turn's to cover — and the wake's drain earns the arrival
-// its own turn as the newest mail. Answered, never silently lost.
+// running turn. The step in flight when it lands is STALE — nothing of
+// it lands or runs (freshness for the whole step: the countermanded-
+// spawn tape ran a forbidden spawn composed blind to a standing
+// all-caps ban) — the model re-steps against a view that holds the
+// arrival, finishes the first task, and the eye must NOT cover the
+// arrival: a turn answers one exchange, read at its start, so the
+// wake's drain earns the arrival its own turn as the newest mail.
+// Answered, never silently lost — and never acted on blind.
 {
   const mfile = join(dir, 'midturn.jsonl')
   const mtape = new Tape(
@@ -44,14 +47,17 @@ mkdirSync(work, { recursive: true })
     new FsBlobStore(mfile + '.blobs'),
   )
   let mmachine: Machine
+  let minjected = false
   const mmodel: Model = {
     id: 'scripted',
     async complete(ctx: Context): Promise<StepOutput> {
       const spoke = (t: string) =>
         ctx.messages.some((m) => m.role === 'assistant' && 'text' in m && m.text === t)
-      if (!spoke('working')) {
+      if (!minjected) {
         // Mid-step, the user throws in a second ask — it lands at the act,
-        // between this view and the next.
+        // between this view and the next. The step this completion feeds
+        // is stale: 'working' and its call must never land.
+        minjected = true
         mmachine.root.append('user', 'task two', 'user')
         return { text: 'working', calls: [{ id: 'w1', tool: 'sys_ref', args: JSON.stringify({ name: 'work-1' }) }] }
       }
@@ -70,6 +76,17 @@ mkdirSync(work, { recursive: true })
   mmachine.root.append('set', { key: 'tools/sys_ref', value: { description: 'bind' } }, 'core')
   mmachine.root.append('user', 'task one', 'user')
   await mmachine.turn()
+  // The stale step is WHOLLY discarded: its narration never landed, its
+  // call never ran — the machine executes nothing composed blind to a
+  // standing outside word.
+  assert.ok(
+    !mtape.blocks.some((b) => b.type === 'assistant' && b.payload === 'working'),
+    'the stale step lands no words',
+  )
+  assert.ok(
+    !mtape.blocks.some((b) => b.type === 'call' && (b.payload as any)?.id === 'w1'),
+    'the stale step runs no calls — an act never outruns a word it has not seen',
+  )
   const ask2 = mtape.blocks.find((b) => b.type === 'user' && b.payload === 'task two')!
   const sawAt = mtape.indexOf(mtape.sawOf('berry')!)!
   assert.ok(
@@ -372,7 +389,8 @@ mkdirSync(work, { recursive: true })
           calls: [call('hp1', 'sys_ref', { name: 'probe-h', at: 'system/berry' })],
         }
       if (helperSteps === 2) throw new Error('provider: still failing after 4 tries — 429')
-      return { text: 'the real findings', calls: [call('he1', 'sys_kill', {})] }
+      // The farewell is BY NAME — the bare gesture teaches and lives.
+      return { text: 'the real findings', calls: [call('he1', 'sys_kill', { name: 'helper' })] }
     },
   }
   const pm = new Machine({
@@ -507,6 +525,7 @@ mkdirSync(work, { recursive: true })
   let kmachine: Machine
   let mailTurns = 0
   let spanVector = ''
+  let kstage = 0
   const kmodel: Model = {
     id: 'scripted',
     async complete(ctx: Context): Promise<StepOutput> {
@@ -518,19 +537,21 @@ mkdirSync(work, { recursive: true })
         spanVector = text
         return { text: '', calls: [] } // silence ratifies the standing reply
       }
-      const spoke = (t: string) =>
-        ctx.messages.some((m) => m.role === 'assistant' && 'text' in m && m.text === t)
-      if (!spoke('working on it')) {
-        // A delivery lands mid-step, below the narration about to land.
+      if (kstage === 0) {
+        // A delivery lands mid-step: the step in flight is stale — its
+        // narration and call are discarded whole.
+        kstage = 1
         kmachine.root.append('user', 'note one', 'proc')
         return {
           text: 'working on it',
           calls: [{ id: 'k1', tool: 'sys_ref', args: JSON.stringify({ name: 'work-k' }) }],
         }
       }
-      if (!ctx.messages.some((m) => m.role === 'user' && 'text' in m && m.text === 'note three')) {
-        // Two more land while the ending is composed — stale at landing,
-        // the step reruns, and the fresh ending stands over all three.
+      if (kstage === 1) {
+        // Two more land while the ending is composed — stale again, the
+        // step reruns, and the FRESH ending stands over all three, SEEN:
+        // a covered span is always mail the covering reply's window held.
+        kstage = 2
         kmachine.root.append('user', 'note two', 'proc')
         kmachine.root.append('user', 'note three', 'proc')
         return { text: 'all done', calls: [] }
@@ -656,7 +677,8 @@ mkdirSync(work, { recursive: true })
     async complete(ctx: Context): Promise<StepOutput> {
       if (ctx.system.startsWith('You are a worker')) {
         wturns++
-        return { text: 'work done', calls: [call('we1', 'sys_kill', {})] }
+        // A life ends only by NAME — the worker's own included.
+        return { text: 'work done', calls: [call('we1', 'sys_kill', { name: 'worker' })] }
       }
       return eScript()
     },
@@ -680,7 +702,7 @@ mkdirSync(work, { recursive: true })
   assert.notEqual(re1.payload.fault, true, 'the stray gesture is no fault — a fault teaches only the retry')
   assert.match(
     String(re1.payload.output),
-    /nothing killed, nothing to ratify.*the reply you laid this turn already answers the mail.*This call changed nothing/s,
+    /nothing killed, nothing to ratify.*your own words this turn already stand over the mail.*This call changed nothing/s,
     'the ack teaches: the reply answers, the gesture changed nothing',
   )
   assert.ok(
@@ -716,7 +738,7 @@ mkdirSync(work, { recursive: true })
     'the turn went on and answered — done-ness never buries an ask',
   )
 
-  // The worker: its own gesture ends turn and life at once — one
+  // The worker: its own NAMED kill ends turn and life at once — one
   // completion, the reply the closing binding, the second end idempotent.
   em.root.append('user', 'make a worker', 'user')
   await em.wake()
@@ -769,6 +791,7 @@ mkdirSync(work, { recursive: true })
   )
   let gm: Machine
   let vec = ''
+  let ginjected = false
   const gmodel: Model = {
     id: 'scripted',
     async complete(ctx: Context): Promise<StepOutput> {
@@ -780,8 +803,11 @@ mkdirSync(work, { recursive: true })
         vec = text
         return { text: '', calls: [call('gr1', 'sys_kill', {})] }
       }
-      if (!ctx.messages.some((m) => m.role === 'result')) {
-        gm.root.append('user', 'second task', 'user') // lands mid-turn
+      if (!ginjected) {
+        // Lands mid-step: the step in flight is stale and wholly
+        // discarded — the fresh reply below covers BOTH asks, seen.
+        ginjected = true
+        gm.root.append('user', 'second task', 'user')
         return {
           text: '',
           calls: [call('gp1', 'sys_ref', { name: 'gprobe', at: 'system/berry' })],
@@ -849,6 +875,7 @@ mkdirSync(work, { recursive: true })
       const text = newest && 'text' in newest ? String(newest.text) : ''
       if (text === 'probe one' && !results('cw1')) return { text: '', calls: [call('cw1', 'slow', {})] }
       if (text === 'probe two' && !results('cw2')) return { text: '', calls: [call('cw2', 'slow', {})] }
+      if (text === 'probe three' && !results('cw3')) return { text: '', calls: [call('cw3', 'slow', {})] }
       return { text: 'ok', calls: [] }
     },
   }
@@ -896,6 +923,130 @@ mkdirSync(work, { recursive: true })
     String((cr2.payload as any).output ?? ''),
     /new input landed on your line/,
     'a WORD still cuts at once — the urgency channel narrowed, never closed',
+  )
+
+  // The tg-bridge tape's own shape: a ROUTED envelope — a daemon's
+  // announcement {head:"[name]"}, landing within the announce grace —
+  // cut the spawner's very next probe, so every spawn-then-check
+  // degraded deterministically. The machine never interrupts itself:
+  // a routed delivery is mail, never urgency.
+  cm.root.append('user', 'probe three', 'user')
+  const ct3 = cm.turn()
+  await until(() => ct.blocks.some((b) => b.type === 'call' && (b.payload as any)?.id === 'cw3'), 'the third probe is in flight')
+  await new Promise((r) => setTimeout(r, 300))
+  new Branch(ct, ct.heads.get('berry'), 'berry').append('user', { head: '[daemon]' }, 'daemon')
+  void cm.wake('berry')
+  await ct3
+  await cm.settled()
+  const cr3 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cw3')!
+  assert.ok(
+    !String((cr3.payload as any).output ?? '').includes('lives on as'),
+    'a routed envelope landing mid-wait cuts nothing — the announcement is mail, never urgency',
+  )
+  assert.match(
+    answered(ct, cr3 as { payload: any; parents: string[] }),
+    /slow-ok/,
+    'and the probe answer arrives in this very turn',
+  )
+}
+
+// ── a settlement is a report: silence consumes it, the gesture consumes it ──
+
+// The waiting-tax tape (tg-bridge): seven "waiting, no words" replies in one
+// session, each bought only because a finished-work notice demanded a
+// spoken answer — silence would defer it and the drain would re-serve
+// finished work forever. A settlement asks nothing: an empty reply
+// consumes it, the bare gesture consumes it with an honest ack, and a
+// REAL ask standing beside one keeps the whole span open — silence
+// still never buries a question.
+{
+  const wfile = join(dir, 'settle-consume.jsonl')
+  const wt = new Tape(
+    new JsonlStore(wfile),
+    sha256,
+    new FsRegisterStore(wfile + '.regs'),
+    new FsBlobStore(wfile + '.blobs'),
+  )
+  let askSeen = 0
+  const wmodel: Model = {
+    id: 'scripted',
+    async complete(ctx: Context): Promise<StepOutput> {
+      const newest = [...ctx.messages].reverse().find((m) => m.role === 'user')
+      const text = newest && 'text' in newest ? String(newest.text) : ''
+      if (text.includes('[process w1 done]')) return { text: '', calls: [] } // silence over a report
+      if (text.includes('[process w2 done]'))
+        return { text: '', calls: [call('wg1', 'sys_kill', {})] } // the gesture over a report
+      if (text.includes('real question')) {
+        askSeen++
+        if (askSeen === 1) return { text: '', calls: [] } // flaky silence over a REAL ask
+        return { text: 'the real answer', calls: [] }
+      }
+      return { text: 'stray', calls: [] }
+    },
+  }
+  const wm = new Machine({
+    tape: wt,
+    model: wmodel,
+    peripheral: new ShellPeripheral(join(dir, '.berry')),
+    redact,
+    defer: nodeDefer,
+  })
+  wm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
+  wm.root.append('set', { key: 'tools/sys_kill', value: { description: 'kill' } }, 'core')
+
+  // 1. Silence consumes a settlement: the eye advances, nothing lands,
+  //    and a further wake is a no-op — no deferral loop over a report.
+  const w1 = new Branch(wt, wt.heads.get('berry'), 'berry').append(
+    'user',
+    { head: '[process w1 done]' },
+    'w1',
+  )
+  await wm.wake('berry')
+  assert.ok(
+    wt.indexOf(wt.sawOf('berry')!)! >= wt.indexOf(w1.hash)!,
+    'the empty reply consumed the settlement — a report asks nothing',
+  )
+  const q1 = wt.blocks.length
+  await wm.wake('berry')
+  assert.equal(wt.blocks.length, q1, 'no re-serve of finished work — the drain is done')
+
+  // 2. The bare gesture consumes it the same way, with an honest ack —
+  //    a processor that cannot say an empty completion has a sayable act.
+  const w2 = new Branch(wt, wt.heads.get('berry'), 'berry').append(
+    'user',
+    { head: '[process w2 done]' },
+    'w2',
+  )
+  await wm.wake('berry')
+  const wg1 = wt.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'wg1')!
+  assert.match(
+    String((wg1.payload as any).output),
+    /consumed — the process reports below needed no answer/,
+    'the gesture acks the consumption honestly — never "RATIFIED" over a reply that does not exist',
+  )
+  assert.ok(
+    wt.indexOf(wt.sawOf('berry')!)! >= wt.indexOf(w2.hash)!,
+    'the gesture consumed the settlement',
+  )
+  assert.ok(
+    !wt.blocks.some((b) => b.type === 'assistant' && b.payload === 'stray'),
+    'no words were forced over a report — the waiting-tax is dead',
+  )
+
+  // 3. A REAL ask beside a settlement keeps the span OPEN: flaky silence
+  //    defers it — never buries — and the drain's replay earns the answer.
+  new Branch(wt, wt.heads.get('berry'), 'berry').append('user', { head: '[process w3 done]' }, 'w3')
+  const ask = new Branch(wt, wt.heads.get('berry'), 'berry').append('user', 'real question', 'user')
+  await wm.wake('berry')
+  assert.ok(
+    (wt.indexOf(wt.sawOf('berry')!) ?? -1) < wt.indexOf(ask.hash)!,
+    'silence over a span holding a real ask defers — a question is never consumed unread',
+  )
+  await wm.wake('berry')
+  assert.equal(
+    wt.blocks.filter((b) => b.type === 'assistant' && b.payload === 'the real answer').length,
+    1,
+    'the replay earns the answer once — deferral held, the ask survived the settlement beside it',
   )
 }
 
