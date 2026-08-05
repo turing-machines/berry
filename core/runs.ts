@@ -12,12 +12,12 @@ import { Line, type Tape } from './tape.ts'
 /**
  * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
  * bound to a line: its settled output lands on the line as blocks, unseen
- * input on the line past its eye is written into its stdin, and its exit
+ * input on the line past its coverage is written into its stdin, and its exit
  * is the closing act. A one-shot command and a daemon are the same run —
  * they differ only in when the process exits. This module hides ONE
  * decision — everything between the open and the closing ref: the seed,
  * the chunk landing, the response deliveries, the exit, the leash (the
- * run table), and resumption. Invariants: never a lost reply — a crash
+ * register), and resumption. Invariants: never a lost reply — a crash
  * leaves a debt the next start's resume() pays; a chunk answering stdin
  * delivers (it is the process's turn-reply); the FIRST settled words of a
  * run that keeps running deliver too — the process ANNOUNCES itself, so a
@@ -35,9 +35,9 @@ import { Line, type Tape } from './tape.ts'
  *
  * A synchronous code call is the same run, awaited: the caller holds the
  * exit within the sync budget and the result quotes the line; past the
- * budget the run DEGRADES — it is named, leashed in the run table, and
+ * budget the run DETACHES — it is named, leashed, and
  * lives on detached, its exit delivering back to the caller's line. The
- * timeout-kill class dies here: a slow build is degraded and watched,
+ * timeout-kill class dies here: a slow build is detached and watched,
  * never shot.
  */
 
@@ -97,8 +97,8 @@ export type SyncExit = {
   out: string
   died: boolean
   reason?: string
-  /** Set when the wait ended early: the run lives on under this name. */
-  degraded?: string
+  /** Set when the wait ended early: the run detached and lives on under this name. */
+  detachedAs?: string
   /** The wait was CUT by fresh input on the caller's line, not by the budget. */
   cut?: boolean
   /** The peripheral's one-line statement of how args were delivered. */
@@ -216,7 +216,7 @@ export class Runs {
     code?: Hash
   }): { pid?: number; how?: string } {
     const line = new Line(this.d.tape, r.site, r.name)
-    this.d.tape.setRun(r.name, r.site)
+    this.d.tape.setLeash(r.name, r.site)
     if (r.code) r.caller.merge('ref', { name: r.name, at: r.site }, r.by, r.code)
     else r.caller.append('ref', { name: r.name, at: r.site }, r.by)
     const run = this.open({
@@ -237,7 +237,7 @@ export class Runs {
   /**
    * The synchronous code call: the same run, awaited. Within the sync
    * budget the exit resolves the caller and the result quotes the line.
-   * Past it the run degrades to a detached one: named, leashed, its exit
+   * Past it the run detaches to a detached one: named, leashed, its exit
    * delivering to the caller's line — a slow process is watched, never
    * shot. And a FRESH WORD on the caller's line ends the wait the same
    * way, at once: the caller's responsiveness is bounded by its input,
@@ -291,7 +291,7 @@ export class Runs {
       const first = await Promise.race([run.done, budget, fresh])
       if (first !== 'budget' && first !== 'fresh') return first
       // The exit may land between the wait ending and this continuation
-      // running — an exited run degrades to nothing; its result is ready.
+      // running — an exited run detaches to nothing; its result is ready.
       if (run.exited) return await run.done
 
       // The wait ended. Degrade — or, when the table is full, the run
@@ -311,8 +311,8 @@ export class Runs {
         this.kill(run, `the ${Math.round(this.d.budgets.sync / 1000)}s sync budget passed and the process table is full — killed`)
         return await run.done
       }
-      const name = this.degrade(run, r.tool, r.caller, r.by)
-      return { out: run.out, died: false, degraded: name, cut: why === 'fresh' }
+      const name = this.detach(run, r.tool, r.caller, r.by)
+      return { out: run.out, died: false, detachedAs: name, cut: why === 'fresh' }
     } finally {
       cancelBudget?.()
       unwait?.()
@@ -321,12 +321,12 @@ export class Runs {
   }
 
   /**
-   * The degrade: the anonymous callee becomes a named, leashed line — a
+   * The detach: the anonymous callee becomes a named, leashed line — a
    * birth ref on the caller's line, the head registered at the current
-   * tip, the eye behind any input still unseen, the leash in the run
+   * tip, the coverage behind any input still unseen, the leash in the
    * table. From here the run is indistinguishable from a spawned one.
    */
-  private degrade(run: Run, tool: string, caller: Line, by: string): string {
+  private detach(run: Run, tool: string, caller: Line, by: string): string {
     const { tape } = this.d
     const asked = `${tool}@${run.site.slice(0, 12)}`
     const name = tape.heads.has(asked) || this.byName.has(asked) ? `${asked}-${tape.blocks.length.toString(36)}` : asked
@@ -336,8 +336,8 @@ export class Runs {
     run.owner = name
     run.detached = true
     this.byName.set(name, run)
-    if (!tape.sawOf(name)) tape.setSaw(name, this.eyeAt(run))
-    tape.setRun(name, run.site)
+    if (!tape.coverageOf(name)) tape.setCoverage(name, this.coverageAt(run))
+    tape.setLeash(name, run.site)
     return name
   }
 
@@ -352,11 +352,11 @@ export class Runs {
   resume(): string[] {
     const { tape } = this.d
     const resumed: string[] = []
-    for (const [name, site] of [...tape.runs]) {
+    for (const [name, site] of [...tape.leash]) {
       if (this.byName.has(name)) continue
       const call = tape.get(site)
       if (!call) {
-        tape.dropRun(name)
+        tape.dropLeash(name)
         continue
       }
       // Finished: the line signed its own closing before the crash.
@@ -406,7 +406,7 @@ export class Runs {
           tape.dropHead(name)
           this.d.land(target, exitEnvelope(name, exit), name, failed && words ? words : work.hash)
         } else {
-          tape.dropRun(name)
+          tape.dropLeash(name)
           tape.dropHead(name)
         }
         resumed.push(name)
@@ -414,7 +414,7 @@ export class Runs {
       }
       const head = tape.heads.get(name)
       if (!head) {
-        tape.dropRun(name)
+        tape.dropLeash(name)
         continue
       }
       // THE one reader of the birth certificate (bornTo): the site's own
@@ -451,9 +451,9 @@ export class Runs {
   }
 
   /**
-   * stdin is the line's unseen input: everything foreign past the eye,
+   * stdin is the line's unseen input: everything foreign past the coverage,
    * oldest first, one line of text each — the reactive law with a process
-   * for a stepper. The eye commits at the write, and the write marks the
+   * for a stepper. The coverage commits at the write, and the write marks the
    * next settled chunk a RESPONSE: it delivers, the way an agent's
    * turn-reply does.
    */
@@ -466,7 +466,7 @@ export class Runs {
     const pending = unseen(tape, name, run.line.tip, run.site).filter((b) => input(b, name))
     if (!pending.length) return
     pending.reverse()
-    // The write IS the delivery, and the eye advances with it: a process
+    // The write IS the delivery, and the coverage advances with it: a process
     // that closed its stdin has declared it reads no more — unlike a
     // model's refused words, a refused pipe write is the process's own
     // choice, and replaying it could change nothing.
@@ -475,7 +475,7 @@ export class Runs {
       run.pipe.write(text.endsWith('\n') ? text : `${text}\n`)
     }
     run.owed = true
-    tape.setSaw(name, pending[pending.length - 1]!.hash)
+    tape.setCoverage(name, pending[pending.length - 1]!.hash)
   }
 
   /** End a run by the act: the process is killed, the exit is a lawful ending. */
@@ -493,7 +493,7 @@ export class Runs {
   }
 
   /**
-   * The open: seed once, aim the eye past the seed (args entered through
+   * The open: seed once, aim the coverage past the seed (args entered through
    * argv and the environment, never through stdin), open the process, land what it
    * says. One io, every path: chunks land as the line's own blocks —
    * redacted at the boundary, metered against the flood budget — a chunk
@@ -537,7 +537,7 @@ export class Runs {
     // the eternal tape (three of them on the tg-bridge tape), not an ask.
     const opening = opens(r.args)
     if (run.line.tip === run.site && opening) run.line.append('user', opening, r.by)
-    if (run.name && !tape.sawOf(run.name)) tape.setSaw(run.name, this.eyeAt(run))
+    if (run.name && !tape.coverageOf(run.name)) tape.setCoverage(run.name, this.coverageAt(run))
     this.live.add(run)
     if (run.name) this.byName.set(run.name, run)
 
@@ -746,19 +746,19 @@ export class Runs {
             ? { kind: 'ended', reason: reason ?? run.ended }
             : { kind: 'done', reason, spoke: !!run.chunks }
         this.d.land(target, exitEnvelope(name, exit), name, died && words ? words : at)
-      } else tape.dropRun(name)
+      } else tape.dropLeash(name)
     } catch {
       return
     }
   }
 
   /**
-   * A conservative eye for a line without one: the newest block the run
+   * A conservative coverage for a line without one: the newest block the run
    * itself answers for — its own words, or its seed (the args entered
    * through the environment). Everything at or before it is covered;
    * anything foreign past it is stdin the next feed writes.
    */
-  private eyeAt(run: Run): Hash {
+  private coverageAt(run: Run): Hash {
     const { tape } = this.d
     for (const b of tape.trajectory(run.line.tip)) {
       if (b.by === run.owner || b.parents[0] === run.site || b.hash === run.site) return b.hash

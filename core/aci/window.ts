@@ -17,7 +17,7 @@ import type { Message, Redactor, TapeReader } from '../ports.ts'
  * earned re-runs the work instead of re-reading it (the refetch tape:
  * three fetches of one page, each clipped to the same 4k the window had
  * room to exceed). The one outside-input predicate decides freshness
- * here exactly as it does for the eye's byte budgets.
+ * here exactly as it does for the focus's byte budgets.
  *
  * All pure functions. Rust: free fns over &impl TapeReader.
  */
@@ -31,7 +31,7 @@ export const clip = (text: string, hash: Hash, budget: number): string =>
  * A data block's face — the ONE spelling of a raw-bytes head, spoken
  * wherever a projection must name bytes it does not inline (three
  * inline copies once stood across the quote reader, the window and the
- * eye's reread).
+ * focus's reread).
  */
 export const dataHead = (
   at: Hash,
@@ -162,7 +162,7 @@ const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
  * the walk ends after it (inclusive), the way a summary stands for what
  * it summarizes. Older blocks are unseen, never lost. A floor not on this
  * chain is simply never met — the budget alone bounds the window then.
- * `owner` is whose eye this is — the freshness law's author test; without
+ * `owner` is whose view this is — the freshness law's author test; without
  * it any non-core word opens the exchange, the spectator's reading.
  */
 export function messages(
@@ -177,7 +177,7 @@ export function messages(
   let budget = budgets.window
   // The current exchange's clip: a share of the window, never below the
   // rent — derived, not a knob. Newest-first through the contiguous run
-  // of input blocks that opened the exchange, the same walk as the eye's.
+  // of input blocks that opened the exchange, the same walk as the focus's.
   const cap = Math.max(budgets.block, budgets.window >> 2)
   let opened = false
   let fresh = true

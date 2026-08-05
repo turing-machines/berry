@@ -347,7 +347,7 @@ export default function Surface({
 }
 
 /**
- * The spec's tree. A root that names no component degrades to the forest —
+ * The spec's tree. A root that names no component detaches to the forest —
  * every component nothing references, in order: an interface must never
  * render as silence (screen.md §3).
  */

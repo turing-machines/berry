@@ -6,15 +6,17 @@ import type { Line } from '../tape.ts'
 import { dataHead } from './window.ts'
 
 /**
- * The eye: what bytes a step actually carries — the perception plane of
- * the ACI, beside the window (docs/aci.md). This module hides ONE
- * decision — which data blocks materialize as bytes and which stand as
- * text heads — behind two budgets (items and base64 characters) and one
- * freshness law. Invariant: the tape carries the address; the step carries
- * the pixels — memory only, never a second copy on the tape.
+ * The focus: what bytes a step actually carries — the perception plane
+ * of the ACI, beside the window (docs/aci.md): the window decides which
+ * MESSAGES stand in the context, the focus decides which data blocks'
+ * BYTES ride along. This module hides ONE decision — which data blocks
+ * materialize as bytes and which stand as text heads — behind two
+ * budgets (items and base64 characters) and one freshness law.
+ * Invariant: the tape carries the address; the step carries the pixels —
+ * memory only, never a second copy on the tape.
  */
 
-export type EyeDeps = {
+export type FocusDeps = {
   tape: TapeReader
   blobs: BlobStore
   /** The modalities the model natively sees beyond text. */
@@ -22,36 +24,36 @@ export type EyeDeps = {
   budgets: Budgets
 }
 
-export class Eye {
+export class Focus {
   /**
    * Data blocks read, per line — read IS the act of refocusing that
-   * line's eye. Scoped by line handle, never machine-global: a callee's read
-   * aims the callee's eye, a spawned line's read never re-aims main's, and
-   * main's next turn never blinds a running callee. Turn state belongs to the line
-   * that owns it.
+   * line's view. Scoped by line handle, never machine-global: a callee's
+   * read aims the callee's focus, a spawned line's read never re-aims
+   * main's, and main's next turn never blinds a running callee. Turn
+   * state belongs to the line that owns it.
    */
-  private readonly focus = new WeakMap<Line, Set<Hash>>()
-  private readonly deps: EyeDeps
+  private readonly sets = new WeakMap<Line, Set<Hash>>()
+  private readonly deps: FocusDeps
 
-  constructor(deps: EyeDeps) {
+  constructor(deps: FocusDeps) {
     this.deps = deps
   }
 
-  focusOf(line: Line): Set<Hash> {
-    let s = this.focus.get(line)
-    if (!s) this.focus.set(line, (s = new Set()))
+  of(line: Line): Set<Hash> {
+    let s = this.sets.get(line)
+    if (!s) this.sets.set(line, (s = new Set()))
     return s
   }
 
   /**
-   * Sight: materialize data blocks as bytes, for the modalities the model
-   * declares. Modality is capability, not policy: an unsupported or
+   * Admission: materialize data blocks as bytes, for the modalities the
+   * model declares. Modality is capability, not policy: an unsupported or
    * over-budget block stays a text head, exactly what a text-only model
    * sees.
    *
-   * The eye's default reach is the CURRENT EXCHANGE: data blocks since the
+   * The default reach is the CURRENT EXCHANGE: data blocks since the
    * last outside input — the attachments that opened it included — carry
-   * bytes; older ones stand as heads, one sys_read from the eye. Without
+   * bytes; older ones stand as heads, one sys_read from the focus. Without
    * this bound a glanced-at screenshot rides every later step of the
    * session as a standing rent. Freshness is decided by the one
    * outside-input predicate the reactive law and the seal share; and
@@ -59,7 +61,7 @@ export class Eye {
    * megabytes, so the base64 a step carries is capped across all items,
    * freshest first.
    */
-  sight(line: Line, owner: string, items: Message[]): Message[] {
+  admit(line: Line, owner: string, items: Message[]): Message[] {
     const { tape, blobs, modalities: supports, budgets } = this.deps
     if (!supports.length) return items
     let slots = budgets.mediaItems
@@ -77,10 +79,10 @@ export class Eye {
       if (blob) fresh.add(blob)
     }
     // Bytes the model asked for (read) outrank bytes that merely scrolled
-    // by — a reread data block re-enters the eye even from far off-window
+    // by — a reread data block re-enters the focus even from far off-window
     // and from exchanges long past.
     const seen = new Set<string>()
-    for (const hash of [...this.focusOf(line)].reverse()) {
+    for (const hash of [...this.of(line)].reverse()) {
       if (slots <= 0) break
       const b = tape.get(hash)
       if (b?.type !== 'data') continue
@@ -97,8 +99,8 @@ export class Eye {
       const head = dataHead(hash, b.by, { size, media, name })
       if (bytes.length > budget) {
         // An explicit ask deserves the answer stated: the head returns,
-        // the bytes did not fit beside what is already in the eye.
-        items.push({ role: 'data', text: `${head} — reread, but beyond the eye's byte budget this step`, media, blob })
+        // the bytes did not fit beside what is already admitted.
+        items.push({ role: 'data', text: `${head} — reread, but beyond the focus's byte budget this step`, media, blob })
         continue
       }
       budget -= bytes.length

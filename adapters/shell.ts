@@ -373,7 +373,7 @@ export class ShellPeripheral implements Peripheral {
     // background survivor that inherits the pipe (the subshell of a
     // compound `cd … && nohup … &` job waiting on its daemon) keeps the
     // stream open past the exit, and reading 'close' alone once hung a
-    // two-second command to the full sync budget — then the degraded
+    // two-second command to the full sync budget — then the detached
     // line's group-kill shot the innocent daemon (the tg-in tape). On
     // exit, one settle window of grace lets an honest close flush its
     // tail; past it the pipe is provably held by survivors: they die

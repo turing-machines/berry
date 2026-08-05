@@ -191,7 +191,7 @@ export type VoiceOrgan = {
   onBlock(block: Block): void
   /**
    * The line moved under a turn (or a wake settled): the organ reads which
-   * asks the machine's view covered (machine.saw against tape order) and
+   * asks the machine's view covered (machine.coverage against tape order) and
    * reports once per covering turn — the report's words are the tape's own
    * newest reply, never a value threaded through the port.
    */
@@ -380,7 +380,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     // confabulates from silence — so the organ keeps the silence filled: a
     // [machine state] note, derived from the tape's own acts, enters the
     // session's context on every change. Asks and reports are listed as the
-    // tape's facts, and RUNNING work is the machine's own run table —
+    // tape's facts, and RUNNING work is the machine's own leash register —
     // a voice that cannot see what runs invents work that ended (the
     // "research continues" confabulation). The note fires at the ask and
     // at every delivery; a finished run has already left the register by
@@ -414,14 +414,14 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       session?.send({ kind: 'text', text: dresses.shift()! })
     }
     // Asks awaiting their covering turn, in tape order. Coverage is the
-    // machine's own statement (machine.saw), read against the tape's arrow
+    // machine's own statement (machine.coverage), read against the tape's arrow
     // of time — never a callback threaded through the port: one turn that
     // covered N asks yields exactly one report, by construction.
     const pendingAsks: Array<{ index: number }> = []
     const turned = () => {
       if (ended || !pendingAsks.length) return
-      const sawAt = machine.saw ? (machine.tape.indexOf(machine.saw) ?? -1) : -1
-      const covered = pendingAsks.filter((a) => a.index <= sawAt)
+      const coveredAt = machine.coverage ? (machine.tape.indexOf(machine.coverage) ?? -1) : -1
+      const covered = pendingAsks.filter((a) => a.index <= coveredAt)
       if (!covered.length) return
       // The report's words are the tape's, not a return value: the newest
       // machine reply on main — right even when the covering turn was woken

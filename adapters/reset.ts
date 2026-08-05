@@ -51,7 +51,7 @@ export function resetTape(
   // eyes are dropped — the machine re-derives conservative ones from the
   // surviving log at its next start. Every other head dies with the
   // rewind — those lines survive as content, reachable by the birth refs
-  // the surviving log still carries — and the run table empties with
+  // the surviving log still carries — and the leash empties with
   // them: a rewound world owes no deliveries.
   const rtmp = `${file}.regs.${process.pid}.tmp`
   writeFileSync(rtmp, JSON.stringify({ heads: { [root]: at } }, null, 2) + '\n')

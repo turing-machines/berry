@@ -5,7 +5,7 @@ import type { Action } from './surface'
 
 /**
  * The HTML escape hatch, native side: no sandbox worth trusting without a
- * WebView, so the surface degrades honestly instead of rendering blind.
+ * WebView, so the surface detaches honestly instead of rendering blind.
  * The web side (html-surface.web.tsx) renders a sandboxed iframe.
  */
 export default function HtmlSurface(_props: {

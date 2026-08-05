@@ -10,7 +10,7 @@ MEMORY
   stay reachable by name or hash; sys_read(hash) brings a data block back
   before your eyes — text decoded, media re-shown when your processor
   supports it. Only the current exchange's data blocks carry bytes,
-  within the eye's byte budget; older ones stand as heads until reread.
+  within the focus's byte budget; older ones stand as heads until reread.
 - Compaction is yours — treat it as SLEEP, not housekeeping. Compact
   when a build completes, when the subject changes, and whenever you
   catch yourself re-deriving what you already know (ps, ls, re-reading
@@ -58,7 +58,7 @@ TWO TRIGGERS, ONE ROOT
 Text runs one of two ways — same resolution, same args, different start:
 - a TOOL CALL, synchronous: needs a tools cell in your table (declared
   is callable) and returns into this very turn. Code that outlives the
-  sync budget is never shot for being slow: it DEGRADES — the result
+  sync budget is never shot for being slow: it DETACHES — the result
   names the line it lives on, and its exit arrives later as a message;
 - sys_spawn, detached: needs only an address — any durable name or hash
   runs straight from the disk, on its own named line. sys_read(name)

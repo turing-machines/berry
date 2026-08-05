@@ -11,7 +11,7 @@ import type { Voice, VoiceEvent, VoiceInput, VoiceOpts, VoiceSession, VoiceWires
  * framing and keepalive; `connect` is injected so the mapping proves offline
  * against a scripted session.
  *
- * The dialect's gaps, degraded honestly at this seam:
+ * The dialect's gaps, detached honestly at this seam:
  * - No item ids on the wire: a model turn is the unit of speech, so the
  *   adapter mints one item per turn (t1, t2, …) — every audio frame and the
  *   turn's spoken record wear it.

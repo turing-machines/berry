@@ -36,7 +36,7 @@ front end. Four modules, three planes:
 
 | Module | Plane | Hides |
 |---|---|---|
-| `window.ts`, `eye.ts` | perception | what of the tape becomes visible to a step: the window walk, the freshness law, the quote rule, the clip, the byte budgets, the boundary scrub |
+| `window.ts`, `focus.ts` | perception | what of the tape becomes visible to a step: the window walk (messages), the focus (data bytes admitted), the freshness law, the quote rule, the clip, the byte budgets, the boundary scrub |
 | `readers.ts` | comprehension | how the shapes a model actually emits become the machine's shapes — total, charitable, each reader bought with a tape |
 | `protocol.ts` | articulation | the machine's spoken vocabulary: protocol prose, envelopes, marks — composers AND their recognizers side by side |
 | `vocabulary.ts` | the manual | how the machine's own gestures are described to a model — the systool declarations, read on every step |
@@ -76,7 +76,7 @@ The deterministic floor of the language computer — every state-touch
 and every port-crossing is ONE of these, and nothing else in the
 machine mutates anything. The boundary is enforced BY TYPE, never by a
 naming convention: the record (`Tape.blocks`) and the registers
-(`heads`, `names`, `runs`) are readonly to every holder — the owner
+(`heads`, `names`, `coverage`, `leash`) are readonly to every holder — the owner
 mutates through its own private aliases, so an unlawful write refuses
 to compile instead of asking a reviewer to notice. Pure projections
 (`resolve`, `fold`, `mail`, `window`, `redact`) are combinational —
@@ -88,7 +88,7 @@ never issued inside a gesture's microprogram.
 |---|---|---|
 | `append`, `merge` (P2 = the set-time pin) | tape (Line/Tape) | the eternal record |
 | `blobs.save`, `blobs.load` | tape (blobs) | content-addressed bytes |
-| `setHead`, `dropHead`, `setSaw`, `setRun`, `dropRun` | tape (registers) | the three per-line registers; a head is laid only at a line's opening and moves only by its line's own advance |
+| `setHead`, `dropHead`, `setCoverage`, `setLeash`, `dropLeash` | tape (registers) | the three per-line registers — position, coverage, leash; a head is laid only at a line's opening and moves only by its line's own advance |
 | `wake`, `pulse`, `arm`, `calm`, `abort` | machine + attention | who earns the next tact — judgments in the machine, mechanics in attention |
 | `open/write/kill` (pipe), `load`, `store`, secrets, `defer` | the ports | the world beyond the crystal — the pins keep their port names at the boundary |
 
@@ -127,7 +127,7 @@ eternal on the tape: what a name answers with when it answers its
 biography. Its one reader is `tape.trajectory(from)` — the first-parent
 walk, newest first. A **line** is the LIVE end of a trajectory — the
 class `Line` (tape.ts): the head plus the pen that advances it, with
-eye and leash beside it in the registers — the thing attention steps,
+coverage and leash beside it in the registers — the thing attention steps,
 the thing words land on, the thing that closes. Registers hold lines
 (only the living need registers); the tape holds trajectories. A death
 closes the line — the trajectory remains forever, and a respawn is a

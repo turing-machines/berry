@@ -188,7 +188,7 @@ const dir = mkdtempSync(join(tmpdir(), 'berry-proof-'))
     assert.ok(!t.heads.has(n), `${n} closed`)
     assert.ok(t.blocks.some((b) => closes(b) === n), `${n} signed its closing`)
   }
-  assert.equal(t.runs.size, 0, 'every check exited and cleared its leash')
+  assert.equal(t.leash.size, 0, 'every check exited and cleared its leash')
 }
 
 rmSync(dir, { recursive: true, force: true })

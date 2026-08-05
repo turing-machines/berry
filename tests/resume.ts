@@ -1,5 +1,5 @@
 /**
- * Restart pays every debt: the run table re-opens crashed runs, agents
+ * Restart pays every debt: the leash re-opens crashed runs, agents
  * replay unseen input, and a fresh stdin receives what the tape holds.
  * Carved from the one smoke monolith along its organ joints; run by
  * tests/run.ts, standalone with `node tests/resume.ts`.
@@ -27,7 +27,7 @@ const dir = mkdtempSync(join(tmpdir(), 'berry-resume-'))
 const work = join(dir, '.berry', 'work')
 mkdirSync(work, { recursive: true })
 
-// ── the run table: a restart re-opens the runs a crash cut short ────────────
+// ── the leash: a restart re-opens the runs a crash cut short ────────────
 
 // A spawn's promise — "its reply will arrive" — is backed by the tape and
 // the registers, never by a process. Stage the crash: a run registered,
@@ -51,7 +51,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   rmain.append('ref', { name: 'redo-proc', at: site.hash }, 'berry')
-  rt.setRun('redo-proc', site.hash)
+  rt.setLeash('redo-proc', site.hash)
   new Line(rt, site.hash, 'redo-proc').append('user', '{}', 'berry')
 
   const dsite = rmain.append(
@@ -60,7 +60,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   rmain.append('ref', { name: 'done-proc', at: dsite.hash }, 'berry')
-  rt.setRun('done-proc', dsite.hash)
+  rt.setLeash('done-proc', dsite.hash)
   const dbr = new Line(rt, dsite.hash, 'done-proc')
   dbr.append('user', '{}', 'berry')
   const dout = dbr.append('assistant', 'already-done', 'done-proc')
@@ -81,7 +81,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   rmain.append('ref', { name: 'killed-proc', at: ksite.hash }, 'berry')
-  rt.setRun('killed-proc', ksite.hash)
+  rt.setLeash('killed-proc', ksite.hash)
   const kbr = new Line(rt, ksite.hash, 'killed-proc')
   kbr.append('user', '{}', 'berry')
   const kwork = kbr.append('assistant', 'polling…', 'killed-proc')
@@ -102,7 +102,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   rmain.append('ref', { name: 'deg-proc', at: gsite.hash }, 'berry')
-  rt.setRun('deg-proc', gsite.hash)
+  rt.setLeash('deg-proc', gsite.hash)
   new Line(rt, gsite.hash, 'deg-proc').append('user', JSON.stringify({ a: '5' }), 'berry')
 
   // THE SHARED NAME: code and line under one word — the bridge tape's own
@@ -119,14 +119,14 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   rmain.append('ref', { name: 'shared', at: ssite.hash }, 'berry')
-  rt.setRun('shared', ssite.hash)
+  rt.setLeash('shared', ssite.hash)
   new Line(rt, ssite.hash, 'shared')
 
   const reborn = new Tape(new JsonlStore(rfile), sha256, new FsRegisterStore(rfile + '.regs'), rblobs)
   assert.equal(
-    reborn.runs.get('redo-proc'),
+    reborn.leash.get('redo-proc'),
     site.hash,
-    'the run table survives the restart — a register, not RAM',
+    'the leash survives the restart — a register, not RAM',
   )
   let rphase = 1
   const rmodel: Model = {
@@ -166,7 +166,7 @@ mkdirSync(work, { recursive: true })
   assert.deepEqual(
     rm.resume().sort(),
     ['deg-proc', 'done-proc', 'killed-proc', 'redo-proc', 'shared'],
-    'registered runs re-open at start — spawned and degraded leashes alike',
+    'registered runs re-open at start — spawned and detached leashes alike',
   )
   await rm.settled()
 
@@ -196,13 +196,13 @@ mkdirSync(work, { recursive: true })
   )
   assert.equal(seeds.length, 1, 'the seed is laid once, at birth — a resumed line already holds it')
 
-  // The degraded leash paid its debt through the site's own shape.
+  // The detached leash paid its debt through the site's own shape.
   const gdel = reborn.blocks.find((b) => b.type === 'user' && b.by === 'deg-proc')!
-  assert.ok(gdel, "a degraded call's leash resumes — the site names the tool, the fold names the text")
+  assert.ok(gdel, "a detached call's leash resumes — the site names the tool, the fold names the text")
   assert.match(
     String(reborn.get(gdel.parents[1]!)!.payload),
     /re-run-ok/,
-    'the degraded run re-opened on the peripheral and delivered its stream',
+    'the detached run re-opened on the peripheral and delivered its stream',
   )
 
   // The paid runs closed their lines: heads retired, names re-bound.
@@ -229,7 +229,7 @@ mkdirSync(work, { recursive: true })
     'already-done',
     'a line that signed its closing delivers without touching the peripheral twice',
   )
-  assert.equal(reborn.runs.size, 0, 'a delivery on the tape clears its register')
+  assert.equal(reborn.leash.size, 0, 'a delivery on the tape clears its register')
   assert.equal(
     JSON.parse(readFileSync(rfile + '.regs', 'utf8')).runs,
     undefined,
@@ -333,13 +333,13 @@ mkdirSync(work, { recursive: true })
   const q = reAgents.blocks.length
   await am.wake()
   await am.settled()
-  assert.equal(reAgents.blocks.length, q, 'the paid debt earns nothing twice — the eye moved')
+  assert.equal(reAgents.blocks.length, q, 'the paid debt earns nothing twice — the coverage moved')
 }
 
 // ── resume replays unseen stdin: a crashed daemon's debt is on the tape ─────
 
 // A crash cuts a daemon mid-conversation: its leash survives in the run
-// table and its unpaid debt is the unseen input past its eye. The next
+// table and its unpaid debt is the unseen input past its coverage. The next
 // start re-opens the process and the feed writes that input from the tape
 // into the fresh stdin — at least once, never a lost write. The
 // operator's end() is the same lawful kill sys_kill runs.
@@ -362,7 +362,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   zmain.append('ref', { name: 'catd', at: zsite.hash }, 'berry')
-  zt.setRun('catd', zsite.hash)
+  zt.setLeash('catd', zsite.hash)
   const zline = new Line(zt, zsite.hash, 'catd')
   zline.append('user', '{}', 'berry')
   const zping = zmain.append('assistant', 'hello-daemon', 'berry')
@@ -404,7 +404,7 @@ mkdirSync(work, { recursive: true })
     zreborn.blocks.some((b) => closes(b) === 'catd'),
     'the line signs its closing',
   )
-  assert.equal(zreborn.runs.size, 0, 'the leash clears with the exit delivery')
+  assert.equal(zreborn.leash.size, 0, 'the leash clears with the exit delivery')
   await zm.settled()
 }
 

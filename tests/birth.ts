@@ -600,7 +600,7 @@ mkdirSync(work, { recursive: true })
   fmach.root.append('set', { key: 'tools/sys_spawn', value: { description: 'sys_spawn' } }, 'core')
   fmach.root.append('user', 'run the file', 'user')
   await fmach.wake()
-  await until(() => !ft2.runs.has('fileprobe'), 'the file-born run exits', 15_000)
+  await until(() => !ft2.leash.has('fileprobe'), 'the file-born run exits', 15_000)
   await fmach.settled()
   const fres = (id: string) =>
     ft2.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === id)! as any

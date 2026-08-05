@@ -1,5 +1,5 @@
 /**
- * The window and the eye (view.ts, eye.ts): the quote invariant, the
+ * The window and the focus (window.ts, focus.ts): the quote invariant, the
  * fresh exchange reads whole, and the byte budget bounds materialization.
  * Carved from the one smoke monolith along its organ joints; run by
  * tests/run.ts, standalone with `node tests/view.ts`.
@@ -111,12 +111,12 @@ mkdirSync(work, { recursive: true })
   )
 }
 
-// ── the eye's byte budget: items alone bound nothing ────────────────────────
+// ── the focus's byte budget: items alone bound nothing ──────────────────────
 
 // A block bigger than the budget stays a text head — and an explicit
 // reread that cannot fit SAYS so instead of silently showing nothing.
 {
-  const yfile = join(dir, 'eye.jsonl')
+  const yfile = join(dir, 'focus.jsonl')
   const yt = new Tape(new JsonlStore(yfile), sha256, undefined, new FsBlobStore(yfile + '.blobs'))
   writeFileSync(join(work, 'big.txt'), 'B'.repeat(300))
   writeFileSync(join(work, 'tiny.txt'), 'tiny')
@@ -130,7 +130,7 @@ mkdirSync(work, { recursive: true })
       ],
     },
     { text: '', calls: [call('ey3', 'sys_read', { at: 'bigdata' })] },
-    { text: 'eye-done', calls: [] },
+    { text: 'focus-done', calls: [] },
   ])
   const views: Context[] = []
   const ymodel: Model = {
@@ -155,9 +155,9 @@ mkdirSync(work, { recursive: true })
   await ym.turn()
   const data = (v: Context) => v.messages.filter((m) => m.role === 'data')
   const carried = data(views[1]!).filter((m) => m.bytes)
-  assert.equal(carried.length, 1, 'the byte budget caps the eye: only what fits materializes')
+  assert.equal(carried.length, 1, 'the byte budget caps the focus: only what fits materializes')
   assert.ok(/tiny\.txt/.test(carried[0]!.text), 'freshest-fitting bytes win — the oversized block stays a head')
-  const denied = data(views[2]!).find((m) => /beyond the eye's byte budget/.test(m.text))
+  const denied = data(views[2]!).find((m) => /beyond the focus's byte budget/.test(m.text))
   assert.ok(denied && !denied.bytes, 'a reread that cannot fit says so — stated, never silent')
   assert.ok(
     data(views[2]!).some((m) => m.bytes),

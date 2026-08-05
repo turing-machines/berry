@@ -800,7 +800,7 @@ assert.ok(sawFaultInView, 'the repair turn sees the faulted surface result in it
 // bring them back. (cat.png opened this exchange but its blob is fake.)
 assert.ok(
   !lastContext!.messages.some((it) => it.role === 'data' && it.bytes),
-  "a past exchange's bytes leave the eye — heads stay, the reach never shrinks",
+  "a past exchange's bytes leave the focus — heads stay, the reach never shrinks",
 )
 const hijack = tape.blocks.find((b) => b.type === 'result' && b.payload.id === 'r9')!
 assert.equal(hijack.payload.fault, true, 'binding a name over a line head faults')
@@ -991,7 +991,7 @@ assert.ok(
   tape.blocks.some((b) => closes(b) === 'bg-proc'),
   'the line signs its own closing — the one signature every reader recognizes',
 )
-assert.equal(tape.runs.size, 0, 'a delivery on the tape clears its register')
+assert.equal(tape.leash.size, 0, 'a delivery on the tape clears its register')
 
 // The silent agent: no delivery — its verse lives on its line, and silence
 // ends nothing.
@@ -1192,7 +1192,7 @@ const m2 = new Machine({
   redact,
   defer: nodeDefer,
 })
-assert.equal(m2.saw, machine.saw, 'the eye survives the restart — a register, not RAM')
+assert.equal(m2.coverage, machine.coverage, 'the coverage survives the restart — a register, not RAM')
 const quiet2 = resumedTape.blocks.length
 await m2.wake()
 assert.equal(resumedTape.blocks.length, quiet2, 'a restart + wake sweep over seen lines writes nothing')
@@ -1235,10 +1235,10 @@ const m3 = new Machine({
   redact,
   defer: nodeDefer,
 })
-assert.ok(m3.saw && woundFull.get(m3.saw)?.type === 'assistant', 'the eye re-derives from the tape')
+assert.ok(m3.coverage && woundFull.get(m3.coverage)?.type === 'assistant', 'the coverage re-derives from the tape')
 const quiet3 = woundFull.blocks.length
 await m3.wake()
-assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative — no turn over answered history')
+assert.equal(woundFull.blocks.length, quiet3, 'the derived coverage is conservative — no turn over answered history')
 
 // ── the seal's boundary is outside INPUT — never the machine's own noise ────
 

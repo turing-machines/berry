@@ -327,7 +327,7 @@ assert.ok(
 )
 
 // The class-death proof: two asks in one breath earn ONE turn and ONE
-// report — wakes carry no identity, coverage is the machine's saw. A stale
+// report — wakes carry no identity, coverage is the machine's register. A stale
 // wake over a seen line earns nothing at all.
 const reportsBefore = tape.blocks.filter(
   (b) => b.type === 'user' && b.by === 'berry' && b.payload?.head === '[report]',

@@ -18,8 +18,8 @@ export class FsRegisterStore implements RegisterStore {
         v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : undefined
       return {
         heads: raw.heads ?? {},
-        ...(table(raw.saw) ? { saw: table(raw.saw) } : {}),
-        ...(table(raw.runs) ? { runs: table(raw.runs) } : {}),
+        ...(table(raw.coverage) ? { coverage: table(raw.coverage) } : {}),
+        ...(table(raw.leash) ? { leash: table(raw.leash) } : {}),
       }
     } catch {
       return { heads: {} }

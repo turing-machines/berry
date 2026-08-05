@@ -6,7 +6,7 @@ import { clip, spoken } from './window.ts'
  * What the machine SAYS to a model — the protocol prose, stated at the
  * point of use, never left in standing law alone: the articulation plane
  * of the ACI (docs/aci.md). This module hides ONE decision: the
- * machine's spoken vocabulary — the call protocol, the mail vector, the
+ * machine's spoken vocabulary — the call protocol, the mail brief, the
  * budget meter, the delivery envelope. Words and mechanics change on
  * their own clocks (the ratify clause, the announce ban, the meter all
  * landed as word revisions with zero mechanical ones), so the words live
@@ -42,7 +42,7 @@ fault: report it as failure — NEVER invent the result it should have produced.
  * "[process ended]" notice in the span read as now: "the bridge is
  * killed", ratified as completion, while the live bridge polled on).
  */
-export const mailVector = (
+export const mailBrief = (
   tape: TapeReader,
   mail: Block[],
   over: boolean,
@@ -196,7 +196,7 @@ export const exitEnvelope = (name: string, exit: Exit): string | { head: string 
  * and stales no composed reply: the machine never interrupts itself
  * (the tg-bridge tape: a daemon's announcement, landing within the
  * announce grace, cut the spawner's very next probe — every
- * spawn-then-check degraded into a detached line, deterministically).
+ * spawn-then-check detached into a detached line, deterministically).
  * Only spoken words and bytes from outside interrupt.
  */
 export const routed = (b: Block): boolean =>
@@ -210,9 +210,9 @@ export const routed = (b: Block): boolean =>
  * running sync wait and stales no composed reply. Before this reader
  * every exit notice counted as a fresh word, and the machine woke
  * itself on its own echoes: a sleep-probe's wait was cut by the corpse
- * notice of the PREVIOUS probe, the cut degraded the probe into a line
- * whose own exit cut the next wait — twenty-five degraded bash lines in
- * one session, even a file edit degraded mid-write (the probe-avalanche
+ * notice of the PREVIOUS probe, the cut detached the probe into a line
+ * whose own exit cut the next wait — twenty-five detached bash lines in
+ * one session, even a file edit detached mid-write (the probe-avalanche
  * tape). One reader, like closes(): a projection deciding
  * settlement-ness by its own rule is how the avalanche returns.
  */

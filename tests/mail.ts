@@ -34,7 +34,7 @@ mkdirSync(work, { recursive: true })
 // it lands or runs (freshness for the whole step: the countermanded-
 // spawn tape ran a forbidden spawn composed blind to a standing
 // all-caps ban) — the model re-steps against a view that holds the
-// arrival, finishes the first task, and the eye must NOT cover the
+// arrival, finishes the first task, and the coverage must NOT cover the
 // arrival: a turn answers one exchange, read at its start, so the
 // wake's drain earns the arrival its own turn as the newest mail.
 // Answered, never silently lost — and never acted on blind.
@@ -88,10 +88,10 @@ mkdirSync(work, { recursive: true })
     'the stale step runs no calls — an act never outruns a word it has not seen',
   )
   const ask2 = mtape.blocks.find((b) => b.type === 'user' && b.payload === 'task two')!
-  const sawAt = mtape.indexOf(mtape.sawOf('berry')!)!
+  const sawAt = mtape.indexOf(mtape.coverageOf('berry')!)!
   assert.ok(
     sawAt < mtape.indexOf(ask2.hash)!,
-    'the eye stops below the mid-turn arrival — scrolled-by mail is not covered',
+    'the coverage stops below the mid-turn arrival — scrolled-by mail is not covered',
   )
   await mmachine.wake() // the wake the port queued at the arrival
   const second = [...mtape.trajectory(mtape.heads.get('berry'))].find(
@@ -111,7 +111,7 @@ mkdirSync(work, { recursive: true })
 // turn first, restated as [mail] under the newer ask (the interrupt
 // carries its vector), then ask two its own turn as the newest mail.
 // Then the ratification half: a mid-turn arrival the model already
-// folded into its reply earns a turn that ends in silence — the eye
+// folded into its reply earns a turn that ends in silence — the coverage
 // advances over it and NOTHING lands: no double answer.
 {
   const bfile = join(dir, 'exchange.jsonl')
@@ -189,9 +189,9 @@ mkdirSync(work, { recursive: true })
   bmachine.root.append('user', 'task one', 'user')
   await bmachine.wake()
   assert.equal(
-    btape.sawOf('berry'),
+    btape.coverageOf('berry'),
     undefined,
-    'an empty reply over an unanswered ask defers it — the eye stays put, silence never buries',
+    'an empty reply over an unanswered ask defers it — the coverage stays put, silence never buries',
   )
   bmachine.root.append('user', 'task two', 'user')
   await bmachine.wake()
@@ -207,8 +207,8 @@ mkdirSync(work, { recursive: true })
   assert.equal(count('did three and four'), 1, 'the mid-turn ask was folded into the running reply')
   const ask4 = btape.blocks.find((b) => b.type === 'user' && b.payload === 'task four')!
   assert.ok(
-    btape.indexOf(btape.sawOf('berry')!)! > btape.indexOf(ask4.hash)!,
-    'the ratifying turn advanced the eye over the folded ask',
+    btape.indexOf(btape.coverageOf('berry')!)! > btape.indexOf(ask4.hash)!,
+    'the ratifying turn advanced the coverage over the folded ask',
   )
   assert.ok(
     ratifyVector.startsWith('[mail]') && ratifyVector.includes('empty reply'),
@@ -278,7 +278,7 @@ mkdirSync(work, { recursive: true })
     ![...wt.trajectory(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
     'no answer while the weather lasts',
   )
-  assert.equal(wt.sawOf('berry'), undefined, 'the eye never covered the question')
+  assert.equal(wt.coverageOf('berry'), undefined, 'the coverage never covered the question')
   // NOTHING from outside — the armed re-wake retries by itself, dies once
   // more (the backoff doubles), and the third completion answers.
   await until(
@@ -298,7 +298,7 @@ mkdirSync(work, { recursive: true })
     'answered at last',
     'an infrastructure death consumes no turn — the owed wake replays the unseen input',
   )
-  assert.ok(wt.sawOf('berry'), 'the surviving turn commits the eye — the debt is paid, the backoff stands down')
+  assert.ok(wt.coverageOf('berry'), 'the surviving turn commits the coverage — the debt is paid, the backoff stands down')
 }
 
 // ── deferred mail still holds a wake: the dead bridge cannot recur ──────────
@@ -336,7 +336,7 @@ mkdirSync(work, { recursive: true })
   dm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   dm.root.append('user', 'make the bridge', 'user')
   await dm.wake()
-  assert.equal(dt.sawOf('berry'), undefined, 'the empty reply deferred the ask — silence never buries')
+  assert.equal(dt.coverageOf('berry'), undefined, 'the empty reply deferred the ask — silence never buries')
   assert.ok(
     ![...dt.trajectory(dt.heads.get('berry'))].some((b) => b.type === 'assistant'),
     'and nothing landed — the flake left no trace to mistake for an answer',
@@ -350,7 +350,7 @@ mkdirSync(work, { recursive: true })
     'the drain re-armed the wake and the machine knocked by itself',
   )
   assert.equal(dtries, 2, 'one flake, one answer — the re-knock is bounded by the mail, never a spin')
-  assert.ok(dt.sawOf('berry'), 'the answering turn commits the eye — the debt is paid')
+  assert.ok(dt.coverageOf('berry'), 'the answering turn commits the coverage — the debt is paid')
 }
 
 // ── one exchange, one delivery: a dead turn's word is never a reply ─────────
@@ -513,7 +513,7 @@ mkdirSync(work, { recursive: true })
 // stale "[process done]" notice, replayed alone, read as current state
 // and killed the live bridge. The mend: mail the line's own words
 // already stand over comes back WHOLE — every covered entry in one
-// vector, one judgment, one turn — and the eye clears the span at once.
+// vector, one judgment, one turn — and the coverage clears the span at once.
 {
   const kfile = join(dir, 'ratify-span.jsonl')
   const ktape = new Tape(
@@ -575,8 +575,8 @@ mkdirSync(work, { recursive: true })
     assert.ok(spanVector.includes(n), `the vector quotes the whole span — "${n}" rides it`)
   const kthree = ktape.blocks.find((b) => b.type === 'user' && b.payload === 'note three')!
   assert.ok(
-    ktape.indexOf(ktape.sawOf('berry')!)! > ktape.indexOf(kthree.hash)!,
-    'one ratification clears the whole span — the eye stands past the newest covered entry',
+    ktape.indexOf(ktape.coverageOf('berry')!)! > ktape.indexOf(kthree.hash)!,
+    'one ratification clears the whole span — the coverage stands past the newest covered entry',
   )
   assert.equal(
     ktape.blocks.filter((b) => b.type === 'assistant' && b.payload === 'all done').length,
@@ -721,8 +721,8 @@ mkdirSync(work, { recursive: true })
   )
   const wrapAsk = et.blocks.find((b) => b.type === 'user' && b.payload === 'wrap it up')!
   assert.ok(
-    et.indexOf(et.sawOf('berry')!)! >= et.indexOf(wrapAsk.hash)!,
-    'the ended turn committed its eye — the mail was answered',
+    et.indexOf(et.coverageOf('berry')!)! >= et.indexOf(wrapAsk.hash)!,
+    'the ended turn committed its coverage — the mail was answered',
   )
 
   // The buried-ask half: the gesture as the FIRST act over a fresh ask.
@@ -780,7 +780,7 @@ mkdirSync(work, { recursive: true })
 // completion answered with four no-op bash calls and a delivered monologue
 // about "answering with silence", for want of a sayable act. The vector
 // names the gesture; the gesture, over covered mail, ratifies: nothing
-// lands, the eye advances, the standing reply stays the one answer.
+// lands, the coverage advances, the standing reply stays the one answer.
 {
   const gfile = join(dir, 'gesture-ratify.jsonl')
   const gt = new Tape(
@@ -837,8 +837,8 @@ mkdirSync(work, { recursive: true })
   assert.match(String(gr1.payload.output), /RATIFIED/, 'the ack states the ratification')
   const ask2 = gt.blocks.find((b) => b.type === 'user' && b.payload === 'second task')!
   assert.ok(
-    gt.indexOf(gt.sawOf('berry')!)! > gt.indexOf(ask2.hash)!,
-    'the gesture ratified — the eye passed the covered ask',
+    gt.indexOf(gt.coverageOf('berry')!)! > gt.indexOf(ask2.hash)!,
+    'the gesture ratified — the coverage passed the covered ask',
   )
   assert.equal(
     gt.blocks.filter((b) => b.type === 'assistant' && b.by === 'berry').length,
@@ -853,9 +853,9 @@ mkdirSync(work, { recursive: true })
 // ── a settlement is mail, never urgency: no wait is cut by a corpse ─────────
 
 // The probe-avalanche tape: every sleep-probe's sync wait was cut by the
-// exit notice of the PREVIOUS probe, the cut degraded the probe into a
-// line whose own exit cut the next wait — 25 degraded bash lines in one
-// session, a file edit degraded mid-write, and a model twice diagnosing
+// exit notice of the PREVIOUS probe, the cut detached the probe into a
+// line whose own exit cut the next wait — 25 detached bash lines in one
+// session, a file edit detached mid-write, and a model twice diagnosing
 // its own machine as "noisy weather". The urgency reader now splits the
 // concept: a settlement ([process X done]) earns its turn like any mail,
 // but cuts no running wait and stales no composed reply; only a WORD cuts.
@@ -928,7 +928,7 @@ mkdirSync(work, { recursive: true })
   // The tg-bridge tape's own shape: a ROUTED envelope — a daemon's
   // announcement {head:"[name]"}, landing within the announce grace —
   // cut the spawner's very next probe, so every spawn-then-check
-  // degraded deterministically. The machine never interrupts itself:
+  // detached deterministically. The machine never interrupts itself:
   // a routed delivery is mail, never urgency.
   cm.root.append('user', 'probe three', 'user')
   const ct3 = cm.turn()
@@ -994,7 +994,7 @@ mkdirSync(work, { recursive: true })
   wm.root.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   wm.root.append('set', { key: 'tools/sys_kill', value: { description: 'kill' } }, 'core')
 
-  // 1. Silence consumes a settlement: the eye advances, nothing lands,
+  // 1. Silence consumes a settlement: the coverage advances, nothing lands,
   //    and a further wake is a no-op — no deferral loop over a report.
   const w1 = new Line(wt, wt.heads.get('berry'), 'berry').append(
     'user',
@@ -1003,7 +1003,7 @@ mkdirSync(work, { recursive: true })
   )
   await wm.wake('berry')
   assert.ok(
-    wt.indexOf(wt.sawOf('berry')!)! >= wt.indexOf(w1.hash)!,
+    wt.indexOf(wt.coverageOf('berry')!)! >= wt.indexOf(w1.hash)!,
     'the empty reply consumed the settlement — a report asks nothing',
   )
   const q1 = wt.blocks.length
@@ -1025,7 +1025,7 @@ mkdirSync(work, { recursive: true })
     'the gesture acks the consumption honestly — never "RATIFIED" over a reply that does not exist',
   )
   assert.ok(
-    wt.indexOf(wt.sawOf('berry')!)! >= wt.indexOf(w2.hash)!,
+    wt.indexOf(wt.coverageOf('berry')!)! >= wt.indexOf(w2.hash)!,
     'the gesture consumed the settlement',
   )
   assert.ok(
@@ -1039,7 +1039,7 @@ mkdirSync(work, { recursive: true })
   const ask = new Line(wt, wt.heads.get('berry'), 'berry').append('user', 'real question', 'user')
   await wm.wake('berry')
   assert.ok(
-    (wt.indexOf(wt.sawOf('berry')!) ?? -1) < wt.indexOf(ask.hash)!,
+    (wt.indexOf(wt.coverageOf('berry')!) ?? -1) < wt.indexOf(ask.hash)!,
     'silence over a span holding a real ask defers — a question is never consumed unread',
   )
   await wm.wake('berry')

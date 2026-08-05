@@ -47,7 +47,7 @@ core/       the machine itself — pure logic, no platform APIs (ports to Rust a
   tape.ts         the tape (a Merkle DAG) and Branch — the mutable ref over it
   image.ts        the image: cells folded along a line; the interpretation readers
   aci/            the ACI — the codec between tape-state and model dialogue (docs/aci.md):
-                  window.ts + eye.ts (what a step sees), readers.ts (what a model's
+                  window.ts + focus.ts (what a step sees), readers.ts (what a model's
                   words mean), protocol.ts (what the machine says), vocabulary.ts
                   (the systool manual)
   machine.ts      the reactive law, dispatch, the calling convention, the step loop

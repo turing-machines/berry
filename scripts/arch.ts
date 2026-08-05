@@ -43,7 +43,7 @@ import { dirname, join, relative, resolve } from 'node:path'
  *   semantics  image — the pure interpretation readers every projection
  *              shares (fold, resolve, input, closes, unseen).
  *   aci        core/aci/* — the codec between tape-state and model
- *              dialogue: window and eye (what a step sees), readers
+ *              dialogue: window and focus (what a step sees), readers
  *              (what a model's words mean), protocol (what the machine
  *              says), vocabulary (the systool manual).
  *   mechanics  machine, systools, spawn, runs, delivery, genesis — the

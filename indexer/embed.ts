@@ -2,9 +2,9 @@
  * The embedder axis of the recall card (docs/recall.md §6). Two cards
  * ship: TEI — a real embedding server on the box (`$EMBED_URL`, the
  * native /embed dialect) — and the dependency-free trigram fallback, a
- * lexical-overlap embedding honest about what it is: recall degrades to
+ * lexical-overlap embedding honest about what it is: recall detaches to
  * "finds the words", never to silence. The service states which card is
- * seated (/health), so degraded quality is visible, not mistaken.
+ * seated (/health), so detached quality is visible, not mistaken.
  */
 
 export type Embed = {

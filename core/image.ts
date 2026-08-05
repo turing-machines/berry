@@ -134,28 +134,28 @@ type OrderedTape = TapeReader & {
 
 /**
  * The unseen stretch of a line under the reactive law (§10): from `tip`
- * down to the eye (exclusive) and the birth `site` (inclusive), newest
+ * down to the coverage (exclusive) and the birth `site` (inclusive), newest
  * first, with `below` an optional exclusive extra floor. THE one walk:
  * mailOf segments the stretch into exchanges, a process's feed writes
  * its input into stdin — a second walk is how divergence bugs are born
  * (feed had grown its own, character for character, one drift away from
  * a process and a model disagreeing on what is unseen). It reads the
- * line's eye through the register surface it declares — the one reader
+ * line's coverage through the register surface it declares — the one reader
  * here that looks past the tape's content into its registers.
  */
 export const unseen = (
-  tape: OrderedTape & { sawOf(line: string): Hash | undefined },
+  tape: OrderedTape & { coverageOf(line: string): Hash | undefined },
   name: string,
   tip: Hash | undefined,
   site: Hash | undefined,
   below?: Hash,
 ): Block[] => {
-  const saw = tape.sawOf(name)
-  const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
+  const covered = tape.coverageOf(name)
+  const coveredAt = covered ? (tape.indexOf(covered) ?? -1) : -1
   const out: Block[] = []
   for (const b of tape.trajectory(tip)) {
     if (b.hash === below) break
-    if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
+    if ((tape.indexOf(b.hash) ?? 0) <= coveredAt) break
     out.push(b)
     if (b.hash === site) break
   }
@@ -216,7 +216,7 @@ export function content(tape: TapeReader, addr: string, tip?: Hash): Hash | unde
 
 /**
  * A line's birth certificate: the newest ref binding `name` to a CALL
- * block — the spawn (or degrade) site the line was born at. The closing
+ * block — the spawn (or detach) site the line was born at. The closing
  * ref re-binds the name to the finished words, so the current binding
  * never answers this; the certificate is found by walking the name's
  * refs back to the one that names a site.

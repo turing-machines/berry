@@ -252,7 +252,7 @@ mkdirSync(work, { recursive: true })
 // through the CALL channel forever — the token in a call's recorded
 // args and in its result's output, both landed before the declaration
 // existed, both served raw in every later window while the same value
-// in prose wore the mark. And the [mail] vector QUOTES covered mail
+// in prose wore the mark. And the [mail] brief QUOTES covered mail
 // from the raw tape at ratification — a covered paste rode it raw past
 // the scrubbed view. Every field a model sees passes the one redactor.
 {
@@ -347,7 +347,7 @@ mkdirSync(work, { recursive: true })
   assert.ok(vratify.startsWith('[mail]'), 'the covered paste earned its ratify turn')
   assert.ok(
     !vratify.includes(VTOKEN) && vratify.includes(vmark),
-    'the [mail] vector quotes covered mail masked — the last raw door into a window is shut',
+    'the [mail] brief quotes covered mail masked — the last raw door into a window is shut',
   )
 }
 

@@ -1,7 +1,7 @@
 /**
  * The machine's contract numbers — every bound the machine enforces, in
  * one place. A budget is a NUMBER, never a mechanism: the organs enforce
- * it (the step loop, the window walk, the pipe leash, the eye), the
+ * it (the step loop, the window walk, the pipe leash, the focus), the
  * protocol speaks the gauge, and this module only states how much.
  * Substrate, like ports: the mechanics and the ACI both read it, so it
  * lives below both — the way SETTLE_MS lives in the pipe contract itself.
@@ -17,7 +17,7 @@ export type Budgets = {
   depth: number // call nesting
   procs: number // peripheral processes alive at once
   lines: number // lines this machine steps at once, the root included
-  sync: number // ms a synchronous code call is awaited before it degrades to a detached run
+  sync: number // ms a synchronous code call is awaited before it detaches — named, leashed, watched
   pipe: number // chars one process may land on its line before it is killed for flooding
   rewake: number // ms before an infrastructure-killed turn re-earns its wake; doubles while the weather lasts, capped at 16x
 }

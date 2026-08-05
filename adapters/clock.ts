@@ -9,7 +9,7 @@ import type { DeviceRun } from './devices.ts'
  *
  * The target is absolute BY CONTRACT, and that is what makes an alarm
  * survive a crash on time: a run's args live at its call site forever,
- * and a restart re-opens the surviving runs (the run table) — an absolute
+ * and a restart re-opens the surviving runs (the leash) — an absolute
  * target lands where it always aimed, while a relative one would drift
  * by the downtime. A target the downtime overran ticks immediately,
  * stamped late: an alarm is at-least-once, never silently dropped.

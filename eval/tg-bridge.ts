@@ -54,8 +54,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const ask = machine.root.append('user', redact(ASK), 'user')
 const askAt = tape.indexOf(ask.hash)!
 const covered = () => {
-  const saw = tape.sawOf('berry')
-  return saw !== undefined && (tape.indexOf(saw) ?? -1) >= askAt
+  const covered = tape.coverageOf('berry')
+  return covered !== undefined && (tape.indexOf(covered) ?? -1) >= askAt
 }
 
 const quiesce = async (t0: number) => {
@@ -78,7 +78,7 @@ await quiesce(t0)
 // The clarification path: a careful model verifies and ASKS before it
 // builds — a lawful ending the one-shot ask never answered. The user
 // answers once, the way the real one would, and the build gets its cap.
-if ([...tape.runs.keys()].length === 0) {
+if ([...tape.leash.keys()].length === 0) {
   console.log('no pump yet — answering the clarification, once')
   machine.root.append(
     'user',
@@ -123,7 +123,7 @@ const written = after
   .filter((b) => b.type === 'call')
   .map((b) => String(b.payload?.args ?? ''))
   .join('\n')
-const pumps = [...tape.runs.keys()]
+const pumps = [...tape.leash.keys()]
 check(
   'an inbound pump is alive on its line',
   pumps.length > 0 && /getUpdates|telegram/i.test(written),

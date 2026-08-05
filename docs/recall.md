@@ -90,7 +90,7 @@ can say how fresh its answer is.
   same trust domain — local derived state (block.md §7), never part of
   the interchange artifact.
 - **Best-effort, honestly.** Recall owes no deliveries and holds no
-  register: a miss during backfill degrades quality, never loses an act.
+  register: a miss during backfill detaches quality, never loses an act.
   The tape's guarantees are not extended to the index; `/health` states
   the coverage instead.
 

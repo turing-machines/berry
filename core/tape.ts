@@ -60,7 +60,7 @@ export class Tape implements TapeReader {
   private readonly _names = new Map<string, Hash>()
   readonly names: ReadonlyMap<string, Hash> = this._names
   /**
-   * The heads of named lines — with the eye below, the machine's ONLY
+   * The heads of named lines — with the coverage below, the machine's ONLY
    * mutable state, persisted through the RegisterStore like
    * .git/refs/heads. A head moves exclusively by its line's own advance:
    * no block type, no systool, no name gesture can express moving one —
@@ -69,26 +69,28 @@ export class Tape implements TapeReader {
   private readonly _heads = new Map<string, Hash>()
   readonly heads: ReadonlyMap<string, Hash> = this._heads
   /**
-   * The eyes: per agent, the newest block of its line the line has
-   * answered for — a register beside the heads. It advances one exchange
+   * The coverage: per line, the newest block of its own line it has
+   * ANSWERED FOR — a register beside the heads. It advances one exchange
    * per turn, never past unanswered mail (§10 of the concept), and only
    * when a turn ENDS — a turn a crash cut short left its input unseen,
    * so the next start replays it from the tape. Persisted so a restart
-   * never re-earns a turn over a line already covered.
+   * never re-earns a turn over a line already covered. (Not sight: the
+   * perception organ is aci/focus.ts — a crashed turn may have SEEN mail
+   * in its window, and this register did not move.)
    */
-  private readonly eyes = new Map<string, Hash>()
+  private readonly _coverage = new Map<string, Hash>()
   /**
-   * The run table: peripheral processes still owing their exit's delivery —
-   * each name to its call site, a register beside the heads and the eyes. A
-   * code spawn records its run here; only the delivery LANDING ON THE TAPE
-   * clears it, so a restart re-opens whatever remains. At least once, never
-   * a lost reply: a crash between the delivery and the clearing costs one
-   * redundant delivery, never a promise the tape cannot keep. (Stepped
-   * lines need no such table: their debt is unseen input past their eye,
-   * replayed from the tape itself.)
+   * The leash: peripheral processes still owing their exit's delivery —
+   * each name to its call site, a register beside the heads and the
+   * coverage. A code spawn is leashed here; only the delivery LANDING ON
+   * THE TAPE releases it, so a restart re-opens whatever remains. At
+   * least once, never a lost reply: a crash between the delivery and the
+   * release costs one redundant delivery, never a promise the tape
+   * cannot keep. (Stepped lines need no leash: their debt is unseen
+   * input past their coverage, replayed from the tape itself.)
    */
-  private readonly _runs = new Map<string, Hash>()
-  readonly runs: ReadonlyMap<string, Hash> = this._runs
+  private readonly _leash = new Map<string, Hash>()
+  readonly leash: ReadonlyMap<string, Hash> = this._leash
   /**
    * Bytes beside the blocks: data blocks reference into it by hash. Part of
    * the tape's memory — a tape without it speaks no data block's text.
@@ -133,11 +135,11 @@ export class Tape implements TapeReader {
     for (const [name, at] of Object.entries(regs?.heads ?? {})) {
       if (this.byHash.has(at)) this._heads.set(name, at)
     }
-    for (const [name, at] of Object.entries(regs?.saw ?? {})) {
-      if (typeof at === 'string' && this.byHash.has(at)) this.eyes.set(name, at)
+    for (const [name, at] of Object.entries(regs?.coverage ?? {})) {
+      if (typeof at === 'string' && this.byHash.has(at)) this._coverage.set(name, at)
     }
-    for (const [name, at] of Object.entries(regs?.runs ?? {})) {
-      if (typeof at === 'string' && this.byHash.has(at)) this._runs.set(name, at)
+    for (const [name, at] of Object.entries(regs?.leash ?? {})) {
+      if (typeof at === 'string' && this.byHash.has(at)) this._leash.set(name, at)
     }
   }
 
@@ -160,40 +162,40 @@ export class Tape implements TapeReader {
    * the finished tip before the head goes.
    */
   dropHead(name: string): void {
-    // The eye retires with the head: an eye is coverage of a line that may
-    // still advance, and a closed line never will.
+    // The coverage retires with the head: coverage belongs to a line that
+    // may still advance, and a closed line never will.
     const had = this._heads.delete(name)
-    const eyed = this.eyes.delete(name)
+    const eyed = this._coverage.delete(name)
     if (had || eyed) this.persist()
   }
 
-  /** An agent's eye — where its coverage of its own line stands. */
-  sawOf(line: string): Hash | undefined {
-    return this.eyes.get(line)
+  /** A line's coverage — the newest block of its own line it has answered for. */
+  coverageOf(line: string): Hash | undefined {
+    return this._coverage.get(line)
   }
 
-  /** Move an agent's eye; persisted immediately, beside the heads. */
-  setSaw(line: string, at: Hash): void {
-    this.eyes.set(line, at)
+  /** Move a line's coverage; persisted immediately, beside the heads. */
+  setCoverage(line: string, at: Hash): void {
+    this._coverage.set(line, at)
     this.persist()
   }
 
   /** Record a run in flight; persisted immediately, beside the heads. */
-  setRun(name: string, site: Hash): void {
-    this._runs.set(name, site)
+  setLeash(name: string, site: Hash): void {
+    this._leash.set(name, site)
     this.persist()
   }
 
   /** Clear a run whose delivery is on the tape; persisted immediately. */
-  dropRun(name: string): void {
-    if (this._runs.delete(name)) this.persist()
+  dropLeash(name: string): void {
+    if (this._leash.delete(name)) this.persist()
   }
 
   private persist(): void {
     this.registers?.save({
       heads: Object.fromEntries(this.heads),
-      ...(this.eyes.size ? { saw: Object.fromEntries(this.eyes) } : {}),
-      ...(this.runs.size ? { runs: Object.fromEntries(this.runs) } : {}),
+      ...(this._coverage.size ? { coverage: Object.fromEntries(this._coverage) } : {}),
+      ...(this._leash.size ? { leash: Object.fromEntries(this._leash) } : {}),
     })
   }
 

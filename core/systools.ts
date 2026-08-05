@@ -36,7 +36,7 @@ export type Sys = {
   secrets?: SecretStore
   /** The reset vector's name — the one line no gesture may ever end. */
   root: string
-  /** Reading a data block refocuses the READER's eye — the eye owns the set. */
+  /** Reading a data block refocuses the READER's view — the focus owns the set. */
   focus(line: Line): Set<Hash>
   /** A block landed on a stepped line wakes it; an unstepped name no-ops. */
   wake(line: string): void
@@ -55,8 +55,8 @@ export type Sys = {
   done(line: Line): void
   /**
    * The bare gesture's ONE question — what the line's mail stands as,
-   * judged against the TURN'S ENTRY charge (the state the [mail] vector
-   * spoke from, so the vector's offer and the gesture's law cannot
+   * judged against the TURN'S ENTRY charge (the state the [mail] brief
+   * spoke from, so the brief's offer and the gesture's law cannot
    * diverge): mail that opened the turn already covered ratifies —
    * words narrated beside the gesture change nothing (covered); an
    * uncovered ask outranks everything (open); mail covered only by
@@ -414,7 +414,7 @@ export async function systool(
       // only for the silence.
       let said = false
       let walked = 0
-      const site = tape.runs.get(given)
+      const site = tape.leash.get(given)
       for (const b of tape.trajectory(tape.heads.get(given))) {
         if (b.type === 'assistant' && b.by === given) {
           said = true
@@ -499,7 +499,7 @@ export async function systool(
     // EMPTY REPLY in sayable form on EVERY stepped line — ratify covered
     // mail, consume settlements, teach otherwise — never a death: the
     // machine itself teaches the bare gesture as ratification vocabulary
-    // (the [mail] vector, the seed), and while bare-on-an-agent still
+    // (the [mail] brief, the seed), and while bare-on-an-agent still
     // meant suicide, a chat agent with nothing to say over a bridge
     // announcement reached for the ratify word and DIED, its bridge
     // delivering into a grave from then on (the suicide tape). One
@@ -527,7 +527,7 @@ export async function systool(
         )
       // The gesture IS the empty reply, in sayable form — lawful exactly
       // where the empty reply would ratify: the turn OPENED over covered
-      // mail, the very state the vector offered the gesture for. Words
+      // mail, the very state the brief offered the gesture for. Words
       // narrated beside it change nothing — they stand over the same
       // span and are the ratified answer themselves; reading the turn's
       // VOICE instead of the mail once turned every narrated gesture
@@ -562,7 +562,7 @@ export async function systool(
           : 'no mail stands under this line\'s words. ') +
         'A turn is NEVER ended by a gesture: end it by replying without tool calls — or by ' +
         'nothing more at all. The bare gesture ratifies only when a turn OPENS over mail an ' +
-        'earlier turn\'s reply already covers (the [mail] vector names that moment). This call ' +
+        'earlier turn\'s reply already covers (the [mail] brief names that moment). This call ' +
         `changed nothing. ${lives}`
       )
     }
@@ -587,7 +587,7 @@ export async function systool(
       fault(
         `nothing alive is named "${target}" — stepped now: ${
           [...tape.heads.keys()].filter((n) => sys.stepped(n)).join(', ') || '(none)'
-        }; processes running: ${[...tape.runs.keys()].join(', ') || '(none)'}.`,
+        }; processes running: ${[...tape.leash.keys()].join(', ') || '(none)'}.`,
       )
     }
     if (target === line.name && by === target) {

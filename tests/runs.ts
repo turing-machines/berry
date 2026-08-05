@@ -1,7 +1,7 @@
 /**
  * The pipe-line (runs.ts): the corpse speaks, the exit is the completion
  * signal, per-frame delivery, chunk coalescing, wire weather, the sync
- * budget degrade, the flood budget, the operator cancel of a callee.
+ * budget detach, the flood budget, the operator cancel of a callee.
  * Carved from the one smoke monolith along its organ joints; run by
  * tests/run.ts, standalone with `node tests/runs.ts`.
  */
@@ -108,7 +108,7 @@ mkdirSync(work, { recursive: true })
   )
   const hello = nt.blocks.find((b) => b.type === 'user' && b.by === 'day-run')!
   assert.match(String(nt.get(hello.parents[1]!)!.payload), /ready/, 'the announcement quotes the first words')
-  assert.ok(nt.heads.has('day-run') && nt.runs.has('day-run'), 'the daemon lives on — announced, not ended')
+  assert.ok(nt.heads.has('day-run') && nt.leash.has('day-run'), 'the daemon lives on — announced, not ended')
 
   // 3. A one-shot speaks once, through its exit — the grace yields.
   await until(
@@ -138,12 +138,12 @@ mkdirSync(work, { recursive: true })
 // The tg-in tape, one to one: `cd … && nohup daemon … &` leaves a
 // subshell holding the inherited pipe, and a machine reading only the
 // stream's EOF hung a two-second command to the full sync budget — then
-// the degraded line's group-kill shot the innocent daemon. Now the EXIT
+// the detached line's group-kill shot the innocent daemon. Now the EXIT
 // settles the call within one grace window, survivors die WITH the
 // group, and the ending says so, teaching sys_spawn at the point of
 // failure. And the user's question that sat unseen behind that stuck
 // call for two minutes: a fresh word on the caller's line CUTS a sync
-// wait at once — the run degrades and lives on, the step returns, the
+// wait at once — the run detaches and lives on, the step returns, the
 // next view answers the new word. Responsiveness is bounded by input,
 // never by the sync budget.
 {
@@ -398,7 +398,7 @@ mkdirSync(work, { recursive: true })
     rmachine.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
   rmachine.root.append('user', 'spin', 'user')
   await rmachine.wake()
-  await until(() => !rtape.runs.has('repproc'), 'the repeating process exits')
+  await until(() => !rtape.leash.has('repproc'), 'the repeating process exits')
   const said = rtape.blocks
     .filter((b) => b.by === 'repproc' && b.type === 'assistant')
     .map((b) => String(b.payload).trim())
@@ -466,7 +466,7 @@ mkdirSync(work, { recursive: true })
     smachine.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
   smachine.root.append('user', 'spin stamped', 'user')
   await smachine.wake()
-  await until(() => !stape.runs.has('stampproc'), 'the stamped process exits', 15_000)
+  await until(() => !stape.leash.has('stampproc'), 'the stamped process exits', 15_000)
   await smachine.settled()
   const landed = stape.blocks
     .filter((b) => b.by === 'stampproc' && b.type === 'assistant')
@@ -553,7 +553,7 @@ mkdirSync(work, { recursive: true })
   hmachine.root.append('user', 'state the silence', 'user')
   await hmachine.wake()
   await until(
-    () => !htape.runs.has('hushproc') && !htape.runs.has('chattyproc'),
+    () => !htape.leash.has('hushproc') && !htape.leash.has('chattyproc'),
     'both probes end by the act',
     20_000,
   )
@@ -609,10 +609,10 @@ mkdirSync(work, { recursive: true })
   }
 }
 
-// ── the sync budget: a slow call DEGRADES to a leashed line — never shot ────
+// ── the sync budget: a slow call DETACHES to a leashed line — never shot ────
 
 // The timeout-kill class dies constructively: past the sync budget the
-// same run is named, leashed in the run table, and lives on — the caller
+// same run is named, leashed, and lives on — the caller
 // gets an ack naming the line instead of a corpse, the result appends
 // without merging (the line still runs), and the exit delivers back as a
 // message like any spawn's.
@@ -628,10 +628,10 @@ mkdirSync(work, { recursive: true })
     { text: '#!/bin/sh\nsleep 1\necho "slow-done"', calls: [call('sl0', 'sys_ref', { name: 'text/slow' })] },
     { text: '', calls: [call('sl1', 'sys_set', { key: 'tools/slow', at: 'text/slow' })] },
     // The tool's own args happen to carry a parameter named "deliver" —
-    // the tool's word, never routing: a degraded site must not let it
+    // the tool's word, never routing: a detached site must not let it
     // hijack the exit's delivery (route reads sys_spawn sites alone).
     { text: '', calls: [call('sl2', 'slow', { deliver: 'none' })] },
-    { text: 'degraded noted', calls: [] },
+    { text: 'detached noted', calls: [] },
   ])
   const smodel: Model = {
     id: 'scripted',
@@ -659,19 +659,19 @@ mkdirSync(work, { recursive: true })
   const deg = /still running as "([^"]+)"/.exec(String(sl2.payload.output))
   assert.ok(deg, 'the sync budget names the survivor instead of shooting it')
   const dname = deg![1]!
-  assert.match(dname, /^slow@/, 'the degraded line qualifies with the site')
-  assert.equal(sl2.parents.length, 1, 'a degraded call appends without merging — the line still runs')
-  assert.notEqual(sl2.payload.fault, true, 'a degrade is an ack, never a fault')
+  assert.match(dname, /^slow@/, 'the detached line qualifies with the site')
+  assert.equal(sl2.parents.length, 1, 'a detached call appends without merging — the line still runs')
+  assert.notEqual(sl2.payload.fault, true, 'a detach is an ack, never a fault')
   assert.ok(stape.heads.has(dname), 'the survivor holds a head')
   const ssite = stape.blocks.find((b) => b.type === 'call' && b.payload?.id === 'sl2')!
-  assert.equal(stape.runs.get(dname), ssite.hash, 'and a leash at its site — a crash re-opens it')
-  await until(() => stape.blocks.some((b) => b.type === 'user' && b.by === dname), 'the degraded exit delivers')
+  assert.equal(stape.leash.get(dname), ssite.hash, 'and a leash at its site — a crash re-opens it')
+  await until(() => stape.blocks.some((b) => b.type === 'user' && b.by === dname), 'the detached exit delivers')
   const sdel = stape.blocks.find((b) => b.type === 'user' && b.by === dname)!
   assert.equal(sdel.payload.head, `[process ${dname} done]`)
   assert.match(String(stape.get(sdel.parents[1]!)!.payload), /slow-done/, 'the late answer arrives whole, as a message')
   await sm.settled()
-  assert.ok(!stape.heads.has(dname), 'the exit closed the degraded line')
-  assert.equal(stape.runs.size, 0, 'and cleared the leash')
+  assert.ok(!stape.heads.has(dname), 'the exit closed the detached line')
+  assert.equal(stape.leash.size, 0, 'and cleared the leash')
 }
 
 // ── the flood budget: a runaway stream is killed and says why ───────────────
@@ -729,7 +729,7 @@ mkdirSync(work, { recursive: true })
     'the fault lands on the line — the record of how it died',
   )
   assert.ok(!ftape.heads.has('flooder'), 'the kill closes the line')
-  assert.equal(ftape.runs.size, 0, 'and clears the leash')
+  assert.equal(ftape.leash.size, 0, 'and clears the leash')
   await fm.settled()
 }
 
@@ -779,7 +779,7 @@ mkdirSync(work, { recursive: true })
   assert.equal(ocr.payload.fault, true, 'the cancelled call is a fault, on the record')
   assert.match(String(ocr.payload.output), /cancelled by the operator/, "the kill names the operator's hand")
   assert.equal(om.procs.length, 0, 'no orphan process survives the cancel')
-  assert.equal(ot.runs.size, 0, 'and nothing leashed — the anonymous callee dies with its turn')
+  assert.equal(ot.leash.size, 0, 'and nothing leashed — the anonymous callee dies with its turn')
 }
 
 

@@ -78,7 +78,7 @@ export type SpawnDeps = {
 /**
  * The deliver word as a SITE spoke it — the one reader of the birth
  * certificate's routing half. Only a sys_spawn site carries the word: a
- * degraded call's site holds the TOOL's args, where a parameter named
+ * detached call's site holds the TOOL's args, where a parameter named
  * "deliver" is the tool's business and must never hijack the delivery.
  * route() reads it at every delivery, bornTo re-arms the stream by it —
  * three inline dialects of this read once stood, one drift from a
@@ -116,7 +116,7 @@ const birthPin = (tape: Tape, site: Hash): Hash | undefined => {
 
 /**
  * What a site was born to run — THE one reader of a birth certificate.
- * A spawn call names an address in its args; a degraded call names its
+ * A spawn call names an address in its args; a detached call names its
  * tool; the table folded AT the site maps it, and the address resolves
  * AS OF the site (resolveAt) — never through today's binding: the birth
  * ref re-binds a line's name to the site itself and its death to its

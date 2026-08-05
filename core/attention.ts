@@ -4,7 +4,12 @@ import type { Defer } from './ports.ts'
 /**
  * ATTENTION — the scheduling mechanics of the model's turns (§10). The
  * one scarce resource of a language machine is its completions; this
- * organ owns the MECHANICS that ration them — the mailbox order, the
+ * organ rations the MACRO half of the very resource the transformer's
+ * attention spends inside a completion: which line's mail earns the
+ * model's attention next. The micro half — what the model attends to
+ * within its window — lives inside the CPU, behind the Model port,
+ * and the machine never reaches it. One word, one resource, two
+ * scales. This organ owns the MECHANICS — the mailbox order, the
  * owed re-wake timers, the fresh-input subscriptions, the abort
  * handles — while every JUDGMENT stays with the reader that owns its
  * state: what counts as unpaid mail is the mail reader's (machine),
@@ -25,7 +30,7 @@ import type { Defer } from './ports.ts'
  *           pulse), the eligibility with the one urgency reader: the
  *           machine's own deliveries are mail, never urgency — it does
  *           not interrupt itself (the probe-avalanche tape: every
- *           probe's corpse cut the next probe's wait, 25 degraded bash
+ *           probe's corpse cut the next probe's wait, 25 detached bash
  *           lines).
  *   stale   a completion in flight is never shot down — its FRUIT is
  *           judged at landing by the turn engine (freshness law: the

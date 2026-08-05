@@ -98,7 +98,7 @@ mkdirSync(work, { recursive: true })
     /empty "text"/,
     'an empty text is named as what it is — the fault states what was received',
   )
-  await until(() => !ntape.runs.has('noargs'), 'the bare process exits')
+  await until(() => !ntape.leash.has('noargs'), 'the bare process exits')
   assert.ok(
     !ntape.blocks.some((b) => b.type === 'user' && b.payload === '{}'),
     'a spawn with no ask lands no "{}" block — an empty opening records nothing',
@@ -108,7 +108,7 @@ mkdirSync(work, { recursive: true })
     /spawned "prefproc"/,
     'a spawn at the "tools/<name>" cell key runs what the cell attaches — the table charity reads both spellings',
   )
-  await until(() => !ntape.runs.has('prefproc'), 'the prefix-spawned process exits')
+  await until(() => !ntape.leash.has('prefproc'), 'the prefix-spawned process exits')
   assert.match(
     nresult('n7'),
     /stands in this line's own LAW/,
@@ -685,7 +685,7 @@ mkdirSync(work, { recursive: true })
 // the machine rewarded the habit — "read as: done — this turn ends here"
 // plus an ended turn taught a terminator no law has. The gesture is the
 // EMPTY REPLY in sayable form, judged against the TURN'S ENTRY charge —
-// the state the [mail] vector spoke from: a turn that OPENED covered
+// the state the [mail] brief spoke from: a turn that OPENED covered
 // ratifies, words beside the gesture or not; mail covered only by this
 // turn's own words is a terminator around an announcement — the ack
 // teaches, the turn runs on, and the reply ends it by itself.
@@ -750,8 +750,8 @@ mkdirSync(work, { recursive: true })
     'over covered mail, the bare gesture ratifies',
   )
   assert.ok(
-    (kt.indexOf(kt.sawOf('berry')!) ?? -1) >= (kt.indexOf(covering.hash) ?? 0) - 1,
-    'the ratifying turn consumed the covered span — the eye stands over it',
+    (kt.indexOf(kt.coverageOf('berry')!) ?? -1) >= (kt.indexOf(covering.hash) ?? 0) - 1,
+    'the ratifying turn consumed the covered span — the coverage stands over it',
   )
   assert.throws(() => ksteps(), /script exhausted/, 'the ratify turn ended at the gesture — no extra step was begged')
 }

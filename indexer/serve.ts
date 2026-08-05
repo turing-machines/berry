@@ -14,7 +14,7 @@ import { chunksOf, indexText, TailReader } from './tail.ts'
  * blocks speak through the core's readers, embeds it, and answers by
  * meaning over localhost. Best-effort, honestly: it owes no deliveries
  * and holds no register — /health states the coverage and the seated
- * card, so degraded freshness is visible, never mistaken for an answer.
+ * card, so detached freshness is visible, never mistaken for an answer.
  * The checkpoint advances only when a batch is durably in the sidecar:
  * an embedder outage re-reads, the content-addressed ids dedupe, and a
  * restart resumes where the index truly stands.

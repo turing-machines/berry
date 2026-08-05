@@ -1,5 +1,5 @@
-import { Eye } from './aci/eye.ts'
-import { CALL_PROTOCOL, budgetNote, deliveryHead, mailVector, proofMiss, redactionMark, routed, secretReference, settles } from './aci/protocol.ts'
+import { Focus } from './aci/focus.ts'
+import { CALL_PROTOCOL, budgetNote, deliveryHead, mailBrief, proofMiss, redactionMark, routed, secretReference, settles } from './aci/protocol.ts'
 import { argsOf, envName, opens, secretValue, tryParse } from './aci/readers.ts'
 import { SYSTOOL_NAMES } from './aci/vocabulary.ts'
 import { messages, scrub, spoken } from './aci/window.ts'
@@ -42,8 +42,8 @@ import { Line, Tape } from './tape.ts'
  * A reply without calls ends a TURN, never a life. Turns of one line run
  * one at a time, in arrival order; different lines step concurrently. The
  * organs it composes hide their own decisions: the systool gestures and
- * their acks (systools.ts), the process lifecycle (runs.ts), the eye's
- * budgets (aci/eye.ts), the birth of a line (spawn.ts), the routing and
+ * their acks (systools.ts), the process lifecycle (runs.ts), the focus's
+ * budgets (aci/focus.ts), the birth of a line (spawn.ts), the routing and
  * the owed re-land (delivery.ts), and the machine's spoken protocol
  * (aci/protocol.ts). Pure orchestration over the ports — no platform
  * APIs.
@@ -92,18 +92,18 @@ export class Machine {
   private readonly trace: Trace
   private readonly budgets: Budgets
   /** The organs, each hiding its own decision — wired at birth. */
-  private readonly eye: Eye
+  private readonly focus: Focus
   private readonly runs: Runs
   private readonly sys: Sys
   private readonly delivery: Delivery
   private readonly spawnDeps: SpawnDeps
   /**
-   * The root line's eye — where its coverage of its own line stands.
-   * Every stepped line has one (tape.sawOf); the root's is the port's
-   * usual question.
+   * The root line's coverage — the newest block of its own line it has
+   * answered for. Every stepped line has one (tape.coverageOf); the
+   * root's is the port's usual question.
    */
-  get saw(): Hash | undefined {
-    return this.tape.sawOf(this.root.name!)
+  get coverage(): Hash | undefined {
+    return this.tape.coverageOf(this.root.name!)
   }
   /**
    * The attention organ (attention.ts): the scheduling MECHANICS of the
@@ -124,7 +124,7 @@ export class Machine {
   /**
    * Lines whose running step said the bare "I am done" gesture — a
    * sys_kill without a name. Step RAM keyed by the Line object, the
-   * identity the eye's focus uses: the loop clears it at entry and reads
+   * identity the focus sets use: the loop clears it at entry and reads
    * it after each batch — the gesture ends the TURN (and, on an endable
    * line, the systool already ended the life).
    */
@@ -132,7 +132,7 @@ export class Machine {
   /**
    * The turn's CHARGE, as it stood at the turn's entry — whether the
    * standing mail was already covered by an earlier reply. The gesture
-   * is judged against THIS state, the very one the [mail] vector spoke
+   * is judged against THIS state, the very one the [mail] brief spoke
    * from: a ratification turn's gesture ratifies whether or not the
    * model narrated beside it (the narrated-ratification tape: five
    * identical faults and three filler replies, a model punished for
@@ -165,7 +165,7 @@ export class Machine {
     const rootName = 'berry'
     this.root = new Line(deps.tape, deps.tape.heads.get(rootName), rootName)
 
-    this.eye = new Eye({
+    this.focus = new Focus({
       tape: deps.tape,
       blobs: this.blobs,
       modalities: deps.model.modalities ?? [],
@@ -179,7 +179,7 @@ export class Machine {
       budgets: this.budgets,
       secrets: deps.secrets,
       root: rootName,
-      focus: (line) => this.eye.focusOf(line),
+      focus: (line) => this.focus.of(line),
       // A gesture that lands a block on a stepped line wakes it — the
       // same entrance every delivery uses; an unstepped name no-ops.
       wake: (line) => void this.wake(line),
@@ -189,8 +189,8 @@ export class Machine {
       done: (line) => this.gestured.add(line),
       ratify: (line) => {
         // The bare gesture's one question, answered from THE mail reader
-        // and the turn's ENTRY charge — the same state the [mail] vector
-        // spoke from, so the vector's offer and the gesture's law cannot
+        // and the turn's ENTRY charge — the same state the [mail] brief
+        // spoke from, so the brief's offer and the gesture's law cannot
         // diverge: a turn that OPENED covered ratifies (words beside the
         // gesture change nothing — they stand over the same span), an
         // uncovered ask outranks everything, mail covered only by this
@@ -233,7 +233,7 @@ export class Machine {
       // register — a live run's head still stands, and its streamed
       // chunks must never eat the leash.
       landed: (n) => {
-        if (!this.tape.heads.has(n)) this.tape.dropRun(n)
+        if (!this.tape.heads.has(n)) this.tape.dropLeash(n)
       },
     })
     this.spawnDeps = {
@@ -288,19 +288,19 @@ export class Machine {
     if (JSON.stringify(prior) !== JSON.stringify(cfg))
       this.root.append('set', { key: 'config/model', value: cfg }, 'core')
 
-    // The eyes normally survive in the register file; without one (a fresh
-    // tape, an operator's rewind) a conservative eye derives from the tape
+    // Coverage normally survives in the register file; without it (a fresh
+    // tape, an operator's rewind) a conservative coverage derives from the tape
     // itself: the line's newest own words — everything at or before them
     // is answered-for. At least once, never a lost act: an arrival the
-    // register would have caught stays past the derived eye and earns its
+    // register would have caught stays past the derived coverage and earns its
     // turn; a lost register costs at most one redundant turn. One law, N
     // lines.
     for (const name of this.tape.heads.keys()) {
-      if (!this.stepped(name) || this.tape.sawOf(name)) continue
+      if (!this.stepped(name) || this.tape.coverageOf(name)) continue
       const site = this.siteOf(name)
       for (const b of this.tape.trajectory(this.tape.heads.get(name))) {
         if (b.type === 'assistant' && b.by === name) {
-          this.tape.setSaw(name, b.hash)
+          this.tape.setCoverage(name, b.hash)
           break
         }
         if (b.hash === site) break
@@ -354,7 +354,7 @@ export class Machine {
   /**
    * Re-open the runs the register file still holds — work a crash cut
    * short. Agents need no such list: their debt is unseen input past
-   * their eye, and the next wake() sweep replays it from the tape.
+   * their coverage, and the next wake() sweep replays it from the tape.
    */
   resume(): string[] {
     return this.runs.resume()
@@ -377,12 +377,12 @@ export class Machine {
 
   /**
    * THE mail reader — the one walk every mail question derives from
-   * (§10): the unseen stretch of a line, from `tip` down to the eye
+   * (§10): the unseen stretch of a line, from `tip` down to the coverage
    * (exclusive) and the birth site (inclusive), answered as every organ
    * asks it. `pending`: unseen input — foreign words or bytes — or an
    * unseen fault result stands, and a turn is earned (a broken button
    * is the machine's problem). `mail`: the oldest unseen exchange — the
-   * contiguous run of input just past the eye, oldest-first — UNLESS
+   * contiguous run of input just past the coverage, oldest-first — UNLESS
    * the line's own words already stand over it: then the mail is the
    * whole covered span, every unseen input below the newest such words,
    * because the ratification unit is what one standing reply covers —
@@ -400,7 +400,7 @@ export class Machine {
    * how divergence bugs are born. `below` sets an EXCLUSIVE extra floor:
    * the commit reads the stretch strictly ABOVE the turn's own mail —
    * its `mail` is then the next exchange, whose first block's parent is
-   * where the eye stops (a fresh read here would merge a mid-turn
+   * where the coverage stops (a fresh read here would merge a mid-turn
    * arrival into the turn's run and cover an ask no one answered — the
    * divergence this one reader exists to kill). The line's own words
    * and the machine's trace (by "core") are output, not input — by
@@ -457,7 +457,7 @@ export class Machine {
    * catching-up is a DRAIN: a turn answers one exchange (§10), so
    * standing mail may need several turns — earned here one at a time
    * until the line is caught up or silence defers. Progress is the
-   * eye's own movement, so a processor refusing words cannot spin this
+   * coverage's own movement, so a processor refusing words cannot spin this
    * loop. And THE DRAIN LEAVES NO UNPAID MAIL WITHOUT A WAKE: mail
    * still standing when it ends — a deferring silence, an infra death —
    * arms the line's re-wake (attention.arm), backing off while the
@@ -466,12 +466,12 @@ export class Machine {
    * earned: a flaky processor's empty reply over a fresh ask would
    * otherwise leave the mail waiting on a knock nobody owes (the
    * dead-bridge tape: one ask, one empty completion, thirty-eight
-   * silent minutes). The judgment is the mail reader's and the eye's —
+   * silent minutes). The judgment is the mail reader's and the coverage's —
    * the machine's own state; attention supplies the mechanics alone.
    */
   wake(line?: string): Promise<void> {
     // A line with a live process steps nothing — its stepper is the
-    // process: unseen input past its eye is written into its stdin, the
+    // process: unseen input past its coverage is written into its stdin, the
     // reactive law with a pipe for a processor.
     for (const n of line ? [line] : this.runs.procs) this.runs.feed(n)
     // The fresh-input pulse: a wake of a line that is MID-STEP inside a
@@ -485,9 +485,9 @@ export class Machine {
         .map((n) =>
           this.attention.queuedOn(n, async () => {
             while (this.mailOf(n, this.tape.heads.get(n)).pending) {
-              const before = this.tape.sawOf(n)
-              await this.turnOn(n)
-              if (this.tape.sawOf(n) === before) break
+              const before = this.tape.coverageOf(n)
+              await this.turnFor(n)
+              if (this.tape.coverageOf(n) === before) break
             }
             // A closing line owes nothing — its unpaid mail dies with it.
             this.mailOf(n, this.tape.heads.get(n)).pending && !this.closing.has(n)
@@ -519,7 +519,7 @@ export class Machine {
     const n = name ?? this.root.name!
     if (n !== this.root.name && !this.tape.heads.has(n))
       throw new Error(`no line named "${n}" — nothing to step`)
-    return this.attention.queuedOn(n, () => this.turnOn(n))
+    return this.attention.queuedOn(n, () => this.turnFor(n))
   }
 
   /**
@@ -535,7 +535,7 @@ export class Machine {
    * and so no route: its watchers read the tape (§7 — output is
    * reading). A silent turn delivers nothing.
    */
-  private async turnOn(name: string): Promise<string> {
+  private async turnFor(name: string): Promise<string> {
     if (this.closing.has(name)) return ''
     if (name !== this.root.name && !this.tape.heads.has(name)) return ''
     const site = this.siteOf(name)
@@ -574,9 +574,9 @@ export class Machine {
    * ambient (the same isolation a callee gets).
    *
    * ONE EXCHANGE PER TURN (§10). The turn's MAIL is the oldest unseen
-   * exchange — the contiguous run of input blocks just past the eye, read
+   * exchange — the contiguous run of input blocks just past the coverage, read
    * once at the turn's start, so a mid-turn arrival is never this turn's
-   * to cover. The eye commits when the turn ENDS, and stops just below
+   * to cover. The coverage commits when the turn ENDS, and stops just below
    * the earliest input past the mail, however that input arrived: a later
    * ask already standing and a mid-turn arrival alike each earn their own
    * turn (the wake's drain), in which each is the line's newest mail —
@@ -622,7 +622,7 @@ export class Machine {
     line: Line,
     stop?: Hash,
   ): Promise<{ said: string; at?: Hash }> {
-    this.eye.focusOf(line).clear()
+    this.focus.of(line).clear()
     const table = (at?: Hash) => foldImage(this.tape, at ?? line.tip, stop).tools
     // The turn's charge, from THE mail reader — the one walk (mailOf).
     const charge = this.mailOf(by, line.tip)
@@ -631,15 +631,15 @@ export class Machine {
     // vector and the gesture must read ONE state, or the machine offers
     // a ratification its own gesture then refuses.
     this.charged.set(line, { over: charge.over && mail.length > 0 })
-    // The vector is a property of the WAKE, decided once at the turn's
+    // The brief is a property of the WAKE, decided once at the turn's
     // start over the standing backlog: a drain turn whose mail sits under
     // later exchanges or under a reply of the line's own gets the
     // machine's question stated. It never flickers in mid-turn — an
     // arrival landing during the turn deserves the tail itself (yours to
     // take), not a machine note displacing it.
-    let vector: string | undefined
+    let brief: string | undefined
     if (mail.length && (charge.buried || charge.over))
-      vector = mailVector(this.tape, mail, charge.over, this.budgets.block)
+      brief = mailBrief(this.tape, mail, charge.over, this.budgets.block)
     let seen: Hash | undefined
     let faulted = false
     // The operator's cancel handle for this turn, standing while it runs.
@@ -655,12 +655,12 @@ export class Machine {
     // nor cut a running wait, or the machine avalanches on its own
     // echoes — every probe's corpse cutting the next probe's wait, each
     // cut minting the next corpse (the probe-avalanche tape: 25
-    // degraded bash lines, a file edit degraded mid-write, and a model
+    // detached bash lines, a file edit detached mid-write, and a model
     // twice diagnosing its own machine as "noisy weather"). A ROUTED
     // envelope is the same genus: the machine's own delivery of a
     // line's words — a daemon's announcement, landing within the
     // announce grace, cut the spawner's very next probe on the
-    // tg-bridge tape, so every spawn-then-check degraded. The machine
+    // tg-bridge tape, so every spawn-then-check detached. The machine
     // never interrupts itself: only spoken words and bytes from
     // outside cut.
     const stale = () => {
@@ -681,7 +681,7 @@ export class Machine {
           const img = foldImage(this.tape, line.tip, stop)
           const view = scrub(
             this.redact,
-            this.eye.sight(
+            this.focus.admit(
               line,
               by,
               messages(this.tape, line.tip, this.budgets, stop, img.view.get('floor'), by),
@@ -695,7 +695,7 @@ export class Machine {
           // at construction, so a secret declared mid-turn masks in the
           // remaining steps too. The budget meter lands last: the
           // freshest line is the gauge.
-          if (vector) view.push({ role: 'user', text: this.redact(vector) })
+          if (brief) view.push({ role: 'user', text: this.redact(brief) })
           if (note) view.push({ role: 'user', text: note })
           return {
             system: this.redact([...img.system.values()].join('\n\n')),
@@ -724,9 +724,9 @@ export class Machine {
         line.append('user', `fault: ${message}`, 'core')
       } catch {
         // Even the trace refused (the store itself is down): containment
-        // still holds — the eye stays put, the input replays later.
+        // still holds — the coverage stays put, the input replays later.
       }
-      // Infrastructure death consumes no turn: drop the eye commit. No
+      // Infrastructure death consumes no turn: drop the coverage commit. No
       // death delivers: a dead turn has no ending, and the retried one
       // will (one exchange, one delivery).
       if (e instanceof Fault || cancelled) faulted = true
@@ -749,7 +749,7 @@ export class Machine {
         const answered =
           !mail.length || faulted || this.mailOf(by, line.tip).over || mail.every(settles)
         const cover = rest.mail[0] ? rest.mail[0].parents[0] : seen
-        if (answered && cover) this.tape.setSaw(line.name, cover)
+        if (answered && cover) this.tape.setCoverage(line.name, cover)
       }
     }
   }
@@ -1083,7 +1083,7 @@ export class Machine {
           // forked at the site — the same fork every callee gets — and its
           // settled output lands there as blocks (redacted at the
           // boundary). Within the sync budget the exit resolves here and
-          // the result quotes the line; past it the run DEGRADES to a
+          // the result quotes the line; past it the run DETACHES to a
           // named, leashed line and lives on — a slow process is watched,
           // never shot.
           callee = caller.fork(site.hash)
@@ -1108,13 +1108,13 @@ export class Machine {
                   }
                 : undefined,
           })
-          if (r.degraded) {
+          if (r.detachedAs) {
             detached = true
             out = r.cut
-              ? `new input landed on your line — the wait ended early and the run lives on as "${r.degraded}": its output lands on its line (sys_read("${r.degraded}") watches it), sys_out(at, to: "${r.degraded}") writes into its stdin, and its exit will deliver here as a message. Answer the new word first.`
-              : `still running as "${r.degraded}" — the ${Math.round(
+              ? `new input landed on your line — the wait ended early and the run lives on as "${r.detachedAs}": its output lands on its line (sys_read("${r.detachedAs}") watches it), sys_out(at, to: "${r.detachedAs}") writes into its stdin, and its exit will deliver here as a message. Answer the new word first.`
+              : `still running as "${r.detachedAs}" — the ${Math.round(
                   this.budgets.sync / 1000,
-                )}s sync budget passed; its output lands on its line (sys_read("${r.degraded}") watches it), sys_out(at, to: "${r.degraded}") writes into its stdin, and its exit will deliver here as a message`
+                )}s sync budget passed; its output lands on its line (sys_read("${r.detachedAs}") watches it), sys_out(at, to: "${r.detachedAs}") writes into its stdin, and its exit will deliver here as a message`
           } else if (r.died) {
             // The fault names the call's WORLD, not only the corpse: which
             // text ran (the stale-binding class — a disk fix proven via
@@ -1222,7 +1222,7 @@ export class Machine {
         const fimg = fold(callee.tip)
         const view = scrub(
           this.redact,
-          this.eye.sight(
+          this.focus.admit(
             callee,
             name,
             messages(this.tape, callee.tip, this.budgets, site, fimg.view.get('floor'), name),

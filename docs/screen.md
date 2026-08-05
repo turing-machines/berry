@@ -97,7 +97,7 @@ Rules a renderer enforces (data, not code — the A2UI security model):
 - components are validated against the display's catalog; an unknown type
   renders as a labeled placeholder, never breaks the surface;
 - children are referenced by id; cycles are cut by a visited set; a dangling
-  id renders as a placeholder, and a root that names no component degrades
+  id renders as a placeholder, and a root that names no component detaches
   to the forest of unreferenced components — an interface never renders as
   silence;
 - interactivity is **named intents only** (`action`), round-tripped to the
@@ -282,7 +282,7 @@ navigable links; ref names as chips on their target rows; live-tail with
 the same jump-back button, paging back to "— genesis —".
 
 The terminal driver shows the same structure as indentation (its trace
-prefixes nested calls) — a compositor degraded to one dimension.
+prefixes nested calls) — a compositor detached to one dimension.
 
 ## 6. What stays out
 

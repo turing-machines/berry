@@ -35,7 +35,7 @@ mkdirSync(work, { recursive: true })
 
 // The machine is timeless; the RTC is peripheral hardware. An alarm is an
 // ordinary PROCESS whose text names the clock device (#!clock) and whose args
-// carry an ABSOLUTE target — so the run table makes schedules crash-proof
+// carry an ABSOLUTE target — so the leash makes schedules crash-proof
 // for free, and the tick arrives as an ordinary delivery: the interrupt.
 {
   const kfile = join(dir, 'clock.jsonl')
@@ -75,7 +75,7 @@ mkdirSync(work, { recursive: true })
     km.root.append('set', { key: `tools/${t}`, value: { description: t } }, 'core')
   km.root.append('user', 'arm the alarm', 'user')
   await km.turn()
-  assert.equal(kt.runs.size, 1, 'an armed alarm is a run in the run table — a register, not RAM')
+  assert.equal(kt.leash.size, 1, 'an armed alarm is a leashed run — a register, not RAM')
   await km.settled()
   const tick = kt.blocks.find((b) => b.type === 'user' && b.by === 'alarm-9am')!
   assert.ok(tick, 'the tick delivers as a message — the interrupt of the clock')
@@ -85,7 +85,7 @@ mkdirSync(work, { recursive: true })
     'the tick woke me',
     'the tick is ordinary input: the reactive law earns the turn',
   )
-  assert.equal(kt.runs.size, 0, 'the delivery cleared the register')
+  assert.equal(kt.leash.size, 0, 'the delivery cleared the register')
 
   // NO DRIFT ACROSS A CRASH: an alarm the downtime overran re-arms at
   // resume and ticks immediately, stamped late — at least once, on the
@@ -113,7 +113,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   dmain.append('ref', { name: 'overdue', at: asite.hash }, 'berry')
-  dt.setRun('overdue', asite.hash)
+  dt.setLeash('overdue', asite.hash)
   new Line(dt, asite.hash, 'overdue').append('user', JSON.stringify({ at: overdue }), 'berry')
   // The crash: the wait never finished — the register still owes the tick.
 
@@ -559,9 +559,9 @@ mkdirSync(work, { recursive: true })
   const hdel = ptape.blocks.find((b) => b.type === 'user' && b.by === 'hush')!
   assert.equal(String(hdel.payload), '[process hush done] (no output)')
 
-  // The daemon waits: leashed in the run table, its head standing.
+  // The daemon waits: leashed, its head standing.
   assert.ok(ptape.heads.has('listener'), 'a daemon holds its head — the line may still advance')
-  assert.ok(ptape.runs.has('listener'), 'and its leash — a crash re-opens it')
+  assert.ok(ptape.leash.has('listener'), 'and its leash — a crash re-opens it')
   assert.ok(pm.procs.includes('listener'), 'the operator sees it running')
 
   // The exchange: sys_out writes the daemon's stdin; the settled answer
@@ -581,7 +581,7 @@ mkdirSync(work, { recursive: true })
     ),
     "the settled chunk is the daemon's own block on its own line",
   )
-  assert.ok(ptape.heads.has('listener') && ptape.runs.has('listener'), 'an answer ends no life — the daemon waits on')
+  assert.ok(ptape.heads.has('listener') && ptape.leash.has('listener'), 'an answer ends no life — the daemon waits on')
 
   // The shape of the write: a multi-line text into a process line acks
   // the LINE COUNT — to a line-reading process it is several inputs, and
@@ -625,7 +625,7 @@ mkdirSync(work, { recursive: true })
     /"listener" is a LIVING line[^]*sys_kill\("listener"\) ends the live holder/,
     'the qualification states its cause and the mending act',
   )
-  assert.ok(ptape.heads.has('listener') && ptape.runs.has('listener'), 'the live holder is untouched by the twin')
+  assert.ok(ptape.heads.has('listener') && ptape.leash.has('listener'), 'the live holder is untouched by the twin')
 
   // The kill: sys_read states the process law, sys_kill is the lawful end.
   pm.root.append('user', 'wrap up', 'user')
@@ -658,7 +658,7 @@ mkdirSync(work, { recursive: true })
     /heard:third line/,
     'the closing ref re-binds the name to the finished work',
   )
-  assert.equal(ptape.runs.size, 0, 'the leash clears with the delivery')
+  assert.equal(ptape.leash.size, 0, 'the leash clears with the delivery')
   await pm.settled() // quiescence is reachable again once the daemon is gone
   assert.equal(pm.procs.length, 0, 'nothing runs')
 }
