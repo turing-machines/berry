@@ -23,7 +23,7 @@ import { voiceDoor, type Voice, type VoiceInput, type VoiceWires } from '../voic
 /**
  * The voice path run offline: a scripted dialect instead of a vendor, a
  * fake socket instead of a browser. Proves the call-is-a-line contract —
- * a `call` block and a seeded, named branch open on dial; utterances commit
+ * a `call` block and a seeded, named line open on dial; utterances commit
  * to that line only; a handed task merges onto the root line and its reply
  * merges back; a dispatched agent delivers onto the call line by itself; a
  * result completes the screen on hang — and the Gemini dialect's mapping,

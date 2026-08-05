@@ -3,7 +3,7 @@ import type { TapeReader } from './ports.ts'
 
 /**
  * The image: the fixed part of a context, projected from the tape, never
- * stored. It is folded from the set blocks — the cells — along a branch's first-parent
+ * stored. It is folded from the set blocks — the cells — along a trajectory's first-parent
  * chain, later shadowing earlier; a merge's other parents contribute
  * content to the tape, never cells to the image. `stop` bounds the walk
  * (exclusive) — a callee's own stretch; `into` seeds the fold — entries the
@@ -100,7 +100,7 @@ export function resolve(tape: TapeReader, addr: string, tip?: Hash): Hash | unde
   if (head) return head
   const named = tape.names.get(addr)
   if (named) return named
-  for (const b of tape.chain(tip)) {
+  for (const b of tape.trajectory(tip)) {
     if (b.type === 'set' && b.payload?.key === addr) return alive(b) ? b.hash : undefined
   }
   return tape.get(addr)?.hash
@@ -153,7 +153,7 @@ export const unseen = (
   const saw = tape.sawOf(name)
   const sawAt = saw ? (tape.indexOf(saw) ?? -1) : -1
   const out: Block[] = []
-  for (const b of tape.chain(tip)) {
+  for (const b of tape.trajectory(tip)) {
     if (b.hash === below) break
     if ((tape.indexOf(b.hash) ?? 0) <= sawAt) break
     out.push(b)
@@ -180,7 +180,7 @@ function wordsAt(tape: TapeReader, addr: string, cap: number, tip?: Hash): Hash 
     if (tape.get(at)?.type === 'call') continue
     return tape.get(at)?.hash
   }
-  for (const b of tape.chain(tip)) {
+  for (const b of tape.trajectory(tip)) {
     if (b.type === 'set' && b.payload?.key === addr) return alive(b) ? b.hash : undefined
   }
   return tape.get(addr)?.hash
@@ -357,7 +357,7 @@ export function foldImage(tape: TapeReader, tip?: Hash, stop?: Hash, into?: Imag
   const img: Image = into ?? { system: new Map(), tools: {}, view: new Map() }
 
   const line: Block[] = []
-  for (const b of tape.chain(tip)) {
+  for (const b of tape.trajectory(tip)) {
     if (b.hash === stop) break
     if (b.type === 'set') line.push(b)
   }
@@ -432,7 +432,7 @@ export function imageAt(
 
   const img: Image = { system: new Map(), tools: {}, view: new Map() }
   const line: Block[] = []
-  for (const b of tape.chain(anchor.hash)) {
+  for (const b of tape.trajectory(anchor.hash)) {
     if (input(b, anchor.by)) break
     if (b.type === 'set' && b.by === anchor.by) line.push(b)
   }

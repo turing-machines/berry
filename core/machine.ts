@@ -5,7 +5,8 @@ import { SYSTOOL_NAMES } from './aci/vocabulary.ts'
 import { messages, scrub, spoken } from './aci/window.ts'
 import type { Block, Hash } from './block.ts'
 import { BUDGETS, type Budgets } from './budgets.ts'
-import { Delivery, backoff } from './delivery.ts'
+import { Attention } from './attention.ts'
+import { Delivery } from './delivery.ts'
 import { Fault, fault } from './fault.ts'
 import { code, content, foldImage, imageAt, input, unseen, visibleTo, type Entry, type Table } from './image.ts'
 import type {
@@ -23,7 +24,7 @@ import type {
 import { Runs } from './runs.ts'
 import { bornTo, spawn, type SpawnDeps } from './spawn.ts'
 import { freshNote, systool, type Sys } from './systools.ts'
-import { Branch, Tape } from './tape.ts'
+import { Line, Tape } from './tape.ts'
 
 /**
  * The machine: the reactive law and the calling convention (§6, §10, §14).
@@ -81,7 +82,7 @@ export class Machine {
    * every other way it is a line like any other: same fold, same law,
    * same death.
    */
-  readonly root: Branch
+  readonly root: Line
   /** The tape's blob store; data blocks reference into it. */
   readonly blobs: BlobStore
   private readonly model: Model
@@ -105,15 +106,13 @@ export class Machine {
     return this.tape.sawOf(this.root.name!)
   }
   /**
-   * The mailboxes, one per line: turns on one line run one at a time, in
-   * arrival order — the core's guarantee about head advancement (§10):
-   * serialize, never race; steps are too expensive to retry. Lines step
-   * concurrently — one slow line starves no other. Deliveries never
-   * queue here — they land at the act; only the wake they schedule does.
+   * The attention organ (attention.ts): the scheduling MECHANICS of the
+   * turns — mailbox order, backoff timers, pulse subscriptions, abort
+   * handles. The judgments stay here with their readers: what is unpaid
+   * is the mail reader's, what cuts is the one urgency reader's, and
+   * the drain decides arm-or-calm as it ends.
    */
-  private readonly chains = new Map<string, Promise<unknown>>()
-  /** Mailbox entries admitted and not yet finished — the busy truth. */
-  private inFlight = 0
+  private readonly attention: Attention
   /**
    * Lines whose closing act is queued but not yet on the tape: the act
    * already happened — no further turn may be earned — and the closing
@@ -123,19 +122,13 @@ export class Machine {
    */
   private readonly closing = new Set<string>()
   /**
-   * The running step's abort handle, per line — the operator's cancel.
-   * Process RAM, like a live run: turns of one line serialize, so at most
-   * one handle stands per name.
-   */
-  private readonly stepping = new Map<string, AbortController>()
-  /**
-   * Branches whose running step said the bare "I am done" gesture — a
-   * sys_kill without a name. Step RAM keyed by the Branch object, the
+   * Lines whose running step said the bare "I am done" gesture — a
+   * sys_kill without a name. Step RAM keyed by the Line object, the
    * identity the eye's focus uses: the loop clears it at entry and reads
    * it after each batch — the gesture ends the TURN (and, on an endable
    * line, the systool already ended the life).
    */
-  private readonly gestured = new WeakSet<Branch>()
+  private readonly gestured = new WeakSet<Line>()
   /**
    * The turn's CHARGE, as it stood at the turn's entry — whether the
    * standing mail was already covered by an earlier reply. The gesture
@@ -147,31 +140,10 @@ export class Machine {
    * the turn's VOICE, so any word disqualified the gesture it rode
    * with). Only mail first covered by THIS turn's own words still
    * teaches: there the gesture is a terminator ending a turn around an
-   * announcement. Turn RAM keyed by the Branch: written at turn entry,
+   * announcement. Turn RAM keyed by the Line: written at turn entry,
    * overwritten by the next turn.
    */
-  private readonly charged = new WeakMap<Branch, { over: boolean }>()
-  /**
-   * The re-wakes the machine OWES (§10): a drain that ends with mail
-   * still standing — an infrastructure-killed turn, a flaky processor's
-   * empty reply over a fresh ask — leaves a debt, and containment
-   * without a bound retry source would strand it: the dead hour, where
-   * the tape holds the debt and nobody ever knocks. The drain itself
-   * arms the line's re-wake as it ends unpaid, doubling while the
-   * weather lasts, reset by the first drain that ends clean. Process
-   * RAM, like the mailbox chains: a crash loses the timers, and the
-   * boot sweep at the door pays the same debt from the tape.
-   */
-  private readonly rewakes = new Map<string, { cancel: () => void; delay: number }>()
-  /**
-   * Fresh-input pulses: sync waits subscribed per line, fired at every
-   * wake of that line. A word landing mid-turn must cut the peripheral
-   * wait it would otherwise sit behind — responsiveness is bounded by
-   * the input, never by the sync budget (the tg-in tape: a user's
-   * "what's happening???" waited out a stuck call's full 120s). Step
-   * RAM: the subscription lives exactly as long as the awaited call.
-   */
-  private readonly pulses = new Map<string, Set<() => void>>()
+  private readonly charged = new WeakMap<Line, { over: boolean }>()
   constructor(deps: MachineDeps) {
     this.tape = deps.tape
     if (!deps.tape.blobs) throw new Error('the machine needs a tape with a blob store')
@@ -191,7 +163,7 @@ export class Machine {
     // already speaks it, and a knob nobody turns is a lie about what
     // varies.
     const rootName = 'berry'
-    this.root = new Branch(deps.tape, deps.tape.heads.get(rootName), rootName)
+    this.root = new Line(deps.tape, deps.tape.heads.get(rootName), rootName)
 
     this.eye = new Eye({
       tape: deps.tape,
@@ -207,15 +179,15 @@ export class Machine {
       budgets: this.budgets,
       secrets: deps.secrets,
       root: rootName,
-      focus: (branch) => this.eye.focusOf(branch),
+      focus: (line) => this.eye.focusOf(line),
       // A gesture that lands a block on a stepped line wakes it — the
       // same entrance every delivery uses; an unstepped name no-ops.
       wake: (line) => void this.wake(line),
       end: (line) => this.end(line),
       stepped: (line) => !this.closing.has(line) && this.stepped(line),
       running: (line) => this.runs.info(line),
-      done: (branch) => this.gestured.add(branch),
-      ratify: (branch) => {
+      done: (line) => this.gestured.add(line),
+      ratify: (line) => {
         // The bare gesture's one question, answered from THE mail reader
         // and the turn's ENTRY charge — the same state the [mail] vector
         // spoke from, so the vector's offer and the gesture's law cannot
@@ -225,9 +197,9 @@ export class Machine {
         // turn's own words is a terminator around an announcement
         // (spoke), and settlement-only mail is consumable: it asks
         // nothing.
-        const line = branch.name ?? rootName
-        const { open, over, mail } = this.mailOf(line, this.tape.heads.get(line))
-        return this.charged.get(branch)?.over && over && mail.length
+        const name = line.name ?? rootName
+        const { open, over, mail } = this.mailOf(name, this.tape.heads.get(name))
+        return this.charged.get(line)?.over && over && mail.length
           ? 'covered'
           : open
             ? 'open'
@@ -290,6 +262,16 @@ export class Machine {
         return { hash: b.hash, size }
       },
     }
+    // The attention organ: the scheduling mechanics alone — mailbox
+    // order, backoff timers, pulse subscriptions, abort handles. Three
+    // deps, all clocks and re-entry; every judgment (what is unpaid,
+    // what cuts, what is stale) stays with the reader that owns its
+    // state, here in the machine.
+    this.attention = new Attention({
+      defer: this.defer,
+      rewakeBase: this.budgets.rewake,
+      knock: (n) => void this.wake(n),
+    })
 
     // Step provenance (§2): which model acts is machine configuration —
     // recorded on the tape when it changes, never per block. A block's
@@ -297,7 +279,7 @@ export class Machine {
     // no reader's — the image ignores it, the tape remembers it.
     const cfg = { id: deps.model.id, ...(deps.model.config ?? {}) }
     let prior: unknown
-    for (const b of this.tape.chain(this.root.tip)) {
+    for (const b of this.tape.trajectory(this.root.tip)) {
       if (b.type === 'set' && b.payload?.key === 'config/model') {
         prior = b.payload.value
         break
@@ -316,7 +298,7 @@ export class Machine {
     for (const name of this.tape.heads.keys()) {
       if (!this.stepped(name) || this.tape.sawOf(name)) continue
       const site = this.siteOf(name)
-      for (const b of this.tape.chain(this.tape.heads.get(name))) {
+      for (const b of this.tape.trajectory(this.tape.heads.get(name))) {
         if (b.type === 'assistant' && b.by === name) {
           this.tape.setSaw(name, b.hash)
           break
@@ -349,28 +331,9 @@ export class Machine {
     return at && this.tape.get(at)?.type === 'call' ? at : undefined
   }
 
-  /** Runs work in a line's mailbox: after everything that line queued so far. */
-  private queuedOn<T>(line: string, work: () => Promise<T>): Promise<T> {
-    this.inFlight++
-    const done = () => {
-      this.inFlight--
-    }
-    const prior = this.chains.get(line) ?? Promise.resolve()
-    const p = prior.then(work, work)
-    p.then(done, done)
-    this.chains.set(
-      line,
-      p.then(
-        () => undefined,
-        () => undefined,
-      ),
-    )
-    return p
-  }
-
   /** True while any mailbox work or process is alive — the operator's guard. */
   get busy(): boolean {
-    return this.inFlight > 0 || this.runs.pending
+    return this.attention.busy || this.runs.pending
   }
 
   /** Names of processes alive on the peripheral — the operator's guard. */
@@ -385,7 +348,7 @@ export class Machine {
    * alone would call a working machine idle.
    */
   get steppingNow(): string[] {
-    return [...this.stepping.keys()]
+    return this.attention.steppingNow
   }
 
   /**
@@ -400,14 +363,14 @@ export class Machine {
   /** Quiescence: resolves when no process runs and every mailbox is drained. */
   async settled(): Promise<void> {
     for (;;) {
-      await Promise.all([...this.chains.values()])
+      await this.attention.chained()
       if (this.runs.pending) {
         await this.runs.all()
         continue
       }
-      if (this.inFlight === 0) {
-        await Promise.all([...this.chains.values()])
-        if (this.inFlight === 0 && !this.runs.pending) return
+      if (!this.attention.busy) {
+        await this.attention.chained()
+        if (!this.attention.busy && !this.runs.pending) return
       }
     }
   }
@@ -487,21 +450,24 @@ export class Machine {
    * outside has (axiom 2: the interrupt), and deliveries use it too.
    * Named, it aims at one line (a name that is not stepped is a no-op —
    * callers need not know); bare, it sweeps every stepped line — the
-   * catch-up at the door. Queued like any turn, and a no-op when a line
-   * holds nothing unseen — consecutive wakes collapse by construction.
-   * Input lands on the tape at the act; waking is merely scheduling the
-   * catching-up. The catching-up is a DRAIN: a turn answers one exchange
-   * (§10), so standing mail may need several turns — earned here one at
-   * a time until the line is caught up or silence defers. Progress is
-   * the eye's own movement, so a processor refusing words cannot spin
-   * this loop. And THE DRAIN LEAVES NO UNPAID MAIL WITHOUT A WAKE: mail
+   * catch-up at the door. Queued like any turn (the mailbox order lives
+   * in attention), and a no-op when a line holds nothing unseen —
+   * consecutive wakes collapse by construction. Input lands on the tape
+   * at the act; waking is merely scheduling the catching-up. The
+   * catching-up is a DRAIN: a turn answers one exchange (§10), so
+   * standing mail may need several turns — earned here one at a time
+   * until the line is caught up or silence defers. Progress is the
+   * eye's own movement, so a processor refusing words cannot spin this
+   * loop. And THE DRAIN LEAVES NO UNPAID MAIL WITHOUT A WAKE: mail
    * still standing when it ends — a deferring silence, an infra death —
-   * arms the line's re-wake, backing off while the weather lasts; a
-   * clean drain stands it down. Decided here, in one place, because the
-   * act's own wake is CONSUMED by whatever turn it earned: a flaky
-   * processor's empty reply over a fresh ask would otherwise leave the
-   * mail waiting on a knock nobody owes (the dead-bridge tape: one ask,
-   * one empty completion, thirty-eight silent minutes).
+   * arms the line's re-wake (attention.arm), backing off while the
+   * weather lasts; a clean drain stands it down. Decided here, in one
+   * place, because the act's own wake is CONSUMED by whatever turn it
+   * earned: a flaky processor's empty reply over a fresh ask would
+   * otherwise leave the mail waiting on a knock nobody owes (the
+   * dead-bridge tape: one ask, one empty completion, thirty-eight
+   * silent minutes). The judgment is the mail reader's and the eye's —
+   * the machine's own state; attention supplies the mechanics alone.
    */
   wake(line?: string): Promise<void> {
     // A line with a live process steps nothing — its stepper is the
@@ -511,14 +477,13 @@ export class Machine {
     // The fresh-input pulse: a wake of a line that is MID-STEP inside a
     // sync wait cuts that wait — the subscriber re-checks the tape, so a
     // spurious pulse costs nothing.
-    for (const n of line ? [line] : [...this.pulses.keys()])
-      for (const cb of this.pulses.get(n) ?? []) cb()
+    this.attention.pulse(line)
     const names = line ? [line] : [...this.tape.heads.keys()]
     return Promise.all(
       names
         .filter((n) => !this.closing.has(n) && this.stepped(n))
         .map((n) =>
-          this.queuedOn(n, async () => {
+          this.attention.queuedOn(n, async () => {
             while (this.mailOf(n, this.tape.heads.get(n)).pending) {
               const before = this.tape.sawOf(n)
               await this.turnOn(n)
@@ -526,23 +491,22 @@ export class Machine {
             }
             // A closing line owes nothing — its unpaid mail dies with it.
             this.mailOf(n, this.tape.heads.get(n)).pending && !this.closing.has(n)
-              ? this.rewake(n)
-              : this.calm(n)
+              ? this.attention.arm(n)
+              : this.attention.calm(n)
           }),
         ),
     ).then(() => undefined)
   }
 
   /**
-   * Cancel the RUNNING step of a line — the operator's hand on the glass.
-   * The in-flight completion aborts and the turn dies as the machine's
-   * own lawful refusal: the trace lands as a block, the mail is consumed
-   * (the operator's word answers it), and the line waits for its next
-   * input. A line not stepping is a no-op — the press need not race the
-   * turn.
+   * The urgency ladder's deepest rung — the operator's hand on the
+   * glass: abort the RUNNING step of a line. The in-flight completion
+   * dies as the machine's own lawful refusal: the trace lands as a
+   * block, the mail is consumed (the operator's word answers it), and
+   * the line waits for its next input. A line not stepping is a no-op.
    */
-  interrupt(line?: string): void {
-    this.stepping.get(line ?? this.root.name!)?.abort()
+  abort(line?: string): void {
+    this.attention.abort(line ?? this.root.name!)
   }
 
   /**
@@ -555,7 +519,7 @@ export class Machine {
     const n = name ?? this.root.name!
     if (n !== this.root.name && !this.tape.heads.has(n))
       throw new Error(`no line named "${n}" — nothing to step`)
-    return this.queuedOn(n, () => this.turnOn(n))
+    return this.attention.queuedOn(n, () => this.turnOn(n))
   }
 
   /**
@@ -576,8 +540,8 @@ export class Machine {
     if (name !== this.root.name && !this.tape.heads.has(name)) return ''
     const site = this.siteOf(name)
     const before = this.tape.heads.get(name)
-    const branch = name === this.root.name ? this.root : new Branch(this.tape, before, name)
-    const { said, at } = await this.turnRaw(name, branch, site)
+    const line = name === this.root.name ? this.root : new Line(this.tape, before, name)
+    const { said, at } = await this.turnRaw(name, line, site)
     if (site && at) {
       // The envelope states what the machine knows and the reader cannot
       // see. Between turns a stepped line never works — it WAITS, and
@@ -591,7 +555,7 @@ export class Machine {
       // gesture just closed keeps the bare envelope: the closing ref
       // says done.
       let faults = 0
-      for (const b of this.tape.chain(branch.tip)) {
+      for (const b of this.tape.trajectory(line.tip)) {
         if (b.hash === before) break
         if (b.type === 'result' && (b.payload as { fault?: unknown })?.fault === true) faults++
       }
@@ -655,18 +619,18 @@ export class Machine {
    */
   private async turnRaw(
     by: string,
-    branch: Branch,
+    line: Line,
     stop?: Hash,
   ): Promise<{ said: string; at?: Hash }> {
-    this.eye.focusOf(branch).clear()
-    const table = (at?: Hash) => foldImage(this.tape, at ?? branch.tip, stop).tools
+    this.eye.focusOf(line).clear()
+    const table = (at?: Hash) => foldImage(this.tape, at ?? line.tip, stop).tools
     // The turn's charge, from THE mail reader — the one walk (mailOf).
-    const charge = this.mailOf(by, branch.tip)
+    const charge = this.mailOf(by, line.tip)
     const mail = charge.mail
     // The entry charge, written for the gesture to judge against — the
     // vector and the gesture must read ONE state, or the machine offers
     // a ratification its own gesture then refuses.
-    this.charged.set(branch, { over: charge.over && mail.length > 0 })
+    this.charged.set(line, { over: charge.over && mail.length > 0 })
     // The vector is a property of the WAKE, decided once at the turn's
     // start over the standing backlog: a drain turn whose mail sits under
     // later exchanges or under a reply of the line's own gets the
@@ -680,7 +644,7 @@ export class Machine {
     let faulted = false
     // The operator's cancel handle for this turn, standing while it runs.
     const ctl = new AbortController()
-    if (branch.name) this.stepping.set(branch.name, ctl)
+    if (line.name) this.attention.enter(line.name, ctl)
     // STALE means a NEW WORD landed after the current step's view: a
     // turn-ending reply composed for that view no longer answers the
     // newest word, and must not land as if it did. THE ONE URGENCY
@@ -700,7 +664,7 @@ export class Machine {
     // never interrupts itself: only spoken words and bytes from
     // outside cut.
     const stale = () => {
-      for (const b of this.tape.chain(branch.tip)) {
+      for (const b of this.tape.trajectory(line.tip)) {
         if (b.hash === seen) break
         if (input(b, by) && !settles(b) && !routed(b)) return true
       }
@@ -708,19 +672,19 @@ export class Machine {
     }
     try {
       return await this.loop(
-        branch,
+        line,
         by,
         this.budgets.turnSteps,
         0,
         (note?: string) => {
-          if (branch.tip) seen = branch.tip
-          const img = foldImage(this.tape, branch.tip, stop)
+          if (line.tip) seen = line.tip
+          const img = foldImage(this.tape, line.tip, stop)
           const view = scrub(
             this.redact,
             this.eye.sight(
-              branch,
+              line,
               by,
-              messages(this.tape, branch.tip, this.budgets, stop, img.view.get('floor'), by),
+              messages(this.tape, line.tip, this.budgets, stop, img.view.get('floor'), by),
             ),
           )
           // The machine's question rides every view of the turn it was
@@ -757,7 +721,7 @@ export class Machine {
           ? e.message
           : this.redact(String(e?.message ?? e))
       try {
-        branch.append('user', `fault: ${message}`, 'core')
+        line.append('user', `fault: ${message}`, 'core')
       } catch {
         // Even the trace refused (the store itself is down): containment
         // still holds — the eye stays put, the input replays later.
@@ -769,9 +733,8 @@ export class Machine {
       else seen = undefined
       return { said: `fault: ${message}` }
     } finally {
-      if (branch.name && this.stepping.get(branch.name) === ctl)
-        this.stepping.delete(branch.name)
-      if (branch.name && seen && this.tape.heads.has(branch.name)) {
+      if (line.name) this.attention.exit(line.name, ctl)
+      if (line.name && seen && this.tape.heads.has(line.name)) {
         // The commit: just below the earliest input past the mail — or the
         // last view's newest block, so input landing after it stays unseen.
         // Answered: the line's own words stand above the mail — this
@@ -784,33 +747,11 @@ export class Machine {
         // silence: a report asks nothing, and deferring it would only
         // re-report finished work (the waiting-tax tape).
         const answered =
-          !mail.length || faulted || this.mailOf(by, branch.tip).over || mail.every(settles)
+          !mail.length || faulted || this.mailOf(by, line.tip).over || mail.every(settles)
         const cover = rest.mail[0] ? rest.mail[0].parents[0] : seen
-        if (answered && cover) this.tape.setSaw(branch.name, cover)
+        if (answered && cover) this.tape.setSaw(line.name, cover)
       }
     }
-  }
-
-  /**
-   * Arm a line's owed re-wake (§10): the wake fires by itself once the
-   * backoff passes — a no-op if input already woke the line sooner, the
-   * retry that pays the debt otherwise. Doubling while the weather
-   * lasts, capped; a fired timer's entry stays so a second death keeps
-   * escalating from where the first left off.
-   */
-  private rewake(line: string): void {
-    const prior = this.rewakes.get(line)
-    prior?.cancel()
-    const delay = backoff(prior?.delay, this.budgets.rewake)
-    this.rewakes.set(line, { cancel: this.defer(delay, () => void this.wake(line)), delay })
-  }
-
-  /** The weather cleared for this line: the owed wake stands down. */
-  private calm(line: string): void {
-    const r = this.rewakes.get(line)
-    if (!r) return
-    r.cancel()
-    this.rewakes.delete(line)
   }
 
   /**
@@ -823,7 +764,7 @@ export class Machine {
     const table = (at?: Hash) => foldImage(this.tape, at ?? this.root.tip).tools
     // The id is minted inside the mailbox: two events admitted in one
     // breath must not read the same tape length and share one id.
-    return this.queuedOn(this.root.name!, () => {
+    return this.attention.queuedOn(this.root.name!, () => {
       const call: Call = {
         id: `srf_${this.tape.blocks.length.toString(36)}`,
         tool: name,
@@ -856,7 +797,7 @@ export class Machine {
    * tape and the head table alone. The root ends like any line — but by
    * the OPERATOR's hand alone: the gesture refuses it (systools), for
    * the reset vector must keep naming a steppable line while the machine
-   * runs — a closed root plus the port's long-lived root Branch would
+   * runs — a closed root plus the port's long-lived root Line would
    * resurrect as a zombie at the next act. The next start's boot lays a
    * successor's seed.
    */
@@ -870,8 +811,8 @@ export class Machine {
     // A closed line owes nothing: the armed re-wake retires with it, and
     // its escalated backoff must never carry into the name's next
     // incarnation — registers hold position, never identity.
-    this.calm(name)
-    void this.queuedOn(name, async () => {
+    this.attention.calm(name)
+    void this.attention.queuedOn(name, async () => {
       this.closing.delete(name)
       if (!this.tape.heads.has(name)) return
       // THE PROOF (§V): a process's exit is machine-run truth; an agent's
@@ -889,7 +830,7 @@ export class Machine {
       const tip = this.tape.heads.get(name)
       if (!tip) return
       let at: Hash | undefined
-      for (const b of this.tape.chain(tip)) {
+      for (const b of this.tape.trajectory(tip)) {
         if (b.hash === site) break
         if (b.type === 'assistant' && b.by === name) {
           at = b.hash
@@ -897,7 +838,7 @@ export class Machine {
         }
       }
       try {
-        new Branch(this.tape, tip, name).append('ref', { name, at: at ?? tip }, name)
+        new Line(this.tape, tip, name).append('ref', { name, at: at ?? tip }, name)
         this.tape.dropHead(name)
       } catch {
         // A refused closing write leaves the head standing — stale state,
@@ -917,7 +858,7 @@ export class Machine {
   private async proofOf(name: string, addr: string, site: Hash): Promise<void> {
     const tip0 = this.tape.heads.get(name)
     if (!tip0) return
-    const dying = new Branch(this.tape, tip0, name)
+    const dying = new Line(this.tape, tip0, name)
     const route = this.delivery.route(site)
     const asked = {
       at: addr,
@@ -952,7 +893,7 @@ export class Machine {
    * turn's last words are undeliverable by construction.
    */
   private async loop(
-    branch: Branch,
+    line: Line,
     owner: string,
     steps: number,
     depth: number,
@@ -962,7 +903,7 @@ export class Machine {
     stale?: () => boolean,
   ): Promise<{ said: string; at?: Hash }> {
     let reply: Block | undefined
-    this.gestured.delete(branch)
+    this.gestured.delete(line)
     for (let i = 0; i < steps; i++) {
       const ctx = view(budgetNote(steps - i, steps))
       this.trace.step?.(i + 1, ctx)
@@ -989,7 +930,7 @@ export class Machine {
       // tool output already pass it), and a model retyping a credential it
       // met in an old block must land the mark, never the value.
       const said = this.redact(text).trim()
-      if (said) reply = branch.append('assistant', said, owner)
+      if (said) reply = line.append('assistant', said, owner)
       if (!calls.length) return { said: said || '(empty)', at: reply?.hash }
 
       // Systools are ordered acts on the machine: they run before the batch
@@ -997,22 +938,22 @@ export class Machine {
       // systool only while no edge shadows its cell — the same rule dispatch
       // decides by. Tool calls then fan out: each branches, runs
       // concurrently, and merges back as it completes.
-      const t = table(branch.tip)
+      const t = table(line.tip)
       const isSystool = (c: Call) => SYSTOOL_NAMES.has(c.tool) && !t[c.tool]?.at
       for (const c of calls) {
-        if (isSystool(c)) await this.dispatch(c, branch, owner, depth, table, 'model', signal)
+        if (isSystool(c)) await this.dispatch(c, line, owner, depth, table, 'model', signal)
       }
       await Promise.all(
         calls
           .filter((c) => !isSystool(c))
-          .map((c) => this.dispatch(c, branch, owner, depth, table, 'model', signal, stale)),
+          .map((c) => this.dispatch(c, line, owner, depth, table, 'model', signal, stale)),
       )
 
       // The bare gesture said "I am done" (systools set the mark): the
       // step's batch ran whole, and the loop ends here — the newest
       // reply already laid is the ending word. No completion follows a
       // farewell, so a dying line never steps into the weather.
-      if (this.gestured.has(branch))
+      if (this.gestured.has(line))
         return { said: reply ? String(reply.payload) : '(empty)', at: reply?.hash }
     }
     // The fault names the concept AND the mending act (§10): a bare
@@ -1030,12 +971,12 @@ export class Machine {
 
   /**
    * The calling convention: the call site lands on the caller's line, the
-   * callee steps on a branch forked there, and the result merges back — a
+   * callee steps on a line forked there, and the result merges back — a
    * block whose first parent is the caller's line, second the callee's tip.
    */
   private async dispatch(
     call: Call,
-    caller: Branch,
+    caller: Line,
     by: string,
     depth: number,
     table: (at?: Hash) => Table,
@@ -1087,7 +1028,7 @@ export class Machine {
     let out = ''
     let isFault = false
     let detached = false
-    let callee: Branch | undefined
+    let callee: Line | undefined
 
     try {
       const t = table(site.hash)
@@ -1154,7 +1095,7 @@ export class Machine {
             tool: call.tool,
             script,
             args,
-            branch: callee,
+            line: callee,
             caller,
             site: site.hash,
             by,
@@ -1163,15 +1104,7 @@ export class Machine {
               fresh && line
                 ? {
                     fresh,
-                    wait: (cb) => {
-                      const set = this.pulses.get(line) ?? new Set()
-                      set.add(cb)
-                      this.pulses.set(line, set)
-                      return () => {
-                        set.delete(cb)
-                        if (!set.size) this.pulses.delete(line)
-                      }
-                    },
+                    wait: (cb) => this.attention.waitFresh(line, cb),
                   }
                 : undefined,
           })
@@ -1211,11 +1144,11 @@ export class Machine {
     } catch (e: any) {
       isFault = true
       out = `fault: ${e instanceof Fault ? e.message : this.redact(String(e?.message ?? e))}`
-      // A callee that died mid-flight did not die in vain: its branch is on
+      // A callee that died mid-flight did not die in vain: its line is on
       // the tape, and the fault says where — or the work would be findable
       // only by someone who already knows the merge topology.
       if (callee?.tip)
-        out += ` — the callee's work so far survives on its branch: sys_read("${callee.tip}", {depth: 30}) walks it newest-first`
+        out += ` — the callee's work so far survives on its line: sys_read("${callee.tip}", {depth: 30}) walks it newest-first`
     }
 
     // A merged reply lives once — on the callee's line; the result block
@@ -1242,19 +1175,19 @@ export class Machine {
     return out
   }
 
-  /** Prose steps on the language processor, on its own branch. */
+  /** Prose steps on the language processor, on its own line. */
   private async runPrompt(
     name: string,
     entry: Entry,
     img: { text: string; tools: Record<string, Entry> },
     args: Record<string, unknown>,
-    callee: Branch,
+    callee: Line,
     site: Hash,
     by: string,
     depth: number,
     signal?: AbortSignal,
   ): Promise<string> {
-    // The args block seeding the branch — laid once, at birth. An empty
+    // The args block seeding the line — laid once, at birth. An empty
     // ask never lands as "{}": that block is a lie the callee's first
     // step answers (the spawn learned this law first; the call's opening
     // obeys the same one).
@@ -1268,7 +1201,7 @@ export class Machine {
     }
 
     // The callee's table — the LDT switch (§6): its own image's cells, plus
-    // whatever cells it lays on its own branch. Its own name is a given —
+    // whatever cells it lays on its own line. Its own name is a given —
     // recursion is the one edge content addressing cannot draw, so the
     // machine provides the fixpoint. The caller's wider image stays readable
     // through the tape, never callable.

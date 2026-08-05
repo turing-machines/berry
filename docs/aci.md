@@ -70,6 +70,73 @@ mechanics files; a new model family's priors land in readers and in the
 driver's dialect knowledge, nowhere else; the Rust port takes the ACI as
 a pure module.
 
+## The atoms
+
+The deterministic floor of the language computer — every state-touch
+and every port-crossing is ONE of these, and nothing else in the
+machine mutates anything. The boundary is enforced BY TYPE, never by a
+naming convention: the record (`Tape.blocks`) and the registers
+(`heads`, `names`, `runs`) are readonly to every holder — the owner
+mutates through its own private aliases, so an unlawful write refuses
+to compile instead of asking a reviewer to notice. Pure projections
+(`resolve`, `fold`, `mail`, `window`, `redact`) are combinational —
+replayable from the tape at any time; and `completion` is neither
+mutation nor projection: it is the TACT — the one expensive cycle,
+never issued inside a gesture's microprogram.
+
+| Atom | Owner | Touches |
+|---|---|---|
+| `append`, `merge` (P2 = the set-time pin) | tape (Line/Tape) | the eternal record |
+| `blobs.save`, `blobs.load` | tape (blobs) | content-addressed bytes |
+| `setHead`, `dropHead`, `setSaw`, `setRun`, `dropRun` | tape (registers) | the three per-line registers; a head is laid only at a line's opening and moves only by its line's own advance |
+| `wake`, `pulse`, `arm`, `calm`, `abort` | machine + attention | who earns the next tact — judgments in the machine, mechanics in attention |
+| `open/write/kill` (pipe), `load`, `store`, secrets, `defer` | the ports | the world beyond the crystal — the pins keep their port names at the boundary |
+
+The model never sees an atom. Its whole surface is TWO gestures — SAY
+(a reply; empty ends the turn; bare sys_kill is the sayable empty) and
+CALL (the table: systool microprograms and userland alike) — plus the
+flags it reads back: the window, acks, faults, envelopes, meters. A
+fused gesture (spawn, kill) is lawful exactly where decomposition opens
+a race or loses provenance — the birth and the death are transactions,
+proven by the tapes that raced them.
+
+## The urgency ladder
+
+Interruption is a DEPTH, and each depth is a privilege a source has
+earned (every rung bought with a tape). The mechanics — mailbox order,
+backoff timers, pulse subscriptions, abort handles — live in
+attention.ts; each rung's JUDGMENT lives with the reader that owns its
+state:
+
+| Rung | What yields | Who may | Judged by |
+|---|---|---|---|
+| queue (wake) | nothing — the knock schedules a catch-up turn | anything: the world, a line, the clock, a port | the mail reader (machine) |
+| cut (pulse) | a running peripheral wait | OUTSIDE input only — the machine's own deliveries are mail, never urgency: it does not interrupt itself | the one urgency reader (turn engine) |
+| stale (at landing) | the step's fruit — nothing of a stale step lands or runs | outside input; the completion in flight is never shot down | freshness at landing (turn engine) |
+| abort | the in-flight completion | the operator alone — the hand on the glass | nobody: the hand is the law |
+
+A new interruption source is CLASSIFIED into a rung, never mechanized
+beside the ladder.
+
+## Trajectory and line
+
+One word used to carry two concepts; the split names each exactly, and
+both are CODE entities. A **trajectory** is the walked path — blocks as
+its waypoints, B1→…→Bn, forking at a call site, converging at a merge,
+eternal on the tape: what a name answers with when it answers its
+biography. Its one reader is `tape.trajectory(from)` — the first-parent
+walk, newest first. A **line** is the LIVE end of a trajectory — the
+class `Line` (tape.ts): the head plus the pen that advances it, with
+eye and leash beside it in the registers — the thing attention steps,
+the thing words land on, the thing that closes. Registers hold lines
+(only the living need registers); the tape holds trajectories. A death
+closes the line — the trajectory remains forever, and a respawn is a
+new line forking from the old trajectory's site (`fork` is the lawful
+verb: a trajectory branches): the name's next incarnation. Model-facing
+texts speak of lines because they always address the living side; docs
+and code say trajectory wherever the record, not the channel, is meant
+— "branch" survives only as the fork sense, never as an entity's name.
+
 ## What stays with the mechanics — deliberately
 
 The per-gesture acks and faults live INSIDE the gestures (systools.ts,

@@ -24,7 +24,7 @@ import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
 import { chunkHead } from '../core/aci/protocol.ts'
-import { Branch, Tape } from '../core/tape.ts'
+import { Line, Tape } from '../core/tape.ts'
 import { call, exec, script, until } from './lib.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-peripheral-'))
@@ -81,7 +81,7 @@ mkdirSync(work, { recursive: true })
   assert.ok(tick, 'the tick delivers as a message — the interrupt of the clock')
   assert.match(String(kt.get(tick.parents[1]!)!.payload), /^tick @ /)
   assert.equal(
-    String([...kt.chain(kt.heads.get('berry'))].find((b) => b.type === 'assistant')!.payload),
+    String([...kt.trajectory(kt.heads.get('berry'))].find((b) => b.type === 'assistant')!.payload),
     'the tick woke me',
     'the tick is ordinary input: the reactive law earns the turn',
   )
@@ -98,7 +98,7 @@ mkdirSync(work, { recursive: true })
     new FsRegisterStore(dfile + '.regs'),
     new FsBlobStore(dfile + '.blobs'),
   )
-  const dmain = new Branch(dt, undefined, 'berry')
+  const dmain = new Line(dt, undefined, 'berry')
   dmain.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   dmain.append('user', 'go', 'user')
   const atext = dmain.append('assistant', '#!clock', 'berry')
@@ -114,7 +114,7 @@ mkdirSync(work, { recursive: true })
   )
   dmain.append('ref', { name: 'overdue', at: asite.hash }, 'berry')
   dt.setRun('overdue', asite.hash)
-  new Branch(dt, asite.hash, 'overdue').append('user', JSON.stringify({ at: overdue }), 'berry')
+  new Line(dt, asite.hash, 'overdue').append('user', JSON.stringify({ at: overdue }), 'berry')
   // The crash: the wait never finished — the register still owes the tick.
 
   const dreborn = new Tape(
@@ -576,7 +576,7 @@ mkdirSync(work, { recursive: true })
   assert.equal(ldel.parents.length, 2, 'the answer delivers as a quoting merge')
   assert.match(String(ptape.get(ldel.parents[1]!)!.payload), /heard:ping-1/, 'the words live once, on the daemon line')
   assert.ok(
-    [...ptape.chain(ptape.heads.get('listener')!)].some(
+    [...ptape.trajectory(ptape.heads.get('listener')!)].some(
       (b) => b.type === 'assistant' && b.by === 'listener' && /heard:ping-1/.test(String(b.payload)),
     ),
     "the settled chunk is the daemon's own block on its own line",
@@ -600,7 +600,7 @@ mkdirSync(work, { recursive: true })
   // And the pipe proves the shape: the process answered LINE BY LINE.
   await until(
     () =>
-      [...ptape.chain(ptape.heads.get('listener')!)].some(
+      [...ptape.trajectory(ptape.heads.get('listener')!)].some(
         (b) => b.type === 'assistant' && /heard:third line/.test(String(b.payload)),
       ),
     'the multi-line write reached the daemon as separate lines',

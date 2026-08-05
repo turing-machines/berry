@@ -39,7 +39,7 @@ export const tapeView: TapeReader = {
   names: new Map(),
   heads: new Map(),
   get: (hash) => blockCache.get(hash),
-  *chain(from) {
+  *trajectory(from) {
     let cur = from ? blockCache.get(from) : undefined
     while (cur) {
       yield cur

@@ -5,7 +5,7 @@ import type { Message, Redactor, TapeReader } from '../ports.ts'
 
 /**
  * The window: the machine's MMU — the perception plane of the ACI
- * (docs/aci.md). Linearizes a branch of the unbounded tape into bounded
+ * (docs/aci.md). Linearizes a trajectory of the unbounded tape into bounded
  * messages for a concrete step. Fill from the newest block backwards
  * until the budget runs out; clip any oversized block, leaving a pointer
  * to read the whole of it by hash. Nothing is lost — only unseen.
@@ -154,10 +154,10 @@ const item = (tape: TapeReader, b: Block, budget: number): Message | null => {
 }
 
 /**
- * The messages of a branch: walk the first-parent chain from the tip —
+ * The messages of a trajectory: walk the first-parent path from the tip —
  * the line IS the conversation, authorship notwithstanding. `stop` is the
  * isolation policy: walking ends there (exclusive), so a callee given its
- * call site sees only its own branch (args in, steps out). `floor` is the
+ * call site sees only its own trajectory (args in, steps out). `floor` is the
  * line's own ground — the view/floor cell: the named block is shown and
  * the walk ends after it (inclusive), the way a summary stands for what
  * it summarizes. Older blocks are unseen, never lost. A floor not on this
@@ -182,7 +182,7 @@ export function messages(
   let opened = false
   let fresh = true
 
-  for (const b of tape.chain(tip)) {
+  for (const b of tape.trajectory(tip)) {
     if (b.hash === stop) break
     if (fresh) {
       const outside = input(b, owner)

@@ -20,7 +20,7 @@ import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
 import { chunkHead } from '../core/aci/protocol.ts'
-import { Branch, Tape } from '../core/tape.ts'
+import { Line, Tape } from '../core/tape.ts'
 import { until } from './lib.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-resume-'))
@@ -38,7 +38,7 @@ mkdirSync(work, { recursive: true })
   const rfile = join(dir, 'resume.jsonl')
   const rt = new Tape(new JsonlStore(rfile), sha256, new FsRegisterStore(rfile + '.regs'))
   const rblobs = new FsBlobStore(rfile + '.blobs')
-  const rmain = new Branch(rt, undefined, 'berry')
+  const rmain = new Line(rt, undefined, 'berry')
   rmain.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   rmain.append('user', 'go', 'user')
   rmain.append('set', { key: 'tools/sys_spawn', value: { description: 'spawn' } }, 'berry')
@@ -52,7 +52,7 @@ mkdirSync(work, { recursive: true })
   )
   rmain.append('ref', { name: 'redo-proc', at: site.hash }, 'berry')
   rt.setRun('redo-proc', site.hash)
-  new Branch(rt, site.hash, 'redo-proc').append('user', '{}', 'berry')
+  new Line(rt, site.hash, 'redo-proc').append('user', '{}', 'berry')
 
   const dsite = rmain.append(
     'call',
@@ -61,7 +61,7 @@ mkdirSync(work, { recursive: true })
   )
   rmain.append('ref', { name: 'done-proc', at: dsite.hash }, 'berry')
   rt.setRun('done-proc', dsite.hash)
-  const dbr = new Branch(rt, dsite.hash, 'done-proc')
+  const dbr = new Line(rt, dsite.hash, 'done-proc')
   dbr.append('user', '{}', 'berry')
   const dout = dbr.append('assistant', 'already-done', 'done-proc')
   // The crash landed between the closing signature and the delivery: the
@@ -82,7 +82,7 @@ mkdirSync(work, { recursive: true })
   )
   rmain.append('ref', { name: 'killed-proc', at: ksite.hash }, 'berry')
   rt.setRun('killed-proc', ksite.hash)
-  const kbr = new Branch(rt, ksite.hash, 'killed-proc')
+  const kbr = new Line(rt, ksite.hash, 'killed-proc')
   kbr.append('user', '{}', 'berry')
   const kwork = kbr.append('assistant', 'polling…', 'killed-proc')
   kbr.append(
@@ -103,7 +103,7 @@ mkdirSync(work, { recursive: true })
   )
   rmain.append('ref', { name: 'deg-proc', at: gsite.hash }, 'berry')
   rt.setRun('deg-proc', gsite.hash)
-  new Branch(rt, gsite.hash, 'deg-proc').append('user', JSON.stringify({ a: '5' }), 'berry')
+  new Line(rt, gsite.hash, 'deg-proc').append('user', JSON.stringify({ a: '5' }), 'berry')
 
   // THE SHARED NAME: code and line under one word — the bridge tape's own
   // shape. The birth ref re-binds the name to its own SITE, so a restart
@@ -120,7 +120,7 @@ mkdirSync(work, { recursive: true })
   )
   rmain.append('ref', { name: 'shared', at: ssite.hash }, 'berry')
   rt.setRun('shared', ssite.hash)
-  new Branch(rt, ssite.hash, 'shared')
+  new Line(rt, ssite.hash, 'shared')
 
   const reborn = new Tape(new JsonlStore(rfile), sha256, new FsRegisterStore(rfile + '.regs'), rblobs)
   assert.equal(
@@ -191,7 +191,7 @@ mkdirSync(work, { recursive: true })
     'the unrun process re-opened on the peripheral and delivered its stream',
   )
   assert.equal(rdel.parents.length, 2, 'the delivery merges the process line')
-  const seeds = [...reborn.chain(reborn.names.get('redo-proc')!)].filter(
+  const seeds = [...reborn.trajectory(reborn.names.get('redo-proc')!)].filter(
     (b) => b.type === 'user' && b.by === 'berry',
   )
   assert.equal(seeds.length, 1, 'the seed is laid once, at birth — a resumed line already holds it')
@@ -288,7 +288,7 @@ mkdirSync(work, { recursive: true })
   const afile = join(dir, 'agents.jsonl')
   const ablobs = new FsBlobStore(afile + '.blobs')
   const at2 = new Tape(new JsonlStore(afile), sha256, new FsRegisterStore(afile + '.regs'), ablobs)
-  const amain = new Branch(at2, undefined, 'berry')
+  const amain = new Line(at2, undefined, 'berry')
   amain.append('user', 'go', 'user')
   const law = amain.append('assistant', 'You are a finisher. Say finish-ok.', 'berry')
   amain.append('ref', { name: 'agent/fin', at: law.hash }, 'berry')
@@ -298,7 +298,7 @@ mkdirSync(work, { recursive: true })
     'berry',
   )
   amain.append('ref', { name: 'fin', at: site.hash }, 'berry')
-  const fline = new Branch(at2, site.hash, 'fin')
+  const fline = new Line(at2, site.hash, 'fin')
   fline.merge('set', { key: 'system/fin', at: 'agent/fin' }, 'berry', law.hash)
   fline.append('user', '{}', 'berry')
   // The crash: no turn ever ran — the opening input is unseen.
@@ -351,7 +351,7 @@ mkdirSync(work, { recursive: true })
     new FsRegisterStore(zfile + '.regs'),
     new FsBlobStore(zfile + '.blobs'),
   )
-  const zmain = new Branch(zt, undefined, 'berry')
+  const zmain = new Line(zt, undefined, 'berry')
   zmain.append('set', { key: 'system/berry', value: 'You are the root.' }, 'core')
   zmain.append('user', 'go', 'user')
   const ztext = zmain.append('assistant', '#!/bin/sh\nwhile read line; do echo "got:$line"; done', 'berry')
@@ -363,7 +363,7 @@ mkdirSync(work, { recursive: true })
   )
   zmain.append('ref', { name: 'catd', at: zsite.hash }, 'berry')
   zt.setRun('catd', zsite.hash)
-  const zline = new Branch(zt, zsite.hash, 'catd')
+  const zline = new Line(zt, zsite.hash, 'catd')
   zline.append('user', '{}', 'berry')
   const zping = zmain.append('assistant', 'hello-daemon', 'berry')
   zline.merge('user', { head: '[berry]' }, 'berry', zping.hash)

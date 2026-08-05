@@ -90,12 +90,12 @@ mkdirSync(work, { recursive: true })
   const beeDelivery = gt.blocks.filter((b) => b.type === 'user' && b.by === 'bee')
   assert.equal(beeDelivery.length, 1, "bee's reply delivers exactly once")
   assert.ok(
-    [...gt.chain(gt.heads.get('berry'))].some((b) => b.hash === beeDelivery[0]!.hash),
+    [...gt.trajectory(gt.heads.get('berry'))].some((b) => b.hash === beeDelivery[0]!.hash),
     "the reply fell back to the root — a closing spawner is dead as a route",
   )
   const aaTip = gt.names.get('aa')!
   assert.ok(
-    ![...gt.chain(aaTip)].some((b) => b.type === 'user' && b.by === 'bee'),
+    ![...gt.trajectory(aaTip)].some((b) => b.type === 'user' && b.by === 'bee'),
     'nothing lies buried in the grave — the closed line carries no unread quote',
   )
 }

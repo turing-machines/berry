@@ -94,7 +94,7 @@ check(
 )
 
 // 4–6. A prose agent holding the search tool exists, ran on a
-// real branch (merge with two parents), and used its tool from that branch.
+// real forked line (merge with two parents), and used its tool from that line.
 // Holding a tool is structural: the search cell sits in the agent's stretch.
 const agentTool = entries.find(([n]) => {
   const p = images.get(n)
@@ -110,12 +110,12 @@ check('a research agent is in the table (prose over the search tool)', agentTool
 const agentCalls = agentTool ? named(agentTool) : []
 const agentResults = blocks.filter((b) => b.type === 'result' && b.payload?.name === agentTool)
 check(
-  'the agent was called and merged a real branch',
+  'the agent was called and merged a real trajectory',
   agentCalls.length > 0 && agentResults.some((b) => b.parents.length === 2),
   `${agentCalls.length} calls, merges: ${agentResults.filter((b) => b.parents.length === 2).length}`,
 )
 check(
-  'the agent called search from its own branch',
+  'the agent called search from its own line',
   searchTool !== undefined && agentTool !== undefined
     ? named(searchTool).some((b) => b.by === agentTool)
     : false,

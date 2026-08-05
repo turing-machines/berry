@@ -16,7 +16,7 @@ import { cachedEmbed } from '../indexer/cache.ts'
 import { startIndexer } from '../indexer/serve.ts'
 import { toBase64, utf8Encode } from '../core/bytes.ts'
 import { trigramEmbed, type Embed } from '../indexer/embed.ts'
-import { Branch, Tape } from '../core/tape.ts'
+import { Line, Tape } from '../core/tape.ts'
 import { exec } from './lib.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-recall-'))
@@ -73,7 +73,7 @@ mkdirSync(work, { recursive: true })
 {
   const xfile = join(dir, 'recall.jsonl')
   const xt = new Tape(new JsonlStore(xfile), sha256, undefined, new FsBlobStore(xfile + '.blobs'))
-  const xline = new Branch(xt, undefined, 'berry')
+  const xline = new Line(xt, undefined, 'berry')
   xline.append('user', 'please build me a telegram bridge with long polling', 'user')
   const bridge = xline.append('assistant', 'the bridge daemon is ready and polling for updates', 'berry')
   xline.append('user', 'unrelated: what is the capital of france', 'user')

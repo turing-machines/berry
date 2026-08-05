@@ -2,7 +2,7 @@ import type { Hash } from '../block.ts'
 import type { Budgets } from '../budgets.ts'
 import { input } from '../image.ts'
 import type { BlobStore, Message, TapeReader } from '../ports.ts'
-import type { Branch } from '../tape.ts'
+import type { Line } from '../tape.ts'
 import { dataHead } from './window.ts'
 
 /**
@@ -25,21 +25,21 @@ export type EyeDeps = {
 export class Eye {
   /**
    * Data blocks read, per line — read IS the act of refocusing that
-   * line's eye. Scoped by branch, never machine-global: a callee's read
+   * line's eye. Scoped by line handle, never machine-global: a callee's read
    * aims the callee's eye, a spawned line's read never re-aims main's, and
    * main's next turn never blinds a running callee. Turn state belongs to the line
    * that owns it.
    */
-  private readonly focus = new WeakMap<Branch, Set<Hash>>()
+  private readonly focus = new WeakMap<Line, Set<Hash>>()
   private readonly deps: EyeDeps
 
   constructor(deps: EyeDeps) {
     this.deps = deps
   }
 
-  focusOf(branch: Branch): Set<Hash> {
-    let s = this.focus.get(branch)
-    if (!s) this.focus.set(branch, (s = new Set()))
+  focusOf(line: Line): Set<Hash> {
+    let s = this.focus.get(line)
+    if (!s) this.focus.set(line, (s = new Set()))
     return s
   }
 
@@ -59,7 +59,7 @@ export class Eye {
    * megabytes, so the base64 a step carries is capped across all items,
    * freshest first.
    */
-  sight(branch: Branch, owner: string, items: Message[]): Message[] {
+  sight(line: Line, owner: string, items: Message[]): Message[] {
     const { tape, blobs, modalities: supports, budgets } = this.deps
     if (!supports.length) return items
     let slots = budgets.mediaItems
@@ -69,7 +69,7 @@ export class Eye {
     // upload rides just before the words that ask about it).
     const fresh = new Set<string>()
     let opened = false
-    for (const b of tape.chain(branch.tip)) {
+    for (const b of tape.trajectory(line.tip)) {
       const outside = input(b, owner)
       if (opened && !outside) break
       if (outside) opened = true
@@ -80,7 +80,7 @@ export class Eye {
     // by — a reread data block re-enters the eye even from far off-window
     // and from exchanges long past.
     const seen = new Set<string>()
-    for (const hash of [...this.focusOf(branch)].reverse()) {
+    for (const hash of [...this.focusOf(line)].reverse()) {
       if (slots <= 0) break
       const b = tape.get(hash)
       if (b?.type !== 'data') continue

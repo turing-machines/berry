@@ -19,7 +19,7 @@ import { redact } from '../adapters/env.ts'
 import { messages } from '../core/aci/window.ts'
 import { BUDGETS } from '../core/budgets.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
-import { Branch, Tape } from '../core/tape.ts'
+import { Line, Tape } from '../core/tape.ts'
 import { call, script } from './lib.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-view-'))
@@ -67,7 +67,7 @@ mkdirSync(work, { recursive: true })
   qm.root.append('user', 'go quiet', 'user')
   await qm.turn()
   const mu = qt.blocks.find((b) => b.type === 'result' && b.payload.id === 'mu1')!
-  assert.equal(mu.parents.length, 2, 'the empty reply still merges its branch')
+  assert.equal(mu.parents.length, 2, 'the empty reply still merges its trajectory')
   assert.equal(
     mu.payload.output,
     '(empty)',
@@ -86,7 +86,7 @@ mkdirSync(work, { recursive: true })
 {
   const vfile = join(dir, 'fresh.jsonl')
   const vt = new Tape(new JsonlStore(vfile), sha256)
-  const vline = new Branch(vt, undefined, 'berry')
+  const vline = new Line(vt, undefined, 'berry')
   vline.append('user', 'old ask', 'user')
   vline.append('call', { id: 'c0', name: 'fetch', args: '{}' }, 'berry')
   vline.append('result', { id: 'c0', name: 'fetch', output: 'x'.repeat(9_000) + 'OLD-TAIL' }, 'berry')

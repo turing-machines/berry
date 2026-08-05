@@ -7,7 +7,7 @@ import { fault } from './fault.ts'
 import { binding, closes, code, imageAt, input, unseen } from './image.ts'
 import { SETTLE_MS, type Args, type Defer, type Peripheral, type Pipe, type Redactor } from './ports.ts'
 import { bornTo } from './spawn.ts'
-import { Branch, type Tape } from './tape.ts'
+import { Line, type Tape } from './tape.ts'
 
 /**
  * The pipe-line: how a CODE text lives. ONE atom — a peripheral process
@@ -112,7 +112,7 @@ type Run = {
   given: string
   /** Who authors the line's blocks: the name, or the tool for an anonymous callee. */
   owner: string
-  branch: Branch
+  line: Line
   site: Hash
   pipe?: Pipe
   /** Detached: the exit delivers and closes. Awaited: the exit resolves the caller. */
@@ -200,14 +200,14 @@ export class Runs {
    * Launch a detached run: the register is written BEFORE the birth ref —
    * a crash between the two leaves a resumable run whose name the head
    * still resolves; the reverse order would leave a named run no restart
-   * ever pays. The branch forks at the site; the args seed it once, at birth.
+   * ever pays. The line forks at the site; the args seed it once, at birth.
    */
   launch(r: {
     name: string
     given: string
     script: string
     args: Args
-    caller: Branch
+    caller: Line
     site: Hash
     by: string
     /** The spawn named its delivery target: stream every settled chunk. */
@@ -215,7 +215,7 @@ export class Runs {
     /** What the address resolved to — the birth ref's set-time pin (P2), the certificate's answer when the address never resolves on the tape (a peripheral path ingested at the spawn). */
     code?: Hash
   }): { pid?: number; how?: string } {
-    const branch = new Branch(this.d.tape, r.site, r.name)
+    const line = new Line(this.d.tape, r.site, r.name)
     this.d.tape.setRun(r.name, r.site)
     if (r.code) r.caller.merge('ref', { name: r.name, at: r.site }, r.by, r.code)
     else r.caller.append('ref', { name: r.name, at: r.site }, r.by)
@@ -225,7 +225,7 @@ export class Runs {
       owner: r.name,
       script: r.script,
       args: r.args,
-      branch,
+      line,
       site: r.site,
       by: r.by,
       detached: true,
@@ -250,8 +250,8 @@ export class Runs {
     tool: string
     script: string
     args: Args
-    branch: Branch
-    caller: Branch
+    line: Line
+    caller: Line
     site: Hash
     by: string
     signal?: AbortSignal
@@ -263,7 +263,7 @@ export class Runs {
       owner: r.tool,
       script: r.script,
       args: r.args,
-      branch: r.branch,
+      line: r.line,
       site: r.site,
       by: r.by,
       detached: false,
@@ -326,12 +326,12 @@ export class Runs {
    * tip, the eye behind any input still unseen, the leash in the run
    * table. From here the run is indistinguishable from a spawned one.
    */
-  private degrade(run: Run, tool: string, caller: Branch, by: string): string {
+  private degrade(run: Run, tool: string, caller: Line, by: string): string {
     const { tape } = this.d
     const asked = `${tool}@${run.site.slice(0, 12)}`
     const name = tape.heads.has(asked) || this.byName.has(asked) ? `${asked}-${tape.blocks.length.toString(36)}` : asked
     caller.append('ref', { name, at: run.site }, by)
-    run.branch = new Branch(tape, run.branch.tip ?? run.site, name)
+    run.line = new Line(tape, run.line.tip ?? run.site, name)
     run.name = name
     run.owner = name
     run.detached = true
@@ -387,7 +387,7 @@ export class Runs {
               : undefined
           let words: Hash | undefined
           if (failed)
-            for (const b of tape.chain(at)) {
+            for (const b of tape.trajectory(at)) {
               if (b.type === 'assistant' && b.by === name) {
                 words = b.hash
                 break
@@ -426,9 +426,9 @@ export class Runs {
       const { given, args, stream, at, seal } = bornTo(tape, site)
       const img = at ? imageAt(tape, at, seal ?? at) : { text: '', tools: {} }
       const script = img.text ? code(img.text) : undefined
-      const branch = new Branch(tape, head, name)
+      const line = new Line(tape, head, name)
       if (!script) {
-        this.stillborn(name, given, branch, site, `the text of "${given}" is gone or is not code — nothing left to re-run`)
+        this.stillborn(name, given, line, site, `the text of "${given}" is gone or is not code — nothing left to re-run`)
       } else {
         const run = this.open({
           name,
@@ -436,7 +436,7 @@ export class Runs {
           owner: name,
           script,
           args,
-          branch,
+          line,
           site,
           by: call.by,
           detached: true,
@@ -463,7 +463,7 @@ export class Runs {
     if (!run?.pipe) return
     // THE one walk (unseen): a process and a model must never disagree
     // on what a line's unseen stretch is.
-    const pending = unseen(tape, name, run.branch.tip, run.site).filter((b) => input(b, name))
+    const pending = unseen(tape, name, run.line.tip, run.site).filter((b) => input(b, name))
     if (!pending.length) return
     pending.reverse()
     // The write IS the delivery, and the eye advances with it: a process
@@ -506,7 +506,7 @@ export class Runs {
     owner: string
     script: string
     args: Args
-    branch: Branch
+    line: Line
     site: Hash
     by: string
     detached: boolean
@@ -521,7 +521,7 @@ export class Runs {
       name: r.name,
       given: r.given,
       owner: r.owner,
-      branch: r.branch,
+      line: r.line,
       site: r.site,
       detached: r.detached,
       stream: r.stream,
@@ -536,7 +536,7 @@ export class Runs {
     // $ARGS); an empty ask records nothing — a bare "{}" block is noise on
     // the eternal tape (three of them on the tg-bridge tape), not an ask.
     const opening = opens(r.args)
-    if (run.branch.tip === run.site && opening) run.branch.append('user', opening, r.by)
+    if (run.line.tip === run.site && opening) run.line.append('user', opening, r.by)
     if (run.name && !tape.sawOf(run.name)) tape.setSaw(run.name, this.eyeAt(run))
     this.live.add(run)
     if (run.name) this.byName.set(run.name, run)
@@ -569,13 +569,13 @@ export class Runs {
         }
         try {
           if (run.dups) {
-            run.branch.append('assistant', repeated(run.dups), run.owner)
+            run.line.append('assistant', repeated(run.dups), run.owner)
             run.dups = 0
           }
           const g = gist(t)
           run.streak =
             run.last !== undefined && g !== undefined && g === gist(run.last) ? (run.streak ?? 0) + 1 : 0
-          const b = run.branch.append('assistant', t, run.owner)
+          const b = run.line.append('assistant', t, run.owner)
           run.last = t
           run.chunks++
           if (run.detached && run.name && run.stream) {
@@ -635,7 +635,7 @@ export class Runs {
         // line spun; the exit's own delivery then covers it.
         if (run.dups) {
           try {
-            run.branch.append('assistant', repeated(run.dups), run.owner)
+            run.line.append('assistant', repeated(run.dups), run.owner)
           } catch {
             // A refused write loses only the count; the exit still lands.
           }
@@ -663,12 +663,12 @@ export class Runs {
   }
 
   /** A leashed run whose text is gone: it ends the way a dead run ends. */
-  private stillborn(name: string, given: string, branch: Branch, site: Hash, reason: string): void {
+  private stillborn(name: string, given: string, line: Line, site: Hash, reason: string): void {
     const run: Run = {
       name,
       given,
       owner: name,
-      branch,
+      line,
       site,
       detached: true,
       owed: false,
@@ -701,25 +701,25 @@ export class Runs {
       // three times (the three-deaths tape: the same FileNotFoundError,
       // invisible in the notice, guessed at across two respawns).
       let words: Hash | undefined
-      for (const b of tape.chain(run.branch.tip)) {
+      for (const b of tape.trajectory(run.line.tip)) {
         if (b.type === 'assistant' && b.by === run.owner) {
           words = b.hash
           break
         }
         if (b.hash === run.site) break
       }
-      let at = run.branch.tip ?? run.site
+      let at = run.line.tip ?? run.site
       if (died) {
         // The call manifest rides the corpse: which convention the args
         // arrived in is exactly what a usage-fault reader needs to see.
         const how = run.pipe?.how ? `\n${this.d.redact(run.pipe.how)}` : ''
-        run.branch.append(
+        run.line.append(
           'result',
           { id: name, name: run.given, output: `${reason ?? 'died'}${how}`, fault: true },
           name,
         )
         // A crash's biography IS its fault: the closing ref binds it.
-        at = run.branch.tip ?? run.site
+        at = run.line.tip ?? run.site
       } else if (run.ended) {
         // The ending certificate: an act's ending is a tape fact like a
         // fault's, laid as the closing ref's own first parent — a crash
@@ -727,9 +727,9 @@ export class Runs {
         // ending (resume once knew no ended, and a killed run
         // re-delivered as done). The ref still binds the finished WORDS:
         // a name answers its biography, never a bureaucratic notice.
-        run.branch.append('result', { id: name, name: run.given, output: reason }, name)
+        run.line.append('result', { id: name, name: run.given, output: reason }, name)
       }
-      run.branch.append('ref', { name, at }, name)
+      run.line.append('ref', { name, at }, name)
       tape.dropHead(name)
       const target = this.d.route(run.site)
       if (target !== null) {
@@ -760,9 +760,9 @@ export class Runs {
    */
   private eyeAt(run: Run): Hash {
     const { tape } = this.d
-    for (const b of tape.chain(run.branch.tip)) {
+    for (const b of tape.trajectory(run.line.tip)) {
       if (b.by === run.owner || b.parents[0] === run.site || b.hash === run.site) return b.hash
     }
-    return run.branch.tip ?? run.site
+    return run.line.tip ?? run.site
   }
 }

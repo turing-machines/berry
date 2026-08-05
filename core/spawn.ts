@@ -5,7 +5,7 @@ import type { Budgets } from './budgets.ts'
 import { fault } from './fault.ts'
 import { binding, birthOf, closes, code, foldImage, imageAt, resolve, resolveAt, type Table } from './image.ts'
 import type { Args } from './ports.ts'
-import { Branch, type Tape } from './tape.ts'
+import { Line, type Tape } from './tape.ts'
 
 /**
  * The birth of a line — the detached call (§6). This module hides ONE
@@ -43,7 +43,7 @@ export type SpawnDeps = {
       given: string
       script: string
       args: Args
-      caller: Branch
+      caller: Line
       site: Hash
       by: string
       stream?: boolean
@@ -72,7 +72,7 @@ export type SpawnDeps = {
    * seam's anchor) BEFORE anything runs, and the tape stays the truth
    * of what ran. Undefined when the peripheral holds nothing readable.
    */
-  ingest(from: string, onto: Branch, by: string): Promise<{ hash: Hash; size: number } | undefined>
+  ingest(from: string, onto: Line, by: string): Promise<{ hash: Hash; size: number } | undefined>
 }
 
 /**
@@ -169,7 +169,7 @@ export function bornTo(
 export async function spawn(
   d: SpawnDeps,
   args: Record<string, unknown>,
-  caller: Branch,
+  caller: Line,
   by: string,
   site: Hash,
   t: Table,
@@ -385,7 +385,7 @@ export async function spawn(
   // upgrades the agent the way it upgrades any tool. The system cell
   // merges its resolution as the set-time pin — and the system cell IS
   // what makes the line stepped: the same gesture that births the root.
-  const line = new Branch(tape, site, name)
+  const line = new Line(tape, site, name)
   // The birth ref carries the set-time pin (P2 = what resolved): the
   // certificate must answer even for an address the tape never holds —
   // a peripheral path ingested at this very spawn (bornTo's birthPin).

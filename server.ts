@@ -234,7 +234,7 @@ const http = createServer((req, res) => {
   // the trace lands on the tape for every display to see — and the busy
   // strip clears as the wake settles. A no-op while nothing steps.
   if (req.method === 'POST' && req.url === '/interrupt') {
-    machine.interrupt()
+    machine.abort()
     res.setHeader('Content-Type', 'application/json')
     res.end('{}')
     return

@@ -8,7 +8,7 @@ import { fromBase64, toBase64, utf8Decode, utf8Encode } from './bytes.ts'
 import { fault } from './fault.ts'
 import { binding, closes, code, foldImage, held, resolve } from './image.ts'
 import type { BlobStore, Peripheral, Redactor, SecretStore } from './ports.ts'
-import { Branch, type Tape } from './tape.ts'
+import { Line, type Tape } from './tape.ts'
 
 /**
  * The systool gestures: how each of the machine's own operations acts and
@@ -37,7 +37,7 @@ export type Sys = {
   /** The reset vector's name — the one line no gesture may ever end. */
   root: string
   /** Reading a data block refocuses the READER's eye — the eye owns the set. */
-  focus(branch: Branch): Set<Hash>
+  focus(line: Line): Set<Hash>
   /** A block landed on a stepped line wakes it; an unstepped name no-ops. */
   wake(line: string): void
   /** End a line: a stepped one closes behind its mailbox; a process is killed. */
@@ -52,7 +52,7 @@ export type Sys = {
    */
   running(line: string): { pid?: number } | undefined
   /** The step's own "I am done": the loop stops stepping after this batch. */
-  done(branch: Branch): void
+  done(line: Line): void
   /**
    * The bare gesture's ONE question — what the line's mail stands as,
    * judged against the TURN'S ENTRY charge (the state the [mail] vector
@@ -65,7 +65,7 @@ export type Sys = {
    * reports of finished work ask nothing); or nothing at all (none).
    * Three waist members once answered this — one decision, one question.
    */
-  ratify(branch: Branch): 'open' | 'spoke' | 'covered' | 'settled' | 'none'
+  ratify(line: Line): 'open' | 'spoke' | 'covered' | 'settled' | 'none'
 }
 
 /**
@@ -134,7 +134,7 @@ export async function systool(
   sys: Sys,
   name: string,
   args: any,
-  branch: Branch,
+  line: Line,
   by: string,
 ): Promise<string> {
   const { tape } = sys
@@ -193,7 +193,7 @@ export async function systool(
       const value = secretValue(args.value)
       if (value === null) {
         sys.secrets.clear(name)
-        branch.append('set', { key: args.key, value: null }, by)
+        line.append('set', { key: args.key, value: null }, by)
         return `cleared ${args.key} — $${name} no longer stands in any call's environment`
       }
       // A REFERENCE IS NEVER A VALUE: a model that met a scrubbed paste
@@ -208,7 +208,7 @@ export async function systool(
           `"${value.trim().slice(0, 60)}" is a REFERENCE, never the secret itself. A mark is proof the live value already rides the environment: $${ref} expands in every call and every spawned process — there is nothing to register, prove it by USING $${ref} in a call. Registering the reference would clobber the live value with its own ${value.length} dead chars. Only if nothing stands behind $${ref} is there anything to do: pass the secret's literal value.`,
         )
       sys.secrets.set(name, value)
-      branch.append('set', { key: args.key, value: redactionMark(name, value.length) }, by)
+      line.append('set', { key: args.key, value: redactionMark(name, value.length) }, by)
       // Below the redaction window a value is unscrubable by design —
       // stated at the act, not discovered at the leak.
       const short =
@@ -242,7 +242,7 @@ export async function systool(
     // proof it resolved at all.
     let at: Hash | undefined
     if (args.at != null && String(args.at) !== '') {
-      at = resolve(tape, String(args.at), branch.tip)
+      at = resolve(tape, String(args.at), line.tip)
       // The fault names the mending act: the address models reach for
       // first is a FILE they just wrote — a peripheral name, not a tape
       // one — and the way in has a fixed shape.
@@ -269,7 +269,7 @@ export async function systool(
         spoke !== undefined && code(spoke)
           ? 'code: a call RUNS it as a process'
           : 'prose: a call STEPS it as an agent'
-      const prior = foldImage(tape, branch.tip).tools[args.key.slice('tools/'.length)]
+      const prior = foldImage(tape, line.tip).tools[args.key.slice('tools/'.length)]
       const before =
         prior?.at != null && String(prior.at) !== String(args.at)
           ? `; it previously ran "${prior.at}" — this set re-aims the tool`
@@ -294,7 +294,7 @@ export async function systool(
       rewired = ` — ${nature}${before}${kept}${late}`
     }
     const payload = { key: args.key, value, ...(at ? { at: String(args.at) } : {}) }
-    const b = at ? branch.merge('set', payload, by, at) : branch.append('set', payload, by)
+    const b = at ? line.merge('set', payload, by, at) : line.append('set', payload, by)
     // The reply states what the fold will see: a SAID absence with no
     // address is a clearing — and a cleared tool wears its consequence,
     // so an unmeant clear is visible at the act, not at the first call
@@ -334,7 +334,7 @@ export async function systool(
     // ack claimed a clean bind. An already-bound name re-binds freely:
     // that shadow, if any, is standing law.
     if (!tape.names.has(args.name)) {
-      const hit = resolve(tape, args.name, branch.tip)
+      const hit = resolve(tape, args.name, line.tip)
       const cell = hit ? tape.get(hit) : undefined
       if (cell?.type === 'set' && (cell.payload as { key?: unknown })?.key === args.name)
         fault(
@@ -345,7 +345,7 @@ export async function systool(
     if (args.at != null && String(args.at) !== '') {
       // An explicit target that does not resolve is a mistake to surface,
       // never something to paper over with a guess.
-      at = resolve(tape, String(args.at), branch.tip)
+      at = resolve(tape, String(args.at), line.tip)
       if (!at)
         fault(
           `nothing named "${args.at}" — pass a durable name, a cell key, or a block hash; ` +
@@ -358,7 +358,7 @@ export async function systool(
       // announcing it. Content blocks only: calls and results are the
       // calling convention's plumbing, never the referent — no content
       // yet is a loud fault, never a bind to the plumbing.
-      for (const b of tape.chain(branch.tip)) {
+      for (const b of tape.trajectory(line.tip)) {
         if ((b.type === 'assistant' || b.type === 'data') && b.by === by) {
           at = b.hash
           break
@@ -366,14 +366,14 @@ export async function systool(
       }
       if (!at) fault('nothing to name yet — say the content or sys_in it first; a bare sys_ref names it')
     }
-    branch.append('ref', { name: args.name, at }, by)
+    line.append('ref', { name: args.name, at }, by)
     return `${args.name} → ${at} — ${glimpse(tape, at)}`
   }
 
   if (name === 'sys_read') {
     const given = String(args.at ?? '')
-    const hash = resolve(tape, given, branch.tip)
-    if (hash && tape.get(hash)?.type === 'data') sys.focus(branch).add(hash)
+    const hash = resolve(tape, given, line.tip)
+    if (hash && tape.get(hash)?.type === 'data') sys.focus(line).add(hash)
     if (!hash) {
       // A systool is callable but is not tape content — say so, or the model
       // concludes the systool does not exist at all.
@@ -381,7 +381,7 @@ export async function systool(
         fault(
           `"${args.at}" is a systool — part of the machine, not tape content. It is always callable; there is nothing to read.`,
         )
-      const img = foldImage(tape, branch.tip)
+      const img = foldImage(tape, line.tip)
       fault(
         `nothing named "${args.at}". Known names: ${
           [...tape.names.keys(), ...tape.heads.keys(), ...Object.keys(img.tools)].join(', ') || '(none)'
@@ -415,7 +415,7 @@ export async function systool(
       let said = false
       let walked = 0
       const site = tape.runs.get(given)
-      for (const b of tape.chain(tape.heads.get(given))) {
+      for (const b of tape.trajectory(tape.heads.get(given))) {
         if (b.type === 'assistant' && b.by === given) {
           said = true
           break
@@ -438,7 +438,7 @@ export async function systool(
     const out: string[] = []
     const depth = Math.max(0, Number(args.depth ?? 0))
     let i = 0
-    for (const b of tape.chain(hash)) {
+    for (const b of tape.trajectory(hash)) {
       if (i++ > depth) break
       out.push(b.type === 'data' ? showData(sys, b) : `${header(b)}\n${stringify(b.payload)}`)
     }
@@ -505,20 +505,20 @@ export async function systool(
     // delivering into a grave from then on (the suicide tape). One
     // gesture, one meaning — which line you stand on changes nothing.
     if (args.name == null || args.name === '') {
-      const line = branch.name
-      if (!line || by !== line) {
+      const self = line.name
+      if (!self || by !== self) {
         // A called tool's step: its "done" ends the call — the reply
         // already laid merges back to the caller as the result.
-        sys.done(branch)
+        sys.done(line)
         return 'done — this call ends here; the reply already laid merges back to the caller as its result.'
       }
-      const state = sys.ratify(branch)
+      const state = sys.ratify(line)
       // The endnote names the lawful death where death was reached for:
       // the root never dies; any other line dies by its own name.
       const lives =
-        line === sys.root
+        self === sys.root
           ? 'The root line itself is the machine and never dies.'
-          : `This line lives on — a life ends only by name: sys_kill(name: "${line}") is this line's own lawful ending.`
+          : `This line lives on — a life ends only by name: sys_kill(name: "${self}") is this line's own lawful ending.`
       if (state === 'open')
         return (
           'nothing killed: the mail below still stands unanswered, and done-ness never buries ' +
@@ -539,7 +539,7 @@ export async function systool(
       // terminator must never be REWARDED: the ack teaches, the turn
       // runs on, and the reply — or nothing more — ends it by itself.
       if (state === 'covered') {
-        sys.done(branch)
+        sys.done(line)
         return `RATIFIED — the standing words stay the one answer: nothing further lands, the covered mail is consumed. ${lives}`
       }
       if (state === 'settled') {
@@ -547,7 +547,7 @@ export async function systool(
         // it the way the empty reply would: seen, needing no answer,
         // nothing lands (the waiting-tax tape: seven "waiting" replies
         // bought only because a finished-work notice demanded words).
-        sys.done(branch)
+        sys.done(line)
         return `consumed — the process reports below needed no answer: nothing lands, the mail is seen. ${lives}`
       }
       // The fault names the mending act EXACTLY: "an EARLIER reply of
@@ -590,12 +590,12 @@ export async function systool(
         }; processes running: ${[...tape.runs.keys()].join(', ') || '(none)'}.`,
       )
     }
-    if (target === branch.name && by === target) {
+    if (target === line.name && by === target) {
       // The explicit suicide — the ONE way a line ends itself: the close
       // runs behind the mailbox, so the turn's final reply still lands
       // and delivers before the closing ref binds the name to it.
       sys.end(target)
-      sys.done(branch)
+      sys.done(line)
       return `ending — this turn is line "${target}"'s last: the final reply still delivers, then the line closes and its name binds the finished work`
     }
     sys.end(target)
@@ -627,7 +627,7 @@ export async function systool(
     // act (freshNote), and this very gesture correlates repeat ingests by
     // it, exact where a display name is only a basename.
     payload.from = args.from
-    const b = branch.append('data', payload, by)
+    const b = line.append('data', payload, by)
     // An empty sys_in is total — an empty file is legal — but it is
     // almost always the wrong address; the smell is named at the cause.
     if (size === 0)
@@ -706,16 +706,16 @@ export async function systool(
     // A living line is an address too — discriminated by the head table
     // (shape, never content), and the line reading wins: a line's name is
     // chosen at spawn, a file path merely typed.
-    const line = tape.heads.has(target)
-    if (line && branch.name === target)
+    const living = tape.heads.has(target)
+    if (living && line.name === target)
       fault(`"${target}" is this very line — to put words here, say them`)
     if (words !== undefined) {
-      if (line) {
+      if (living) {
         // New words land as the line's own input — a plain user block, the
         // same shape the port lands a user's words in; the wake schedules
         // the reader. Redacted at the boundary where text becomes a block.
         const said = sys.redact(words)
-        new Branch(tape, tape.heads.get(target), target).append('user', said, by)
+        new Line(tape, tape.heads.get(target), target).append('user', said, by)
         sys.wake(target)
         // The ack states the SHAPE the pipe will carry, not only the
         // count: to a line-reading process a multi-line write is several
@@ -732,7 +732,7 @@ export async function systool(
       }
       return `${await sys.peripheral.store(target, toBase64(utf8Encode(words)))} bytes out → ${target}${stray}`
     }
-    const hash = resolve(tape, String(addr), branch.tip)
+    const hash = resolve(tape, String(addr), line.tip)
     if (!hash)
       fault(
         `nothing named "${addr}" — pass a durable name, a cell key, or a block hash; to say NEW words to a line, pass "text" instead of "at"`,
@@ -742,9 +742,9 @@ export async function systool(
     // address, the projection carries the content; whatever reads the
     // line receives the text (an agent on its next turn — the wake
     // schedules it — an observer at the act).
-    if (line) {
+    if (living) {
       const text = spoken(tape, hash) ?? stringify(b.payload)
-      new Branch(tape, tape.heads.get(target), target).merge('user', { head: `[${by}]` }, by, hash)
+      new Line(tape, tape.heads.get(target), target).merge('user', { head: `[${by}]` }, by, hash)
       sys.wake(target)
       return `${utf8Encode(text).length} bytes → line "${target}" as a quoting block; whatever reads the line receives it`
     }

@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws'
 import type { Block, Hash } from './core/block.ts'
 import type { Machine } from './core/machine.ts'
 import type { Args, Redactor } from './core/ports.ts'
-import { Branch } from './core/tape.ts'
+import { Line } from './core/tape.ts'
 import { messages, spoken, stringify } from './core/aci/window.ts'
 import { BUDGETS } from './core/budgets.ts'
 
@@ -30,7 +30,7 @@ import { BUDGETS } from './core/budgets.ts'
  * merge-messages:
  *
  * - dial            → the `call` tool runs on the voice device: a `call`
- *                     block on main, a seeded, named branch — the ring
+ *                     block on main, a seeded, named line — the ring
  * - the caller      → `user` blocks by "user" on the call line (ASR is the
  *                     keyboard; the witness may drift, the line absorbs it)
  * - the voice       → `assistant` blocks by "voice" on the call line — mouth
@@ -215,7 +215,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
   type Ring = {
     callId: string
     lineName: string
-    line: Branch
+    line: Line
     /** The call tool's text past its shebang — the voice's instruction. */
     instruction: string
     language?: string
@@ -233,11 +233,11 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
   }
 
   /** Provenance on the line: which voice model carries it — when it changed. */
-  const provenance = (line: Branch) => {
+  const provenance = (line: Line) => {
     const cfg: Record<string, unknown> = { id: voice.id }
     if (voice.voice) cfg.voice = voice.voice
     let prior: unknown
-    for (const b of machine.tape.chain(line.tip)) {
+    for (const b of machine.tape.trajectory(line.tip)) {
       if (b.type === 'set' && b.payload?.key === 'config/voice') {
         prior = b.payload.value
         break
@@ -257,7 +257,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
   const closeLine = (lineName: string) => {
     const tip = machine.tape.heads.get(lineName)
     if (!tip) return
-    new Branch(machine.tape, tip, lineName).append('ref', { name: lineName, at: tip }, lineName)
+    new Line(machine.tape, tip, lineName).append('ref', { name: lineName, at: tip }, lineName)
     machine.tape.dropHead(lineName)
   }
 
@@ -312,7 +312,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
     )
     const lineName = `voice@${site.hash.slice(0, 12)}`
     machine.root.append('ref', { name: lineName, at: site.hash }, 'port')
-    const line = new Branch(machine.tape, site.hash, lineName)
+    const line = new Line(machine.tape, site.hash, lineName)
     line.append('user', stringify(dialed), 'port')
     provenance(line)
     ring = { callId, lineName, line, instruction, language, timer: setTimeout(missed, RING_MS) }
@@ -428,7 +428,7 @@ export function voiceDoor(deps: VoiceDeps): VoiceOrgan {
       // from inside the core. No words newer than the asks yet? They stay
       // pending; a later turn settles them.
       let reply: Block | undefined
-      for (const b of machine.tape.chain(machine.root.tip)) {
+      for (const b of machine.tape.trajectory(machine.root.tip)) {
         if (b.type === 'assistant' && b.by === machine.root.name) {
           reply = b
           break

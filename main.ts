@@ -72,7 +72,7 @@ const reader: TapeReader = {
   names: new Map(),
   heads: new Map(),
   get: (hash) => blocks.find((x) => x.hash === hash),
-  *chain(from) {
+  *trajectory(from) {
     let cur = from ? this.get(from) : undefined
     while (cur) {
       yield cur

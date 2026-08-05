@@ -2,7 +2,7 @@ import type { Hash } from './block.ts'
 import type { Budgets } from './budgets.ts'
 import type { Defer } from './ports.ts'
 import { deliverAt } from './spawn.ts'
-import { Branch, type Tape } from './tape.ts'
+import { Line, type Tape } from './tape.ts'
 
 /**
  * Where a reply lands — routing and the owed re-land. This module hides
@@ -93,7 +93,7 @@ export class Delivery {
     const { tape } = this.d
     const line = tape.heads.has(target) && !this.d.closing(target) ? target : this.d.root
     try {
-      new Branch(tape, tape.heads.get(line), line).merge('user', payload, by, from)
+      new Line(tape, tape.heads.get(line), line).merge('user', payload, by, from)
     } catch {
       // The store refused the QUOTE — the reply itself is already on its
       // line. The routing is owed: re-land once the weather turns.

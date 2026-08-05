@@ -97,7 +97,7 @@ export class TailReader implements TapeReader {
     return this.byHash.get(hash)
   }
 
-  *chain(from?: Hash): Generator<Block> {
+  *trajectory(from?: Hash): Generator<Block> {
     let cur = from ? this.byHash.get(from) : undefined
     while (cur) {
       yield cur

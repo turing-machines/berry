@@ -1,6 +1,6 @@
 import { SYSTOOLS } from './aci/vocabulary.ts'
 import type { Block } from './block.ts'
-import type { Branch } from './tape.ts'
+import type { Line } from './tape.ts'
 
 /**
  * Genesis: what fills a fresh machine. The only thing baked into the
@@ -52,7 +52,7 @@ const textName = (key: string) => `text/${key.split('/').pop()}`
  * so far is the core's own — whatever the machine or the user has amended
  * about itself is never touched. Returns the number of blocks written.
  */
-export function boot(root: Branch, seed: Seed[]): number {
+export function boot(root: Line, seed: Seed[]): number {
   const tape = root.tape
   const blobs = tape.blobs
   if (!blobs) throw new Error('boot needs a tape with a blob store — seed texts are data blocks')
@@ -61,7 +61,7 @@ export function boot(root: Branch, seed: Seed[]): number {
   // name. The core may update only what it alone has written — and only
   // when the seed actually changed.
   const history = new Map<string, { by: Set<string>; latest: Block }>()
-  for (const b of tape.chain(root.tip)) {
+  for (const b of tape.trajectory(root.tip)) {
     if (b.type !== 'set' || typeof b.payload?.key !== 'string') continue
     const key = b.payload.key
     const h = history.get(key)

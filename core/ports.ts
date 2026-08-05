@@ -60,7 +60,7 @@ export interface TapeReader {
   readonly heads: ReadonlyMap<string, Hash>
   get(hash: Hash): Block | undefined
   /** Walk the first-parent chain from a block, newest first. */
-  chain(from?: Hash): Iterable<Block>
+  trajectory(from?: Hash): Iterable<Block>
   /**
    * The text a block speaks: a string payload as written; a data block's
    * bytes decoded, when the blob store holds them and they are UTF-8.

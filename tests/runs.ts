@@ -723,7 +723,7 @@ mkdirSync(work, { recursive: true })
     'the delivery names the flood AND quotes what flooded — never a mute corpse',
   )
   assert.ok(
-    [...ftape.chain(ftape.names.get('flooder')!)].some(
+    [...ftape.trajectory(ftape.names.get('flooder')!)].some(
       (b) => b.type === 'result' && b.by === 'flooder' && b.payload?.fault === true,
     ),
     'the fault lands on the line — the record of how it died',
@@ -773,7 +773,7 @@ mkdirSync(work, { recursive: true })
   const orun = om.wake()
   await until(() => ot.blocks.some((b) => b.type === 'call' && b.payload?.id === 'oc1'), 'the call landed')
   await new Promise((r) => setTimeout(r, 50))
-  om.interrupt()
+  om.abort()
   await orun
   const ocr = ot.blocks.find((b) => b.type === 'result' && b.payload?.id === 'oc1')!
   assert.equal(ocr.payload.fault, true, 'the cancelled call is a fault, on the record')

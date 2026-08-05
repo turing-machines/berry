@@ -39,7 +39,7 @@ export type Screens = {
 
 /**
  * Assign every block to its line by walking first parents. The one seam is
- * the branch seed: the core forks a callee at the call site and seeds it
+ * the callee seed: the core forks a callee line at the call site and seeds it
  * with an args block — a 'user'-typed block whose author is not the outside
  * user and whose first parent is a 'call' block. Everything else inherits
  * the line of its first parent.

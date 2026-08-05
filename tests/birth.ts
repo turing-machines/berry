@@ -16,6 +16,7 @@ import { JsonlStore } from '../adapters/jsonl-store.ts'
 import { FsRegisterStore } from '../adapters/registers.ts'
 import { sha256 } from '../adapters/sha256.ts'
 import { ShellPeripheral } from '../adapters/shell.ts'
+import type { Block } from '../core/block.ts'
 import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { foldImage } from '../core/image.ts'
@@ -200,8 +201,8 @@ mkdirSync(work, { recursive: true })
   // caller's own key, pinned at the declaring cell — and the born table
   // RESOLVES through them: value and entry point inherited whole.
   const gsite = gt.blocks.find((b) => b.type === 'call' && b.payload.id === 'gs1')!
-  const helperLine: typeof gt.blocks = []
-  for (const b of gt.chain(gt.heads.get('helper'))) {
+  const helperLine: Block[] = []
+  for (const b of gt.trajectory(gt.heads.get('helper'))) {
     if (b.hash === gsite.hash) break
     helperLine.push(b)
   }
@@ -538,10 +539,10 @@ mkdirSync(work, { recursive: true })
   await bm.wake()
   await bm.settled()
   await until(
-    () => [...bt.chain(bt.heads.get('watcher'))].some((b) => b.type === 'assistant' && b.payload === 'watching'),
+    () => [...bt.trajectory(bt.heads.get('watcher'))].some((b) => b.type === 'assistant' && b.payload === 'watching'),
     'the argless birth still earns the first turn — no inert line',
   )
-  const wline = [...bt.chain(bt.heads.get('watcher'))]
+  const wline = [...bt.trajectory(bt.heads.get('watcher'))]
   assert.ok(
     !wline.some((b) => b.type === 'user' && b.payload === '{}'),
     'no "{}" lands — the empty-object opening is a lie about what the spawner said',

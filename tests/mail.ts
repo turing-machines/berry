@@ -20,7 +20,7 @@ import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { closes } from '../core/image.ts'
 import type { Model, Context, StepOutput } from '../core/ports.ts'
-import { Branch, Tape } from '../core/tape.ts'
+import { Line, Tape } from '../core/tape.ts'
 import { answered, call, script, until } from './lib.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'berry-mail-'))
@@ -94,7 +94,7 @@ mkdirSync(work, { recursive: true })
     'the eye stops below the mid-turn arrival — scrolled-by mail is not covered',
   )
   await mmachine.wake() // the wake the port queued at the arrival
-  const second = [...mtape.chain(mtape.heads.get('berry'))].find(
+  const second = [...mtape.trajectory(mtape.heads.get('berry'))].find(
     (b) => b.type === 'assistant' && b.payload === 'did the second',
   )
   assert.ok(second, 'the drain earns the thrown-in ask its own turn — nothing is ever dropped')
@@ -275,14 +275,14 @@ mkdirSync(work, { recursive: true })
     'the abort is a block — the trace is the record',
   )
   assert.ok(
-    ![...wt.chain(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
+    ![...wt.trajectory(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
     'no answer while the weather lasts',
   )
   assert.equal(wt.sawOf('berry'), undefined, 'the eye never covered the question')
   // NOTHING from outside — the armed re-wake retries by itself, dies once
   // more (the backoff doubles), and the third completion answers.
   await until(
-    () => [...wt.chain(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
+    () => [...wt.trajectory(wt.heads.get('berry'))].some((b) => b.type === 'assistant'),
     'the dead hour pays itself',
   )
   assert.equal(tries, 3, 'two deaths, then the answer — the re-wake kept re-earning the turn')
@@ -292,7 +292,7 @@ mkdirSync(work, { recursive: true })
     2,
     'each death leaves its trace — an honest record, never a silent spin',
   )
-  const said = [...wt.chain(wt.heads.get('berry'))].find((b) => b.type === 'assistant')!
+  const said = [...wt.trajectory(wt.heads.get('berry'))].find((b) => b.type === 'assistant')!
   assert.equal(
     String(said.payload),
     'answered at last',
@@ -338,13 +338,13 @@ mkdirSync(work, { recursive: true })
   await dm.wake()
   assert.equal(dt.sawOf('berry'), undefined, 'the empty reply deferred the ask — silence never buries')
   assert.ok(
-    ![...dt.chain(dt.heads.get('berry'))].some((b) => b.type === 'assistant'),
+    ![...dt.trajectory(dt.heads.get('berry'))].some((b) => b.type === 'assistant'),
     'and nothing landed — the flake left no trace to mistake for an answer',
   )
   // NOTHING from outside — no second ask, no hand on the door.
   await until(
     () =>
-      [...dt.chain(dt.heads.get('berry'))].some(
+      [...dt.trajectory(dt.heads.get('berry'))].some(
         (b) => b.type === 'assistant' && b.payload === 'the bridge, built',
       ),
     'the drain re-armed the wake and the machine knocked by itself',
@@ -411,7 +411,7 @@ mkdirSync(work, { recursive: true })
   pm.root.append('user', 'go', 'user')
   await pm.wake()
   await pm.settled()
-  const helperLine = () => [...pt.chain(pt.heads.get('helper'))]
+  const helperLine = () => [...pt.trajectory(pt.heads.get('helper'))]
   assert.ok(
     helperLine().some((b) => b.type === 'assistant' && b.payload === 'reading the sources now'),
     'the narration lives on the helper line',
@@ -621,7 +621,7 @@ mkdirSync(work, { recursive: true })
   cmachine.root.append('user', 'an endless task', 'user')
   const running = cmachine.wake()
   await new Promise((r) => setTimeout(r, 20))
-  cmachine.interrupt()
+  cmachine.abort()
   await running
   assert.ok(
     ctape.blocks.some(
@@ -706,7 +706,7 @@ mkdirSync(work, { recursive: true })
     'the ack teaches: the reply answers, the gesture changed nothing',
   )
   assert.ok(
-    [...et.chain(et.heads.get('berry'))].some(
+    [...et.trajectory(et.heads.get('berry'))].some(
       (b) => b.type === 'assistant' && b.payload === 'all wrapped',
     ),
     'the turn ran on past the gesture — no terminator ended it',
@@ -732,7 +732,7 @@ mkdirSync(work, { recursive: true })
   assert.notEqual(re3.payload.fault, true, 'no fault — a fault teaches only the retry')
   assert.match(String(re3.payload.output), /still stands unanswered/, 'the ack points back at the ask')
   assert.ok(
-    [...et.chain(et.heads.get('berry'))].some(
+    [...et.trajectory(et.heads.get('berry'))].some(
       (b) => b.type === 'assistant' && b.payload === 'the answer',
     ),
     'the turn went on and answered — done-ness never buries an ask',
@@ -761,7 +761,7 @@ mkdirSync(work, { recursive: true })
   assert.notEqual(re4.payload.fault, true, 'ending the already-ended is the intent fulfilled')
   assert.match(String(re4.payload.output), /already end/, 'the ack says so, idempotently')
   assert.ok(
-    [...et.chain(et.heads.get('berry'))].some(
+    [...et.trajectory(et.heads.get('berry'))].some(
       (b) => b.type === 'assistant' && b.payload === 'cleanup done',
     ),
     'the root steps on — alive after every attempt on its life',
@@ -895,7 +895,7 @@ mkdirSync(work, { recursive: true })
   const ct1 = cm.turn()
   await until(() => ct.blocks.some((b) => b.type === 'call' && (b.payload as any)?.id === 'cw1'), 'the first probe is in flight')
   await new Promise((r) => setTimeout(r, 300))
-  new Branch(ct, ct.heads.get('berry'), 'berry').append('user', { head: '[process ghost done]' }, 'ghost')
+  new Line(ct, ct.heads.get('berry'), 'berry').append('user', { head: '[process ghost done]' }, 'ghost')
   void cm.wake('berry')
   await ct1
   const cr1 = ct.blocks.find((b) => b.type === 'result' && (b.payload as any)?.id === 'cw1')!
@@ -914,7 +914,7 @@ mkdirSync(work, { recursive: true })
   const ct2 = cm.turn()
   await until(() => ct.blocks.some((b) => b.type === 'call' && (b.payload as any)?.id === 'cw2'), 'the second probe is in flight')
   await new Promise((r) => setTimeout(r, 300))
-  new Branch(ct, ct.heads.get('berry'), 'berry').append('user', 'what is happening???', 'user')
+  new Line(ct, ct.heads.get('berry'), 'berry').append('user', 'what is happening???', 'user')
   void cm.wake('berry')
   await ct2
   await cm.settled()
@@ -934,7 +934,7 @@ mkdirSync(work, { recursive: true })
   const ct3 = cm.turn()
   await until(() => ct.blocks.some((b) => b.type === 'call' && (b.payload as any)?.id === 'cw3'), 'the third probe is in flight')
   await new Promise((r) => setTimeout(r, 300))
-  new Branch(ct, ct.heads.get('berry'), 'berry').append('user', { head: '[daemon]' }, 'daemon')
+  new Line(ct, ct.heads.get('berry'), 'berry').append('user', { head: '[daemon]' }, 'daemon')
   void cm.wake('berry')
   await ct3
   await cm.settled()
@@ -996,7 +996,7 @@ mkdirSync(work, { recursive: true })
 
   // 1. Silence consumes a settlement: the eye advances, nothing lands,
   //    and a further wake is a no-op — no deferral loop over a report.
-  const w1 = new Branch(wt, wt.heads.get('berry'), 'berry').append(
+  const w1 = new Line(wt, wt.heads.get('berry'), 'berry').append(
     'user',
     { head: '[process w1 done]' },
     'w1',
@@ -1012,7 +1012,7 @@ mkdirSync(work, { recursive: true })
 
   // 2. The bare gesture consumes it the same way, with an honest ack —
   //    a processor that cannot say an empty completion has a sayable act.
-  const w2 = new Branch(wt, wt.heads.get('berry'), 'berry').append(
+  const w2 = new Line(wt, wt.heads.get('berry'), 'berry').append(
     'user',
     { head: '[process w2 done]' },
     'w2',
@@ -1035,8 +1035,8 @@ mkdirSync(work, { recursive: true })
 
   // 3. A REAL ask beside a settlement keeps the span OPEN: flaky silence
   //    defers it — never buries — and the drain's replay earns the answer.
-  new Branch(wt, wt.heads.get('berry'), 'berry').append('user', { head: '[process w3 done]' }, 'w3')
-  const ask = new Branch(wt, wt.heads.get('berry'), 'berry').append('user', 'real question', 'user')
+  new Line(wt, wt.heads.get('berry'), 'berry').append('user', { head: '[process w3 done]' }, 'w3')
+  const ask = new Line(wt, wt.heads.get('berry'), 'berry').append('user', 'real question', 'user')
   await wm.wake('berry')
   assert.ok(
     (wt.indexOf(wt.sawOf('berry')!) ?? -1) < wt.indexOf(ask.hash)!,

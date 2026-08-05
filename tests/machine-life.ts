@@ -18,6 +18,7 @@ import { FsRegisterStore } from '../adapters/registers.ts'
 import { sha256 } from '../adapters/sha256.ts'
 import { resetTape } from '../adapters/reset.ts'
 import { ShellPeripheral } from '../adapters/shell.ts'
+import type { Block } from '../core/block.ts'
 import { Machine } from '../core/machine.ts'
 import { redact } from '../adapters/env.ts'
 import { STOCK_SEED, materializeSeed, readSeed } from '../adapters/seed.ts'
@@ -27,7 +28,7 @@ import { closes } from '../core/image.ts'
 import { messages } from '../core/aci/window.ts'
 import { BUDGETS } from '../core/budgets.ts'
 import type { Args, Model, Context, StepOutput } from '../core/ports.ts'
-import { Branch, Tape } from '../core/tape.ts'
+import { Line, Tape } from '../core/tape.ts'
 import { answered, call, exec, script, seedText } from './lib.ts'
 
 
@@ -247,7 +248,7 @@ const courierScript = script([
 ])
 
 const poetScript = script([
-  // The callee sets a tool on its own branch: it must not leak to the caller.
+  // The callee sets a tool on its own line: it must not leak to the caller.
   // A bare ref before it produced anything: plumbing (its own call block)
   // is never the referent — a loud fault, not a bind.
   {
@@ -449,7 +450,7 @@ assert.ok(lastSite < firstResult, 'batch fanned out before any result landed')
 // the inline copy is omitted because the one settled chunk IS the answer.
 for (const [id, expected] of [['e1', 'out:1'], ['e2', 'out:2']] as const) {
   const { result } = byId(id)
-  assert.equal(result.parents.length, 2, 'a process runs on a branch — no inline exception left')
+  assert.equal(result.parents.length, 2, 'a process runs on a forked line — no inline exception left')
   assert.equal(result.payload.output, undefined, 'a clean single-chunk exit carries no copy')
   assert.equal(answered(tape, result).trim(), expected)
   assert.equal(
@@ -469,7 +470,7 @@ assert.equal(answered(tape, byId('e3').result).trim(), 'out:3')
 assert.equal(answered(tape, byId('f1').result).trim(), 'fenced:9')
 {
   const own: string[] = []
-  for (const b of tape.chain(byId('f1').result.parents[1]!)) {
+  for (const b of tape.trajectory(byId('f1').result.parents[1]!)) {
     if (b.hash === byId('f1').call.hash) break
     own.push(b.type)
   }
@@ -494,9 +495,9 @@ assert.equal(answered(tape, byId('e4').result).trim(), 'new:4')
 // its second parent, never copies it (the quote rule).
 assert.equal(byId('sc1').result.payload.output, undefined, 'a clean merge carries no inline copy')
 assert.equal(String(tape.get(byId('sc1').result.parents[1]!)!.payload), 'scribe-ok')
-assert.equal(byId('sc1').result.parents.length, 2, 'a prose head steps on a branch')
+assert.equal(byId('sc1').result.parents.length, 2, 'a prose head steps on a forked line')
 
-// The prompt tool merged a real branch: first parent the caller's line,
+// The prompt tool merged a real trajectory: first parent the caller's line,
 // second the callee's tip, and the callee's chain leads back to the call site.
 const poet = byId('p1')
 assert.equal(poet.result.parents.length, 2)
@@ -511,7 +512,7 @@ assert.equal(String(tape.get(poet.result.parents[1]!)!.payload), 'a verse about 
 }
 const calleeTip = poet.result.parents[1]!
 assert.equal(tape.get(calleeTip)!.by, 'poet')
-const calleeChain = [...tape.chain(calleeTip)].map((b) => b.hash)
+const calleeChain = [...tape.trajectory(calleeTip)].map((b) => b.hash)
 assert.ok(calleeChain.includes(poet.call.hash), 'callee chain reaches its call site')
 assert.ok(!calleeChain.includes(poet.result.hash), 'callee chain does not contain the merge')
 
@@ -520,7 +521,7 @@ assert.ok(!calleeChain.includes(poet.result.hash), 'callee chain does not contai
 const mainImage = foldImage(tape, machine.root.tip)
 assert.ok(mainImage.tools['poet'] && mainImage.tools['bash'])
 assert.ok(!mainImage.tools['echo'], 'setting {} clears the key — the provider-shaped null')
-assert.ok(!mainImage.tools['secret'], 'a callee cell must die with its branch')
+assert.ok(!mainImage.tools['secret'], 'a callee cell must die with its line')
 
 const calleeImage = foldImage(tape, calleeTip)
 assert.ok(calleeImage.tools['secret'], 'the callee sees its own cell')
@@ -805,7 +806,7 @@ const hijack = tape.blocks.find((b) => b.type === 'result' && b.payload.id === '
 assert.equal(hijack.payload.fault, true, 'binding a name over a line head faults')
 assert.match(String(hijack.payload.output), /is a line/)
 assert.ok(!tape.names.has('berry'), 'no ref block ever bound "berry" — the table stays clean')
-const lastRepair = [...tape.chain(machine.root.tip)].find((b) => b.type === 'assistant')!
+const lastRepair = [...tape.trajectory(machine.root.tip)].find((b) => b.type === 'assistant')!
 assert.equal(String(lastRepair.payload), 'the button is broken — noted')
 
 // A wake over a seen line writes nothing — collapse is by construction.
@@ -872,7 +873,7 @@ assert.ok(poetScreen!.done, 'the merge completes the screen')
 const echoScreen = [...scr.all.values()].find((w) => w.tool === 'echo')
 assert.ok(echoScreen, 'a code call forks a line — its screen exists like any callee')
 assert.ok(echoScreen!.done, 'the merged result completes it')
-assert.ok(!scr.rows.get('berry')!.some((b) => b.by === 'poet'), 'branch blocks stay off the root')
+assert.ok(!scr.rows.get('berry')!.some((b) => b.by === 'poet'), 'callee blocks stay off the root')
 
 // ── sys_spawn: prose is an AGENT, code is a PROCESS ─────────────────────────
 
@@ -917,8 +918,8 @@ assert.ok(
 // granted cells land ON it as cells carrying ADDRESSES, so re-binding a
 // name upgrades the agent the way it upgrades any tool — then the opening
 // args: the first INPUT, which earned the first turn.
-const starLine: typeof tape.blocks = []
-for (const b of tape.chain(tape.heads.get('star-poet'))) {
+const starLine: Block[] = []
+for (const b of tape.trajectory(tape.heads.get('star-poet'))) {
   if (b.hash === sp1.call.hash) break
   starLine.push(b)
 }
@@ -958,11 +959,11 @@ assert.ok(tape.heads.has('star-poet'), 'a delivered reply closes NOTHING — the
     'the window speaks the delivery quote',
   )
 }
-const starChain = [...tape.chain(delivery.parents[1]!)].map((b) => b.hash)
+const starChain = [...tape.trajectory(delivery.parents[1]!)].map((b) => b.hash)
 assert.ok(starChain.includes(sp1.call.hash), "the agent's line roots at its call site")
 
 // The wake: the owner turned on the deliveries.
-const lastSaid = [...tape.chain(machine.root.tip)].find(
+const lastSaid = [...tape.trajectory(machine.root.tip)].find(
   (b) => b.type === 'assistant' && b.by === 'berry',
 )!
 assert.equal(String(lastSaid.payload), 'the verse arrived')
@@ -974,7 +975,7 @@ const bgDelivery = tape.blocks.find((b) => b.type === 'user' && b.by === 'bg-pro
 assert.ok(bgDelivery, 'the exit delivers as a message')
 assert.equal(bgDelivery.payload.head, '[process bg-proc done]')
 assert.match(String(tape.get(bgDelivery.parents[1]!)!.payload), /bg-ok/)
-const bgChain = [...tape.chain(bgDelivery.parents[1]!)]
+const bgChain = [...tape.trajectory(bgDelivery.parents[1]!)]
 assert.ok(
   bgChain.some((b) => b.type === 'assistant' && b.by === 'bg-proc' && /bg-ok/.test(String(b.payload))),
   "the stream lives on the process's line, as its own blocks",
@@ -999,7 +1000,7 @@ assert.ok(
   'deliver "none" stays silent',
 )
 assert.ok(
-  [...tape.chain(tape.heads.get('quiet-poet')!)].some((b) =>
+  [...tape.trajectory(tape.heads.get('quiet-poet')!)].some((b) =>
     String(b.payload).includes('a verse about silence'),
   ),
   'the silent agent worked — its verse lives on its line, by name',
@@ -1247,7 +1248,7 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
 // the previous outside input, and a delivery alike.
 {
   const wt = new Tape(new JsonlStore(join(dir, 'witness.jsonl')), sha256)
-  const line = new Branch(wt, undefined, 'berry')
+  const line = new Line(wt, undefined, 'berry')
   line.append('set', { key: 'tools/w0', value: { description: 'w0' } }, 'berry')
   line.append('user', 'equip', 'user')
   line.append('set', { key: 'tools/w1', value: { description: 'w1' } }, 'berry')
@@ -1323,19 +1324,19 @@ assert.equal(woundFull.blocks.length, quiet3, 'the derived eye is conservative �
 // ── a handle never moves a head: opening lays it, only steps advance it ─────
 
 // The head is the only mutable thing, and it moves by the line's own
-// steps alone — yet the Branch constructor once re-pointed an existing
+// steps alone — yet the Line constructor once re-pointed an existing
 // head to whatever tip the handle was built with: every stale-tipped
 // handle a silent rewind. Opening a NEW line lays its head; a second
 // handle with an older tip changes nothing and reads the live head.
 {
   const hfile = join(dir, 'head-guard.jsonl')
   const ht = new Tape(new JsonlStore(hfile), sha256, new FsRegisterStore(hfile + '.regs'))
-  const hb = new Branch(ht, undefined, 'guarded')
+  const hb = new Line(ht, undefined, 'guarded')
   const first = hb.append('user', 'one', 'user')
   const second = hb.append('user', 'two', 'user')
-  new Branch(ht, first.hash, 'guarded')
+  new Line(ht, first.hash, 'guarded')
   assert.equal(ht.heads.get('guarded'), second.hash, 'a stale-tipped handle moves no head')
-  const opened = new Branch(ht, first.hash, 'opened')
+  const opened = new Line(ht, first.hash, 'opened')
   assert.equal(ht.heads.get('opened'), first.hash, 'opening a new line lays its head')
   void opened
 }

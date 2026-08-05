@@ -42,18 +42,23 @@ const HEX64 = /^[0-9a-f]{64}$/
 /**
  * The tape: append-only, content-addressed, never loses anything. A Merkle
  * DAG: blocks may have several parents, and the first parent is always the
- * continuation of the block's own branch (§3 of the concept).
+ * continuation of the block's own trajectory (§3 of the concept).
  *
  * Rust: struct Tape { blocks, by_hash, refs } + impl TapeReader.
  */
 export class Tape implements TapeReader {
-  readonly blocks: Block[] = []
+  /** The record, mutable to the owner alone: append pushes here. */
+  private readonly log: Block[] = []
+  /** The record as every reader sees it — append-only BY TYPE: a push through any holder of a Tape refuses to compile; the one lawful write is append. */
+  readonly blocks: readonly Block[] = this.log
   /**
    * Durable names — tape CONTENT, never state: every 'ref' block binds one,
    * and the table here is nothing but the replay of those blocks, rebuilt
-   * from the log at every load. Nothing else writes it.
+   * from the log at every load. Nothing else writes it — readonly BY TYPE
+   * to every holder; the replay writes through the owner's own alias.
    */
-  readonly names = new Map<string, Hash>()
+  private readonly _names = new Map<string, Hash>()
+  readonly names: ReadonlyMap<string, Hash> = this._names
   /**
    * The heads of named lines — with the eye below, the machine's ONLY
    * mutable state, persisted through the RegisterStore like
@@ -61,7 +66,8 @@ export class Tape implements TapeReader {
    * no block type, no systool, no name gesture can express moving one —
    * the two concepts share a table nowhere.
    */
-  readonly heads = new Map<string, Hash>()
+  private readonly _heads = new Map<string, Hash>()
+  readonly heads: ReadonlyMap<string, Hash> = this._heads
   /**
    * The eyes: per agent, the newest block of its line the line has
    * answered for — a register beside the heads. It advances one exchange
@@ -81,7 +87,8 @@ export class Tape implements TapeReader {
    * lines need no such table: their debt is unseen input past their eye,
    * replayed from the tape itself.)
    */
-  readonly runs = new Map<string, Hash>()
+  private readonly _runs = new Map<string, Hash>()
+  readonly runs: ReadonlyMap<string, Hash> = this._runs
   /**
    * Bytes beside the blocks: data blocks reference into it by hash. Part of
    * the tape's memory — a tape without it speaks no data block's text.
@@ -124,24 +131,24 @@ export class Tape implements TapeReader {
     }
     const regs = registers?.load()
     for (const [name, at] of Object.entries(regs?.heads ?? {})) {
-      if (this.byHash.has(at)) this.heads.set(name, at)
+      if (this.byHash.has(at)) this._heads.set(name, at)
     }
     for (const [name, at] of Object.entries(regs?.saw ?? {})) {
       if (typeof at === 'string' && this.byHash.has(at)) this.eyes.set(name, at)
     }
     for (const [name, at] of Object.entries(regs?.runs ?? {})) {
-      if (typeof at === 'string' && this.byHash.has(at)) this.runs.set(name, at)
+      if (typeof at === 'string' && this.byHash.has(at)) this._runs.set(name, at)
     }
   }
 
   /**
-   * Move a head; persisted immediately. Lawful writers: a named Branch's
+   * Move a head; persisted immediately. Lawful writers: a named Line's
    * own advance (and its constructor registering an opened line) — an
    * adapter READS heads, never moves one; the operator's reset re-derives
    * them from the log instead.
    */
   setHead(name: string, at: Hash): void {
-    this.heads.set(name, at)
+    this._heads.set(name, at)
     this.persist()
   }
 
@@ -155,7 +162,7 @@ export class Tape implements TapeReader {
   dropHead(name: string): void {
     // The eye retires with the head: an eye is coverage of a line that may
     // still advance, and a closed line never will.
-    const had = this.heads.delete(name)
+    const had = this._heads.delete(name)
     const eyed = this.eyes.delete(name)
     if (had || eyed) this.persist()
   }
@@ -173,13 +180,13 @@ export class Tape implements TapeReader {
 
   /** Record a run in flight; persisted immediately, beside the heads. */
   setRun(name: string, site: Hash): void {
-    this.runs.set(name, site)
+    this._runs.set(name, site)
     this.persist()
   }
 
   /** Clear a run whose delivery is on the tape; persisted immediately. */
   dropRun(name: string): void {
-    if (this.runs.delete(name)) this.persist()
+    if (this._runs.delete(name)) this.persist()
   }
 
   private persist(): void {
@@ -192,8 +199,8 @@ export class Tape implements TapeReader {
 
   /**
    * Append a block. Parents are explicit and ordered: parents[0] must be the
-   * tip of the branch this block continues — the first-parent law is
-   * Branch's to enforce, and every line writer goes through one; this raw
+   * tip of the trajectory this block continues — the first-parent law is
+   * Line's to enforce, and every line writer goes through one; this raw
    * door exists for the parentless roots boot lays (data blocks with no
    * line), and a caller here owes the law itself. Every parent must be ON
    * the tape: a dangling edge would silently truncate every walk through
@@ -231,7 +238,7 @@ export class Tape implements TapeReader {
   }
 
   /** Walk the first-parent chain from a block, newest first. */
-  *chain(from?: Hash): Generator<Block> {
+  *trajectory(from?: Hash): Generator<Block> {
     let cur = from ? this.byHash.get(from) : undefined
     while (cur) {
       yield cur
@@ -245,7 +252,7 @@ export class Tape implements TapeReader {
     // comparison would falsely refuse a legally re-serialized copy
     // (stored key order is free, docs/block.md §7).
     if (this.byHash.has(b.hash)) return
-    this.blocks.push(b)
+    this.log.push(b)
     this.byHash.set(b.hash, b)
     this.at.set(b.hash, this.blocks.length - 1)
     // A ref block binds a durable name — content, replayed here at load and
@@ -253,22 +260,26 @@ export class Tape implements TapeReader {
     // hostile line must not bind a name to a hash no walk can reach.
     if (b.type === 'ref' && b.payload?.name != null && b.payload?.at != null) {
       const at = String(b.payload.at)
-      if (this.byHash.has(at)) this.names.set(String(b.payload.name), at)
+      if (this.byHash.has(at)) this._names.set(String(b.payload.name), at)
     }
   }
 }
 
 /**
- * A branch: a mutable tip over the immutable tape — the head of a line.
- * The only mutable thing in the machine. Appending through a Branch is what
- * guarantees the first-parent rule. A named branch persists its head in the
+ * A line: the LIVE end of a trajectory — a mutable tip over the immutable
+ * tape, the head plus the pen that advances it. The trajectory is the
+ * walked record (tape.trajectory: blocks as waypoints, forking at call
+ * sites, converging at merges, eternal); the line is the living thing at
+ * its tip — what attention steps, what words land on, what closes. The
+ * only mutable thing in the machine. Appending through a Line is what
+ * guarantees the first-parent rule. A named line persists its head in the
  * head table on every advance, so a restart resumes exactly there; unnamed
- * branches (tool calls) are ephemeral — a crash strands their blocks as
+ * lines (tool calls) are ephemeral — a crash strands their blocks as
  * harmless orphans while the named line stays intact.
  *
- * Rust: struct Branch<'t> { tape: &'t mut Tape, tip: Option<Hash>, name: Option<String> }.
+ * Rust: struct Line<'t> { tape: &'t mut Tape, tip: Option<Hash>, name: Option<String> }.
  */
-export class Branch {
+export class Line {
   readonly tape: Tape
   readonly name: string | undefined
   private _tip: Hash | undefined
@@ -285,43 +296,43 @@ export class Branch {
   }
 
   /**
-   * A named branch's tip IS its head (§2: the head is the only mutable
+   * A named line's tip IS its head (§2: the head is the only mutable
    * thing — an instance caching a second copy of it is how two handles on
    * one name silently fork a line). Every handle reads the same head, so
    * concurrent writers stay coherent by construction; only the operator's
    * reset re-points one from outside (§9: any state is re-runnable).
-   * Unnamed branches (callees) keep the instance tip — they have no head.
+   * Unnamed lines (callees) keep the instance tip — they have no head.
    */
   get tip(): Hash | undefined {
     return this.name ? (this.tape.heads.get(this.name) ?? this._tip) : this._tip
   }
 
-  /** Extend this branch: the new block's first parent is the branch's tip. */
+  /** Extend this line's trajectory: the new block's first parent is the tip. */
   append(type: BlockType, payload: any, by: string): Block {
-    const tip = this.tip // through the getter: a named branch writes onto its ref's head
+    const tip = this.tip // through the getter: a named line writes onto its ref's head
     const b = this.tape.append(type, payload, by, tip ? [tip] : [])
     this.advance(b.hash)
     return b
   }
 
   /**
-   * Merge another line into this one: first parent is our tip (the branch
-   * continues), the second is the merged line's tip (content attached). A
-   * branch with no tip yet has nothing to continue — merging onto it would
-   * make the FOREIGN tip this line's own ancestor, conflating two lines;
-   * refused at the write.
+   * Merge another trajectory into this line: first parent is our tip (the
+   * trajectory continues), the second is the merged trajectory's tip
+   * (content attached). A line with no tip yet has nothing to continue —
+   * merging onto it would make the FOREIGN tip this line's own ancestor,
+   * conflating two trajectories; refused at the write.
    */
   merge(type: BlockType, payload: any, by: string, from: Hash): Block {
     const tip = this.tip
-    if (!tip) throw new Error('a merge continues a line — this branch has no tip yet')
+    if (!tip) throw new Error('a merge continues a line — this line has no tip yet')
     const b = this.tape.append(type, payload, by, [tip, from])
     this.advance(b.hash)
     return b
   }
 
-  /** A new, unnamed branch forked at a block. Free, like git. */
-  fork(at: Hash): Branch {
-    return new Branch(this.tape, at)
+  /** A new, unnamed line forked at a block: a fresh trajectory branching off the record. Free, like git. */
+  fork(at: Hash): Line {
+    return new Line(this.tape, at)
   }
 
   private advance(to: Hash): void {
