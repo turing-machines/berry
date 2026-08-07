@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "noEmit": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [
+    "core/**/*.ts",
+    "ports/**/*.ts",
+    "machine/**/*.ts",
+    "aci/**/*.ts",
+    "adapters/**/*.ts",
+    "server/**/*.ts",
+    "scripts/**/*.ts",
+    "composition/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Import the exact current bytes of one Computer workspace file into Berry as an immutable blob block. The successful result exposes that blob BlockId directly; later file changes do not alter it.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "file": { "type": "string", "description": "Path relative to the Computer workspace." }
+    },
+    "required": ["file"],
+    "additionalProperties": false
+  }
+}

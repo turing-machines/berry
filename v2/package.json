@@ -1,0 +1,20 @@
+{
+  "name": "@berry/machine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --experimental-strip-types scripts/dev.ts",
+    "dev:fresh": "node --env-file-if-exists=.env --experimental-strip-types scripts/dev.ts --fresh",
+    "server": "node --env-file-if-exists=.env --experimental-strip-types composition/server-main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --experimental-strip-types tests/**/*.test.ts",
+    "check": "npm run typecheck && npm test",
+    "eval": "npm run eval:tool-creation",
+    "eval:tool-creation": "node --env-file-if-exists=.env --experimental-strip-types tests/evals/tool-creation.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}

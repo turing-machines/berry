@@ -1,0 +1,14 @@
+{
+  "description": "Replace text in one UTF-8 file in the Computer workspace. It tries an exact match first, then permits whitespace-insensitive matching for multiline text. The old text must identify one place unless all is true. Empty new text deletes the match. The result includes a numbered snippet; an edit that would introduce a syntax error into a valid Python file is rejected without changing it.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "file": { "type": "string", "description": "Path relative to the Computer workspace." },
+      "old": { "type": "string", "description": "Exact existing text copied without read_file line numbers." },
+      "new": { "type": "string", "description": "Replacement text; an empty string deletes." },
+      "all": { "type": "boolean", "description": "Replace every match instead of requiring one unique match." }
+    },
+    "required": ["file", "old", "new"],
+    "additionalProperties": false
+  }
+}

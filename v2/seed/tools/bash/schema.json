@@ -1,0 +1,11 @@
+{
+  "description": "Run one Bash command in the configured Computer workspace and return stdout, stderr and exit status. Use it to inspect directories, search files, invoke workspace programs and access external services under the Computer capability. Prefer read_file and edit_file for precise file changes. Bash does not create, install or verify a native Berry user tool; for that, follow the tool-creation skill and invoke the bound ToolName directly.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "command": { "type": "string", "description": "Complete Bash command to execute in the workspace." }
+    },
+    "required": ["command"],
+    "additionalProperties": false
+  }
+}

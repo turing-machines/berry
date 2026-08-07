@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process'
+
+const input = await readInput()
+if (typeof input.command !== 'string' || input.command.length === 0) fail('command is required')
+const child = spawn('bash', ['-lc', input.command], {
+  cwd: process.cwd(),
+  env: process.env,
+  stdio: ['ignore', 'inherit', 'inherit'],
+})
+child.once('error', (error) => fail(String(error?.message ?? error)))
+child.once('exit', (code, signal) => { process.exitCode = signal === null ? (code ?? 1) : 1 })
+
+async function readInput() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { fail('input must be one JSON object') }
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }))
+  process.exit(1)
+}
