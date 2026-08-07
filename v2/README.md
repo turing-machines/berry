@@ -12,8 +12,12 @@ npm run check
 Run the configured live model eval:
 
 ```sh
-npm run eval:tool-creation
+npm run eval
 ```
+
+The suite covers native tool creation against the real Computer and external
+result grounding. Individual cases are available as `npm run
+eval:tool-creation` and `npm run eval:grounding`.
 
 ## Boot image
 

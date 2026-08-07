@@ -19,6 +19,8 @@ test('the stock seed loads identity, instructions, base skills and user tools fr
   ])
   assert.match(seed.prefix[0]!.text, /Computer workspace/)
   assert.match(seed.prefix[1]!.text, /number actually returned/)
+  assert.match(seed.prefix[1]!.text, /preserve the title exactly/)
+  assert.match(seed.prefix[1]!.text, /include its URL/)
   assert.match(seed.prefix[2]!.text, /name: tool-creation/)
   assert.match(seed.prefix[2]!.text, /install one binding under `tools\/<name>`/)
   assert.match(seed.prefix[2]!.text, /four phases in order/)

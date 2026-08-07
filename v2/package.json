@@ -10,8 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test --experimental-strip-types tests/**/*.test.ts",
     "check": "npm run typecheck && npm test",
-    "eval": "npm run eval:tool-creation",
-    "eval:tool-creation": "node --env-file-if-exists=.env --experimental-strip-types tests/evals/tool-creation.ts"
+    "eval": "npm run eval:tool-creation && npm run eval:grounding",
+    "eval:tool-creation": "node --env-file-if-exists=.env --experimental-strip-types tests/evals/tool-creation.ts",
+    "eval:grounding": "node --env-file-if-exists=.env --experimental-strip-types tests/evals/grounding.ts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
