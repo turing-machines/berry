@@ -1,6 +1,6 @@
 import { headName, type BlockId, type HeadName, type ProcessId } from '../../core/block.ts'
 import { isRecord, type JsonObject, type JsonValue } from '../../core/codec.ts'
-import { invariant } from '../../core/fault.ts'
+import { BerryError, invariant } from '../../core/fault.ts'
 import { blockAddress } from '../../core/address.ts'
 import type { AdmissionContext } from '../systool-table.ts'
 import { processIdValue } from '../../core/process.ts'
@@ -12,6 +12,10 @@ export const ADDRESS_SCHEMA: JsonObject = Object.freeze({
     block: { type: 'string', description: 'Exact BlockId. Do not set ref beside it.' },
     ref: { type: 'string', description: 'Current value of this RefName. Do not set block beside it.' },
   },
+  anyOf: [
+    { required: ['block'] },
+    { required: ['ref'] },
+  ],
   minProperties: 1,
   maxProperties: 1,
   additionalProperties: false,
@@ -45,7 +49,17 @@ export async function pin(
   value: JsonValue | undefined,
   fallback: boolean,
 ): Promise<BlockId> {
-  if (value !== undefined) return context.resolve(blockAddress(value))
+  if (value !== undefined) {
+    try {
+      return await context.resolve(blockAddress(value))
+    } catch (error) {
+      if (!(error instanceof BerryError) || error.fault.code !== 'invalid_block_address') throw error
+      throw new BerryError('invalid_block_address', {
+        cause: error.fault.detail ?? null,
+        repair: 'Pass exactly {"block":"<BlockId>"} using the block value shown in the producing tool result, or {"ref":"<RefName>"}. An empty object is never an address.',
+      })
+    }
+  }
   invariant(fallback && context.assistant !== undefined, 'missing_default_assistant', {
     path: '$.at',
     expected: 'BlockAddress, or assistant content emitted before this call in the same model output',

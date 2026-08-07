@@ -43,6 +43,16 @@ test('ProcessSession stop closes stdin, waits, escalates and records the observe
   assert.deepEqual(sink.terminals, [{ kind: 'exit', code: null, signal: 'SIGKILL' }])
 })
 
+test('ProcessSession still escalates when closing stdin fails', async () => {
+  const process = new CloseFailProcess()
+  const sink = new MemorySink()
+  const session = new ProcessSession(fixtureId(), process, sink, undefined, 1)
+  await session.stop()
+  assert.equal(process.closed, true)
+  assert.equal(process.stopped, true)
+  assert.deepEqual(sink.terminals, [{ kind: 'exit', code: null, signal: 'SIGKILL' }])
+})
+
 class MemorySink implements ProcessSink {
   readonly frames: ProcessFrame[] = []
   readonly terminals: ProcessTerminal[] = []
@@ -115,6 +125,13 @@ class StubbornProcess implements Process {
   async stop(): Promise<void> {
     this.stopped = true
     this.release?.()
+  }
+}
+
+class CloseFailProcess extends StubbornProcess {
+  override async closeStdin(): Promise<void> {
+    this.closed = true
+    throw new Error('close failed')
   }
 }
 

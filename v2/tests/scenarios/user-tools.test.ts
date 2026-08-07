@@ -91,6 +91,42 @@ test('a Computer-backed user tool creates no Head and preserves repeated equal o
   }
 })
 
+test('a Computer-backed user tool fences an uncertain stdin failure and drains the process', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'berry-v2-computer-tool-write-fault-'))
+  try {
+    const records = new FileRecords(join(dir, 'records.jsonl'))
+    const implementation = createMessageBlock({
+      role: 'assistant',
+      parts: [{ kind: 'text', text: '#!/bin/sh\nexit 0' }],
+    }, provenance('adapter', {}))
+    await records.commit({ blocks: [implementation], applyRefs: [], headChanges: [] })
+    const computer = new WriteFailComputer()
+    const machine = new Machine({
+      records,
+      blobs: new FileBlobs(join(dir, 'blobs')),
+      llm: new UserToolLlm(implementation.id),
+      computer,
+      processGraceMs: 1,
+    })
+    const root = await machine.boot({ system: 'test', llm: { model: { provider: 'test', model: 'tool' } } })
+    await machine.run(root)
+
+    const path = await firstParent(records, root)
+    const invocation = path.find((block) => {
+      if (block.type !== MESSAGE) return false
+      const message = decodeMessage(block.payload)
+      return message.role === 'tool_call' && message.tool === 'demo'
+    })!
+    const result = path.map((block) => block.type === MESSAGE ? decodeMessage(block.payload) : undefined)
+      .find((message) => message?.role === 'tool_result' && message.call === invocation.id)
+    assert.ok(result?.role === 'tool_result')
+    assert.equal(result.status, 'indeterminate')
+    assert.equal(computer.process.stopped, true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('an assistant implementation can be named, bound and invoked as a native user tool', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'berry-v2-created-tool-'))
   try {
@@ -240,6 +276,35 @@ class RepeatingComputer implements Computer {
   async exec(_id: ProcessId, program: Uint8Array): Promise<Process> {
     this.programs.push(new TextDecoder().decode(program))
     return new RepeatingProcess()
+  }
+}
+
+class WriteFailComputer implements Computer {
+  readonly process = new WriteFailProcess()
+
+  async exec(): Promise<Process> {
+    return this.process
+  }
+}
+
+class WriteFailProcess implements Process {
+  stopped = false
+  private release: (() => void) | undefined
+
+  async writeStdin(): Promise<number> {
+    throw new Error('write failed')
+  }
+
+  async closeStdin(): Promise<void> {}
+
+  async *events(): AsyncIterable<ProcessEvent> {
+    await new Promise<void>((resolve) => { this.release = resolve })
+    yield { kind: 'exit', code: null, signal: 'SIGKILL' }
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true
+    this.release?.()
   }
 }
 

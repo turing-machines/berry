@@ -45,6 +45,21 @@ class ThrowingLlm implements Llm {
   }
 }
 
+class RepeatingFaultLlm implements Llm {
+  passes = 0
+
+  async *generate(): AsyncIterable<LlmEvent> {
+    this.passes += 1
+    yield { kind: 'tool_start', id: `repeat-${this.passes}`, name: 'sys_bind' }
+    yield {
+      kind: 'tool_input',
+      id: `repeat-${this.passes}`,
+      fragment: '{"key":"tools/demo","value":"","at":{"ref":"missing"}}',
+    }
+    yield { kind: 'tool_end', id: `repeat-${this.passes}` }
+  }
+}
+
 test('boot keeps identity and operational guidance in separate prefix blocks', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'berry-v2-prefix-'))
   try {
@@ -91,6 +106,39 @@ test('scheduler reports a runtime fault and returns the Head to observable idle'
     await machine.settled()
 
     assert.ok(events.some((event) => event.kind === 'fault' && event.fault.code === 'internal_fault'))
+    const last = events.at(-1)
+    assert.ok(last?.kind === 'status' && last.status === 'idle')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('scheduler fences an unchanged call after two identical terminal faults', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'berry-v2-repeated-fault-'))
+  try {
+    const events: MachineEvent[] = []
+    const llm = new RepeatingFaultLlm()
+    const machine = new Machine({
+      records: new FileRecords(join(dir, 'records.jsonl')),
+      blobs: new FileBlobs(join(dir, 'blobs')),
+      llm,
+      observe: (event) => events.push(event),
+    })
+    const root = await machine.boot({ system: 'test', llm: { model: { provider: 'test', model: 'repeat' } } })
+    machine.schedule(root)
+    await machine.settled()
+
+    assert.equal(llm.passes, 3)
+    assert.ok(events.some((event) => event.kind === 'fault' && event.fault.code === 'repeated_tool_fault'))
+    const path = await machine.readPath(root)
+    const calls = path.filter((block) => block.type === 'message'
+      && block.provenance.kind === 'llm'
+      && (block.payload as { role?: string }).role === 'tool_call')
+    const results = path.filter((block) => block.type === 'message'
+      && (block.payload as { role?: string; call?: string }).role === 'tool_result'
+      && calls.some((call) => call.id === (block.payload as { call?: string }).call))
+    assert.equal(calls.length, 2)
+    assert.equal(results.length, 2)
     const last = events.at(-1)
     assert.ok(last?.kind === 'status' && last.status === 'idle')
   } finally {

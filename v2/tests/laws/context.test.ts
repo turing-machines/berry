@@ -77,6 +77,28 @@ test('Window never exposes a tool result without its call', () => {
   assert.throws(() => boundedWindow(path, 1), /tool_exchange_exceeds_window/)
 })
 
+test('ACI exposes returned block parts as ready canonical addresses', () => {
+  const implementation = createMessageBlock({ role: 'system', parts: [{ kind: 'text', text: '#!/bin/sh' }] }, source)
+  const bytes = Uint8Array.from([4, 5, 6])
+  const output = createBlobBlock(createBlobId(bytes), 'application/octet-stream', bytes.byteLength, source)
+  const call = createMessageBlock({
+    role: 'tool_call', tool: toolName('import_file'), input: { file: 'tool.py' }, targets: { implementation: implementation.id },
+  }, source, implementation.id)
+  const result = createMessageBlock(decodeMessage({
+    role: 'tool_result', call: call.id, status: 'ok', parts: [{ kind: 'block', block: output.id }],
+  }), source, call.id)
+  const blocks = new Map([implementation, output, call, result].map((block) => [block.id, block]))
+  const context = composeContext({
+    prefix: [], window: [call, result], tools: [], read: (id) => blocks.get(id), media: new Map(), expand: new Set(),
+  })
+  const content = context.messages[1]!.content
+  assert.ok(content !== null && typeof content === 'object' && !Array.isArray(content) && !('bytes' in content))
+  assert.deepEqual((content as Readonly<Record<string, LlmContent>>).projection, {
+    addresses: [{ block: output.id }],
+    instruction: 'To pass one returned block to a BlockAddress field, copy one address object exactly, including its block value.',
+  })
+})
+
 test('ACI derives the execution consequence of a successful tool binding', () => {
   const root = createMessageBlock({ role: 'user', parts: [{ kind: 'text', text: 'root' }] }, source)
   const implementation = createMessageBlock({

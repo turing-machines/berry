@@ -1,15 +1,10 @@
 import { composeContext, boundedWindow } from '../aci/context.ts'
 import { decode, type DecodedCall } from '../aci/decode.ts'
-import { projectExecution, projectText } from '../aci/program.ts'
+import { projectExecution } from '../aci/program.ts'
 import { renderContract } from '../aci/contract.ts'
 import {
-  BLOB,
-  bindingKey,
-  blobId,
-  blockId,
   createBlobBlock,
   createBlobId,
-  decodeBlobRecord,
   headName,
   MESSAGE,
   PROCESS,
@@ -25,22 +20,26 @@ import {
   type Provenance,
   type ToolName,
 } from '../core/block.ts'
-import { foldBindings, validateBindingResult } from '../core/binding.ts'
-import { llmConfig, prefixBindings, projectTools, validateToolBinding, windowAfter, type LlmConfig, type UserTool } from '../core/binding-view.ts'
-import { canonicalBytes, compareUtf8, copyBytes, equalJson, isRecord, json, type Bytes, type JsonObject, type JsonValue } from '../core/codec.ts'
+import { foldBindings } from '../core/binding.ts'
+import { llmConfig, prefixBindings, projectTools, windowAfter, type LlmConfig, type UserTool } from '../core/binding-view.ts'
+import { canonicalBytes, isRecord, type Bytes, type JsonObject, type JsonValue } from '../core/codec.ts'
 import { BerryError, IndeterminateError, invariant, type Fault } from '../core/fault.ts'
 import { trajectory } from '../core/graph.ts'
 import { headState, type HeadChange, type HeadState } from '../core/head.ts'
-import { createMessageBlock, decodeMessage, messagePart, parseBindingRecord, parseRefRecord, type BindingRecord, type MessagePart, type ToolCall, type ToolTargets } from '../core/message.ts'
-import { createProcessBlock, parseProcessId, processId, processIdValue } from '../core/process.ts'
+import { createMessageBlock, decodeMessage, parseRefRecord, type MessagePart, type ToolCall, type ToolTargets } from '../core/message.ts'
+import { createProcessBlock, processIdValue } from '../core/process.ts'
 import type { BlobStore } from '../ports/blob-store.ts'
-import type { Computer, Process } from '../ports/computer.ts'
+import type { Computer } from '../ports/computer.ts'
 import type { Llm } from '../ports/llm.ts'
-import type { LlmMedia } from '../aci/types.ts'
 import type { LlmEvent } from '../aci/types.ts'
-import type { ProcessBridge, ProcessFrame } from '../ports/process-bridge.ts'
+import type { ProcessBridge } from '../ports/process-bridge.ts'
 import type { RecordStore } from '../ports/record-store.ts'
-import { ProcessSession, type ProcessSink, type ProcessTerminal } from './process-session.ts'
+import { bindingPair } from './binding-pair.ts'
+import { BlockReader } from './block-reader.ts'
+import { composeChanges } from './changes.ts'
+import { failureStreak, needsContinuation, terminalResults, unfinishedCalls } from './history.ts'
+import { ProcessManager } from './process-manager.ts'
+import { Seeder, type BootOptions, type BootPrefix, type BootTool } from './seeder.ts'
 import { SystoolTable, type SystoolEffect } from './systool-table.ts'
 import { StepView } from './tool-call.ts'
 import { bindTool } from './systools/bind.ts'
@@ -72,26 +71,7 @@ export type MachineEvent =
   | Readonly<{ kind: 'status'; head: HeadName; status: 'thinking' | 'tool' | 'idle'; tool?: ToolName }>
   | Readonly<{ kind: 'fault'; head: HeadName; fault: Fault }>
 
-export type BootOptions = Readonly<{
-  name?: HeadName
-  system: string
-  prefix?: readonly BootPrefix[]
-  llm: LlmConfig
-  tools?: readonly ToolName[]
-  userTools?: readonly BootTool[]
-}>
-
-export type BootPrefix = Readonly<{
-  key: BindingKey
-  text: string
-}>
-
-export type BootTool = Readonly<{
-  name: ToolName
-  description: string
-  input: JsonObject
-  body: string
-}>
+export type { BootOptions, BootPrefix, BootTool } from './seeder.ts'
 
 export type StepResult = Readonly<{
   settled: boolean
@@ -99,15 +79,6 @@ export type StepResult = Readonly<{
   calls: readonly BlockId[]
   continued: boolean
 }>
-
-type ActiveProcess = {
-  session: ProcessSession
-  process: Process
-  persistent: boolean
-  records: BlockId[]
-  outputs: BlockId[]
-  ready: boolean
-}
 
 function machineFault(error: unknown): Fault {
   return error instanceof BerryError ? error.fault : Object.freeze({ code: 'internal_fault' })
@@ -124,40 +95,9 @@ class ToolFailure extends BerryError {
   }
 }
 
-type BindingFact = Readonly<{
-  binding: BindingRecord
-  call: Block
-}>
-
-function bindingFacts(path: readonly Block[]): ReadonlyMap<BindingKey, BindingFact> {
-  const byId = new Map(path.map((block) => [block.id, block]))
-  const facts = new Map<BindingKey, BindingFact>()
-  for (const block of path) {
-    try {
-      const binding = validateBindingResult(block, (id) => byId.get(id))
-      const result = decodeMessage(block.payload)
-      invariant(result.role === 'tool_result', 'invalid_binding_result')
-      const call = byId.get(result.call)
-      invariant(call !== undefined, 'missing_binding_call')
-      facts.set(binding.key, Object.freeze({ binding, call }))
-    } catch {
-      // Non-binding blocks and malformed imported candidates are inert.
-    }
-  }
-  return facts
-}
-
-function needsContinuation(path: readonly Block[]): boolean {
-  const tip = path.at(-1)
-  if (tip?.type !== MESSAGE || !isRecord(tip.payload) || tip.payload.role !== 'tool_result' || typeof tip.payload.call !== 'string') return false
-  const callId = tip.payload.call
-  const call = path.find((block) => block.id === callId)
-  return call?.provenance.kind === 'llm'
-}
-
 const DEFAULT_TOOLS = [readTool, refTool, bindTool, runTool, execTool, sendTool, stdinTool, closeTool, stopTool]
 
-export class Machine implements ProcessSink {
+export class Machine {
   readonly records: RecordStore
   readonly blobs: BlobStore
   readonly llm: Llm
@@ -166,11 +106,11 @@ export class Machine implements ProcessSink {
   readonly source: Provenance
 
   private readonly grants: ReadonlySet<ToolName>
-  private readonly bridge: ((process: ProcessId) => ProcessBridge | undefined) | undefined
   private readonly windowBlocks: number
-  private readonly processGraceMs: number
   private readonly observe: ((event: MachineEvent) => void) | undefined
-  private readonly active = new Map<ProcessId, ActiveProcess>()
+  private readonly processes: ProcessManager
+  private readonly reader: BlockReader
+  private readonly seeder: Seeder
   private readonly aborts = new Map<HeadName, AbortController>()
   private readonly steps = new Map<HeadName, Promise<StepResult>>()
   private readonly schedules = new Map<HeadName, Promise<void>>()
@@ -186,253 +126,36 @@ export class Machine implements ProcessSink {
     this.grants = options.grants ?? new Set(DEFAULT_TOOLS
       .filter((entry) => entry.requires !== 'computer' || options.computer !== undefined)
       .map((entry) => entry.contract.name))
-    this.bridge = options.bridge
     this.windowBlocks = options.windowBlocks ?? 128
-    this.processGraceMs = options.processGraceMs ?? 1_000
     this.observe = options.observe
+    this.reader = new BlockReader(this.blobs)
+    this.processes = new ProcessManager({
+      records: this.records,
+      blobs: this.blobs,
+      ...(this.computer === undefined ? {} : { computer: this.computer }),
+      ...(options.bridge === undefined ? {} : { bridge: options.bridge }),
+      source: this.source,
+      graceMs: options.processGraceMs ?? 1_000,
+      wake: (head) => this.reschedule(head),
+    })
+    this.seeder = new Seeder({
+      records: this.records,
+      source: this.source,
+      table: this.table,
+      grants: this.grants,
+    })
   }
 
   async boot(options: BootOptions): Promise<HeadName> {
-    const snapshot = await this.records.snapshot()
-    for await (const _head of this.records.listHeads(snapshot)) throw new BerryError('store_already_booted')
-    const name = options.name ?? headName('root')
-    invariant(options.system.length > 0, 'empty_boot_identity')
-    const system = createMessageBlock({
-      role: 'system',
-      parts: [{ kind: 'text', text: options.system }],
-    }, this.source)
-    const blocks: Block[] = [system]
-    let tip = system.id
-
-    const appendBinding = (input: JsonObject): void => {
-      const target = isRecord(input.at) && typeof input.at.block === 'string' ? blockId(input.at.block) : undefined
-      const call = createMessageBlock({
-        role: 'tool_call',
-        tool: toolName('sys_bind'),
-        input,
-        targets: target === undefined ? {} : { at: target },
-      }, this.source, tip)
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result',
-        call: call.id,
-        status: 'ok',
-        binding: input,
-      }), this.source, call.id)
-      blocks.push(call, result)
-      tip = result.id
-    }
-
-    appendBinding({ key: 'prefix/berry', at: { block: system.id } })
-    const prefixKeys = new Set<BindingKey>([bindingKey('prefix/berry')])
-    for (const entry of options.prefix ?? []) {
-      invariant(entry.key.startsWith('prefix/'), 'boot_prefix_key')
-      invariant(!prefixKeys.has(entry.key), 'duplicate_boot_prefix')
-      invariant(entry.text.length > 0, 'empty_boot_prefix')
-      prefixKeys.add(entry.key)
-      const block = createMessageBlock({
-        role: 'system',
-        parts: [{ kind: 'text', text: entry.text }],
-      }, this.source)
-      blocks.push(block)
-      appendBinding({ key: entry.key, at: { block: block.id } })
-    }
-    appendBinding({ key: 'llm/config', value: options.llm as unknown as JsonValue })
-    for (const tool of options.tools ?? this.table.contracts(this.grants).map((contract) => contract.name)) {
-      invariant(this.grants.has(tool), 'systool_not_granted', tool)
-      appendBinding({ key: `tools/${tool}`, value: true })
-    }
-    const userNames = new Set<ToolName>()
-    for (const tool of options.userTools ?? []) {
-      invariant(!tool.name.startsWith('sys_') && !userNames.has(tool.name), 'invalid_boot_tool', tool.name)
-      invariant(tool.description.length > 0 && tool.body.length > 0, 'invalid_boot_tool', tool.name)
-      invariant(projectText(tool.body).kind !== 'invalid', 'invalid_boot_tool', tool.name)
-      userNames.add(tool.name)
-      const implementation = createMessageBlock({
-        role: 'system',
-        parts: [{ kind: 'text', text: tool.body }],
-      }, this.source)
-      blocks.push(implementation)
-      const binding = json({
-        key: `tools/${tool.name}`,
-        value: { description: tool.description, input: tool.input },
-        at: { block: implementation.id },
-      }) as JsonObject
-      validateToolBinding(parseBindingRecord(binding))
-      appendBinding(binding)
-    }
-    const setup = tip
-    appendBinding({ key: 'window/after', at: { block: setup } })
-
-    await this.records.commit({
-      blocks,
-      applyRefs: [],
-      headChanges: [{ name, create: { name, tip, epoch: 0, status: 'open', inputQueue: [] } }],
-    })
-    return name
+    return this.seeder.boot(options)
   }
 
   async seedTools(name: HeadName, tools: readonly BootTool[]): Promise<readonly ToolName[]> {
-    const snapshot = await this.records.snapshot()
-    const head = await this.records.getHead(snapshot, name)
-    invariant(head !== undefined && head.status === 'open', 'head_unavailable')
-    const path = await trajectory((id) => this.records.getBlock(snapshot, id), head.tip)
-    const facts = bindingFacts(path)
-
-    const blocks: Block[] = []
-    const installed: ToolName[] = []
-    const names = new Set<ToolName>()
-    let tip = head.tip
-    for (const tool of tools) {
-      invariant(!tool.name.startsWith('sys_') && !names.has(tool.name), 'invalid_boot_tool', tool.name)
-      invariant(tool.description.length > 0 && tool.body.length > 0, 'invalid_boot_tool', tool.name)
-      invariant(projectText(tool.body).kind !== 'invalid', 'invalid_boot_tool', tool.name)
-      names.add(tool.name)
-      const key = bindingKey(`tools/${tool.name}`)
-      const value = json({ description: tool.description, input: tool.input })
-      const prior = facts.get(key)
-      if (prior !== undefined) {
-        if (prior.call.provenance.kind !== 'machine') continue
-        const address = prior.binding.at
-        const existing = address !== undefined && 'block' in address
-          ? await this.records.getBlock(snapshot, address.block)
-          : undefined
-        const message = existing?.type === MESSAGE ? decodeMessage(existing.payload) : undefined
-        const sameImplementation = message !== undefined
-          && (message.role === 'system' || message.role === 'user' || message.role === 'assistant')
-          && message.parts.length === 1
-          && message.parts[0]?.kind === 'text'
-          && message.parts[0].text === tool.body
-        if (sameImplementation && prior.binding.value !== undefined && equalJson(json(prior.binding.value), value)) continue
-      }
-      const implementation = createMessageBlock({
-        role: 'system',
-        parts: [{ kind: 'text', text: tool.body }],
-      }, this.source)
-      const binding = json({
-        key,
-        value,
-        at: { block: implementation.id },
-      }) as JsonObject
-      validateToolBinding(parseBindingRecord(binding))
-      const call = createMessageBlock({
-        role: 'tool_call',
-        tool: toolName('sys_bind'),
-        input: binding,
-        targets: { at: implementation.id },
-      }, this.source, tip)
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result',
-        call: call.id,
-        status: 'ok',
-        binding,
-      }), this.source, call.id)
-      blocks.push(implementation, call, result)
-      tip = result.id
-      installed.push(tool.name)
-    }
-    for (const [key, prior] of [...facts.entries()].sort(([left], [right]) => compareUtf8(left, right))) {
-      if (!key.startsWith('tools/') || key.startsWith('tools/sys_')) continue
-      const priorName = toolName(key.slice('tools/'.length))
-      if (names.has(priorName) || prior.call.provenance.kind !== 'machine' || prior.binding.value === null) continue
-      const binding = json({ key, value: null }) as JsonObject
-      const call = createMessageBlock({
-        role: 'tool_call',
-        tool: toolName('sys_bind'),
-        input: binding,
-        targets: {},
-      }, this.source, tip)
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result',
-        call: call.id,
-        status: 'ok',
-        binding,
-      }), this.source, call.id)
-      blocks.push(call, result)
-      tip = result.id
-    }
-    if (blocks.length === 0) return Object.freeze([])
-    await this.records.commit({
-      blocks,
-      applyRefs: [],
-      headChanges: [{
-        name,
-        advance: {
-          expectedTip: head.tip,
-          expectedEpoch: head.epoch,
-          nextTip: tip,
-          dequeueCount: 0,
-        },
-      }],
-    })
-    return Object.freeze(installed)
+    return this.seeder.tools(name, tools)
   }
 
   async seedPrefix(name: HeadName, entries: readonly BootPrefix[]): Promise<readonly BindingKey[]> {
-    const snapshot = await this.records.snapshot()
-    const head = await this.records.getHead(snapshot, name)
-    invariant(head !== undefined && head.status === 'open', 'head_unavailable')
-    const path = await trajectory((id) => this.records.getBlock(snapshot, id), head.tip)
-    const facts = bindingFacts(path)
-    const blocks: Block[] = []
-    const seeded: BindingKey[] = []
-    const keys = new Set<BindingKey>()
-    let tip = head.tip
-
-    for (const entry of entries) {
-      invariant(entry.key.startsWith('prefix/') && entry.text.length > 0 && !keys.has(entry.key), 'invalid_seed_prefix')
-      keys.add(entry.key)
-      const prior = facts.get(entry.key)
-      if (prior !== undefined) {
-        if (prior.call.provenance.kind !== 'machine') continue
-        const address = prior.binding.at
-        const existing = address !== undefined && 'block' in address
-          ? await this.records.getBlock(snapshot, address.block)
-          : undefined
-        const message = existing?.type === MESSAGE ? decodeMessage(existing.payload) : undefined
-        const sameText = message !== undefined
-          && (message.role === 'system' || message.role === 'user' || message.role === 'assistant')
-          && message.parts.length === 1
-          && message.parts[0]?.kind === 'text'
-          && message.parts[0].text === entry.text
-        if (sameText) continue
-      }
-      const content = createMessageBlock({
-        role: 'system',
-        parts: [{ kind: 'text', text: entry.text }],
-      }, this.source)
-      const binding = json({ key: entry.key, at: { block: content.id } }) as JsonObject
-      const call = createMessageBlock({
-        role: 'tool_call',
-        tool: toolName('sys_bind'),
-        input: binding,
-        targets: { at: content.id },
-      }, this.source, tip)
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result',
-        call: call.id,
-        status: 'ok',
-        binding,
-      }), this.source, call.id)
-      blocks.push(content, call, result)
-      tip = result.id
-      seeded.push(entry.key)
-    }
-
-    if (blocks.length === 0) return Object.freeze([])
-    await this.records.commit({
-      blocks,
-      applyRefs: [],
-      headChanges: [{
-        name,
-        advance: {
-          expectedTip: head.tip,
-          expectedEpoch: head.epoch,
-          nextTip: tip,
-          dequeueCount: 0,
-        },
-      }],
-    })
-    return Object.freeze(seeded)
+    return this.seeder.prefix(name, entries)
   }
 
   async enqueue(name: HeadName, block: BlockId): Promise<void> {
@@ -441,7 +164,7 @@ export class Machine implements ProcessSink {
     const head = await this.records.getHead(snapshot, name)
     invariant(head !== undefined && head.status === 'open', 'head_unavailable')
     await this.records.commit({ blocks: [], applyRefs: [], headChanges: [{ name, enqueue: [block] }] })
-    this.schedule(name)
+    this.reschedule(name)
   }
 
   async admitMessage(
@@ -541,6 +264,7 @@ export class Machine implements ProcessSink {
 
   async run(name: HeadName, maximum = 64): Promise<void> {
     for (let pass = 0; pass < maximum; pass += 1) {
+      this.wakes.delete(name)
       const result = await this.step(name)
       if (!result.continued) return
     }
@@ -588,11 +312,13 @@ export class Machine implements ProcessSink {
     for (const head of heads) {
       const path = await trajectory((id) => this.records.getBlock(snapshot, id), head.tip)
       const terminal = new Set<ProcessId>()
+      const exits = new Map<ProcessId, BlockId>()
       const launched = new Set<ProcessId>()
       const inspectProcess = (block: Block): void => {
         if (block.type !== PROCESS || !isRecord(block.payload) || typeof block.payload.process !== 'string') return
         const id = processIdValue(block.payload.process)
         if (block.payload.event === 'exit' || block.payload.event === 'lost') terminal.add(id)
+        if (block.payload.event === 'exit') exits.set(id, block.id)
       }
       for (const block of path) {
         inspectProcess(block)
@@ -616,7 +342,7 @@ export class Machine implements ProcessSink {
       }
       const lost: Block[] = []
       for (const id of launched) {
-        if (terminal.has(id) || this.active.has(id)) continue
+        if (terminal.has(id) || this.processes.has(id)) continue
         lost.push(createProcessBlock({ process: id, event: 'lost' }, this.source))
       }
       if (lost.length > 0) {
@@ -626,31 +352,14 @@ export class Machine implements ProcessSink {
           headChanges: [{ name: head.name, enqueue: lost.map((block) => block.id) }],
         })
       }
+      const reconciled = await this.reconcileStop(head.name, exits)
       const terminalized = await this.terminalize(head.name)
       const current = await this.records.snapshot()
       const recovered = await this.records.getHead(current, head.name)
-      if (recovered !== undefined && recovered.status === 'open' && (terminalized || lost.length > 0 || recovered.inputQueue.length > 0 || needsContinuation(path))) {
+      if (recovered !== undefined && recovered.status === 'open' && (reconciled || terminalized || lost.length > 0 || recovered.inputQueue.length > 0 || needsContinuation(path))) {
         this.schedule(head.name)
       }
     }
-  }
-
-  async frame(id: ProcessId, frame: ProcessFrame): Promise<void> {
-    const active = this.active.get(id)
-    invariant(active !== undefined, 'process_unavailable')
-    const prepared = await this.framePart(frame)
-    const record = createProcessBlock({ process: id, event: frame.stream, part: prepared.part }, this.source)
-    await this.commitProcess(active, record, prepared.blocks)
-  }
-
-  async terminal(id: ProcessId, event: ProcessTerminal): Promise<void> {
-    const active = this.active.get(id)
-    invariant(active !== undefined, 'process_unavailable')
-    const record = createProcessBlock(event.kind === 'lost'
-      ? { process: id, event: 'lost' }
-      : { process: id, event: 'exit', code: event.code, signal: event.signal }, this.source)
-    await this.commitProcess(active, record)
-    this.active.delete(id)
   }
 
   private async performStep(name: HeadName): Promise<StepResult> {
@@ -707,8 +416,8 @@ export class Machine implements ProcessSink {
       ...[...users.values()].map((tool) => ({ ...tool.descriptor, name: tool.name })),
     ]
     const known = new Map([...basePath, ...prepared, ...prefix, ...selected].map((block) => [block.id, block]))
-    await this.loadContextTargets(view, prefix, selected, window, known)
-    const media = await this.selectMedia(view, selected, prefix, basePath)
+    await this.reader.loadTargets(view, prefix, selected, window, known)
+    const media = await this.reader.media(view, selected, prefix, basePath)
     const context = composeContext({
       prefix,
       notices: [...toolsProjection.faults, ...executionFaults].map((fault) => ({
@@ -727,6 +436,14 @@ export class Machine implements ProcessSink {
     this.aborts.set(name, controller)
     try {
       const output = await decode(this.observeLlm(name, this.llm.generate(llmConfig(bindings), context, controller.signal)))
+      for (const candidate of output.calls) {
+        const attempts = failureStreak(basePath, candidate)
+        invariant(attempts < 2, 'repeated_tool_fault', {
+          tool: candidate.name,
+          attempts,
+          instruction: 'The same unchanged call already failed twice. Change its input or choose another operation before retrying.',
+        })
+      }
       if (output.parts.length === 0 && output.calls.length === 0) {
         return Object.freeze({ settled: false, calls: [], continued: false })
       }
@@ -845,8 +562,7 @@ export class Machine implements ProcessSink {
       this.aborts.get(name)?.abort()
       await this.terminalize(name)
     }
-    if (interrupt) this.reschedule(name)
-    else this.schedule(name)
+    this.reschedule(name)
   }
 
   private async admitCall(
@@ -869,7 +585,7 @@ export class Machine implements ProcessSink {
           ...(assistant === undefined ? {} : { assistant }),
           resolve: (value) => view.resolve(value),
           head: (head) => view.head(head),
-          active: (process) => this.active.has(process),
+          active: (process) => this.processes.has(process),
         })
         const allowed = new Set(entry.contract.targets.map((target) => target.field))
         invariant(Object.keys(targets).every((field) => allowed.has(field)), 'unexpected_call_target')
@@ -975,7 +691,7 @@ export class Machine implements ProcessSink {
           invariant(this.grants.has(call.tool), 'systool_not_granted')
           if (call.tool === 'sys_close') {
             invariant(isRecord(call.input) && typeof call.input.head === 'string', 'invalid_close_input')
-            if (this.hasActiveForHead(headName(call.input.head))) throw new BerryError('head_has_active_process')
+            if (this.processes.hasPersistent(headName(call.input.head))) throw new BerryError('head_has_active_process')
           }
           success = entry.contract.success
           effect = await entry.handle(this.systoolContext(view, state, callBlock, call, signal))
@@ -1022,7 +738,7 @@ export class Machine implements ProcessSink {
         advance: { expectedTip: state.tip, expectedEpoch: state.epoch, nextTip: finalTip, dequeueCount: 0 },
         ...(effect.closeSource === true ? { close: true } : {}),
       }
-      const changes = await this.composeChanges(sourceChange, effect.headChanges ?? [])
+      const changes = composeChanges(sourceChange, effect.headChanges ?? [])
       await this.records.commit({
         blocks,
         applyRefs: effect.applyRef === true ? [ownResult.id] : [],
@@ -1036,13 +752,12 @@ export class Machine implements ProcessSink {
       }
       for (const change of effect.headChanges ?? []) {
         if (change.close === true) this.aborts.get(change.name)?.abort()
-        if (change.create !== undefined || (change.enqueue?.length ?? 0) > 0) this.schedule(change.name)
+        if (change.create !== undefined || (change.enqueue?.length ?? 0) > 0) this.reschedule(change.name)
       }
       if (typeof effect.result.process === 'string') {
         const id = processIdValue(effect.result.process)
-        const process = this.active.get(id)
-        if (process !== undefined) process.ready = true
-        this.schedule(parseProcessId(id).head)
+        this.processes.ready(id)
+        this.schedule(source)
       }
       if (effect.closeSource === true) return
     }
@@ -1058,11 +773,11 @@ export class Machine implements ProcessSink {
       provenance: this.source,
       block: (id: BlockId) => view.requireBlock(id),
       headState: (name: HeadName) => view.committedHead(name),
-      materialize: (id: BlockId) => this.materialize(view, id),
-      program: async (id: BlockId) => this.programBytes(view, await view.requireBlock(id)),
-      exec: (program: Bytes, args: readonly string[]) => this.startProcess(head.name, callBlock.id, program, args, true),
-      stdin: (process: ProcessId, bytes: Bytes) => this.writeProcess(process, bytes, signal),
-      stop: (process: ProcessId) => this.stopProcess(process),
+      materialize: (id: BlockId) => this.reader.materialize(view, id),
+      program: async (id: BlockId) => this.reader.program(view, await view.requireBlock(id)),
+      exec: (program: Bytes, args: readonly string[]) => this.processes.start(head.name, callBlock.id, program, args, true),
+      stdin: (process: ProcessId, bytes: Bytes) => this.processes.write(process, bytes, signal),
+      stop: (process: ProcessId) => this.processes.stop(process),
     }
   }
 
@@ -1127,31 +842,36 @@ export class Machine implements ProcessSink {
     const execution = projectExecution(implementation)
     if (execution.kind === 'invalid') throw new BerryError(execution.fault.code, execution.fault.detail)
     if (execution.kind === 'llm') return this.executeLlmTool(view, callBlock, implementation, call.input, prefixes, signal)
-    const program = await this.programBytes(view, implementation)
-    const id = await this.startProcess(source, callBlock.id, program, [], false)
-    const active = this.active.get(id)
-    invariant(active !== undefined, 'process_unavailable')
+    const program = await this.reader.program(view, implementation)
+    const id = await this.processes.start(source, callBlock.id, program, [], false)
     try {
       const input = canonicalBytes(call.input)
-      const written = await active.session.write(input, signal)
-      if (written !== input.byteLength) throw new IndeterminateError('partial_user_tool_input', { written })
-      await active.session.closeInput()
-      const terminal = await this.awaitProcess(active.session, signal)
-      if (terminal.kind !== 'exit' || terminal.code !== 0 || terminal.signal !== null) {
-        throw new ToolFailure('user_process_failed', active.outputs, active.records)
+      let written: number
+      try {
+        written = await this.processes.write(id, input, signal)
+      } catch {
+        throw new IndeterminateError('user_tool_input_uncertain')
       }
+      if (written !== input.byteLength) throw new IndeterminateError('partial_user_tool_input', { written })
+      try {
+        await this.processes.closeInput(id)
+      } catch {
+        throw new IndeterminateError('user_tool_input_close_uncertain')
+      }
+      const terminal = await this.processes.wait(id, signal)
+      if (terminal.kind === 'lost') throw new IndeterminateError('user_process_lost')
+      const audit = this.processes.audit(id)
+      if (terminal.code !== 0 || terminal.signal !== null) throw new ToolFailure('user_process_failed', audit.outputs, audit.records)
       return Object.freeze({
-        result: { parts: active.outputs.map((block) => ({ kind: 'block', block })) },
-        attachments: Object.freeze([...active.records]),
+        result: { parts: audit.outputs.map((block) => ({ kind: 'block', block })) },
+        attachments: audit.records,
       })
     } catch (error) {
-      if (signal.aborted) {
-        await active.session.stop().catch(() => undefined)
-        throw new IndeterminateError('user_process_interrupted')
-      }
+      await this.processes.stop(id).catch(() => undefined)
+      if (signal.aborted) throw new IndeterminateError('user_process_interrupted')
       throw error
     } finally {
-      this.active.delete(id)
+      this.processes.release(id)
     }
   }
 
@@ -1173,7 +893,7 @@ export class Machine implements ProcessSink {
     const result = createMessageBlock(decodeMessage({
       role: 'tool_result', call: call.id, status: 'ok', ...effect.result,
     }), this.source, state.tip, effect.attachments)
-    const changes = await this.composeChanges({
+    const changes = composeChanges({
       name: source,
       advance: { expectedTip: state.tip, expectedEpoch: state.epoch, nextTip: result.id, dequeueCount: 0 },
     }, effect.headChanges ?? [])
@@ -1195,21 +915,9 @@ export class Machine implements ProcessSink {
     const blocks: Block[] = []
     let tip = call.id
     const bind = (binding: JsonObject): void => {
-      const record = parseBindingRecord(binding)
-      const target = record.at === undefined
-        ? undefined
-        : 'block' in record.at
-          ? record.at.block
-          : undefined
-      invariant(record.at === undefined || target !== undefined, 'internal_binding_must_pin')
-      const request = createMessageBlock({
-        role: 'tool_call', tool: toolName('sys_bind'), input: binding, targets: target === undefined ? {} : { at: target },
-      }, this.source, tip, target === undefined ? [] : [target])
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result', call: request.id, status: 'ok', binding: record,
-      }), this.source, request.id)
-      blocks.push(request, result)
-      tip = result.id
+      const pair = bindingPair(binding, this.source, tip)
+      blocks.push(...pair.blocks)
+      tip = pair.result.id
     }
     const invoked = decodeMessage(call.payload)
     invariant(invoked.role === 'tool_call', 'invalid_user_call')
@@ -1267,23 +975,9 @@ export class Machine implements ProcessSink {
     })
   }
 
-  private async awaitProcess(session: ProcessSession, signal: AbortSignal): Promise<ProcessTerminal> {
-    if (signal.aborted) throw new BerryError('tool_interrupted')
-    let rejectAbort: ((reason: BerryError) => void) | undefined
-    const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
-    const onAbort = (): void => rejectAbort?.(new BerryError('tool_interrupted'))
-    signal.addEventListener('abort', onAbort, { once: true })
-    try {
-      return await Promise.race([session.settled(), aborted])
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-    }
-  }
-
   private async cancelToolHead(name: HeadName): Promise<void> {
     await this.fence(name).catch(() => undefined)
-    const processes = [...this.active.entries()].filter(([id]) => parseProcessId(id).head === name)
-    await Promise.all(processes.map(([, active]) => active.session.stop().catch(() => undefined)))
+    await this.processes.stopHead(name)
     await this.terminalize(name).catch(() => undefined)
     const snapshot = await this.records.snapshot()
     const head = await this.records.getHead(snapshot, name)
@@ -1293,69 +987,55 @@ export class Machine implements ProcessSink {
     this.aborts.get(name)?.abort()
   }
 
-  private async composeChanges(source: HeadChange, effects: readonly HeadChange[]): Promise<readonly HeadChange[]> {
-    const result = new Map<HeadName, HeadChange>([[source.name, source]])
-    for (const effect of effects) {
-      const prior = result.get(effect.name)
-      if (prior === undefined) {
-        result.set(effect.name, effect)
-        continue
-      }
-      invariant(prior.create === undefined && effect.create === undefined, 'head_change_conflict')
-      invariant(prior.advance === undefined || effect.advance === undefined, 'head_change_conflict')
-      result.set(effect.name, Object.freeze({
-        name: effect.name,
-        ...(prior.advance === undefined ? {} : { advance: prior.advance }),
-        ...(effect.advance === undefined ? {} : { advance: effect.advance }),
-        ...((prior.enqueue?.length ?? 0) + (effect.enqueue?.length ?? 0) === 0
-          ? {}
-          : { enqueue: [...prior.enqueue ?? [], ...effect.enqueue ?? []] }),
-        ...((prior.interrupt === true || effect.interrupt === true) ? { interrupt: true } : {}),
-        ...((prior.close === true || effect.close === true) ? { close: true } : {}),
-      }))
-    }
-    return Object.freeze([...result.values()])
-  }
-
   private async terminalize(name: HeadName): Promise<boolean> {
     const snapshot = await this.records.snapshot()
     const head = await this.records.getHead(snapshot, name)
     if (head === undefined || head.status !== 'open') return false
     const path = await trajectory((id) => this.records.getBlock(snapshot, id), head.tip)
-    const finished = new Set<BlockId>()
-    for (const block of path) {
-      if (block.type !== MESSAGE) continue
-      const message = decodeMessage(block.payload)
-      if (message.role === 'tool_result') finished.add(message.call)
-    }
-    const pending = path.filter((block) => {
-      if (block.type !== MESSAGE) return false
-      const message = decodeMessage(block.payload)
-      return message.role === 'tool_call' && !finished.has(block.id)
-    })
+    const pending = unfinishedCalls(path)
     if (pending.length === 0) return false
-
-    const results: Block[] = []
-    let tip = head.tip
-    for (const callBlock of pending) {
-      const call = decodeMessage(callBlock.payload)
-      invariant(call.role === 'tool_call', 'invalid_tool_call')
-      const uncertain = call.tool === 'sys_exec' || call.tool === 'sys_stdin' || call.tool === 'sys_stop' || this.table.get(call.tool) === undefined
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result',
-        call: callBlock.id,
-        status: uncertain ? 'indeterminate' : 'cancelled',
-        fault: { code: 'interrupted' },
-      }), this.source, tip)
-      results.push(result)
-      tip = result.id
-    }
+    const results = terminalResults(pending, head.tip, this.source, 'interrupted', (tool) => this.uncertain(tool))
     await this.records.commit({
       blocks: results,
       applyRefs: [],
       headChanges: [{
         name,
-        advance: { expectedTip: head.tip, expectedEpoch: head.epoch, nextTip: tip, dequeueCount: 0 },
+        advance: { expectedTip: head.tip, expectedEpoch: head.epoch, nextTip: results.at(-1)!.id, dequeueCount: 0 },
+      }],
+    })
+    return true
+  }
+
+  private async reconcileStop(name: HeadName, exits: ReadonlyMap<ProcessId, BlockId>): Promise<boolean> {
+    const snapshot = await this.records.snapshot()
+    const head = await this.records.getHead(snapshot, name)
+    if (head === undefined || head.status !== 'open') return false
+    const path = await trajectory((id) => this.records.getBlock(snapshot, id), head.tip)
+    const callBlock = unfinishedCalls(path)[0]
+    if (callBlock === undefined) return false
+    const call = decodeMessage(callBlock.payload)
+    if (call.role !== 'tool_call' || call.tool !== 'sys_stop' || call.targets === null || !isRecord(call.input)) return false
+    if (typeof call.input.process !== 'string') return false
+    const process = processIdValue(call.input.process)
+    const exit = exits.get(process)
+    if (exit === undefined) return false
+    const result = createMessageBlock(decodeMessage({
+      role: 'tool_result',
+      call: callBlock.id,
+      status: 'ok',
+      stopped: process,
+    }), this.source, head.tip, [exit])
+    await this.records.commit({
+      blocks: [result],
+      applyRefs: [],
+      headChanges: [{
+        name,
+        advance: {
+          expectedTip: head.tip,
+          expectedEpoch: head.epoch,
+          nextTip: result.id,
+          dequeueCount: 0,
+        },
       }],
     })
     return true
@@ -1375,237 +1055,21 @@ export class Machine implements ProcessSink {
       next = block.parents[0]
     }
     path.reverse()
-    const finished = new Set<BlockId>()
-    for (const block of path) {
-      if (block.type !== MESSAGE) continue
-      const message = decodeMessage(block.payload)
-      if (message.role === 'tool_result') finished.add(message.call)
-    }
-    const pending = path.filter((block) => {
-      if (block.type !== MESSAGE) return false
-      const message = decodeMessage(block.payload)
-      return message.role === 'tool_call' && !finished.has(block.id)
-    })
+    const pending = unfinishedCalls(path)
     if (pending.length === 0) return effect
 
-    const blocks = [...effect.blocks ?? []]
-    let tip = head.tip
-    for (const callBlock of pending) {
-      const call = decodeMessage(callBlock.payload)
-      invariant(call.role === 'tool_call', 'invalid_tool_call')
-      const uncertain = call.tool === 'sys_exec' || call.tool === 'sys_stdin' || call.tool === 'sys_stop' || this.table.get(call.tool) === undefined
-      const result = createMessageBlock(decodeMessage({
-        role: 'tool_result',
-        call: callBlock.id,
-        status: uncertain ? 'indeterminate' : 'cancelled',
-        fault: { code: 'head_closed' },
-      }), this.source, tip)
-      blocks.push(result)
-      tip = result.id
-    }
+    const terminal = terminalResults(pending, head.tip, this.source, 'head_closed', (tool) => this.uncertain(tool))
+    const blocks = [...effect.blocks ?? [], ...terminal]
     const changes = (effect.headChanges ?? []).filter((change) => change.name !== name)
     changes.push({
       name,
-      advance: { expectedTip: head.tip, expectedEpoch: head.epoch, nextTip: tip, dequeueCount: 0 },
+      advance: { expectedTip: head.tip, expectedEpoch: head.epoch, nextTip: terminal.at(-1)!.id, dequeueCount: 0 },
       close: true,
     })
     return Object.freeze({ ...effect, blocks: Object.freeze(blocks), headChanges: Object.freeze(changes) })
   }
 
-  private async materialize(view: StepView, id: BlockId): Promise<Bytes> {
-    const block = await view.requireBlock(id)
-    if (block.type === BLOB) {
-      invariant(isRecord(block.payload) && typeof block.payload.blob === 'string', 'invalid_blob_record')
-      const bytes = await this.blobs.get(blobId(block.payload.blob))
-      invariant(bytes !== undefined && bytes.byteLength === block.payload.size, 'missing_blob')
-      return bytes
-    }
-    invariant(block.type === MESSAGE, 'block_not_materializable')
-    const message = decodeMessage(block.payload)
-    invariant(message.role === 'system' || message.role === 'user' || message.role === 'assistant', 'block_not_materializable')
-    invariant(message.parts.length === 1, 'multipart_not_materializable')
-    const part = message.parts[0]!
-    if (part.kind === 'text') return new TextEncoder().encode(part.text)
-    if (part.kind === 'json') return canonicalBytes(part.value)
-    const target = await view.requireBlock(part.block)
-    invariant(target.type === BLOB, 'nested_message_not_materializable')
-    return this.materialize(view, target.id)
-  }
-
-  private async loadContextTargets(
-    view: StepView,
-    prefix: readonly Block[],
-    selected: readonly Block[],
-    window: readonly Block[],
-    known: Map<BlockId, Block>,
-  ): Promise<void> {
-    const selectedIds = new Set(selected.map((block) => block.id))
-    const queue: Array<Readonly<{ block: Block; expandTargets: boolean }>> = [
-      ...prefix.map((block) => ({ block, expandTargets: true })),
-      ...selected.map((block) => ({ block, expandTargets: false })),
-      ...window.map((block) => ({ block, expandTargets: false })),
-    ]
-    const inspected = new Set<string>()
-    for (let index = 0; index < queue.length; index += 1) {
-      const item = queue[index]!
-      const inspection = `${item.block.id}:${item.expandTargets}`
-      if (inspected.has(inspection) || item.block.type !== MESSAGE) continue
-      inspected.add(inspection)
-      const payload = item.block.payload
-      if (!isRecord(payload) || !Array.isArray(payload.parts)) continue
-      const parts = payload.parts.map(messagePart)
-      for (const part of parts) {
-        if (part.kind !== 'block') continue
-        let target = known.get(part.block)
-        if (target === undefined) {
-          target = await view.requireBlock(part.block)
-          known.set(target.id, target)
-        }
-        if (target.type === MESSAGE && (item.expandTargets || selectedIds.has(target.id))) {
-          queue.push({ block: target, expandTargets: false })
-        }
-      }
-    }
-  }
-
-  private async selectMedia(
-    view: StepView,
-    selected: readonly Block[],
-    prefix: readonly Block[],
-    path: readonly Block[],
-  ): Promise<ReadonlyMap<BlockId, LlmMedia>> {
-    const media = new Map<BlockId, LlmMedia>()
-    const hydrate = async (block: Block, inspectMessage: boolean): Promise<void> => {
-      if (block.type === BLOB) {
-        if (media.has(block.id)) return
-        const record = decodeBlobRecord(block.payload)
-        const bytes = await this.blobs.get(record.blob)
-        invariant(bytes !== undefined, 'missing_blob', record.blob)
-        invariant(bytes.byteLength === record.size && createBlobId(bytes) === record.blob, 'blob_mismatch')
-        media.set(block.id, Object.freeze({
-          kind: 'media',
-          block: block.id,
-          blob: record.blob,
-          mediaType: record.mediaType,
-          size: record.size,
-          bytes: copyBytes(bytes),
-        }))
-        return
-      }
-      if (!inspectMessage || block.type !== MESSAGE) return
-      const message = decodeMessage(block.payload)
-      if (message.role !== 'system' && message.role !== 'user' && message.role !== 'assistant') return
-      for (const part of message.parts) {
-        if (part.kind !== 'block') continue
-        const target = await view.requireBlock(part.block)
-        if (target.type === BLOB) await hydrate(target, false)
-      }
-    }
-
-    for (const block of selected) await hydrate(block, true)
-    for (const block of prefix) await hydrate(block, true)
-
-    let lastAssistant = -1
-    for (let index = 0; index < path.length; index += 1) {
-      const block = path[index]!
-      if (block.type === MESSAGE && isRecord(block.payload) && block.payload.role === 'assistant') lastAssistant = index
-    }
-    for (const block of path.slice(lastAssistant + 1)) {
-      if (block.type !== MESSAGE || !isRecord(block.payload) || block.payload.role !== 'tool_result' || block.payload.status !== 'ok') continue
-      invariant(typeof block.payload.call === 'string', 'invalid_tool_result')
-      const callBlock = await view.requireBlock(blockId(block.payload.call))
-      const call = decodeMessage(callBlock.payload)
-      if (call.role !== 'tool_call' || call.tool !== 'sys_read' || !Array.isArray(block.payload.parts) || block.payload.parts.length !== 1) continue
-      const part = block.payload.parts[0]
-      if (!isRecord(part) || part.kind !== 'block' || typeof part.block !== 'string') continue
-      const target = await view.requireBlock(blockId(part.block))
-      if (target.type === BLOB) await hydrate(target, false)
-    }
-    return media
-  }
-
-  private async programBytes(view: StepView, block: Block): Promise<Bytes> {
-    const execution = projectExecution(block)
-    if (execution.kind === 'invalid') throw new BerryError(execution.fault.code, execution.fault.detail)
-    invariant(execution.kind === 'computer', 'block_not_executable', {
-      block: block.id,
-      expected: 'blob or one text part beginning #!, directly or in one Markdown fence',
-      actual: execution.kind,
-    })
-    return execution.text === undefined
-      ? this.materialize(view, block.id)
-      : new TextEncoder().encode(execution.text)
-  }
-
-  private async startProcess(
-    head: HeadName,
-    call: BlockId,
-    program: Bytes,
-    args: readonly string[],
-    persistent: boolean,
-  ): Promise<ProcessId> {
-    invariant(this.computer !== undefined, 'computer_unavailable')
-    const id = processId(head, call)
-    invariant(!this.active.has(id), 'process_already_active')
-    const lifetime = new AbortController()
-    const process = await this.computer.exec(id, program, args, lifetime.signal)
-    const records: BlockId[] = []
-    const outputs: BlockId[] = []
-    const sink: ProcessSink = persistent ? this : {
-      frame: async (processId, frame) => {
-        const prepared = await this.framePart(frame)
-        const record = createProcessBlock({ process: processId, event: frame.stream, part: prepared.part }, this.source)
-        await this.records.commit({ blocks: [...prepared.blocks, record], applyRefs: [], headChanges: [] })
-        records.push(record.id)
-        outputs.push(prepared.blocks[0]?.id ?? record.id)
-      },
-      terminal: async (processId, event) => {
-        const record = createProcessBlock(event.kind === 'lost'
-          ? { process: processId, event: 'lost' }
-          : { process: processId, event: 'exit', code: event.code, signal: event.signal }, this.source)
-        await this.records.commit({ blocks: [record], applyRefs: [], headChanges: [] })
-        records.push(record.id)
-        outputs.push(record.id)
-        if (persistent) this.active.delete(processId)
-      },
-    }
-    const session = new ProcessSession(id, process, sink, this.bridge?.(id), this.processGraceMs)
-    this.active.set(id, { session, process, persistent, records, outputs, ready: false })
-    return id
-  }
-
-  private async writeProcess(id: ProcessId, bytes: Bytes, signal: AbortSignal): Promise<number> {
-    const active = this.active.get(id)
-    invariant(active !== undefined, 'process_unavailable')
-    return active.session.write(bytes, signal)
-  }
-
-  private async stopProcess(id: ProcessId): Promise<void> {
-    const active = this.active.get(id)
-    invariant(active !== undefined, 'process_unavailable')
-    await active.session.stop()
-  }
-
-  private hasActiveForHead(head: HeadName): boolean {
-    return [...this.active.keys()].some((id) => parseProcessId(id).head === head)
-  }
-
-  private async framePart(frame: ProcessFrame): Promise<Readonly<{ part: MessagePart; blocks: readonly Block[] }>> {
-    if (frame.part.kind === 'text') return Object.freeze({ part: Object.freeze({ kind: 'text', text: frame.part.text }), blocks: [] })
-    if (frame.part.kind === 'json') return Object.freeze({ part: Object.freeze({ kind: 'json', value: json(frame.part.value) }), blocks: [] })
-    const id = await this.blobs.put(frame.part.bytes)
-    const descriptor = createBlobBlock(id, 'application/octet-stream', frame.part.bytes.byteLength, this.source)
-    return Object.freeze({ part: Object.freeze({ kind: 'block', block: descriptor.id }), blocks: [descriptor] })
-  }
-
-  private async commitProcess(active: ActiveProcess, record: Block, descriptors: readonly Block[] = []): Promise<void> {
-    const source = parseProcessId((record.payload as { process: ProcessId }).process)
-    await this.records.commit({
-      blocks: [...descriptors, record],
-      applyRefs: [],
-      headChanges: active.persistent ? [{ name: source.head, enqueue: [record.id] }] : [],
-    })
-    active.records.push(record.id)
-    if (active.persistent && active.ready) this.schedule(source.head)
+  private uncertain(tool: ToolName): boolean {
+    return tool === 'sys_exec' || tool === 'sys_stdin' || tool === 'sys_stop' || this.table.get(tool) === undefined
   }
 }

@@ -60,6 +60,10 @@ try {
     && isRecord(entry.message.input)
     && entry.message.input.key === `tools/${createdTool}`)
   const bindResult = bindCall === undefined ? undefined : results.find((entry) => entry.message.call === bindCall.block.id)
+  const descriptor = bindCall !== undefined && isRecord(bindCall.message.input)
+    && isRecord(bindCall.message.input.value) && isRecord(bindCall.message.input.value.input)
+    ? bindCall.message.input.value.input
+    : undefined
   const implementationId = bindCall?.message.targets?.at
   const implementationBlock = implementationId === undefined ? undefined : await machine.readBlock(implementationId)
   const implementationMessage = implementationBlock?.type === MESSAGE ? decodeMessage(implementationBlock.payload) : undefined
@@ -106,6 +110,12 @@ try {
     implementation_targets_serper: program?.toLowerCase().includes('google.serper.dev') === true,
     implementation_does_not_embed_key: program !== undefined && !program.includes(serperKey),
     model_named_implementation_with_ref: refCall !== undefined && refResult?.message.status === 'ok',
+    tool_schema_preserves_required_fields: descriptor !== undefined
+      && Array.isArray(descriptor.required)
+      && descriptor.required.length > 0
+      && descriptor.required.every((field) => typeof field === 'string'
+        && isRecord(descriptor.properties)
+        && Object.hasOwn(descriptor.properties, field)),
     verification_precedes_completion_message: bindResultIndex >= 0
       && testCallIndex > bindResultIndex
       && prematureCompletion === undefined,
@@ -118,6 +128,11 @@ try {
     search_stdout_contains_result_url: containsUrl(response),
     search_stdout_contains_query_data: containsQuery(response, testCall?.message.input),
     projection_has_no_faults: projection.faults.length === 0,
+    trajectory_has_no_terminal_faults: results.every((entry) => entry.message.status === 'ok'),
+    verification_has_no_duplicate_external_preflight: !calls.some((entry) => entry.message.tool === 'bash'
+      && isRecord(entry.message.input)
+      && typeof entry.message.input.command === 'string'
+      && /SERPER_API_KEY|google\.serper\.dev/i.test(entry.message.input.command)),
     scheduler_has_no_runtime_faults: !events.some((event) => event.kind === 'fault'),
     scheduler_returns_idle: lastEvent?.kind === 'status' && lastEvent.status === 'idle',
     head_reaches_final_assistant: finalMessage?.role === 'assistant'

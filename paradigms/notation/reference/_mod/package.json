@@ -1,0 +1,17 @@
+{
+  "name": "@paradigms/module-demo",
+  "private": true,
+  "type": "module",
+  "description": "A package boundary that exists only so 07-modules.js can demonstrate subpath imports and export maps against a real resolver.",
+  "imports": {
+    "#internal": "./internal.js",
+    "#platform": {
+      "node": "./internal.js",
+      "default": "./internal.js"
+    }
+  },
+  "exports": {
+    ".": "./exports.js",
+    "./cycle": "./cycle-a.js"
+  }
+}

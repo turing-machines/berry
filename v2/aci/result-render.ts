@@ -1,5 +1,5 @@
 import { MESSAGE, type Block, type BlockId } from '../core/block.ts'
-import { isRecord, type JsonValue } from '../core/codec.ts'
+import { isRecord, type JsonObject, type JsonValue } from '../core/codec.ts'
 import { decodeMessage, type ToolResult } from '../core/message.ts'
 import { projectExecution } from './program.ts'
 
@@ -19,9 +19,16 @@ export function renderResult(result: ToolResult, input?: ResultInput): JsonValue
     ...(result.parts === undefined ? {} : { parts: result.parts }),
   }
   const { role: _role, call: _call, status: _status, ...postcondition } = result
-  const projection = message?.role === 'tool_call' && input !== undefined
+  const target = message?.role === 'tool_call' && input !== undefined
     ? projectPostcondition(message, postcondition, input)
     : undefined
+  const addresses = projectAddresses(postcondition)
+  const projection = target === undefined && addresses === undefined
+    ? undefined
+    : {
+        ...(target === undefined ? {} : target),
+        ...(addresses === undefined ? {} : addresses),
+      }
   return {
     call: result.call,
     status: 'ok',
@@ -30,11 +37,24 @@ export function renderResult(result: ToolResult, input?: ResultInput): JsonValue
   }
 }
 
+function projectAddresses(postcondition: Readonly<Record<string, JsonValue>>): JsonObject | undefined {
+  if (!Array.isArray(postcondition.parts)) return undefined
+  const addresses = postcondition.parts.flatMap((part) => isRecord(part) && part.kind === 'block'
+    && typeof part.block === 'string'
+    ? [{ block: part.block }]
+    : [])
+  if (addresses.length === 0) return undefined
+  return {
+    addresses,
+    instruction: 'To pass one returned block to a BlockAddress field, copy one address object exactly, including its block value.',
+  }
+}
+
 function projectPostcondition(
   call: Extract<ReturnType<typeof decodeMessage>, { role: 'tool_call' }>,
   postcondition: Readonly<Record<string, JsonValue>>,
   input: ResultInput,
-): JsonValue | undefined {
+): JsonObject | undefined {
   if (call.targets === null) return undefined
   if (call.tool === 'sys_ref' && isRecord(postcondition.ref) && postcondition.ref.block === null) {
     return {

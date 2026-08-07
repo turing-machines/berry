@@ -1780,6 +1780,7 @@ Machine-domain stateful classes:
 ```text
 Machine        controls scheduling and coordinates Steps
 Head           validates transitions over one captured HeadState
+ProcessManager owns the active ProcessId registry and admits process records
 ProcessSession controls one active Computer process and its ordered event drain
 ```
 
@@ -1819,19 +1820,20 @@ lookup tables and mutable collection exposure are forbidden.
 | Systool dispatch entry, visible contract and handler | Machine SystoolTable entry | Machine command boundary |
 | Systool authority and secrets | composition | host configuration |
 | Active Step and AbortSignal | Machine runtime | Machine scheduler, fenced by persisted epoch |
-| Active ProcessId lookup | Machine active-session map | Machine |
+| Active ProcessId lookup | ProcessManager active-session map | ProcessManager |
 | Process launch call and Head | canonical `ProcessId` | Core process codec |
 | Active process lifecycle and stdin | ProcessSession | ProcessSession |
+| Process record admission | ProcessManager | ProcessManager |
 | Uncommitted process framing | ProcessBridge buffer | ProcessBridge |
 | Persistent process output order | launching Head FIFO | Machine process coordination |
 | Tool process output order | terminal `tool_result.parts` | Machine call coordinator |
 
 Snapshots, indexes, projections and provider renderings are derived views. They
 may be cached but never edited as independent state. StepView is one such
-projection over a snapshot and the Step's own committed facts. Machine's private
-active-session map is ephemeral owned state, not an ambient lookup table; its
-entries follow ProcessSession creation and closure. An adapter translates or
-persists; it does not define domain policy.
+projection over a snapshot and the Step's own committed facts. ProcessManager's
+private active-session map is ephemeral owned state, not an ambient lookup
+table; its entries follow ProcessSession creation and closure. An adapter
+translates or persists; it does not define domain policy.
 
 ## 15. Project structure
 
@@ -1853,10 +1855,15 @@ v2/
     fault.ts
 
   machine/
+    binding-pair.ts
+    block-reader.ts
+    changes.ts
+    history.ts
     machine.ts
-    step.ts
     tool-call.ts
+    process-manager.ts
     process-session.ts
+    seeder.ts
     systool-table.ts
     systools/
       read.ts

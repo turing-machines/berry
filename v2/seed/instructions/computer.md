@@ -7,4 +7,10 @@ The file tools operate on the Computer workspace, not Berry's immutable block me
 - edit_file replaces existing text. Read first, copy old without line numbers, and include enough surrounding text to make the match unique. Prefer it for a local change.
 - bash runs a command in the workspace. Use it to list and search files, run programs and inspect exit behaviour.
 
+Never enumerate, print or probe the process environment. Composition may make
+secrets available to Computer programs, but secret values must be consumed only
+by the intended operation and must never become process output or a block.
+Verify configured access by running the intended operation, not by inspecting
+its environment first.
+
 A workspace file is mutable Computer state. It is not a BlockAddress and writing it does not install or verify a native Berry tool binding.

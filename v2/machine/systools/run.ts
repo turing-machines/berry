@@ -1,6 +1,7 @@
 import { bindingKey, headName, MESSAGE, toolName } from '../../core/block.ts'
 import { invariant } from '../../core/fault.ts'
-import { createMessageBlock, decodeMessage } from '../../core/message.ts'
+import { decodeMessage } from '../../core/message.ts'
+import { bindingPair } from '../binding-pair.ts'
 import type { SystoolEntry } from '../systool-table.ts'
 import { ADDRESS_SCHEMA, inputObject, inputSchema, pin } from './shared.ts'
 
@@ -43,41 +44,25 @@ export const runTool: SystoolEntry = Object.freeze({
       : headName(input.name as string)
     invariant(await context.headState(name) === undefined, 'head_name_used')
 
-    const entryCall = createMessageBlock({
-      role: 'tool_call',
-      tool: toolName('sys_bind'),
-      input: { key: bindingKey('prefix/task/entry'), at: { block: entry.id } },
-      targets: { at: entry.id },
+    const entryPair = bindingPair({
+      key: bindingKey('prefix/task/entry'),
+      at: { block: entry.id },
     }, context.provenance, context.call.id)
-    const entryResult = createMessageBlock(decodeMessage({
-      role: 'tool_result',
-      call: entryCall.id,
-      status: 'ok',
-      binding: { key: bindingKey('prefix/task/entry'), at: { block: entry.id } },
-    }), context.provenance, entryCall.id)
-    const floorCall = createMessageBlock({
-      role: 'tool_call',
-      tool: toolName('sys_bind'),
-      input: { key: bindingKey('window/after'), at: { block: entryResult.id } },
-      targets: { at: entryResult.id },
-    }, context.provenance, entryResult.id)
-    const floorResult = createMessageBlock(decodeMessage({
-      role: 'tool_result',
-      call: floorCall.id,
-      status: 'ok',
-      binding: { key: bindingKey('window/after'), at: { block: entryResult.id } },
-    }), context.provenance, floorCall.id)
+    const floorPair = bindingPair({
+      key: bindingKey('window/after'),
+      at: { block: entryPair.result.id },
+    }, context.provenance, entryPair.result.id)
 
     const create = {
       name,
-      tip: floorResult.id,
+      tip: floorPair.result.id,
       epoch: 0,
       status: 'open' as const,
       inputQueue: context.targets.input === undefined ? [] : [context.targets.input],
     }
     return Object.freeze({
       result: { head: name },
-      blocks: [entryCall, entryResult, floorCall, floorResult],
+      blocks: [...entryPair.blocks, ...floorPair.blocks],
       headChanges: [{
         name,
         create,

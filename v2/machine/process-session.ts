@@ -59,13 +59,16 @@ export class ProcessSession {
       return
     }
     if (this.stdinOpen) {
-      await this.closeInput()
+      await this.closeInput().catch(() => undefined)
     }
     const timeout = Symbol('timeout')
+    let timer: ReturnType<typeof setTimeout> | undefined
     const terminal = await Promise.race([
       this.done,
-      new Promise<typeof timeout>((resolve) => setTimeout(() => resolve(timeout), this.graceMs)),
-    ])
+      new Promise<typeof timeout>((resolve) => { timer = setTimeout(() => resolve(timeout), this.graceMs) }),
+    ]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    })
     if (terminal === timeout) {
       await this.process.stop()
       await this.done

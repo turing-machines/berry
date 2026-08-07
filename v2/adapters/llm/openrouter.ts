@@ -30,10 +30,11 @@ export class OpenRouter implements Llm {
     const minimax = config.model.model.toLowerCase().includes('minimax')
     const params = isRecord(config.params) ? config.params : {}
     const defaults = minimax
-      ? { temperature: 0.3, max_tokens: 16_000, reasoning: { exclude: true } }
+      ? { temperature: 0.3, max_tokens: 16_000, reasoning: { exclude: true }, parallel_tool_calls: false }
       : {}
     const deadline = AbortSignal.timeout(this.timeoutMs)
     const requestSignal = AbortSignal.any([signal, deadline])
+    const schemas = toolSchemas(context.tools)
     try {
       const response = await fetch(this.endpoint, {
         method: 'POST',
@@ -46,7 +47,7 @@ export class OpenRouter implements Llm {
         body: JSON.stringify({
           model: config.model.model,
           messages: providerMessages(context.messages),
-          tools: providerTools(context.tools),
+          tools: providerTools(context.tools, minimax),
           stream: true,
           ...defaults,
           ...params,
@@ -114,7 +115,11 @@ export class OpenRouter implements Llm {
       for (const call of [...calls.entries()].sort(([left], [right]) => left - right).map(([, call]) => call)) {
         invariant(call.started, 'tool_without_name')
         if (minimax && call.input.length > 0) {
-          yield { kind: 'tool_input', id: call.id, fragment: canonicalJson(normalizeMinimax(parseJson(call.input))) }
+          yield {
+            kind: 'tool_input',
+            id: call.id,
+            fragment: canonicalJson(normalizeMinimax(parseJson(call.input), schemas.get(call.name))),
+          }
         }
         yield { kind: 'tool_end', id: call.id }
       }
@@ -125,18 +130,248 @@ export class OpenRouter implements Llm {
   }
 }
 
-function normalizeMinimax(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(normalizeMinimax)
+function normalizeMinimax(value: JsonValue, schema?: JsonValue): JsonValue {
+  const address = addressSchema(schema)
+  if (address !== undefined && isRecord(value) && typeof value.kind === 'string') {
+    if (value.kind === 'null' && address.nullable) return null
+    if ((value.kind === 'block' || value.kind === 'ref') && typeof value.value === 'string') {
+      return { [value.kind]: value.value }
+    }
+  }
+  const scalar = normalizeScalar(value, schema)
+  if (scalar !== value) return scalar
+  if (itemEnvelope(value) && arraySchema(schema) !== undefined) {
+    const selected = arraySchema(schema)!
+    return itemValues(value).map((item) => normalizeMinimax(item, selected.items))
+  }
+  if (Array.isArray(value)) {
+    const selected = arraySchema(schema)
+    return value.map((item) => normalizeMinimax(item, selected?.items))
+  }
   if (!isRecord(value)) return value
   const keys = Object.keys(value)
   if (keys.length === 1 && keys[0] === '$text' && typeof value.$text === 'string') {
     try {
-      return normalizeMinimax(parseJson(value.$text))
+      return normalizeMinimax(parseJson(value.$text), schema)
     } catch {
       return value
     }
   }
-  return json(Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, normalizeMinimax(nested)])))
+  if (looksLikeSchema(value)) return normalizeSchema(value)
+  return json(Object.fromEntries(Object.entries(value).map(([key, nested]) => [
+    key,
+    normalizeMinimax(nested, propertySchema(schema, key)),
+  ])))
+}
+
+const SCHEMA_ARRAYS = new Set(['allOf', 'anyOf', 'enum', 'examples', 'oneOf', 'prefixItems', 'required'])
+const SCHEMA_MAPS = new Set(['$defs', 'definitions', 'dependentSchemas', 'patternProperties', 'properties'])
+const SCHEMA_VALUES = new Set([
+  'additionalProperties', 'contains', 'else', 'if', 'items', 'not', 'propertyNames', 'then', 'unevaluatedItems',
+  'unevaluatedProperties',
+])
+const SCHEMA_BOOLEANS = new Set(['deprecated', 'readOnly', 'uniqueItems', 'writeOnly'])
+const SCHEMA_NUMBERS = new Set([
+  'exclusiveMaximum', 'exclusiveMinimum', 'maximum', 'maxContains', 'maxItems', 'maxLength', 'maxProperties',
+  'minimum', 'minContains', 'minItems', 'minLength', 'minProperties', 'multipleOf',
+])
+
+function normalizeSchema(value: Readonly<Record<string, JsonValue>>): JsonValue {
+  const output: Record<string, JsonValue> = {}
+  for (const [key, nested] of Object.entries(value)) {
+    if (SCHEMA_ARRAYS.has(key)) {
+      const items = itemEnvelope(nested) ? itemValues(nested) : Array.isArray(nested) ? nested : undefined
+      if (items !== undefined) {
+        output[key] = items.map((item) => key === 'enum' || key === 'examples'
+          ? normalizeMinimax(item, value)
+          : normalizeMinimax(item))
+        continue
+      }
+    }
+    if (key === 'type' && itemEnvelope(nested)) {
+      output[key] = itemValues(nested).map((item) => normalizeMinimax(item))
+      continue
+    }
+    if (key === 'dependentRequired' && isRecord(nested)) {
+      output[key] = json(Object.fromEntries(Object.entries(nested).map(([name, required]) => [
+        name,
+        itemEnvelope(required)
+          ? itemValues(required).map((item) => normalizeMinimax(item))
+          : normalizeMinimax(required),
+      ])))
+      continue
+    }
+    if ((key === 'additionalProperties' || key === 'unevaluatedItems' || key === 'unevaluatedProperties')
+      && (nested === 'true' || nested === 'false')) {
+      output[key] = nested === 'true'
+      continue
+    }
+    if (SCHEMA_BOOLEANS.has(key) && (nested === 'true' || nested === 'false')) {
+      output[key] = nested === 'true'
+      continue
+    }
+    if (SCHEMA_NUMBERS.has(key) && typeof nested === 'string') {
+      const parsed = Number(nested)
+      output[key] = nested.trim().length > 0 && Number.isFinite(parsed) ? parsed : nested
+      continue
+    }
+    if (SCHEMA_MAPS.has(key) && isRecord(nested)) {
+      const normalized = normalizeMinimax(nested)
+      output[key] = isRecord(normalized)
+        ? json(Object.fromEntries(Object.entries(normalized).map(([name, child]) => [name, normalizeMinimax(child)])))
+        : normalized
+      continue
+    }
+    output[key] = key === 'const' || key === 'default'
+      ? normalizeMinimax(nested, value)
+      : normalizeMinimax(nested)
+  }
+  return json(output)
+}
+
+function itemEnvelope(value: JsonValue): value is Readonly<{ item: JsonValue }> {
+  return isRecord(value) && Object.keys(value).length === 1 && Object.hasOwn(value, 'item')
+}
+
+function itemValues(value: Readonly<{ item: JsonValue }>): readonly JsonValue[] {
+  let nested = value.item
+  while (itemEnvelope(nested)) nested = nested.item
+  return Array.isArray(nested) ? nested : [nested]
+}
+
+function looksLikeSchema(value: Readonly<Record<string, JsonValue>>): boolean {
+  if (typeof value.$ref === 'string' || typeof value.$schema === 'string') return true
+  if (typeof value.type === 'string' && ['array', 'boolean', 'integer', 'null', 'number', 'object', 'string'].includes(value.type)) return true
+  return [...SCHEMA_ARRAYS, ...SCHEMA_MAPS, ...SCHEMA_VALUES, ...SCHEMA_BOOLEANS, ...SCHEMA_NUMBERS]
+    .some((key) => Object.hasOwn(value, key))
+}
+
+function arraySchema(value: JsonValue | undefined): Readonly<Record<string, JsonValue>> | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.type === 'array') return value
+  for (const keyword of ['allOf', 'anyOf', 'oneOf'] as const) {
+    if (!Array.isArray(value[keyword])) continue
+    const selected = value[keyword].find((candidate) => isRecord(candidate) && candidate.type === 'array')
+    if (isRecord(selected)) return selected as Readonly<Record<string, JsonValue>>
+  }
+  return undefined
+}
+
+function normalizeScalar(value: JsonValue, schema: JsonValue | undefined): JsonValue {
+  if (typeof value !== 'string' || !isRecord(schema)) return value
+  const types = schemaTypes(schema)
+  if (types.has('boolean') && (value === 'true' || value === 'false')) return value === 'true'
+  if (types.has('null') && value === 'null') return null
+  if (types.has('integer') && /^-?(?:0|[1-9]\d*)$/.test(value)) {
+    const parsed = Number(value)
+    if (Number.isSafeInteger(parsed)) return parsed
+  }
+  if (types.has('number') && value.trim().length > 0) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return value
+}
+
+function schemaTypes(schema: Readonly<Record<string, JsonValue>>): ReadonlySet<string> {
+  const types = new Set<string>()
+  if (typeof schema.type === 'string') types.add(schema.type)
+  if (Array.isArray(schema.type)) for (const type of schema.type) if (typeof type === 'string') types.add(type)
+  for (const keyword of ['allOf', 'anyOf', 'oneOf'] as const) {
+    if (!Array.isArray(schema[keyword])) continue
+    for (const candidate of schema[keyword]) {
+      if (!isRecord(candidate)) continue
+      for (const type of schemaTypes(candidate as Readonly<Record<string, JsonValue>>)) types.add(type)
+    }
+  }
+  return types
+}
+
+function propertySchema(schema: JsonValue | undefined, key: string): JsonValue | undefined {
+  if (!isRecord(schema)) return undefined
+  if (isRecord(schema.properties) && Object.hasOwn(schema.properties, key)) return schema.properties[key]
+  for (const keyword of ['allOf', 'anyOf', 'oneOf'] as const) {
+    if (!Array.isArray(schema[keyword])) continue
+    for (const candidate of schema[keyword]) {
+      const nested = propertySchema(candidate, key)
+      if (nested !== undefined) return nested
+    }
+  }
+  return undefined
+}
+
+function toolSchemas(tools: readonly JsonValue[]): ReadonlyMap<string, JsonValue> {
+  const schemas = new Map<string, JsonValue>()
+  for (const tool of tools) {
+    if (!isRecord(tool) || typeof tool.name !== 'string') continue
+    const schema = isRecord(tool.input) ? tool.input : isRecord(tool.parameters) ? tool.parameters : undefined
+    if (schema !== undefined) schemas.set(tool.name, schema)
+  }
+  return schemas
+}
+
+type AddressSchema = Readonly<{
+  description?: string
+  nullable: boolean
+}>
+
+function addressSchema(value: JsonValue | undefined): AddressSchema | undefined {
+  if (!isRecord(value)) return undefined
+  if (isAddressObject(value)) {
+    return Object.freeze({
+      ...(typeof value.description === 'string' ? { description: value.description } : {}),
+      nullable: false,
+    })
+  }
+  const variants = Array.isArray(value.oneOf) ? value.oneOf : Array.isArray(value.anyOf) ? value.anyOf : undefined
+  if (variants === undefined) return undefined
+  const address = variants.find((variant) => isAddressObject(variant))
+  const nullable = variants.some((variant) => isRecord(variant) && variant.type === 'null')
+  if (!isRecord(address) || !nullable) return undefined
+  return Object.freeze({
+    ...(typeof value.description === 'string'
+      ? { description: value.description }
+      : typeof address.description === 'string'
+        ? { description: address.description }
+        : {}),
+    nullable: true,
+  })
+}
+
+function isAddressObject(value: JsonValue): boolean {
+  if (!isRecord(value) || value.type !== 'object' || !isRecord(value.properties)) return false
+  const fields = Object.keys(value.properties).sort()
+  return fields.length === 2
+    && fields[0] === 'block'
+    && fields[1] === 'ref'
+    && isRecord(value.properties.block)
+    && value.properties.block.type === 'string'
+    && isRecord(value.properties.ref)
+    && value.properties.ref.type === 'string'
+    && value.additionalProperties === false
+}
+
+function minimaxSchema(value: JsonValue): JsonValue {
+  const address = addressSchema(value)
+  if (address !== undefined) {
+    const kinds = address.nullable ? ['block', 'ref', 'null'] : ['block', 'ref']
+    return {
+      type: 'object',
+      description: [
+        address.description ?? 'Berry BlockAddress.',
+        'MiniMax wire form: kind block uses an exact BlockId; kind ref uses a RefName; kind null clears the address and uses an empty value.',
+      ].join(' '),
+      properties: {
+        kind: { type: 'string', enum: kinds },
+        value: { type: 'string', description: 'Exact BlockId, RefName, or an empty string when kind is null.' },
+      },
+      required: ['kind', 'value'],
+      additionalProperties: false,
+    }
+  }
+  if (Array.isArray(value)) return value.map(minimaxSchema)
+  if (!isRecord(value)) return value
+  return json(Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, minimaxSchema(nested)])))
 }
 
 function stripOpeningLines(text: string): string {
@@ -175,7 +410,7 @@ function providerMessages(messages: readonly LlmContextMessage[]): JsonValue[] {
       })),
     })
     for (const { call, result } of answered) {
-      output.push({ role: 'tool', tool_call_id: call.call, content: providerContent(withoutCall(result)) })
+      output.push({ role: 'tool', tool_call_id: call.call, content: providerResult(withoutCall(result)) })
     }
   }
 
@@ -213,6 +448,30 @@ function providerContent(content: LlmContent): JsonValue {
     return parts[0].text
   }
   return parts
+}
+
+function providerResult(content: LlmContent): JsonValue {
+  const media: LlmMedia[] = []
+  const visible = resultJson(content, media)
+  const text = { type: 'text', text: canonicalJson(visible) }
+  return media.length === 0 ? text.text : [text, ...media.map(providerMedia)]
+}
+
+function resultJson(content: LlmContent, media: LlmMedia[]): JsonValue {
+  if (isMedia(content)) {
+    media.push(content)
+    return {
+      kind: 'media',
+      block: content.block,
+      blob: content.blob,
+      mediaType: content.mediaType,
+      size: content.size,
+    }
+  }
+  if (content === null || typeof content === 'string' || typeof content === 'boolean' || typeof content === 'number') return content
+  if (Array.isArray(content)) return content.map((value) => resultJson(value, media))
+  invariant(isRecord(content), 'invalid_llm_content')
+  return Object.fromEntries(Object.entries(content).map(([key, value]) => [key, resultJson(value as LlmContent, media)]))
 }
 
 function providerParts(content: LlmContent): JsonValue[] {
@@ -258,7 +517,7 @@ function toJson(content: LlmContent): JsonValue {
   return Object.fromEntries(Object.entries(content).map(([key, value]) => [key, toJson(value as LlmContent)]))
 }
 
-function providerTools(tools: readonly JsonValue[]): JsonValue[] {
+function providerTools(tools: readonly JsonValue[], minimax: boolean): JsonValue[] {
   return tools.map((value) => {
     invariant(isRecord(value) && typeof value.name === 'string', 'invalid_tool_descriptor')
     const parameters = isRecord(value.input) ? value.input : isRecord(value.parameters) ? value.parameters : { type: 'object' }
@@ -267,7 +526,7 @@ function providerTools(tools: readonly JsonValue[]): JsonValue[] {
       function: {
         name: value.name,
         description: typeof value.description === 'string' ? value.description : '',
-        parameters,
+        parameters: minimax ? minimaxSchema(parameters) : parameters,
       },
     }
   })

@@ -8,7 +8,7 @@ import { FileBlobs } from '../../adapters/storage/file-blobs.ts'
 import { FileRecords } from '../../adapters/storage/file-records.ts'
 import { provenance, toolName } from '../../core/block.ts'
 import { createMessageBlock, decodeMessage } from '../../core/message.ts'
-import { processId } from '../../core/process.ts'
+import { createProcessBlock, processId } from '../../core/process.ts'
 import { Machine } from '../../machine/machine.ts'
 import type { Computer, Process } from '../../ports/computer.ts'
 import type { Llm, LlmContext, LlmEvent } from '../../ports/llm.ts'
@@ -47,6 +47,47 @@ test('recovery terminalizes a committed pure call before any later LLM pass', as
     const result = decodeMessage((await recovered.records.getBlock(after, tip))!.payload)
     assert.equal(result.role, 'tool_result')
     if (result.role === 'tool_result') assert.equal(result.status, 'cancelled')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('recovery preserves the exact fault of an inert call that failed admission', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'berry-v2-recover-inert-call-'))
+  try {
+    const file = join(dir, 'records.jsonl')
+    const records = new FileRecords(file)
+    const machine = new Machine({ records, blobs: new FileBlobs(join(dir, 'blobs')), llm: new EmptyLlm() })
+    const root = await machine.boot({ system: 'test', llm: { model: { provider: 'test', model: 'empty' } } })
+    const snapshot = await records.snapshot()
+    const head = (await records.getHead(snapshot, root))!
+    const call = createMessageBlock({
+      role: 'tool_call',
+      tool: toolName('missing'),
+      input: { value: 1 },
+      targets: null,
+      fault: { code: 'tool_unavailable', detail: { tool: 'missing' } },
+    }, provenance('llm', {}), head.tip)
+    await records.commit({
+      blocks: [call],
+      applyRefs: [],
+      headChanges: [{ name: root, advance: { expectedTip: head.tip, expectedEpoch: head.epoch, nextTip: call.id, dequeueCount: 0 } }],
+    })
+
+    const recovered = new Machine({
+      records: new FileRecords(file),
+      blobs: new FileBlobs(join(dir, 'blobs')),
+      llm: new EmptyLlm(),
+    })
+    await recovered.recover()
+    await recovered.settled()
+
+    const after = await recovered.records.snapshot()
+    const tip = (await recovered.records.getHead(after, root))!.tip
+    const result = decodeMessage((await recovered.records.getBlock(after, tip))!.payload)
+    if (result.role !== 'tool_result' || result.status === 'ok') assert.fail('expected failed tool result')
+    assert.equal(result.status, 'fault')
+    assert.deepEqual(result.fault, { code: 'tool_unavailable', detail: { tool: 'missing' } })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -131,6 +172,60 @@ test('recovery records lost for an unrecoverable persistent process and never fa
     const terminal = (await recovered.records.getBlock(after, queue[0]!))!.payload as { event: string }
     assert.equal(terminal.event, 'lost')
     assert.notEqual(terminal.event, 'exit')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('recovery settles a committed stop from its durable exit without replaying Computer', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'berry-v2-recover-stop-'))
+  try {
+    const file = join(dir, 'records.jsonl')
+    const records = new FileRecords(file)
+    const initial = new Machine({ records, blobs: new FileBlobs(join(dir, 'blobs')), llm: new EmptyLlm() })
+    const root = await initial.boot({ system: 'test', llm: { model: { provider: 'test', model: 'empty' } } })
+    const snapshot = await records.snapshot()
+    const head = (await records.getHead(snapshot, root))!
+    const program = createMessageBlock({
+      role: 'assistant', parts: [{ kind: 'text', text: '#!/bin/sh\nexit 0' }],
+    }, provenance('llm', {}), head.tip)
+    const launch = createMessageBlock({
+      role: 'tool_call', tool: toolName('sys_exec'), input: { at: { block: program.id } }, targets: { at: program.id },
+    }, provenance('llm', {}), program.id)
+    const id = processId(root, launch.id)
+    const launched = createMessageBlock(decodeMessage({
+      role: 'tool_result', call: launch.id, status: 'ok', process: id,
+    }), provenance('machine', {}), launch.id)
+    const stop = createMessageBlock({
+      role: 'tool_call', tool: toolName('sys_stop'), input: { process: id }, targets: {},
+    }, provenance('llm', {}), launched.id)
+    const exit = createProcessBlock({ process: id, event: 'exit', code: 0, signal: null }, provenance('process', {}))
+    await records.commit({
+      blocks: [program, launch, launched, stop, exit],
+      applyRefs: [],
+      headChanges: [{
+        name: root,
+        advance: { expectedTip: head.tip, expectedEpoch: head.epoch, nextTip: stop.id, dequeueCount: 0 },
+        enqueue: [exit.id],
+      }],
+    })
+
+    const computer = new NoReplayComputer()
+    const recovered = new Machine({
+      records: new FileRecords(file),
+      blobs: new FileBlobs(join(dir, 'blobs')),
+      llm: new EmptyLlm(),
+      computer,
+    })
+    await recovered.recover()
+    await recovered.settled()
+
+    const after = await recovered.records.snapshot()
+    const tip = (await recovered.records.getHead(after, root))!.tip
+    const result = decodeMessage((await recovered.records.getBlock(after, tip))!.payload)
+    assert.ok(result.role === 'tool_result' && result.status === 'ok')
+    if (result.role === 'tool_result' && result.status === 'ok') assert.equal(result.stopped, id)
+    assert.equal(computer.execs, 0)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

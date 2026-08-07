@@ -1,0 +1,5 @@
+{
+  "name": "import-attributes-demo",
+  "budgets": { "block": 8000, "depth": 4 },
+  "note": "Imported with `with { type: 'json' }` — the attribute is part of the cache key, and without it Node refuses the import."
+}

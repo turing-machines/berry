@@ -13,6 +13,8 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native'
 
 import { BerryApi, isObject, type Block, type Head, type JsonValue, type LlmConfig, type MessagePart } from './src/api'
@@ -56,6 +58,9 @@ export default function App() {
   const [online, setOnline] = useState(false)
   const [error, setError] = useState<string>()
   const scroll = useRef<ScrollView>(null)
+  const followsTail = useRef(true)
+  const scrollOffset = useRef(0)
+  const placedInitialTail = useRef(false)
   const pendingSequence = useRef(0)
 
   useEffect(() => {
@@ -182,10 +187,34 @@ export default function App() {
     if (activeSource !== undefined && turnComplete(blocks, activeSource)) setActiveSource(undefined)
   }, [activeSource, blocks])
 
+  const trackScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = event.nativeEvent.contentOffset.y
+    const distance = event.nativeEvent.contentSize.height
+      - event.nativeEvent.layoutMeasurement.height
+      - next
+    followsTail.current = followAfterScroll(followsTail.current, scrollOffset.current, next, distance)
+    scrollOffset.current = next
+  }, [])
+
   useEffect(() => {
-    const timer = setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 20)
-    return () => clearTimeout(timer)
-  }, [items, progress, transient])
+    if (placedInitialTail.current || head === undefined || items.length === 0) return
+    placedInitialTail.current = true
+    const frame = requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }))
+    return () => cancelAnimationFrame(frame)
+  }, [head, items.length])
+
+  useEffect(() => {
+    if (!followsTail.current) return
+    const frame = requestAnimationFrame(() => {
+      if (followsTail.current) scroll.current?.scrollToEnd({ animated: false })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [transient])
+
+  const followTail = useCallback(() => {
+    followsTail.current = true
+    requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }))
+  }, [])
 
   const send = useCallback(async () => {
     const text = draft.trim()
@@ -195,6 +224,7 @@ export default function App() {
     setTransient('')
     setSending(true)
     setPending((current) => [...current, { kind: 'message', id: local, role: 'user', parts: [{ kind: 'text', text }], source: undefined }])
+    followTail()
     try {
       const source = await api.message(rootName, [{ kind: 'text', text }])
       setActiveSource(source)
@@ -206,7 +236,7 @@ export default function App() {
     } finally {
       setSending(false)
     }
-  }, [api, draft, sending])
+  }, [api, draft, followTail, sending])
 
   const pickImage = useCallback(async () => {
     if (sending) return
@@ -224,6 +254,7 @@ export default function App() {
       parts: [{ kind: 'local_image', uri: asset.uri }],
       source: undefined,
     }])
+    followTail()
     try {
       const bytes = await (await fetch(asset.uri)).arrayBuffer()
       const source = await api.blob(rootName, bytes, asset.mimeType ?? 'image/jpeg')
@@ -235,7 +266,7 @@ export default function App() {
     } finally {
       setSending(false)
     }
-  }, [api, sending])
+  }, [api, followTail, sending])
 
   const interrupt = useCallback(async () => {
     try {
@@ -272,7 +303,15 @@ export default function App() {
             </View>
           </View>
 
-          <ScrollView ref={scroll} style={styles.feed} contentContainerStyle={styles.feedContent} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            ref={scroll}
+            style={styles.feed}
+            contentContainerStyle={styles.feedContent}
+            keyboardShouldPersistTaps="handled"
+            onScroll={trackScroll}
+            onScrollBeginDrag={() => { followsTail.current = false }}
+            scrollEventThrottle={16}
+          >
             {items.length === 0 && !busy ? (
               <View style={styles.empty}>
                 <Text style={styles.emptyTitle}>New trajectory</Text>
@@ -507,6 +546,17 @@ function isProjected(path: readonly Block[], linked: ReadonlyMap<string, Block>,
 function mergeBlocks(current: readonly Block[], incoming: readonly Block[]): readonly Block[] {
   const seen = new Set(current.map((block) => block.id))
   return [...current, ...incoming.filter((block) => !seen.has(block.id))]
+}
+
+function followAfterScroll(
+  following: boolean,
+  previousOffset: number,
+  nextOffset: number,
+  distanceFromTail: number,
+): boolean {
+  if (distanceFromTail <= 48) return true
+  if (Math.abs(nextOffset - previousOffset) > 0.5) return false
+  return following
 }
 
 function message(error: unknown): string {

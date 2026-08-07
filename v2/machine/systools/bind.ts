@@ -9,13 +9,14 @@ const TOOL_DESCRIPTOR = Object.freeze({
   description: 'User-tool descriptor used when key is tools/<name>.',
   properties: {
     description: { type: 'string', description: 'When and why the model should call the tool.' },
-    input: { type: 'object', description: 'JSON Schema for the tool arguments.' },
+    input: { type: 'object', description: 'Full JSON Schema for the tool arguments.' },
   },
   required: ['description', 'input'],
+  additionalProperties: false,
 })
 
 const BINDING_VALUE = Object.freeze({
-  description: 'Optional inline JSON to bind; null clears the key. For tools/<name>, choose the first object shape. The implementation address is the separate top-level at field.',
+  description: 'Optional canonical JSON value; null clears the key. For tools/<name>, use the descriptor object branch and put the implementation BlockAddress in the separate top-level at field.',
   anyOf: [
     TOOL_DESCRIPTOR,
     { type: 'object', description: 'Inline JSON object for a non-tool binding.' },
@@ -25,15 +26,6 @@ const BINDING_VALUE = Object.freeze({
     { type: 'boolean' },
     { type: 'null' },
   ],
-  examples: [{
-    description: 'Perform <operation>',
-    input: {
-      type: 'object',
-      properties: { '<field>': { type: 'string' } },
-      required: ['<field>'],
-      additionalProperties: false,
-    },
-  }],
 })
 
 export const bindTool: SystoolEntry = Object.freeze({
