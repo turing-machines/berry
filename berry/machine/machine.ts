@@ -1,0 +1,208 @@
+import type { JsonValue } from "../core/json.ts"
+import { fault, isFault } from "../core/fault.ts"
+import type { Fault } from "../core/fault.ts"
+import type { BlockId } from "../core/codec.ts"
+import { Block, MESSAGE_TYPE } from "../core/block.ts"
+import type { HeadName } from "../core/names.ts"
+import type { HeadState } from "../core/head.ts"
+import type { BlockAddress } from "../core/address.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import { Head } from "./head.ts"
+import { Step } from "./step.ts"
+import type { StepParts } from "./step.ts"
+
+export type MachineParts = Omit<StepParts, "signal"> &
+  Readonly<{
+    /** The failure ladder's base silent delay (§10.13); each silent rung
+     * doubles it. */
+    baseDelayMs?: number
+    /** Injectable for witnesses; real machines sleep. */
+    sleep?: (ms: number) => Promise<void>
+  }>
+
+type LadderState = { delayMs: number; strikes: number; fingerprint: string }
+
+const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Machine — scheduling and Step coordination (§20). One instance runs at
+ * most one Step per Head; the runtime scheduler is only a local
+ * efficiency guard, the persisted CAS stays the correctness fence
+ * (§6.4). The one failure ladder (§10.13) climbs only for a debt —
+ * queued input or a continuation Machine itself asked for — remembered
+ * here across attempts, because a fresh scheduler loop holds no memory
+ * of its cause.
+ */
+export class Machine {
+  private readonly parts: MachineParts
+  private readonly step: Step
+  private readonly sleep: (ms: number) => Promise<void>
+  private readonly baseDelayMs: number
+  private readonly running = new Map<HeadName, Promise<void>>()
+  private readonly nudged = new Set<HeadName>()
+  private readonly continuation = new Set<HeadName>()
+  private readonly ladder = new Map<HeadName, LadderState>()
+  private readonly signals = new Map<HeadName, AbortController>()
+
+  constructor(parts: MachineParts) {
+    this.parts = parts
+    this.step = new Step(parts)
+    this.sleep = parts.sleep ?? realSleep
+    this.baseDelayMs = parts.baseDelayMs ?? 1000
+  }
+
+  /** Boot wake (§5.12): scheduling never rescans the store afterwards. */
+  async start(): Promise<void> {
+    const records = this.parts.records
+    for await (const head of records.listHeads(await records.snapshot())) {
+      if (head.status === "open" && head.inputQueue.length > 0) this.wake(head.name)
+    }
+  }
+
+  /** §7.1: send resolves its address once, enqueues the BlockId on the
+   * target and never copies the block; a closed target faults. */
+  async send(to: HeadName, address: BlockAddress): Promise<void> {
+    const records = this.parts.records
+    const at = await records.snapshot()
+    let block: BlockId
+    if ("block" in address) {
+      if (at.block(address.block) === undefined) throw fault("block_unknown", { block: address.block })
+      block = address.block
+    } else {
+      const state = at.ref(address.ref)
+      if (state === undefined) throw fault("ref_unresolved", { ref: address.ref })
+      block = state.block
+    }
+    await this.withFenceRetry(to, (state) => new Head(state).enqueue([block]))
+    this.wake(to) // §7.5: an idle target becomes runnable
+  }
+
+  /** §7.7: interrupt is Machine ingress — the epoch increments, the
+   * active Step's AbortSignal fires, an optional cause enqueues
+   * atomically with the fence. */
+  async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
+    await this.withFenceRetry(head, (state) => new Head(state).interrupt(cause))
+    this.signals.get(head)?.abort()
+    this.wake(head) // no cause cancels without scheduling
+  }
+
+  wake(head: HeadName): void {
+    if (this.running.has(head)) {
+      this.nudged.add(head)
+      return
+    }
+    const loop = this.loop(head).finally(() => {
+      this.running.delete(head)
+      this.signals.delete(head)
+      if (this.nudged.delete(head)) this.wake(head)
+    })
+    this.running.set(head, loop.catch(() => undefined))
+  }
+
+  /** Resolves when every loop has gone quiet. */
+  async quiesce(): Promise<void> {
+    while (this.running.size > 0) {
+      await Promise.all([...this.running.values()])
+    }
+  }
+
+  private async headState(name: HeadName): Promise<HeadState | undefined> {
+    const records = this.parts.records
+    return records.getHead(await records.snapshot(), name)
+  }
+
+  private async loop(head: HeadName): Promise<void> {
+    while (true) {
+      this.nudged.delete(head)
+      const state = await this.headState(head)
+      if (state === undefined || state.status !== "open") return
+      const debt = state.inputQueue.length > 0 || this.continuation.has(head)
+      if (!debt) return // §10.13: a Head woken with nothing owed stays quiet
+
+      const controller = new AbortController()
+      this.signals.set(head, controller)
+      const fingerprint = `${state.tip}:${state.epoch}:${state.inputQueue.length}`
+      try {
+        const outcome = await this.step.run(head, controller.signal)
+        if (outcome.kind === "settled") {
+          this.ladder.delete(head) // §10.13: the first settlement resets the ladder
+          if (outcome.continuation) this.continuation.add(head)
+          else this.continuation.delete(head)
+          continue
+        }
+        if (outcome.kind === "fence-lost") continue // §16.2: silently; the next look re-reads the truth
+        await this.climb(head, "empty", outcome.fault, fingerprint) // §10.12 quiescent pass
+      } catch (error) {
+        if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
+        const failure = isFault(error) ? error.fault : { code: "llm_transport", detail: String(error) }
+        if (failure.code === "llm_no_progress") {
+          await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
+          this.ladder.delete(head)
+          continue
+        }
+        await this.climb(head, "wire", failure, fingerprint) // transport or llm_timeout
+      }
+    }
+  }
+
+  /** The class rungs (§10.13). Wire faults retry silently with a
+   * doubling delay while failures continue and never land as input — no
+   * act of the window changes a dead wire. An empty pass costs one
+   * silent doubling delay; a second over the same unchanged window
+   * becomes ordinary input the next pass reads. */
+  private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string): Promise<void> {
+    const state = this.ladder.get(head) ?? { delayMs: this.baseDelayMs, strikes: 0, fingerprint }
+    if (kind === "empty") {
+      const strikes = state.fingerprint === fingerprint ? state.strikes + 1 : 1
+      if (strikes >= 2) {
+        await this.teach(head, failure)
+        this.ladder.delete(head)
+        return
+      }
+      this.ladder.set(head, { delayMs: state.delayMs * 2, strikes, fingerprint })
+      await this.sleep(state.delayMs)
+      return
+    }
+    this.ladder.set(head, { delayMs: state.delayMs * 2, strikes: state.strikes, fingerprint })
+    await this.sleep(state.delayMs)
+  }
+
+  /** §10.13: the failure becomes ordinary input the next pass reads,
+   * carrying the one act that can change it. */
+  private async teach(head: HeadName, failure: Fault): Promise<void> {
+    const payload: JsonValue = {
+      role: "user",
+      parts: [
+        {
+          kind: "json",
+          value: {
+            fault: failure.code,
+            detail: failure.detail ?? null,
+            act: "this window produced nothing that settles; change something — answer in words, make a lawful call, or close",
+          },
+        },
+      ],
+    }
+    const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: { kind: "machine", data: { op: "failure" } }, parents: [] })
+    await this.withFenceRetry(head, (state) => new Head(state).enqueue([block.id]), [block])
+  }
+
+  private async withFenceRetry(
+    head: HeadName,
+    change: (state: HeadState) => ReturnType<Head["enqueue"]>,
+    blocks: readonly Block[] = [],
+  ): Promise<void> {
+    const records = this.parts.records
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const state = await this.headState(head)
+      if (state === undefined) throw fault("head_unknown", { head })
+      try {
+        await records.commit({ blocks, applyRefs: [], headChanges: [change(state)] })
+        return
+      } catch (error) {
+        if (isFault(error) && error.fault.code === "head_fence_lost" && attempt < 4) continue
+        throw error
+      }
+    }
+  }
+}

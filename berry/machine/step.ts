@@ -27,6 +27,8 @@ import { Head } from "./head.ts"
 import { admitSystoolCall } from "./admission.ts"
 import type { SystoolTable } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
+import type { Walls } from "./walls.ts"
+import { wallEvents } from "./walls.ts"
 
 export type StepParts = Readonly<{
   records: RecordStore
@@ -37,6 +39,7 @@ export type StepParts = Readonly<{
   handlers: Readonly<{ [tool: string]: SystoolHandler }>
   surfaces?: readonly SurfaceStatement[]
   budget?: WindowBudget
+  walls?: Walls
   carry?: JsonValue | null
   signal?: AbortSignal
 }>
@@ -65,7 +68,7 @@ export class Step {
     this.parts = parts
   }
 
-  async run(headName: HeadName): Promise<StepOutcome> {
+  async run(headName: HeadName, runSignal?: AbortSignal): Promise<StepOutcome> {
     const { records } = this.parts
     const snapshot = await records.snapshot()
     const state = await records.getHead(snapshot, headName)
@@ -144,8 +147,9 @@ export class Step {
       notices: projection.notices,
     })
 
-    const signal = this.parts.signal ?? new AbortController().signal
-    const pass = await foldPass(this.parts.llm.generate(config, context, signal))
+    const signal = runSignal ?? this.parts.signal ?? new AbortController().signal
+    const stream = this.parts.llm.generate(config, context, signal)
+    const pass = await foldPass(this.parts.walls === undefined ? stream : wallEvents(stream, this.parts.walls))
 
     // §10.12: a quiescent pass without an assistant block is a fault;
     // nothing empty reaches the record (§16.3).
