@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative as relativePath } from "node:path"
 import { isFault } from "../../core/fault.ts"
 import { processIdFrom } from "../../core/names.ts"
 import type { ProcessEvent } from "../../ports/computer.ts"
@@ -32,6 +32,38 @@ const textOf = (seen: readonly ProcessEvent[], stream: "stdout" | "stderr"): str
   seen
     .flatMap((e) => (e.kind === stream ? [utf8Decode.decode(e.bytes)] : []))
     .join("")
+
+test("§11.3 a relative workspace still executes — the adapter resolves it before any spawn", async () => {
+  // The live shape exactly: a workspace named relative to the server's
+  // cwd, like `.berry/workspace` — from inside the child's cwd such a
+  // path names a directory inside itself, so an unresolved spawn ENOENTs.
+  const dir = await mkdtemp(join(process.cwd(), ".tmp-berry-computer-"))
+  try {
+    const relative = relativePath(process.cwd(), dir)
+    assert.ok(!relative.startsWith("..")) // the trap only arms for an inward path
+    const computer = new HostComputer({ workspace: relative })
+    const proc = await computer.exec(id, utf8Encode.encode("#!/bin/sh\necho resolved"), [], signal())
+    await proc.closeStdin()
+    const seen = await drain(proc.events(signal()))
+    assert.equal(textOf(seen, "stdout").trim(), "resolved")
+    assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§11.5 a launch that fails is a fault naming its cause — never a fabricated exit", async () => {
+  const { computer, close } = await rig()
+  try {
+    await assert.rejects(
+      computer.exec(id, utf8Encode.encode("#!/definitely/not/an/interpreter\n"), [], signal()),
+      (e: unknown) =>
+        isFault(e) && e.fault.code === "process_spawn_failed" && JSON.stringify(e.fault.detail).includes("ENOENT"),
+    )
+  } finally {
+    await close()
+  }
+})
 
 test("§11.8 bytes that are not a program never spawn; the fault teaches the mend", async () => {
   const { computer, close } = await rig()

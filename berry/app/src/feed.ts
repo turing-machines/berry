@@ -80,7 +80,13 @@ const landedItem = (id: string, target: BlockView): FeedItem => {
   return { kind: "card", id, title: target.type, body: pretty(target.payload), tone: "info" }
 }
 
-const resultSummary = (payload: { readonly [key: string]: JsonValue }): Readonly<{ line: string; tone: "ok" | "bad" }> => {
+/** A non-success shows everything it holds: the fault's code and detail,
+ * and every diagnostic part's own text — a card that hides the evidence
+ * sends the reader to the raw record for what the result already carries. */
+const resultSummary = (
+  payload: { readonly [key: string]: JsonValue },
+  referenced: RecordPage["referenced"],
+): Readonly<{ line: string; tone: "ok" | "bad" }> => {
   const status = String(payload["status"] ?? "")
   if (status === "ok") {
     const fields = Object.keys(payload)
@@ -90,7 +96,19 @@ const resultSummary = (payload: { readonly [key: string]: JsonValue }): Readonly
   }
   const fault = payload["fault"]
   const code = isObject(fault) && typeof fault["code"] === "string" ? fault["code"] : status
-  return { line: `${status} · ${code}`, tone: "bad" }
+  const detail = isObject(fault) && fault["detail"] !== undefined ? ` ${clip(JSON.stringify(fault["detail"]) ?? "")}` : ""
+  const evidence: string[] = []
+  const parts = payload["parts"]
+  if (Array.isArray(parts)) {
+    for (const part of parts.slice(0, 4)) {
+      if (!isObject(part) || typeof part["block"] !== "string") continue
+      const target = referenced[part["block"]]
+      if (target === undefined || target.type !== "process" || !isObject(target.payload)) continue
+      const unit = target.payload["part"]
+      if (isObject(unit) && typeof unit["text"] === "string") evidence.push(clip(unit["text"]))
+    }
+  }
+  return { line: [`${status} · ${code}${detail}`, ...evidence].join("\n"), tone: "bad" }
 }
 
 export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
@@ -148,7 +166,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
 
     if (role === "tool_result") {
       const call = typeof block.payload["call"] === "string" ? block.payload["call"] : ""
-      const summary = resultSummary(block.payload)
+      const summary = resultSummary(block.payload, page.referenced)
       const open = cards.get(call)
       if (open === undefined) {
         items.push({ kind: "card", id: block.id, title: "result", body: summary.line, tone: summary.tone })

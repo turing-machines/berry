@@ -150,21 +150,21 @@ export class SystoolTable {
     return this.granted.get(tool)
   }
 
-  grantedNames(): readonly ToolName[] {
-    return [...this.granted.keys()]
-  }
-
   /**
-   * The projected table is exactly the granted set intersected with the
-   * bound one (§14.3): an unbound systool is granted yet unprojected;
-   * `value: true` exposes it; the clear hides it again. A user descriptor
-   * projects with its address; anything else is omitted with a structured
-   * fault included as a deterministic context notice (§14.5). Order is
-   * canonical key byte order (§9.7).
+   * §14.3: hardware first — every granted systool projects BY DEFAULT,
+   * with no record plumbing; a binding on its name can only hide it
+   * (`value: false`) or restate the default (`value: true`), and the
+   * clear returns to the default. The rival — bind-to-show, which left a
+   * booted machine unable to see its own processor until boot landed a
+   * bind pair per systool — died here. User descriptors project with
+   * their address; anything else is omitted with a structured fault as a
+   * deterministic context notice (§14.5). Granted systools project in
+   * name order, then user tools in canonical key byte order (§9.7).
    */
   project(view: BindingView): ToolProjection {
-    const tools: ProjectedTool[] = []
     const notices: Fault[] = []
+    const hidden = new Set<ToolName>()
+    const users: ProjectedTool[] = []
     for (const binding of inCanonicalKeyOrder(view)) {
       const keyClass = classifyKey(binding.key)
       if (keyClass.kind === "tool-malformed") {
@@ -172,20 +172,28 @@ export class SystoolTable {
         continue
       }
       if (keyClass.kind !== "tool") continue
-      const projected = this.projectOne(keyClass.tool, binding, notices)
-      if (projected !== undefined) tools.push({ tool: keyClass.tool, entry: projected })
+      const tool = keyClass.tool
+      if (this.granted.has(tool)) {
+        if (binding.at === undefined && binding.value === false) hidden.add(tool)
+        else if (binding.at === undefined && binding.value === true) continue // the restated default
+        else notices.push({ code: "tool_entry_malformed", detail: { key: binding.key } }) // §14.5
+        continue
+      }
+      const projected = this.projectUser(tool, binding, notices)
+      if (projected !== undefined) users.push({ tool, entry: projected })
     }
+    const tools: ProjectedTool[] = []
+    for (const [tool, contract] of [...this.granted.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (!hidden.has(tool)) tools.push({ tool, entry: { kind: "sys", contract } })
+    }
+    tools.push(...users)
     return { tools, notices }
   }
 
-  private projectOne(tool: ToolName, binding: Binding, notices: Fault[]): ToolEntry | undefined {
+  private projectUser(tool: ToolName, binding: Binding, notices: Fault[]): ToolEntry | undefined {
     if (binding.value === true && binding.at === undefined) {
-      const contract = this.granted.get(tool)
-      if (contract === undefined) {
-        notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
-        return undefined
-      }
-      return { kind: "sys", contract }
+      notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
+      return undefined
     }
     if (isJsonObject(binding.value) && binding.at !== undefined) {
       const descriptor = binding.value

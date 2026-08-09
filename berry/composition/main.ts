@@ -47,6 +47,7 @@ export const run = async (): Promise<void> => {
 
   const blobs = await FileBlobs.open(join(dir, ".berry", "blobs"))
   const records = await FileRecords.open(join(dir, ".berry", "records"), blobs)
+  const table = SystoolTable.build(new Set([COMPUTER_CAPABILITY]))
   await boot(records, await loadSeedImage(join(dir, "seed")))
   berryLog.info("booted", { dir })
 
@@ -67,7 +68,7 @@ export const run = async (): Promise<void> => {
     blobs,
     llm: new OpenAiChatLlm({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel(`llm.${provider}`) }),
     config: { model: { provider, model } },
-    table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
+    table,
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
     manager,
     toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here

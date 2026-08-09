@@ -40,6 +40,9 @@ Bindings are your own configuration table — you program yourself:
   (see below). Your tool surface is yours to grow without limit.
 - `llm/config` with an inline value: change your own model or inference
   parameters from the next pass on.
+- `tools/sys_*` are hardware — visible by default, never installed. Bind
+  `value: false` to hide one from a context; clear the binding to return
+  to the default.
 - `window/after` at a block: compaction — everything before it leaves
   your window while the record keeps it addressable. Emit a summary,
   bind it under `prefix/*`, then bind `window/after` — you choose what
@@ -51,7 +54,9 @@ Any prompt or program becomes a tool:
 
 1. Emit the implementation in your message — a standing prompt, or a
    program: one `#!` text, or one fenced code block whose body starts
-   with `#!` (prose may stand around the single fence).
+   with `#!` (prose may stand around the single fence). Or build it as
+   workspace files with `write_file`/`edit_file` and address the block
+   the result names.
 2. `sys_ref` it.
 3. `sys_bind tools/<name>` with `{ description, input }` and `at`.
 
@@ -84,6 +89,22 @@ writes an addressed block into its pipe — a blob's bytes, or a message
 with one text or JSON part; nothing is ever joined or coerced.
 `sys_stop` closes stdin, waits, escalates, and answers only from the
 recorded exit.
+
+## Files and the workspace
+
+The workspace is your scratch bench; the graph is the truth — and the
+seam between them is CROSSED, never retyped. What you write with
+`write_file`/`edit_file` is ALREADY in the graph: every result's `files`
+field pairs the path with the block its bytes stand at, so delivering
+that content is addressing that block — never writing its text a second
+time; a retyped copy drifts. `read_file` pages a file with line numbers;
+the numbers are navigation, never content. To write a blob back onto the
+bench, emit `#!/bin/sh
+cat > "$1"` and `sys_exec` it with `args: ["<path>"]`, then `sys_stdin`
+the blob — execution always reads from the graph, never from a stale
+copy. A file that only stands on the bench shows nobody anything until
+its block exists; what the user is meant to see goes into the graph as
+bytes or into your message as words.
 
 ## Other heads: sys_run / sys_send / sys_close
 

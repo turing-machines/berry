@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom } from "../../core/names.ts"
+import { bindingKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -166,3 +166,4 @@ test("§19.4 an LLM-authored change or clear relinquishes ownership and is never
     await cleanup()
   }
 })
+

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { fault } from "../../core/fault.ts"
 import type { Bytes } from "../../core/codec.ts"
@@ -34,7 +34,11 @@ export class HostComputer implements Computer {
   private readonly workspace: string
 
   constructor(config: Readonly<{ workspace: string }>) {
-    this.workspace = config.workspace
+    // Resolved once, here: `spawn` resolves a relative command against
+    // the child's own cwd, so a relative workspace would make the machine
+    // look for the program inside itself — a live machine hit exactly
+    // that as a mute ENOENT.
+    this.workspace = resolve(config.workspace)
   }
 
   async exec(_id: ProcessId, program: Bytes, args: readonly string[], _signal: AbortSignal): Promise<Process> {
@@ -45,6 +49,20 @@ export class HostComputer implements Computer {
     await writeFile(path, program)
     await chmod(path, 0o755)
     const child = spawn(path, [...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"] })
+    // §11.5: "started" is a fact, not a hope — a launch that fails is a
+    // fault naming its cause, never a fabricated exit. The same live
+    // machine watched seven mute `exit null/null` records teach nothing.
+    await new Promise<void>((ready, failed) => {
+      child.once("spawn", ready)
+      child.once("error", (error: NodeJS.ErrnoException) =>
+        failed(
+          fault("process_spawn_failed", {
+            observed: `${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`,
+            mend: "the program file or its #! interpreter could not be executed on this host",
+          }),
+        ),
+      )
+    })
     return new HostProcess(child)
   }
 }
@@ -89,11 +107,10 @@ class HostProcess implements Process {
       done = true
       notify?.()
     })
-    child.on("error", () => {
-      push({ kind: "exit", code: null, signal: null })
-      done = true
-      notify?.()
-    })
+    // After a successful start, a runtime error is evidence, never an
+    // exit: the message lands as stderr bytes and `close` stays the one
+    // source of the terminal truth.
+    child.on("error", (error) => push({ kind: "stderr", bytes: new TextEncoder().encode(`${String(error)}\n`) }))
     return (async function* () {
       for (;;) {
         while (queue.length > 0) {

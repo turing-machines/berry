@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+const input = await readInput()
+const file = pathOf(input.file)
+const edits = editsOf(input)
+let text
+try { text = await fs.readFile(file, 'utf8') } catch (error) { fail(error?.code === 'ENOENT' ? 'file does not exist' : String(error?.message ?? error)) }
+const original = text
+
+// Edits apply IN ORDER, each matching against the file as the previous
+// edit left it, and the whole call is ATOMIC: nothing is written until
+// every edit has resolved, so a failing edit names its index and the file
+// stands exactly as it was.
+const reports = []
+for (let index = 0; index < edits.length; index++) {
+  const edit = edits[index]
+  const where = edits.length === 1 ? '' : `edit ${index + 1} of ${edits.length}: `
+  const found = locate(text, edit.old)
+  const count = found.kind === 'none' ? 0 : (found.offsets ?? found.starts).length
+  if (count === 0) {
+    fail(`${where}old text does not match the file${nearest(text, edit.old)}; file unchanged`)
+  }
+  // old equal to new is an ASSERTION, not a mistake: "replace X with X"
+  // asks whether X stands, and the truthful answer is the snippet proving
+  // it — nothing changes, nothing faults. Refusing it sent a live model
+  // into a shell detour to verify what this answer states directly.
+  if (edit.old === edit.new) {
+    reports.push({ line: lineAt(text, found, 0), replacements: 0, match: found.kind, noop: true, anchor: edit.old })
+    continue
+  }
+  if (count > 1 && edit.all !== true) {
+    const rows = Array.from({ length: Math.min(count, 10) }, (_, at) => lineAt(text, found, at))
+    fail(`${where}old text matches ${count} places at lines ${rows.join(', ')}; add surrounding context to pin one, or set all=true; file unchanged`)
+  }
+  if (edit.expect !== undefined && edit.expect !== count) {
+    fail(`${where}old text matches ${count} place${count === 1 ? '' : 's'}, expect=${edit.expect}; file unchanged`)
+  }
+  const line = lineAt(text, found, 0)
+  text = apply(text, found, edit)
+  reports.push({ line, replacements: edit.all === true ? count : 1, match: found.kind, anchor: edit.new !== '' ? edit.new : null })
+}
+
+if (text === original) {
+  respond(text, reports, true)
+}
+const broken = await syntaxGate(input.file, original, text)
+if (broken !== null) fail(`the edits introduce a syntax error into a previously valid file; file unchanged: ${broken}`)
+await fs.writeFile(file, text, 'utf8')
+respond(text, reports, false)
+
+// ---------------------------------------------------------------- matching
+
+/** Exact match first; for multiline text, whitespace-insensitive window
+ * matching is permitted and labeled — models mis-copy indentation, and
+ * strictness against that prior is a bug factory. */
+function locate(source, old) {
+  const offsets = []
+  for (let at = source.indexOf(old); at >= 0; at = source.indexOf(old, at + 1)) offsets.push(at)
+  if (offsets.length > 0) return { kind: 'exact', offsets }
+  if (!old.includes('\n')) return { kind: 'none' }
+  const lines = source.split('\n')
+  const wanted = old.split('\n')
+  for (const [label, normalize] of [
+    ['trailing-whitespace-insensitive', (line) => line.trimEnd()],
+    ['whitespace-insensitive', (line) => line.trim()],
+  ]) {
+    const normalized = wanted.map(normalize)
+    const starts = []
+    for (let start = 0; start + wanted.length <= lines.length; start++) {
+      if (normalized.every((line, offset) => normalize(lines[start + offset]) === line)) starts.push(start)
+    }
+    if (starts.length > 0) return { kind: label, starts, height: wanted.length, lines }
+  }
+  return { kind: 'none' }
+}
+
+function lineAt(source, found, which) {
+  if (found.offsets !== undefined) return source.slice(0, found.offsets[which]).split('\n').length
+  return found.starts[which] + 1
+}
+
+function apply(source, found, edit) {
+  if (found.offsets !== undefined) {
+    // Splice by offset, never String.replace: a replacement holding `$&`
+    // or `$'` would be INTERPRETED there, silently corrupting code that
+    // merely contains dollar signs.
+    if (edit.all === true) return source.split(edit.old).join(edit.new)
+    const offset = found.offsets[0]
+    return source.slice(0, offset) + edit.new + source.slice(offset + edit.old.length)
+  }
+  const replacement = edit.new.split('\n')
+  const chosen = new Set(edit.all === true ? found.starts : found.starts.slice(0, 1))
+  const output = []
+  for (let index = 0; index < found.lines.length;) {
+    if (chosen.has(index)) {
+      if (edit.new !== '') output.push(...replacement)
+      index += found.height
+    } else {
+      output.push(found.lines[index])
+      index += 1
+    }
+  }
+  return output.join('\n')
+}
+
+function nearest(source, old) {
+  const lines = source.split('\n')
+  const wanted = old.split('\n')
+  // For multiline text, find the closest WINDOW and name the first line
+  // that differs: "nearest lines" alone sent a live model into two reads
+  // and a wrong conclusion, comparing a line against itself while the
+  // real difference sat one line lower.
+  if (wanted.length > 1) {
+    const trim = (line) => line.trim()
+    let best
+    for (let start = 0; start + wanted.length <= lines.length; start++) {
+      let hits = 0
+      for (let offset = 0; offset < wanted.length; offset++) {
+        if (trim(lines[start + offset]) === trim(wanted[offset])) hits += 1
+      }
+      if (best === undefined || hits > best.hits) best = { start, hits }
+    }
+    if (best !== undefined && best.hits >= Math.ceil(wanted.length / 2)) {
+      const at = wanted.findIndex((line, offset) => trim(lines[best.start + offset]) !== trim(line))
+      if (at >= 0) {
+        const yours = JSON.stringify(trim(wanted[at]).slice(0, 120))
+        const theirs = JSON.stringify(trim(lines[best.start + at]).slice(0, 120))
+        return `; closest block starts at line ${best.start + 1} and first differs at line ${best.start + at + 1} — your text: ${yours}, the file's: ${theirs}`
+      }
+    }
+  }
+  const words = wanted[0].trim().toLowerCase().split(/\s+/).filter((word) => word.length > 2)
+  const suggestions = lines.flatMap((line, index) => {
+    const lower = line.trim().toLowerCase()
+    const score = words.reduce((sum, word) => sum + (lower.includes(word) ? 1 : 0), 0)
+    return score > 0 ? [{ line, index, score }] : []
+  }).sort((left, right) => right.score - left.score || left.index - right.index).slice(0, 3)
+  return suggestions.length === 0 ? '' : `; nearest lines: ${suggestions.map((row) => `${row.index + 1}\t${row.line}`).join(' | ')}`
+}
+
+// ------------------------------------------------------------ syntax gate
+
+/** An edit that would break a previously valid file is refused before the
+ * write: the settlement knows at once what the model would otherwise
+ * discover through a runtime fault round-trip. A file that was already
+ * broken stays editable — the gate compares before with after. */
+async function syntaxGate(name, before, after) {
+  const ext = path.extname(name).toLowerCase()
+  if (ext === '.json') {
+    const parses = (source) => { try { JSON.parse(source); return null } catch (error) { return String(error?.message ?? error) } }
+    return parses(before) === null ? parses(after) : null
+  }
+  if (ext === '.py') {
+    const check = (source) => spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), sys.argv[1], "exec")', name], { input: source, encoding: 'utf8' })
+    const was = check(before)
+    if (was.status !== 0) return null
+    const now = check(after)
+    return now.status === 0 ? null : String(now.stderr ?? '').trim().slice(0, 300)
+  }
+  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+    // A bare .js is CommonJS or ESM depending on a package.json this gate
+    // cannot see, so it passes when EITHER dialect parses — the gate only
+    // catches text no JavaScript reading accepts, never blocks a lawful
+    // dialect.
+    const modes = ext === '.mjs' ? ['.mjs'] : ext === '.cjs' ? ['.cjs'] : ['.cjs', '.mjs']
+    const check = async (source) => {
+      let last = null
+      for (const mode of modes) {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-check-'))
+        const probe = path.join(dir, `probe${mode}`)
+        await fs.writeFile(probe, source, 'utf8')
+        const run = spawnSync(process.execPath, ['--check', probe], { encoding: 'utf8' })
+        await fs.rm(dir, { recursive: true, force: true })
+        if (run.status === 0) return null
+        last = String(run.stderr ?? '').split('\n').filter((line) => line !== '' && !line.includes(probe)).join(' ').trim().slice(0, 300)
+      }
+      return last ?? 'does not parse'
+    }
+    return (await check(before)) === null ? await check(after) : null
+  }
+  return null
+}
+
+// ---------------------------------------------------------------- answer
+
+/** The result shows every changed region AS THE FILE NOW STANDS, with
+ * real line numbers — the one ack that makes a follow-up read redundant. */
+function respond(content, applied, noop) {
+  const lines = content.split('\n')
+  const ranges = []
+  for (const report of applied) {
+    const anchored = report.anchor === null ? report.line : nearestAnchor(content, report.anchor, report.line)
+    const height = report.anchor === null ? 1 : report.anchor.split('\n').length
+    ranges.push([Math.max(1, anchored - 2), Math.min(lines.length, anchored + height + 1)])
+    report.line = anchored
+    delete report.anchor
+  }
+  ranges.sort((left, right) => left[0] - right[0])
+  const merged = []
+  for (const range of ranges) {
+    const last = merged[merged.length - 1]
+    if (last !== undefined && range[0] <= last[1] + 1) last[1] = Math.max(last[1], range[1])
+    else merged.push([...range])
+  }
+  let budget = 60
+  const pieces = []
+  for (const [lo, hi] of merged) {
+    if (budget <= 0) { pieces.push('… [snippet capped]'); break }
+    const take = Math.min(hi, lo + budget - 1)
+    budget -= take - lo + 1
+    pieces.push(lines.slice(lo - 1, take).map((row, index) => `${lo + index}\t${row}`).join('\n'))
+    if (take < hi) { pieces.push('… [snippet capped]'); break }
+  }
+  process.stdout.write(JSON.stringify({
+    file: input.file,
+    edits: applied.map(({ line, replacements, match, noop: assertion }) => ({
+      line, replacements, match, ...(assertion === true ? { noop: true } : {}),
+    })),
+    snippet: pieces.join('\n···\n'),
+    ...(noop ? { noop: true } : {}),
+  }) + '\n')
+  emitFile(input.file, content)
+  process.exit(0)
+}
+
+// The files framing: one JSON line names the file unit with its own path
+// and type — the edited bytes enter the graph AT THE WRITE, and the
+// result pairs this path with its block, so nothing is ever retyped.
+function emitFile(rel, text) {
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
+  const dot = rel.lastIndexOf('.')
+  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? 'text/plain'
+  process.stdout.write(JSON.stringify({ path: rel, mediaType, text }) + '\n')
+}
+
+/** Where an edit's text stands in the FINAL file: the occurrence nearest
+ * to where it was applied, so the reported lines are true after later
+ * edits shifted the file around it. */
+function nearestAnchor(content, anchor, appliedLine) {
+  const offsets = []
+  for (let at = content.indexOf(anchor); at >= 0 && offsets.length < 50; at = content.indexOf(anchor, at + 1)) offsets.push(at)
+  if (offsets.length === 0) return Math.min(appliedLine, content.split('\n').length)
+  const rows = offsets.map((offset) => content.slice(0, offset).split('\n').length)
+  return rows.reduce((best, row) => Math.abs(row - appliedLine) < Math.abs(best - appliedLine) ? row : best)
+}
+
+// ----------------------------------------------------------------- input
+
+/** The documented shape is {file, edits: [{old, new, all?, expect?}]};
+ * the reader also takes one edit written at the top level, and the
+ * spellings other harnesses trained into models (old_string/new_string/
+ * replace_all/expected_replacements) — read every shape the producer's
+ * priors emit. */
+function editsOf(value) {
+  const one = (raw, index, total) => {
+    const where = total === 1 ? '' : `edit ${index + 1} of ${total}: `
+    if (typeof raw !== 'object' || raw === null) fail(`${where}an edit must be an object with old and new text`)
+    const old = raw.old ?? raw.old_string
+    const next = raw.new ?? raw.new_string
+    const all = raw.all ?? raw.replace_all ?? raw.replaceAll
+    const expect = raw.expect ?? raw.expected_replacements
+    if (typeof old !== 'string' || old.length === 0) fail(`${where}old is required and must be exact existing text; to create a file use write_file`)
+    if (typeof next !== 'string') fail(`${where}new is required; an empty string deletes the match`)
+    return {
+      old,
+      new: next,
+      all: all === true,
+      ...(Number.isSafeInteger(expect) && expect > 0 ? { expect } : {}),
+    }
+  }
+  if (Array.isArray(value.edits)) {
+    if (value.edits.length === 0) fail('edits must hold at least one {old, new} replacement')
+    return value.edits.map((raw, index) => one(raw, index, value.edits.length))
+  }
+  if (value.old !== undefined || value.old_string !== undefined) return [one(value, 0, 1)]
+  fail('edits is required: a list of {old, new} replacements applied in order, each matching the file as the previous edit left it')
+}
+
+async function readInput() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { fail('input must be one JSON object') }
+}
+
+function pathOf(file) {
+  if (typeof file !== 'string' || file.length === 0) fail('file is required')
+  if (path.isAbsolute(file)) fail('file must be relative to the Computer workspace')
+  const root = process.cwd()
+  const target = path.resolve(root, file)
+  if (target !== root && !target.startsWith(root + path.sep)) fail('file escapes the Computer workspace')
+  return target
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(1)
+}

@@ -865,20 +865,23 @@ type ToolEntry =
    are adapter correlation data, never a second machine identity.
 3. Visibility is not authority. Composition supplies the capability set,
    immutable for one Machine lifetime, so declaration and dispatch can
-   never observe different grants; bindings hide or expose only granted
-   systools, and an unbound systool is granted yet unprojected — the
-   projected table is exactly the granted set intersected with the
-   bound one. No content — descriptor, blob or reserved key — mints
-   Computer, storage or process authority.
+   never observe different grants. A granted systool projects by
+   default — hardware needs no record plumbing to be seen; a binding on
+   its name can only hide it (`value: false`) or restate the default
+   (`value: true`), and an ungranted name never projects regardless of
+   bindings — the projected table is the granted set minus the hidden,
+   plus the declared user tools. No content — descriptor, blob or
+   reserved key — mints Computer, storage or process authority.
 4. User-tool admission resolves the address once against the StepView,
    pins it as the `implementation` target and derives its §13 route;
    projection omits an ungranted route; dispatch consumes the pin and
    rechecks authority.
-5. Tool projection accepts two stored shapes: `descriptor + at`, or
-   `value: true` for a granted systool. Anything else is omitted with a
+5. Tool projection accepts two stored shapes: `descriptor + at` for a
+   user tool, or `value: true | false` on a granted systool — the
+   restated default and the hide. Anything else is omitted with a
    structured fault included as a deterministic context notice — one
    malformed optional projection never blocks Window or the remaining
-   tools. `value: null` stays the clear.
+   tools. `value: null` stays the clear — back to the default.
 6. Admission resolves every contract input in the StepView. `targets`
    carries the exact complete shape — empty only for a contract pinning
    nothing; partial targets are forbidden. A decodable but inadmissible

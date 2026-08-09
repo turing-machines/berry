@@ -27,7 +27,9 @@ const seedMessage = (text: string): Block =>
 type SeedEntry = Readonly<{ key: BindingKey; value?: JsonValue; content: Block }>
 
 /** Every seed entry as one immutable content message plus one ordinary
- * binding (§19.4): content addressing makes "unchanged" a hash equality. */
+ * binding (§19.4): content addressing makes "unchanged" a hash equality.
+ * Systools never appear here — hardware projects by default (§14.3), so
+ * the seed carries only user content. */
 const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
   const entries: SeedEntry[] = []
   for (const instruction of seed.instructions) {

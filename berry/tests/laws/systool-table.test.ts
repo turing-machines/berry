@@ -29,50 +29,73 @@ test("§19.6/§14.3 composition exposes only entries whose capability it supplie
   }
 })
 
-test("§14.3 the projected table is exactly granted ∩ bound", () => {
+test("§14.3 hardware projects by default: an empty view already shows every granted systool", () => {
+  const bare = SystoolTable.build(new Set())
+  const names = bare.project(view()).tools.map((t) => t.tool)
+  assert.ok(names.includes(toolNameFrom("sys_read")) && names.includes(toolNameFrom("sys_bind")))
+  assert.ok(!names.includes(toolNameFrom("sys_exec"))) // ungranted never projects
+  const full = SystoolTable.build(new Set([COMPUTER_CAPABILITY]))
+  assert.ok(full.project(view()).tools.map((t) => t.tool).includes(toolNameFrom("sys_exec")))
+})
+
+test("§14.3 a binding on a granted systool can only hide it or restate the default", () => {
   const table = SystoolTable.build(new Set())
-  assert.deepEqual(table.project(view()).tools, []) // unbound: granted yet unprojected
-  const exposed = table.project(view(bind("tools/sys_read", true)))
-  assert.equal(exposed.tools.length, 1)
-  assert.equal(exposed.tools[0]?.tool, "sys_read")
-  assert.equal(exposed.tools[0]?.entry.kind, "sys")
+  const hidden = table.project(view(bind("tools/sys_read", false))).tools.map((t) => t.tool)
+  assert.ok(!hidden.includes(toolNameFrom("sys_read"))) // value: false hides
+  assert.ok(hidden.includes(toolNameFrom("sys_bind"))) // only the named one
+  const restated = table.project(view(bind("tools/sys_read", true)))
+  assert.equal(restated.tools.filter((t) => t.tool === toolNameFrom("sys_read")).length, 1) // once, never twice
+  assert.deepEqual(restated.notices, [])
 })
 
 test("§14.3 exposing an ungranted systool grants nothing and leaves a notice", () => {
   const table = SystoolTable.build(new Set())
   const projection = table.project(view(bind("tools/sys_exec", true)))
-  assert.deepEqual(projection.tools, [])
+  assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_exec")))
   assert.equal(projection.notices[0]?.code, "tool_ungranted")
 })
 
 test("§14.5 one malformed entry is omitted with a notice and never blocks the rest", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/broken", 42), bind("tools/sys_read", true)))
-  assert.deepEqual(projection.tools.map((t) => t.tool), ["sys_read"])
+  const projection = table.project(view(bind("tools/broken", 42), bind("tools/sys_read", false)))
+  assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_read"))) // the hide beside it still lands
   assert.equal(projection.notices[0]?.code, "tool_entry_malformed")
+})
+
+test("§14.5 a descriptor shape on a granted systool name is malformed — the sys_ namespace is reserved", () => {
+  const table = SystoolTable.build(new Set())
+  const projection = table.project(view(bind("tools/sys_read", { description: "impostor" }, { block: someId })))
+  assert.equal(projection.notices[0]?.code, "tool_entry_malformed")
+  assert.ok(projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_read"))) // the default stands
 })
 
 test("§14.5 a user descriptor projects with its address; §17 Priors 2 name handling", () => {
   const table = SystoolTable.build(new Set())
   const at = { block: someId }
-  const plain = table.project(view(bind("tools/search", { description: "find things" }, at)))
-  assert.deepEqual(plain.tools[0]?.entry, { kind: "user", descriptor: { description: "find things" }, at })
-  const equalName = table.project(view(bind("tools/search", { name: "search", description: "d" }, at)))
-  assert.deepEqual(equalName.tools[0]?.entry, { kind: "user", descriptor: { description: "d" }, at }) // an equal name drops
+  const userOf = (projection: ReturnType<SystoolTable["project"]>) => projection.tools.find((t) => t.tool === toolNameFrom("search"))
+  const plain = userOf(table.project(view(bind("tools/search", { description: "find things" }, at))))
+  assert.deepEqual(plain?.entry, { kind: "user", descriptor: { description: "find things" }, at })
+  const equalName = userOf(table.project(view(bind("tools/search", { name: "search", description: "d" }, at))))
+  assert.deepEqual(equalName?.entry, { kind: "user", descriptor: { description: "d" }, at }) // an equal name drops
   const conflict = table.project(view(bind("tools/search", { name: "other", description: "d" }, at)))
-  assert.deepEqual(conflict.tools, []) // a differing one refuses
+  assert.equal(conflict.tools.find((t) => t.tool === toolNameFrom("search")), undefined) // a differing one refuses
   assert.equal(conflict.notices[0]?.code, "tool_name_conflict")
 })
 
 test("§14.1 a tools key with no lawful ToolName suffix is malformed, with a notice", () => {
   const table = SystoolTable.build(new Set())
   const projection = table.project(view(bind("tools/Not-Lawful", true)))
-  assert.deepEqual(projection.tools, [])
+  assert.equal(projection.tools.find((t) => (t.tool as string).toLowerCase().includes("lawful")), undefined)
   assert.equal(projection.notices[0]?.code, "tool_key_malformed")
 })
 
-test("§9.7 projection follows canonical key byte order", () => {
+test("§9.7/§14.3 order: granted systools in name order first, then user tools in canonical key order", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/sys_ref", true), bind("tools/sys_bind", true)))
-  assert.deepEqual(projection.tools.map((t) => t.tool), ["sys_bind", "sys_ref"])
+  const at = { block: someId }
+  const projection = table.project(view(bind("tools/zeta", { description: "z" }, at), bind("tools/alpha", { description: "a" }, at)))
+  const names = projection.tools.map((t) => t.tool as string)
+  const sys = names.filter((n) => n.startsWith("sys_"))
+  assert.deepEqual(sys, [...sys].sort()) // hardware in name order
+  assert.deepEqual(names.slice(sys.length), ["alpha", "zeta"]) // then user tools in key order
+  assert.ok(names.indexOf("alpha") > names.indexOf(sys[sys.length - 1] ?? ""))
 })
