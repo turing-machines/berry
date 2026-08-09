@@ -24,11 +24,13 @@ import type { SurfaceStatement } from "../aci/context.ts"
 import { foldPass } from "../aci/decode.ts"
 import { StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
-import { admitSystoolCall } from "./admission.ts"
-import type { SystoolTable } from "./systool-table.ts"
+import { admitSystoolCall, admitUserCall } from "./admission.ts"
+import type { SystoolTable, ToolEntry } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
+import { runUserTool } from "./user-tools.ts"
 import type { Walls } from "./walls.ts"
 import { wallEvents } from "./walls.ts"
+import { projectMessageProgram } from "../aci/program.ts"
 
 export type StepParts = Readonly<{
   records: RecordStore
@@ -135,6 +137,10 @@ export class Step {
       blobText: (id) => blobText.get(id),
     })
     const projection = this.parts.table.project(bindings)
+    const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
+      projection.tools.flatMap((t) => (t.entry.kind === "user" ? [[t.tool as string, t.entry]] : [])),
+    )
+    const computerGranted = this.parts.table.contract(toolNameFrom("sys_exec")) !== undefined
     const config = this.resolveConfig(bindings)
 
     const context = composeContext({
@@ -196,10 +202,15 @@ export class Step {
       try {
         const tool = toolNameFrom(decoded.tool)
         toolText = tool
-        admitted =
-          this.parts.table.contract(tool) === undefined
-            ? { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
-            : admitSystoolCall(view, tool, decoded.input, assistant?.id)
+        if (this.parts.table.contract(tool) !== undefined) {
+          admitted = admitSystoolCall(view, tool, decoded.input, assistant?.id)
+        } else {
+          const declared = userTools.get(tool)
+          admitted =
+            declared === undefined
+              ? { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
+              : admitUserCall(view, declared.at, computerGranted, (impl) => this.routeOf(view, impl))
+        }
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
         // capped, never interpreted; the fault teaches the mend.
@@ -261,20 +272,44 @@ export class Step {
         payload = { role: "tool_result", call: call.id, status: "fault", fault: admitted.fault as unknown as JsonValue }
       } else {
         const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
-        const handler = this.parts.handlers[message.tool as string]
-        if (handler === undefined) {
-          // §14.4: dispatch rechecks authority.
-          payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } }
+        const userImplementation = message.targets["implementation"]
+        if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
+          const outcome = await runUserTool({
+            records,
+            runStep: (calleeHead) => this.run(calleeHead), // §16.2: parts re-enter through a passed callback
+            ownHead: headName,
+            call,
+            tool: message.tool,
+            implementation: userImplementation,
+            input: message.input,
+            callerBindings: bindings,
+          })
+          if (outcome.ok) {
+            // §14.11: the pinned part exposes the callee tip, and the graph
+            // law (§4.7) makes it the second parent — the only merge in the
+            // machine needs no second mechanism.
+            payload = { role: "tool_result", call: call.id, status: "ok", parts: outcome.parts }
+            otherHeads = [outcome.close] // §14.12: the callee closes atomically with the caller's terminal result
+          } else {
+            payload = { role: "tool_result", call: call.id, status: "fault", fault: outcome.fault as unknown as JsonValue }
+            otherHeads = outcome.close === undefined ? [] : [outcome.close]
+          }
         } else {
-          try {
-            const outcome = await handler({ call, message, ownHead: headName, records })
-            payload = { role: "tool_result", call: call.id, status: "ok", [outcome.field]: outcome.value }
-            extraBlocks = outcome.extraBlocks ?? []
-            otherHeads = outcome.headChanges ?? []
-            closeSelf = outcome.closeSelf === true
-            for (const extra of extraBlocks) view.addBlock(extra)
-          } catch (error) {
-            payload = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
+          const handler = this.parts.handlers[message.tool as string]
+          if (handler === undefined) {
+            // §14.4: dispatch rechecks authority.
+            payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } }
+          } else {
+            try {
+              const outcome = await handler({ call, message, ownHead: headName, records })
+              payload = { role: "tool_result", call: call.id, status: "ok", [outcome.field]: outcome.value }
+              extraBlocks = outcome.extraBlocks ?? []
+              otherHeads = outcome.headChanges ?? []
+              closeSelf = outcome.closeSelf === true
+              for (const extra of extraBlocks) view.addBlock(extra)
+            } catch (error) {
+              payload = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
+            }
           }
         }
       }
@@ -307,6 +342,27 @@ export class Step {
     }
 
     return { kind: "settled", tip: execTip, calls: calls.length, continuation: calls.length > 0 }
+  }
+
+  /** §14.4/§13: the implementation's route. A lawful program projection
+   * takes the Computer route; content takes the LLM route; anything else
+   * faults instead of being coerced (§13.1). */
+  private routeOf(view: StepView, implementation: BlockId): "llm" | "computer" {
+    const block = view.block(implementation)
+    if (block === undefined) throw fault("block_unknown", { block: implementation })
+    if (block.type === BLOB_TYPE) return "computer"
+    if (block.type === MESSAGE_TYPE) {
+      const message = decodeMessage(block.payload)
+      if (message.role === "system" || message.role === "user" || message.role === "assistant") {
+        try {
+          projectMessageProgram(message)
+          return "computer"
+        } catch {
+          return "llm"
+        }
+      }
+    }
+    throw fault("tool_implementation_invalid", { block: implementation })
   }
 
   /** §9.5/§10.18: `llm/config` is one inline LlmConfig; it selects only a

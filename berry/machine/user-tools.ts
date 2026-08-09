@@ -1,0 +1,124 @@
+import type { JsonValue } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import type { BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import { fault } from "../core/fault.ts"
+import type { HeadName, ToolName } from "../core/names.ts"
+import { bindingKeyFrom, headNameFrom } from "../core/names.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { BindingView } from "../core/binding-view.ts"
+import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import type { HeadChange } from "../core/store-model.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import { Head } from "./head.ts"
+import { machineBindPair } from "./systools.ts"
+
+/** §14.12: the temporary HeadName derives from the call BlockId (§6.6). */
+export const calleeHeadName = (callId: BlockId): HeadName => headNameFrom(`call/${callId.slice("sha256:".length)}`)
+
+export type CalleeDeps = Readonly<{
+  records: RecordStore
+  /** §16.2: parts re-enter only through a passed callback — the driver
+   * steps the callee with the caller's own composer. */
+  runStep: (head: HeadName) => Promise<
+    | Readonly<{ kind: "settled"; tip: BlockId; calls: number; continuation: boolean }>
+    | Readonly<{ kind: "empty"; fault: Fault }>
+    | Readonly<{ kind: "fence-lost" }>
+  >
+  ownHead: HeadName
+  call: Block
+  tool: ToolName
+  implementation: BlockId
+  input: JsonValue
+  callerBindings: BindingView
+}>
+
+export type UserToolOutcome =
+  | Readonly<{ ok: true; parts: JsonValue; close: HeadChange }>
+  | Readonly<{ ok: false; fault: Fault; close: HeadChange | undefined }>
+
+/**
+ * The LLM callee (§14.11): a temporary Head forks at the call block; the
+ * input lands as one user message with one JSON part. Internal pairs
+ * bind the pinned implementation as `prefix/entry`, clear inherited
+ * `prefix/*` and the invoked `tools/<name>`, and set `window/after` past
+ * the setup — the implementation is the callee's complete standing
+ * prompt, while non-Prefix state and other tools remain for intentional
+ * nested calls. The first settled pass producing an `assistant` block
+ * with no new calls completes the invocation; a quiescent pass without
+ * one is a fault (§10.12). The callee closes atomically with the
+ * caller's terminal result (§14.12).
+ */
+export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> => {
+  const name = calleeHeadName(deps.call.id)
+  const birth = birthBlocks(deps, name)
+  await deps.records.commit({
+    blocks: [...birth.blocks, birth.input],
+    applyRefs: [],
+    headChanges: [Head.create(name, birth.tip, [birth.input.id])],
+  })
+
+  for (;;) {
+    const outcome = await deps.runStep(name)
+    if (outcome.kind === "fence-lost") continue
+    if (outcome.kind === "empty") {
+      return { ok: false, fault: { code: "callee_quiescent", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
+    }
+    if (outcome.calls > 0) continue // its own results return; the callee keeps stepping
+    const at = await deps.records.snapshot()
+    const tip = at.block(outcome.tip)
+    if (tip === undefined || tip.type !== MESSAGE_TYPE || decodeMessage(tip.payload).role !== "assistant") {
+      return { ok: false, fault: { code: "callee_quiescent", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
+    }
+    return {
+      ok: true,
+      // §14.11: one pinned reference to the completing assistant block; the
+      // exposure law (§4.7) makes the callee tip the result's second
+      // parent — the only merge in the machine, with no second mechanism.
+      parts: [{ kind: "block", block: outcome.tip }],
+      close: await closeChange(deps.records, name),
+    }
+  }
+}
+
+const closeChange = async (records: RecordStore, name: HeadName): Promise<HeadChange> => {
+  const state = await records.getHead(await records.snapshot(), name)
+  if (state === undefined || state.status !== "open") {
+    throw fault("head_unknown", { head: name })
+  }
+  return new Head(state).close()
+}
+
+const birthBlocks = (deps: CalleeDeps, name: HeadName): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
+  const blocks: Block[] = []
+  let tip: BlockId = deps.call.id
+  const bind = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, binding: JsonValue): void => {
+    const pair = machineBindPair(tip, "call-setup", input, targets, binding)
+    blocks.push(pair.call, pair.result)
+    tip = pair.tip
+  }
+  // §14.11: clear inherited prefix/* and the invoked tools/<name>.
+  for (const inherited of inCanonicalKeyOrder(deps.callerBindings)) {
+    if (classifyKey(inherited.key).kind !== "prefix") continue
+    bind({ key: inherited.key, value: null }, {}, { key: inherited.key, value: null })
+  }
+  const invoked = bindingKeyFrom(`tools/${deps.tool}`)
+  if (deps.callerBindings.has(invoked)) {
+    bind({ key: invoked, value: null }, {}, { key: invoked, value: null })
+  }
+  bind(
+    { key: "prefix/entry", at: { block: deps.implementation } },
+    { at: deps.implementation },
+    { key: "prefix/entry", at: { block: deps.implementation } },
+  )
+  const boundary = tip
+  bind({ key: "window/after", at: { block: boundary } }, { at: boundary }, { key: "window/after", at: { block: boundary } })
+  const input = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "json", value: deps.input }] },
+    provenance: { kind: "machine", data: { op: "call-input" } },
+    parents: [],
+  })
+  return { blocks, input, tip }
+}

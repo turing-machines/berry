@@ -38,6 +38,31 @@ export type SystoolHandler = (ctx: HandlerContext) => Promise<HandlerOutcome>
 
 const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
 
+/** One machine-authored sys_bind call/result pair, admitted under the
+ * same contracts as every later bind (§13.4, §19.2 — no second
+ * mechanism). Chains first-parent from `tip`; returns the new tip. */
+export const machineBindPair = (
+  tip: BlockId,
+  op: string,
+  input: JsonValue,
+  targets: ToolTargets,
+  binding: JsonValue,
+): Readonly<{ call: Block; result: Block; tip: BlockId }> => {
+  const call = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_call", tool: "sys_bind", input, targets },
+    provenance: machineProvenance(op),
+    parents: [tip, ...Object.values(targets)],
+  })
+  const result = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_result", call: call.id, status: "ok", binding },
+    provenance: machineProvenance(op),
+    parents: [call.id, ...Object.values(targets)],
+  })
+  return { call, result, tip: result.id }
+}
+
 const requirePin = (targets: ToolTargets, field: string): BlockId => {
   const pin = targets[field]
   if (pin === undefined) throw fault("pin_missing", { field })
@@ -62,20 +87,9 @@ const runSetup = (
   const blocks: Block[] = []
   let tip = callId
   const bindPair = (input: JsonValue, targets: ToolTargets, binding: JsonValue): void => {
-    const call = BlockClass.create({
-      type: MESSAGE_TYPE,
-      payload: { role: "tool_call", tool: "sys_bind", input, targets },
-      provenance: machineProvenance("run-setup"),
-      parents: [tip, ...Object.values(targets)],
-    })
-    const result = BlockClass.create({
-      type: MESSAGE_TYPE,
-      payload: { role: "tool_result", call: call.id, status: "ok", binding },
-      provenance: machineProvenance("run-setup"),
-      parents: [call.id, ...Object.values(targets)],
-    })
-    blocks.push(call, result)
-    tip = result.id
+    const pair = machineBindPair(tip, "run-setup", input, targets, binding)
+    blocks.push(pair.call, pair.result)
+    tip = pair.tip
   }
   bindPair(
     { key: "prefix/entry", at: { block: entry } },
