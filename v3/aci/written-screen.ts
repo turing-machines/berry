@@ -236,6 +236,82 @@ export const looksLikeInterface = (body: string): boolean => {
   }
 }
 
+/**
+ * THE MACHINE'S OWN ANNOUNCEMENT, and the reader that takes it back.
+ *
+ * A settled screen never stands in the model's window as the fence its
+ * author wrote: a package projects as ONE bracket line naming the manifest
+ * and its files (the composer prints it with `screenPackageLine` below), a
+ * lone blob as the descriptor line the wire prints for every byte part.
+ * Models copy what they see, and three tapes paid for the copying: one
+ * echoed the raw manifest projection and nothing settled; one ended its
+ * answer with the descriptor line verbatim, meaning "here is the screen";
+ * and one wrote the whole package announcement as prose — a confabulated
+ * manifest id around the REAL blob ids the machine had given it — and the
+ * claim settled as inert words, leaving "To show it again" standing on the
+ * eternal record over an address that names NOTHING.
+ *
+ * So the projection is a shape the machine itself reads back: an echoed
+ * line is the model performing the act its window shows it performed
+ * before, never prose. What the settlement does with the resolved echo —
+ * pin, mint, or refuse loudly — is the settlement's law; here is only the
+ * FORMAT, both directions in one place so they cannot drift. The closing
+ * bracket is optional, because live echoes drop it.
+ */
+export type EchoedProjection =
+  | Readonly<{ kind: "blob"; block: string; mediaType: string }>
+  | Readonly<{ kind: "package"; block: string; files: readonly Readonly<{ path: string; block: string }>[] }>
+
+/** How a package stands in its author's window: the manifest, its files
+ * with the pins a revision needs, and the two gestures — re-showing and
+ * revising — named at the point of use. */
+export const screenPackageLine = (
+  block: string,
+  entry: string | undefined,
+  files: readonly Readonly<{ path: string; block: string }>[],
+): string => {
+  const listed = files.map((file) => `${file.path} at=${file.block}`).join("; ")
+  return `[screen package ${block}${entry === undefined ? "" : ` — entry ${entry}`}: ${listed}. To show it again: {"screen": {"block": "${block}"}}. To revise it, write marked fences — path=<name> with new bytes, or path=<name> at=<block> for bytes already in the graph.]`
+}
+
+const ECHOED_BLOB = /^\[blob block (sha256:[0-9a-f]{64}): (\S+?\/[^,\s\]]+)[^\n]*$/
+const ECHOED_PACKAGE = /^\[screen package (sha256:[0-9a-f]{64})[^\n]*$/
+/** A file pair inside the package line: the token before `at=` is the
+ * path, exactly as `screenPackageLine` prints it. The teaching tail's
+ * `at=<block>` never matches — only a spelled-out digest is a pin. */
+const ECHOED_FILE = /(\S+) at=(sha256:[0-9a-f]{64})/g
+
+export const echoedProjectionLine = (line: string): EchoedProjection | undefined => {
+  const blob = ECHOED_BLOB.exec(line)
+  if (blob !== null) return { kind: "blob", block: blob[1]!, mediaType: blob[2]! }
+  const manifest = ECHOED_PACKAGE.exec(line)
+  if (manifest === null) return undefined
+  const files: { path: string; block: string }[] = []
+  for (const match of line.matchAll(ECHOED_FILE)) {
+    const path = match[1]!
+    if (!isSafePath(path)) continue
+    if (!files.some((file) => file.path === path)) files.push({ path, block: match[2]! })
+  }
+  return { kind: "package", block: manifest[1]!, files }
+}
+
+/** The first echoed projection LINE in a text, with the span it occupies.
+ * Line-anchored on both sides: a mention inside a sentence is words about
+ * the shape, not the shape. */
+export const findEchoedProjection = (
+  text: string,
+): Readonly<{ start: number; end: number; echo: EchoedProjection }> | undefined => {
+  let start = 0
+  for (;;) {
+    const newline = text.indexOf("\n", start)
+    const end = newline === -1 ? text.length : newline
+    const echo = echoedProjectionLine(text.slice(start, end))
+    if (echo !== undefined) return { start, end, echo }
+    if (newline === -1) return undefined
+    start = newline + 1
+  }
+}
+
 /** A run of the model's text: words, a page written out in them, or a page
  * still being written — the last one is not bytes yet, and both sides need
  * to know that without guessing: the machine keeps the words it can see,

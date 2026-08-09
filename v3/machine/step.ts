@@ -665,6 +665,7 @@ export class StepEngine implements MachineServices {
         ...(settled.unreadable.length > 0 ? { unreadable: settled.unreadable.length } : {}),
         ...(settled.dangling.length > 0 ? { dangling: settled.dangling.length } : {}),
         ...(settled.misdeclared.length > 0 ? { misdeclared: settled.misdeclared } : {}),
+        ...(settled.unbacked.length > 0 ? { unbacked: settled.unbacked.length } : {}),
       }))
       await this.commitSettlement(headName, head, blocks, tip, prefix.length)
 

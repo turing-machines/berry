@@ -20,7 +20,7 @@
  * reader): the two lanes must cost a model the same, or the cheap one is
  * the only one it uses.
  */
-import { fenceMark, splitWrittenScreens } from "../../aci/written-screen.ts"
+import { fenceMark, findEchoedProjection, splitWrittenScreens } from "../../aci/written-screen.ts"
 import { type JsonValue } from "./json.ts"
 import { type ScreenPatch, type Spec, type WrittenScreen, writtenScreenOf } from "./spec.ts"
 
@@ -114,17 +114,27 @@ const INTERFACE_WINDOW = 400
 const SPEC_OPENING = /^\s*\{[\s\S]{0,400}?"(?:screen|surface)"\s*:/
 
 /**
- * THE MACHINE'S OWN DESCRIPTOR LINE, echoed. A blob part is shown to the
+ * THE MACHINE'S OWN ANNOUNCEMENT, echoed. A blob part is shown to the
  * model as `[blob block sha256:…: text/html, N bytes — address this block
- * id]` — and models copy what they see: a live session twice ended its
- * answer with that line verbatim, meaning "here is the screen", and the
- * chat printed machinery as prose. A projection of the system's own output
- * is read as the act it plainly is — a pin of that block. Only a page
- * (text/html, the type the line itself declares) reads this way; the
- * closing bracket is optional because the live echoes dropped it.
+ * id]`, a package as its `[screen package …]` line — and models copy what
+ * they see: live sessions ended their answers with those lines verbatim,
+ * meaning "here is the screen". A projection of the system's own output is
+ * read as the act it plainly is — a pin of the named block. ONE reader
+ * (written-screen.ts) serves this transient view and the settlement that
+ * makes the record true; only a page (text/html, the type a blob line
+ * itself declares) pins here.
  */
-const DESCRIPTOR_LINE =
-  /^\[(?:blob block (sha256:[0-9a-f]{64}): text\/html\b|screen package (sha256:[0-9a-f]{64}))[^\n]*$/m
+const echoedPin = (text: string): Readonly<{ start: number; end: number; block: string }> | undefined => {
+  let from = 0
+  while (from <= text.length) {
+    const found = findEchoedProjection(text.slice(from))
+    if (found === undefined) return undefined
+    const at = { start: from + found.start, end: from + found.end, block: found.echo.block }
+    if (found.echo.kind === "package" || found.echo.mediaType === "text/html") return at
+    from = at.end + 1
+  }
+  return undefined
+}
 
 /**
  * A message reads as an ordered list of SEGMENTS, because that is what the
@@ -246,13 +256,12 @@ const readRun = (text: string, claimed: boolean): RunView => {
     break
   }
   if (first === undefined) {
-    const echoed = DESCRIPTOR_LINE.exec(text)
-    if (echoed !== null && echoed.index !== undefined) {
-      const named = echoed[1] ?? echoed[2]!
-      const before = text.slice(0, echoed.index)
-      const rest = readRun(text.slice(echoed.index + echoed[0].length), true)
+    const echoed = echoedPin(text)
+    if (echoed !== undefined) {
+      const before = text.slice(0, echoed.start)
+      const rest = readRun(text.slice(echoed.end), true)
       return {
-        segments: [...words(before), { kind: "pin", block: named }, ...rest.segments],
+        segments: [...words(before), { kind: "pin", block: echoed.block }, ...rest.segments],
         building: rest.building,
         claimed: true,
       }

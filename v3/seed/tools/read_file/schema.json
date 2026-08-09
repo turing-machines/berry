@@ -1,5 +1,5 @@
 {
-  "description": "Read a UTF-8 file from the Computer workspace with a 1-indexed line-number overlay. Line numbers are navigation metadata, not file content. Use offset and limit for bounded paging; very long individual lines are clipped in the result. Use bash with grep for broad searches and directory listing.",
+  "description": "Read a UTF-8 file from the Computer workspace with a 1-indexed line-number overlay. Line numbers are navigation metadata, not file content — never copy them into edit_file text. Use offset and limit for bounded paging; the result states total lines and next offset, and very long individual lines are clipped with the omitted length named. A missing path answers with the nearest real file names; a binary file is refused with the lawful roads named. Use bash with grep for broad searches and directory listing.",
   "input": {
     "type": "object",
     "properties": {

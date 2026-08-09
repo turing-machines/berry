@@ -7,16 +7,25 @@ if (typeof input.content !== 'string') fail('content is required and must be the
 if (input.content.toLowerCase().includes('... existing code')) fail('content contains an omission placeholder; use edit_file for a targeted change')
 const file = pathOf(input.file)
 await fs.mkdir(path.dirname(file), { recursive: true })
-let existed = true
-try { await fs.access(file) } catch { existed = false }
+// A rewrite destroys what stood there; the ack states how much, so the
+// author sees at once when it overwrote something it did not mean to.
+let replaced = null
+try {
+  const prior = await fs.readFile(file)
+  replaced = { bytes: prior.byteLength, ...(prior.subarray(0, 8192).includes(0) ? {} : { lines: countLines(prior.toString('utf8')) }) }
+} catch { replaced = null }
 await fs.writeFile(file, input.content, 'utf8')
-const lines = input.content.length === 0 ? 0 : input.content.split('\n').length - (input.content.endsWith('\n') ? 1 : 0)
 process.stdout.write(JSON.stringify({
   file: input.file,
-  action: existed ? 'rewritten' : 'created',
-  lines,
+  action: replaced === null ? 'created' : 'rewritten',
+  lines: countLines(input.content),
   bytes: Buffer.byteLength(input.content),
+  ...(replaced === null ? {} : { replaced }),
 }))
+
+function countLines(text) {
+  return text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+}
 
 async function readInput() {
   const chunks = []

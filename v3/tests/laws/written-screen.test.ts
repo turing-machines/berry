@@ -1,6 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { SCREEN_MEDIA_TYPE, byteDeclaration, fenceMark, splitWrittenScreens } from "../../aci/written-screen.ts"
+import {
+  SCREEN_MEDIA_TYPE,
+  byteDeclaration,
+  echoedProjectionLine,
+  fenceMark,
+  findEchoedProjection,
+  screenPackageLine,
+  splitWrittenScreens,
+} from "../../aci/written-screen.ts"
 
 /**
  * The page's half of the road a card already had. The class this kills was
@@ -124,4 +132,51 @@ test("a block id is read as the model copies it, and a near miss is never droppe
   assert.equal(byteDeclaration("html screen path=a.html at=<block id>")?.unreadableAt, "<block")
   // A readable one leaves no complaint behind it.
   assert.equal(byteDeclaration(`html screen path=a.html at=${digest}`)?.unreadableAt, undefined)
+})
+
+test("the machine's own announcement reads back as the act it names, in both shapes", () => {
+  // THE CLASS, off a live tape: the model delivered its screen by writing
+  // the package announcement its window had shown it for the previous one
+  // — a confabulated manifest id wrapped around the REAL blob id the
+  // machine had given it — and the claim settled as inert prose teaching
+  // a dead address. The projection is a shape the machine reads back:
+  // copying one's own window is performing the act, not narrating it.
+  const digest = (fill: string): string => `sha256:${fill.repeat(64)}`
+  const line = screenPackageLine(digest("a"), "index.html", [
+    { path: "index.html", block: digest("b") },
+    { path: "lib/greet.js", block: digest("c") },
+  ])
+  const echo = echoedProjectionLine(line)
+  assert.deepEqual(echo, {
+    kind: "package",
+    block: digest("a"),
+    files: [
+      { path: "index.html", block: digest("b") },
+      { path: "lib/greet.js", block: digest("c") },
+    ],
+  })
+  // The teaching tail's `at=<block>` placeholder is words, never a pin —
+  // only a spelled-out digest names a file. And live echoes drop the
+  // closing bracket; the line still reads.
+  assert.deepEqual(echoedProjectionLine(line.slice(0, -1)), echo)
+  // The blob descriptor line, exactly as the wire prints byte parts.
+  assert.deepEqual(echoedProjectionLine(`[blob block ${digest("d")}: text/html, 512 bytes — address this block id]`), {
+    kind: "blob",
+    block: digest("d"),
+    mediaType: "text/html",
+  })
+  // A mention inside a sentence is words about the shape, not the shape.
+  assert.equal(
+    findEchoedProjection(`the line [screen package ${digest("a")}: x at=${digest("b")}] means delivery`),
+    undefined,
+  )
+  // Line-anchored search finds the echo wherever it stands in a message.
+  const message = `Fixed it.\n\n${line}\n\nPress it.`
+  const found = findEchoedProjection(message)
+  assert.ok(found !== undefined)
+  assert.equal(message.slice(found.start, found.end), line)
+  assert.equal(found.echo.kind, "package")
+  // A path that could climb out of a package never reads as a file.
+  const climbing = echoedProjectionLine(`[screen package ${digest("a")}: ../evil.js at=${digest("b")}]`)
+  assert.deepEqual(climbing, { kind: "package", block: digest("a"), files: [] })
 })

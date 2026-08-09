@@ -1,17 +1,19 @@
 import type { JsonValue } from "../core/json.ts"
 import { type BlockId, type Bytes } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
-import type { Block } from "../core/block.ts"
+import { type Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import type { MessagePart } from "../core/message.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { DecodedPiece } from "../aci/types.ts"
 import {
+  type EchoedProjection,
   type UnreadableFence,
+  findEchoedProjection,
   looksLikeInterface,
   splitWrittenScreens,
   unreadableInterfaces,
 } from "../aci/written-screen.ts"
-import { danglingReferences, packagePayload } from "../aci/screen-package.ts"
+import { danglingReferences, packagePayload, readPackage } from "../aci/screen-package.ts"
 import { messageBlock } from "./changes.ts"
 import { machineProvenance } from "./types.ts"
 
@@ -49,6 +51,13 @@ import { machineProvenance } from "./types.ts"
  *   browser says so only to itself: a live tape shipped a game whose page
  *   pulled an `./app.js` that was never written in, and the user got a
  *   dark screen with a HUD and no game.
+ * - The machine's own ANNOUNCEMENT of a settled screen, echoed by the
+ *   model as prose, is the model re-performing the act its window showed
+ *   it (§13): what it names and stands is pinned, a package its real file
+ *   pins fully describe is minted, and a claim naming nothing keeps its
+ *   words and is refused to its author — a live tape settled the echo as
+ *   inert prose, and "To show it again" stood on the eternal record over
+ *   a confabulated address that named NOTHING.
  */
 export type WordsDeps = Readonly<{
   records: RecordStore
@@ -78,9 +87,20 @@ export type SettledWords = Readonly<{
    * broken screen for the whole fault round-trip the machine could have
    * pre-empted right here. */
   lonely: readonly string[]
+  /** Echoes of the machine's own screen announcement whose claims name
+   * nothing in the graph: the words stand, the author is told, and no
+   * dead address is ever blessed as a delivery. */
+  unbacked: readonly Readonly<{ block: string; missing: readonly string[] }>[]
 }>
 
 const utf8 = new TextEncoder()
+
+/** How one echoed line settles: a pin of what stands, a package minted
+ * from real file pins, or a refused claim with the ids that name nothing. */
+type EchoSettlement =
+  | Readonly<{ kind: "pin"; block: BlockId }>
+  | Readonly<{ kind: "mint"; files: readonly Readonly<{ path: string; block: BlockId }>[] }>
+  | Readonly<{ kind: "unbacked"; claim: Readonly<{ block: string; missing: readonly string[] }> }>
 
 export class SettleWords {
   private readonly deps: WordsDeps
@@ -101,6 +121,7 @@ export class SettleWords {
     const misdeclared: string[] = []
     const empty: { path: string; named?: string }[] = []
     const lonely: string[] = []
+    const unbacked: { block: string; missing: readonly string[] }[] = []
     let packageAt: number | undefined
 
     const land = async (bytes: Bytes, mediaType: string): Promise<void> => {
@@ -116,7 +137,42 @@ export class SettleWords {
       }
       for (const run of splitWrittenScreens(piece.text)) {
         if (run.kind !== "screen") {
-          parts.push({ kind: "text", text: this.deps.clean(run.kind === "text" ? run.text : run.source) })
+          const text = this.deps.clean(run.kind === "text" ? run.text : run.source)
+          if (run.kind === "opening") {
+            parts.push({ kind: "text", text })
+            continue
+          }
+          // The machine's own announcement, echoed as words: the model is
+          // re-performing the act its window showed it (§13). A standing
+          // referent is pinned, real file pins mint their package, and a
+          // claim naming nothing keeps its words — the author is told
+          // once the message lands, never left with a blessed dead
+          // address.
+          let buffered = text
+          let searchFrom = 0
+          for (;;) {
+            const found = findEchoedProjection(buffered.slice(searchFrom))
+            if (found === undefined) break
+            const start = searchFrom + found.start
+            const end = searchFrom + found.end
+            const resolved = await this.resolveEcho(found.echo)
+            if (resolved.kind === "unbacked") {
+              unbacked.push(resolved.claim)
+              searchFrom = end + 1
+              continue
+            }
+            const before = buffered.slice(0, start)
+            if (before !== "") parts.push({ kind: "text", text: before })
+            if (resolved.kind === "pin") {
+              parts.push({ kind: "block", block: resolved.block })
+            } else {
+              packageAt ??= parts.length
+              packaged.push(...resolved.files)
+            }
+            buffered = buffered.slice(end + (buffered[end] === "\n" ? 1 : 0))
+            searchFrom = 0
+          }
+          if (buffered !== "") parts.push({ kind: "text", text: buffered })
           continue
         }
         // The declaration decides the lane and nothing else — but bytes
@@ -181,7 +237,37 @@ export class SettleWords {
     const unreadable = pieces.flatMap((piece) =>
       piece.kind === "text" ? [...unreadableInterfaces(piece.text)] : [],
     )
-    return { parts, blocks, unreadable, dangling, misdeclared, empty, lonely }
+    return { parts, blocks, unreadable, dangling, misdeclared, empty, lonely, unbacked }
+  }
+
+  /**
+   * What an echoed announcement actually names, against the graph. The
+   * ids inside an echo are addresses the machine itself handed out, so a
+   * standing block is the author's true referent; a manifest that stands
+   * is pinned as-is, file pins that all stand mint the package the line
+   * describes — the record then holds the TRUE manifest, not the claim —
+   * and a claim naming nothing is refused where it was made.
+   */
+  private async resolveEcho(echo: EchoedProjection): Promise<EchoSettlement> {
+    const snapshot = await this.deps.records.snapshot()
+    if (echo.kind === "blob") {
+      const held = await this.deps.records.getBlock(snapshot, echo.block as BlockId)
+      if (held !== undefined && held.type === BLOB_TYPE) return { kind: "pin", block: echo.block as BlockId }
+      return { kind: "unbacked", claim: { block: echo.block, missing: [echo.block] } }
+    }
+    const manifest = await this.deps.records.getBlock(snapshot, echo.block as BlockId)
+    if (manifest !== undefined && manifest.type === MESSAGE_TYPE && readPackage(manifest.payload) !== undefined) {
+      return { kind: "pin", block: echo.block as BlockId }
+    }
+    const missing: string[] = []
+    for (const file of echo.files) {
+      const held = await this.deps.records.getBlock(snapshot, file.block as BlockId)
+      if (held === undefined || held.type !== BLOB_TYPE) missing.push(file.block)
+    }
+    if (echo.files.length > 0 && missing.length === 0) {
+      return { kind: "mint", files: echo.files.map((file) => ({ path: file.path, block: file.block as BlockId })) }
+    }
+    return { kind: "unbacked", claim: { block: echo.block, missing: missing.length > 0 ? missing : [echo.block] } }
   }
 
   /**
@@ -245,6 +331,20 @@ export class SettleWords {
             observed:
               "this screen settled as ONE self-contained file: it has no directory, and these relative paths will load nothing",
             mend: "ship the files as one PACKAGE — a marked fence per file with its path (```js screen path=game.js), bytes already in the graph taking their place with at=<block id>; index.html is the entry",
+          },
+        },
+      })
+    }
+    if (settled.unbacked.length > 0) {
+      await this.tell(head, {
+        screen: { block: written },
+        fault: {
+          code: "screen_claim_unbacked",
+          detail: {
+            claims: settled.unbacked.map((claim) => ({ block: claim.block, missing: claim.missing })),
+            observed:
+              "these lines are the machine's own announcement of an already-settled screen; written as words they deliver nothing, and the blocks they name are not in the graph",
+            mend: "deliver the screen itself with marked fences — the bytes in the fence (```html screen path=index.html), or path=<name> at=<block id> for bytes already in the graph, the id exactly as the machine gave it",
           },
         },
       })

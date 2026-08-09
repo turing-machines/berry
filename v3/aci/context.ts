@@ -15,6 +15,7 @@ import {
 } from "../core/message.ts"
 import { LLM_CONFIG, PREFIX_NAMESPACE, WINDOW_AFTER, isToolsKey, toolNameOfKey } from "../core/binding.ts"
 import { readPackage } from "./screen-package.ts"
+import { screenPackageLine } from "./written-screen.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { ToolName } from "../core/names.ts"
 import type { Binding, BindingView } from "../core/binding-view.ts"
@@ -289,13 +290,11 @@ export class ContextComposer {
     if (block.type === MESSAGE_TYPE) {
       const held = readPackage(block.payload)
       if (held !== undefined) {
-        const files = [...held.files.entries()].map(([path, target]) => `${path} at=${target}`).join("; ")
-        return [
-          {
-            kind: "text",
-            text: `[screen package ${block.id}${held.entry === undefined ? "" : ` — entry ${held.entry}`}: ${files}. To show it again: {"screen": {"block": "${block.id}"}}. To revise it, write marked fences — path=<name> with new bytes, or path=<name> at=<block> for bytes already in the graph.]`,
-          },
-        ]
+        // The line is a shape the machine READS BACK (written-screen.ts):
+        // a model that copies its own window re-performs the act instead
+        // of minting prose around a confabulated address.
+        const files = [...held.files.entries()].map(([path, target]) => ({ path, block: target }))
+        return [{ kind: "text", text: screenPackageLine(block.id, held.entry, files) }]
       }
     }
     // A referenced CONTENT message projects through its ordered parts, one

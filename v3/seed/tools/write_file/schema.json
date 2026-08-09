@@ -1,5 +1,5 @@
 {
-  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Use edit_file for a targeted change instead of rewriting an existing file.",
+  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file.",
   "input": {
     "type": "object",
     "properties": {

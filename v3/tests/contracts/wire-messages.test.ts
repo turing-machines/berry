@@ -72,3 +72,20 @@ test("passes without calls stay separate plain messages and carry nothing", () =
     { role: "user", content: [{ type: "text", text: "go on" }] },
   ])
 })
+
+test("the descriptor line the wire prints reads back as the pin it teaches", async () => {
+  // Models copy what they see: a live session ended its answer with this
+  // exact line, meaning "here is the screen". The wire's print and the
+  // machine's echo reader live on opposite sides of the layer wall, so
+  // this round-trip is the one gate against their drift.
+  const { echoedProjectionLine } = await import("../../aci/written-screen.ts")
+  const block = `sha256:${"e".repeat(64)}`
+  const context = {
+    system: [],
+    messages: [{ role: "user", parts: [{ kind: "descriptor", block, mediaType: "text/html", size: 512 }] }],
+    tools: [],
+  } as unknown as LlmContext
+  const wire = wireMessages(context, keep)
+  const printed = (wire[0]!["content"] as { text: string }[])[0]!.text
+  assert.deepEqual(echoedProjectionLine(printed), { kind: "blob", block, mediaType: "text/html" })
+})
