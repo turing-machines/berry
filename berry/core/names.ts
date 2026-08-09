@@ -1,0 +1,92 @@
+import type { BlockId, Opaque } from "./codec.ts"
+import { blockIdFromText } from "./codec.ts"
+import { fault } from "./fault.ts"
+
+/**
+ * Identity domains (§2): all name types are opaque; conversion happens only
+ * in these validating boundary constructors; casts between identity domains
+ * are forbidden (§2.5). No operation guesses a target domain from a string
+ * (§2.7).
+ */
+export type RefName = Opaque<string, "RefName">
+export type HeadName = Opaque<string, "HeadName">
+export type ToolName = Opaque<string, "ToolName">
+export type BindingKey = Opaque<string, "BindingKey">
+export type BlockType = Opaque<string, "BlockType">
+export type ProcessId = Opaque<string, "ProcessId">
+export type KeyName = Opaque<string, "KeyName">
+
+/** Slash-separated path names: no empty, leading or trailing segment. */
+const PATH_NAME = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const PATH_NAME_SHAPE = "segments of [A-Za-z0-9._-] separated by single slashes"
+const MAX_PATH_NAME = 256
+
+const FLAT_NAME = /^[a-z][a-z0-9_-]*$/
+const FLAT_NAME_SHAPE = "lowercase [a-z0-9_-], starting with a letter"
+const MAX_FLAT_NAME = 128
+
+const parsePathName = (text: string, code: string): string => {
+  if (typeof text !== "string" || text.length === 0 || text.length > MAX_PATH_NAME || !PATH_NAME.test(text)) {
+    throw fault(code, {
+      expected: PATH_NAME_SHAPE,
+      observed: typeof text === "string" ? text.slice(0, 80) : typeof text,
+    })
+  }
+  return text
+}
+
+const parseFlatName = (text: string, code: string): string => {
+  if (typeof text !== "string" || text.length === 0 || text.length > MAX_FLAT_NAME || !FLAT_NAME.test(text)) {
+    throw fault(code, {
+      expected: FLAT_NAME_SHAPE,
+      observed: typeof text === "string" ? text.slice(0, 80) : typeof text,
+    })
+  }
+  return text
+}
+
+export const refNameFrom = (text: string): RefName => parsePathName(text, "ref_name_invalid") as RefName
+
+export const headNameFrom = (text: string): HeadName => parsePathName(text, "head_name_invalid") as HeadName
+
+export const bindingKeyFrom = (text: string): BindingKey => parsePathName(text, "binding_key_invalid") as BindingKey
+
+export const keyNameFrom = (text: string): KeyName => parsePathName(text, "key_name_invalid") as KeyName
+
+export const toolNameFrom = (text: string): ToolName => parseFlatName(text, "tool_name_invalid") as ToolName
+
+export const blockTypeFrom = (text: string): BlockType => parseFlatName(text, "block_type_invalid") as BlockType
+
+/** The `sys_*` namespace is reserved for systools (§14.1). */
+export const SYSTOOL_PREFIX = "sys_"
+
+export const isSystoolName = (name: ToolName): boolean => name.startsWith(SYSTOOL_PREFIX)
+
+/**
+ * ProcessId (§11.1): a domain-tagged canonical encoding of the launching
+ * HeadName and `tool_call` BlockId — unique, never reused, decodable
+ * without a store scan, distinguishing the owning Head even when forks
+ * share the launch call. No address, no authority, no portable identity.
+ */
+const PROCESS_TAG = "p1"
+const PROCESS_ID = /^p1:([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*):(sha256:[0-9a-f]{64})$/
+const PROCESS_ID_SHAPE = "p1:<head name>:<launch call block id>"
+
+export const processIdFor = (head: HeadName, call: BlockId): ProcessId =>
+  `${PROCESS_TAG}:${head}:${call}` as ProcessId
+
+export const processIdFrom = (text: string): ProcessId => {
+  decodeProcessId(text as ProcessId)
+  return text as ProcessId
+}
+
+export const decodeProcessId = (id: ProcessId): Readonly<{ head: HeadName; call: BlockId }> => {
+  const match = typeof id === "string" ? PROCESS_ID.exec(id) : null
+  if (match === null || match[1] === undefined || match[2] === undefined) {
+    throw fault("process_id_invalid", {
+      expected: PROCESS_ID_SHAPE,
+      observed: typeof id === "string" ? id.slice(0, 120) : typeof id,
+    })
+  }
+  return { head: headNameFrom(match[1]), call: blockIdFromText(match[2]) }
+}
