@@ -6,6 +6,7 @@ import { asFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { blockIdFromText } from "../core/codec.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
+import { decodeBundle, encodeBundle, rootsOf } from "../core/bundle.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { headNameFrom } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -18,8 +19,8 @@ import type { Machine } from "../machine/machine.ts"
  * The HTTP surface: external ingress enqueues through Machine and
  * synthesizes no call (§7.2); reads serve committed records and the
  * observation channel; byte egress is Machine's one read-only outward
- * door (§10.6) — addressed blocks and blob bytes, no writes, no
- * authority.
+ * door (§10.6) — addressed blocks, blob bytes and closure bundles
+ * (§5.6), no writes, no authority.
  */
 export type HttpDeps = Readonly<{
   records: RecordStore
@@ -40,10 +41,14 @@ const json = (res: ServerResponse, status: number, body: JsonValue): void => {
   res.end(JSON.stringify(body))
 }
 
-const readBody = async (req: IncomingMessage): Promise<JsonValue> => {
+const readBytes = async (req: IncomingMessage): Promise<Uint8Array> => {
   const chunks: Buffer[] = []
   for await (const chunk of req) chunks.push(chunk as Buffer)
-  const text = Buffer.concat(chunks).toString("utf8")
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
+const readBody = async (req: IncomingMessage): Promise<JsonValue> => {
+  const text = Buffer.from(await readBytes(req)).toString("utf8")
   return text.length === 0 ? {} : (JSON.parse(text) as JsonValue)
 }
 
@@ -162,6 +167,66 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     res.writeHead(200, { "content-type": record.mediaType, "content-length": bytes.byteLength })
     res.end(Buffer.from(bytes))
     return
+  }
+
+  // §10.6/§5.6: byte egress — an addressed closure as its bundle bytes.
+  // The same read-only door: no writes, no authority, no Head involved.
+  if (route === "GET /closure") {
+    const raws = url.searchParams.getAll("root")
+    const roots: BlockId[] = []
+    for (const raw of raws) {
+      const id = readBlockId(raw)
+      if (id === undefined) {
+        return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "?root=sha256:<hex>", observed: raw.slice(0, 80) } } })
+      }
+      roots.push(id)
+    }
+    if (roots.length === 0) {
+      return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "at least one ?root=sha256:<hex>" } } })
+    }
+    const at = await deps.records.snapshot()
+    let bytes: Uint8Array
+    try {
+      bytes = await encodeBundle(
+        (id) => at.block(id),
+        (id) => deps.blobs.get(id),
+        roots,
+      )
+    } catch (error) {
+      const failure = asFault(error, "server_failed")
+      if (failure.code !== "block_unknown" && failure.code !== "blob_bytes_missing") throw error
+      return json(res, 404, { fault: failure as unknown as JsonValue })
+    }
+    res.writeHead(200, {
+      "content-type": "application/octet-stream",
+      "content-length": bytes.byteLength,
+      // a download, named by its first root — the name is the address
+      "content-disposition": `attachment; filename="${roots[0]!.slice("sha256:".length, "sha256:".length + 12)}.bundle"`,
+    })
+    res.end(Buffer.from(bytes))
+    return
+  }
+
+  // §5.6/§5.9: bundle ingress — a closure lands as one blocks-only
+  // commit, blob bytes durable first. Inert by law: no Head, no name,
+  // no scheduled work. Undecodable or unlawful refuses whole — nothing
+  // half-lands; the response names the closure's roots, a view the
+  // blocks themselves define.
+  if (route === "POST /closure") {
+    const body = await readBytes(req)
+    let bundle: ReturnType<typeof decodeBundle>
+    try {
+      bundle = decodeBundle(body)
+    } catch (error) {
+      return json(res, 400, { fault: asFault(error, "bundle_undecodable") as unknown as JsonValue })
+    }
+    try {
+      for (const entry of bundle.blobs) await deps.blobs.put(entry.bytes)
+      await deps.records.commit({ blocks: [...bundle.blocks], applyRefs: [], headChanges: [] })
+    } catch (error) {
+      return json(res, 400, { fault: asFault(error, "bundle_refused") as unknown as JsonValue })
+    }
+    return json(res, 200, { roots: [...rootsOf(bundle.blocks)] })
   }
 
   if (route === "POST /interrupt") {

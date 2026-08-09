@@ -1,4 +1,5 @@
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native"
 
 import type { Activity } from "./api"
 import type { FeedItem } from "./feed"
@@ -12,12 +13,17 @@ export const BubbleView = ({ item, isPending }: { item: Extract<FeedItem, { kind
   </View>
 )
 
-export const CardView = ({ item }: { item: Extract<FeedItem, { kind: "card" }> }) => (
+export const CardView = ({ item, onExport }: { item: Extract<FeedItem, { kind: "card" }>; onExport?: () => void }) => (
   <View style={styles.card}>
     <View style={styles.cardHead}>
       <Text style={styles.cardTitle} numberOfLines={1}>
         {item.title}
       </Text>
+      {onExport !== undefined && (
+        <Pressable accessibilityLabel="Export" onPress={onExport} hitSlop={8}>
+          <Ionicons name="share-outline" size={15} color="#8a8f99" />
+        </Pressable>
+      )}
       <Text
         style={[styles.cardStatus, item.tone === "ok" && styles.statusOk, item.tone === "bad" && styles.statusBad, item.tone === "pending" && styles.statusPending]}
       >

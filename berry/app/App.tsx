@@ -1,8 +1,10 @@
+import { Ionicons } from "@expo/vector-icons"
 import { StatusBar } from "expo-status-bar"
 import { useCallback, useRef } from "react"
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   SafeAreaView,
@@ -35,6 +37,23 @@ export default function App() {
     followsTail.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80
   }, [])
 
+  // §5.6: install — a picked bundle file lands through the door, inert;
+  // the door's answer (or refusal) surfaces as the notice. Web picks
+  // through the DOM; other platforms wait for their own picker.
+  const install = berry.install
+  const pickAndInstall = useCallback(() => {
+    const doc = (globalThis as { document?: Document }).document
+    if (doc === undefined) return
+    const input = doc.createElement("input")
+    input.type = "file"
+    input.onchange = () => {
+      const file = input.files?.[0]
+      if (file === null || file === undefined) return
+      void file.arrayBuffer().then((buffer) => install(buffer))
+    }
+    input.click()
+  }, [install])
+
   const showTransient = berry.transient !== ""
   const showProgress = berry.busy && !showTransient
 
@@ -49,6 +68,11 @@ export default function App() {
               {berry.page === undefined ? "connecting" : `${berry.head} · ${berry.page.status}${berry.page.queued > 0 ? ` · ${berry.page.queued} queued` : ""}`}
             </Text>
           </View>
+          {Platform.OS === "web" && (
+            <Pressable accessibilityLabel="Install a bundle" style={styles.headerAction} onPress={pickAndInstall}>
+              <Ionicons name="download-outline" size={18} color="#5b6270" />
+            </Pressable>
+          )}
           <View style={styles.pill}>
             <View style={[styles.dot, berry.online ? styles.dotOnline : styles.dotOffline]} />
             <Text style={styles.pillText}>{berry.online ? "online" : "offline"}</Text>
@@ -87,7 +111,11 @@ export default function App() {
           ) : (
             <>
               {berry.items.map((item) =>
-                item.kind === "bubble" ? <BubbleView key={item.id} item={item} /> : <CardView key={item.id} item={item} />,
+                item.kind === "bubble" ? (
+                  <BubbleView key={item.id} item={item} />
+                ) : (
+                  <CardView key={item.id} item={item} onExport={() => void Linking.openURL(berry.closureUrl(item.id))} />
+                ),
               )}
               {berry.pending.map((input) => (
                 <BubbleView key={input.id} item={{ kind: "bubble", id: input.id, side: "user", text: input.text }} isPending />
@@ -127,6 +155,7 @@ const styles = StyleSheet.create({
   titleBlock: { flex: 1, gap: 1 },
   titleBrand: { fontSize: 16, fontWeight: "700", color: "#1d6ef2" },
   titleSub: { fontSize: 12, color: "#8a8f99" },
+  headerAction: { padding: 6, borderRadius: 8, backgroundColor: "#eef1f5" },
   pill: {
     flexDirection: "row",
     alignItems: "center",

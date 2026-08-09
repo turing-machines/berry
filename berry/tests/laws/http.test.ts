@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
+import { decodeBundle } from "../../core/bundle.ts"
 import { headNameFrom } from "../../core/names.ts"
 import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -127,5 +128,131 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
     assert.equal(oversized.status, 400)
   } finally {
     await http.close()
+  }
+})
+
+test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the chosen root's closure, and only it", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new TextEncoder().encode("program bytes over the door")
+  const blob = await blobs.put(raw)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const tool = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "greet warmly" }, { kind: "block", block: descriptor.id }] },
+    provenance: { kind: "machine", data: null },
+    parents: [descriptor.id],
+  })
+  const personal = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "private note" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [Head.create(main, personal.id)] })
+  const machine = new Machine({ records, blobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const served = await fetch(`http://127.0.0.1:${http.port}/closure?root=${tool.id}`)
+    assert.equal(served.status, 200)
+    assert.equal(served.headers.get("content-type"), "application/octet-stream")
+    const bundle = decodeBundle(new Uint8Array(await served.arrayBuffer()))
+    assert.deepEqual(
+      bundle.blocks.map((b) => b.id),
+      [descriptor.id, tool.id], // parents first; the private block never leaves
+    )
+    assert.deepEqual(bundle.blobs.map((e) => e.blob), [blob])
+    assert.deepEqual(bundle.blobs[0]?.bytes, raw)
+
+    const unknown = await fetch(`http://127.0.0.1:${http.port}/closure?root=${"sha256:" + "3".repeat(64)}`)
+    assert.equal(unknown.status, 404) // a hole is named, never a smaller bundle
+
+    const unaddressed = await fetch(`http://127.0.0.1:${http.port}/closure`)
+    assert.equal(unaddressed.status, 400)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole when broken, inert when landed", async () => {
+  // door A: the sharer's machine, a tool beside private history
+  const aBlobs = new MemoryBlobs()
+  const aRecords = new MemoryRecords(aBlobs)
+  const raw = new TextEncoder().encode("program bytes door to door")
+  const blob = await aBlobs.put(raw)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const tool = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "greet warmly" }, { kind: "block", block: descriptor.id }] },
+    provenance: { kind: "machine", data: null },
+    parents: [descriptor.id],
+  })
+  const personal = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "private note" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await aRecords.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [Head.create(main, personal.id)] })
+  const machineA = new Machine({ records: aRecords, blobs: aBlobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const doorA = await startHttp({ records: aRecords, blobs: aBlobs, machine: machineA, port: 0 })
+
+  // door B: another machine living its own history
+  const bBlobs = new MemoryBlobs()
+  const bRecords = new MemoryRecords(bBlobs)
+  const rootB = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await bRecords.commit({ blocks: [rootB], applyRefs: [], headChanges: [Head.create(main, rootB.id)] })
+  const before = await bRecords.getHead(await bRecords.snapshot(), main)
+  assert.ok(before !== undefined)
+  const machineB = new Machine({ records: bRecords, blobs: bBlobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const doorB = await startHttp({ records: bRecords, blobs: bBlobs, machine: machineB, port: 0 })
+  try {
+    const exported = await fetch(`http://127.0.0.1:${doorA.port}/closure?root=${tool.id}`)
+    assert.equal(exported.status, 200)
+    const bytes = new Uint8Array(await exported.arrayBuffer())
+
+    // a corrupted bundle refuses whole: nothing lands
+    const flipped = new Uint8Array(bytes)
+    flipped[7] = flipped[7]! ^ 0x01
+    const refused = await fetch(`http://127.0.0.1:${doorB.port}/closure`, { method: "POST", body: flipped })
+    assert.equal(refused.status, 400)
+    assert.equal((await bRecords.snapshot()).block(tool.id), undefined)
+
+    // the intact bundle lands inert
+    const landed = await fetch(`http://127.0.0.1:${doorB.port}/closure`, { method: "POST", body: bytes })
+    assert.equal(landed.status, 200)
+    const answer = (await landed.json()) as JsonValue
+    assert.ok(isJsonObject(answer))
+    assert.deepEqual(answer["roots"], [tool.id]) // roots are a view the blocks themselves define
+    const at = await bRecords.snapshot()
+    assert.ok(at.block(tool.id) !== undefined)
+    assert.equal(at.block(personal.id), undefined) // the sharer's private history never crossed
+    const headB = await bRecords.getHead(at, main)
+    assert.ok(headB !== undefined)
+    assert.equal(headB.tip, before.tip) // no schedule, no input, no name
+    assert.equal(headB.epoch, before.epoch)
+    assert.deepEqual(await bBlobs.get(blob), raw)
+
+    // landing the same closure again is not an error (§5.3)
+    const again = await fetch(`http://127.0.0.1:${doorB.port}/closure`, { method: "POST", body: bytes })
+    assert.equal(again.status, 200)
+  } finally {
+    await doorA.close()
+    await doorB.close()
   }
 })

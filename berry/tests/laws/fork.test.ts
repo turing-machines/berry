@@ -10,7 +10,7 @@ import { CODEC } from "../../core/codec.ts"
 import { headNameFrom, refNameFrom } from "../../core/names.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
 import { decodeMessage } from "../../core/message.ts"
-import { closureOf } from "../../core/graph.ts"
+import { encodeBundle, decodeBundle } from "../../core/bundle.ts"
 import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
 import { FileBlobs } from "../../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../../adapters/storage/file-records.ts"
@@ -198,11 +198,16 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   const personal = msg({ role: "user", parts: [{ kind: "text", text: "private note" }] })
   await aRecords.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [] })
 
-  // -- export: the closure of the chosen root, and only it --
+  // -- export: the closure of the chosen root as bytes, and only it --
   const atA = await aRecords.snapshot()
-  const bundle = closureOf((id) => atA.block(id), [tool.id])
+  const carried = await encodeBundle(
+    (id) => atA.block(id),
+    (id) => aBlobs.get(id),
+    [tool.id],
+  )
+  const bundle = decodeBundle(carried) // B receives nothing but bytes
   assert.deepEqual(
-    bundle.map((b) => b.id),
+    bundle.blocks.map((b) => b.id),
     [descriptor.id, tool.id], // parents first (§4.4); the private block is outside the closure
   )
 
@@ -228,14 +233,8 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   assert.ok(mineRef !== undefined)
 
   // -- import is one blocks-only commit: bytes first (§5.9), overlap idempotent (§5.3) --
-  for (const block of bundle) {
-    if (block.type === BLOB_TYPE) {
-      const bytes = await aBlobs.get(decodeBlobRecord(block.payload).blob)
-      assert.ok(bytes !== undefined)
-      await bBlobs.put(bytes)
-    }
-  }
-  await bRecords.commit({ blocks: [...bundle], applyRefs: [], headChanges: [] })
+  for (const entry of bundle.blobs) await bBlobs.put(entry.bytes)
+  await bRecords.commit({ blocks: [...bundle.blocks], applyRefs: [], headChanges: [] })
 
   // -- §5.5/§5.6: the import moved nothing local --
   const atB = await bRecords.snapshot()

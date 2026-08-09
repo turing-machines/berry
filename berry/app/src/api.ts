@@ -78,6 +78,24 @@ export class BerryApi {
   bytesUrl(block: string): string {
     return `${this.serverUrl}/bytes?block=${encodeURIComponent(block)}`
   }
+
+  /** §10.6/§5.6: byte egress — a closure bundle addressed by its root. */
+  closureUrl(root: string): string {
+    return `${this.serverUrl}/closure?root=${encodeURIComponent(root)}`
+  }
+
+  /** §5.6: bundle ingress — a closure lands inert; the answer names its
+   * roots. A refusal surfaces its fault code, never a bare status. */
+  async installBundle(bytes: ArrayBuffer): Promise<Readonly<{ roots: readonly string[] }>> {
+    const response = await fetch(`${this.serverUrl}/closure`, { method: "POST", body: bytes })
+    const body = (await response.json()) as JsonValue
+    if (!response.ok) {
+      const fault = isObject(body) && isObject(body["fault"]) ? body["fault"]["code"] : undefined
+      throw new Error(typeof fault === "string" ? fault : `/closure -> ${response.status}`)
+    }
+    if (!isObject(body) || !Array.isArray(body["roots"])) throw new Error("/closure -> malformed answer")
+    return { roots: body["roots"].map((root) => String(root)) }
+  }
 }
 
 /**

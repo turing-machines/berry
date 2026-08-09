@@ -266,7 +266,13 @@ interface BlobStore {
    a separate explicit commit. Copying preserves IDs and the DAG; no
    Transfer entity exists. The unit of copy is a closure — a block
    travels with its transitive parents, so §4.4 holds in the
-   destination by construction.
+   destination by construction. Its one byte form restates the closure
+   and nothing else: canonical block lines in closure order, one empty
+   line, then each distinct blob's bytes in first-descriptor order —
+   sizes, identities and even the codec version all come from inside
+   the blocks, so the form carries no manifest, and a hole, a reorder,
+   a byte flip, a truncation or a trailing byte is undecodable rather
+   than a smaller bundle.
 7. Known-payload admission validates immutable cross-record claims: a
    `tool_result.call` names a `tool_call` on its first-parent path with
    no earlier result there; a `process` block's first parent is the
@@ -567,7 +573,8 @@ are not one shared execution abstraction.
    an interrupted stream is withdrawn by the surface; reconnecting
    surfaces derive state from RecordStore. Reads pair with the channel:
    byte egress is Machine's one read-only outward door — addressed
-   blocks and blob bytes served to surfaces and composition components.
+   blocks, blob bytes and closure bundles (§5.6) served to surfaces and
+   composition components.
    It grants no writes and no authority, and a Computer program
    receives bytes only through its own pipes (§11.15).
 7. Machine mirrors the channel in a per-Head activity register — busy,

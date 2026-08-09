@@ -105,6 +105,21 @@ export const useBerry = (serverUrl: string, head = "main") => {
     }
   }, [api, head])
 
+  // §5.6: an installed closure lands inert — the feed rightly shows
+  // nothing, so the door's answer is the one visible trace. A refusal
+  // surfaces its fault code; the glass never swallows a refused claim.
+  const install = useCallback(
+    async (bytes: ArrayBuffer) => {
+      try {
+        const { roots } = await api.installBundle(bytes)
+        setNotice(`bundle landed · ${roots.join(" ")}`)
+      } catch (cause) {
+        setNotice(cause instanceof Error ? cause.message : String(cause))
+      }
+    },
+    [api],
+  )
+
   const items: readonly FeedItem[] = useMemo(() => (page === undefined ? [] : buildFeed(page)), [page])
 
   return {
@@ -122,5 +137,7 @@ export const useBerry = (serverUrl: string, head = "main") => {
     send,
     stop,
     stopping,
+    install,
+    closureUrl: useCallback((root: string) => api.closureUrl(root), [api]),
   }
 }
