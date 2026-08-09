@@ -1,0 +1,137 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import { fault } from "../core/fault.ts"
+import type { BlobId, BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
+import { decodeBlobRecord } from "../core/blob.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { MessagePart } from "../core/message.ts"
+import type { BlockAddress } from "../core/address.ts"
+import type { BindingView } from "../core/binding-view.ts"
+import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import type { ProjectedTool } from "../machine/systool-table.ts"
+import type { LlmContext, ToolDeclaration, WindowMessage } from "../ports/llm.ts"
+
+/**
+ * The identity prefix stays minimal (§17.8): what the machine is, and the
+ * one behavioural law of an ending — operational guidance lives in
+ * `prefix/*` content, exact schemas come only from the filtered table.
+ */
+export const IDENTITY =
+  "You operate one head of a record machine: every settled block is immutable, " +
+  "and your tool calls are the structural control channel. Content you address " +
+  "can become tools, standing context, programs or new heads."
+
+/** §10.14: the turn brief closes every window — which question this pass
+ * answers, and what each ending performs. Nothing of it settles. */
+export const composeBrief = (question: "input" | "results"): string => {
+  const answering =
+    question === "input"
+      ? "This pass answers the input that just landed above."
+      : "This pass reads the results of your own calls returning above."
+  return (
+    answering +
+    " Calls keep the work alive; words without a call put this head to sleep, " +
+    "so an announced intention performs nothing."
+  )
+}
+
+export type PrefixSources = Readonly<{
+  resolve: (address: BlockAddress) => BlockId
+  block: (id: BlockId) => Block | undefined
+  /** Machine loads selected bytes before composition (§10.4); a missing
+   * or mismatched blob faults before any provider call. */
+  blobText: (id: BlobId) => string | undefined
+}>
+
+/**
+ * Prefix projection (§9.6): accepts addressed `system`, `user` or
+ * `assistant` messages — ordered parts as system entries — and a blob
+ * whose bytes decode as UTF-8 text as one system entry; any other blob
+ * faults; `tool_call` and `tool_result` never project. The projection is
+ * a consequence of the binding, never a rewrite of the source block.
+ * Order is canonical key byte order (§9.7).
+ */
+export const projectPrefix = (view: BindingView, sources: PrefixSources): readonly MessagePart[] => {
+  const entries: MessagePart[] = []
+  for (const binding of inCanonicalKeyOrder(view)) {
+    if (classifyKey(binding.key).kind !== "prefix") continue
+    if (binding.at === undefined) {
+      throw fault("prefix_entry_invalid", {
+        key: binding.key,
+        expected: "an addressed message or UTF-8 blob",
+        mend: "bind the key at a block address: sys_bind(key, at: { ... })",
+      })
+    }
+    const id = sources.resolve(binding.at)
+    const block = sources.block(id)
+    if (block === undefined) throw fault("block_unknown", { block: id })
+    if (block.type === MESSAGE_TYPE) {
+      const message = decodeMessage(block.payload)
+      if (message.role === "tool_call" || message.role === "tool_result") {
+        throw fault("prefix_entry_invalid", { key: binding.key, observed: message.role, expected: "system|user|assistant" })
+      }
+      entries.push(...message.parts)
+      continue
+    }
+    if (block.type === BLOB_TYPE) {
+      const record = decodeBlobRecord(block.payload)
+      const text = sources.blobText(record.blob)
+      if (text === undefined) {
+        throw fault("prefix_blob_not_text", { key: binding.key, blob: record.blob, mediaType: record.mediaType })
+      }
+      entries.push({ kind: "text", text })
+      continue
+    }
+    throw fault("prefix_entry_invalid", { key: binding.key, observed: block.type, expected: "message or blob" })
+  }
+  return entries
+}
+
+/** A surface's own statement of what it is and can render (§10.8) —
+ * scrubbed and capped by Machine, asserted on nobody's behalf. */
+export type SurfaceStatement = Readonly<{ surface: string; statement: string }>
+
+const renderTool = (projected: ProjectedTool): ToolDeclaration => {
+  if (projected.entry.kind === "sys") {
+    const { name, description, input } = projected.entry.contract
+    return { name, description, input }
+  }
+  const descriptor = projected.entry.descriptor
+  const description =
+    isJsonObject(descriptor) && typeof descriptor["description"] === "string" ? descriptor["description"] : ""
+  const input = isJsonObject(descriptor) && descriptor["input"] !== undefined ? (descriptor["input"] as JsonValue) : {}
+  return { name: projected.tool, description, input }
+}
+
+export type ContextInputs = Readonly<{
+  prefix: readonly MessagePart[]
+  surfaces: readonly SurfaceStatement[]
+  window: readonly WindowMessage[]
+  brief: string
+  tools: readonly ProjectedTool[]
+  carry: JsonValue | null
+}>
+
+/**
+ * One composed message order (§10.9): the identity prefix, then Prefix
+ * entries in canonical key order, then the SURFACES region, then Window
+ * messages oldest to newest ending with the prepared landings, then the
+ * turn brief. Nothing else enters the composed messages; tools ride
+ * beside them as the filtered table.
+ */
+export const composeContext = (inputs: ContextInputs): LlmContext => {
+  const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.prefix]
+  if (inputs.surfaces.length > 0) {
+    const region = inputs.surfaces.map((s) => `${s.surface}: ${s.statement}`).join("\n")
+    system.push({ kind: "text", text: `SURFACES\n${region}` })
+  }
+  return {
+    system,
+    window: inputs.window,
+    brief: inputs.brief,
+    tools: inputs.tools.map(renderTool),
+    carry: inputs.carry,
+  }
+}
