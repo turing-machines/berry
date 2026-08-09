@@ -21,9 +21,10 @@ export type ProcessManagerParts = Readonly<{
   records: RecordStore
   blobs: BlobStore
   computer: Computer
-  /** Composition may supply framing (§11.6); without it, raw events take
-   * the opaque blob path. */
-  bridge?: () => ProcessBridge
+  /** Composition may supply framing (§11.6); the launch boundary selects
+   * the kind (§11.7) — `file` for a files/tree-framed launch, `line`
+   * otherwise. Without a bridge, raw events take the opaque blob path. */
+  bridge?: (kind: "line" | "file") => ProcessBridge
   /** §11.4 stop grace, composition-fixed. */
   graceMs?: number
   /** §7.5: an idle target becomes runnable when delivery lands. */
@@ -35,15 +36,18 @@ export type ProcessManagerParts = Readonly<{
 
 /** §11.7: byte artifacts wear the media type their launch boundary
  * declared — `stream` selects the process stream bearing the typed
- * bytes; the sink never sniffs. */
-export type LaunchBoundary = Readonly<{ stream: "stdout" | "stderr"; mediaType?: string }>
+ * bytes; `framing` selects file units that name their own path and
+ * type; the sink never sniffs. */
+export type LaunchBoundary = Readonly<{ stream: "stdout" | "stderr"; mediaType?: string; framing?: "files" | "tree" }>
 
 /** One collected delivery of a bounded run (§11.11): `part` is what the
  * frame contributes to the result parts — the process block for text and
- * JSON, the blob descriptor for bytes, nothing for terminals; `parents`
- * are the ordered ids this unit adds (descriptor before its record). */
+ * JSON, the blob descriptor for bytes and files, nothing for terminals;
+ * `path` is the file unit's own name (§11.7); `parents` are the ordered
+ * ids this unit adds (descriptor before its record). */
 export type BoundedUnit = Readonly<{
   part: BlockId | undefined
+  path?: string
   parents: readonly BlockId[]
 }>
 
@@ -112,7 +116,7 @@ export class ProcessManager {
   async launch(head: HeadName, call: BlockId, program: Bytes, args: readonly string[]): Promise<ProcessId> {
     const id = processIdFor(head, call)
     const process = await this.exec(id, program, args)
-    this.open(id, process, (delivery) => this.deliver(head, call, id, delivery))
+    this.open(id, process, "line", (delivery) => this.deliver(head, call, id, delivery))
     return id
   }
 
@@ -133,14 +137,14 @@ export class ProcessManager {
     const terminal = new Promise<BoundedExit>((resolve) => {
       resolveTerminal = resolve
     })
-    const session = this.open(id, process, async (delivery) => {
+    const session = this.open(id, process, boundary?.framing === undefined ? "line" : "file", async (delivery) => {
       if (detached) {
         await this.deliver(head, call, id, delivery)
         return
       }
       const made = await this.recordFor(call, id, delivery, boundary)
       await this.parts.records.commit({ blocks: made.blocks, applyRefs: [], headChanges: [] })
-      units.push({ part: made.part, parents: made.blocks.map((b) => b.id) })
+      units.push({ part: made.part, ...(made.path === undefined ? {} : { path: made.path }), parents: made.blocks.map((b) => b.id) })
       if (delivery.kind === "exit") resolveTerminal({ kind: "exit", code: delivery.code, signal: delivery.signal })
       if (delivery.kind === "lost") resolveTerminal({ kind: "lost" })
     })
@@ -178,8 +182,8 @@ export class ProcessManager {
     return process
   }
 
-  private open(id: ProcessId, process: Process, sink: (delivery: SessionDelivery) => Promise<void>): ProcessSession {
-    const session = new ProcessSession(id, process, this.parts.bridge?.(), sink)
+  private open(id: ProcessId, process: Process, kind: "line" | "file", sink: (delivery: SessionDelivery) => Promise<void>): ProcessSession {
+    const session = new ProcessSession(id, process, this.parts.bridge?.(kind), sink)
     this.sessions.set(id, session)
     void session
       .drive()
@@ -211,10 +215,11 @@ export class ProcessManager {
     id: ProcessId,
     delivery: SessionDelivery,
     boundary?: LaunchBoundary,
-  ): Promise<Readonly<{ blocks: readonly Block[]; record: Block; part?: BlockId }>> {
+  ): Promise<Readonly<{ blocks: readonly Block[]; record: Block; part?: BlockId; path?: string }>> {
     const blocks: Block[] = []
     let payload: JsonValue
     let part: BlockId | undefined
+    let path: string | undefined
     if (delivery.kind === "exit") {
       payload = { process: id, event: "exit", code: delivery.code, signal: delivery.signal }
     } else if (delivery.kind === "lost") {
@@ -225,7 +230,8 @@ export class ProcessManager {
         blocks.push(framed.descriptor)
         part = framed.descriptor.id // §11.11: byte frames stand as blob descriptors directly
       }
-      payload = { process: id, event: delivery.frame.stream, part: framed.part }
+      if (delivery.frame.part.kind === "file") path = delivery.frame.part.path // §11.7: the unit names its own path
+      payload = { process: id, event: delivery.frame.stream, part: framed.part, ...(path === undefined ? {} : { path }) }
     }
     const record = BlockClass.create({
       type: PROCESS_TYPE,
@@ -235,7 +241,7 @@ export class ProcessManager {
     })
     blocks.push(record)
     if (part === undefined && delivery.kind === "frame") part = record.id // §11.11: text and JSON contribute their process blocks
-    return part === undefined ? { blocks, record } : { blocks, record, part }
+    return { blocks, record, ...(part === undefined ? {} : { part }), ...(path === undefined ? {} : { path }) }
   }
 
   private async framePart(

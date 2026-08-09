@@ -39,7 +39,9 @@ export class LineBridge implements ProcessBridge {
     return frames
   }
 
-  private lineFrame(stream: "stdout" | "stderr", bytes: Bytes): ProcessFrame {
+  /** The one line reading — a framing subclass may refine what a
+   * complete line means, never how bytes split (§11.6: one splitter). */
+  protected lineFrame(stream: "stdout" | "stderr", bytes: Bytes): ProcessFrame {
     try {
       return { stream, part: { kind: "text", text: utf8Strict.decode(bytes) } }
     } catch {

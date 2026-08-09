@@ -71,7 +71,7 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
     const record = decodeProcessRecord(block.payload)
     if (record.event === "stdout" || record.event === "stderr") {
       const part = record.part.kind === "block" ? { kind: "block", ...compactReference(read, record.part.block) } : (record.part as unknown as JsonValue)
-      return { block: id, nature, part }
+      return { block: id, nature, part, ...(record.path === undefined ? {} : { path: record.path }) } // §11.7: the unit's own name travels with it
     }
     if (record.event === "exit") {
       return { block: id, nature, code: record.code, signal: record.signal }

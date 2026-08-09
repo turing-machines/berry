@@ -13,7 +13,7 @@ import { decodeMessagePart } from "./message.ts"
  * termination (§11.13).
  */
 export type ProcessRecord =
-  | Readonly<{ process: ProcessId; event: "stdout" | "stderr"; part: MessagePart }>
+  | Readonly<{ process: ProcessId; event: "stdout" | "stderr"; part: MessagePart; path?: string }>
   | Readonly<{ process: ProcessId; event: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ process: ProcessId; event: "lost" }>
 
@@ -26,6 +26,13 @@ export const decodeProcessRecord = (payload: JsonValue): ProcessRecord => {
   const event = payload["event"]
   if ((event === "stdout" || event === "stderr") && keys.join(",") === "event,part,process") {
     return { process, event, part: decodeMessagePart(payload["part"] as JsonValue, "$.part") }
+  }
+  if ((event === "stdout" || event === "stderr") && keys.join(",") === "event,part,path,process") {
+    // §11.7: a file unit names its own path beside the delivered part.
+    const path = payload["path"]
+    if (typeof path === "string" && path.length > 0) {
+      return { process, event, part: decodeMessagePart(payload["part"] as JsonValue, "$.part"), path }
+    }
   }
   if (event === "exit" && keys.join(",") === "code,event,process,signal") {
     const code = payload["code"]

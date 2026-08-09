@@ -16,7 +16,9 @@ import type { ProcessId } from "../../core/names.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
+import { FileBridge } from "../../adapters/computer/file-bridge.ts"
 import { LineBridge } from "../../adapters/computer/line-bridge.ts"
+import { decodeTree } from "../../machine/tree.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { ProcessManager } from "../../machine/process-manager.ts"
@@ -167,7 +169,7 @@ const rig = async (
     records,
     blobs,
     computer,
-    ...(options.bridge === false ? {} : { bridge: () => new LineBridge() }),
+    ...(options.bridge === false ? {} : { bridge: (kind: "line" | "file") => (kind === "file" ? new FileBridge() : new LineBridge()) }),
     graceMs: 5,
     wake: (head) => woken.push(head),
   })
@@ -349,14 +351,71 @@ test("§14.15 a lost terminal settles indeterminate — an uncertain Computer ef
   assert.ok(message.parts !== undefined && message.parts.length === 1)
 })
 
-test("§11.11 files/tree framing is a held law — refused honestly before any spawn", async () => {
+test("§11.7/§11.11 files framing: every unit names its path and type, the exact files field pairs paths with blocks", async () => {
   const r = await rig({ passes: runPass, descriptor: { files: true } })
+  r.computer.process.emit({
+    kind: "stdout",
+    bytes: utf8.encode(
+      '{"path":"a.txt","text":"alpha"}\n{"path":"b.bin","mediaType":"image/png","base64":"AAEC"}\nplain note\n',
+    ),
+  })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { block, message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  assert.deepEqual(Object.keys(message.extension).sort(), ["files", "parts"])
+  const files = message.extension["files"]
+  assert.ok(isJsonObject(files) && typeof files["a.txt"] === "string" && typeof files["b.bin"] === "string")
+  const alpha = await r.payloadOf(files["a.txt"] as BlockId)
+  assert.ok(isJsonObject(alpha))
+  assert.equal(alpha["mediaType"], "application/octet-stream") // §11.7: defaulted, never sniffed
+  const bin = await r.payloadOf(files["b.bin"] as BlockId)
+  assert.ok(isJsonObject(bin))
+  assert.equal(bin["mediaType"], "image/png") // the unit's own declared type
+  assert.deepEqual(await r.blobs.get(blobIdFromText(bin["blob"] as string)), new Uint8Array([0, 1, 2]))
+  const parts = message.extension["parts"]
+  assert.ok(Array.isArray(parts) && parts.length === 3) // two file descriptors and the plain line
+  // §11.7: the record keeps the unit's own path beside the delivered part.
+  const withPath = await Promise.all(block.parents.slice(1).map((id) => r.payloadOf(id)))
+  const named = withPath.filter((p) => isJsonObject(p) && typeof p["path"] === "string").map((p) => (p as { path: string }).path)
+  assert.deepEqual(named, ["a.txt", "b.bin"])
+})
+
+test("§11.10/§11.11 tree framing: one minted manifest is the one address; the later unit wins its path", async () => {
+  const r = await rig({ passes: runPass, descriptor: { tree: true } })
+  r.computer.process.emit({
+    kind: "stdout",
+    bytes: utf8.encode('{"path":"a.txt","text":"alpha"}\n{"path":"b.txt","text":"beta"}\n{"path":"a.txt","text":"rewritten"}\n'),
+  })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { block, message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  assert.deepEqual(Object.keys(message.extension).sort(), ["parts", "tree"])
+  const parts = message.extension["parts"]
+  assert.ok(Array.isArray(parts) && parts.length === 1 && isJsonObject(parts[0])) // one address, never N loose parts
+  const manifestId = parts[0]["block"]
+  assert.equal(message.extension["tree"], manifestId)
+  const manifest = await r.payloadOf(manifestId as BlockId) // committed atomically with the result
+  const entries = decodeTree(manifest)
+  assert.deepEqual(entries.map((e) => e.path), ["a.txt", "b.txt"]) // first appearance keeps the order
+  const rewritten = await r.payloadOf(entries[0]?.block as BlockId)
+  assert.ok(isJsonObject(rewritten))
+  assert.deepEqual(await r.blobs.get(blobIdFromText(rewritten["blob"] as string)), utf8.encode("rewritten")) // the later unit wins
+  assert.equal(block.parents.at(-1), manifestId) // the manifest attaches as the last ordered parent
+})
+
+test("§11.11 a failed framed call keeps the loose parts — evidence never vanishes into an undelivered tree", async () => {
+  const r = await rig({ passes: runPass, descriptor: { tree: true } })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode('{"path":"a.txt","text":"alpha"}\n') })
+  r.computer.process.exitOnClose = { code: 2, signal: null }
   await r.enqueueUser("use run")
   await r.step.run(main)
   const { message } = await r.lastResult()
   assert.ok(message.role === "tool_result" && message.status === "fault")
-  assert.equal(message.fault.code, "tool_framing_unbuilt")
-  assert.equal(r.computer.launches.length, 0)
+  assert.ok(message.parts !== undefined && message.parts.length === 1) // the loose descriptor stays
 })
 
 test("§14.4 dispatch rechecks authority: an admitted computer route without an engine faults", async () => {

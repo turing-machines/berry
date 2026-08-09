@@ -5,6 +5,7 @@ import { FileRecords } from "../adapters/storage/file-records.ts"
 import { OpenAiChatLlm } from "../adapters/llm/openai-chat.ts"
 import { LogHub } from "../adapters/log/console-hub.ts"
 import { HostComputer } from "../adapters/computer/host.ts"
+import { FileBridge } from "../adapters/computer/file-bridge.ts"
 import { LineBridge } from "../adapters/computer/line-bridge.ts"
 import { COMPUTER_CAPABILITY, SystoolTable } from "../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../machine/systools.ts"
@@ -56,7 +57,7 @@ export const run = async (): Promise<void> => {
     records,
     blobs,
     computer: new HostComputer({ workspace: join(dir, "workspace") }),
-    bridge: () => new LineBridge(),
+    bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs: 2000,
     wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),

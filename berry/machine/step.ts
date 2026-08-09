@@ -336,6 +336,9 @@ export class Step {
               // merge; the terminal process block comes last (§11.11), and
               // the invoking call stays exposed (§4.7) beyond the fan-out.
               resultParents = [call.id, ...outcome.parents]
+              if (outcome.status === "ok" && outcome.framed?.kind === "tree") {
+                extraBlocks = [outcome.framed.manifest] // §11.10: the manifest commits atomically with its result
+              }
               payload =
                 outcome.status === "ok"
                   ? {
@@ -344,6 +347,8 @@ export class Step {
                       status: "ok",
                       parts: outcome.parts,
                       ...(outcome.detached === undefined ? {} : { process: outcome.detached.process, detached: true }),
+                      ...(outcome.framed?.kind === "files" ? { files: outcome.framed.files } : {}),
+                      ...(outcome.framed?.kind === "tree" ? { tree: outcome.framed.manifest.id } : {}),
                     }
                   : {
                       role: "tool_result",

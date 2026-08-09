@@ -9,6 +9,7 @@ import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import { projectProgramBytes } from "./materialize.ts"
+import { mintTree } from "./tree.ts"
 import type { ProcessManager, BoundedExit, LaunchBoundary } from "./process-manager.ts"
 
 export type ComputerToolDeps = Readonly<{
@@ -35,17 +36,26 @@ export type ComputerToolDeps = Readonly<{
  * block last), so evidence never vanishes. */
 type Collected = Readonly<{ parts: readonly JsonValue[]; parents: readonly BlockId[] }>
 
+/** §11.11: a framed success — `files` pairs every path with its block;
+ * `tree` carries the one minted manifest, its id the one address. A tree
+ * without its manifest block is unrepresentable. */
+export type Framed =
+  | Readonly<{ kind: "files"; files: Readonly<{ [path: string]: BlockId }> }>
+  | Readonly<{ kind: "tree"; manifest: Block }>
+
 /** The illegal shapes have no representation: `ok` carries no fault and a
  * detach always names its process (§11.12); every non-ok carries its
- * fault (§14.9). */
+ * fault (§14.9) — so a failed, cancelled or detached call can only keep
+ * the loose parts (§11.11). */
 export type ComputerToolOutcome =
-  | (Collected & Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }> }>)
+  | (Collected & Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }>; framed?: Framed }>)
   | (Collected & Readonly<{ status: "fault" | "cancelled" | "indeterminate"; fault: Fault }>)
 
 /** §11.7: the launch boundary read charitably from the descriptor —
  * `stream` selects the byte-bearing stream, `mediaType` states the type,
  * `mediaTypeFrom` names the call-input field whose string value supplies
- * it; anything else defaults, never guessed from content. */
+ * it, `files`/`tree` declare file framing (`tree` subsumes `files` when
+ * both stand); anything else defaults, never guessed from content. */
 const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary => {
   const declared = isJsonObject(descriptor) ? descriptor : {}
   const stream = declared["stream"] === "stderr" ? "stderr" : "stdout"
@@ -54,7 +64,12 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
   if (mediaType === undefined && typeof from === "string" && isJsonObject(input) && typeof input[from] === "string") {
     mediaType = input[from] as string
   }
-  return mediaType === undefined ? { stream } : { stream, mediaType }
+  const framing = declared["tree"] === true ? "tree" : declared["files"] === true ? "files" : undefined
+  return {
+    stream,
+    ...(mediaType === undefined ? {} : { mediaType }),
+    ...(framing === undefined ? {} : { framing }),
+  }
 }
 
 /**
@@ -70,19 +85,7 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
  * Computer effect is never replayed (§14.15).
  */
 export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerToolOutcome> => {
-  if (isJsonObject(deps.descriptor) && (deps.descriptor["files"] !== undefined || deps.descriptor["tree"] !== undefined)) {
-    // §11.10-11 framing is a held law — refused honestly, never guessed.
-    return {
-      status: "fault",
-      parts: [],
-      parents: [],
-      fault: {
-        code: "tool_framing_unbuilt",
-        detail: { mend: "files/tree framing is not yet part of the machine; declare plain output" },
-      },
-    }
-  }
-
+  const boundary = readBoundary(deps.descriptor, deps.input)
   let run
   try {
     const at = await deps.records.snapshot()
@@ -90,7 +93,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) },
       deps.implementation,
     )
-    run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, readBoundary(deps.descriptor, deps.input))
+    run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, boundary)
   } catch (error) {
     return { status: "fault", parts: [], parents: [], fault: asFault(error, "exec_failed") }
   }
@@ -130,7 +133,26 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
     }
   }
   if (verdict.exit.code === 0 && verdict.exit.signal === null) {
-    return { status: "ok", parts, parents }
+    if (boundary.framing === undefined) return { status: "ok", parts, parents }
+    // §11.7/§11.11: the later unit wins its path — a program may rewrite
+    // a file — while first appearance keeps the order and the record
+    // keeps every frame.
+    const files = new Map<string, BlockId>()
+    for (const unit of settled) {
+      if (unit.path !== undefined && unit.part !== undefined) files.set(unit.path, unit.part)
+    }
+    if (boundary.framing === "files") {
+      return { status: "ok", parts, parents, framed: { kind: "files", files: Object.fromEntries(files) } }
+    }
+    // §11.10-11: a directory is one address, never N loose parts — the
+    // result's one part references the minted manifest.
+    const manifest = mintTree([...files.entries()].map(([path, block]) => ({ path, block })))
+    return {
+      status: "ok",
+      parts: [{ kind: "block", block: manifest.id }],
+      parents: [...parents, manifest.id],
+      framed: { kind: "tree", manifest },
+    }
   }
   return {
     status: "fault",
