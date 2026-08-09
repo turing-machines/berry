@@ -18,7 +18,7 @@ import { foldWindow } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Llm, LlmConfig, WindowMessage } from "../ports/llm.ts"
+import type { Llm, LlmConfig, LlmEvent, WindowMessage } from "../ports/llm.ts"
 import { composeBrief, composeContext, projectPrefix } from "../aci/context.ts"
 import type { SurfaceStatement } from "../aci/context.ts"
 import { foldPass } from "../aci/decode.ts"
@@ -51,6 +51,10 @@ export type StepOutcome =
   | Readonly<{ kind: "empty"; fault: Fault }>
   | Readonly<{ kind: "fence-lost" }>
 
+/** What the composer tells a surface (§10.6): a part beside it, entered
+ * through a passed callback (§16.2). */
+export type StepObserver = (seen: Readonly<{ kind: "event"; event: LlmEvent }> | Readonly<{ kind: "phase"; phase: "tool" }>) => void
+
 const llmProvenance = { kind: "llm", data: null }
 const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
 
@@ -70,7 +74,7 @@ export class Step {
     this.parts = parts
   }
 
-  async run(headName: HeadName, runSignal?: AbortSignal): Promise<StepOutcome> {
+  async run(headName: HeadName, runSignal?: AbortSignal, observe?: StepObserver): Promise<StepOutcome> {
     const { records } = this.parts
     const snapshot = await records.snapshot()
     const state = await records.getHead(snapshot, headName)
@@ -154,8 +158,18 @@ export class Step {
     })
 
     const signal = runSignal ?? this.parts.signal ?? new AbortController().signal
-    const stream = this.parts.llm.generate(config, context, signal)
-    const pass = await foldPass(this.parts.walls === undefined ? stream : wallEvents(stream, this.parts.walls))
+    const raw = this.parts.llm.generate(config, context, signal)
+    const walled = this.parts.walls === undefined ? raw : wallEvents(raw, this.parts.walls)
+    const stream =
+      observe === undefined
+        ? walled
+        : (async function* () {
+            for await (const event of walled) {
+              observe({ kind: "event", event })
+              yield event
+            }
+          })()
+    const pass = await foldPass(stream)
 
     // §10.12: a quiescent pass without an assistant block is a fault;
     // nothing empty reaches the record (§16.3).
@@ -256,6 +270,7 @@ export class Step {
 
     // §14.8: every systool is an ordering barrier — results settle in
     // emission order, each committed with its own advance.
+    if (calls.length > 0) observe?.({ kind: "phase", phase: "tool" })
     let execTip = chainTip
     for (const { block: call, admitted } of calls) {
       const latest = await records.snapshot()

@@ -1,0 +1,125 @@
+import { createServer } from "node:http"
+import type { IncomingMessage, Server, ServerResponse } from "node:http"
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import { asFault } from "../core/fault.ts"
+import { Block, MESSAGE_TYPE } from "../core/block.ts"
+import { headNameFrom } from "../core/names.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import type { Machine } from "../machine/machine.ts"
+
+/**
+ * The HTTP surface: external ingress enqueues through Machine and
+ * synthesizes no call (§7.2); reads serve committed records and the
+ * observation channel (§10.6) — byte egress in its plainest dress. No
+ * authority lives here.
+ */
+export type HttpDeps = Readonly<{
+  records: RecordStore
+  machine: Machine
+  port: number
+}>
+
+const json = (res: ServerResponse, status: number, body: JsonValue): void => {
+  res.writeHead(status, { "content-type": "application/json" })
+  res.end(JSON.stringify(body))
+}
+
+const readBody = async (req: IncomingMessage): Promise<JsonValue> => {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(chunk as Buffer)
+  const text = Buffer.concat(chunks).toString("utf8")
+  return text.length === 0 ? {} : (JSON.parse(text) as JsonValue)
+}
+
+export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number; close: () => Promise<void> }>> => {
+  const server: Server = createServer((req, res) => {
+    void handle(deps, req, res).catch((error) => json(res, 500, { fault: asFault(error, "server_failed") as unknown as JsonValue }))
+  })
+  await new Promise<void>((resolve) => server.listen(deps.port, "127.0.0.1", resolve))
+  const address = server.address()
+  const port = typeof address === "object" && address !== null ? address.port : deps.port
+  return {
+    port,
+    close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  }
+}
+
+const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const url = new URL(req.url ?? "/", "http://localhost")
+  const route = `${req.method} ${url.pathname}`
+
+  if (route === "POST /send") {
+    const body = await readBody(req)
+    if (!isJsonObject(body) || typeof body["text"] !== "string") {
+      return json(res, 400, { fault: { code: "send_invalid", detail: { expected: "{ head?, text }" } } })
+    }
+    const head = headNameFrom(typeof body["head"] === "string" ? body["head"] : "main")
+    const block = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "text", text: body["text"] }] },
+      provenance: { kind: "adapter", data: { via: "http" } },
+      parents: [],
+    })
+    await deps.records.commit({ blocks: [block], applyRefs: [], headChanges: [] })
+    await deps.machine.send(head, { block: block.id })
+    return json(res, 202, { block: block.id, head })
+  }
+
+  if (route === "POST /interrupt") {
+    const body = await readBody(req)
+    if (!isJsonObject(body) || typeof body["head"] !== "string") {
+      return json(res, 400, { fault: { code: "interrupt_invalid", detail: { expected: "{ head }" } } })
+    }
+    await deps.machine.interrupt(headNameFrom(body["head"]))
+    return json(res, 202, { head: body["head"] })
+  }
+
+  if (route === "GET /heads") {
+    const at = await deps.records.snapshot()
+    const heads: JsonValue[] = []
+    for await (const head of deps.records.listHeads(at)) {
+      heads.push({ name: head.name, tip: head.tip, epoch: head.epoch, status: head.status, queued: head.inputQueue.length })
+    }
+    return json(res, 200, { heads })
+  }
+
+  if (route === "GET /record") {
+    const name = headNameFrom(url.searchParams.get("head") ?? "main")
+    const at = await deps.records.snapshot()
+    const state = await deps.records.getHead(at, name)
+    if (state === undefined) return json(res, 404, { fault: { code: "head_unknown", detail: { head: name } } })
+    const chain: JsonValue[] = []
+    const referenced: { [id: string]: JsonValue } = {}
+    let cursor = state.tip as string | undefined
+    while (cursor !== undefined) {
+      const block = at.block(cursor as never)
+      if (block === undefined) break
+      chain.unshift({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
+      for (const parent of block.parents.slice(1)) {
+        const linked = at.block(parent)
+        if (linked !== undefined && referenced[parent] === undefined) {
+          referenced[parent] = { id: linked.id, type: linked.type, payload: linked.payload, provenance: linked.provenance }
+        }
+      }
+      cursor = block.parents[0]
+    }
+    return json(res, 200, { head: name, status: state.status, queued: state.inputQueue.length, record: chain, referenced })
+  }
+
+  if (route === "GET /activity") {
+    const name = headNameFrom(url.searchParams.get("head") ?? "main")
+    return json(res, 200, deps.machine.observation.activityOf(name) as unknown as JsonValue)
+  }
+
+  if (route === "GET /events") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
+    const unsubscribe = deps.machine.observation.subscribe((notice) => {
+      res.write(`data: ${JSON.stringify(notice)}\n\n`)
+    })
+    req.on("close", unsubscribe)
+    return
+  }
+
+  json(res, 404, { fault: { code: "route_unknown", detail: { route } } })
+}

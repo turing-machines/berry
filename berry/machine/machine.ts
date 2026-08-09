@@ -10,6 +10,7 @@ import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
+import { Observation } from "./observation.ts"
 
 export type MachineParts = Omit<StepParts, "signal"> &
   Readonly<{
@@ -43,6 +44,7 @@ export class Machine {
   private readonly continuation = new Set<HeadName>()
   private readonly ladder = new Map<HeadName, LadderState>()
   private readonly signals = new Map<HeadName, AbortController>()
+  readonly observation = new Observation()
 
   constructor(parts: MachineParts) {
     this.parts = parts
@@ -94,6 +96,7 @@ export class Machine {
     const loop = this.loop(head).finally(() => {
       this.running.delete(head)
       this.signals.delete(head)
+      this.observation.idle(head)
       if (this.nudged.delete(head)) this.wake(head)
     })
     this.running.set(head, loop.catch(() => undefined))
@@ -122,19 +125,26 @@ export class Machine {
       const controller = new AbortController()
       this.signals.set(head, controller)
       const fingerprint = `${state.tip}:${state.epoch}:${state.inputQueue.length}`
+      this.observation.begin(head)
       try {
-        const outcome = await this.step.run(head, controller.signal)
+        const outcome = await this.step.run(head, controller.signal, (seen) => {
+          if (seen.kind === "event") this.observation.event(head, seen.event)
+          else this.observation.phase(head, seen.phase)
+        })
         if (outcome.kind === "settled") {
           this.ladder.delete(head) // §10.13: the first settlement resets the ladder
+          this.observation.settled(head, outcome.tip)
           if (outcome.continuation) this.continuation.add(head)
           else this.continuation.delete(head)
           continue
         }
         if (outcome.kind === "fence-lost") continue // §16.2: silently; the next look re-reads the truth
+        this.observation.fault(head, outcome.fault) // §16.4: before the idle notification
         await this.climb(head, "empty", outcome.fault, fingerprint) // §10.12 quiescent pass
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "llm_transport", detail: String(error) }
+        this.observation.fault(head, failure) // §16.4
         if (failure.code === "llm_no_progress") {
           await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
           this.ladder.delete(head)
