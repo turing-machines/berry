@@ -35,6 +35,8 @@
  * model can point at again.
  */
 
+import { isSafePath } from "./tree.ts"
+
 /** A screen is one self-contained document; its bytes wear this type. */
 export const SCREEN_MEDIA_TYPE = "text/html"
 
@@ -56,7 +58,7 @@ const MARKED = /(^|[\s,;])screens?([\s,;]|$)/i
  *
  * Only text languages live here, because a fence carries text. Binary
  * assets enter through import_file and are addressed absolutely as
- * /blobs/<id> — a package needs no second road for them. */
+ * /blobs/<id> — a tree needs no second road for them. */
 const BYTE_TYPES: Readonly<{ [language: string]: string }> = {
   html: SCREEN_MEDIA_TYPE,
   htm: SCREEN_MEDIA_TYPE,
@@ -74,7 +76,7 @@ const BYTE_TYPES: Readonly<{ [language: string]: string }> = {
 
 /**
  * What a marked fence declares about its bytes: the type they wear, and
- * the path they take inside a package when the author named one. The
+ * the path they take inside a tree when the author named one. The
  * opening line is a list of words, read as words — `path=scene.js`,
  * `file="scene.js"`, or the bare relative path a model writes beside the
  * language. Order never matters, because a model writes them in any.
@@ -93,9 +95,9 @@ export type ByteDeclaration = Readonly<{
 }>
 
 const NAMED_PATH = /^(?:path|file|name|src)=["']?(.+?)["']?$/i
-/** A file that ALREADY EXISTS in the graph, taking its place in a package
+/** A file that ALREADY EXISTS in the graph, taking its place in a tree
  * by path. A live tape needed this and had no gesture for it: the model
- * had imported a megabyte of library as a blob, wanted it in the package
+ * had imported a megabyte of library as a blob, wanted it in the tree
  * beside its page, and — finding no road — invented an envelope of its
  * own, which the machine dutifully turned into a page of raw JSON. One
  * mechanism, two sources: the bytes are in the fence, or they are already
@@ -148,7 +150,7 @@ export const byteDeclaration = (info: string): ByteDeclaration | undefined => {
   return {
     mediaType,
     ...(path === undefined ? {} : { path }),
-    // With a path the block takes that place in a package; without one the
+    // With a path the block takes that place in a tree; without one the
     // fence IS a pin of that block — a live tape wrote exactly that form,
     // and dropping the naming left an empty body to settle as a ZERO-BYTE
     // page. What the author named is never dropped.
@@ -157,15 +159,79 @@ export const byteDeclaration = (info: string): ByteDeclaration | undefined => {
   }
 }
 
-/** A path INSIDE a package and nowhere else: relative, no climbing, no
- * root, no scheme. A door that resolves anything else is a second road
- * into the graph. */
-export const isSafePath = (path: string): boolean =>
-  path !== "" &&
-  !path.startsWith("/") &&
-  !path.includes("\\") &&
-  !path.includes("://") &&
-  !path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+/**
+ * The file a bare screen address opens (the /ui door): `index.html` when
+ * the author wrote one, else the first page in the tree. A tree with no
+ * page is a bundle of files and wears no face. This is the SCREEN door's
+ * reading of a neutral tree — another consumer derives its own entry, or
+ * none.
+ */
+const HTML_PATH = /\.x?html?5?$/i
+
+export const screenEntryOf = (files: ReadonlyMap<string, string>): string | undefined =>
+  files.has("index.html") ? "index.html" : [...files.keys()].find((path) => HTML_PATH.test(path))
+
+/**
+ * Files a screen tree REFERENCES and does not contain.
+ *
+ * A page in a tree addresses its siblings by relative path — that is the
+ * whole reason it ships as a tree. A path that names nothing loads
+ * nothing, and the browser says so to itself: a live tape shipped a game
+ * whose `index.html` pulled `./app.js` that was never written in, and the
+ * user got a dark screen with a HUD and no game while the author believed
+ * it had shipped three files.
+ *
+ * Only UNAMBIGUOUS references are read: the `src`/`href` an element is
+ * loaded by, and a static module import. What is built at runtime is not
+ * guessed at — a fact invented here would be worse than the silence.
+ */
+const ATTRIBUTE_REFS = [/\b(?:src|href)\s*=\s*["']([^"'>]+)["']/gi]
+/** ESM references are read by the MODULE RESOLUTION they actually get: a
+ * specifier is a URL only when it starts with `./`, `../` or `/` — a BARE
+ * one, the naked library name a module states, is resolved by the import
+ * map and never against the tree origin. A live tape paid for the guess:
+ * a working page importing its 3D library through its own import map drew
+ * an incompleteness fault, and the model rewrote a correct page twice
+ * chasing a file that was never missing. A fact invented here is worse
+ * than the silence. */
+const MODULE_REFS = [/\bfrom\s+["']([^"']+)["']/g, /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g]
+
+const relativeRef = (target: string): string | undefined => {
+  const trimmed = target.trim()
+  if (trimmed === "" || trimmed.startsWith("/") || trimmed.startsWith("#") || trimmed.includes("://")) return undefined
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return undefined
+  const path = trimmed.replace(/^\.\//, "").split(/[?#]/)[0]!
+  return path === "" || !isSafePath(path) ? undefined : path
+}
+
+export const danglingReferences = (
+  files: readonly Readonly<{ path: string; text: string }>[],
+  held: ReadonlySet<string>,
+): readonly Readonly<{ from: string; target: string }>[] => {
+  const missing: { from: string; target: string }[] = []
+  const note = (from: string, raw: string): void => {
+    const target = relativeRef(raw)
+    if (target === undefined || held.has(target)) return
+    if (!missing.some((seen) => seen.from === from && seen.target === target)) {
+      missing.push({ from, target })
+    }
+  }
+  for (const file of files) {
+    for (const pattern of ATTRIBUTE_REFS) {
+      for (const match of file.text.matchAll(pattern)) note(file.path, match[1] ?? "")
+    }
+    for (const pattern of MODULE_REFS) {
+      for (const match of file.text.matchAll(pattern)) {
+        const specifier = (match[1] ?? "").trim()
+        // Only a URL-shaped specifier can name a tree file.
+        if (specifier.startsWith("./") || specifier.startsWith("../") || specifier.startsWith("/")) {
+          note(file.path, specifier)
+        }
+      }
+    }
+  }
+  return missing
+}
 
 /**
  * What the fence opened by this line declares — the ONE decision, made in
@@ -190,33 +256,6 @@ export const fenceMark = (info: string): FenceMark | undefined => {
  */
 export type UnreadableFence = Readonly<{ declared: string; reason: string }>
 
-export const unreadableInterfaces = (text: string): readonly UnreadableFence[] => {
-  const found: UnreadableFence[] = []
-  let declared: string | undefined
-  let body: string[] = []
-  for (const line of text.split("\n")) {
-    if (declared === undefined) {
-      const fence = OPENING.exec(line)
-      if (fence !== null && fenceMark(fence[1]!) === "interface") {
-        declared = fence[1]!.trim()
-        body = []
-      }
-      continue
-    }
-    if (!CLOSING.test(line)) {
-      body.push(line)
-      continue
-    }
-    try {
-      JSON.parse(body.join("\n"))
-    } catch (error) {
-      found.push({ declared, reason: error instanceof Error ? error.message : String(error) })
-    }
-    declared = undefined
-  }
-  return found
-}
-
 /**
  * Does this look like an interface envelope? Structure only, and NEVER a
  * decision: the lane is chosen by the DECLARATION and by nothing else
@@ -240,13 +279,13 @@ export const looksLikeInterface = (body: string): boolean => {
  * THE MACHINE'S OWN ANNOUNCEMENT, and the reader that takes it back.
  *
  * A settled screen never stands in the model's window as the fence its
- * author wrote: a package projects as ONE bracket line naming the manifest
- * and its files (the composer prints it with `screenPackageLine` below), a
+ * author wrote: a tree projects as ONE bracket line naming the manifest
+ * and its files (the composer prints it with `screenTreeLine` below), a
  * lone blob as the descriptor line the wire prints for every byte part.
  * Models copy what they see, and three tapes paid for the copying: one
  * echoed the raw manifest projection and nothing settled; one ended its
  * answer with the descriptor line verbatim, meaning "here is the screen";
- * and one wrote the whole package announcement as prose — a confabulated
+ * and one wrote the whole tree announcement as prose — a confabulated
  * manifest id around the REAL blob ids the machine had given it — and the
  * claim settled as inert words, leaving "To show it again" standing on the
  * eternal record over an address that names NOTHING.
@@ -260,31 +299,31 @@ export const looksLikeInterface = (body: string): boolean => {
  */
 export type EchoedProjection =
   | Readonly<{ kind: "blob"; block: string; mediaType: string }>
-  | Readonly<{ kind: "package"; block: string; files: readonly Readonly<{ path: string; block: string }>[] }>
+  | Readonly<{ kind: "tree"; block: string; files: readonly Readonly<{ path: string; block: string }>[] }>
 
-/** How a package stands in its author's window: the manifest, its files
- * with the pins a revision needs, and the two gestures — re-showing and
- * revising — named at the point of use. */
-export const screenPackageLine = (
+/** How a screen tree stands in its author's window: the manifest, its
+ * files with the pins a revision needs, and the two gestures — re-showing
+ * and revising — named at the point of use. */
+export const screenTreeLine = (
   block: string,
   entry: string | undefined,
   files: readonly Readonly<{ path: string; block: string }>[],
 ): string => {
   const listed = files.map((file) => `${file.path} at=${file.block}`).join("; ")
-  return `[screen package ${block}${entry === undefined ? "" : ` — entry ${entry}`}: ${listed}. To show it again: {"screen": {"block": "${block}"}}. To revise it, write marked fences — path=<name> with new bytes, or path=<name> at=<block> for bytes already in the graph.]`
+  return `[screen tree ${block}${entry === undefined ? "" : ` — entry ${entry}`}: ${listed}. To show it again: {"screen": {"block": "${block}"}}. To revise it, write marked fences — path=<name> with new bytes, or path=<name> at=<block> for bytes already in the graph.]`
 }
 
 const ECHOED_BLOB = /^\[blob block (sha256:[0-9a-f]{64}): (\S+?\/[^,\s\]]+)[^\n]*$/
-const ECHOED_PACKAGE = /^\[screen package (sha256:[0-9a-f]{64})[^\n]*$/
-/** A file pair inside the package line: the token before `at=` is the
- * path, exactly as `screenPackageLine` prints it. The teaching tail's
+const ECHOED_TREE = /^\[screen tree (sha256:[0-9a-f]{64})[^\n]*$/
+/** A file pair inside the tree line: the token before `at=` is the
+ * path, exactly as `screenTreeLine` prints it. The teaching tail's
  * `at=<block>` never matches — only a spelled-out digest is a pin. */
 const ECHOED_FILE = /(\S+) at=(sha256:[0-9a-f]{64})/g
 
 export const echoedProjectionLine = (line: string): EchoedProjection | undefined => {
   const blob = ECHOED_BLOB.exec(line)
   if (blob !== null) return { kind: "blob", block: blob[1]!, mediaType: blob[2]! }
-  const manifest = ECHOED_PACKAGE.exec(line)
+  const manifest = ECHOED_TREE.exec(line)
   if (manifest === null) return undefined
   const files: { path: string; block: string }[] = []
   for (const match of line.matchAll(ECHOED_FILE)) {
@@ -292,7 +331,7 @@ export const echoedProjectionLine = (line: string): EchoedProjection | undefined
     if (!isSafePath(path)) continue
     if (!files.some((file) => file.path === path)) files.push({ path, block: match[2]! })
   }
-  return { kind: "package", block: manifest[1]!, files }
+  return { kind: "tree", block: manifest[1]!, files }
 }
 
 /** The first echoed projection LINE in a text, with the span it occupies.
@@ -312,32 +351,42 @@ export const findEchoedProjection = (
   }
 }
 
-/** A run of the model's text: words, a page written out in them, or a page
- * still being written — the last one is not bytes yet, and both sides need
- * to know that without guessing: the machine keeps the words it can see,
- * the surface says a screen is on its way instead of streaming source. */
+/** A run of the model's text: words, a page written out in them, a page
+ * still being written, or a fence that DECLARED an interface — both sides
+ * need these without guessing: the machine keeps the words it can see and
+ * judges the declared promise, the surface draws the card or says a screen
+ * is on its way instead of streaming source. */
 export type WrittenRun =
   | Readonly<{ kind: "text"; text: string }>
   /** Bytes the author wrote out: one file, with the type it declared and
-   * the path it takes inside a package when it named one. A file with no
+   * the path it takes inside a tree when it named one. A file with no
    * path is a screen standing by itself, as it has always been. */
   | Readonly<{ kind: "screen"; html: string; mediaType: string; path?: string; at?: string; unreadableAt?: string }>
   | Readonly<{ kind: "opening"; source: string; html: string }>
+  /** A closed fence marked as an INTERFACE: its source stays words (the
+   * record is never tidied), its body is the declared promise both sides
+   * judge — the surface draws it, the machine reports a body that is not
+   * valid JSON. ONE walk finds it; a second scanner of the same fences
+   * once let the two sides disagree on where an interface stood. */
+  | Readonly<{ kind: "interface"; source: string; body: string; declared: string }>
 
 /**
- * Split one text piece into runs. Only a fence whose opening declares BYTES
- * leaves the words; an interface fence and an ordinary fence are text, and
- * the readers that know interfaces meet them there.
+ * Split one text piece into runs — THE one fence walk both sides read. A
+ * fence whose opening declares BYTES leaves the words; a fence marked as
+ * an INTERFACE is classified with its source kept verbatim; an ordinary
+ * fence is text, as fences have always been.
  *
  * A byte fence that never closes is not a page yet: it comes back as
- * `opening` carrying its source verbatim, fence line and all, so a caller
- * that must keep words keeps exactly what the model wrote and nothing else
- * in the message is disturbed.
+ * `opening` carrying its source verbatim, fence line and all. An interface
+ * fence that never closes stays WORDS exactly as written — the pass ended
+ * mid-card, and there is nothing to draw or judge yet.
  */
 export const splitWrittenScreens = (text: string): readonly WrittenRun[] => {
   const runs: WrittenRun[] = []
   const words: string[] = []
   let opening: string | undefined
+  let mark: FenceMark | undefined
+  let info = ""
   let declaration: ByteDeclaration | undefined
   let body: string[] = []
   // Text comes back EXACTLY as written, never tidied: an assistant message
@@ -352,10 +401,12 @@ export const splitWrittenScreens = (text: string): readonly WrittenRun[] => {
   for (const line of text.split("\n")) {
     if (opening === undefined) {
       const fence = OPENING.exec(line)
-      const declared = fence === null ? undefined : byteDeclaration(fence[1]!)
+      const declared = fence === null ? undefined : fenceMark(fence[1]!)
       if (fence !== null && declared !== undefined) {
         opening = line
-        declaration = declared
+        mark = declared
+        info = fence[1]!.trim()
+        declaration = declared === "bytes" ? byteDeclaration(fence[1]!) : undefined
         body = []
       } else {
         words.push(line)
@@ -364,21 +415,36 @@ export const splitWrittenScreens = (text: string): readonly WrittenRun[] => {
     }
     if (CLOSING.test(line)) {
       flush()
-      const declared = declaration!
-      runs.push({
-        kind: "screen",
-        html: body.join("\n"),
-        mediaType: declared.mediaType,
-        ...(declared.path === undefined ? {} : { path: declared.path }),
-        ...(declared.at === undefined ? {} : { at: declared.at }),
-        ...(declared.unreadableAt === undefined ? {} : { unreadableAt: declared.unreadableAt }),
-      })
+      if (mark === "bytes") {
+        const declared = declaration!
+        runs.push({
+          kind: "screen",
+          html: body.join("\n"),
+          mediaType: declared.mediaType,
+          ...(declared.path === undefined ? {} : { path: declared.path }),
+          ...(declared.at === undefined ? {} : { at: declared.at }),
+          ...(declared.unreadableAt === undefined ? {} : { unreadableAt: declared.unreadableAt }),
+        })
+      } else {
+        runs.push({
+          kind: "interface",
+          source: [opening, ...body, line].join("\n"),
+          body: body.join("\n"),
+          declared: info,
+        })
+      }
       opening = undefined
       continue
     }
     body.push(line)
   }
   flush()
-  if (opening !== undefined) runs.push({ kind: "opening", source: [opening, ...body].join("\n"), html: body.join("\n") })
+  if (opening !== undefined) {
+    if (mark === "bytes") {
+      runs.push({ kind: "opening", source: [opening, ...body].join("\n"), html: body.join("\n") })
+    } else {
+      runs.push({ kind: "text", text: [opening, ...body].join("\n") })
+    }
+  }
   return runs
 }

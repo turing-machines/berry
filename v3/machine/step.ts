@@ -1,5 +1,5 @@
 import { type JsonValue, isJsonObject } from "../core/json.ts"
-import { asFault, isFault } from "../core/fault.ts"
+import { asFault } from "../core/fault.ts"
 import { type BlockId, type Bytes, blobIdForBytes } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
 import { type Block, BLOB_TYPE, MESSAGE_TYPE, createBlock } from "../core/block.ts"
@@ -37,7 +37,7 @@ import { Observation } from "./observation.ts"
 import { ProcessDelivery } from "./process-delivery.ts"
 import { SettleWords } from "./settle-words.ts"
 import { UserTools } from "./user-tools.ts"
-import { Fenced, IDLE, type StepResult, failedWith, fencedByOwnHead } from "./turn.ts"
+import { Fenced, IDLE, type StepResult, failedWith, fencedStop } from "./turn.ts"
 
 /**
  * THE STEP: the machine settlement around exactly one LLM pass over one
@@ -210,13 +210,7 @@ export class StepEngine implements MachineServices {
     try {
       await this.deps.records.commit({ blocks, applyRefs: outcome.applyRefs ?? [], headChanges: changes })
     } catch (error) {
-      if (
-        isFault(error) &&
-        (error.fault.code === "head_conflict" || error.fault.code === "head_closed") &&
-        fencedByOwnHead(error.fault.detail, head.name)
-      ) {
-        throw new Fenced()
-      }
+      if (fencedStop(error, head.name)) throw new Fenced()
       throw error
     }
     for (const block of blocks) view.addBlock(block)
@@ -249,9 +243,7 @@ export class StepEngine implements MachineServices {
         ],
       })
     } catch (error) {
-      if (isFault(error) && (error.fault.code === "head_conflict" || error.fault.code === "head_closed")) {
-        throw new Fenced()
-      }
+      if (fencedStop(error, headName)) throw new Fenced()
       throw error
     }
     this.emit({ kind: "committed", head: headName, tip })
@@ -622,7 +614,7 @@ export class StepEngine implements MachineServices {
 
       // The pass's words become parts, bytes and packages; its calls become
       // admitted call blocks. Both settle in ONE commit with the landing.
-      const settled = await this.words.settle(decoded.pieces)
+      const settled = await this.words.settle(view, decoded.pieces)
       const blocks: Block[] = [...prepared, ...settled.blocks]
       for (const block of settled.blocks) view.addBlock(block)
       let tip = prepared.length > 0 ? prepared[prepared.length - 1]!.id : head.tip
@@ -634,7 +626,6 @@ export class StepEngine implements MachineServices {
         tip = assistant.id
       }
 
-      const projected = projectToolEntries(bindings, this.deps.table.contracts())
       const admission = await admitCalls(
         {
           view,
@@ -642,7 +633,7 @@ export class StepEngine implements MachineServices {
           capabilities: this.deps.capabilities,
           processes: this.deps.processes,
           table: this.deps.table,
-          entries: projected.entries,
+          entries: composed.tools.entries,
           assistant: assistant?.id,
           provenance: llmProvenance(config),
         },
@@ -666,6 +657,8 @@ export class StepEngine implements MachineServices {
         ...(settled.dangling.length > 0 ? { dangling: settled.dangling.length } : {}),
         ...(settled.misdeclared.length > 0 ? { misdeclared: settled.misdeclared } : {}),
         ...(settled.unbacked.length > 0 ? { unbacked: settled.unbacked.length } : {}),
+        ...(settled.empty.length > 0 ? { empty: settled.empty.length } : {}),
+        ...(settled.lonely.length > 0 ? { lonely: settled.lonely.length } : {}),
       }))
       await this.commitSettlement(headName, head, blocks, tip, prefix.length)
 

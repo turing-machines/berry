@@ -4,6 +4,7 @@ import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import { fault } from "../core/fault.ts"
 import { bindingKeyFrom, headNameFrom, toolNameFrom } from "../core/names.ts"
+import { TOOL_DESCRIPTOR_SHAPE, type ToolDescriptor, readToolDescriptor } from "../aci/context.ts"
 import type { SeedContent, SeedInstruction, SeedTool } from "../machine/boot.ts"
 
 /**
@@ -37,55 +38,25 @@ const listFiles = async (dir: string): Promise<readonly string[]> => {
   return files
 }
 
-const decodeSchema = (
-  raw: string,
-  path: string,
-): Readonly<{
-  description: string
-  input: JsonValue
-  stream?: "lines" | "whole"
-  mediaType?: string
-  mediaTypeFrom?: string
-}> => {
+/** Each schema.json carries the declaration only (§10, §7) — the same
+ * descriptor shape a `tools/*` binding holds, read by the same one reader,
+ * so the seed door and the binding door cannot drift. */
+const decodeSchema = (raw: string, path: string): ToolDescriptor => {
   let parsed: JsonValue
   try {
     parsed = JSON.parse(raw) as JsonValue
   } catch {
     throw fault("seed_schema_invalid", { path, expected: "JSON" })
   }
-  if (!isJsonObject(parsed)) {
-    throw fault("seed_schema_invalid", { path, expected: "{ description, input, stream? }" })
-  }
-  const keys = Object.keys(parsed).sort()
-  const stream = parsed["stream"]
-  const mediaType = parsed["mediaType"]
-  const mediaTypeFrom = parsed["mediaTypeFrom"]
-  const optional = new Set(["stream", "mediaType", "mediaTypeFrom"])
-  const extras = keys.filter((k) => k !== "description" && k !== "input" && !optional.has(k))
-  if (
-    extras.length > 0 ||
-    typeof parsed["description"] !== "string" ||
-    !isJsonObject(parsed["input"]) ||
-    (stream !== undefined && stream !== "lines" && stream !== "whole") ||
-    (mediaType !== undefined && typeof mediaType !== "string") ||
-    (mediaTypeFrom !== undefined && typeof mediaTypeFrom !== "string")
-  ) {
-    // Each schema.json carries the declaration only: description, input,
-    // optional stdout framing and the artifact-type declaration (§10, §7).
+  const descriptor = readToolDescriptor(parsed)
+  if (descriptor === undefined) {
     throw fault("seed_schema_invalid", {
       path,
-      expected:
-        '{ description: string, input: object, stream?: "lines" | "whole", mediaType?: string, mediaTypeFrom?: string }',
-      observed: keys,
+      expected: TOOL_DESCRIPTOR_SHAPE,
+      observed: isJsonObject(parsed) ? Object.keys(parsed).sort() : typeof parsed,
     })
   }
-  return {
-    description: parsed["description"],
-    input: parsed["input"] as JsonValue,
-    ...(stream === "whole" || stream === "lines" ? { stream } : {}),
-    ...(typeof mediaType === "string" ? { mediaType } : {}),
-    ...(typeof mediaTypeFrom === "string" ? { mediaTypeFrom } : {}),
-  }
+  return descriptor
 }
 
 export const seedFromDirectory = async (dir: string, head = "main"): Promise<SeedContent> => {
@@ -117,18 +88,10 @@ export const seedFromDirectory = async (dir: string, head = "main"): Promise<See
   }
   for (const name of toolDirs) {
     const toolDir = join(dir, "tools", name)
-    const schema = decodeSchema(await readFile(join(toolDir, "schema.json"), "utf8"), join(toolDir, "schema.json"))
+    const descriptor = decodeSchema(await readFile(join(toolDir, "schema.json"), "utf8"), join(toolDir, "schema.json"))
     const implementation = await readFile(join(toolDir, "main"), "utf8")
-    tools.push({
-      // The directory name is the ToolName (§10); nothing repeats it inside.
-      name: toolNameFrom(name),
-      description: schema.description,
-      input: schema.input,
-      ...(schema.stream !== undefined ? { stream: schema.stream } : {}),
-      ...(schema.mediaType !== undefined ? { mediaType: schema.mediaType } : {}),
-      ...(schema.mediaTypeFrom !== undefined ? { mediaTypeFrom: schema.mediaTypeFrom } : {}),
-      implementation,
-    })
+    // The directory name is the ToolName (§10); nothing repeats it inside.
+    tools.push({ name: toolNameFrom(name), descriptor, implementation })
   }
 
   return { identity, head: headNameFrom(head), instructions, tools }

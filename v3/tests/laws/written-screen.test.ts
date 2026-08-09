@@ -6,7 +6,7 @@ import {
   echoedProjectionLine,
   fenceMark,
   findEchoedProjection,
-  screenPackageLine,
+  screenTreeLine,
   splitWrittenScreens,
 } from "../../aci/written-screen.ts"
 
@@ -63,7 +63,7 @@ test("a page still being written is not bytes, and its words stay exactly as wri
   ])
   // The words come back whole: fence line included, nothing invented, and
   // not one character of the model's own text tidied away.
-  assert.equal(runs.map((run) => (run.kind === "screen" ? run.html : run.kind === "opening" ? run.source : run.text)).join("\n"), cut)
+  assert.equal(runs.map((run) => (run.kind === "screen" ? run.html : run.kind === "text" ? run.text : run.source)).join("\n"), cut)
   assert.deepEqual(splitWrittenScreens("ping\n"), [{ kind: "text", text: "ping\n" }])
 })
 
@@ -94,10 +94,19 @@ test("the LANGUAGE decides the lane; the mark only decides act from example", ()
   for (const body of [envelope, bare, '{"title": "not an interface at all"}']) {
     for (const info of ["json screen", "screen", "screen json"]) {
       const message = "Here:\n\n```" + info + "\n" + body + "\n```\n\nDone."
+      const runs = splitWrittenScreens(message)
       assert.deepEqual(
-        splitWrittenScreens(message),
-        [{ kind: "text", text: message }],
+        runs.map((run) => run.kind),
+        ["text", "interface", "text"],
         `an interface fence became bytes: ${info}`,
+      )
+      const fence = runs[1]!
+      assert.ok(fence.kind === "interface")
+      assert.equal(fence.body, body, "the body is the promise both sides judge, never sniffed to pick the lane")
+      // The words survive whole: the source keeps the fence verbatim.
+      assert.equal(
+        runs.map((run) => (run.kind === "screen" ? run.html : run.kind === "text" ? run.text : run.source)).join("\n"),
+        message,
       )
     }
   }
@@ -136,19 +145,19 @@ test("a block id is read as the model copies it, and a near miss is never droppe
 
 test("the machine's own announcement reads back as the act it names, in both shapes", () => {
   // THE CLASS, off a live tape: the model delivered its screen by writing
-  // the package announcement its window had shown it for the previous one
+  // the tree announcement its window had shown it for the previous one
   // — a confabulated manifest id wrapped around the REAL blob id the
   // machine had given it — and the claim settled as inert prose teaching
   // a dead address. The projection is a shape the machine reads back:
   // copying one's own window is performing the act, not narrating it.
   const digest = (fill: string): string => `sha256:${fill.repeat(64)}`
-  const line = screenPackageLine(digest("a"), "index.html", [
+  const line = screenTreeLine(digest("a"), "index.html", [
     { path: "index.html", block: digest("b") },
     { path: "lib/greet.js", block: digest("c") },
   ])
   const echo = echoedProjectionLine(line)
   assert.deepEqual(echo, {
-    kind: "package",
+    kind: "tree",
     block: digest("a"),
     files: [
       { path: "index.html", block: digest("b") },
@@ -167,7 +176,7 @@ test("the machine's own announcement reads back as the act it names, in both sha
   })
   // A mention inside a sentence is words about the shape, not the shape.
   assert.equal(
-    findEchoedProjection(`the line [screen package ${digest("a")}: x at=${digest("b")}] means delivery`),
+    findEchoedProjection(`the line [screen tree ${digest("a")}: x at=${digest("b")}] means delivery`),
     undefined,
   )
   // Line-anchored search finds the echo wherever it stands in a message.
@@ -175,8 +184,8 @@ test("the machine's own announcement reads back as the act it names, in both sha
   const found = findEchoedProjection(message)
   assert.ok(found !== undefined)
   assert.equal(message.slice(found.start, found.end), line)
-  assert.equal(found.echo.kind, "package")
-  // A path that could climb out of a package never reads as a file.
-  const climbing = echoedProjectionLine(`[screen package ${digest("a")}: ../evil.js at=${digest("b")}]`)
-  assert.deepEqual(climbing, { kind: "package", block: digest("a"), files: [] })
+  assert.equal(found.echo.kind, "tree")
+  // A path that could climb out of a tree never reads as a file.
+  const climbing = echoedProjectionLine(`[screen tree ${digest("a")}: ../evil.js at=${digest("b")}]`)
+  assert.deepEqual(climbing, { kind: "tree", block: digest("a"), files: [] })
 })

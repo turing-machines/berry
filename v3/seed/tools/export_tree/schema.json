@@ -1,0 +1,12 @@
+{
+  "description": "Materialize a Berry file tree into a Computer workspace directory: every file the manifest holds is written under dir at its own path, exact bytes from the graph. Use it to run scripts or programs a tree carries, or to edit a tree's files with the file tools before importing a new revision. The tree block stays the source of truth; the written directory is a working copy.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "tree": { "type": "string", "description": "The tree's manifest block id (sha256:<64 hex>)." },
+      "dir": { "type": "string", "description": "Target directory relative to the Computer workspace; created if missing." }
+    },
+    "required": ["tree", "dir"],
+    "additionalProperties": false
+  }
+}

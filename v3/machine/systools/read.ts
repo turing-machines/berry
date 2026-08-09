@@ -48,8 +48,7 @@ export const readDef: SystoolDef = {
         mend: "address the block to read; a HeadName is not a BlockAddress",
       })
     }
-    const resolved = await resolveAt(ctx, record["at"])
-    return { targets: { at: resolved.pin }, readings: resolved.readings }
+    return { targets: { at: await resolveAt(ctx, record["at"]) } }
   },
 
   execute: async (ctx) => {

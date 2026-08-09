@@ -20,7 +20,7 @@ test("the filesystem seed image derives binding and tool names from paths", asyn
   const bash = seed.tools.find((t) => t.name === "bash")
   assert.ok(bash, "the tools/bash directory derives the ToolName")
   assert.ok(bash!.implementation.startsWith("#!/usr/bin/env node"))
-  assert.ok(bash!.description.length > 0)
+  assert.ok(bash!.descriptor.description.length > 0)
 })
 
 test("booting from the seed declares the seeded tools and standing instructions", async () => {
@@ -87,8 +87,7 @@ test("a seed edited mid-life reconciles into the record, never into the window",
       ...first.tools,
       {
         name: toolNameFrom("later_tool"),
-        description: "added later",
-        input: { type: "object" },
+        descriptor: { description: "added later", input: { type: "object" } },
         implementation: "#!/usr/bin/env node\n// THE SOURCE OF A LATER TOOL\n",
       },
     ],

@@ -147,7 +147,7 @@ export const readBindInput = (input: JsonValue): Read<BindingRecord> => {
   return { value: record, readings }
 }
 
-export const decodeBindingPostcondition = (value: JsonValue | undefined): BindingRecord => {
+const decodeBindingPostcondition = (value: JsonValue | undefined): BindingRecord => {
   if (!isJsonObject(value)) {
     throw fault("binding_postcondition_invalid", { expected: BIND_SHAPE, observed: typeof value })
   }

@@ -6,7 +6,7 @@ import { readPageEvent } from "../../app/src/page-event.ts"
 
 /**
  * A live screen is the same screen on every host. On web the browser's
- * sandbox enforces what it may do; off web there is no such attribute, so
+ * cross-origin seam does the isolating; off web there is no such seam, so
  * the same isolation is assembled by hand — and assembled HERE, in one
  * pure place, so the two hosts differ only in the frame they hang it on.
  */
@@ -14,7 +14,7 @@ test("a screen may reach the bytes this machine served it, and nowhere else", ()
   const server = "http://127.0.0.1:4626"
   assert.equal(allowsNavigation(server, `${server}/blobs/sha256:abc`), true)
   assert.equal(allowsNavigation(server, `${server}/ui/sha256:abc/index.html`), true)
-  // Relative addressing is the whole point of a package: it resolves
+  // Relative addressing is the whole point of a tree: it resolves
   // against the origin it was served from, so it is that origin.
   assert.equal(allowsNavigation(server, "./app.js"), true)
   assert.equal(allowsNavigation(server, "/blobs/sha256:abc"), true)

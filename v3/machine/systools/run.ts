@@ -45,13 +45,10 @@ export const runDef: SystoolDef = {
       throw fault("sys_run_input_invalid", { expected: "{ at: BlockAddress, input?, name? }" })
     }
     const entry = await resolveAt(ctx, record["at"])
-    await requireRunnableEntry(ctx.view, entry.pin, "sys_run")
-    const readings = [...entry.readings]
+    await requireRunnableEntry(ctx.view, entry, "sys_run")
     let inputPin: BlockId | undefined
     if (record["input"] !== undefined) {
-      const read = readBlockAddress(record["input"])
-      readings.push(...read.readings)
-      inputPin = await resolveBlock(ctx.view, read.value)
+      inputPin = await resolveBlock(ctx.view, readBlockAddress(record["input"]).value)
     }
     if (typeof record["name"] === "string") {
       const name = headNameFrom(record["name"])
@@ -63,8 +60,7 @@ export const runDef: SystoolDef = {
       }
     }
     return {
-      targets: { at: entry.pin, ...(inputPin !== undefined ? { input: inputPin } : {}) },
-      readings,
+      targets: { at: entry, ...(inputPin !== undefined ? { input: inputPin } : {}) },
       predict: (view, callId) => view.predictHead(runName(record, callId)),
     }
   },

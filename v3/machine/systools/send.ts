@@ -41,16 +41,11 @@ export const sendDef: SystoolDef = {
     if (state !== undefined && state.status === "closed") {
       throw fault("head_closed", { head: to })
     }
-    const readings: string[] = []
-    let pin
-    if (record["at"] === undefined) {
-      pin = defaultAssistant(ctx, "sys_send")
-    } else {
-      const read = readBlockAddress(record["at"])
-      readings.push(...read.readings)
-      pin = await resolveBlock(ctx.view, read.value)
-    }
-    return { targets: { at: pin }, readings }
+    const pin =
+      record["at"] === undefined
+        ? defaultAssistant(ctx, "sys_send")
+        : await resolveBlock(ctx.view, readBlockAddress(record["at"]).value)
+    return { targets: { at: pin } }
   },
 
   execute: async (ctx) => {

@@ -1,0 +1,12 @@
+{
+  "description": "Import a whole Computer workspace directory into Berry as ONE file tree block: every file becomes an immutable blob wearing the type its extension declares, and the result names the minted tree manifest — one address for the whole directory, served from its own origin (/ui/<tree>/). Use this instead of retyping files into fences or importing them one by one; later workspace changes do not alter the imported tree. Hidden entries, node_modules and .git are skipped.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "dir": { "type": "string", "description": "Directory path relative to the Computer workspace." }
+    },
+    "required": ["dir"],
+    "additionalProperties": false
+  },
+  "stream": "tree"
+}

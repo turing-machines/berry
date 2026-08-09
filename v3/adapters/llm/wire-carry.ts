@@ -1,5 +1,6 @@
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
+import { plainReasoningText } from "./wire-text.ts"
 
 /**
  * WHAT THE PROVIDER MUST BE HANDED BACK to continue a pass across a tool
@@ -43,20 +44,8 @@ export class CarryAssembler {
       }
       return
     }
-    for (const key of ["reasoning", "reasoning_content", "thinking"]) {
-      const value = delta[key]
-      if (typeof value === "string" && value.length > 0) {
-        this.text += value
-        return
-      }
-      if (isJsonObject(value as JsonValue)) {
-        const inner = (value as CarryItem)["text"]
-        if (typeof inner === "string" && inner.length > 0) {
-          this.text += inner
-          return
-        }
-      }
-    }
+    const text = plainReasoningText(delta)
+    if (text !== undefined) this.text += text
   }
 
   private add(next: CarryItem): void {

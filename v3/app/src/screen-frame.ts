@@ -1,19 +1,16 @@
 /**
  * What a live screen is allowed to do, decided once for every surface that
  * hosts one. Pure: no React, no platform — so the laws below are witnessed
- * from the root suite, and the two hosts (a sandboxed iframe on web, a
+ * from the root suite, and the two hosts (a plain iframe on web, a
  * WebView on native) differ only in the frame they hang them on.
  *
- * On web the browser enforces the sandbox for us. Off web there is no
- * `sandbox` attribute, so the same isolation is assembled by hand: a
- * content policy injected before the page runs, and navigation refused
- * anywhere but the bytes this machine served. A screen computes and
- * paints; it never becomes a browser.
+ * On web the browser's cross-origin isolation is the whole boundary: the
+ * page runs with the machine's real origin and the surface lives on
+ * another. Off web the WebView has no such seam, so the PANE's own
+ * integrity is kept by hand: navigation is refused anywhere but the bytes
+ * this machine served — the pane is a viewport, not a browser. That is
+ * the pane's shape, not a cage on the page.
  */
-
-/** The one way back, on every host: the page reports an act, the host
- * hands it to the reader both lanes already share. */
-export const SCREEN_EVENT_CHANNEL = "berry-screen-event"
 
 /**
  * Where a screen MAY go. It was served from this machine's origin and has

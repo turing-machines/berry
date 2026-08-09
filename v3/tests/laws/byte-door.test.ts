@@ -44,28 +44,19 @@ test("text leaves the byte door saying utf-8; other bytes keep their exact type"
     // A LIVE PAGE GETS EYES: what fails inside it comes back to its author
     // instead of dying in a console nobody has open. A live tape watched a
     // model spend ten passes guessing at a black screen.
-    assert.ok(served.includes("securitypolicyviolation"), "the door hands every page its prelude")
+    assert.ok(served.includes("unhandledrejection"), "the door hands every page its prelude")
 
-    // A screen is an APPLICATION: it loads its own files and the libraries,
-    // fonts and data an application needs. The policy rides with the BYTES,
-    // so every host that loads them enforces it and none has to be trusted.
-    const policy = html.headers.get("content-security-policy") ?? ""
-    assert.match(policy, /connect-src [^;]*https:/)
-    assert.match(policy, /form-action 'none'/)
-    assert.match(policy, /script-src [^;]*'unsafe-inline'/, "a screen is an application, not a document")
-    // NOT ONE DIRECTIVE MAY LEAN ON 'self'. The frame is sandboxed without
-    // allow-same-origin, so the document's origin is opaque and 'self'
-    // matches nothing — written with it, this policy blocked a package's
-    // own sibling files and taught the model that one giant self-contained
-    // file was the only shape that ever worked.
-    assert.ok(!policy.includes("'self'"))
-    assert.match(policy, /script-src http:\/\/127\.0\.0\.1:/, "the door names itself")
+    // A screen is an APPLICATION in the user's own space: no content
+    // policy cages what it loads. The walls taught nothing but detours on
+    // live tapes — storage throwing at code every model writes by prior,
+    // 'self' matching nothing and blocking a tree's own sibling files. A
+    // hosted deployment draws its wall around the whole machine.
+    assert.equal(html.headers.get("content-security-policy"), null)
     // And it may be EMBEDDED by the surface that hosts it. The surface and
     // this door are different origins by construction — the app is served
     // from its own port — so a same-origin-only frame rule forbids the one
     // host a screen has: a live session showed "refused to connect" in the
     // pane while the same URL opened fine in a tab.
-    assert.doesNotMatch(policy, /frame-ancestors/)
     assert.equal(html.headers.get("x-frame-options"), null)
 
     const png = await fetch(`${base}/blobs/${binary!}`)

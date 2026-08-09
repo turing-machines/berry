@@ -1,12 +1,22 @@
 {
-  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file.",
+  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file. The result's files field names the block the written bytes stand at: pin it (a fence with at=<block>) instead of ever retyping — a retyped copy drifts.",
   "input": {
     "type": "object",
     "properties": {
-      "file": { "type": "string", "description": "Path relative to the Computer workspace." },
-      "content": { "type": "string", "description": "Complete file content, with no omission placeholders." }
+      "file": {
+        "type": "string",
+        "description": "Path relative to the Computer workspace."
+      },
+      "content": {
+        "type": "string",
+        "description": "Complete file content, with no omission placeholders."
+      }
     },
-    "required": ["file", "content"],
+    "required": [
+      "file",
+      "content"
+    ],
     "additionalProperties": false
-  }
+  },
+  "stream": "files"
 }

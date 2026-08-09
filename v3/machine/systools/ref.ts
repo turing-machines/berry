@@ -35,14 +35,12 @@ export const refDef: SystoolDef = {
     if (at === null) {
       return {
         targets: {},
-        readings: read.readings,
         predict: (view) => view.overlayRef(name, null),
       }
     }
     const pin = at === undefined ? defaultAssistant(ctx, "sys_ref") : await resolveBlock(ctx.view, at)
     return {
       targets: { at: pin },
-      readings: read.readings,
       predict: (view) => view.overlayRef(name, pin),
     }
   },

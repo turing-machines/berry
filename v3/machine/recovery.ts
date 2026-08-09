@@ -84,7 +84,7 @@ export const recover = async (records: RecordStore): Promise<RecoveryResult> => 
           }
         }
       } else if (block.type === PROCESS_TYPE) {
-        if (!newestChecked) newestChecked = true
+        newestChecked = true
       }
       cursor = block.parents[0]
     }
@@ -103,6 +103,7 @@ export const recover = async (records: RecordStore): Promise<RecoveryResult> => 
       }
     }
 
+    let lostAny = false
     for (const [pid, call] of launched) {
       if (terminated.has(pid)) continue
       const lost = createBlock({
@@ -116,13 +117,13 @@ export const recover = async (records: RecordStore): Promise<RecoveryResult> => 
         applyRefs: [],
         headChanges: [{ kind: "enqueue", name: head.name, blocks: [lost.id] }],
       })
-      schedule.push(head.name)
+      lostAny = true
     }
 
-    if (head.inputQueue.length > 0 || sawContinuation) {
+    if (lostAny || head.inputQueue.length > 0 || sawContinuation) {
       schedule.push(head.name)
     }
   }
 
-  return { schedule: [...new Set(schedule)] }
+  return { schedule }
 }

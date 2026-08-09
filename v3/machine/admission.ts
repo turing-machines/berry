@@ -7,7 +7,6 @@ import { type ToolName, toolNameFrom } from "../core/names.ts"
 import type { Block, Provenance } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { Reading } from "../core/address.ts"
 import { resolveBlock } from "../core/address.ts"
 import { type ToolEntry } from "../aci/context.ts"
 import type { StreamFraming } from "../ports/process-bridge.ts"
@@ -28,7 +27,7 @@ import type { DecodedCall } from "../aci/types.ts"
  * `targets: null` and the exact admission fault — inert forever.
  */
 export type PlannedCall =
-  | Readonly<{ kind: "sys"; block: Block; def: SystoolDef; readings: readonly Reading[] }>
+  | Readonly<{ kind: "sys"; block: Block; def: SystoolDef }>
   | Readonly<{
       kind: "user"
       block: Block
@@ -38,7 +37,6 @@ export type PlannedCall =
       framing: StreamFraming
       /** Declared type of the tool's whole-stream artifact, if any (§7). */
       mediaType?: string
-      readings: readonly Reading[]
     }>
   | Readonly<{ kind: "rejected"; block: Block }>
 
@@ -241,7 +239,7 @@ export const admitCalls = async (
         blocks.push(block)
         ctx.view.addBlock(block)
         admitted.predict?.(ctx.view, block.id)
-        planned.push({ kind: "sys", block, def, readings: admitted.readings })
+        planned.push({ kind: "sys", block, def })
         tip = block.id
       } else {
         if (ctx.by === "surface" && !(entry.descriptor.visibility ?? ["model"]).includes("surface")) {
@@ -269,7 +267,6 @@ export const admitCalls = async (
           implementation,
           framing: entry.descriptor.stream ?? "lines",
           ...(mediaType !== undefined ? { mediaType } : {}),
-          readings: [],
         })
         tip = block.id
       }

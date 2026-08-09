@@ -2,10 +2,11 @@ import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
 import { type BindingKey, type HeadName, type ToolName, bindingKeyFrom } from "../core/names.ts"
-import { type Block } from "../core/block.ts"
+import { type Block, SEED_OP } from "../core/block.ts"
 import { foldBindingView } from "../core/binding-view.ts"
 import { createHeadState } from "../core/head.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { ToolDescriptor } from "../aci/context.ts"
 import type { SystoolTable } from "./systool-table.ts"
 import { bindPairBlocks, messageBlock } from "./changes.ts"
 import { machineProvenance } from "./types.ts"
@@ -26,14 +27,9 @@ export type SeedInstruction = Readonly<{
 
 export type SeedTool = Readonly<{
   name: ToolName
-  description: string
-  input: JsonValue
-  /** Declared stdout framing; omitted means newline records (§7). */
-  stream?: "lines" | "whole"
-  /** Declared artifact media type, fixed or read from the named input
-   * field of each call (§7). */
-  mediaType?: string
-  mediaTypeFrom?: string
+  /** The binding value verbatim — the same descriptor shape a live
+   * `sys_bind` writes, decoded by composition through the one reader. */
+  descriptor: ToolDescriptor
   implementation: string
 }>
 
@@ -45,24 +41,14 @@ export type SeedContent = Readonly<{
 }>
 
 const instructionBlock = (text: string, tip: BlockId | undefined): Block =>
-  messageBlock({ role: "system", parts: [{ kind: "text", text }] }, machineProvenance("seed"), tip)
-
-/** The binding value of a seeded tool; framing and the artifact-type
- * declaration ride in it (§7). */
-const toolDescriptor = (tool: SeedTool): JsonValue => ({
-  description: tool.description,
-  input: tool.input,
-  ...(tool.stream !== undefined ? { stream: tool.stream } : {}),
-  ...(tool.mediaType !== undefined ? { mediaType: tool.mediaType } : {}),
-  ...(tool.mediaTypeFrom !== undefined ? { mediaTypeFrom: tool.mediaTypeFrom } : {}),
-})
+  messageBlock({ role: "system", parts: [{ kind: "text", text }] }, machineProvenance(SEED_OP), tip)
 
 /** The machine's own name, first among the standing prefixes: `prefix/`
  * entries project in key order, and no seed key sorts before this one. */
 const IDENTITY_KEY = bindingKeyFrom("prefix/identity")
 
 const implementationBlock = (text: string, tip: BlockId | undefined): Block =>
-  messageBlock({ role: "assistant", parts: [{ kind: "text", text }] }, machineProvenance("seed"), tip)
+  messageBlock({ role: "assistant", parts: [{ kind: "text", text }] }, machineProvenance(SEED_OP), tip)
 
 const firstText = (payload: JsonValue): string | undefined => {
   if (!isJsonObject(payload)) return undefined
@@ -96,19 +82,19 @@ export const boot = async (records: RecordStore, table: SystoolTable, seed: Seed
   // reaching the model only by being the oldest block on the trajectory —
   // so the first floor laid in front of it would have taken the machine's
   // own name away, silently.
-  const named = bindPairBlocks(tip, { key: IDENTITY_KEY, at: { block: identity.id } }, identity.id, "seed")
+  const named = bindPairBlocks(tip, { key: IDENTITY_KEY, at: { block: identity.id } }, identity.id, SEED_OP)
   blocks.push(named.call, named.result)
   tip = named.tip
 
   for (const contract of table.contracts()) {
-    const pair = bindPairBlocks(tip, { key: bindingKeyFrom(`tools/${contract.name}`), value: true }, undefined, "seed")
+    const pair = bindPairBlocks(tip, { key: bindingKeyFrom(`tools/${contract.name}`), value: true }, undefined, SEED_OP)
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
   for (const instruction of seed.instructions) {
     const content = instructionBlock(instruction.text, tip)
     blocks.push(content)
-    const pair = bindPairBlocks(content.id, { key: instruction.key, at: { block: content.id } }, content.id, "seed")
+    const pair = bindPairBlocks(content.id, { key: instruction.key, at: { block: content.id } }, content.id, SEED_OP)
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
@@ -119,11 +105,11 @@ export const boot = async (records: RecordStore, table: SystoolTable, seed: Seed
       implementation.id,
       {
         key: bindingKeyFrom(`tools/${tool.name}`),
-        value: toolDescriptor(tool),
+        value: tool.descriptor as unknown as JsonValue,
         at: { block: implementation.id },
       },
       implementation.id,
-      "seed",
+      SEED_OP,
     )
     blocks.push(pair.call, pair.result)
     tip = pair.tip
@@ -167,7 +153,7 @@ const reconcile = async (records: RecordStore, seed: SeedContent): Promise<void>
     if (!(await machineOwned(instruction.key))) continue
     const content = instructionBlock(instruction.text, tip)
     blocks.push(content)
-    const pair = bindPairBlocks(content.id, { key: instruction.key, at: { block: content.id } }, content.id, "seed")
+    const pair = bindPairBlocks(content.id, { key: instruction.key, at: { block: content.id } }, content.id, SEED_OP)
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
@@ -179,7 +165,7 @@ const reconcile = async (records: RecordStore, seed: SeedContent): Promise<void>
       const target = await getBlock(current.at.block)
       const sameDescriptor =
         isJsonObject(current.value ?? null) &&
-        (current.value as { [k: string]: JsonValue })["description"] === tool.description
+        (current.value as { [k: string]: JsonValue })["description"] === tool.descriptor.description
       if (target !== undefined && firstText(target.payload) === tool.implementation && sameDescriptor) continue
     }
     if (!(await machineOwned(key))) continue
@@ -187,9 +173,9 @@ const reconcile = async (records: RecordStore, seed: SeedContent): Promise<void>
     blocks.push(implementation)
     const pair = bindPairBlocks(
       implementation.id,
-      { key, value: toolDescriptor(tool), at: { block: implementation.id } },
+      { key, value: tool.descriptor as unknown as JsonValue, at: { block: implementation.id } },
       implementation.id,
-      "seed",
+      SEED_OP,
     )
     blocks.push(pair.call, pair.result)
     tip = pair.tip

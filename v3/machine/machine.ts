@@ -6,7 +6,8 @@ import { type Block, BLOB_TYPE, createBlock } from "../core/block.ts"
 import { decodeBlobPayload, encodeBlobPayload } from "../core/blob.ts"
 import type { HeadState } from "../core/head.ts"
 import { messageBlock } from "./changes.ts"
-import { readPackage } from "../aci/screen-package.ts"
+import { readTree } from "../aci/tree.ts"
+import { screenEntryOf } from "../aci/written-screen.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Llm } from "../ports/llm.ts"
@@ -425,19 +426,20 @@ export class Machine {
   }
 
   /**
-   * A SCREEN PACKAGE by its manifest block (§11): the files it holds and
-   * the one a bare address opens. Surfaces ask the machine for this, as
-   * they ask it for bytes — a door that learned to read manifests itself
-   * would be a second reader of the same shape.
+   * A FILE TREE by its manifest block (§11): the files it holds, and the
+   * page a bare screen address opens when the tree wears one. Surfaces ask
+   * the machine for this, as they ask it for bytes — a door that learned
+   * to read manifests itself would be a second reader of the same shape.
    */
-  async screenPackage(
+  async tree(
     id: BlockId,
   ): Promise<Readonly<{ entry?: string; files: readonly Readonly<{ path: string; block: BlockId }>[] }> | undefined> {
     const block = await this.block(id)
-    const read = block === undefined ? undefined : readPackage(block.payload)
+    const read = block === undefined ? undefined : readTree(block.payload)
     if (read === undefined) return undefined
     const files = [...read.files].map(([path, block]) => ({ path, block: block as BlockId }))
-    return read.entry === undefined ? { files } : { entry: read.entry, files }
+    const entry = screenEntryOf(read.files)
+    return entry === undefined ? { files } : { entry, files }
   }
 
   /** One block by id — a read view for surfaces resolving message references. */

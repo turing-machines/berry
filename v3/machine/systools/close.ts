@@ -46,7 +46,7 @@ export const closeDef: SystoolDef = {
         mend: "stop the persistent process with sys_stop before closing its Head",
       })
     }
-    return { targets: {}, readings: [] }
+    return { targets: {} }
   },
 
   execute: async (ctx: ExecuteContext) => {

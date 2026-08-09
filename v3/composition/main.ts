@@ -20,10 +20,7 @@ const log = options.log.channel("berry")
 const { machine, seed } = await wire({ ...options, observer: events.observer })
 await machine.start(seed)
 
-// An explicit IPv4 host: a bare listen(port) binds "::", which the WSL2
-// localhost relay does not forward to Windows browsers.
-const host = process.env["BERRY_HOST"] ?? "127.0.0.1"
-const port = Number(process.env["BERRY_PORT"] ?? 4626)
+const { host, port } = options
 makeServer(machine, events, { root: seed.head, model: options.model }, options.redact, options.log).listen(
   port,
   host,
@@ -32,8 +29,8 @@ makeServer(machine, events, { root: seed.head, model: options.model }, options.r
   },
 )
 
-// The exit path drains the plane: a crash that ate its own last lines is
-// the one moment they were worth the most.
+// The exit path says WHY it exits, at its cause: sinks write synchronously,
+// so the line is on the terminal before the process is gone.
 const close = (signal: string) => (): void => {
   log.info("shutting down", { signal })
   process.exit(0)

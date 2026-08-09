@@ -116,7 +116,7 @@ const SPEC_OPENING = /^\s*\{[\s\S]{0,400}?"(?:screen|surface)"\s*:/
 /**
  * THE MACHINE'S OWN ANNOUNCEMENT, echoed. A blob part is shown to the
  * model as `[blob block sha256:…: text/html, N bytes — address this block
- * id]`, a package as its `[screen package …]` line — and models copy what
+ * id]`, a tree as its `[screen tree …]` line — and models copy what
  * they see: live sessions ended their answers with those lines verbatim,
  * meaning "here is the screen". A projection of the system's own output is
  * read as the act it plainly is — a pin of the named block. ONE reader
@@ -130,7 +130,7 @@ const echoedPin = (text: string): Readonly<{ start: number; end: number; block: 
     const found = findEchoedProjection(text.slice(from))
     if (found === undefined) return undefined
     const at = { start: from + found.start, end: from + found.end, block: found.echo.block }
-    if (found.echo.kind === "package" || found.echo.mediaType === "text/html") return at
+    if (found.echo.kind === "tree" || found.echo.mediaType === "text/html") return at
     from = at.end + 1
   }
   return undefined
@@ -140,10 +140,11 @@ const echoedPin = (text: string): Readonly<{ start: number; end: number; block: 
  * A message reads as an ordered list of SEGMENTS, because that is what the
  * settled record is — text parts and blob parts in the order they were
  * written. The words KEEP THEIR SIDE: a model writes what it is about to
- * show, then shows it, then says what to do with it. The FIRST envelope
- * wins and later ones stay words — a rule that answered the second
- * differently would move a card as the second one closed, which is the
- * drift this reader exists to end. `building` means the tail is unfinished:
+ * show, then shows it, then says what to do with it. Every DECLARED fence
+ * is an act at its own place — a message may show several cards. Only the
+ * FIRST envelope claims the unmarked look-alikes: after it, a bare object
+ * or plain ```json that merely resembles a spec is the model documenting
+ * the shape, and stays words. `building` means the tail is unfinished:
  * something has begun and not closed, so there is nothing to draw for it
  * yet and no words follow it.
  */
@@ -170,12 +171,16 @@ type RunView = Readonly<{ segments: readonly Segment[]; building: boolean; claim
 const words = (text: string): readonly Segment[] => (text.trim() === "" ? [] : [{ kind: "text", text: text.trim() }])
 
 /**
- * One run of words, read for the interface it may carry. `claimed` says an
- * interface already stands earlier in this message: what follows is the
- * model documenting the shape, and stays words.
+ * One run of words, read for the interfaces it carries. `claimed` says an
+ * interface already stands earlier in this message: what follows UNMARKED
+ * is the model documenting the shape, and stays words. A DECLARED fence is
+ * an ACT whatever stands before it — the mark is the declaration
+ * (written-screen.ts), and a live tape paid for reading it weaker: a
+ * message offering a second example card had its first envelope win and
+ * the second ```json screen fence printed into the chat as naked JSON.
+ * One message may show as many cards as it declares.
  */
 const readRun = (text: string, claimed: boolean): RunView => {
-  if (claimed) return { segments: words(text), building: false, claimed }
   const candidates: Candidate[] = []
   // A fence opening carries whatever its author put there — a language,
   // a title, the machine's own screen mark — and it is ONE fence either way.
@@ -188,21 +193,25 @@ const readRun = (text: string, claimed: boolean): RunView => {
     // key on top of it is ceremony a model will skip — a live tape marked
     // its fence and wrote the spec's body bare.
     const declared = fenceMark(opening[0].slice(3).trim()) === "interface"
-    if (declared || SPEC_OPENING.test(close === -1 ? text.slice(from) : text.slice(from, close))) {
+    if (declared || (!claimed && SPEC_OPENING.test(close === -1 ? text.slice(from) : text.slice(from, close)))) {
       candidates.push({ start: opening.index, content: from, fenced: true, declared })
     }
   }
-  for (const start of text.matchAll(/^[ \t]*\{/gm)) {
-    if (start.index === undefined) continue
-    if (!SPEC_OPENING.test(text.slice(start.index))) continue
-    candidates.push({ start: start.index, content: text.indexOf("{", start.index), fenced: false })
+  if (!claimed) {
+    for (const start of text.matchAll(/^[ \t]*\{/gm)) {
+      if (start.index === undefined) continue
+      if (!SPEC_OPENING.test(text.slice(start.index))) continue
+      candidates.push({ start: start.index, content: text.indexOf("{", start.index), fenced: false })
+    }
   }
 
   /** What a candidate turns out to be: an interface, ordinary text, or
-   * still unfinished (undefined). */
+   * still unfinished (undefined). Closed DECLARED fences never reach this
+   * run reader — the one fence walk (splitWrittenScreens) classified them
+   * already; here a declared candidate can only be an unfinished tail. */
   const read = (
     candidate: Candidate,
-  ): Readonly<{ screen?: WrittenScreen; end: number; broken?: boolean }> | undefined => {
+  ): Readonly<{ screen?: WrittenScreen; end: number }> | undefined => {
     const close = candidate.fenced ? text.indexOf("```", candidate.content) : -1
     if (candidate.fenced && close === -1) return undefined
     const source = candidate.fenced ? text.slice(candidate.content, close) : objectAt(text, candidate.content)
@@ -210,17 +219,12 @@ const readRun = (text: string, claimed: boolean): RunView => {
     const end = candidate.fenced ? close + 3 : candidate.content + source.length
     try {
       const value = JSON.parse(source) as JsonValue
-      const screen =
-        writtenScreenOf(value) ??
-        // The fence already said "screen": the envelope key inside it is
-        // redundant, and a model that skipped it still wrote an interface.
-        (candidate.declared === true ? writtenScreenOf({ screen: value }) : undefined)
+      const screen = writtenScreenOf(value)
       return screen === undefined ? { end } : { screen, end }
     } catch {
-      // The one failure the machine can judge too, and does: a declared
-      // fence whose body is not valid JSON. Both sides answer it the same
-      // way — the chat shows a gap, the author gets the parser's words.
-      return { end, broken: true }
+      // Broken JSON in an UNMARKED fence is source the model is showing:
+      // it stays words. The declared case is judged by the one walk.
+      return { end }
     }
   }
 
@@ -237,26 +241,15 @@ const readRun = (text: string, claimed: boolean): RunView => {
       return { segments: words(text.slice(0, candidate.start)), building: true, claimed }
     }
     consumed = outcome.end
-    if (outcome.screen === undefined) {
-      // A DECLARED interface that cannot be read is not prose: printing its
-      // source would put machinery in the chat under words that promised a
-      // card. It stands as a plain gap, and the machine tells its author.
-      if (candidate.declared === true && outcome.broken === true) {
-        const before = text.slice(0, candidate.start).replace(RESIDUE_BEFORE, "")
-        const rest = readRun(text.slice(outcome.end).replace(RESIDUE_AFTER, ""), claimed)
-        return {
-          segments: [...words(before), { kind: "unreadable" }, ...rest.segments],
-          building: rest.building,
-          claimed: rest.claimed,
-        }
-      }
-      continue
-    }
+    if (outcome.screen === undefined) continue
     first = { candidate, screen: outcome.screen, end: outcome.end }
     break
   }
   if (first === undefined) {
-    const echoed = echoedPin(text)
+    // An echoed machine line after a claimed interface is documentation,
+    // like every unmarked look-alike; a DECLARED fence alone outranks the
+    // claim, because its mark is a declaration and an echo carries none.
+    const echoed = claimed ? undefined : echoedPin(text)
     if (echoed !== undefined) {
       const before = text.slice(0, echoed.start)
       const rest = readRun(text.slice(echoed.end), true)
@@ -270,14 +263,16 @@ const readRun = (text: string, claimed: boolean): RunView => {
   }
 
   const before = text.slice(0, first.candidate.start).replace(RESIDUE_BEFORE, "")
-  const after = text.slice(first.end).replace(RESIDUE_AFTER, "")
   const interface_: Segment =
     first.screen.kind === "spec"
       ? { kind: "card", spec: first.screen.spec }
       : first.screen.kind === "patch"
         ? { kind: "patch", patch: first.screen.patch }
         : { kind: "pin", block: first.screen.block }
-  return { segments: [...words(before), interface_, ...words(after)], building: false, claimed: true }
+  // The rest of the run reads on, claimed: a later DECLARED fence is the
+  // next act at its own place; an unmarked look-alike stays words.
+  const rest = readRun(text.slice(first.end).replace(RESIDUE_AFTER, ""), true)
+  return { segments: [...words(before), interface_, ...rest.segments], building: rest.building, claimed: true }
 }
 
 /**
@@ -296,6 +291,37 @@ export const readMessage = (text: string): MessageView => {
     // A page still being written: the document must not stream into the
     // chat as prose, and nothing stands after an unfinished tail.
     if (run.kind === "opening") return { segments, building: true }
+    // A DECLARED interface, found by the one fence walk both sides read:
+    // here it takes its face. A broken body is a plain gap (the machine
+    // told its author); valid JSON that is no interface stays the words
+    // it plainly is. The fence already said "screen", so the envelope key
+    // inside it is optional.
+    if (run.kind === "interface") {
+      let value: JsonValue | undefined
+      try {
+        value = JSON.parse(run.body) as JsonValue
+      } catch {
+        value = undefined
+      }
+      if (value === undefined) {
+        segments.push({ kind: "unreadable" })
+        continue
+      }
+      const screen = writtenScreenOf(value) ?? writtenScreenOf({ screen: value })
+      if (screen === undefined) {
+        segments.push(...words(run.source))
+        continue
+      }
+      segments.push(
+        screen.kind === "spec"
+          ? { kind: "card", spec: screen.spec }
+          : screen.kind === "patch"
+            ? { kind: "patch", patch: screen.patch }
+            : { kind: "pin", block: screen.block },
+      )
+      claimed = true
+      continue
+    }
     const view = readRun(run.text, claimed)
     segments.push(...view.segments)
     claimed = view.claimed
@@ -303,8 +329,11 @@ export const readMessage = (text: string): MessageView => {
   }
   // The tail that has not settled yet: an interface may be opening there,
   // and the surface says so instead of drawing half an envelope.
-  // An interface already standing is not un-done by a later look-alike:
-  // the model is documenting the shape it just used.
-  const tail = text.slice(body.length).replace(FENCE_OPENING, "")
-  return { segments, building: !claimed && SPEC_OPENING.test(tail) }
+  // An interface already standing is not un-done by a later LOOK-ALIKE
+  // (the model documenting the shape it just used) — but a later DECLARED
+  // fence is the next act, and its opening reports building like any.
+  const tail = text.slice(body.length)
+  const opening = /^\s*`{3}([^\n]*)(?:\n|$)/.exec(tail)
+  const declaredTail = opening !== null && fenceMark(opening[1]!.trim()) === "interface"
+  return { segments, building: declaredTail || (!claimed && SPEC_OPENING.test(tail.replace(FENCE_OPENING, ""))) }
 }

@@ -48,8 +48,12 @@ export const contentText = (content: unknown): string => {
  * trace showed riding ALONE would have read as silence: no thinking phase,
  * no counter, and a stream of pure reasoning never meeting its wall. It
  * never becomes content: the machine reports thinking and stores nothing.
+ *
+ * The plain spellings have ONE reader, shared with the carry assembler —
+ * a spelling added here reaches both, so the aliveness channel and the
+ * continuation carry cannot go blind to a provider separately.
  */
-export const reasoningText = (delta: Readonly<{ [k: string]: unknown }>): string | undefined => {
+export const plainReasoningText = (delta: Readonly<{ [k: string]: unknown }>): string | undefined => {
   for (const key of ["reasoning", "reasoning_content", "thinking"]) {
     const value = delta[key]
     if (typeof value === "string" && value.length > 0) return value
@@ -58,6 +62,12 @@ export const reasoningText = (delta: Readonly<{ [k: string]: unknown }>): string
       if (typeof inner === "string" && inner.length > 0) return inner
     }
   }
+  return undefined
+}
+
+export const reasoningText = (delta: Readonly<{ [k: string]: unknown }>): string | undefined => {
+  const plain = plainReasoningText(delta)
+  if (plain !== undefined) return plain
   const details = delta["reasoning_details"]
   if (Array.isArray(details)) {
     const joined = details

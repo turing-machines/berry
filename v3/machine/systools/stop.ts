@@ -33,7 +33,7 @@ export const stopDef: SystoolDef = {
     }
     const pid = processIdFromText(record["process"])
     ctx.processes.requireSession(pid)
-    return { targets: {}, readings: [] }
+    return { targets: {} }
   },
 
   execute: async (ctx) => {

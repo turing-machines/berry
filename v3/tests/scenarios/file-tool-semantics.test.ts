@@ -23,9 +23,13 @@ const runTool = (tool: string, workspace: string, input: unknown): ToolAnswer =>
     input: JSON.stringify(input),
     encoding: "utf8",
   })
+  // The summary is the FIRST stdout line, exactly as the machine frames
+  // it; the file frame that follows (the write's own bytes entering the
+  // graph) is the files framing's cargo, not part of the summary.
+  const summary = result.stdout.split("\n")[0] ?? ""
   return {
     status: result.status,
-    ...(result.stdout !== "" ? { out: JSON.parse(result.stdout) as { [k: string]: unknown } } : {}),
+    ...(summary !== "" ? { out: JSON.parse(summary) as { [k: string]: unknown } } : {}),
     ...(result.stderr !== "" ? { error: (JSON.parse(result.stderr) as { error: string }).error } : {}),
   }
 }
@@ -157,6 +161,31 @@ test("the spellings other harnesses trained into models are read", async () => {
   })
   assert.equal(answer.status, 0, answer.error)
   assert.equal(await readFile(join(workspace, "prior.txt"), "utf8"), "new way\nnew way\n")
+})
+
+test("a near-miss names the first differing line of the closest block", async () => {
+  // THE LIVE TAPE: a five-edit batch failed on its fifth old text; the
+  // hint listed "nearest lines" by word score, and the model spent two
+  // reads comparing a line against itself — the real difference sat one
+  // line lower. The fault now finds the closest WINDOW and states the
+  // first divergence, both sides.
+  const workspace = await workspaceWith({
+    "game.js": "// Ghost movement\nfor (const g of ghosts) {\n  const speed = base * 1.5\n  step(g)\n}\n",
+  })
+  const answer = runTool("edit_file", workspace, {
+    file: "game.js",
+    edits: [
+      {
+        old: "// Ghost movement\nfor (const g of ghosts) {\n  const speed = base * 2.0\n  step(g)\n}",
+        new: "moved()",
+      },
+    ],
+  })
+  assert.equal(answer.status, 1)
+  assert.match(answer.error!, /closest block starts at line 1/)
+  assert.match(answer.error!, /first differs at line 3/)
+  assert.match(answer.error!, /base \* 2\.0/, "your text is shown")
+  assert.match(answer.error!, /base \* 1\.5/, "and the file's")
 })
 
 test("read_file refuses binary with the lawful roads, names neighbours for a missing path, and clips honestly", async () => {

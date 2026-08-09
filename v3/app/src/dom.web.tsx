@@ -29,12 +29,17 @@ export const DomFrame = (props: { src: string; title: string; style?: object }):
   dom("iframe", props)
 
 /**
- * A live screen: a sandboxed frame over a served text/html blob. Scripts
- * run, same-origin does not — the page computes and paints but never
- * touches the host. Its one way back is `parent.postMessage({event}, "*")`,
- * heard here with the source window checked so only this frame speaks as
- * this screen. Relative URLs (e.g. /blobs/<id>) resolve against the
- * serving origin because the frame loads by src, not srcdoc.
+ * A live screen: a frame over a served text/html blob, running with the
+ * machine's REAL origin — storage persists, modules report their own
+ * errors, nothing throws at code a model writes by prior. The cage that
+ * stood here (sandbox, opaque origin) taught nothing but detours on live
+ * tapes; the boundary that remains is the browser's own cross-origin
+ * isolation — this surface lives on another origin, so the page still
+ * cannot touch the host. Its one way back is
+ * `parent.postMessage({event}, "*")`, heard here with the source window
+ * checked so only this frame speaks as this screen. Relative URLs
+ * (e.g. /blobs/<id>) resolve against the serving origin because the frame
+ * loads by src, not srcdoc.
  */
 export const DomScreen = ({
   src,
@@ -62,17 +67,10 @@ export const DomScreen = ({
     window.addEventListener("message", hear)
     return () => window.removeEventListener("message", hear)
   }, [onEvent, onFault])
-  // WHAT AN APPLICATION NEEDS FROM ITS HOST. The page told us itself: a
-  // first-person maze called requestPointerLock and the browser refused it
-  // because the frame was sandboxed without the permission — a 3D game
-  // cannot be played without the mouse, and a report was the only reason
-  // anyone learned of it. Same-origin stays refused: the page still cannot
-  // touch this host.
   return dom("iframe", {
     ref: frame,
     src,
     title,
-    sandbox: "allow-scripts allow-pointer-lock",
     allow: "fullscreen; autoplay; gamepad; xr-spatial-tracking",
     style,
   })

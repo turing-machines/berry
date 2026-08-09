@@ -7,7 +7,7 @@ import type { HeadName } from "../../core/names.ts"
 import { type Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import { decodeBlobPayload } from "../../core/blob.ts"
 import { type MessagePart, type ToolStatus, type ToolTargets, decodeMessage } from "../../core/message.ts"
-import { type BlockAddress, type Reading, readBlockAddress, resolveBlock } from "../../core/address.ts"
+import { readBlockAddress, resolveBlock } from "../../core/address.ts"
 import type { HeadChange } from "../../ports/record-store.ts"
 import type { BlobStore } from "../../ports/blob-store.ts"
 import type { SystoolContract } from "../../aci/contract.ts"
@@ -29,7 +29,6 @@ export type AdmitContext = Readonly<{
 
 export type Admitted = Readonly<{
   targets: ToolTargets
-  readings: readonly Reading[]
   /** Called after the call block exists, to extend the speculative view. */
   predict?: (view: StepView, callId: BlockId) => void
 }>
@@ -105,10 +104,6 @@ export class SettleError extends Error {
   }
 }
 
-export const indeterminate = (f: Fault): never => {
-  throw new SettleError("indeterminate", f)
-}
-
 export type SystoolDef = Readonly<{
   contract: SystoolContract
   admit(ctx: AdmitContext, input: JsonValue): Promise<Admitted>
@@ -124,14 +119,8 @@ export const requireObjectInput = (input: JsonValue, tool: string): Readonly<{ [
 
 /** Resolve one requested address once, during admission (§5); handlers and
  * recovery consume the resulting pin and never re-resolve. */
-export const resolveAt = async (
-  ctx: AdmitContext,
-  raw: JsonValue,
-): Promise<Readonly<{ pin: BlockId; address: BlockAddress; readings: readonly Reading[] }>> => {
-  const read = readBlockAddress(raw)
-  const pin = await resolveBlock(ctx.view, read.value)
-  return { pin, address: read.value, readings: read.readings }
-}
+export const resolveAt = async (ctx: AdmitContext, raw: JsonValue): Promise<BlockId> =>
+  resolveBlock(ctx.view, readBlockAddress(raw).value)
 
 /** The omitted-address default: the assistant block emitted earlier in the
  * same Step; with no such block it faults (§10). */
@@ -209,5 +198,3 @@ export const requireRunnableEntry = async (view: StepView, id: BlockId, tool: st
     observed: block.type,
   })
 }
-
-export const singleHeadChange = (change: HeadChange): readonly HeadChange[] => [change]

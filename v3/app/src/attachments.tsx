@@ -25,17 +25,17 @@ export type ScreenEventHandler = (block: string, event: unknown) => void
  * zoom, video shows a real first-frame preview and plays in the viewer,
  * audio plays inline, documents open scrollable; everything can download.
  */
-export const blobUrl = (serverUrl: string, block: string): string =>
+const blobUrl = (serverUrl: string, block: string): string =>
   `${serverUrl}/blobs/${encodeURIComponent(block)}`
 
 /**
- * Where a screen LIVES. A single page is its blob; a package is its own
+ * Where a screen LIVES. A single page is its blob; a tree is its own
  * ORIGIN — served under the manifest, so the relative paths its source
  * already uses resolve to its own files. One rule, so no caller has to
  * remember which kind it is holding.
  */
-export const screenUrl = (serverUrl: string, item: Readonly<{ block: string; package?: true }>): string =>
-  item.package === true
+export const screenUrl = (serverUrl: string, item: Readonly<{ block: string; tree?: true }>): string =>
+  item.tree === true
     ? `${serverUrl}/ui/${encodeURIComponent(item.block)}/`
     : blobUrl(serverUrl, item.block)
 

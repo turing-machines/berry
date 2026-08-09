@@ -140,7 +140,7 @@ export default function App() {
                   item.kind === "bubble" ? (
                     <BubbleView key={item.id} item={item} isPending={isPending} onSay={(text) => void berry.send(text)} />
                   ) : item.kind === "files" ? (
-                    <FilesView key={item.id} item={item} onOpen={pane.setViewer} />
+                    <FilesView key={item.id} item={item} isPending={isPending} onOpen={pane.setViewer} />
                   ) : item.kind === "screen" ? (
                     <ScreenView
                       key={item.id}

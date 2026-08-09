@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { ScriptedLlm, contextHas, say, turn } from "../helpers/scripted-llm.ts"
 import { MAIN, makeRig, testSeed, walkPath, waitFor } from "../helpers/rig.ts"
-import { screenPackageLine } from "../../aci/written-screen.ts"
+import { screenTreeLine } from "../../aci/written-screen.ts"
 
 /**
  * THE CLASS, off a live tape: the model delivered its comet by writing the
@@ -62,7 +62,7 @@ test("an echo around real pins mints the true package, and the confabulated id n
 
   const imported = await plantScreenBlob(rig)
   await rig.machine.idle()
-  delivery = `${screenPackageLine(FAKE, "index.html", [{ path: "index.html", block: imported }])}\n\nThe comet, fixed.`
+  delivery = `${screenTreeLine(FAKE, "index.html", [{ path: "index.html", block: imported }])}\n\nThe comet, fixed.`
   await rig.machine.submit(MAIN, "now deliver")
   await waitFor(async () => llm.remaining() === 0, 8000)
   await rig.machine.idle()
@@ -73,7 +73,7 @@ test("an echo around real pins mints the true package, and the confabulated id n
   // The record holds the TRUE manifest where the claim stood, words intact
   // around it.
   const manifest = parts.find((part) => part.kind === "block")!.block!
-  const held = (await rig.machine.screenPackage(manifest as never))!
+  const held = (await rig.machine.tree(manifest as never))!
   assert.equal(held.entry, "index.html")
   assert.deepEqual(held.files, [{ path: "index.html", block: imported }])
   assert.ok(
@@ -86,7 +86,7 @@ test("an echo around real pins mints the true package, and the confabulated id n
   assert.ok(!record.includes("screen_claim_unbacked"), "a mintable claim owes no fault")
 })
 
-test("an echo of a standing manifest is a pin of it, not a second package", async () => {
+test("an echo of a standing manifest is a pin of it, not a second tree", async () => {
   const packaged = [
     "Here is the app.",
     "",
@@ -112,8 +112,8 @@ test("an echo of a standing manifest is a pin of it, not a second package", asyn
   const manifest = (settled.payload as { parts: { kind: string; block?: string }[] }).parts.find(
     (part) => part.kind === "block",
   )!.block!
-  const held = (await rig.machine.screenPackage(manifest as never))!
-  echo = screenPackageLine(manifest, held.entry, held.files)
+  const held = (await rig.machine.tree(manifest as never))!
+  echo = screenTreeLine(manifest, held.entry, held.files)
   await rig.machine.submit(MAIN, "show it again")
   await waitFor(async () => llm.remaining() === 0, 8000)
   await rig.machine.idle()
@@ -127,7 +127,7 @@ test("an echo of a standing manifest is a pin of it, not a second package", asyn
 
 test("a claim naming nothing keeps its words and reaches its author as a fault", async () => {
   const ghost = `sha256:${"e".repeat(64)}`
-  const claim = screenPackageLine(FAKE, "index.html", [{ path: "index.html", block: ghost }])
+  const claim = screenTreeLine(FAKE, "index.html", [{ path: "index.html", block: ghost }])
   const llm = new ScriptedLlm([
     turn([say(`${claim}\n\nEnjoy the comet.`)]),
     turn([say("nothing stood behind it; writing the fences now")], contextHas("screen_claim_unbacked")),
@@ -143,7 +143,7 @@ test("a claim naming nothing keeps its words and reaches its author as a fault",
   const parts = (written.payload as { parts: { kind: string; text?: string }[] }).parts
   // The words stand exactly as written: no block was blessed for them.
   assert.ok(
-    parts.some((part) => part.kind === "text" && (part.text ?? "").includes("[screen package")),
+    parts.some((part) => part.kind === "text" && (part.text ?? "").includes("[screen tree")),
     "a refused claim is not tidied away",
   )
   const report = (await reportsOf(rig)).find((body) => body.includes("screen_claim_unbacked"))

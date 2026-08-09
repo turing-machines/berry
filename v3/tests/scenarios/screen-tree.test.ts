@@ -11,7 +11,7 @@ import { buildFeed, type Screen } from "../../app/src/feed.ts"
 /**
  * The ceiling this lifts: a screen written as ONE self-contained file has
  * no directory around it, so `./app.js` resolves to nothing and dies
- * silently. A package gives it an origin — the manifest block — and the
+ * silently. A tree gives it an origin — the manifest block — and the
  * paths its own source already uses resolve to its own files.
  *
  * Nothing new in the machine: the files are blobs, the manifest is a
@@ -37,7 +37,7 @@ const PACKAGE = [
   "Press it and see.",
 ].join("\n")
 
-test("a package settles as one manifest and serves its files from its own origin", async () => {
+test("a tree settles as one manifest and serves its files from its own origin", async () => {
   const llm = new ScriptedLlm([turn([say(PACKAGE)])])
   const rig = makeRig(llm)
   await rig.machine.start(testSeed())
@@ -48,15 +48,15 @@ test("a package settles as one manifest and serves its files from its own origin
   const path = await walkPath(rig.records, (await rig.machine.head(MAIN))!.tip)
   const written = path.find((entry) => entry.role === "assistant")!
   const parts = (written.payload as { parts: { kind: string; block?: string; text?: string }[] }).parts
-  // The words keep their side and the package stands between them as ONE
+  // The words keep their side and the tree stands between them as ONE
   // part: three files, one address.
   assert.deepEqual(
     parts.map((part) => part.kind),
     ["text", "block", "text"],
   )
   const manifest = parts[1]!.block!
-  const held = await rig.machine.screenPackage(manifest as never)
-  assert.ok(held !== undefined, "the manifest reads back as a package")
+  const held = await rig.machine.tree(manifest as never)
+  assert.ok(held !== undefined, "the manifest reads back as a tree")
   assert.equal(held.entry, "index.html")
   assert.deepEqual(held.files.map((file) => file.path).sort(), ["app.js", "index.html", "lib/greet.js"])
 
@@ -83,18 +83,18 @@ test("a package settles as one manifest and serves its files from its own origin
     assert.equal(bare.headers.get("location"), `/ui/${manifest}/index.html`)
 
     // A path nobody wrote is not found — and the answer names what IS in
-    // the package instead of leaving the reader guessing.
+    // the tree instead of leaving the reader guessing.
     const missing = await fetch(`${base}/ui/${manifest}/nope.js`)
     assert.equal(missing.status, 404)
     assert.match(await missing.text(), /available/)
-    // A package address that names no package is not a door to blobs.
+    // A tree address that names no package is not a door to blobs.
     const notPackage = await fetch(`${base}/ui/${written.id}/index.html`)
     assert.equal(notPackage.status, 404)
   } finally {
     server.close()
   }
 
-  // The surface sees ONE screen: the package's files never spill into the
+  // The surface sees ONE screen: the tree's files never spill into the
   // chat as loose attachments.
   const page = {
     head: { name: MAIN, tip: written.id, epoch: 0, status: "open", inputQueue: [] },
@@ -112,7 +112,7 @@ test("a package settles as one manifest and serves its files from its own origin
   const feed = buildFeed(page as never, "chat")
   const screens = feed.filter((row): row is Screen => row.kind === "screen")
   assert.equal(screens.length, 1, "one package, one chip")
-  assert.equal(screens[0]!.view.kind === "page" ? screens[0]!.view.item.package : undefined, true)
+  assert.equal(screens[0]!.view.kind === "page" ? screens[0]!.view.item.tree : undefined, true)
   assert.equal(screens[0]!.view.kind === "page" ? screens[0]!.view.item.label : undefined, "index.html")
   assert.equal(
     feed.filter((row) => row.kind === "bubble").length,
@@ -121,9 +121,9 @@ test("a package settles as one manifest and serves its files from its own origin
   )
 })
 
-test("a package that names a file it does not hold reaches its author, and the package still stands", async () => {
+test("a tree that names a file it does not hold reaches its author, and the tree still stands", async () => {
   // The live tape, exactly: index.html pulled ./app.js that was never
-  // written into the package. The screen showed a HUD over a dark canvas
+  // written into the tree. The screen showed a HUD over a dark canvas
   // and nothing else, and the author believed it had shipped three files.
   const half = [
     "Here is the game.",
@@ -134,7 +134,7 @@ test("a package that names a file it does not hold reaches its author, and the p
   ].join("\n")
   const llm = new ScriptedLlm([
     turn([say(half)]),
-    turn([say("app.js never went in; writing it into the same package.")], contextHas("package_incomplete")),
+    turn([say("app.js never went in; writing it into the same package.")], contextHas("tree_incomplete")),
   ])
   const rig = makeRig(llm)
   await rig.machine.start(testSeed())
@@ -151,23 +151,23 @@ test("a package that names a file it does not hold reaches its author, and the p
       if (referenced !== undefined) bodies.push(JSON.stringify(referenced.payload))
     }
   }
-  const report = bodies.find((body) => body.includes("package_incomplete"))
+  const report = bodies.find((body) => body.includes("tree_incomplete"))
   assert.ok(report !== undefined, "the browser says it to itself; the author is told here")
   assert.match(report, /"in":"index.html","references":"app.js"/)
   assert.match(report, /path=<path>/, "the mending act is named at the point of failure")
 
-  // The package settled anyway: the bytes are what they are, and half a
+  // The tree settled anyway: the bytes are what they are, and half a
   // game is still what its author wrote.
   const written = path.find((entry) => entry.role === "assistant")!
   const parts = (written.payload as { parts: { kind: string; block?: string }[] }).parts
   const manifest = parts.find((part) => part.kind === "block")!.block!
-  const held = await rig.machine.screenPackage(manifest as never)
+  const held = await rig.machine.tree(manifest as never)
   assert.deepEqual(held?.files.map((file) => file.path), ["index.html"])
 })
 
-test("a package file that is already a block is placed, not written again", async () => {
+test("a tree file that is already a block is placed, not written again", async () => {
   // The live-tape need: a megabyte of library already imported, wanted in
-  // the package beside the page. Re-writing those bytes would mint a
+  // the tree beside the page. Re-writing those bytes would mint a
   // second block of the same content and cost the whole megabyte twice.
   const llm = new ScriptedLlm([turn([say("placeholder")])])
   const rig = makeRig(llm)
@@ -201,22 +201,22 @@ test("a package file that is already a block is placed, not written again", asyn
   const written = path.filter((entry) => entry.role === "assistant").at(-1)!
   const parts = (written.payload as { parts: { kind: string; block?: string }[] }).parts
   const manifest = parts.find((part) => part.kind === "block")!.block!
-  const held = (await rig.machine.screenPackage(manifest as never))!
+  const held = (await rig.machine.tree(manifest as never))!
   assert.deepEqual(held.files.map((file) => file.path).sort(), ["index.html", "three.js"])
   // The SAME block, not a copy of its bytes.
   assert.equal(held.files.find((file) => file.path === "three.js")?.block, library)
-  // And the package is complete: what it names, it holds.
+  // And the tree is complete: what it names, it holds.
   assert.ok(
-    !JSON.stringify(path.map((entry) => entry.payload)).includes("package_incomplete"),
-    "a package that holds what it names owes no report",
+    !JSON.stringify(path.map((entry) => entry.payload)).includes("tree_incomplete"),
+    "a tree that holds what it names owes no report",
   )
 })
 
 test("a file with no bytes and no readable source is refused, not shipped as an empty page", async () => {
   // THE LIVE TAPE: the model imported its page as a block, then named that
-  // block in a package fence with an empty body — and spelled the id in a
+  // block in a tree fence with an empty body — and spelled the id in a
   // way the reader did not take. The naming vanished, the empty body
-  // settled as a ZERO-BYTE text/html file, the package shipped it, and the
+  // settled as a ZERO-BYTE text/html file, the tree shipped it, and the
   // pane opened a blank screen. Nobody was told anything; the model's next
   // act was to create a file called `maze.html.at`.
   const written = [
@@ -339,7 +339,7 @@ test("a lone page's relative references are told at settle, before anyone watche
   const report = bodies.find((body) => body.includes("screen_references_siblings"))
   assert.ok(report !== undefined, "the settlement says what it knows, when it knows it")
   assert.match(report, /"game\.js"/, "the reference that will not load, by name")
-  assert.match(report, /one PACKAGE/, "and the mending road")
+  assert.match(report, /one TREE/, "and the mending road")
   // A page whose references are absolute or external is left in peace.
   const clean = [
     "```html screen",

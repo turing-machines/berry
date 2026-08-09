@@ -73,7 +73,9 @@ test("the app's projection layers point one way, and the pure ones stay pure", a
     // the seam and the glass: the only modules that may touch the world
     "api.ts": ["json.ts", "WORLD"],
     "use-berry.ts": ["json.ts", "api.ts", "feed.ts", "undrawn.ts", "reporting.ts", "spec-view.tsx", "settings.ts", "WORLD"],
-    "reporting.ts": ["json.ts", "api.ts", "undrawn.ts"],
+    // The reporter speaks the screen vocabulary: it reads a faulting
+    // tree's manifest to hand the rebuild fences in its mend.
+    "reporting.ts": ["json.ts", "api.ts", "undrawn.ts", "ACI"],
     "server-url.ts": [],
     // The glass's persisted settings: imports nothing, but reaches the
     // browser's storage — worldly by contract, not by import.

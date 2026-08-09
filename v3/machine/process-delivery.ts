@@ -47,11 +47,13 @@ export type DeliveryDeps = Readonly<{
 const INLINE_TEXT_LIMIT = 16_384
 
 /** What a committed frame did, for a caller that must build result parts
- * out of them in order. */
+ * out of them in order. A file frame carries the path its own program
+ * declared — transient here; the manifest the caller mints is where paths
+ * become durable. */
 export type FrameCommit = (
   payload: JsonValue,
   extraParent?: Block,
-  frameKind?: ProcessFrame["part"]["kind"],
+  frame?: Readonly<{ kind: ProcessFrame["part"]["kind"]; path?: string }>,
 ) => Promise<void>
 
 export class ProcessDelivery {
@@ -76,11 +78,20 @@ export class ProcessDelivery {
         }
       } else if (frame.part.kind === "json") {
         part = { kind: "json", value: frame.part.value }
+      } else if (frame.part.kind === "file") {
+        // A named file wears the type ITS OWN program declared per file —
+        // the launch boundary's agent speaking, never the sink sniffing.
+        extra = await this.deps.storeBlob(frame.part.bytes, frame.part.mediaType)
+        part = { kind: "block", block: extra.id }
       } else {
         extra = await this.deps.storeBlob(frame.part.bytes, artifactType ?? "application/octet-stream")
         part = { kind: "block", block: extra.id }
       }
-      await commit({ process: pid, event: frame.stream, part: part as unknown as JsonValue }, extra, frame.part.kind)
+      await commit(
+        { process: pid, event: frame.stream, part: part as unknown as JsonValue },
+        extra,
+        { kind: frame.part.kind, ...(frame.part.kind === "file" ? { path: frame.part.path } : {}) },
+      )
     }
     return {
       frame: toRecord,

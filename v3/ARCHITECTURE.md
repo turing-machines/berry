@@ -1125,6 +1125,7 @@ type ProcessFrame = Readonly<{
     | Readonly<{ kind: "text"; text: string }>
     | Readonly<{ kind: "json"; value: JsonValue }>
     | Readonly<{ kind: "bytes"; bytes: Bytes }>
+    | Readonly<{ kind: "file"; path: string; mediaType: string; bytes: Bytes }>
 }>
 
 interface ProcessBridge {
@@ -1198,7 +1199,10 @@ process block in the same RecordStore transaction. Byte artifacts wear the
 media type their launch boundary declared — `mediaType` beside `stream` in
 the `sys_exec` input or in a user tool's descriptor, or `mediaTypeFrom`
 naming the input field each call carries it in — and default to
-`application/octet-stream`; the sink never sniffs content. A blob whose
+`application/octet-stream`; the sink never sniffs content. A `files`- or
+`tree`-framed launch declares that each unit NAMES its own path and type:
+the frame's declaration comes from the launch boundary's own program, and
+the sink still sniffs nothing. A blob whose
 bytes are not a program (no `#!`, not ELF) never spawns: the target fault
 states the bytes' own nature and the mending act. The process block's required
 launching `tool_call` parent must match the call encoded in its ProcessId and
@@ -1217,7 +1221,16 @@ block is not delivered twice. Another destination is expressed later with
 For a Computer-backed user tool, Machine stores bounded ordered process blocks
 without creating a Head. Each text or JSON frame contributes its process block
 to `tool_result.parts`; each byte frame contributes its immutable blob
-descriptor directly. The terminal process block follows them. The result also
+descriptor directly. File frames settle per the launch declaration.
+Under `files`, each file's bytes become a blob standing as its own part, and
+the successful result carries an exact `files` field pairing every path with
+its block — what a tool wrote is already addressable, so nothing is ever
+retyped across the workspace seam. Under `tree`, the files gather beneath one
+manifest minted by the one tree codec, and the result carries the manifest
+reference at the first file's place plus an exact `tree` field — a directory
+is one address, never N loose parts. A failed, cancelled or detached call
+keeps the loose file parts either way: evidence never vanishes into a tree
+that was not completely delivered. The terminal process block follows them. The result also
 attaches every process block as ordered audit provenance, so projecting a blob
 directly never discards its stream or ProcessId origin. A fault result may carry
 the same diagnostic output. A crash may leave harmless unattached process
@@ -1685,7 +1698,11 @@ seed/
 Paths deterministically derive binding and tool names, so descriptor files do
 not repeat them. Instructions map to `prefix/<relative path>`; a base skill
 maps to `prefix/skills/<name>` and is deliberately active standing content.
-Each `schema.json` contains only `description` and `input`. Its `main` sibling
+Each `schema.json` is exactly the user-tool descriptor a `tools/*` binding
+holds — `description` and `input`, plus the optional launch-boundary
+declarations (`stream`, `mediaType`, `mediaTypeFrom`, `visibility`) — read by
+the same one descriptor reader as a live binding, so the seed door and the
+binding door cannot drift. Its `main` sibling
 becomes the addressed message behind `tools/<name>`; the directory name is the
 ToolName, so neither name nor entry point is repeated inside the descriptor.
 Directory traversal, decoding and validation belong to composition, not Core
@@ -1772,15 +1789,33 @@ combine or summarize the received blocks
 
 No additional core entity is required.
 
+### File tree
+
+Many files standing as one block — the machine's git tree, and portable
+content rather than a machine primitive. One manifest message contains a JSON
+path-to-index map followed by ordered `block` parts. The parts pin every file
+in the DAG; the JSON values only index those parts and are not disguised
+BlockIds, so a tree is one address and cannot half-exist. A new version is a
+new manifest reusing the unchanged file blocks; moving a Ref to it changes
+what a name shows with no bytes rewritten. What a tree MEANS belongs to its
+consumer: the screen door serves one as a page's virtual origin, a skills
+bundle carries its files in one, and a Computer program may materialize the
+graph as a standard directory when filesystem compatibility is needed. The
+manifest codec is one reader and one writer; a second reader of the shape
+would be the drift this section exists to forbid.
+
+Two Computer roads close the circle without a new primitive. INTO the graph:
+a `files`-framed tool streams a workspace directory as named files and the
+call settles as one minted tree (§7). OUT of the graph: a workspace program
+materializes a tree through the machine's own doors — the tree listing and
+the one byte egress — writing a working copy whose source of truth stays the
+tree block.
+
 ### Agent Skills format
 
-An Agent Skills package is portable content, not a machine primitive. Its
-required `SKILL.md` is a message block with one text part; optional scripts,
-references and assets are message or blob blocks. One manifest message contains
-a JSON path-to-index map followed by ordered `block` parts. The parts pin every
-file in the DAG; the JSON values only index those parts and are not disguised
-BlockIds. A Computer program may materialize that graph as the standard
-directory when filesystem compatibility is needed.
+An Agent Skills bundle is a file tree. Its required `SKILL.md` is a message
+block with one text part; optional scripts, references and assets are message
+or blob blocks pinned by the manifest above.
 
 Progressive disclosure is composition of existing projections:
 
@@ -1793,7 +1828,7 @@ script                      -> user tool or sys_exec
 
 The optional `allowed-tools` field is instruction metadata. It may narrow what
 the model should use but can never grant a systool or Computer capability.
-Discovery, activation policy and package validation belong to content or a user
+Discovery, activation policy and bundle validation belong to content or a user
 tool; Core needs no Skill type or directory API.
 
 ### MCP

@@ -45,38 +45,56 @@ export type Held = Readonly<{
   /** The fold's clock: the trajectory position that brought this record;
    * queue entries count on after the last landed one. */
   at: number
-  /** Accepted but not landed: standing in the input queue. */
-  queued?: true
+  /** WHO CARRIES this record into the page: the role of the trajectory
+   * record at the root of its reference chain ("user", "assistant",
+   * "tool_result", "tool_call", "process", …), or "queued" for an accepted
+   * input whose block the page does not link. Transport is not
+   * delivery: a live tape watched an imported entry blob — carried only
+   * by its import's tool result — stand up as the newest screen, render
+   * naked without its siblings, and fire a false fault at an author who
+   * was mid-delivery. */
+  carrier: string
 }>
 
 /** Carriage is bounded: landing → message → process → blob is the deepest
  * lawful chain, and a cycle in a hostile payload must not hang the glass. */
 const MAX_DEPTH = 4
 
+/** The carrier role of a chain's ROOT record: a message speaks its role,
+ * anything else its type. */
+const carrierOf = (block: BlockView): string => {
+  if (block.type === "message" && isObject(block.payload) && typeof block.payload["role"] === "string") {
+    return block.payload["role"]
+  }
+  return block.type
+}
+
 export const heldRecords = (page: HeadPage): readonly Held[] => {
   const held: Held[] = []
   const seen = new Set<string>()
-  const consider = (id: string, at: number, queued: true | undefined, depth: number): void => {
+  const consider = (id: string, at: number, carrier: string, depth: number): void => {
     if (depth > MAX_DEPTH || seen.has(id)) return
     const block = page.linked[id]
     if (block === undefined) return
     seen.add(id)
-    held.push({ id, block, at, ...(queued === undefined ? {} : { queued }) })
-    for (const inner of blockPartRefs(block)) consider(inner, at, queued, depth + 1)
+    held.push({ id, block, at, carrier })
+    for (const inner of blockPartRefs(block)) consider(inner, at, carrier, depth + 1)
     const carried = processPartRef(block)
-    if (carried !== undefined) consider(carried, at, queued, depth + 1)
+    if (carried !== undefined) consider(carried, at, carrier, depth + 1)
   }
   let at = 0
   for (const block of page.trajectory) {
     seen.add(block.id)
-    held.push({ id: block.id, block, at })
-    for (const id of blockPartRefs(block)) consider(id, at, undefined, 1)
+    const carrier = carrierOf(block)
+    held.push({ id: block.id, block, at, carrier })
+    for (const id of blockPartRefs(block)) consider(id, at, carrier, 1)
     const carried = processPartRef(block)
-    if (carried !== undefined) consider(carried, at, undefined, 1)
+    if (carried !== undefined) consider(carried, at, carrier, 1)
     at += 1
   }
   for (const id of page.head.inputQueue) {
-    consider(id, at, true, 0)
+    const root = page.linked[id]
+    consider(id, at, root === undefined ? "queued" : carrierOf(root), 0)
     at += 1
   }
   return held

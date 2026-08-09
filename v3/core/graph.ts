@@ -28,20 +28,6 @@ export const buildParents = (
 
 export type GetBlock = (id: BlockId) => Promise<Block | undefined>
 
-/** Walk the first-parent path from a tip toward the root (§1: a trajectory
- * is a graph property). Faults on a missing interior block. */
-export async function* walkFirstParent(get: GetBlock, tip: BlockId): AsyncGenerator<Block, void, void> {
-  let cursor: BlockId | undefined = tip
-  while (cursor !== undefined) {
-    const block = await get(cursor)
-    if (block === undefined) {
-      throw fault("trajectory_broken", { missing: cursor })
-    }
-    yield block
-    cursor = block.parents[0]
-  }
-}
-
 /**
  * Commit topology validation (§3 graph law 4): every parent already exists
  * in the store or earlier in the same topologically ordered commit. Self,

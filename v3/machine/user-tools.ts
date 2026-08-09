@@ -14,6 +14,7 @@ import type { ProcessManager } from "./process-manager.ts"
 import type { SessionEnd, SessionSink } from "./process-session.ts"
 import { SettleError } from "./systools/shared.ts"
 import { programBytesOf } from "./systools/exec.ts"
+import { isSafePath, treePayload } from "../aci/tree.ts"
 import { bindPairBlocks, messageBlock } from "./changes.ts"
 import { derivedToolHead } from "./history.ts"
 import { machineProvenance, processProvenance, type MachineConfig } from "./types.ts"
@@ -200,12 +201,12 @@ export class UserTools {
 
     // Bounded ordered process blocks, committed as they stream, without a
     // Head (§7). The same frames produce the ordered result parts.
-    const recorded: { id: BlockId; kind: "text" | "json" | "bytes"; blob?: BlockId }[] = []
+    const recorded: { id: BlockId; kind: "text" | "json" | "bytes" | "file"; blob?: BlockId; path?: string }[] = []
     let terminal: BlockId | undefined
     const commitRecord = async (
       payload: JsonValue,
       extraParent?: Block,
-      frameKind?: "text" | "json" | "bytes",
+      frame?: Readonly<{ kind: "text" | "json" | "bytes" | "file"; path?: string }>,
     ): Promise<void> => {
       const parents: BlockId[] = [callId]
       const blocks: Block[] = []
@@ -229,8 +230,9 @@ export class UserTools {
       } else {
         recorded.push({
           id: record.id,
-          kind: frameKind ?? "text",
+          kind: frame?.kind ?? "text",
           ...(extraParent !== undefined ? { blob: extraParent.id } : {}),
+          ...(frame?.path !== undefined ? { path: frame.path } : {}),
         })
       }
     }
@@ -268,7 +270,9 @@ export class UserTools {
 
     const buildParts = (): MessagePart[] => {
       const parts: MessagePart[] = recorded.map((r) =>
-        r.kind === "bytes" && r.blob !== undefined ? { kind: "block", block: r.blob } : { kind: "block", block: r.id },
+        (r.kind === "bytes" || r.kind === "file") && r.blob !== undefined
+          ? { kind: "block", block: r.blob }
+          : { kind: "block", block: r.id },
       )
       if (terminal !== undefined) parts.push({ kind: "block", block: terminal })
       return parts
@@ -337,6 +341,67 @@ export class UserTools {
         diagnostics,
       )
     }
-    return { extension: { parts: parts as unknown as JsonValue }, required: audit, closes: [] }
+
+    // NAMED FILES, per the launch declaration (§7). "files": each stands
+    // as its own blob part at its place, and the exact `files` field pairs
+    // every path with the block its bytes stand at — the ack that makes
+    // "what you wrote is already a block" a fact in the author's hand, so
+    // nothing is ever retyped across the workspace seam. "tree": they
+    // gather under one minted manifest — a directory is one block. Failure
+    // and detach paths above keep the loose parts either way: evidence
+    // never vanishes into a tree that was not completely delivered.
+    const files = recorded.flatMap((r) =>
+      r.kind === "file" && r.blob !== undefined && r.path !== undefined ? [{ path: r.path, block: r.blob }] : [],
+    )
+    if (files.length === 0) {
+      return { extension: { parts: parts as unknown as JsonValue }, required: audit, closes: [] }
+    }
+    const unsafe = files.filter((file) => !isSafePath(file.path)).map((file) => file.path)
+    if (unsafe.length > 0) {
+      throw new SettleError(
+        "fault",
+        {
+          code: "tree_path_invalid",
+          detail: { paths: unsafe, expected: "relative paths with no climbing, no root, no scheme" },
+        },
+        diagnostics,
+      )
+    }
+    if (call.framing !== "tree") {
+      return {
+        extension: { parts: parts as unknown as JsonValue, files: files as unknown as JsonValue },
+        required: audit,
+        closes: [],
+      }
+    }
+    const named = new Map<string, BlockId>()
+    for (const file of files) named.set(file.path, file.block)
+    const manifest = messageBlock(
+      treePayload([...named].map(([path, block]) => ({ path, block }))) as never,
+      machineProvenance("tree"),
+      undefined,
+    )
+    await this.deps.records.commit({ blocks: [manifest], applyRefs: [], headChanges: [] })
+    view.addBlock(manifest)
+    const treeParts: MessagePart[] = []
+    let placed = false
+    for (const r of recorded) {
+      if (r.kind === "file") {
+        if (!placed) {
+          treeParts.push({ kind: "block", block: manifest.id })
+          placed = true
+        }
+        continue
+      }
+      treeParts.push(
+        r.kind === "bytes" && r.blob !== undefined ? { kind: "block", block: r.blob } : { kind: "block", block: r.id },
+      )
+    }
+    if (terminal !== undefined) treeParts.push({ kind: "block", block: terminal })
+    return {
+      extension: { parts: treeParts as unknown as JsonValue, tree: manifest.id },
+      required: audit,
+      closes: [],
+    }
   }
 }

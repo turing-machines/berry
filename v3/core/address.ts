@@ -147,11 +147,6 @@ export const readBlockAddress = (value: JsonValue): Read<BlockAddress> => {
   return { value: address, readings }
 }
 
-export type RefLookup = Readonly<{
-  name: RefName
-  block: BlockId
-}>
-
 /** The minimal view resolveBlock needs; StepView satisfies it (§5). */
 export interface AddressView {
   getRefTarget(name: RefName): Promise<BlockId | undefined>

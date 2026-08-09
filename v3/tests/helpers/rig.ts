@@ -9,6 +9,7 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { TextBridge } from "../../adapters/computer/text-bridge.ts"
 import { WholeBridge } from "../../adapters/computer/whole-bridge.ts"
+import { FilesBridge } from "../../adapters/computer/files-bridge.ts"
 import { Machine } from "../../machine/machine.ts"
 import type { MachineEvent } from "../../machine/types.ts"
 import type { SeedContent } from "../../machine/boot.ts"
@@ -50,7 +51,8 @@ export const makeRig = (
       llm: { model: { provider: "scripted", model: "test" } },
       toolStepLimit: 8,
       stopGraceMs: 500,
-      bridgeFactory: (framing) => (framing === "whole" ? new WholeBridge() : new TextBridge()),
+      bridgeFactory: (framing) =>
+        framing === "whole" ? new WholeBridge() : framing === "files" || framing === "tree" ? new FilesBridge() : new TextBridge(),
       ...(redact !== undefined ? { redact } : {}),
       ...(config ?? {}),
     },

@@ -41,7 +41,7 @@ export const ScreenPane = ({
         </Pressable>
       </View>
       <View style={styles.body}>
-        {/* One screen, two hosts: a sandboxed frame on web, a WebView off
+        {/* One screen, two hosts: a plain frame on web, a WebView off
             it. What the screen may reach and how it speaks back is decided
             in screen-frame.ts for both — this is only where it hangs. */}
         <DomScreen

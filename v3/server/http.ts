@@ -5,12 +5,13 @@ import { isFault } from "../core/fault.ts"
 import { type BlockId, blockIdFromText } from "../core/codec.ts"
 import { MESSAGE_TYPE, PROCESS_TYPE, type Block } from "../core/block.ts"
 import { decodeMessage, messageReferencedBlocks } from "../core/message.ts"
+import { isMediaType } from "../core/blob.ts"
 import { processReferencedBlocks } from "../core/process.ts"
 import { headNameFrom } from "../core/names.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { HeadActivity } from "../machine/types.ts"
 import { type Log, nullLog } from "../ports/log.ts"
-import { contentPolicy, withDiagnostics } from "./page-diagnostics.ts"
+import { withDiagnostics } from "./page-diagnostics.ts"
 import type { EventHub } from "./events.ts"
 
 /**
@@ -113,8 +114,6 @@ export const scrubJson = (redact: (text: string) => string, value: JsonValue): J
   }
 }
 
-const MEDIA_TYPE_SHAPE = /^[!-~]+\/[!-~]+$/
-
 export const makeServer = (
   machine: Machine,
   events: EventHub,
@@ -142,37 +141,50 @@ export const makeServer = (
      * reader hands them through here — a second copy of this law would
      * scrub or label differently at one of them.
      */
-    const serveBlob = async (id: BlockId, request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const serveBlob = async (
+      id: BlockId,
+      request: IncomingMessage,
+      response: ServerResponse,
+      /** Live-page decoration (the diagnostics prelude). A program
+       * materializing bytes asks for the graph's exact content (`?raw`);
+       * redaction is NOT decoration and never switches off. */
+      decorate = true,
+    ): Promise<void> => {
       const blob = await machine.blobBytes(id)
       if (blob === undefined) {
         json(response, 404, { error: "blob_not_found" })
         return
       }
-      let bytes: Uint8Array = blob.bytes
+      // ONE decode decides "is this text" for the whole door: what decodes
+      // passes the redactor and may claim a charset; what does not stays
+      // exact — a credential inside binary is not text to scrub, and a
+      // charset label over bytes that never decoded would be a lie.
+      let decoded: string | undefined
       try {
-        bytes = new TextEncoder().encode(redact(new TextDecoder("utf-8", { fatal: true }).decode(blob.bytes)))
+        decoded = new TextDecoder("utf-8", { fatal: true }).decode(blob.bytes)
       } catch {
-        // Binary stays exact; a credential inside it is not text to scrub.
+        decoded = undefined
       }
-      // A LIVE PAGE GETS EYES AND A VOICE (§7). What it may load rides with
-      // its bytes as the door's own policy — no host is trusted to apply it
-      // — and what fails inside it comes back to its author instead of
-      // dying in a console nobody has open.
-      if (blob.mediaType === "text/html") {
-        bytes = new TextEncoder().encode(withDiagnostics(new TextDecoder().decode(bytes)))
+      const html = blob.mediaType === "text/html"
+      let bytes: Uint8Array = blob.bytes
+      if (decoded !== undefined) {
+        // A LIVE PAGE GETS EYES AND A VOICE (§7): what fails inside it
+        // comes back to its author instead of dying in a console nobody
+        // has open. What it may load is not policed — the page runs in
+        // the user's space, and a hosted wall is the container's.
+        const text = redact(decoded)
+        bytes = new TextEncoder().encode(html && decorate ? withDiagnostics(text) : text)
       }
       const total = bytes.byteLength
-      const origin = `http://${request.headers.host ?? "127.0.0.1"}`
-      const policy =
-        blob.mediaType === "text/html" ? { "content-security-policy": contentPolicy(origin) } : {}
       // Text says its encoding or the browser guesses — and a guess decodes
       // UTF-8 as Latin-1: a live screen showed its own title mangled. The
       // graph stores UTF-8, and a stored type is bare `type/subtype` (core
       // refuses parameters), so the charset is the door's word to say.
-      const textual = /^text\//.test(blob.mediaType) || /(\+|\/)(json|xml|javascript)$/.test(blob.mediaType)
+      const textual =
+        decoded !== undefined &&
+        (/^text\//.test(blob.mediaType) || /(\+|\/)(json|xml|javascript)$/.test(blob.mediaType))
       const declared = textual ? `${blob.mediaType}; charset=utf-8` : blob.mediaType
       const common = {
-        ...policy,
         "content-type": declared,
         "accept-ranges": "bytes",
         "content-disposition": `inline; filename="${id.slice(7, 19)}"`,
@@ -228,7 +240,7 @@ export const makeServer = (
         return json(response, 200, { announced: body["name"] })
       }
       if (request.method === "GET" && segments[0] === "ui" && segments.length >= 2) {
-        // A PACKAGE's virtual origin (§11): the manifest block is the
+        // A FILE TREE's virtual origin (§11): the manifest block is the
         // origin, its paths are the files. This is what lifts the
         // one-self-contained-file ceiling — inside these pages a relative
         // path resolves, so modules, styles and data load as they do
@@ -236,20 +248,20 @@ export const makeServer = (
         // could climb out, so no lookup here walks anything: a path is
         // found in the map or it is not found at all.
         const id = blockIdFromText(decodeURIComponent(segments[1]!))
-        const manifest = await machine.screenPackage(id)
-        if (manifest === undefined) return json(response, 404, { error: "package_not_found", package: segments[1]! })
+        const manifest = await machine.tree(id)
+        if (manifest === undefined) return json(response, 404, { error: "tree_not_found", tree: segments[1]! })
         const wanted = segments.slice(2).map((segment) => decodeURIComponent(segment)).join("/")
         const path = wanted === "" ? manifest.entry : wanted
         const file = manifest.files.find((entry) => entry.path === path)?.block
         if (file === undefined) {
           return json(response, 404, {
-            error: "file_not_in_package",
-            package: segments[1]!,
+            error: "file_not_in_tree",
+            tree: segments[1]!,
             path: wanted,
             available: manifest.files.map((entry) => entry.path),
           })
         }
-        // A bare package address is its entry, and the entry must be
+        // A bare tree address is its entry, and the entry must be
         // reached by a path — a page whose own origin is a directory
         // resolves its siblings; one served AT the directory would not.
         if (wanted === "") {
@@ -261,8 +273,29 @@ export const makeServer = (
       }
       if (request.method === "GET" && segments[0] === "blobs" && segments.length === 2) {
         // Byte egress (§7): addressed by blob-BLOCK id. One door, one law —
-        // the package origin above serves its files through this same one.
-        return await serveBlob(blockIdFromText(decodeURIComponent(segments[1]!)), request, response)
+        // the tree origin above serves its files through this same one.
+        // `?raw` skips live-page decoration for programs materializing the
+        // graph's exact bytes; redaction never switches off.
+        return await serveBlob(
+          blockIdFromText(decodeURIComponent(segments[1]!)),
+          request,
+          response,
+          !url.searchParams.has("raw"),
+        )
+      }
+      if (request.method === "GET" && segments[0] === "trees" && segments.length === 2) {
+        // A tree's LISTING (§11): the files it holds and its screen entry,
+        // read by the machine's one manifest reader. This is how a
+        // workspace program materializes a tree — list here, bytes through
+        // the one egress — instead of growing a second reader of the shape.
+        const id = blockIdFromText(decodeURIComponent(segments[1]!))
+        const manifest = await machine.tree(id)
+        if (manifest === undefined) return json(response, 404, { error: "tree_not_found", tree: segments[1]! })
+        return json(response, 200, {
+          tree: id,
+          ...(manifest.entry === undefined ? {} : { entry: manifest.entry }),
+          files: manifest.files.map((file) => ({ path: file.path, block: file.block })) as unknown as JsonValue,
+        })
       }
       if (request.method === "GET" && url.pathname === "/heads") {
         // Every Head, as a compositor reads them: what it is doing, and the
@@ -440,7 +473,9 @@ export const makeServer = (
               return json(response, 413, { error: "attachment_too_large", max: MAX_ATTACHMENT_BYTES })
             }
             const rawType = typeof raw["mediaType"] === "string" ? raw["mediaType"].split(";")[0]!.trim() : ""
-            const mediaType = MEDIA_TYPE_SHAPE.test(rawType) ? rawType : "application/octet-stream"
+            // The one media-type shape law (core/blob.ts): a second regex here once
+            // drifted from it by a length cap.
+            const mediaType = isMediaType(rawType) ? rawType : "application/octet-stream"
             const label = typeof raw["label"] === "string" && raw["label"] !== "" ? raw["label"].slice(0, 200) : "file"
             files.push({ bytes, mediaType, label })
           }

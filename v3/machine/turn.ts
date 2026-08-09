@@ -1,5 +1,5 @@
 import type { BlockId } from "../core/codec.ts"
-import type { Fault } from "../core/fault.ts"
+import { type Fault, isFault } from "../core/fault.ts"
 import type { HeadName } from "../core/names.ts"
 
 /**
@@ -56,9 +56,15 @@ export class Fenced extends Error {
   }
 }
 
-/** A commit that lost the fence for THIS Head is a Fenced stop; one that
- * lost it for another Head is a real error and travels on. */
-export const fencedByOwnHead = (detail: unknown, own: HeadName): boolean => {
+/** The one law for every commit a Step makes: a commit that lost the fence
+ * for THIS Head is a Fenced stop; one that lost it for another Head — a
+ * temp-head close riding the same transaction, a target enqueue — is a real
+ * error and travels on. Every commit catch asks this one question here, so
+ * no commit path can grow its own weaker reading of the fence. */
+export const fencedStop = (error: unknown, own: HeadName): boolean => {
+  if (!isFault(error)) return false
+  if (error.fault.code !== "head_conflict" && error.fault.code !== "head_closed") return false
+  const detail = error.fault.detail
   if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return true
   const head = (detail as { [k: string]: unknown })["head"]
   return head === undefined || head === own

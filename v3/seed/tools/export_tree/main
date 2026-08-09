@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+// Reads the tree through the machine's own doors: the listing at
+// /trees/<id>, each file's bytes through the one byte egress /blobs/<id>.
+// No second reader of the manifest shape exists anywhere.
+
+const input = await readInput()
+const tree = treeIdOf(input.tree)
+const dir = dirOf(input.dir)
+const base = process.env.BERRY_URL
+if (typeof base !== 'string' || base === '') fail('BERRY_URL is not set; this composition wired no machine address into the workspace')
+
+const listing = await getJson(`${base}/trees/${encodeURIComponent(tree)}`)
+if (listing.error !== undefined) fail(`the machine refused the tree: ${JSON.stringify(listing)}`)
+const files = Array.isArray(listing.files) ? listing.files : []
+if (files.length === 0) fail('the tree lists no files')
+
+let bytesTotal = 0
+for (const file of files) {
+  if (typeof file?.path !== 'string' || typeof file?.block !== 'string') fail('the tree listing is malformed')
+  const target = within(dir, file.path)
+  const response = await fetch(`${base}/blobs/${encodeURIComponent(file.block)}?raw`)
+  if (!response.ok) fail(`file ${file.path} (${file.block}) did not serve: ${response.status}`)
+  const bytes = Buffer.from(await response.arrayBuffer())
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  await fs.writeFile(target, bytes)
+  bytesTotal += bytes.byteLength
+}
+process.stdout.write(JSON.stringify({
+  dir: input.dir,
+  files: files.length,
+  bytes: bytesTotal,
+  ...(typeof listing.entry === 'string' ? { entry: listing.entry } : {}),
+}) + '\n')
+
+async function getJson(url) {
+  const response = await fetch(url)
+  try { return await response.json() } catch { fail(`${url} did not answer JSON (${response.status})`) }
+}
+
+function treeIdOf(raw) {
+  if (typeof raw !== 'string') fail('tree is required')
+  const match = /^(?:sha256:)?([0-9a-f]{64})$/i.exec(raw.trim())
+  if (match === null) fail('tree must be a block id: sha256:<64 hex digits>')
+  return `sha256:${match[1].toLowerCase()}`
+}
+
+function dirOf(dir) {
+  if (typeof dir !== 'string' || dir.length === 0) fail('dir is required')
+  if (path.isAbsolute(dir)) fail('dir must be relative to the Computer workspace')
+  const root = process.cwd()
+  const target = path.resolve(root, dir)
+  if (target !== root && !target.startsWith(root + path.sep)) fail('dir escapes the Computer workspace')
+  return target
+}
+
+function within(root, rel) {
+  const target = path.resolve(root, rel)
+  if (!target.startsWith(root + path.sep) && target !== root) fail(`tree path escapes the target directory: ${rel}`)
+  return target
+}
+
+async function readInput() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { fail('input must be one JSON object') }
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(1)
+}

@@ -6,7 +6,7 @@ import type { Activity, Transient } from "./use-berry"
 import { type AttachmentRef, type Bubble, type Card, type Files, type Screen } from "./feed"
 import { AttachmentGrid } from "./attachments"
 import { SpecCard } from "./spec-view"
-import { writesNothing, type SpecAction } from "./spec.ts"
+import { type SpecAction } from "./spec.ts"
 import { readMessage } from "./message-view.ts"
 import { sayRuns } from "./say-chips.ts"
 import { serverUrl } from "./server-url.ts"
@@ -62,8 +62,16 @@ export const BubbleView = ({
 
 /** Every attachment row — a user's files, an agent's artifacts — is the
  * same bare tile row: no bubble around it, reading from its author's side. */
-export const FilesView = ({ item, onOpen }: { item: Files; onOpen: (attachment: AttachmentRef) => void }) => (
-  <View style={[styles.filesRow, item.role === "user" && styles.filesRowUser]}>
+export const FilesView = ({
+  item,
+  isPending,
+  onOpen,
+}: {
+  item: Files
+  isPending: boolean
+  onOpen: (attachment: AttachmentRef) => void
+}) => (
+  <View style={[styles.filesRow, item.role === "user" && styles.filesRowUser, isPending && styles.bubblePending]}>
     <AttachmentGrid items={item.items} serverUrl={serverUrl} onOpen={onOpen} />
   </View>
 )
@@ -130,16 +138,11 @@ export const ScreenView = ({
   onAct: (block: string, action: SpecAction) => void
 }) => {
   if (item.view.kind === "spec") {
-    const standing = item.view.data
     const card = (
       <SpecCard
         spec={item.view.spec}
-        data={standing}
-        onAct={(action) =>
-          // An act that leaves the data exactly as it was says so: the
-          // model decides whether a repeat means anything.
-          onAct(item.block, writesNothing(standing, action.data) ? { ...action, unchanged: true } : action)
-        }
+        data={item.view.data}
+        onAct={(action) => onAct(item.block, action)}
       />
     )
     // A replaced revision is history: it shows what stood there and takes

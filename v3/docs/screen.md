@@ -12,7 +12,7 @@ Machine hold no UI entity, no widget schema, no streaming trees. The whole
 contract is two facts:
 
 - **Egress**: a blob whose `mediaType` is `text/html` is a SCREEN. A capable
-  surface renders it live in a sandbox instead of a file tile. Producing the
+  surface renders it live in the pane instead of a file tile. Producing the
   blob IS showing the interface — no server, no link, no naming ritual, so
   the entire class of "made it but never showed it" sequencing errors is
   unrepresentable.
@@ -42,7 +42,15 @@ Everything else is projection and declaration:
   it in (`import_file { file, mediaType }` is the seeded road). Undeclared
   bytes stay `application/octet-stream`. The media type is the entire type
   system — no payload archaeology, no 64-character lookahead regexes.
-- **The sandbox is the jail.** `allow-scripts`, no same-origin; the frame
+- **The user's space is not a jail.** The frame runs with the machine's
+  own origin: storage persists, modules report their errors, and no
+  content policy cages what the page loads — the walls taught nothing but
+  detours on live tapes (storage throwing at code every model writes by
+  prior, `'self'` matching nothing, muted module errors), and the model
+  kept rebuilding correct pages into caged shapes. The boundary that
+  remains is the browser's own cross-origin isolation — the surface lives
+  on another origin — and a hosted deployment walls the whole machine in
+  a container, never each page. The frame
   loads by `src` from byte egress, so absolute asset addresses
   (`/blobs/<block id>`) reach other blobs — assets, data, modules — with no
   base injection. The one way back is `parent.postMessage({event}, "*")`,
@@ -54,13 +62,13 @@ Everything else is projection and declaration:
   model spent its next turns debugging a page that was correct — a
   truthful-looking event with its payload gone is the same class as a
   silent empty success.
-- **A screen is one self-contained file, until packages land.** There is
-  no workspace behind it: a relative sibling path resolves to nothing and
-  dies silently inside the sandbox, where the model cannot see it. Assets
-  ride as absolute blob addresses, inlined bytes or `data:` URLs. A live
-  tape already paid for the gap — a page needing `./libs/three.min.js`
+- **A screen is one self-contained file, until it ships as a tree.** There
+  is no workspace behind it: a relative sibling path resolves to nothing
+  and dies silently inside the frame, where the model cannot see it.
+  Assets ride as absolute blob addresses, inlined bytes or `data:` URLs. A
+  live tape already paid for the gap — a page needing `./libs/three.min.js`
   loaded nothing, and the model fell back to a localhost server and a
-  link, the exact regression this layer exists to delete. Screen packages
+  link, the exact regression this layer exists to delete. File trees
   (§3.4) are the lawful road and the tape now demands them.
 - **Content bytes never spawn.** A blob executes only when its bytes are a
   program (`#!` or ELF); an HTML blob aimed at `sys_exec` draws a teaching
@@ -80,7 +88,7 @@ Everything else is projection and declaration:
 | program-bytes gate | `machine/systools/exec.ts` (`isProgramBytes`) |
 | process-record references | `core/process.ts` (`processReferencedBlocks`) |
 | the live frame | `app/src/dom.tsx` (`DomScreen`), `app/src/attachments.tsx` (kind `page`) |
-| a package: paths declared in the fence, one manifest, one origin | `aci/written-screen.ts` (`byteDeclaration`, `isSafePath`), `aci/screen-package.ts` (`packagePayload`, `readPackage`), `machine/step.ts` (phase 7), `machine/machine.ts` (`screenPackage`), `server/http.ts` (`/ui/:manifest/*`), `app/src/attachments.tsx` (`screenUrl`) |
+| a file tree: paths declared in the fence, one manifest, one origin | `aci/tree.ts` (`treePayload`, `readTree`, `isSafePath` — the NEUTRAL law: one block, many files, git-tree style; screens are one consumer, a skills bundle is another), `aci/written-screen.ts` (`byteDeclaration`, `screenEntryOf`, `danglingReferences` — the screen door's readings), `machine/step.ts` (phase 7), `machine/machine.ts` (`tree`), `server/http.ts` (`/ui/:manifest/*`), `app/src/attachments.tsx` (`screenUrl`) |
 | the page written in words: one reader, both sides | `aci/written-screen.ts` (`splitWrittenScreens`), `machine/step.ts` (phase 7), `app/metro.config.js` (the surface reaches it) |
 | surface-dispatched tools: who may call | `aci/context.ts` (`visibility`), `machine/admission.ts` (`by: "surface"`) |
 | the turn no model spends | `machine/step.ts` (`surfaceCallsOf`, `runDispatch`) |
@@ -89,7 +97,7 @@ Everything else is projection and declaration:
 | the Head's face | `machine/machine.ts` (`ref`), `server/http.ts` (`face`), `app/src/feed.ts` (`faceOf`) |
 | what a screen may DO, on every host | `server/http.ts` (the content policy on the byte door) |
 | where it may go and how it speaks back | `app/src/screen-frame.ts` (`allowsNavigation`, `bridgeScript`, `spokenByScreen`) |
-| the two hosts it hangs on | `app/src/dom.web.tsx` (sandboxed iframe), `app/src/dom.native.tsx` (WebView) |
+| the two hosts it hangs on | `app/src/dom.web.tsx` (plain iframe, real origin), `app/src/dom.native.tsx` (WebView) |
 | the compositor: every Head listed, one standing in front | `server/http.ts` (`GET /heads` with face and activity), `app/src/use-berry.ts` (`heads`, `head`, `openHead`), `app/App.tsx` (`Taskbar`) |
 | what the surface could not draw | `app/src/undrawn.ts` (`undrawnOf`, `reportedScreens`), `app/src/spec-binding.ts` (`unresolved`), `server/http.ts` (`{screen, fault}`), `app/src/api.ts` (`report`) |
 | feed projection incl. delivered artifacts | `app/src/feed.ts` |
@@ -226,7 +234,7 @@ Its laws, each one a class the predecessor paid for:
   embedding forbids the one host a screen has. It cost every screen in a
   live session: the pane read "127.0.0.1 refused to connect" while the
   same URL opened fine in a tab. Nothing was protected by it either: these
-  bytes carry no credentials and no session, and the sandbox already stops
+  bytes carry no credentials and no session, and cross-origin isolation already stops
   them from touching their host.
 - **A preview belongs to a RUNNING pass.** It ends when its settled copy
   appears, or when the machine reports that no pass is running — and the
@@ -242,7 +250,7 @@ Its laws, each one a class the predecessor paid for:
   tape did it twice — so the author is told, and the bytes stand as
   declared. The report is the only place a body is ever read to judge a
   lane, and it changes nothing about what settled.
-- **What a screen may DO rides with its bytes.** A sandboxed frame stops a
+- **What a screen may DO rides with its bytes.** A frame stops a
   page from touching its host; it does not stop the page from calling OUT,
   and nothing a screen needs is out there — its files are in the graph. So
   the byte door states the policy once, in the response, and every host
@@ -251,7 +259,7 @@ Its laws, each one a class the predecessor paid for:
   copy to drift. (The web lane was the looser one until this landed: it is
   the same law now on both.)
 - **One screen, two hosts.** Where a screen may NAVIGATE is the host's own
-  gate — the sandbox attribute on web, a pure predicate off it — and how it
+  gate — the browser frame on web, a pure predicate off it — and how it
   speaks back is one reader for both. A page is
   written once and runs on both hosts byte for byte: off web there is no
   parent window, so the injected bridge IS the parent, and the act it
@@ -304,31 +312,36 @@ Its laws, each one a class the predecessor paid for:
   the same fact from its side: a plain gap where the interface was meant to
   stand, never its source.
 - **Many files are ONE screen, and one address.** A fence that declares a
-  PATH is a file in a package: the files settle as their own blocks and
+  PATH is a file in a TREE: the files settle as their own blocks and
   stand under one manifest — the §11 pattern, a map from path to part
   index followed by the parts themselves. The values index the parts and
-  are never disguised block ids, so a package is one thing or nothing. It
-  is served from its own origin (`/ui/<manifest>/<path>`), which is the
-  whole point: inside it the relative paths a real application is written
-  with resolve. Nothing new in the machine — the files are blobs, the
-  manifest is a message, the address is a path.
+  are never disguised block ids, so a tree is one thing or nothing. The
+  tree law itself is NEUTRAL (`aci/tree.ts` — one block referencing many
+  files, the machine's git-tree; a skills bundle is the same shape); the
+  screen door adds only its own readings: the entry a bare address opens
+  and the sibling-reference check. A screen tree is served from its own
+  origin (`/ui/<manifest>/<path>`), which is the whole point: inside it
+  the relative paths a real application is written with resolve. Nothing
+  new in the machine — the files are blobs, the manifest is a message,
+  the address is a path.
 - **A file already in the graph takes its place by path.** One mechanism,
   two sources: the bytes are in the fence, or they are already a block
   (`at=<block id>`, empty body). The live tape that bought this had a
-  megabyte of library imported and no gesture to put it in the package
+  megabyte of library imported and no gesture to put it in the tree
   beside its page — so the model invented an envelope of its own, and the
   machine dutifully turned it into a page of raw JSON standing in the pane.
   A missing gesture is not a missing feature; it is a ritual waiting to be
   invented.
-- **A package that NAMES what it does not hold tells its author.** A page
-  addresses its siblings by relative path — that is why a package exists —
+- **A tree that NAMES what it does not hold tells its author.** A page
+  addresses its siblings by relative path — that is why a screen ships as
+  a tree —
   and a path that names nothing loads nothing while the browser says so
   only to itself: a live tape shipped a game whose `index.html` pulled an
   `./app.js` that was never written in, and the user got a dark screen with
   a HUD and no game. Only UNAMBIGUOUS references are read (the `src`/`href`
   an element loads by, a static import); what is built at runtime is never
   guessed at, because a fact invented here would be worse than the silence.
-  The package settles either way — the bytes are what they are.
+  The tree settles either way — the bytes are what they are.
 - **An empty binding names WHERE the path stopped.** A fact that states
   only the symptom invites a wrong diagnosis: a live tape reported
   `${JSON.stringify(data.entries.length)} rendered nothing` and its author
@@ -336,10 +349,10 @@ Its laws, each one a class the predecessor paid for:
   that `length` is not a key in a list. The reason walks the same path the
   substitution walks and says what stood where it stopped.
 - **A path is found in the map or not found at all.** No walking, no
-  climbing, no root, no scheme: refused where the package is READ, so no
+  climbing, no root, no scheme: refused where the tree is READ, so no
   door downstream has to remember. A byte door that resolved anything else
   would be a second road into the graph.
-- **One byte egress.** The package origin serves its files through the
+- **One byte egress.** The tree origin serves its files through the
   same door as `/blobs/:id` — same redaction, same charset, same Range. A
   second copy of that law would scrub or label differently at one of them.
 - **A declaration is not repeated.** Inside a fence that declared itself an
@@ -444,7 +457,7 @@ Its laws, each one a class the predecessor paid for:
 ## 4. Where it unfolds
 
 - **GL and beyond, three roads, all zero-core.** (a) WebGL/WebGPU already
-  run inside the sandbox — shaders, games, visualizations are html-lane
+  run inside the frame — shaders, games, visualizations are html-lane
   content today. (b) A native GL display attaches announcing its OWN
   catalog (scene nodes, draw lists); the model composes in that
   vocabulary as it composes cards — the rule is one: the display
@@ -480,8 +493,8 @@ Its laws, each one a class the predecessor paid for:
   a display never had.
 - No second commit path from observation; what streams is data, never
   trees; the durable unit stays the settled block.
-- No HTML outside the sandbox; no `allow-same-origin`; systools never
-  surface-callable. Off web, where there is no sandbox attribute, the same
+- No HTML outside the frame; systools never
+  surface-callable. Off web, where there is no browser frame, the same
   line holds by construction: navigation refused off-origin, the network
   refused by policy, storage and file access off.
 - No prefix-matched naming (`screen*` once matched `screenshot`): ref

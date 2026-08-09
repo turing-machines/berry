@@ -3,13 +3,7 @@ import { isJsonObject } from "./json.ts"
 import { fault } from "./fault.ts"
 import { type BlockId, blockIdFromText } from "./codec.ts"
 import { type RefName, type ToolName, refNameFrom, toolNameFrom } from "./names.ts"
-import {
-  type BlockAddress,
-  type Read,
-  type Reading,
-  encodeBlockAddress,
-  readBlockAddress,
-} from "./address.ts"
+import { type BlockAddress, type Read, readBlockAddress } from "./address.ts"
 import type { AdmittedToolCall, OkResult } from "./message.ts"
 
 /**
@@ -78,11 +72,6 @@ export const decodeRefPostcondition = (value: JsonValue | undefined): RefRecord 
   }
 }
 
-export const encodeRefPostcondition = (record: RefRecord): JsonValue => ({
-  name: record.name,
-  block: record.block,
-})
-
 /**
  * Validate one applied call/result pair (§3 storage law 7): the result must
  * reference a `sys_ref` call, satisfy its exact contract, and its non-null
@@ -117,25 +106,3 @@ export const validateRefApplication = (call: AdmittedToolCall, result: OkResult)
   return record
 }
 
-/** Rebuild or extend current Refs from an ordered application sequence (§3
- * storage law 6). A null record removes RefState but never a block. */
-export const applyRefRecord = (
-  current: Map<RefName, RefState>,
-  record: RefRecord,
-  result: BlockId,
-): void => {
-  if (record.block === null) {
-    current.delete(record.name)
-    return
-  }
-  current.set(record.name, { name: record.name, block: record.block, result })
-}
-
-export const describeRefReadings = (readings: readonly Reading[]): JsonValue =>
-  readings.length === 0 ? null : (readings as unknown as JsonValue)
-
-export const refInputToCanonical = (input: RefInput): JsonValue => {
-  if (input.at === undefined) return { name: input.name }
-  if (input.at === null) return { name: input.name, at: null }
-  return { name: input.name, at: encodeBlockAddress(input.at) }
-}

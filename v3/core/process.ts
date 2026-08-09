@@ -117,14 +117,3 @@ export const processReferencedBlocks = (payload: JsonValue): readonly BlockId[] 
   return []
 }
 
-export const encodeProcessPayload = (record: ProcessRecord): JsonValue => {
-  switch (record.event) {
-    case "stdout":
-    case "stderr":
-      return { process: record.process, event: record.event, part: record.part as unknown as JsonValue }
-    case "exit":
-      return { process: record.process, event: "exit", code: record.code, signal: record.signal }
-    case "lost":
-      return { process: record.process, event: "lost" }
-  }
-}

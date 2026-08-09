@@ -12,7 +12,7 @@ import {
   isObject,
 } from "./api"
 import { CATALOG, NESTS, PRESSES, surfaceStatement } from "./spec-view"
-import { buildFeed, clip, llmAssistantTexts, settledOf, pretty, queuedItems, type FeedItem, type FeedMode } from "./feed"
+import { buildFeed, clip, llmAssistantTexts, settledOf, pretty, type FeedItem, type FeedMode } from "./feed"
 import { type Display } from "./undrawn"
 import { makeReporter } from "./reporting"
 import { remember, settings } from "./settings"
@@ -240,7 +240,10 @@ export const useBerry = (serverUrl: string) => {
         return
       }
       if (event.kind === "text") {
-        setActivity({ busy: true, phase: "generating" })
+        // A delta proves generation, but the heartbeat's counters ride the
+        // status event: never clobber a richer mirror with a poorer claim,
+        // or the label flickers between "1.2k chars" and nothing.
+        setActivity((prior) => (prior.busy && prior.phase === "generating" ? prior : { busy: true, phase: "generating" }))
         // A finalized transient belongs to the previous pass; a new delta
         // starts a new stream.
         setTransient((prior) =>
@@ -370,9 +373,16 @@ export const useBerry = (serverUrl: string) => {
       const root = shown.current ?? info?.root
       const value = fault as JsonValue
       if (root === undefined || !isObject(value) || typeof value["code"] !== "string") return
-      // A package's manifest is a message; a single-file screen is a blob.
-      const isPackage = pageRef.current?.linked[block]?.type === "message"
-      reporter.reportPageFault(root, block, value, isPackage)
+      // A tree's manifest is a message; a single-file screen is a blob.
+      // The manifest payload rides along: the reporter reads it and turns
+      // the tree's own file pins into the mending act.
+      const manifest = pageRef.current?.linked[block]
+      reporter.reportPageFault(
+        root,
+        block,
+        value,
+        manifest !== undefined && manifest.type === "message" ? manifest.payload : undefined,
+      )
       scheduleRefresh(root)
     },
     [info, reporter, scheduleRefresh],
@@ -398,24 +408,16 @@ export const useBerry = (serverUrl: string) => {
 
   const feed = useMemo(() => (page === undefined ? [] : buildFeed(page, mode)), [page, mode])
 
-  /** The rendered list, in THE RECORD'S ORDER: the feed as the trajectory
-   * projects it, then the machine's own queue, then this surface's
-   * optimistic sends. There is no second ordering authority — a parallel
+  /** The rendered list, in THE RECORD'S ORDER: the ONE projection
+   * (buildFeed) renders trajectory and machine queue alike — there is no
+   * second row construction and no second ordering authority. A parallel
    * client-chronology map once let a derived row drift to the tail on a
-   * reload, and showed one conversation in two different orders before and
-   * after a refresh. The record is totally ordered already; the glass adds
-   * only what has not reached it yet, at the end, where it belongs. */
+   * reload, and a queue-lane assembly of its own once printed a card fence
+   * as naked JSON. The glass adds only its optimistic sends, at the end,
+   * retired the moment the machine's own copy of the same block shows. */
   const visible = useMemo((): readonly VisibleItem[] => {
-    const entries: VisibleItem[] = feed.map((item) => ({ item, isPending: false }))
+    const entries: VisibleItem[] = feed.map((item) => ({ item, isPending: item.pending === true }))
     const landed = new Set(entries.map(({ item }) => item.id))
-    // Machine-accepted inputs that have not landed render from the
-    // machine's own queue — a reload mid-Step keeps them visible.
-    if (page !== undefined) {
-      for (const item of queuedItems(page)) {
-        if (!landed.has(item.id)) entries.push({ item, isPending: true })
-        landed.add(item.id)
-      }
-    }
     for (const entry of pending) {
       if (landed.has(entry.id)) continue
       entries.push({
@@ -424,7 +426,7 @@ export const useBerry = (serverUrl: string) => {
       })
     }
     return entries
-  }, [feed, page, pending])
+  }, [feed, pending])
 
   const queued = page?.head.inputQueue.length ?? 0
   const closed = page?.head.status === "closed"

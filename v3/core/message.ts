@@ -218,50 +218,6 @@ export const decodeMessage = (payload: JsonValue): Message => {
   throw fault("message_invalid", { expected: "role: system|user|assistant|tool_call|tool_result", observed: role })
 }
 
-/** Encode a Message value back to its canonical payload shape. */
-export const encodeMessage = (message: Message): JsonValue => {
-  switch (message.role) {
-    case "system":
-    case "user":
-    case "assistant":
-      return { role: message.role, parts: message.parts as unknown as JsonValue }
-    case "tool_call":
-      return message.targets === null
-        ? {
-            role: "tool_call",
-            tool: message.tool,
-            input: message.input,
-            targets: null,
-            fault: message.fault as unknown as JsonValue,
-          }
-        : {
-            role: "tool_call",
-            tool: message.tool,
-            input: message.input,
-            targets: message.targets as unknown as JsonValue,
-          }
-    case "tool_result": {
-      if (message.status === "ok") {
-        const { extension } = message
-        const base: { [key: string]: JsonValue } = { role: "tool_result", call: message.call, status: "ok" }
-        for (const key of Object.keys(extension)) {
-          const value = extension[key]
-          if (value !== undefined) base[key] = value
-        }
-        return base
-      }
-      const base: { [key: string]: JsonValue } = {
-        role: "tool_result",
-        call: message.call,
-        status: message.status,
-        fault: message.fault as unknown as JsonValue,
-      }
-      if (message.parts !== undefined) base["parts"] = message.parts as unknown as JsonValue
-      return base
-    }
-  }
-}
-
 const partBlocks = (parts: readonly MessagePart[]): BlockId[] =>
   parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
 

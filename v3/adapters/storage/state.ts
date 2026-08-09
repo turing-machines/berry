@@ -38,7 +38,6 @@ export type CommitDelta = Readonly<{
 
 export class StorageState {
   private readonly blocks = new Map<string, StoredBlock>()
-  private readonly blockOrder: BlockId[] = []
   private readonly refHistory = new Map<string, RefEntry[]>()
   private readonly headHistory = new Map<string, HeadEntry[]>()
   private readonly appliedResults = new Set<string>()
@@ -308,7 +307,6 @@ export class StorageState {
     const commit = this.commitCount
     for (const block of delta.newBlocks) {
       this.blocks.set(block.id, { block, commit })
-      this.blockOrder.push(block.id)
     }
     for (const update of delta.refUpdates) {
       const history = this.refHistory.get(update.name) ?? []

@@ -108,8 +108,33 @@ function apply(source, found, edit) {
 }
 
 function nearest(source, old) {
-  const words = old.split('\n')[0].trim().toLowerCase().split(/\s+/).filter((word) => word.length > 2)
-  const suggestions = source.split('\n').flatMap((line, index) => {
+  const lines = source.split('\n')
+  const wanted = old.split('\n')
+  // For multiline text, find the closest WINDOW and name the first line
+  // that differs: "nearest lines" alone sent a live model into two reads
+  // and a wrong conclusion, comparing a line against itself while the
+  // real difference sat one line lower.
+  if (wanted.length > 1) {
+    const trim = (line) => line.trim()
+    let best
+    for (let start = 0; start + wanted.length <= lines.length; start++) {
+      let hits = 0
+      for (let offset = 0; offset < wanted.length; offset++) {
+        if (trim(lines[start + offset]) === trim(wanted[offset])) hits += 1
+      }
+      if (best === undefined || hits > best.hits) best = { start, hits }
+    }
+    if (best !== undefined && best.hits >= Math.ceil(wanted.length / 2)) {
+      const at = wanted.findIndex((line, offset) => trim(lines[best.start + offset]) !== trim(line))
+      if (at >= 0) {
+        const yours = JSON.stringify(trim(wanted[at]).slice(0, 120))
+        const theirs = JSON.stringify(trim(lines[best.start + at]).slice(0, 120))
+        return `; closest block starts at line ${best.start + 1} and first differs at line ${best.start + at + 1} — your text: ${yours}, the file's: ${theirs}`
+      }
+    }
+  }
+  const words = wanted[0].trim().toLowerCase().split(/\s+/).filter((word) => word.length > 2)
+  const suggestions = lines.flatMap((line, index) => {
     const lower = line.trim().toLowerCase()
     const score = words.reduce((sum, word) => sum + (lower.includes(word) ? 1 : 0), 0)
     return score > 0 ? [{ line, index, score }] : []
@@ -198,8 +223,21 @@ function respond(content, applied, noop) {
     snippet: pieces.join('\n···\n'),
     ...(noop ? { noop: true } : {}),
   }))
+  emitFile(input.file, Buffer.from(content, 'utf8'))
   process.exit(0)
 }
+
+// The files framing: the written bytes enter the graph AT THE WRITE — the
+// result pairs this path with its block, so nothing is ever retyped.
+function emitFile(rel, bytes) {
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
+  const dot = rel.lastIndexOf('.')
+  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? 'text/plain'
+  process.stdout.write(`\nfile ${bytes.byteLength} ${mediaType} ${rel}\n`)
+  process.stdout.write(bytes)
+  process.stdout.write('\n')
+}
+
 
 /** Where an edit's text stands in the FINAL file: the occurrence nearest
  * to where it was applied, so the reported lines are true after later

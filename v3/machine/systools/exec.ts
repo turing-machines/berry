@@ -153,36 +153,31 @@ export const execDef: SystoolDef = {
     decodeArgs(record["args"])
     decodeFraming(record["stream"])
     decodeArtifactType(record["mediaType"])
-    const resolved = await resolveAt(ctx, record["at"])
+    const pin = await resolveAt(ctx, record["at"])
     // Validate projectability now so a malformed program is refused with a
     // teaching fault instead of failing at dispatch.
-    const block = await ctx.view.getBlock(resolved.pin)
-    if (block === undefined) throw fault("block_not_found", { block: resolved.pin })
+    const block = await ctx.view.getBlock(pin)
+    if (block === undefined) throw fault("block_not_found", { block: pin })
     if (block.type === MESSAGE_TYPE) {
       const message = decodeMessage(block.payload)
       if (message.role === "system" || message.role === "user" || message.role === "assistant") {
         if (projectMessageProgram(message) === undefined) {
           throw fault("sys_exec_target_invalid", {
-            block: resolved.pin,
+            block: pin,
             expected: "a program: #! shebang text or one fenced program body beginning with #!",
             mend: "an LLM prompt starts with sys_run, not sys_exec",
           })
         }
       } else {
-        targetInvalid(resolved.pin, block, message.role)
+        targetInvalid(pin, block, message.role)
       }
     } else if (block.type !== BLOB_TYPE) {
-      targetInvalid(resolved.pin, block)
+      targetInvalid(pin, block)
     }
-    const readings = [...read.readings, ...resolved.readings]
     if (record["stdin"] === undefined) {
-      return { targets: { at: resolved.pin }, readings }
+      return { targets: { at: pin } }
     }
-    const stdin = await resolveAt(ctx, record["stdin"])
-    return {
-      targets: { at: resolved.pin, stdin: stdin.pin },
-      readings: [...readings, ...stdin.readings],
-    }
+    return { targets: { at: pin, stdin: await resolveAt(ctx, record["stdin"]) } }
   },
 
   execute: async (ctx: ExecuteContext) => {

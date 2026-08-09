@@ -68,7 +68,4 @@ export class ProcessManager {
     return false
   }
 
-  activeIds(): readonly ProcessId[] {
-    return [...this.active.keys()]
-  }
 }

@@ -1,12 +1,11 @@
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import type { HeadState } from "../core/head.ts"
-import { isFault } from "../core/fault.ts"
 import type { HeadChange, RecordStore } from "../ports/record-store.ts"
 import type { StepView } from "./step-view.ts"
 import { failedResultBlock } from "./changes.ts"
 import { derivedToolHead, mayTouchComputer, unfinishedCalls } from "./history.ts"
-import { Fenced } from "./turn.ts"
+import { Fenced, fencedStop } from "./turn.ts"
 
 /**
  * WHAT AN INTERRUPTED CALL SETTLES AS.
@@ -80,9 +79,7 @@ export class Debts {
         ],
       })
     } catch (error) {
-      if (isFault(error) && (error.fault.code === "head_conflict" || error.fault.code === "head_closed")) {
-        throw new Fenced()
-      }
+      if (fencedStop(error, head.name)) throw new Fenced()
       throw error
     }
     for (const block of blocks) view.addBlock(block)

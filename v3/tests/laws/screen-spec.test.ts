@@ -23,7 +23,7 @@ import {
   short,
   type Screen,
 } from "../../app/src/feed.ts"
-import { reportedScreens, undrawnOf } from "../../app/src/undrawn.ts"
+import { reportedOnRecord, undrawnOf } from "../../app/src/undrawn.ts"
 import { splitWrittenScreens } from "../../aci/written-screen.ts"
 import { readPageEvent } from "../../app/src/page-event.ts"
 
@@ -1093,8 +1093,8 @@ test("the surface reports what it could not draw, in facts, once per block", () 
       },
     ],
   }
-  assert.ok(reportedScreens(answered as never).has(message))
-  assert.ok(!reportedScreens(page as never).has(message))
+  assert.ok(reportedOnRecord(answered as never).screens.has(message))
+  assert.ok(!reportedOnRecord(page as never).screens.has(message))
 })
 
 test("a dead end is drawn and still not what its author meant, and the surface says so", () => {
@@ -1502,11 +1502,11 @@ test("an unnamed node is named, never dropped — and never takes its subtree wi
   }
 })
 
-test("a manifest is the screen: the face never opens a package's entry naked", () => {
-  // THE LIVE CASCADE: the model shipped a CORRECT two-file package, and
+test("a manifest is the screen: the face never opens a tree's entry naked", () => {
+  // THE LIVE CASCADE: the model shipped a CORRECT two-file tree, and
   // the face resolver walked through the manifest to its entry blob and
   // opened /blobs/<html> — no directory, ./game.js dead — and the model
-  // repackaged a working package three times fighting the glass.
+  // rebuilt a working tree three times fighting the glass.
   const html = `sha256:${"1".repeat(64)}`
   const js = `sha256:${"2".repeat(64)}`
   const manifest = `sha256:${"3".repeat(64)}`
@@ -1525,11 +1525,11 @@ test("a manifest is the screen: the face never opens a package's entry naked", (
       [manifest]: {
         id: manifest,
         type: "message",
-        provenance: { kind: "machine", data: { op: "package" } },
+        provenance: { kind: "machine", data: { op: "tree" } },
         payload: {
           role: "assistant",
           parts: [
-            { kind: "json", value: { package: { "index.html": 0, "game.js": 1 } } },
+            { kind: "json", value: { tree: { "index.html": 0, "game.js": 1 } } },
             { kind: "block", block: html },
             { kind: "block", block: js },
           ],
@@ -1541,7 +1541,7 @@ test("a manifest is the screen: the face never opens a package's entry naked", (
   }
   const face = newestScreenOf(page as never)!
   assert.equal(face.block, manifest, "the manifest is the screen")
-  assert.equal(face.package, true)
+  assert.equal(face.tree, true)
   assert.equal(face.label, "index.html")
 })
 
@@ -1566,7 +1566,7 @@ test("a dispatched action's args resolve in the card's one binding language", ()
 
 test("an echoed package projection reads as the pin of its manifest", () => {
   const manifest = `sha256:${"4".repeat(64)}`
-  const echoed = readMessage(`Launching the updated game:\n\n[screen package ${manifest} — entry index.html: index.html at=sha256:aa]`)
+  const echoed = readMessage(`Launching the updated game:\n\n[screen tree ${manifest} — entry index.html: index.html at=sha256:aa]`)
   assert.deepEqual(echoed.segments, [
     { kind: "text", text: "Launching the updated game:" },
     { kind: "pin", block: manifest },

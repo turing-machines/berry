@@ -139,7 +139,7 @@ export const readSpec = (value: JsonValue): Spec | undefined => {
  * `text/html` blob IS a screen. Components always win: a spec is composed,
  * not pointed at.
  */
-export const readScreenPin = (value: JsonValue): string | undefined => {
+const readScreenPin = (value: JsonValue): string | undefined => {
   if (!isObject(value)) return undefined
   const envelope = value["screen"] ?? value["surface"]
   if (envelope === undefined) return undefined

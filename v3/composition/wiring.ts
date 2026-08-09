@@ -5,6 +5,7 @@ import { FileBlobs } from "../adapters/storage/file-blobs.ts"
 import { HostComputer } from "../adapters/computer/host.ts"
 import { TextBridge } from "../adapters/computer/text-bridge.ts"
 import { WholeBridge } from "../adapters/computer/whole-bridge.ts"
+import { FilesBridge } from "../adapters/computer/files-bridge.ts"
 import { OpenRouterLlm } from "../adapters/llm/openrouter.ts"
 import { Machine } from "../machine/machine.ts"
 import type { MachineObserver } from "../machine/types.ts"
@@ -24,6 +25,10 @@ export type WiringOptions = Readonly<{
   dataDir: string
   seedDir: string
   workspace?: string
+  /** Where this machine listens — one reading of BERRY_HOST/BERRY_PORT,
+   * shared by the server door and the workspace environment. */
+  host: string
+  port: number
   model: string
   openRouterKey?: string
   observer?: MachineObserver
@@ -38,12 +43,18 @@ export type WiringOptions = Readonly<{
 export const optionsFromEnv = (env: Readonly<{ [k: string]: string | undefined }>): WiringOptions => {
   const dataDir = env["BERRY_DATA"] ?? ".berry"
   const seedDir = env["BERRY_SEED"] ?? "seed"
+  // An explicit IPv4 host: a bare listen(port) binds "::", which the WSL2
+  // localhost relay does not forward to Windows browsers.
+  const host = env["BERRY_HOST"] ?? "127.0.0.1"
+  const port = Number(env["BERRY_PORT"] ?? 4626)
   const model = env["BERRY_MODEL"] ?? "anthropic/claude-sonnet-4.5"
   const redact = buildRedactor(env)
   const directive = parseLogDirective(env["LOG"])
   return {
     dataDir,
     seedDir,
+    host,
+    port,
     model,
     redact,
     // The console is the operator's only live window on this machine, and
@@ -85,7 +96,16 @@ export const wire = async (options: WiringOptions): Promise<Wired> => {
   const computer =
     options.workspace === undefined
       ? undefined
-      : new HostComputer({ workspace: options.workspace, spool: join(options.dataDir, "programs") })
+      : new HostComputer({
+          workspace: options.workspace,
+          spool: join(options.dataDir, "programs"),
+          // Workspace programs reach the graph through the machine's own
+          // doors (§7): the one byte egress and the tree listing. The
+          // address is composition's fact about the wiring, so it rides
+          // the environment — a tool that must read blocks needs no
+          // guessing and no second road.
+          env: { BERRY_URL: `http://${options.host}:${String(options.port)}` },
+        })
 
   const machine = new Machine({
     records,
@@ -100,7 +120,8 @@ export const wire = async (options: WiringOptions): Promise<Wired> => {
       // process into a daemon instead of hanging the Head (§7).
       toolProcessBudgetMs: 60_000,
       stopGraceMs: 3000,
-      bridgeFactory: (framing) => (framing === "whole" ? new WholeBridge() : new TextBridge()),
+      bridgeFactory: (framing) =>
+        framing === "whole" ? new WholeBridge() : framing === "files" || framing === "tree" ? new FilesBridge() : new TextBridge(),
       redact: options.redact,
     },
     ...(options.observer !== undefined ? { observer: options.observer } : {}),

@@ -22,6 +22,19 @@ process.stdout.write(JSON.stringify({
   bytes: Buffer.byteLength(input.content),
   ...(replaced === null ? {} : { replaced }),
 }))
+emitFile(input.file, Buffer.from(input.content, 'utf8'))
+
+
+// The files framing: the written bytes enter the graph AT THE WRITE — the
+// result pairs this path with its block, so nothing is ever retyped.
+function emitFile(rel, bytes) {
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
+  const dot = rel.lastIndexOf('.')
+  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? 'text/plain'
+  process.stdout.write(`\nfile ${bytes.byteLength} ${mediaType} ${rel}\n`)
+  process.stdout.write(bytes)
+  process.stdout.write('\n')
+}
 
 function countLines(text) {
   return text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)

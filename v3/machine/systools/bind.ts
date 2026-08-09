@@ -32,7 +32,7 @@ export const bindDef: SystoolDef = {
     const read = readBindInput(input)
     const record = read.value
     if (record.at === undefined) {
-      return { targets: {}, readings: read.readings }
+      return { targets: {} }
     }
     const pin = await resolveBlock(ctx.view, record.at)
     // Teach the projection contract at admission: a prefix entry must be
@@ -57,7 +57,7 @@ export const bindDef: SystoolDef = {
         })
       }
     }
-    return { targets: { at: pin }, readings: read.readings }
+    return { targets: { at: pin } }
   },
 
   execute: async (ctx) => {

@@ -14,42 +14,85 @@ import {
   decodeMessage,
 } from "../core/message.ts"
 import { LLM_CONFIG, PREFIX_NAMESPACE, WINDOW_AFTER, isToolsKey, toolNameOfKey } from "../core/binding.ts"
-import { readPackage } from "./screen-package.ts"
-import { screenPackageLine } from "./written-screen.ts"
+import { readTree } from "./tree.ts"
+import { screenEntryOf, screenTreeLine } from "./written-screen.ts"
 import type { BlockAddress } from "../core/address.ts"
-import type { ToolName } from "../core/names.ts"
+import { type ToolName, isSystoolName } from "../core/names.ts"
 import type { Binding, BindingView } from "../core/binding-view.ts"
 import type { LlmConfig, LlmContext, LlmMessage, LlmPart, LlmToolDeclaration } from "../ports/llm.ts"
 import { type SystoolContract, toolDeclaration } from "./contract.ts"
 import { renderResult } from "./result-render.ts"
 
 /**
+ * The user-tool declaration (§9): only the LLM-facing description and input
+ * schema plus the launch-boundary declarations below. ONE reader
+ * (`readToolDescriptor`) decodes this shape wherever it is written — a
+ * `tools/*` binding value or a seed `schema.json` — so a seeded tool may
+ * declare exactly what a bound one may, and the two doors cannot drift.
+ */
+export type ToolDescriptor = Readonly<{
+  description: string
+  input: JsonValue
+  stream?: StreamFraming
+  /** Declared type of the tool's whole-stream artifact (§7): the
+   * launch boundary names the bytes, the sink never sniffs them. */
+  mediaType?: string
+  /** WHO may call this tool (§7). Absent means the model alone — the
+   * default no binding has to state. Naming "surface" lets a rendered
+   * screen dispatch it without spending a model pass; naming only
+   * "surface" keeps it out of the model's declarations entirely. */
+  visibility?: readonly ("model" | "surface")[]
+  /** The declaration may defer to the call: the named input field of
+   * each invocation carries the artifact's media type (§7) — a tool
+   * that lands DIFFERENT files declares where its caller says the
+   * type, never a fixed one. */
+  mediaTypeFrom?: string
+}>
+
+export const TOOL_DESCRIPTOR_SHAPE =
+  'descriptor with { description: string, input: object, stream?: "lines" | "whole" | "files" | "tree", mediaType?: "type/subtype", mediaTypeFrom?: "<input field>", visibility?: ["model" | "surface", …] }'
+
+/** The one total reader of the descriptor shape; undefined means the value
+ * is not a descriptor, and the caller states its own boundary's fault. */
+export const readToolDescriptor = (value: JsonValue | null | undefined): ToolDescriptor | undefined => {
+  if (!isJsonObject(value)) return undefined
+  const stream = value["stream"]
+  const mediaType = value["mediaType"]
+  const mediaTypeFrom = value["mediaTypeFrom"]
+  const declared = value["visibility"]
+  const visibility: readonly ("model" | "surface")[] | undefined =
+    Array.isArray(declared) && declared.length > 0 && declared.every((who) => who === "model" || who === "surface")
+      ? (declared as readonly ("model" | "surface")[])
+      : undefined
+  const optional = new Set(["stream", "mediaType", "mediaTypeFrom", "visibility"])
+  const extras = Object.keys(value).filter((f) => f !== "description" && f !== "input" && !optional.has(f))
+  if (
+    extras.length > 0 ||
+    typeof value["description"] !== "string" ||
+    !isJsonObject(value["input"]) ||
+    (stream !== undefined && stream !== "lines" && stream !== "whole" && stream !== "files" && stream !== "tree") ||
+    (mediaType !== undefined && (typeof mediaType !== "string" || !isMediaType(mediaType))) ||
+    (mediaTypeFrom !== undefined && (typeof mediaTypeFrom !== "string" || mediaTypeFrom === "")) ||
+    (declared !== undefined && visibility === undefined)
+  ) {
+    return undefined
+  }
+  return {
+    description: value["description"],
+    input: value["input"] as JsonValue,
+    ...(stream === "whole" || stream === "lines" || stream === "files" || stream === "tree" ? { stream } : {}),
+    ...(typeof mediaType === "string" ? { mediaType } : {}),
+    ...(typeof mediaTypeFrom === "string" ? { mediaTypeFrom } : {}),
+    ...(visibility !== undefined ? { visibility } : {}),
+  }
+}
+
+/**
  * A tool call is admitted against one entry from `tools/*` (§9). LLM
  * declaration and call admission derive from this same projected entry.
  */
 export type ToolEntry =
-  | Readonly<{
-      kind: "user"
-      descriptor: Readonly<{
-        description: string
-        input: JsonValue
-        stream?: StreamFraming
-        /** Declared type of the tool's whole-stream artifact (§7): the
-         * launch boundary names the bytes, the sink never sniffs them. */
-        mediaType?: string
-        /** WHO may call this tool (§7). Absent means the model alone — the
-         * default no binding has to state. Naming "surface" lets a rendered
-         * screen dispatch it without spending a model pass; naming only
-         * "surface" keeps it out of the model's declarations entirely. */
-        visibility?: readonly ("model" | "surface")[]
-        /** The declaration may defer to the call: the named input field of
-         * each invocation carries the artifact's media type (§7) — a tool
-         * that lands DIFFERENT files declares where its caller says the
-         * type, never a fixed one. */
-        mediaTypeFrom?: string
-      }>
-      at: BlockAddress
-    }>
+  | Readonly<{ kind: "user"; descriptor: ToolDescriptor; at: BlockAddress }>
   | Readonly<{ kind: "sys"; contract: SystoolContract }>
 
 export type ProjectedTools = Readonly<{
@@ -96,62 +139,30 @@ export const projectToolEntries = (
       continue
     }
     if (binding.at !== undefined && isJsonObject(binding.value ?? null)) {
-      const descriptor = binding.value as Readonly<{ [k: string]: JsonValue }>
-      const fields = Object.keys(descriptor).sort()
-      const stream = descriptor["stream"]
-      const mediaType = descriptor["mediaType"]
-      const mediaTypeFrom = descriptor["mediaTypeFrom"]
-      const declared = descriptor["visibility"]
-      const visibility: readonly ("model" | "surface")[] | undefined =
-        Array.isArray(declared) && declared.length > 0 && declared.every((who) => who === "model" || who === "surface")
-          ? (declared as readonly ("model" | "surface")[])
-          : undefined
-      const visibilityInvalid = declared !== undefined && visibility === undefined
-      const optional = new Set(["stream", "mediaType", "mediaTypeFrom", "visibility"])
-      const extras = fields.filter((f) => f !== "description" && f !== "input" && !optional.has(f))
-      if (
-        extras.length > 0 ||
-        typeof descriptor["description"] !== "string" ||
-        !isJsonObject(descriptor["input"]) ||
-        (stream !== undefined && stream !== "lines" && stream !== "whole") ||
-        (mediaType !== undefined && (typeof mediaType !== "string" || !isMediaType(mediaType))) ||
-        (mediaTypeFrom !== undefined && (typeof mediaTypeFrom !== "string" || mediaTypeFrom === "")) ||
-        visibilityInvalid
-      ) {
+      const descriptor = readToolDescriptor(binding.value)
+      if (descriptor === undefined) {
         notices.push({
           code: "tool_projection_invalid",
           detail: {
             key,
-            expected:
-              'descriptor with { description: string, input: object, stream?: "lines" | "whole", mediaType?: "type/subtype", mediaTypeFrom?: "<input field>", visibility?: ["model" | "surface", …] }',
-            observed: fields,
+            expected: TOOL_DESCRIPTOR_SHAPE,
+            observed: Object.keys(binding.value as object).sort(),
           },
         })
         continue
       }
-      if (name.startsWith("sys_")) {
+      if (isSystoolName(name)) {
         notices.push({
           code: "tool_projection_invalid",
           detail: { key, expected: "the sys_ namespace is reserved for systools" },
         })
         continue
       }
-      entries.set(name, {
-        kind: "user",
-        descriptor: {
-          description: descriptor["description"],
-          input: descriptor["input"] as JsonValue,
-          ...(stream === "whole" || stream === "lines" ? { stream } : {}),
-          ...(typeof mediaType === "string" ? { mediaType } : {}),
-          ...(typeof mediaTypeFrom === "string" ? { mediaTypeFrom } : {}),
-          ...(visibility !== undefined ? { visibility } : {}),
-        },
-        at: binding.at,
-      })
+      entries.set(name, { kind: "user", descriptor, at: binding.at })
       // A tool the model may not call is not declared to it: a listing it
       // cannot use is an invitation to a fault.
-      if (visibility === undefined || visibility.includes("model")) {
-        declarations.push({ name, description: descriptor["description"], input: descriptor["input"] as JsonValue })
+      if (descriptor.visibility === undefined || descriptor.visibility.includes("model")) {
+        declarations.push({ name, description: descriptor.description, input: descriptor.input })
       }
       continue
     }
@@ -197,7 +208,9 @@ export type ComposeInput = Readonly<{
 export type Composed = Readonly<{
   context: LlmContext
   config: LlmConfig | undefined
-  notices: readonly Fault[]
+  /** The one tool projection of this Step: composition consumed its
+   * declarations and notices; admission consumes its entries. */
+  tools: ProjectedTools
 }>
 
 const DEFAULT_WINDOW_BLOCKS = 1000
@@ -280,21 +293,21 @@ export class ContextComposer {
         },
       ]
     }
-    // A PACKAGE projects as the one thing it is, in the vocabulary its
+    // A FILE TREE projects as the one thing it is, in the vocabulary its
     // author can WRITE BACK. Its raw shape — the index json plus one
     // descriptor line per file — taught the wrong lesson: models copy what
-    // they see, and a live one, needing to revise its package, echoed that
+    // they see, and a live one, needing to revise its tree, echoed that
     // exact projection into its message text — the index, the descriptor
     // lines — and nothing settled; the user got no game. The projection
     // now names the manifest, its files, and the revision act.
     if (block.type === MESSAGE_TYPE) {
-      const held = readPackage(block.payload)
+      const held = readTree(block.payload)
       if (held !== undefined) {
         // The line is a shape the machine READS BACK (written-screen.ts):
         // a model that copies its own window re-performs the act instead
         // of minting prose around a confabulated address.
         const files = [...held.files.entries()].map(([path, target]) => ({ path, block: target }))
-        return [{ kind: "text", text: screenPackageLine(block.id, held.entry, files) }]
+        return [{ kind: "text", text: screenTreeLine(block.id, screenEntryOf(held.files), files) }]
       }
     }
     // A referenced CONTENT message projects through its ordered parts, one
@@ -506,12 +519,6 @@ export class ContextComposer {
     }
   }
 
-  /**
-   * A rendered result's `parts` keep pinned BlockIds; projection shows each
-   * referenced block as a canonical structured view — a blob as its
-   * descriptor, everything else as its type and payload (§7). Nested blob
-   * references inside those payloads stay descriptors until read explicitly.
-   */
   /** The compact nature of a block, for acks that name one: what concept
    * stands at the pin, never its content. */
   private async blockNature(id: string): Promise<JsonValue | undefined> {
@@ -539,6 +546,12 @@ export class ContextComposer {
     return { type: block.type }
   }
 
+  /**
+   * A rendered result's `parts` keep pinned BlockIds; projection shows each
+   * referenced block as a canonical structured view — a blob as its
+   * descriptor, everything else as its type and payload (§7). Nested blob
+   * references inside those payloads stay descriptors until read explicitly.
+   */
   private async enrichRendered(rendered: JsonValue): Promise<JsonValue> {
     if (!isJsonObject(rendered)) return rendered
     // A sys_ref result names a block; the projection states what got named
@@ -580,9 +593,22 @@ export class ContextComposer {
         // two hashes side by side once and bound the unaddressable one.
         const descriptor = decodeBlobPayload(block.payload)
         enriched.push({ ...raw, view: { type: "blob", mediaType: descriptor.mediaType, size: descriptor.size } })
-      } else {
-        enriched.push({ ...raw, view: { type: block.type, payload: block.payload } } as JsonValue)
+        continue
       }
+      const held = block.type === MESSAGE_TYPE ? readTree(block.payload) : undefined
+      if (held !== undefined) {
+        // A tree in a rendered result projects as its ONE line, never the
+        // raw manifest (§13): models copy what they see, and the line is
+        // the shape the machine reads back — pins and revision gesture
+        // included.
+        const files = [...held.files.entries()].map(([path, target]) => ({ path, block: target }))
+        enriched.push({
+          ...raw,
+          view: { type: "tree", line: screenTreeLine(block.id, screenEntryOf(held.files), files) },
+        } as JsonValue)
+        continue
+      }
+      enriched.push({ ...raw, view: { type: block.type, payload: block.payload } } as JsonValue)
     }
     return { ...rendered, parts: enriched }
   }
@@ -602,7 +628,6 @@ export class ContextComposer {
       message: decodeMessage(block.payload),
     }))
     const all = [...window, ...preparedEntries]
-    const preparedIds = new Set(input.prepared.map((b) => b.id))
 
     // Results after the last settled assistant block are the continuation the
     // next pass runs on; their direct sys_read blob targets materialize (§7).
@@ -637,7 +662,7 @@ export class ContextComposer {
         case "assistant": {
           messages.push({
             role: message.role,
-            parts: await this.projectParts(message.parts, preparedIds.has(block.id)),
+            parts: await this.projectParts(message.parts, i >= window.length),
           })
           break
         }
@@ -723,7 +748,7 @@ export class ContextComposer {
     return {
       context: { system, messages, tools },
       config,
-      notices,
+      tools: projected,
     }
   }
 }

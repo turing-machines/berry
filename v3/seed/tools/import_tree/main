@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+// Emits the files framing: one `file <size> <mediaType> <path>` header line
+// per file, followed by exactly that many raw bytes and a newline. The
+// machine settles each file as a blob and mints the tree manifest.
+
+const TYPES = {
+  html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript',
+  css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain',
+  md: 'text/markdown', csv: 'text/csv', xml: 'application/xml', wasm: 'application/wasm',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  ico: 'image/x-icon', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
+  mp4: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf',
+  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
+}
+const MAX_FILES = 500
+const SKIP = new Set(['node_modules', '.git'])
+
+const input = await readInput()
+const dir = pathOf(input.dir)
+let stat
+try {
+  stat = await fs.stat(dir)
+} catch (error) {
+  fail(error?.code === 'ENOENT' ? 'directory does not exist' : String(error?.message ?? error))
+}
+if (!stat.isDirectory()) fail('dir must name a directory; use import_file for one file')
+
+const files = []
+await walk(dir, '')
+if (files.length === 0) fail('the directory holds no files to import')
+if (files.length > MAX_FILES) {
+  fail(`the directory holds ${files.length} files; the cap is ${MAX_FILES} — import a subdirectory, or remove what does not belong in the tree`)
+}
+for (const file of files.sort((a, b) => (a.rel < b.rel ? -1 : 1))) {
+  const bytes = await fs.readFile(file.abs)
+  const dot = file.rel.lastIndexOf('.')
+  const mediaType = (dot === -1 ? undefined : TYPES[file.rel.slice(dot + 1).toLowerCase()]) ?? 'application/octet-stream'
+  process.stdout.write(`file ${bytes.byteLength} ${mediaType} ${file.rel}\n`)
+  process.stdout.write(bytes)
+  process.stdout.write('\n')
+}
+
+async function walk(root, prefix) {
+  const entries = await fs.readdir(path.join(root), { withFileTypes: true })
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || SKIP.has(entry.name)) continue
+    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    const abs = path.join(root, entry.name)
+    if (entry.isDirectory()) await walk(abs, rel)
+    else if (entry.isFile()) files.push({ rel, abs })
+  }
+}
+
+async function readInput() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { fail('input must be one JSON object') }
+}
+
+function pathOf(dir) {
+  if (typeof dir !== 'string' || dir.length === 0) fail('dir is required')
+  if (path.isAbsolute(dir)) fail('dir must be relative to the Computer workspace')
+  const root = process.cwd()
+  const target = path.resolve(root, dir)
+  if (target !== root && !target.startsWith(root + path.sep)) fail('dir escapes the Computer workspace')
+  return target
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(1)
+}

@@ -27,40 +27,51 @@ export type Undrawn = Readonly<{ block: string; facts: readonly string[] }>
 const writtenText = (value: JsonValue | undefined): string | undefined =>
   typeof value === "string" && value.includes("${") ? value : undefined
 
-/** Screens this conversation has ALREADY told their author about: the
- * report stands on the record, so a reload never says it twice. ONE walk
- * (page-scan.ts): a report is found wherever it stands — landed, wrapped,
- * or still queued. */
-export const reportedScreens = (page: HeadPage): ReadonlySet<string> => {
-  const said = new Set<string>()
+/** Reports ALREADY STANDING on the record, in ONE walk (page-scan.ts): the
+ * screens whose author was told (a reload never says it twice), and each
+ * fault keyed by its content — the durable memory every surface shares. A
+ * session guard lives and dies with one tab: a live tape took the same
+ * page_error twice, one delivery per surface showing the page, and the
+ * model apologized twice for one missing comma. */
+export const reportedOnRecord = (
+  page: HeadPage,
+): Readonly<{ screens: ReadonlySet<string>; faultKeys: ReadonlySet<string>; missingRefs: ReadonlySet<string> }> => {
+  const screens = new Set<string>()
+  const faultKeys = new Set<string>()
+  const missingRefs = new Set<string>()
   for (const { block } of heldRecords(page)) {
     for (const value of spokenJson(block)) {
       const screen = value["screen"]
-      if (value["fault"] !== undefined && typeof screen === "object" && screen !== null && !Array.isArray(screen)) {
-        const named = (screen as { [key: string]: JsonValue })["block"]
-        if (typeof named === "string") said.add(named)
+      const fault = value["fault"]
+      if (fault === undefined || typeof screen !== "object" || screen === null || Array.isArray(screen)) continue
+      const named = (screen as { [key: string]: JsonValue })["block"]
+      if (typeof named !== "string") continue
+      screens.add(named)
+      faultKeys.add(`${named}:${JSON.stringify(fault)}`)
+      // References the settle-time checks already reported as loading
+      // nothing: a browser echo about the same gap is zero information.
+      if (typeof fault === "object" && fault !== null && !Array.isArray(fault)) {
+        const record = fault as { [key: string]: JsonValue }
+        const detail = record["detail"]
+        const facts =
+          typeof detail === "object" && detail !== null && !Array.isArray(detail)
+            ? (detail as { [key: string]: JsonValue })
+            : {}
+        if (record["code"] === "tree_incomplete" && Array.isArray(facts["missing"])) {
+          for (const one of facts["missing"]) {
+            if (typeof one === "object" && one !== null && !Array.isArray(one)) {
+              const ref = (one as { [key: string]: JsonValue })["references"]
+              if (typeof ref === "string") missingRefs.add(ref)
+            }
+          }
+        }
+        if (record["code"] === "screen_references_siblings" && Array.isArray(facts["references"])) {
+          for (const one of facts["references"]) if (typeof one === "string") missingRefs.add(one)
+        }
       }
     }
   }
-  return said
-}
-
-/** Faults already STANDING on the record, keyed by their content: the
- * durable memory every surface shares. A session guard lives and dies
- * with one tab — a live tape took the same page_error twice, one delivery
- * per surface showing the page, and the model apologized twice for one
- * missing comma. */
-export const reportedFaultKeys = (page: HeadPage): ReadonlySet<string> => {
-  const keys = new Set<string>()
-  for (const { block } of heldRecords(page)) {
-    for (const value of spokenJson(block)) {
-      const screen = value["screen"]
-      if (value["fault"] === undefined || typeof screen !== "object" || screen === null || Array.isArray(screen)) continue
-      const named = (screen as { [key: string]: JsonValue })["block"]
-      if (typeof named === "string") keys.add(`${named}:${JSON.stringify(value["fault"])}`)
-    }
-  }
-  return keys
+  return { screens, faultKeys, missingRefs }
 }
 
 /** What a display can do, in its own words: the types it draws, the ones
@@ -127,11 +138,14 @@ export const undrawnOf = (page: HeadPage, display: Display): readonly Undrawn[] 
       }
     }
   }
-  // A write is answered by the card it names, or by nobody at all.
-  for (const block of page.trajectory) {
+  // A write is answered by the card it names, or by nobody at all. ONE
+  // walk (page-scan.ts): a write is found wherever it stands — landed,
+  // one wrapper deep, or still queued — the same reach the cards it may
+  // name have in the feed.
+  for (const { id, block } of heldRecords(page)) {
     for (const patch of writtenPatchesOf(block)) {
       if (!cards.has(patch.at)) {
-        note(block.id, `a write named the card ${short(patch.at)}, which is not in this conversation`)
+        note(id, `a write named the card ${short(patch.at)}, which is not in this conversation`)
       }
     }
   }

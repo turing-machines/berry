@@ -57,7 +57,6 @@ test("the queue is part of the truth, and counts after the landed record", () =>
   const held = heldRecords(page as never)
   const queued = held.find((one) => one.id === sha("5"))
   assert.ok(queued !== undefined, "an accepted act must not vanish while the machine catches up")
-  assert.equal(queued.queued, true)
   assert.ok(queued.at > 0, "queued records fold AFTER everything landed")
   assert.deepEqual(spokenJson(queued.block)[0]!["event"], { name: "pick" })
 })

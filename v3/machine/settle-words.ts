@@ -4,16 +4,17 @@ import type { HeadName } from "../core/names.ts"
 import { type Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import type { MessagePart } from "../core/message.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { StepView } from "./step-view.ts"
 import type { DecodedPiece } from "../aci/types.ts"
 import {
   type EchoedProjection,
   type UnreadableFence,
+  danglingReferences,
   findEchoedProjection,
   looksLikeInterface,
   splitWrittenScreens,
-  unreadableInterfaces,
 } from "../aci/written-screen.ts"
-import { danglingReferences, packagePayload, readPackage } from "../aci/screen-package.ts"
+import { readTree, treePayload } from "../aci/tree.ts"
 import { messageBlock } from "./changes.ts"
 import { machineProvenance } from "./types.ts"
 
@@ -33,9 +34,9 @@ import { machineProvenance } from "./types.ts"
  *   it stands (§13), because the alternative — a file, an import, a pin —
  *   costs two acts against zero and a cost gradient decides which lane a
  *   model uses.
- * - Files that declared a PATH are one PACKAGE under one manifest (§11):
+ * - Files that declared a PATH are one TREE under one manifest (§11):
  *   a page with an origin of its own can address its siblings, which is
- *   the whole reason a package exists. A file already in the graph takes
+ *   the whole reason a tree exists. A file already in the graph takes
  *   its place by naming its block — bytes are never written twice.
  * - The model's own text is DATA and is never tidied: a witness caught a
  *   trimmed trailing newline leaving a process that reads a LINE from
@@ -47,13 +48,13 @@ import { machineProvenance } from "./types.ts"
  *   can mend it while being the one who cannot see it. Syntax only —
  *   what an interface must CONTAIN is the surface's vocabulary and is
  *   never guessed here.
- * - A package that NAMES a file it does not hold loads nothing, and the
+ * - A tree that NAMES a file it does not hold loads nothing, and the
  *   browser says so only to itself: a live tape shipped a game whose page
  *   pulled an `./app.js` that was never written in, and the user got a
  *   dark screen with a HUD and no game.
  * - The machine's own ANNOUNCEMENT of a settled screen, echoed by the
  *   model as prose, is the model re-performing the act its window showed
- *   it (§13): what it names and stands is pinned, a package its real file
+ *   it (§13): what it names and stands is pinned, a tree its real file
  *   pins fully describe is minted, and a claim naming nothing keeps its
  *   words and is refused to its author — a live tape settled the echo as
  *   inert prose, and "To show it again" stood on the eternal record over
@@ -95,7 +96,7 @@ export type SettledWords = Readonly<{
 
 const utf8 = new TextEncoder()
 
-/** How one echoed line settles: a pin of what stands, a package minted
+/** How one echoed line settles: a pin of what stands, a tree minted
  * from real file pins, or a refused claim with the ids that name nothing. */
 type EchoSettlement =
   | Readonly<{ kind: "pin"; block: BlockId }>
@@ -109,20 +110,24 @@ export class SettleWords {
     this.deps = deps
   }
 
-  async settle(pieces: readonly DecodedPiece[]): Promise<SettledWords> {
+  /** Settlement reads the world through the Step's ONE captured view
+   * (§12): an echo resolves against what this Step can lawfully see, never
+   * a second fresh snapshot taken mid-settlement. */
+  async settle(view: StepView, pieces: readonly DecodedPiece[]): Promise<SettledWords> {
     const parts: MessagePart[] = []
     const blocks: Block[] = []
-    /** Files that declared a path: one package, standing at the place the
+    /** Files that declared a path: one tree, standing at the place the
      * first of them was written. */
-    const packaged: { path: string; block: BlockId }[] = []
-    /** The text this pass WROTE, for the completeness check: a file that
-     * arrived as an existing block is not re-read. */
-    const written: { path: string; text: string }[] = []
+    const treeFiles: { path: string; block: BlockId }[] = []
+    /** The text this pass AUTHORED per file, for the completeness check: a
+     * file that arrived as an existing block is not re-read. */
+    const authored: { path: string; text: string }[] = []
     const misdeclared: string[] = []
+    const unreadable: UnreadableFence[] = []
     const empty: { path: string; named?: string }[] = []
     const lonely: string[] = []
     const unbacked: { block: string; missing: readonly string[] }[] = []
-    let packageAt: number | undefined
+    let treeAt: number | undefined
 
     const land = async (bytes: Bytes, mediaType: string): Promise<void> => {
       const descriptor = await this.deps.storeBlob(bytes, mediaType)
@@ -136,6 +141,20 @@ export class SettleWords {
         continue
       }
       for (const run of splitWrittenScreens(piece.text)) {
+        if (run.kind === "interface") {
+          // The fence's source stays words exactly as written; the ONE walk
+          // that found it also judges its promise — a declared interface
+          // whose body is not valid JSON is a finding of this translation,
+          // and a second scanner of the same fences once meant the finder
+          // and the judge could disagree on where an interface stood.
+          parts.push({ kind: "text", text: this.deps.clean(run.source) })
+          try {
+            JSON.parse(run.body)
+          } catch (error) {
+            unreadable.push({ declared: run.declared, reason: error instanceof Error ? error.message : String(error) })
+          }
+          continue
+        }
         if (run.kind !== "screen") {
           const text = this.deps.clean(run.kind === "text" ? run.text : run.source)
           if (run.kind === "opening") {
@@ -144,7 +163,7 @@ export class SettleWords {
           }
           // The machine's own announcement, echoed as words: the model is
           // re-performing the act its window showed it (§13). A standing
-          // referent is pinned, real file pins mint their package, and a
+          // referent is pinned, real file pins mint their tree, and a
           // claim naming nothing keeps its words — the author is told
           // once the message lands, never left with a blessed dead
           // address.
@@ -155,7 +174,7 @@ export class SettleWords {
             if (found === undefined) break
             const start = searchFrom + found.start
             const end = searchFrom + found.end
-            const resolved = await this.resolveEcho(found.echo)
+            const resolved = await this.resolveEcho(view, found.echo)
             if (resolved.kind === "unbacked") {
               unbacked.push(resolved.claim)
               searchFrom = end + 1
@@ -166,8 +185,8 @@ export class SettleWords {
             if (resolved.kind === "pin") {
               parts.push({ kind: "block", block: resolved.block })
             } else {
-              packageAt ??= parts.length
-              packaged.push(...resolved.files)
+              treeAt ??= parts.length
+              treeFiles.push(...resolved.files)
             }
             buffered = buffered.slice(end + (buffered[end] === "\n" ? 1 : 0))
             searchFrom = 0
@@ -202,16 +221,16 @@ export class SettleWords {
           await land(bytes, run.mediaType)
           continue
         }
-        packageAt ??= parts.length
+        treeAt ??= parts.length
         if (run.at !== undefined) {
-          packaged.push({ path: run.path, block: run.at as BlockId })
+          treeFiles.push({ path: run.path, block: run.at as BlockId })
           continue
         }
         // A FILE WITH NO BYTES AND NO SOURCE IS NOT A FILE. The one reason
         // to write an empty body is to name a block that already holds
         // them, so an empty one means that naming did not arrive — and a
         // live tape shipped the result as a screen: a zero-byte page, in a
-        // package, opened in the pane, with nobody told anything. Storing
+        // tree, opened in the pane, with nobody told anything. Storing
         // it would be an empty success.
         if (bytes.byteLength === 0) {
           empty.push({ path: run.path, ...(run.unreadableAt === undefined ? {} : { named: run.unreadableAt }) })
@@ -219,24 +238,17 @@ export class SettleWords {
         }
         const descriptor = await this.deps.storeBlob(bytes, run.mediaType)
         blocks.push(descriptor)
-        packaged.push({ path: run.path, block: descriptor.id })
-        written.push({ path: run.path, text: run.html })
+        treeFiles.push({ path: run.path, block: descriptor.id })
+        authored.push({ path: run.path, text: run.html })
       }
     }
 
-    const held = new Set(packaged.map((file) => file.path))
-    const dangling = danglingReferences(
-      written.filter((file) => held.has(file.path)),
-      held,
-    )
-    if (packaged.length > 0 && packageAt !== undefined) {
-      const manifest = messageBlock(packagePayload(packaged) as never, machineProvenance("package"), undefined)
+    const dangling = danglingReferences(authored, new Set(treeFiles.map((file) => file.path)))
+    if (treeFiles.length > 0 && treeAt !== undefined) {
+      const manifest = messageBlock(treePayload(treeFiles) as never, machineProvenance("tree"), undefined)
       blocks.push(manifest)
-      parts.splice(packageAt, 0, { kind: "block", block: manifest.id })
+      parts.splice(treeAt, 0, { kind: "block", block: manifest.id })
     }
-    const unreadable = pieces.flatMap((piece) =>
-      piece.kind === "text" ? [...unreadableInterfaces(piece.text)] : [],
-    )
     return { parts, blocks, unreadable, dangling, misdeclared, empty, lonely, unbacked }
   }
 
@@ -244,24 +256,23 @@ export class SettleWords {
    * What an echoed announcement actually names, against the graph. The
    * ids inside an echo are addresses the machine itself handed out, so a
    * standing block is the author's true referent; a manifest that stands
-   * is pinned as-is, file pins that all stand mint the package the line
+   * is pinned as-is, file pins that all stand mint the tree the line
    * describes — the record then holds the TRUE manifest, not the claim —
    * and a claim naming nothing is refused where it was made.
    */
-  private async resolveEcho(echo: EchoedProjection): Promise<EchoSettlement> {
-    const snapshot = await this.deps.records.snapshot()
+  private async resolveEcho(view: StepView, echo: EchoedProjection): Promise<EchoSettlement> {
     if (echo.kind === "blob") {
-      const held = await this.deps.records.getBlock(snapshot, echo.block as BlockId)
+      const held = await view.getBlock(echo.block as BlockId)
       if (held !== undefined && held.type === BLOB_TYPE) return { kind: "pin", block: echo.block as BlockId }
       return { kind: "unbacked", claim: { block: echo.block, missing: [echo.block] } }
     }
-    const manifest = await this.deps.records.getBlock(snapshot, echo.block as BlockId)
-    if (manifest !== undefined && manifest.type === MESSAGE_TYPE && readPackage(manifest.payload) !== undefined) {
+    const manifest = await view.getBlock(echo.block as BlockId)
+    if (manifest !== undefined && manifest.type === MESSAGE_TYPE && readTree(manifest.payload) !== undefined) {
       return { kind: "pin", block: echo.block as BlockId }
     }
     const missing: string[] = []
     for (const file of echo.files) {
-      const held = await this.deps.records.getBlock(snapshot, file.block as BlockId)
+      const held = await view.getBlock(file.block as BlockId)
       if (held === undefined || held.type !== BLOB_TYPE) missing.push(file.block)
     }
     if (echo.files.length > 0 && missing.length === 0) {
@@ -277,10 +288,10 @@ export class SettleWords {
    * guesses at broken syntax is a wall a model climbs, not a law it can
    * read.
    */
-  async report(head: HeadName, written: BlockId, settled: SettledWords): Promise<void> {
+  async report(head: HeadName, assistant: BlockId, settled: SettledWords): Promise<void> {
     if (settled.unreadable.length > 0) {
       await this.tell(head, {
-        screen: { block: written },
+        screen: { block: assistant },
         fault: {
           code: "interface_unreadable",
           detail: {
@@ -293,7 +304,7 @@ export class SettleWords {
     }
     if (settled.misdeclared.length > 0) {
       await this.tell(head, {
-        screen: { block: written },
+        screen: { block: assistant },
         fault: {
           code: "screen_is_an_interface",
           detail: {
@@ -307,7 +318,7 @@ export class SettleWords {
     }
     if (settled.empty.length > 0) {
       await this.tell(head, {
-        screen: { block: written },
+        screen: { block: assistant },
         fault: {
           code: "screen_file_empty",
           detail: {
@@ -315,29 +326,29 @@ export class SettleWords {
               path: one.path,
               ...(one.named === undefined ? {} : { named: one.named }),
             })),
-            observed: "nothing was written for them: they are not in the package, and no bytes stand behind them",
-            mend: "put the bytes in the fence, or name the block that already holds them — at=sha256:<64 hex digits>, the id exactly as the machine gave it to you",
+            observed: "nothing was written for them: they are not in the tree, and no bytes stand behind them",
+            mend: "put the bytes in the fence, or name the block that already holds them — at=sha256:<64 hex digits>, the id exactly as the machine gave it to you; a file that exists only in the workspace is imported first, never retyped",
           },
         },
       })
     }
     if (settled.lonely.length > 0) {
       await this.tell(head, {
-        screen: { block: written },
+        screen: { block: assistant },
         fault: {
           code: "screen_references_siblings",
           detail: {
             references: settled.lonely,
             observed:
               "this screen settled as ONE self-contained file: it has no directory, and these relative paths will load nothing",
-            mend: "ship the files as one PACKAGE — a marked fence per file with its path (```js screen path=game.js), bytes already in the graph taking their place with at=<block id>; index.html is the entry",
+            mend: "ship the files as one TREE — a marked fence per file with its path (```js screen path=game.js), bytes already in the graph taking their place with at=<block id>; files standing in the WORKSPACE import as one tree in one call, never retyped; index.html is the entry",
           },
         },
       })
     }
     if (settled.unbacked.length > 0) {
       await this.tell(head, {
-        screen: { block: written },
+        screen: { block: assistant },
         fault: {
           code: "screen_claim_unbacked",
           detail: {
@@ -351,13 +362,13 @@ export class SettleWords {
     }
     if (settled.dangling.length > 0) {
       await this.tell(head, {
-        screen: { block: written },
+        screen: { block: assistant },
         fault: {
-          code: "package_incomplete",
+          code: "tree_incomplete",
           detail: {
             missing: settled.dangling.map((one) => ({ in: one.from, references: one.target })),
-            observed: "the package settled with the files it holds; what it names is not in it and will not load",
-            mend: "write the missing files into the same package (```<language> screen path=<path>), or point at bytes already in the graph with at=<block>",
+            observed: "the tree settled with the files it holds; what it names is not in it and will not load",
+            mend: "write the missing files into the same tree (```<language> screen path=<path>); bytes already in the graph take their place with at=<block>; a file standing in the WORKSPACE is imported (a directory imports as one tree in one call) and then pinned — never retyped: a live tape retyped an 11.8 KB file and delivered 11.0 KB",
           },
         },
       })

@@ -1,5 +1,5 @@
 import type { BlockId } from "../core/codec.ts"
-import { type HeadName, headNameFrom } from "../core/names.ts"
+import { type HeadName, headNameFrom, isSystoolName } from "../core/names.ts"
 import { type Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeMessage, type AdmittedToolCall, type RejectedToolCall } from "../core/message.ts"
 import { deriveRoute } from "../aci/program.ts"
@@ -62,7 +62,7 @@ export const mayTouchComputer = async (get: GetBlock, unfinished: UnfinishedCall
   const { call } = unfinished
   if (call.targets === null) return false
   if (call.tool === "sys_exec" || call.tool === "sys_stdin" || call.tool === "sys_stop") return true
-  if (call.tool.startsWith("sys_")) return false
+  if (isSystoolName(call.tool)) return false
   const implementation = call.targets["implementation"]
   if (implementation === undefined) return false
   const block = await get(implementation)

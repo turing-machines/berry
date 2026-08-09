@@ -86,7 +86,7 @@ test("a UTF-8 blob bound under prefix/* projects its text; binary faults into a 
   source.blobs.set(blobIdForBytes(new Uint8Array([0xff, 0xfe])), new Uint8Array([0xff, 0xfe]))
   const tip2 = bindingPair(source.store, tip, "prefix/file", { at: { block: binary.id }, pin: binary.id }).tip
   const composed2 = await composeAt(source, tip2)
-  assert.equal(composed2.notices.some((n) => n.code === "prefix_projection_invalid"), true)
+  assert.match(composed2.context.system.join("\n"), /prefix_projection_invalid/)
 })
 
 test("window/after excludes the boundary, its predecessors and the machinery pair itself", async () => {
@@ -138,7 +138,7 @@ test("tools project from bindings only: exposure needs a grant, one malformed bi
   const composed = await composeAt(source, tip, [SYS_READ_CONTRACT])
   const names = composed.context.tools.map((t) => t.name).sort()
   assert.deepEqual(names, ["search", "sys_read"])
-  assert.equal(composed.notices.filter((n) => n.code === "tool_projection_invalid").length, 2)
+  assert.equal(composed.context.system.join("\n").match(/tool_projection_invalid/g)?.length, 2)
 })
 
 test("llm/config accepts one inline value and no address", async () => {
@@ -343,8 +343,7 @@ test("a machine's window opens at its birth, not at its installation", async () 
     tools: [
       {
         name: toolNameFrom("bash"),
-        description: "run a command",
-        input: { type: "object" },
+        descriptor: { description: "run a command", input: { type: "object" } },
         implementation: "#!/usr/bin/env node\n// THE SOURCE OF BASH\n",
       },
     ],
@@ -406,5 +405,9 @@ test("an addressed projection is independent of the window: compaction never bre
   const prefix = composed.context.system.join("\n")
   assert.match(prefix, /THE MACHINE'S OWN NAME/, "pinned by hash, below the floor, still standing")
   assert.match(prefix, /A LAW WRITTEN LONG AGO/, "named by ref, below the floor, still standing")
-  assert.deepEqual(composed.notices, [], "and nothing about it is a complaint")
+  assert.equal(
+    composed.context.system.some((s) => s.startsWith("MACHINE NOTICES:")),
+    false,
+    "and nothing about it is a complaint",
+  )
 })

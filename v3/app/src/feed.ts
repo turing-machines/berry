@@ -3,10 +3,10 @@
 import { type BlockView, type HeadPage } from "./api.ts"
 import { type JsonValue, isObject } from "./json.ts"
 import { blockPartRefs, heldRecords } from "./page-scan.ts"
-import { type ScreenPatch, type Spec, foldData, readPatch, readSpec } from "./spec.ts"
+import { type ScreenPatch, type Spec, type WrittenScreen, foldData, readPatch, writtenScreenOf } from "./spec.ts"
 import { readMessage } from "./message-view.ts"
-import { SCREEN_MEDIA_TYPE, splitWrittenScreens } from "../../aci/written-screen.ts"
-import { readPackage } from "../../aci/screen-package.ts"
+import { SCREEN_MEDIA_TYPE, screenEntryOf, splitWrittenScreens } from "../../aci/written-screen.ts"
+import { readTree } from "../../aci/tree.ts"
 
 /**
  * Pure feed projection: trajectory blocks in, display items out. No state,
@@ -21,10 +21,10 @@ export type AttachmentRef = Readonly<{
   mediaType: string
   size: number
   label: string
-  /** A screen PACKAGE (§11): many files under one manifest block, served
+  /** A screen TREE (§11): many files under one manifest block, served
    * from their own origin so the page's relative paths resolve. The block
    * is the manifest, and the bytes behind it are its entry's. */
-  package?: true
+  tree?: true
 }>
 
 /** Words and nothing else: an attachment never rides INSIDE a bubble — it
@@ -40,6 +40,8 @@ export type Bubble = Readonly<{
    * derived row without an anchor claims a fresh place and drifts to the
    * tail of the feed on the next full read. */
   source?: string
+  /** Accepted by the machine, not landed yet: the row renders dimmed. */
+  pending?: true
 }>
 
 /** A bare attachment row — a user's files, an agent's artifacts — standing
@@ -51,6 +53,7 @@ export type Files = Readonly<{
   source: string
   role: "user" | "assistant"
   items: readonly AttachmentRef[]
+  pending?: true
 }>
 
 export type Card = Readonly<{
@@ -64,6 +67,7 @@ export type Card = Readonly<{
    * Bubble): the chronology is claimed per block, and a row without an
    * anchor drifts to the tail on the next full read. */
   source?: string
+  pending?: true
 }>
 
 /**
@@ -85,6 +89,7 @@ export type Screen = Readonly<{
    * acts — pressing a card that was already replaced would write into the
    * state its successor owns. */
   superseded?: boolean
+  pending?: true
   view:
     | Readonly<{ kind: "page"; item: AttachmentRef }>
     | Readonly<{ kind: "spec"; spec: Spec; data: Readonly<{ [key: string]: JsonValue }> }>
@@ -146,25 +151,41 @@ const attachmentOf = (id: string, referenced: BlockView, label: string): Attachm
  * THE ORDER IS CONTENT: a page the model wrote between two paragraphs
  * stands between them, and a projection that flattens parts first can only
  * put every screen above the words it was written under. */
-export type PartItem =
+type PartItem =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "extra"; text: string }>
   | Readonly<{ kind: "file"; ref: AttachmentRef }>
+  | Readonly<{ kind: "written"; written: WrittenScreen }>
+
+/**
+ * A json part that IS an interface — the envelope alone, with nothing
+ * beside it. ONE reader (spec.ts writtenScreenOf) at every carriage depth:
+ * a spec riding a landed sys_send once printed as a raw-JSON extra with no
+ * card anywhere, because only top-level parts were asked. A screen EVENT
+ * ({screen, event}) or a machine report ({screen, fault}) carries the
+ * envelope BESIDE its own facts and stays what it is — the act fold and
+ * the trace lane own those readings.
+ */
+const writtenPart = (value: JsonValue): WrittenScreen | undefined => {
+  if (!isObject(value)) return undefined
+  if (!Object.keys(value).every((key) => key === "screen" || key === "surface")) return undefined
+  return writtenScreenOf(value)
+}
 
 /** Walk message parts into displayable pieces, resolving up to two levels
  * of block references through the linked map (landing -> attachment
  * message -> blob). The "attached file:" line becomes the tile label
  * instead of bubble text. */
-export const walkParts = (
+const walkParts = (
   parts: JsonValue,
   linked: Readonly<{ [id: string]: BlockView }>,
   depth = 0,
 ): readonly PartItem[] => {
   if (!Array.isArray(parts)) return []
   const items: PartItem[] = []
-  const texts = { push: (text: string) => items.push({ kind: "text", text }) }
-  const extras = { push: (text: string) => items.push({ kind: "extra", text }) }
-  const attachments = { push: (ref: AttachmentRef) => items.push({ kind: "file", ref }) }
+  const text = (t: string): number => items.push({ kind: "text", text: t })
+  const extra = (t: string): number => items.push({ kind: "extra", text: t })
+  const attachment = (ref: AttachmentRef): number => items.push({ kind: "file", ref })
   let pendingLabel: string | undefined
   for (const part of parts) {
     if (!isObject(part)) continue
@@ -174,22 +195,24 @@ export const walkParts = (
         pendingLabel = labelled[1]!
         continue
       }
-      texts.push(part["text"])
+      text(part["text"])
       continue
     }
     if (part["kind"] === "json") {
-      extras.push(clip(pretty(part["value"] ?? null)))
+      const written = writtenPart(part["value"] ?? null)
+      if (written !== undefined) items.push({ kind: "written", written })
+      else extra(clip(pretty(part["value"] ?? null)))
       continue
     }
     if (part["kind"] === "block" && typeof part["block"] === "string") {
       const id = part["block"]
       const referenced = linked[id]
       if (referenced === undefined || depth > 1) {
-        extras.push(`[block ${short(id)}]`)
+        extra(`[block ${short(id)}]`)
         continue
       }
       if (referenced.type === "blob") {
-        attachments.push(attachmentOf(id, referenced, pendingLabel ?? short(id)))
+        attachment(attachmentOf(id, referenced, pendingLabel ?? short(id)))
         pendingLabel = undefined
         continue
       }
@@ -197,7 +220,7 @@ export const walkParts = (
         // A manifest is not a message to unfold: it is ONE screen, and its
         // files are its own, reached through its origin and never spilled
         // into the chat as loose attachments.
-        const manifest = packageRefOf(id, referenced, linked)
+        const manifest = treeRefOf(id, referenced, linked)
         if (manifest !== undefined) {
           items.push({ kind: "file", ref: manifest })
           continue
@@ -212,21 +235,23 @@ export const walkParts = (
         // and undecodable records stay silent machinery.
         const inner = isObject(referenced.payload["part"]) ? referenced.payload["part"] : undefined
         if (inner !== undefined && inner["kind"] === "text" && typeof inner["text"] === "string") {
-          extras.push(clip(inner["text"]))
+          extra(clip(inner["text"]))
         } else if (inner !== undefined && inner["kind"] === "json") {
-          extras.push(clip(pretty(inner["value"] ?? null)))
+          const written = writtenPart(inner["value"] ?? null)
+          if (written !== undefined) items.push({ kind: "written", written })
+          else extra(clip(pretty(inner["value"] ?? null)))
         } else if (inner !== undefined && inner["kind"] === "block" && typeof inner["block"] === "string") {
           const blob = linked[inner["block"]]
           if (blob !== undefined && blob.type === "blob") {
-            attachments.push(attachmentOf(inner["block"], blob, pendingLabel ?? short(inner["block"])))
+            attachment(attachmentOf(inner["block"], blob, pendingLabel ?? short(inner["block"])))
             pendingLabel = undefined
           } else {
-            extras.push(`[block ${short(inner["block"])}]`)
+            extra(`[block ${short(inner["block"])}]`)
           }
         }
         continue
       }
-      extras.push(`[${referenced.type} ${short(id)}]`)
+      extra(`[${referenced.type} ${short(id)}]`)
     }
   }
   return items
@@ -234,7 +259,7 @@ export const walkParts = (
 
 /** The flattened reading, for the projections that need one string: the
  * fold OVER the walk, never a second walk of its own. */
-export const resolveParts = (
+const resolveParts = (
   parts: JsonValue,
   linked: Readonly<{ [id: string]: BlockView }>,
   depth = 0,
@@ -247,24 +272,19 @@ export const resolveParts = (
   }
 }
 
-/** The machine's queue projected for display: inputs it accepted but has
- * not landed yet. They render as pending rows from the machine's own
- * state, so a reload mid-Step never hides what the user already said —
- * the words as a bubble, the attachments as their own files row. */
-export const queuedItems = (page: HeadPage): readonly (Bubble | Files)[] => {
-  const rows: (Bubble | Files)[] = []
-  for (const id of page.head.inputQueue) {
-    const block = page.linked[id]
-    if (block === undefined || block.type !== "message" || !isObject(block.payload)) continue
-    if (block.payload["role"] !== "user") continue
-    if (isScreenEvent(block)) continue
-    const { text, extras, attachments } = resolveParts(block.payload["parts"] ?? null, page.linked)
-    const files = attachments.filter((attachment) => !isScreenRef(attachment))
-    if (text !== "" || extras.length > 0) rows.push({ kind: "bubble", id, role: "user", text, extras })
-    if (files.length > 0) rows.push({ kind: "files", id: `${id}:files1`, source: id, role: "user", items: files })
-  }
-  return rows
-}
+/**
+ * Whether a record's words belong in the CHAT — ONE reading, shared by
+ * the queue projection and the landed trajectory alike, because a record
+ * never changes its chat face by landing. A live tape paid for the split
+ * twice: the landed lane learned to follow the carriage and hide the
+ * machine's own reports, while the queue lane kept a weaker filter of its
+ * own — and the next machine report (a screen fault riding the queue
+ * while the model composed its answer) printed in the chat as if the user
+ * had typed a JSON object at their own machine. Machinery at any wrapping
+ * depth and screen acts stay off the chat; trace shows them.
+ */
+const speaksInChat = (block: BlockView, linked: Readonly<{ [id: string]: BlockView }>): boolean =>
+  !isMachinery(block, linked) && !isScreenEvent(block) && landedScreenEvent(block, linked) === undefined
 
 /** Joined text of every model-authored assistant block, newest last — the
  * committed copies a streaming transient deduplicates against. Compare a
@@ -313,7 +333,7 @@ const resultTone = (status: string): Card["tone"] =>
 
 /** A surface-authored act (§7 screen ingress): the user already SAW it —
  * they performed it on the screen. Chat stays clean; trace shows the record. */
-export const isScreenEvent = (block: BlockView): boolean =>
+const isScreenEvent = (block: BlockView): boolean =>
   block.provenance.kind === "adapter" &&
   isObject(block.provenance.data) &&
   block.provenance.data["adapter"] === "screen"
@@ -383,17 +403,6 @@ const actsOf = (page: HeadPage): readonly Act[] => {
   return acts
 }
 
-/** A message part that IS an interface: the spec lane's self-declaration. */
-const specOfParts = (parts: JsonValue): Spec | undefined => {
-  if (!Array.isArray(parts)) return undefined
-  for (const part of parts) {
-    if (!isObject(part) || part["kind"] !== "json") continue
-    const spec = readSpec(part["value"] ?? null)
-    if (spec !== undefined) return spec
-  }
-  return undefined
-}
-
 /** The block a landing wrapper delivers, when it is a screen event: the
  * trajectory holds the machine's wrapper, the event stands linked behind
  * it — suppression must look through, or the wrapper re-renders the act. */
@@ -410,7 +419,7 @@ const landedScreenEvent = (
 
 /** A screen reference: text/html renders in the pane, never as a feed
  * tile — the pane auto-opens on a fresh screen and the header reopens it. */
-export const isScreenRef = (attachment: AttachmentRef): boolean => attachment.mediaType === SCREEN_MEDIA_TYPE
+const isScreenRef = (attachment: AttachmentRef): boolean => attachment.mediaType === SCREEN_MEDIA_TYPE
 
 /**
  * The screen a Head WEARS: the one its `screen/<head>` ref pins, and
@@ -432,20 +441,17 @@ export const faceOf = (page: HeadPage): AttachmentRef | undefined => {
  * and its linked blocks directly (tool results, deliveries, wrappers, the
  * queue), so it never depends on what the feed chooses to display.
  */
-/** A package manifest as the one attachment it is: the manifest block is
+/** A tree manifest as the one attachment it is: the manifest block is
  * the screen, its files are its body. The SAME reading walkParts uses —
  * two builders of this ref once let the face resolver see THROUGH a
  * manifest to its entry blob and open it naked: /blobs/<html> has no
- * directory, ./game.js died, and a live model repackaged a CORRECT
- * package three times fighting the glass's own bug. */
-const packageRefOf = (
+ * directory, ./game.js died, and a live model rebuilt a CORRECT
+ * tree three times fighting the glass's own bug. */
+const treeRef = (
   id: string,
-  block: BlockView,
+  held: NonNullable<ReturnType<typeof readTree>>,
   linked: Readonly<{ [id: string]: BlockView }>,
-): AttachmentRef | undefined => {
-  if (block.type !== "message" || !isObject(block.payload)) return undefined
-  const held = readPackage(block.payload as never)
-  if (held === undefined) return undefined
+): AttachmentRef => {
   const sizes = [...held.files.values()].map((file) => {
     const blob = linked[file]
     return isObject(blob?.payload) && typeof blob.payload["size"] === "number" ? blob.payload["size"] : 0
@@ -454,23 +460,41 @@ const packageRefOf = (
     block: id,
     mediaType: SCREEN_MEDIA_TYPE,
     size: sizes.reduce((total, size) => total + size, 0),
-    label: held.entry ?? `${String(held.files.size)} files`,
-    package: true,
+    label: screenEntryOf(held.files) ?? `${String(held.files.size)} files`,
+    tree: true,
   }
+}
+
+const treeRefOf = (
+  id: string,
+  block: BlockView,
+  linked: Readonly<{ [id: string]: BlockView }>,
+): AttachmentRef | undefined => {
+  if (block.type !== "message" || !isObject(block.payload)) return undefined
+  const held = readTree(block.payload as never)
+  if (held === undefined) return undefined
+  return treeRef(id, held, linked)
 }
 
 export const newestScreenOf = (page: HeadPage): AttachmentRef | undefined => {
   // ONE walk (page-scan.ts): a screen is found wherever it stands —
-  // behind a landing, inside a tool result, carried by a process record,
-  // or still waiting in the queue. A MANIFEST is the screen; the file
-  // blobs behind it are its body and never stand as screens of their own.
+  // behind a landing, in a message part, or still waiting in the queue.
+  // A MANIFEST is the screen; the file blobs behind it are its body and
+  // never stand as screens of their own. And TRANSPORT IS NOT DELIVERY:
+  // only a record carried by the author's own words (a user attachment,
+  // an assistant pin, a settled manifest) wears the face — a live tape
+  // watched an imported entry blob, carried only by its import's tool
+  // result, stand up as the newest screen, render naked without its
+  // siblings, and fire a false single-file fault at an author who was
+  // mid-delivery; the stale fault then talked the author into wrecking
+  // the correct tree it had already shipped.
   let found: AttachmentRef | undefined
   const bodies = new Set<string>()
-  for (const { id, block } of heldRecords(page)) {
-    const manifest = packageRefOf(id, block, page.linked)
-    if (manifest !== undefined) {
-      found = manifest
-      const held = readPackage(block.payload as never)!
+  for (const { id, block, carrier } of heldRecords(page)) {
+    if (carrier !== "user" && carrier !== "assistant") continue
+    const held = block.type === "message" && isObject(block.payload) ? readTree(block.payload as never) : undefined
+    if (held !== undefined) {
+      found = treeRef(id, held, page.linked)
       for (const file of held.files.values()) bodies.add(file)
       continue
     }
@@ -533,6 +557,201 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
   const revisions: { index: number; identity: string; at: number; spec: Spec }[] = []
   const acts = actsOf(page)
   let position = -1
+
+  /**
+   * ONE row construction for a chat message, wherever the record stands —
+   * landed on the trajectory or still waiting in the machine's queue. Two
+   * assemblies once meant two laws: the queue lane flattened parts and
+   * printed a card fence as naked JSON while the landed lane drew it, and
+   * the same message changed its face by landing. `pending` marks rows
+   * whose block the machine accepted but has not landed yet.
+   */
+  const renderMessage = (
+    block: BlockView,
+    payload: Readonly<{ [key: string]: JsonValue }>,
+    role: "user" | "assistant",
+    pending: boolean,
+  ): void => {
+    const flag = pending ? { pending: true as const } : {}
+    // CHAT IS WHAT THE USER AND THE MODEL SAID — and the question is
+    // whose WORDS a record carries, never who wrote the record down. The
+    // machine authors constantly: it CARRIES the user's message onto the
+    // trajectory (a landing holds nothing but a reference to it), and it
+    // also SPEAKS — a fault a page could not draw, the account of a pass
+    // that died. A live tape printed one of the latter raw into the
+    // transcript as if the user had typed a JSON object at their own
+    // machine; reading the law as "machine-authored is machinery" then
+    // took the user's own greeting out of their chat with it. So the test
+    // FOLLOWS THE CARRIAGE (speaksInChat): a record stands for the words
+    // it ultimately holds, and a landing that carries the machine's own
+    // report is that report. What the user must know reaches them as a
+    // notice.
+    if (mode === "chat" && !speaksInChat(block, page.linked)) return
+    if (mode === "chat" && role === "assistant" && block.provenance.kind !== "llm") return
+    // A screen event is an act the user performed ON the screen: the
+    // screen already shows it. Chat suppressed the record above
+    // (speaksInChat) — the raw event block and the machine wrapper that
+    // lands it alike; trace shows it as a muted card.
+    if (mode === "trace") {
+      const screenEvent = isScreenEvent(block) ? block : landedScreenEvent(block, page.linked)
+      if (screenEvent !== undefined) {
+        items.push({
+          kind: "card",
+          id: block.id,
+          title: "screen event",
+          tone: "muted",
+          body: clip(pretty((screenEvent.payload as { [k: string]: JsonValue })["parts"] ?? null), 400),
+          ...flag,
+        })
+        return
+      }
+    }
+    // The parts IN ORDER: a page written between two paragraphs stands
+    // between them, and its chip never floats to the top of the message.
+    const walked = walkParts(payload["parts"] ?? null, page.linked)
+    const extras = walked.flatMap((item) => (item.kind === "extra" ? [item.text] : []))
+    let carried = true
+    let drawn = 0
+    const bubble = (text: string): void => {
+      const own = carried ? extras : []
+      if (text === "" && own.length === 0) return
+      drawn += 1
+      items.push({
+        kind: "bubble",
+        id: carried ? block.id : `${block.id}:t${String(drawn)}`,
+        source: block.id,
+        role,
+        text,
+        extras: own,
+        ...flag,
+      })
+      carried = false
+    }
+    // An attachment never rides inside a bubble: consecutive ones gather
+    // into ONE files row, standing at their place among the words — the
+    // same order law a written page keeps.
+    let tiles: AttachmentRef[] = []
+    let fileRows = 0
+    const flushFiles = (): void => {
+      if (tiles.length === 0) return
+      fileRows += 1
+      items.push({
+        kind: "files",
+        id: `${block.id}:files${String(fileRows)}`,
+        source: block.id,
+        role,
+        items: tiles,
+        ...flag,
+      })
+      tiles = []
+    }
+    const screenRow = (id: string, view: Screen["view"]): void => {
+      items.push({
+        kind: "screen",
+        id: `${block.id}:${id}`,
+        source: block.id,
+        block: id,
+        ...(replacedPages.has(id) ? { superseded: true } : {}),
+        ...flag,
+        view,
+      })
+    }
+    // Pointing at a screen shows it; the envelope itself is machinery and
+    // never becomes chat text. One screen keeps one chip, so a pin of a
+    // block already in the feed adds no row.
+    const pinRow = (id: string): void => {
+      const referenced = page.linked[id]
+      if (referenced === undefined || referenced.type !== "blob" || pinnedScreens.has(id)) return
+      pinnedScreens.add(id)
+      screenRow(id, { kind: "page", item: attachmentOf(id, referenced, short(id)) })
+    }
+    let specRows = 0
+    const cardRow = (drawnSpec: Spec): void => {
+      // A revision stands at ITS OWN place: the feed is the record's
+      // projection, and a chat reads as a log — an interface that
+      // rewrites itself higher up hides what the user chose two steps
+      // ago and moves the action out of sight. `at` carries IDENTITY
+      // only: every revision of one card shares its block, so acts keep
+      // naming the same thing and the live revision keeps receiving
+      // them. Sibling cards of one message are distinct interfaces, not
+      // revisions of each other: each takes its own identity. Data is
+      // filled in the pass below, once the spans are known.
+      specRows += 1
+      const identity =
+        drawnSpec.at !== undefined && specIdentities.has(drawnSpec.at)
+          ? drawnSpec.at
+          : specRows === 1
+            ? block.id
+            : `${block.id}:${String(specRows)}`
+      specIdentities.add(identity)
+      revisions.push({ index: items.length, identity, at: position, spec: drawnSpec })
+      items.push({
+        kind: "screen",
+        id: `${block.id}:spec${specRows === 1 ? "" : String(specRows)}`,
+        source: block.id,
+        block: identity,
+        ...flag,
+        view: { kind: "spec", spec: drawnSpec, data: drawnSpec.data },
+      })
+    }
+    for (const item of walked) {
+      if (item.kind === "extra") continue
+      if (item.kind === "file" && !isScreenRef(item.ref)) {
+        tiles.push(item.ref)
+        continue
+      }
+      flushFiles()
+      if (item.kind === "file") {
+        pinnedScreens.add(item.ref.block)
+        screenRow(item.ref.block, { kind: "page", item: item.ref })
+        continue
+      }
+      // A json part that IS an interface takes its face here — the same
+      // three faces a written envelope takes below, through the one
+      // reader. A patch draws no row: what it changes is the card it
+      // names, and the fold below has it already.
+      if (item.kind === "written") {
+        if (item.written.kind === "spec") cardRow(item.written.spec)
+        else if (item.written.kind === "pin") pinRow(item.written.block)
+        continue
+      }
+      // ONE reading for both projections (message-view.ts readMessage):
+      // words, interface, words — in the order the model wrote them.
+      for (const segment of readMessage(item.text).segments) {
+        if (segment.kind === "unreadable") {
+          // What the model meant to draw and the surface could not read.
+          // Its source is machinery and never becomes chat text; the row
+          // says plainly that something was meant to stand here.
+          drawn += 1
+          items.push({
+            kind: "card",
+            id: `${block.id}:unreadable${String(drawn)}`,
+            source: block.id,
+            title: "interface",
+            tone: "muted",
+            body: "could not be read — the machine reported it to its author",
+            ...flag,
+          })
+        } else if (segment.kind === "text") bubble(segment.text)
+        // A page fence in a SETTLED record is an authored fence that never
+        // went through the machine's settlement (the model's own fences
+        // leave as bytes before landing): the words are the author's and
+        // stay visible as words — a reader is total, and a segment with
+        // no branch is a datum silently dropped from the chat.
+        else if (segment.kind === "page") bubble(segment.html)
+        // A write into a card that already stands draws NO row: what it
+        // changes is that card, and the fold below has it already.
+        else if (segment.kind === "patch") continue
+        else if (segment.kind === "card") cardRow(segment.spec)
+        else if (segment.kind === "pin") pinRow(segment.block)
+      }
+    }
+    flushFiles()
+    // Nothing was drawn to carry them: the extras still belong to this
+    // block, and a message never loses its own content.
+    if (carried) bubble("")
+  }
+
   for (const block of page.trajectory) {
     position += 1
     if (block.type !== "message") {
@@ -546,173 +765,19 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
     const role = payload["role"]
 
     if (role === "user" || role === "assistant") {
-      // CHAT IS WHAT THE USER AND THE MODEL SAID — and the question is
-      // whose WORDS a record carries, never who wrote the record down. The
-      // machine authors constantly: it CARRIES the user's message onto the
-      // trajectory (a landing holds nothing but a reference to it), and it
-      // also SPEAKS — a fault a page could not draw, the account of a pass
-      // that died. A live tape printed one of the latter raw into the
-      // transcript as if the user had typed a JSON object at their own
-      // machine; reading the law as "machine-authored is machinery" then
-      // took the user's own greeting out of their chat with it. So the test
-      // FOLLOWS THE CARRIAGE: a record stands for the words it ultimately
-      // holds, and a landing that carries the machine's own report is that
-      // report — which is how the same JSON came back a second time, one
-      // wrapper deeper. What the user must know reaches them as a notice.
-      if (mode === "chat" && isMachinery(block, page.linked)) continue
-      if (mode === "chat" && role === "assistant" && block.provenance.kind !== "llm") continue
-      // A screen event is an act the user performed ON the screen: the
-      // screen already shows it. Chat suppresses the record — the raw event
-      // block and the machine wrapper that lands it alike; trace keeps it.
-      const screenEvent = isScreenEvent(block) ? block : landedScreenEvent(block, page.linked)
-      if (screenEvent !== undefined) {
-        if (mode === "trace") {
-          items.push({
-            kind: "card",
-            id: block.id,
-            title: "screen event",
-            tone: "muted",
-            body: clip(pretty((screenEvent.payload as { [k: string]: JsonValue })["parts"] ?? null), 400),
-          })
-        }
-        continue
-      }
-      // A JSON part that IS an interface (the road a tool result takes;
-      // a model authors its spec in text, read below).
-      const spec = specOfParts(payload["parts"] ?? null)
-      // The parts IN ORDER: a page written between two paragraphs stands
-      // between them, and its chip never floats to the top of the message.
-      const walked = walkParts(payload["parts"] ?? null, page.linked)
-      const extras = walked.flatMap((item) => (item.kind === "extra" ? [item.text] : []))
-      let carried = true
-      let drawn = 0
-      const bubble = (text: string): void => {
-        const own = carried ? extras : []
-        if (text === "" && own.length === 0) return
-        drawn += 1
-        items.push({
-          kind: "bubble",
-          id: carried ? block.id : `${block.id}:t${String(drawn)}`,
-          source: block.id,
-          role,
-          text,
-          extras: own,
-        })
-        carried = false
-      }
-      // An attachment never rides inside a bubble: consecutive ones gather
-      // into ONE files row, standing at their place among the words — the
-      // same order law a written page keeps.
-      let tiles: AttachmentRef[] = []
-      let fileRows = 0
-      const flushFiles = (): void => {
-        if (tiles.length === 0) return
-        fileRows += 1
-        items.push({ kind: "files", id: `${block.id}:files${String(fileRows)}`, source: block.id, role, items: tiles })
-        tiles = []
-      }
-      const screenRow = (id: string, view: Screen["view"]): void => {
-        items.push({
-          kind: "screen",
-          id: `${block.id}:${id}`,
-          source: block.id,
-          block: id,
-          ...(replacedPages.has(id) ? { superseded: true } : {}),
-          view,
-        })
-      }
-      const cardRow = (drawnSpec: Spec): void => {
-        // A revision stands at ITS OWN place: the feed is the record's
-        // projection, and a chat reads as a log — an interface that
-        // rewrites itself higher up hides what the user chose two steps
-        // ago and moves the action out of sight. `at` carries IDENTITY
-        // only: every revision of one card shares its block, so acts keep
-        // naming the same thing and the live revision keeps receiving
-        // them. Data is filled in the pass below, once the spans are known.
-        const identity = drawnSpec.at !== undefined && specIdentities.has(drawnSpec.at) ? drawnSpec.at : block.id
-        specIdentities.add(identity)
-        revisions.push({ index: items.length, identity, at: position, spec: drawnSpec })
-        items.push({
-          kind: "screen",
-          id: `${block.id}:spec`,
-          source: block.id,
-          block: identity,
-          view: { kind: "spec", spec: drawnSpec, data: drawnSpec.data },
-        })
-      }
-      for (const item of walked) {
-        if (item.kind === "extra") continue
-        if (item.kind === "file" && !isScreenRef(item.ref)) {
-          tiles.push(item.ref)
-          continue
-        }
-        flushFiles()
-        if (item.kind === "file") {
-          pinnedScreens.add(item.ref.block)
-          screenRow(item.ref.block, { kind: "page", item: item.ref })
-          continue
-        }
-        // ONE reading for both projections (spec.ts readMessage): words,
-        // interface, words — in the order the model wrote them.
-        if (spec !== undefined) {
-          bubble(item.text)
-          continue
-        }
-        for (const segment of readMessage(item.text).segments) {
-          if (segment.kind === "unreadable") {
-            // What the model meant to draw and the surface could not read.
-            // Its source is machinery and never becomes chat text; the row
-            // says plainly that something was meant to stand here.
-            drawn += 1
-            items.push({
-              kind: "card",
-              id: `${block.id}:unreadable${String(drawn)}`,
-              source: block.id,
-              title: "interface",
-              tone: "muted",
-              body: "could not be read — the machine reported it to its author",
-            })
-          } else if (segment.kind === "text") bubble(segment.text)
-          // A write into a card that already stands draws NO row: what it
-          // changes is that card, and the fold below has it already.
-          else if (segment.kind === "patch") continue
-          else if (segment.kind === "card") cardRow(segment.spec)
-          else if (segment.kind === "pin") {
-            // Pointing at a screen shows it; the envelope itself is
-            // machinery and never becomes chat text. One screen keeps one
-            // chip, so a pin of a block already in the feed adds no row.
-            const referenced = page.linked[segment.block]
-            if (referenced === undefined || referenced.type !== "blob" || pinnedScreens.has(segment.block)) continue
-            pinnedScreens.add(segment.block)
-            screenRow(segment.block, { kind: "page", item: attachmentOf(segment.block, referenced, short(segment.block)) })
-          }
-        }
-      }
-      flushFiles()
-      // Nothing was drawn to carry them: the extras still belong to this
-      // block, and a message never loses its own content.
-      if (carried) bubble("")
-      if (spec !== undefined) cardRow(spec)
+      renderMessage(block, payload, role, false)
       continue
     }
     // Agent artifacts surface in every mode: bytes are content, unlike the
-    // call machinery around them.
+    // call machinery around them. TRANSPORT IS NOT DELIVERY here too: a
+    // tool result's html cargo is a FILE that arrived, never a screen row
+    // — the same carrier law newestScreenOf reads. The pane and the chip
+    // come when the author's own words deliver it (a pin, a fence, a
+    // settled tree); until then the tile keeps it reachable by hand.
     if (role === "tool_result" && typeof payload["call"] === "string") {
       const artifacts = resultAttachments(payload, page.linked, callFile.get(payload["call"]))
-      for (const screen of artifacts.filter(isScreenRef)) {
-        pinnedScreens.add(screen.block)
-        items.push({
-          kind: "screen",
-          id: `${block.id}:${screen.block}`,
-          source: block.id,
-          block: screen.block,
-          ...(replacedPages.has(screen.block) ? { superseded: true } : {}),
-          view: { kind: "page", item: screen },
-        })
-      }
-      const files = artifacts.filter((artifact) => !isScreenRef(artifact))
-      if (files.length > 0) {
-        items.push({ kind: "files", id: `${block.id}:files`, source: block.id, role: "assistant", items: files })
+      if (artifacts.length > 0) {
+        items.push({ kind: "files", id: `${block.id}:files`, source: block.id, role: "assistant", items: artifacts })
       }
     }
     if (mode !== "trace") continue
@@ -755,6 +820,19 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
       })
     }
   }
+  // THE MACHINE'S QUEUE, same construction: inputs it accepted but has
+  // not landed yet render as pending rows from the machine's own state,
+  // so a reload mid-Step never hides what the user already said. The
+  // clock continues the trajectory's, matching page-scan's — queued acts
+  // fold after every landed one.
+  for (const id of page.head.inputQueue) {
+    position += 1
+    const block = page.linked[id]
+    if (block === undefined || block.type !== "message" || !isObject(block.payload)) continue
+    if (block.payload["role"] !== "user") continue
+    renderMessage(block, block.payload, "user", true)
+  }
+
   // Each revision folds the acts it received WHILE IT WAS LIVE: the next
   // revision of the same card ends its span. So a replaced card keeps
   // showing what stood there, and a fresh revision — the model starting
