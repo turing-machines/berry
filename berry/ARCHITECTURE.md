@@ -56,6 +56,7 @@ type ToolName = Opaque<string, "ToolName">
 type BindingKey = Opaque<string, "BindingKey">
 type BlockType = Opaque<string, "BlockType">
 type ProcessId = Opaque<string, "ProcessId">
+type KeyName = Opaque<string, "KeyName">
 type Bytes = Uint8Array
 
 type JsonValue =
@@ -184,14 +185,13 @@ type ProcessRecord =
    tip at `parents[0]`; a `process` block has its launching `tool_call`
    there.
 2. `parents[1..]` are operation-required attachments in contract order,
-   then payload-codec-ordered references. Additional parents never
-   import bindings.
+   then payload-codec-ordered references.
 3. Ordered parents are distinct; the constructor skips exact duplicate
    IDs only — no reachability search, no transitive minimization, and
    admission validates but never rewrites the list.
-4. Every parent exists in the StepView or earlier in the same
-   topologically ordered commit. Self, forward and missing parents are
-   invalid.
+4. Every parent exists in the store before the commit or earlier in the
+   same topologically ordered commit. Self, forward and missing parents
+   are invalid.
 5. `BlockId` hashes the block domain tag, codec version, type, payload,
    provenance and ordered parents. `BlobId` hashes the blob domain tag,
    codec version and bytes.
@@ -208,6 +208,16 @@ type ProcessRecord =
 ## 5 Store
 
 ```ts
+type HeadChange = Readonly<{
+  name: HeadName
+  expect: Readonly<{ tip: BlockId; epoch: number }> | null
+  tip: BlockId
+  epoch: number
+  status: "open" | "closed"
+  dequeued: number
+  enqueued: readonly BlockId[]
+}>
+
 type RecordCommit = Readonly<{
   blocks: readonly Block[]
   applyRefs: readonly BlockId[]
@@ -233,6 +243,10 @@ interface BlobStore {
    one atomic commit; a conflicting commit fails without partial effect.
 2. One commit carries at most one applied ref per name and one composed
    HeadChange per Head — intra-commit mutation order is never implicit.
+   A HeadChange asserts `expect` (null asserts creation), then sets
+   tip, epoch and status, drops the first `dequeued` queued entries and
+   appends `enqueued`; the store applies it whole or fails the commit,
+   and transition legality stays the Head aggregate's (§6.1).
 3. A repeated BlockId or BlobId is accepted only for identical canonical
    bytes; a mismatch is a collision fault; re-admission is idempotent
    and creates no second occurrence; stores retain and return no mutable
@@ -306,7 +320,8 @@ type HeadState = Readonly<{
    messaging protocols build above the queue, not inside it.
 6. Fork creates a new Head at an existing block. Head names are durable
    identities and are never reused, even after close — Ref is the
-   movable name, Head is not.
+   movable name, Head is not. A machine-minted HeadName derives from
+   the minting call's BlockId — no stored map.
 7. Close is one commit: epoch increments, status closes, and unfinished
    committed calls terminalize. A self-`sys_close` commits its own
    success there and terminalizes only the others. A Head owning an
@@ -318,7 +333,7 @@ type HeadState = Readonly<{
 ## 7 Input
 
 ```text
-send(from: HeadName, to: HeadName, address: BlockAddress)
+send(to: HeadName, address: BlockAddress)
 interrupt(head: HeadName, cause?: BlockId)
 ```
 
@@ -345,11 +360,9 @@ interrupt(head: HeadName, cause?: BlockId)
    includes the message next Step. The contract is ordered asynchronous
    delivery, not real-time scheduling. Channels, topics, request/reply,
    routing and actors are compositions of Heads, blocks and `send`.
-6. Accepted input is answered input: a Step that dies on a transient
-   error with a non-empty queue arms a retry whose delay doubles while
-   failures continue and resets on the first settlement; a failure with
-   nothing queued is reported and stays quiet. (Otherwise the machine
-   reports itself idle while an accepted input is never answered.)
+6. Accepted input is answered input: a failed Step with a debt owed
+   climbs the failure ladder (§10.13), so no accepted input is ever
+   silently abandoned while the machine reports itself idle.
 7. `interrupt` is Machine ingress, not a systool: epoch increments, the
    active Step's AbortSignal fires, an optional cause enqueues —
    atomically with the fence when the cause block already exists. No
@@ -360,14 +373,12 @@ interrupt(head: HeadName, cause?: BlockId)
 8. Repeated interrupts safely fence older work; queue order stays
    stable; every non-null cause is a distinct delivery and deduplication
    belongs to the source.
-9. Aborted streaming output is discarded and can never later appear as a
-   completed answer.
-10. Fencing precedes terminalization: an interrupted call that provably
-    crossed no external boundary settles `cancelled`; one that may have
-    touched Computer settles `indeterminate`; recovery applies the same
-    rule after a crash. No committed call is stranded behind newer
-    blocks.
-11. The Step signal propagates to its LLM call, user tools and
+9. Fencing precedes terminalization: an interrupted call that provably
+   crossed no external boundary settles `cancelled`; one that may have
+   touched Computer settles `indeterminate`; recovery applies the same
+   rule after a crash. No committed call is stranded behind newer
+   blocks.
+10. The Step signal propagates to its LLM call, user tools and
     process-progress waits. A persistent session outlives it: cancelling
     a Computer-backed tool requests a stop while the drain continues to
     exit. Closing a Head and stopping a process stay the separate
@@ -387,8 +398,9 @@ type RefState = Readonly<{ name: RefName; block: BlockId
 ```
 
 1. `{ block }` pins an exact block; `{ ref }` follows committed
-   RefState; a head name is never a BlockAddress. `resolveBlock` and
-   `readHead` stay separate APIs; there is no universal string resolver.
+   RefState; a head name is never a BlockAddress (§2.7). `resolveBlock`
+   and `readHead` stay separate APIs; there is no universal string
+   resolver.
 2. StepView is the captured RecordSnapshot plus this Step's settled
    facts, earlier blocks of the current commit, and the narrow
    predictions defined by call admission. Predictions — a `sys_ref`
@@ -472,18 +484,31 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    The call/result pair that established the current boundary is
    excluded too — setting a boundary never becomes the only visible
    content above it.
-9. Window never splits a tool exchange: a size boundary that would show
-   a result without its call moves back to the call; an explicit
-   boundary that splits the pair faults; one exchange that cannot fit
-   faults composition and demands compaction rather than emitting an
-   invalid context.
-10. A binding affects the next Step; it cannot modify a running request.
+9. The Window is the first-parent history from the captured tip back to
+   the nearer of the `window/after` boundary and a composition-fixed
+   size budget; the size boundary lands only where §9.10 permits.
+   Machine only bounds — condensing what fell out is content's business
+   (§21 Compaction), never the core's.
+10. Window never splits a tool exchange: a size boundary that would
+    show a result without its call moves back to the call; an explicit
+    boundary that splits the pair faults; one exchange that cannot fit
+    faults composition and demands compaction rather than emitting an
+    invalid context.
+11. A binding affects the next Step; it cannot modify a running request.
 
 ## 10 LLM
 
 ```ts
 type ModelRef = Readonly<{ provider: string; model: string }>
 type LlmConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
+
+type LlmEvent =
+  | Readonly<{ kind: "text"; delta: string }>
+  | Readonly<{ kind: "reasoning"; volume: number }>
+  | Readonly<{ kind: "call"; index: number; tool: string
+               inputDelta: string }>
+  | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
+  | Readonly<{ kind: "end"; carry: JsonValue | null }>
 
 interface Llm {
   generate(config: LlmConfig, context: LlmContext,
@@ -502,9 +527,13 @@ Berry's native Step; Computer is an external execution environment. They
 are not one shared execution abstraction.
 
 1. The port streams because text, audio, tool fragments and media share
-   no one response shape. ACI folds the ordered provider-neutral events;
-   Machine persists transient bytes blob-first (§5.9); no LLM adapter
-   writes a store.
+   no one response shape, and `LlmEvent` is the whole alphabet: text
+   deltas, cumulative reasoning volume, call fragments correlated by
+   index, complete media units, and one terminal `end` bearing the
+   continuation carry (§10.15) or null. Faults are thrown, never
+   events. ACI folds the ordered provider-neutral events; Machine
+   persists transient bytes blob-first (§5.9); no LLM adapter writes a
+   store.
 2. Stored parts carry pins only. ACI projects a referenced message
    through its ordered parts, a blob as descriptor or materialized
    media, and any other block as a canonical structured view. A
@@ -529,7 +558,11 @@ are not one shared execution abstraction.
    tip identity; runtime status (`generating`, `reasoning`, `tool`,
    `idle`) and structured runtime faults. Only Machine settles blocks;
    an interrupted stream is withdrawn by the surface; reconnecting
-   surfaces derive state from RecordStore.
+   surfaces derive state from RecordStore. Reads pair with the channel:
+   byte egress is Machine's one read-only outward door — addressed
+   blocks and blob bytes served to surfaces and composition components.
+   It grants no writes and no authority, and a Computer program
+   receives bytes only through its own pipes (§11.15).
 7. Machine mirrors the channel in a per-Head activity register — busy,
    phase, and the accumulated text of the running pass — so a surface
    that just connected reads the same truth a subscribed one
@@ -541,54 +574,66 @@ are not one shared execution abstraction.
    surface's own — scrubbed and capped, asserted on nobody's behalf;
    restart forgets it and surfaces re-announce, so no claim outlives its
    hardware and no catalog or component vocabulary is ever stored.
-9. Progress: while producing, the channel reports the words and the
-   bytes of a call being written — a model writing a file emits no text,
-   and the count is the one sign of life. While reasoning, it reports
-   volume on a heartbeat, never per token. Reasoning stays transient —
-   never a block, never screen text; its volume is the one fact that
-   tells deep work from a dead connection.
-10. Two walls, two owners. The configured deadline measures silence —
+9. One composed message order: the identity prefix (§17.8), then Prefix
+   entries in canonical key order (§9.7), then the SURFACES region
+   (§10.8), then Window messages oldest to newest ending with the
+   prepared landings, then the turn brief (§10.14). Nothing else enters
+   the composed messages; tools ride beside them as the filtered table
+   (§17.3); no adapter reorders any of it.
+10. Progress: while producing, the channel reports the words and the
+    bytes of a call being written — a model writing a file emits no
+    text, and the count is the one sign of life. While reasoning, it
+    reports volume on a heartbeat, never per token. Reasoning stays
+    transient — never a block, never screen text; its volume is the one
+    fact that tells deep work from a dead connection.
+11. Two walls, two owners. The configured deadline measures silence —
     every arriving chunk refreshes it, so length never kills healthy
-    work; only a stopped stream is `llm_timeout`, the wire's fault, and
-    may pass with a bare retry. Aliveness without output past its wall
-    is `llm_no_progress`, the window's fault: an unchanged rerun ends
-    identically by construction, so it skips the silent retry rung and
-    the machine teaches from the first strike. An outer abort is never
-    reported as a stall.
-11. A pass that produced nothing is unlawful on every Head: a quiescent
-    pass without an `assistant` block is a fault. The retry ladder
-    climbs only for a debt — queued input or a continuation Machine
-    itself asked for — remembered across attempts, because a fresh
-    scheduler loop holds no memory of its cause; a Head woken with
-    nothing owed stays quiet. Nothing empty reaches the record. The
-    first failure costs a silent doubling delay; a second over the same
-    window becomes ordinary input the next pass reads, carrying the one
-    act that can change it.
-12. The turn brief closes every window: one transient tail `system`
+    work; only a stopped stream is `llm_timeout`, the wire's fault.
+    Aliveness without output past its wall is `llm_no_progress`, the
+    window's fault. An outer abort is never reported as a stall; each
+    wall's consequence is its rung on the failure ladder (§10.13).
+12. A pass that produced nothing is unlawful on every Head: a quiescent
+    pass without an `assistant` block is a fault, and nothing empty
+    reaches the record.
+13. One failure ladder answers every failed pass. It climbs only for a
+    debt — queued input or a continuation Machine itself asked for —
+    remembered across attempts, because a fresh scheduler loop holds no
+    memory of its cause; a failure with nothing owed is reported once
+    and stays quiet, and the first settlement resets the ladder. The
+    rung is the class's: a wire fault — transport failure or
+    `llm_timeout` — retries silently with a doubling delay while
+    failures continue and never lands as input, because no act of the
+    window changes a dead wire; an empty pass (§10.12) costs one silent
+    doubling delay, and a second over the same unchanged window becomes
+    ordinary input the next pass reads, carrying the one act that can
+    change it; `llm_no_progress` skips the silent rung — an unchanged
+    rerun ends identically by construction — and lands as input from
+    the first strike.
+14. The turn brief closes every window: one transient tail `system`
     message stating which question this pass answers — input landed, or
     its own results returning — and what each ending performs: calls
     keep the work alive; words without a call put the Head to sleep, so
     an announced intention performs nothing. Machine judges no prose and
     infers no intent; it states only what it will itself do. Nothing of
     the brief settles.
-13. The continuation carry: an adapter ends a call-bearing stream by
+15. The continuation carry: an adapter ends a call-bearing stream by
     handing back the pass's reasoning as one opaque value in the
     provider's own structure. Machine keys it to the minted call IDs in
     runtime memory — never a block — and returns it when the window
-    recomposes. Bounded by the window horizon; restart forgets it;
-    absence is lawful and the model re-derives. (Without the carry, a
-    continuation re-derives at full cost the plan its own pass already
-    formed, and may contradict its own announced words.)
-14. A provider adapter reconstructs each pass as the one assistant
+    recomposes. Bounded by the Window extent (§9.9); restart forgets
+    it; absence is lawful and the model re-derives. (Without the carry,
+    a continuation re-derives at full cost the plan its own pass
+    already formed, and may contradict its own announced words.)
+16. A provider adapter reconstructs each pass as the one assistant
     message the provider saw — text, call batch and carry together,
     results following in call order. Berry BlockIds supply wire
     correlation; provider-minted IDs stay transient adapter state.
-15. The wire-to-record path transforms exactly twice — a stray reasoning
+17. The wire-to-record path transforms exactly twice — a stray reasoning
     marker scrubbed, the channel's opening newlines dropped — and after
     the adapter the fold is a fold. No ledger, mirror copy or repair
     layer: an account that can only agree is not a check; the evidence
     is the raw trace and the record.
-16. `llm/config` selects only a composition-admitted model; it can mint
+18. `llm/config` selects only a composition-admitted model; it can mint
     no credentials, provider access or spending authority. The adapter
     owns authentication, wire format and quirks; they stop there.
 
@@ -668,34 +713,40 @@ interface ProcessBridge {
    inline; binary, oversized or undecoded bytes blob-first with the
    descriptor committed immediately before the referencing block in the
    same transaction. Byte artifacts wear the media type their launch
-   boundary declared — `stream`/`mediaType`/`mediaTypeFrom` in the call
-   input or descriptor, or `files`/`tree` framing where each unit names
-   its own path and type — defaulting to `application/octet-stream`; the
-   sink never sniffs content.
+   boundary declared — `stream` selects the process stream bearing the
+   typed bytes, `mediaType` states the type, `mediaTypeFrom` names the
+   call-input field whose string value supplies it, and `files`/`tree`
+   framing has each unit name its own path and type — defaulting to
+   `application/octet-stream`; the sink never sniffs content.
 8. A blob whose bytes are not a program — no `#!`, not ELF — never
    spawns; the fault states the bytes' own nature and the mending act.
 9. Persistent sessions: each process block, its new descriptors and one
    enqueue on the launching Head commit atomically; FIFO order is
-   observed order; landing wears the `user` role, never `system`;
-   process output never interrupts a Step by itself, though a driving
-   adapter may treat a frame as urgent and interrupt causelessly — the
-   queued block is not delivered twice. Another destination is a later
-   `sys_send`.
-10. Computer-backed user tools: bounded ordered process blocks, no Head.
+   observed order; landing follows §7.3; process output never
+   interrupts a Step by itself, though a driving adapter may treat a
+   frame as urgent and interrupt causelessly — the queued block is not
+   delivered twice. Another destination is a later `sys_send`.
+10. A tree manifest is one `message`: one JSON part holding a
+    path→index map, then ordered `block` parts pinning every file in
+    the DAG. The JSON values only index the parts — never disguised
+    BlockIds — so a tree is one address and cannot half-exist. One
+    codec, one reader, one writer, all Machine's; meaning belongs to
+    the consumer.
+11. Computer-backed user tools: bounded ordered process blocks, no Head.
     Text and JSON frames contribute their process blocks to the result
     `parts`; byte frames stand as blob descriptors directly. Under
     `files`, the successful result pairs every path with its block in an
     exact `files` field — nothing is retyped across the workspace seam.
-    Under `tree`, the files gather beneath one manifest (§21) and the
+    Under `tree`, the files gather beneath one manifest (§11.10) and the
     result carries its reference plus an exact `tree` field — a
     directory is one address, never N loose parts. A failed, cancelled
     or detached call keeps the loose parts: evidence never vanishes into
     a tree that was not completely delivered. The terminal process block
-    comes last; every process block also attaches as ordered audit
-    provenance, so projecting a blob never discards its stream origin. A
-    crash may leave harmless unattached blocks; an uncertain Computer
-    effect is never replayed.
-11. Detach: a Computer-backed call is a wait, not a leash. One that
+    comes last; every process block also attaches as an ordered
+    additional parent, so projecting a blob never discards its stream
+    origin. A crash may leave harmless unattached blocks; an uncertain
+    Computer effect is never replayed.
+12. Detach: a Computer-backed call is a wait, not a leash. One that
     outlives its composition wall budget (`toolProcessBudgetMs`)
     detaches — the same session and drain switch to persistent per-frame
     delivery, the call settles `ok` with the output so far plus
@@ -704,19 +755,19 @@ interface ProcessBridge {
     nothing hangs — this is the one mechanism a daemon is born from. An
     interrupt requested before the budget keeps its meaning and the call
     settles from its true recorded end.
-12. Restart performs no reattachment: every unrecoverable active session
+13. Restart performs no reattachment: every unrecoverable active session
     receives one terminal `lost` record and an unfinished
     Computer-backed call terminalizes `indeterminate`. `lost` records
     uncertainty; it never proves termination.
-13. Driving-adapter bytes follow the same blob-first rule and may
+14. Driving-adapter bytes follow the same blob-first rule and may
     enqueue directly — no session, no synthesized call; no adapter
     writes a store, and data admission needs no LLM operation.
-14. Pipe materialization is narrow: a blob becomes its raw bytes; a
+15. Pipe materialization is narrow: a blob becomes its raw bytes; a
     message with exactly one text or JSON part becomes UTF-8 or
     canonical JSON; a single `block` part becomes bytes only when it
     targets a blob. Everything else faults — never joined, never
     coerced.
-15. Provider credentials and environment secrets are supplied by
+16. Provider credentials and environment secrets are supplied by
     composition; their values are never blocks, and no systool reaches
     them.
 
@@ -726,8 +777,8 @@ A generated interface is content, not a machine concept.
 
 1. Two lanes, one law. A `text/html` blob is a **screen**: capable
    surfaces render it live in a sandbox where absolute blob addresses
-   resolve through byte egress; it carries no workspace, so its assets
-   are addressed blocks, inlined bytes or data URLs. A message whose
+   resolve through byte egress (§10.6); it carries no workspace, so its
+   assets are addressed blocks, inlined bytes or data URLs. A message whose
    JSON part is a component spec is a screen too, drawn as a card at
    that message's place from the surface's own catalog; its identity is
    its block and its state is a fold of the acts landed for it — never
@@ -770,9 +821,10 @@ tool_call, tool_result, custom block     -> not directly executable
    entry is the standing prompt, both names are stated vocabulary at the
    point of use, and the creation site never enters Window. A supplied
    input becomes the first queued input. Creation alone schedules
-   nothing: a Head steps only while input is queued, so an entry prompt
-   without a question never improvises from an empty window. Its own
-   later bindings may shadow inherited ones.
+   nothing: a Head steps only for a debt (§10.13), and a newborn Head
+   can owe only queued input, so an entry prompt without a question
+   never improvises from an empty window. Its own later bindings may
+   shadow inherited ones.
 4. HeadState carries no entry or boundary field: the internal pairs are
    the sole sources, admitted under the same contracts as every later
    `sys_bind`. The entry address follows a Ref only during admission;
@@ -781,6 +833,15 @@ tool_call, tool_result, custom block     -> not directly executable
 ## 14 Calls
 
 ```ts
+type SystoolContract = Readonly<{
+  name: ToolName
+  description: string
+  input: JsonValue
+  pins: readonly string[]
+  success: string
+  requires: string | null
+}>
+
 type ToolEntry =
   | Readonly<{ kind: "user"; descriptor: JsonValue; at: BlockAddress }>
   | Readonly<{ kind: "sys"; contract: SystoolContract }>
@@ -792,15 +853,20 @@ type ToolEntry =
    object without a top-level `name`; the `sys_*` namespace is reserved.
    A descriptor is the LLM-facing description and input schema plus
    launch-boundary declarations (`stream`, `mediaType`, `mediaTypeFrom`,
-   `visibility`) — it selects no engine and grants nothing.
+   `files`, `tree` — §11.7) — it selects no engine and grants nothing.
+   A SystoolContract is the serializable same: description, input
+   schema, the pinned-input fields admission resolves into `targets`,
+   the exact success field (§15) and the required composition
+   capability (§19.6); handlers live only in the SystoolTable (§17.3).
 2. The `tool_call` BlockId is the sole call identity; provider call IDs
    are adapter correlation data, never a second machine identity.
 3. Visibility is not authority. Composition supplies the capability set,
    immutable for one Machine lifetime, so declaration and dispatch can
    never observe different grants; bindings hide or expose only granted
-   systools; no content — descriptor, blob or reserved key — mints
-   Computer, storage or process authority. The projected table is
-   always the capability intersection.
+   systools, and an unbound systool is granted yet unprojected — the
+   projected table is exactly the granted set intersected with the
+   bound one. No content — descriptor, blob or reserved key — mints
+   Computer, storage or process authority.
 4. User-tool admission resolves the address once against the StepView,
    pins it as the `implementation` target and derives its §13 route;
    projection omits an ungranted route; dispatch consumes the pin and
@@ -851,24 +917,25 @@ type ToolEntry =
     `assistant` block with no new calls completes the invocation; the
     result holds one pinned reference to that block and merges the
     callee tip as its second parent — the only merge in the machine. A
-    quiescent pass without an assistant block is a fault (§10.11).
-12. The temporary HeadName derives from the call BlockId — no stored
-    map; it closes atomically with the caller's terminal result and is
-    never reused. Cancelling or terminalizing the call closes it too, so
-    no callee outlives its caller's terminal result; its persistent
-    processes reach `exit` or `lost` first.
+    quiescent pass without an assistant block is a fault (§10.12).
+12. The temporary HeadName derives from the call BlockId (§6.6); it
+    closes atomically with the caller's terminal result. Cancelling or
+    terminalizing the call closes it too, so no callee outlives its
+    caller's terminal result; its persistent processes reach `exit` or
+    `lost` first.
 13. Computer callee: no Head. The input is written once as canonical
     JSON and stdin closes; only `code: 0, signal: null` succeeds; parts
-    preserve output order (§11.10); every other exit faults with the
+    preserve output order (§11.11); every other exit faults with the
     same projection; referenced output attaches as parents — no merge.
 14. A program that must outlive one invocation is `sys_exec`, not a user
-    tool; a tool that overruns detaches (§11.11).
+    tool; a tool that overruns detaches (§11.12).
 15. Recovery: a `tool_call` is a durable request with at most one
     contract-valid terminal result on its invoking first-parent path —
-    the store rejects a second. An operation starts only after its
-    canonical call commits; recovery consumes the pins, never current
-    Refs; internal store changes commit with their exact result, so
-    neither repeats alone; imported alternative results stay inert.
+    the store rejects a second (§5.7). An operation starts only after
+    its canonical call commits; recovery consumes the pins, never
+    current Refs; internal store changes commit with their exact
+    result, so neither repeats alone; imported alternative results stay
+    inert.
     Computer effects cannot couple to the commit: a crash between effect
     and result records `indeterminate`, replay requires adapter
     reconciliation (a launch retries only when the ProcessId
@@ -911,9 +978,9 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    ordered MessagePart list, `head`/`closed` HeadNames,
    `process`/`stopped` ProcessIds, `enqueued` an Enqueued value claiming
    no consumption, `written` the accepted byte count equal to the full
-   materialized length. A Ref update is exactly two blocks on the
-   trajectory — call and result; an `assistant` block beside them is
-   content, never another copy of the operation.
+   materialized length. A Ref update stays the two blocks of §8.4; an
+   `assistant` block beside them is content, never another copy of the
+   operation.
 2. Every accepted BlockAddress resolves during admission into `targets`;
    handlers and recovery consume the pins and never re-resolve. The
    omitted-`at` default — the same-Step `assistant` block — pins by the
@@ -925,8 +992,8 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    different domains, not a read/write pair over shared memory.
 4. `sys_ref` and `sys_bind`: §8 and §9 own their transition semantics.
 5. `sys_run` and `sys_exec`: §13 owns projection and birth. With `name`
-   omitted, the HeadName derives from the call BlockId; creation and
-   result commit atomically, so recovery never repeats one alone.
+   omitted, the HeadName derives from the call BlockId (§6.6); creation
+   and result commit atomically, so recovery never repeats one alone.
 6. `sys_stdin` writes data and never signals EOF — shutdown is the one
    lifecycle operation, not a second pipe control. Bytes that may have
    crossed the boundary settle `indeterminate`, never partial success.
@@ -978,7 +1045,7 @@ sys_sign(at?: BlockAddress, key?: KeyName)
    an unverifiable signature is unrepresentable in a committed result.
    There is no signature block type: a foreign signature arrives as
    ordinary content carrying the same value, and one pure reader
-   verifies it wherever it stands (§21).
+   verifies it wherever it stands.
 5. Signing crosses no external boundary: recovery recomputes instead of
    recording `indeterminate`, and interruption cancels cleanly. A
    composition without signing keys simply lacks the entry — a machine
@@ -1009,10 +1076,10 @@ are its own.
    part beside the composer hiding one decision; parts re-enter only
    through a passed callback, never by importing the composer.
 3. There is no durable landed-but-not-generated state: queued inputs are
-   consumed only by a valid settlement commit. Empty, invalid, aborted
-   or faulted output commits nothing, leaves inputs queued and puts the
-   Head idle — retried only by the debt ladder (§10.11), explicit
-   scheduling or recovery, never a busy loop.
+   consumed only by a valid settlement commit. Empty, invalid or faulted
+   output — and an aborted stream (§1.4) — commits nothing, leaves
+   inputs queued and puts the Head idle, retried only by the failure
+   ladder (§10.13), explicit scheduling or recovery, never a busy loop.
 4. Scheduler failures emit structured runtime faults before the `idle`
    notification — never swallowed as apparent work.
 5. Recovery schedules an open Head whose last committed result answers
@@ -1077,7 +1144,7 @@ the environment, not defects to instruct away.
    shapes those priors produce: admission reads the natural shapes,
    stores only the canonical record, and the ack states the canonical
    reading — the canon is taught by success, not fault. Provider wire
-   normalization (§10.15) is the same law at the provider boundary.
+   normalization (§10.17) is the same law at the provider boundary.
 2. Each charitable reading is an enumerated law pinned by a transcript
    witness, never an ad-hoc guess: a value-embedded address on a
    reserved binding key lifts to `at`; an `{at: …}` husk around a
@@ -1175,7 +1242,8 @@ no layer speaks.
    ```
 
    Paths deterministically derive binding and tool names — files repeat
-   neither. Instructions map to `prefix/<path>`.
+   neither. `identity.md` is the boot identity message (§19.1);
+   instructions map to `prefix/<path>`.
    `schema.json` is exactly the stored descriptor, read by the same one
    reader as a live binding, so the seed door and the binding door
    cannot drift; `main` becomes the addressed implementation. Traversal
@@ -1257,16 +1325,14 @@ Head plus future input (§13.3). **Multi-agent** — several such Heads;
 `sys_send` addresses blocks between them; combine the returns. No core
 type exists for either.
 
-**File tree** — one manifest message: a JSON path→index map followed by
-ordered `block` parts. The parts pin every file in the DAG; the JSON
-values only index the parts — never disguised BlockIds — so a tree is
-one address and cannot half-exist. A new version is a new manifest
-reusing unchanged blocks; moving a Ref changes what a name shows with no
-bytes rewritten. One codec, one reader, one writer; meaning belongs to
-the consumer (a screen origin, a skills bundle, a materialized
-directory). Into the graph: a `files`-framed tool settles as one minted
-tree (§11.10). Out: a program materializes a tree through the tree
-listing and byte egress, the block remaining the source of truth.
+**File tree** — the manifest codec is core law (§11.10); sufficiency is
+its use. A new version is a new manifest reusing unchanged blocks;
+moving a Ref changes what a name shows with no bytes rewritten; a
+screen origin, a skills bundle and a materialized directory are the
+same one address read by different consumers. Into the graph: a
+`files`-framed tool settles as one minted tree (§11.11). Out: a program
+materializes a tree through egress-fed pipes (§10.6, §11.15), the
+blocks remaining the source of truth.
 
 **Agent Skills** — a bundle is a file tree; `SKILL.md` a message block.
 Progressive disclosure is composed projection: name + description bound
@@ -1294,21 +1360,17 @@ transient state. Several sessions are several Heads; no session entity.
 
 **Economy** — identity is a signature, and a signature is content. The
 machine's keypair is a composition capability (a secret, never a
-block); a public key is a block. A signature is one canonical value —
-`{over: BlockId, alg, key, sig}` — minted by `sys_sign` (§15) into its
-result, or arriving from another machine as ordinary content; because a
-BlockId hashes its parents, one signature over a tip attests the entire
-trajectory beneath it; verification is one pure reader over the value
-wherever it stands, and an imported signature is inert evidence like
-every import. A contract is a signed block whose
-acceptance pins it as a parent; value is a fold of signed transfer
-blocks — a balance is a derived projection, never stored state; escrow
-is another Head; global consensus, when needed, is an external system a
-Computer program talks to, while bilateral signed credit needs none; a
-timestamp is the signer's own claim, judged by the counterparty.
-Minting a signature is the one effect model output cannot perform —
-§15 holds the `sys_sign` contract. The core gains no currency,
-account, contract or identity type.
+block); a public key is a block. `sys_sign` (§15) mints the one
+canonical signature value into its result; the held contract owns its
+shape, its trajectory-attesting reach and the foreign-signature
+reading, and an imported signature is inert evidence like every
+import. A contract is a signed block whose acceptance pins it as a
+parent; value is a fold of signed transfer blocks — a balance is a
+derived projection, never stored state; escrow is another Head; global
+consensus, when needed, is an external system a Computer program talks
+to, while bilateral signed credit needs none; a timestamp is the
+signer's own claim, judged by the counterparty. The core gains no
+currency, account, contract or identity type.
 
 ## 22 Admission
 
