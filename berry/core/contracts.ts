@@ -1,0 +1,67 @@
+import type { JsonValue } from "./json.ts"
+import type { ToolName } from "./names.ts"
+import { toolNameFrom } from "./names.ts"
+
+/**
+ * The serializable systool contract (§14.1): the LLM-facing description and
+ * input schema, the pinned-input fields admission resolves into `targets`,
+ * the exact success field (§15) and the required composition capability
+ * (§19.6). Handlers live only in the SystoolTable (§17.3). Within one codec
+ * version a ToolName denotes one stable contract (§17.4).
+ */
+export type SystoolContract = Readonly<{
+  name: ToolName
+  description: string
+  input: JsonValue
+  pins: readonly string[]
+  success: string
+  requires: string | null
+}>
+
+const address = {
+  description: "a block address: { block: \"sha256:<hex>\" } pins exactly, { ref: \"<name>\" } follows the named ref",
+  type: "object",
+} as const
+
+/**
+ * Core owns the `sys_ref` and `sys_bind` contracts — the storage-native
+ * transitions it must validate and fold without importing ACI — including
+ * their canonical ToolNames (§17.5). Machine owns every other contract.
+ */
+export const SYS_REF = toolNameFrom("sys_ref")
+export const SYS_BIND = toolNameFrom("sys_bind")
+
+export const SYS_REF_CONTRACT: SystoolContract = {
+  name: SYS_REF,
+  description:
+    "Set or clear a durable movable name for a block. `at` omitted names this pass's assistant text; `at: null` clears the name.",
+  input: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "slash-separated ref name, e.g. code/search" },
+      at: { ...address, description: address.description + "; null clears" },
+    },
+    required: ["name"],
+  },
+  pins: ["at"],
+  success: "ref",
+  requires: null,
+}
+
+export const SYS_BIND_CONTRACT: SystoolContract = {
+  name: SYS_BIND,
+  description:
+    "Bind one trajectory-local key to a value and/or a block address. `value: null` clears the key. Later bindings shadow earlier ones on this trajectory.",
+  input: {
+    type: "object",
+    properties: {
+      key: { type: "string", description: "slash-separated binding key, e.g. prefix/task or tools/search" },
+      value: { description: "any JSON value; null clears" },
+      at: address,
+    },
+    required: ["key"],
+  },
+  pins: ["at"],
+  success: "binding",
+  requires: null,
+}

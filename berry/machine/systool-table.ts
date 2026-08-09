@@ -1,0 +1,206 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import type { ToolName } from "../core/names.ts"
+import { toolNameFrom } from "../core/names.ts"
+import type { BlockAddress } from "../core/address.ts"
+import type { SystoolContract } from "../core/contracts.ts"
+import { SYS_BIND_CONTRACT, SYS_REF_CONTRACT } from "../core/contracts.ts"
+import type { Binding, BindingView } from "../core/binding-view.ts"
+import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+
+const address = {
+  description: "a block address: { block: \"sha256:<hex>\" } pins exactly, { ref: \"<name>\" } follows the named ref",
+  type: "object",
+} as const
+
+/** The Computer capability name (§19.6): a table entry declares what it
+ * needs; composition exposes only entries whose requirements it supplies. */
+export const COMPUTER_CAPABILITY = "computer"
+
+const MACHINE_CONTRACTS: readonly SystoolContract[] = [
+  {
+    name: toolNameFrom("sys_read"),
+    description: "Read one addressed block. Returns exactly the pinned block, never a trajectory walk.",
+    input: { type: "object", properties: { at: address }, required: ["at"] },
+    pins: ["at"],
+    success: "parts",
+    requires: null,
+  },
+  {
+    name: toolNameFrom("sys_run"),
+    description:
+      "Start an LLM entry on a new Head: the addressed block becomes its standing prompt, the optional input its first question.",
+    input: {
+      type: "object",
+      properties: {
+        at: address,
+        input: { ...address, description: "optional first input for the new Head" },
+        name: { type: "string", description: "optional durable head name" },
+      },
+      required: ["at"],
+    },
+    pins: ["at", "input"],
+    success: "head",
+    requires: null,
+  },
+  {
+    name: toolNameFrom("sys_exec"),
+    description: "Start the addressed program bytes in Computer. Output lands on this Head as process records.",
+    input: {
+      type: "object",
+      properties: {
+        at: address,
+        args: { type: "array", items: { type: "string" }, description: "program arguments" },
+      },
+      required: ["at"],
+    },
+    pins: ["at"],
+    success: "process",
+    requires: COMPUTER_CAPABILITY,
+  },
+  {
+    name: toolNameFrom("sys_send"),
+    description: "Enqueue one addressed block on an open Head. `at` omitted sends this pass's assistant text.",
+    input: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "target head name" },
+        at: address,
+      },
+      required: ["to"],
+    },
+    pins: ["at"],
+    success: "enqueued",
+    requires: null,
+  },
+  {
+    name: toolNameFrom("sys_stdin"),
+    description: "Write the addressed bytes to a process stdin. Never signals EOF — sys_stop is the one shutdown.",
+    input: {
+      type: "object",
+      properties: {
+        process: { type: "string", description: "the process id" },
+        at: address,
+      },
+      required: ["process"],
+    },
+    pins: ["at"],
+    success: "written",
+    requires: COMPUTER_CAPABILITY,
+  },
+  {
+    name: toolNameFrom("sys_close"),
+    description: "Close a Head. Its name never returns; queued inputs stay readable, never processed.",
+    input: { type: "object", properties: { head: { type: "string" } }, required: ["head"] },
+    pins: [],
+    success: "closed",
+    requires: null,
+  },
+  {
+    name: toolNameFrom("sys_stop"),
+    description: "Stop a Computer process: stdin closes, a grace period passes, then escalation; only the exit record proves termination.",
+    input: { type: "object", properties: { process: { type: "string" } }, required: ["process"] },
+    pins: [],
+    success: "stopped",
+    requires: COMPUTER_CAPABILITY,
+  },
+]
+
+/** One projected tool: a granted systool or a user declaration (§14.5). */
+export type ToolEntry =
+  | Readonly<{ kind: "user"; descriptor: JsonValue; at: BlockAddress }>
+  | Readonly<{ kind: "sys"; contract: SystoolContract }>
+
+export type ProjectedTool = Readonly<{ tool: ToolName; entry: ToolEntry }>
+
+export type ToolProjection = Readonly<{
+  tools: readonly ProjectedTool[]
+  /** Deterministic context notices (§14.5): one malformed optional
+   * projection never blocks Window or the remaining tools. */
+  notices: readonly Fault[]
+}>
+
+/**
+ * SystoolTable (§17.3): Machine's immutable ToolName → contract map —
+ * dispatch, not discovery. Composition supplies the capability set,
+ * immutable for one Machine lifetime, so declaration and dispatch can
+ * never observe different grants (§14.3). Systools never load from the
+ * seed: contracts are firmware (§19.6).
+ */
+export class SystoolTable {
+  private readonly granted: ReadonlyMap<ToolName, SystoolContract>
+
+  private constructor(granted: ReadonlyMap<ToolName, SystoolContract>) {
+    this.granted = granted
+    Object.freeze(this)
+  }
+
+  static build(capabilities: ReadonlySet<string>): SystoolTable {
+    const granted = new Map<ToolName, SystoolContract>()
+    for (const contract of [SYS_REF_CONTRACT, SYS_BIND_CONTRACT, ...MACHINE_CONTRACTS]) {
+      if (contract.requires === null || capabilities.has(contract.requires)) {
+        granted.set(contract.name, contract)
+      }
+    }
+    return new SystoolTable(granted)
+  }
+
+  contract(tool: ToolName): SystoolContract | undefined {
+    return this.granted.get(tool)
+  }
+
+  grantedNames(): readonly ToolName[] {
+    return [...this.granted.keys()]
+  }
+
+  /**
+   * The projected table is exactly the granted set intersected with the
+   * bound one (§14.3): an unbound systool is granted yet unprojected;
+   * `value: true` exposes it; the clear hides it again. A user descriptor
+   * projects with its address; anything else is omitted with a structured
+   * fault included as a deterministic context notice (§14.5). Order is
+   * canonical key byte order (§9.7).
+   */
+  project(view: BindingView): ToolProjection {
+    const tools: ProjectedTool[] = []
+    const notices: Fault[] = []
+    for (const binding of inCanonicalKeyOrder(view)) {
+      const keyClass = classifyKey(binding.key)
+      if (keyClass.kind === "tool-malformed") {
+        notices.push({ code: "tool_key_malformed", detail: { key: binding.key } })
+        continue
+      }
+      if (keyClass.kind !== "tool") continue
+      const projected = this.projectOne(keyClass.tool, binding, notices)
+      if (projected !== undefined) tools.push({ tool: keyClass.tool, entry: projected })
+    }
+    return { tools, notices }
+  }
+
+  private projectOne(tool: ToolName, binding: Binding, notices: Fault[]): ToolEntry | undefined {
+    if (binding.value === true && binding.at === undefined) {
+      const contract = this.granted.get(tool)
+      if (contract === undefined) {
+        notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
+        return undefined
+      }
+      return { kind: "sys", contract }
+    }
+    if (isJsonObject(binding.value) && binding.at !== undefined) {
+      const descriptor = binding.value
+      const declared = descriptor["name"]
+      if (declared !== undefined && declared !== (tool as string)) {
+        notices.push({ code: "tool_name_conflict", detail: { key: binding.key, declared: declared as JsonValue } }) // §17 Priors 2: a differing name refuses
+        return undefined
+      }
+      if (declared !== undefined) {
+        const { name: _dropped, ...rest } = descriptor // §17 Priors 2: an equal name drops
+        return { kind: "user", descriptor: rest, at: binding.at }
+      }
+      return { kind: "user", descriptor, at: binding.at }
+    }
+    notices.push({ code: "tool_entry_malformed", detail: { key: binding.key } }) // §14.5
+    return undefined
+  }
+}
