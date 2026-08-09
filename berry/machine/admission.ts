@@ -244,9 +244,10 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
 /**
  * User-tool admission (§14.4): resolves the declared address once against
  * the StepView, pins it as the `implementation` target and derives its
- * §13 route. A message that projects as a program takes the Computer
- * route; without that capability the route is ungranted. Dispatch
- * consumes the pin and rechecks authority.
+ * §13 route through the one route reader dispatch will consult again. A
+ * computer-routed call without that capability is inert with its exact
+ * fault; a granted one admits with the same pin as the LLM route —
+ * dispatch consumes the pin and rechecks authority.
  */
 export const admitUserCall = (
   view: StepView,
@@ -256,11 +257,8 @@ export const admitUserCall = (
 ): AdmittedCall => {
   try {
     const implementation = view.resolveAddress(at)
-    if (route(implementation) === "computer") {
-      return {
-        targets: null,
-        fault: { code: computerGranted ? "tool_route_unbuilt" : "tool_route_ungranted", detail: { route: "computer" } },
-      }
+    if (route(implementation) === "computer" && !computerGranted) {
+      return { targets: null, fault: { code: "tool_route_ungranted", detail: { route: "computer" } } }
     }
     return { targets: { implementation }, readings: [] }
   } catch (error) {

@@ -56,6 +56,8 @@ export const run = async (): Promise<void> => {
     config: { model: { provider: baseURL === undefined ? "openai" : "openrouter", model } },
     table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
+    manager,
+    toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
     walls: { silenceMs: 60_000, progressMs: 180_000 },
     budget: { max: 400_000, sizeOf: (block) => CODEC.text(block.payload).length },
     baseDelayMs: 1000,

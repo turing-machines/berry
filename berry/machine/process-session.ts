@@ -86,6 +86,14 @@ export class ProcessSession {
     return this.process.writeStdin(bytes, signal)
   }
 
+  /** §14.13: one idempotent closure — the Computer callee's EOF and the
+   * first phase of stop are the same gesture. */
+  async closeStdin(): Promise<void> {
+    if (this.stdinClosed) return
+    this.stdinClosed = true
+    await this.process.closeStdin().catch(() => undefined)
+  }
+
   /**
    * §11.4: `stop()` closes stdin idempotently, waits a grace period,
    * then escalates; the drain continues throughout and only the recorded
@@ -93,10 +101,7 @@ export class ProcessSession {
    * terminal record's delivery is durable (§15.8).
    */
   async stop(graceMs: number): Promise<SessionTerminal> {
-    if (!this.stdinClosed) {
-      this.stdinClosed = true
-      await this.process.closeStdin().catch(() => undefined)
-    }
+    await this.closeStdin()
     if (!(await this.terminalWithin(graceMs))) {
       await this.process.stop()
       if (!(await this.terminalWithin(graceMs))) {

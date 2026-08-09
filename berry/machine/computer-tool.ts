@@ -1,0 +1,175 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import { asFault } from "../core/fault.ts"
+import type { BlockId } from "../core/codec.ts"
+import { CODEC } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import type { HeadName, ProcessId } from "../core/names.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import type { BlobStore } from "../ports/blob-store.ts"
+import { projectProgramBytes } from "./materialize.ts"
+import type { ProcessManager, BoundedExit, LaunchBoundary } from "./process-manager.ts"
+
+export type ComputerToolDeps = Readonly<{
+  manager: ProcessManager
+  records: RecordStore
+  blobs: BlobStore
+  ownHead: HeadName
+  call: Block
+  implementation: BlockId
+  input: JsonValue
+  /** The declared descriptor — launch-boundary declarations only (§14.1);
+   * it selects no engine and grants nothing. */
+  descriptor: JsonValue
+  /** §11.12: the composition wall budget; omitted means the wait has no
+   * detach and lasts to the recorded terminal. */
+  budgetMs?: number
+  /** §11.4: aborting cancels only this wait — never the drain or the
+   * process. */
+  signal: AbortSignal
+}>
+
+/** §11.11: ordered loose parts and the full ordered parent list — kept on
+ * every outcome (per unit descriptor before record, the terminal process
+ * block last), so evidence never vanishes. */
+type Collected = Readonly<{ parts: readonly JsonValue[]; parents: readonly BlockId[] }>
+
+/** The illegal shapes have no representation: `ok` carries no fault and a
+ * detach always names its process (§11.12); every non-ok carries its
+ * fault (§14.9). */
+export type ComputerToolOutcome =
+  | (Collected & Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }> }>)
+  | (Collected & Readonly<{ status: "fault" | "cancelled" | "indeterminate"; fault: Fault }>)
+
+/** §11.7: the launch boundary read charitably from the descriptor —
+ * `stream` selects the byte-bearing stream, `mediaType` states the type,
+ * `mediaTypeFrom` names the call-input field whose string value supplies
+ * it; anything else defaults, never guessed from content. */
+const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary => {
+  const declared = isJsonObject(descriptor) ? descriptor : {}
+  const stream = declared["stream"] === "stderr" ? "stderr" : "stdout"
+  let mediaType = typeof declared["mediaType"] === "string" ? declared["mediaType"] : undefined
+  const from = declared["mediaTypeFrom"]
+  if (mediaType === undefined && typeof from === "string" && isJsonObject(input) && typeof input[from] === "string") {
+    mediaType = input[from] as string
+  }
+  return mediaType === undefined ? { stream } : { stream, mediaType }
+}
+
+/**
+ * The Computer callee (§14.13): no Head. The input is written once as
+ * canonical JSON and stdin closes; only `code: 0, signal: null`
+ * succeeds; every other exit faults with the same projection, keeping
+ * the ordered parts as diagnostics (§14.9). A call that outlives the
+ * budget detaches (§11.12): the same session and drain switch to
+ * persistent per-frame delivery and the call settles `ok` with the
+ * output so far plus `process` and `detached: true` — nothing is killed
+ * and nothing hangs. An abort cancels only the wait and keeps the loose
+ * parts; a lost terminal settles `indeterminate`, because an uncertain
+ * Computer effect is never replayed (§14.15).
+ */
+export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerToolOutcome> => {
+  if (isJsonObject(deps.descriptor) && (deps.descriptor["files"] !== undefined || deps.descriptor["tree"] !== undefined)) {
+    // §11.10-11 framing is a held law — refused honestly, never guessed.
+    return {
+      status: "fault",
+      parts: [],
+      parents: [],
+      fault: {
+        code: "tool_framing_unbuilt",
+        detail: { mend: "files/tree framing is not yet part of the machine; declare plain output" },
+      },
+    }
+  }
+
+  let run
+  try {
+    const at = await deps.records.snapshot()
+    const program = await projectProgramBytes(
+      { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) },
+      deps.implementation,
+    )
+    run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, readBoundary(deps.descriptor, deps.input))
+  } catch (error) {
+    return { status: "fault", parts: [], parents: [], fault: asFault(error, "exec_failed") }
+  }
+
+  // §14.13: written once, then EOF; the recorded exit is the one verdict,
+  // so a torn pipe is not — the program may still succeed without input.
+  await run.write(CODEC.bytes(deps.input), deps.signal).catch(() => undefined)
+  await run.closeStdin()
+
+  const verdict = await raceVerdict(run.terminal, deps.budgetMs, deps.signal)
+  const settled = run.collected()
+  const parts = settled.flatMap((unit) => (unit.part === undefined ? [] : [{ kind: "block", block: unit.part } as JsonValue]))
+  const parents = settled.flatMap((unit) => unit.parents)
+
+  if (verdict.kind === "budget") {
+    run.detach() // §11.12: records keep landing on the launching Head; sys_stop ends it
+    return { status: "ok", parts, parents, detached: { process: run.id } }
+  }
+  if (verdict.kind === "aborted") {
+    run.detach() // §11.11: a cancelled call keeps the loose parts; nothing is killed
+    return {
+      status: "cancelled",
+      parts,
+      parents,
+      fault: {
+        code: "call_interrupted",
+        detail: { process: run.id, mend: "the process continues; its records land on this head, and sys_stop ends it" },
+      },
+    }
+  }
+  if (verdict.exit.kind === "lost") {
+    return {
+      status: "indeterminate",
+      parts,
+      parents,
+      fault: { code: "process_lost", detail: { process: run.id, mend: "no exit was observed; treat the effect as unknown" } },
+    }
+  }
+  if (verdict.exit.code === 0 && verdict.exit.signal === null) {
+    return { status: "ok", parts, parents }
+  }
+  return {
+    status: "fault",
+    parts,
+    parents,
+    fault: { code: "process_exit", detail: { code: verdict.exit.code, signal: verdict.exit.signal } },
+  }
+}
+
+type Verdict =
+  | Readonly<{ kind: "terminal"; exit: BoundedExit }>
+  | Readonly<{ kind: "budget" }>
+  | Readonly<{ kind: "aborted" }>
+
+const raceVerdict = async (
+  terminal: Promise<BoundedExit>,
+  budgetMs: number | undefined,
+  signal: AbortSignal,
+): Promise<Verdict> => {
+  if (signal.aborted) return { kind: "aborted" }
+  let timer: NodeJS.Timeout | undefined
+  let onAbort: (() => void) | undefined
+  try {
+    return await Promise.race<Verdict>([
+      terminal.then((exit) => ({ kind: "terminal", exit }) as const),
+      ...(budgetMs === undefined
+        ? []
+        : [
+            new Promise<Verdict>((resolve) => {
+              timer = setTimeout(() => resolve({ kind: "budget" }), budgetMs)
+            }),
+          ]),
+      new Promise<Verdict>((resolve) => {
+        onAbort = () => resolve({ kind: "aborted" })
+        signal.addEventListener("abort", onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort)
+  }
+}

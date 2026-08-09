@@ -9,7 +9,7 @@ import { Head } from "./head.ts"
 import { commitWithFenceRetry } from "./fence.ts"
 import { ProcessSession } from "./process-session.ts"
 import type { SessionDelivery, SessionTerminal } from "./process-session.ts"
-import type { Computer, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
+import type { Computer, Process, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 
@@ -28,12 +28,49 @@ export type ProcessManagerParts = Readonly<{
   wake?: (head: HeadName) => void
 }>
 
+/** §11.7: byte artifacts wear the media type their launch boundary
+ * declared — `stream` selects the process stream bearing the typed
+ * bytes; the sink never sniffs. */
+export type LaunchBoundary = Readonly<{ stream: "stdout" | "stderr"; mediaType?: string }>
+
+/** One collected delivery of a bounded run (§11.11): `part` is what the
+ * frame contributes to the result parts — the process block for text and
+ * JSON, the blob descriptor for bytes, nothing for terminals; `parents`
+ * are the ordered ids this unit adds (descriptor before its record). */
+export type BoundedUnit = Readonly<{
+  part: BlockId | undefined
+  parents: readonly BlockId[]
+}>
+
+export type BoundedExit =
+  | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
+  | Readonly<{ kind: "lost" }>
+
+/**
+ * A Computer-backed call is a wait, not a leash (§11.12): the run
+ * collects bounded ordered process blocks with no Head change, and
+ * `detach()` flips the same session and drain to persistent per-frame
+ * delivery — nothing is killed and nothing hangs.
+ */
+export type BoundedRun = Readonly<{
+  id: ProcessId
+  write(bytes: Bytes, signal: AbortSignal): Promise<number>
+  closeStdin(): Promise<void>
+  /** Resolves only after the terminal record is durable (§15.8). */
+  terminal: Promise<BoundedExit>
+  detach(): void
+  collected(): readonly BoundedUnit[]
+}>
+
 /**
  * ProcessManager — the active ProcessId registry and process-record
- * admission (§20). Each process block, its new descriptors and one
- * enqueue on the launching Head commit atomically; FIFO order is
- * observed order (§11.9). A ProcessId becomes unavailable after its
- * exit or lost record and never resolves to another process (§11.1).
+ * admission (§20). Every launch shares one record shape, one blob-first
+ * law and one drain; only the sink differs: persistent delivery commits
+ * each process block with its enqueue on the launching Head atomically
+ * (FIFO order is observed order, §11.9), a bounded run commits the same
+ * blocks with no Head change and collects them (§11.11). A ProcessId
+ * becomes unavailable after its terminal record and never resolves to
+ * another process (§11.1).
  */
 export class ProcessManager {
   private readonly parts: ProcessManagerParts
@@ -52,15 +89,49 @@ export class ProcessManager {
    * never associates one id with two processes. */
   async launch(head: HeadName, call: BlockId, program: Bytes, args: readonly string[]): Promise<ProcessId> {
     const id = processIdFor(head, call)
-    if (this.sessions.has(id)) throw fault("process_duplicate", { process: id })
-    const process = await this.parts.computer.exec(id, program, args, this.lifetime.signal)
-    const session = new ProcessSession(id, process, this.parts.bridge?.(), (delivery) => this.deliver(head, call, id, delivery))
-    this.sessions.set(id, session)
-    void session
-      .drive()
-      .catch(() => undefined)
-      .finally(() => this.sessions.delete(id))
+    const process = await this.exec(id, program, args)
+    this.open(id, process, (delivery) => this.deliver(head, call, id, delivery))
     return id
+  }
+
+  /** §11.11-12: the bounded sink collects until `detach()` — flipped
+   * between deliveries, so no frame is lost or delivered twice; the same
+   * registry entry keeps `sys_stop` able to end a detached daemon. */
+  async launchBounded(
+    head: HeadName,
+    call: BlockId,
+    program: Bytes,
+    boundary?: LaunchBoundary,
+  ): Promise<BoundedRun> {
+    const id = processIdFor(head, call)
+    const process = await this.exec(id, program, [])
+    let detached = false
+    const units: BoundedUnit[] = []
+    let resolveTerminal!: (exit: BoundedExit) => void
+    const terminal = new Promise<BoundedExit>((resolve) => {
+      resolveTerminal = resolve
+    })
+    const session = this.open(id, process, async (delivery) => {
+      if (detached) {
+        await this.deliver(head, call, id, delivery)
+        return
+      }
+      const made = await this.recordFor(call, id, delivery, boundary)
+      await this.parts.records.commit({ blocks: made.blocks, applyRefs: [], headChanges: [] })
+      units.push({ part: made.part, parents: made.blocks.map((b) => b.id) })
+      if (delivery.kind === "exit") resolveTerminal({ kind: "exit", code: delivery.code, signal: delivery.signal })
+      if (delivery.kind === "lost") resolveTerminal({ kind: "lost" })
+    })
+    return {
+      id,
+      write: (bytes, signal) => session.write(bytes, signal),
+      closeStdin: () => session.closeStdin(),
+      terminal,
+      detach: () => {
+        detached = true
+      },
+      collected: () => [...units],
+    }
   }
 
   async write(id: ProcessId, bytes: Bytes, signal: AbortSignal): Promise<number> {
@@ -77,21 +148,53 @@ export class ProcessManager {
     return session.stop(this.parts.graceMs ?? 2000)
   }
 
+  private async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+    if (this.sessions.has(id)) throw fault("process_duplicate", { process: id })
+    return this.parts.computer.exec(id, program, args, this.lifetime.signal)
+  }
+
+  private open(id: ProcessId, process: Process, sink: (delivery: SessionDelivery) => Promise<void>): ProcessSession {
+    const session = new ProcessSession(id, process, this.parts.bridge?.(), sink)
+    this.sessions.set(id, session)
+    void session
+      .drive()
+      .catch(() => undefined)
+      .finally(() => this.sessions.delete(id))
+    return session
+  }
+
   /** §11.7/§11.9: one decoded unit becomes one `process` block — text and
    * JSON inline, bytes blob-first with the descriptor committed
    * immediately before the referencing block in the same transaction —
    * enqueued on the launching Head atomically. */
   private async deliver(head: HeadName, call: BlockId, id: ProcessId, delivery: SessionDelivery): Promise<void> {
+    const made = await this.recordFor(call, id, delivery)
+    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks)
+    this.parts.wake?.(head)
+  }
+
+  /** The one process-record admission (§20): payload shape, blob-first
+   * descriptor order and parenthood are identical for every sink. */
+  private async recordFor(
+    call: BlockId,
+    id: ProcessId,
+    delivery: SessionDelivery,
+    boundary?: LaunchBoundary,
+  ): Promise<Readonly<{ blocks: readonly Block[]; record: Block; part?: BlockId }>> {
     const blocks: Block[] = []
     let payload: JsonValue
+    let part: BlockId | undefined
     if (delivery.kind === "exit") {
       payload = { process: id, event: "exit", code: delivery.code, signal: delivery.signal }
     } else if (delivery.kind === "lost") {
       payload = { process: id, event: "lost" }
     } else {
-      const { part, descriptor } = await this.framePart(delivery.frame)
-      if (descriptor !== undefined) blocks.push(descriptor)
-      payload = { process: id, event: delivery.frame.stream, part }
+      const framed = await this.framePart(delivery.frame, boundary)
+      if (framed.descriptor !== undefined) {
+        blocks.push(framed.descriptor)
+        part = framed.descriptor.id // §11.11: byte frames stand as blob descriptors directly
+      }
+      payload = { process: id, event: delivery.frame.stream, part: framed.part }
     }
     const record = BlockClass.create({
       type: PROCESS_TYPE,
@@ -100,17 +203,19 @@ export class ProcessManager {
       parents: [call, ...blocks.map((b) => b.id)],
     })
     blocks.push(record)
-    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([record.id]), blocks)
-    this.parts.wake?.(head)
+    if (part === undefined && delivery.kind === "frame") part = record.id // §11.11: text and JSON contribute their process blocks
+    return part === undefined ? { blocks, record } : { blocks, record, part }
   }
 
   private async framePart(
     frame: ProcessFrame,
+    boundary?: LaunchBoundary,
   ): Promise<Readonly<{ part: JsonValue; descriptor?: Block }>> {
     if (frame.part.kind === "text") return { part: { kind: "text", text: frame.part.text } }
     if (frame.part.kind === "json") return { part: { kind: "json", value: frame.part.value } }
-    const bytes = frame.part.kind === "file" ? frame.part.bytes : frame.part.bytes
-    const mediaType = frame.part.kind === "file" ? frame.part.mediaType : "application/octet-stream" // §11.7: the sink never sniffs
+    const bytes = frame.part.bytes
+    const declared = boundary !== undefined && frame.stream === boundary.stream ? boundary.mediaType : undefined
+    const mediaType = frame.part.kind === "file" ? frame.part.mediaType : (declared ?? "application/octet-stream") // §11.7: the sink never sniffs
     const blob = await this.parts.blobs.put(bytes) // §5.9: durable before the referencing commit
     const descriptor = BlockClass.create({
       type: BLOB_TYPE,

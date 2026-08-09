@@ -28,6 +28,8 @@ import { admitSystoolCall, admitUserCall } from "./admission.ts"
 import type { SystoolTable, ToolEntry } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
 import { runUserTool } from "./user-tools.ts"
+import { runComputerTool } from "./computer-tool.ts"
+import type { ProcessManager } from "./process-manager.ts"
 import type { Walls } from "./walls.ts"
 import { wallEvents } from "./walls.ts"
 import { projectMessageProgram } from "../aci/program.ts"
@@ -43,6 +45,12 @@ export type StepParts = Readonly<{
   budget?: WindowBudget
   walls?: Walls
   carry?: JsonValue | null
+  /** §19.6: the Computer engine; absent, the computer route stays
+   * ungranted at dispatch (§14.4). */
+  manager?: ProcessManager
+  /** §11.12: the composition wall a Computer-backed call detaches at;
+   * absent, the wait lasts to the recorded terminal. */
+  toolProcessBudgetMs?: number
   signal?: AbortSignal
 }>
 
@@ -282,6 +290,7 @@ export class Step {
       let payload: JsonValue
       let extraBlocks: readonly Block[] = []
       let otherHeads: readonly HeadChange[] = []
+      let resultParents: readonly BlockId[] | undefined
       let closeSelf = false
       if (admitted.targets === null) {
         payload = { role: "tool_result", call: call.id, status: "fault", fault: admitted.fault as unknown as JsonValue }
@@ -289,25 +298,65 @@ export class Step {
         const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
         const userImplementation = message.targets["implementation"]
         if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
-          const outcome = await runUserTool({
-            records,
-            runStep: (calleeHead) => this.run(calleeHead), // §16.2: parts re-enter through a passed callback
-            ownHead: headName,
-            call,
-            tool: message.tool,
-            implementation: userImplementation,
-            input: message.input,
-            callerBindings: bindings,
-          })
-          if (outcome.ok) {
-            // §14.11: the pinned part exposes the callee tip, and the graph
-            // law (§4.7) makes it the second parent — the only merge in the
-            // machine needs no second mechanism.
-            payload = { role: "tool_result", call: call.id, status: "ok", parts: outcome.parts }
-            otherHeads = [outcome.close] // §14.12: the callee closes atomically with the caller's terminal result
+          if (this.routeOf(view, userImplementation) === "computer") {
+            // §14.4: dispatch consumes the pin and rechecks authority.
+            const manager = this.parts.manager
+            if (manager === undefined) {
+              payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_route_ungranted", detail: { route: "computer" } } }
+            } else {
+              const outcome = await runComputerTool({
+                manager,
+                records,
+                blobs: this.parts.blobs,
+                ownHead: headName,
+                call,
+                implementation: userImplementation,
+                input: message.input,
+                descriptor: userTools.get(message.tool as string)?.descriptor ?? {},
+                ...(this.parts.toolProcessBudgetMs === undefined ? {} : { budgetMs: this.parts.toolProcessBudgetMs }),
+                signal,
+              })
+              // §14.13: referenced output attaches as ordered parents — no
+              // merge; the terminal process block comes last (§11.11).
+              resultParents = outcome.parents
+              payload =
+                outcome.status === "ok"
+                  ? {
+                      role: "tool_result",
+                      call: call.id,
+                      status: "ok",
+                      parts: outcome.parts,
+                      ...(outcome.detached === undefined ? {} : { process: outcome.detached.process, detached: true }),
+                    }
+                  : {
+                      role: "tool_result",
+                      call: call.id,
+                      status: outcome.status,
+                      fault: outcome.fault as unknown as JsonValue,
+                      ...(outcome.parts.length === 0 ? {} : { parts: outcome.parts }),
+                    }
+            }
           } else {
-            payload = { role: "tool_result", call: call.id, status: "fault", fault: outcome.fault as unknown as JsonValue }
-            otherHeads = outcome.close === undefined ? [] : [outcome.close]
+            const outcome = await runUserTool({
+              records,
+              runStep: (calleeHead) => this.run(calleeHead), // §16.2: parts re-enter through a passed callback
+              ownHead: headName,
+              call,
+              tool: message.tool,
+              implementation: userImplementation,
+              input: message.input,
+              callerBindings: bindings,
+            })
+            if (outcome.ok) {
+              // §14.11: the pinned part exposes the callee tip, and the graph
+              // law (§4.7) makes it the second parent — the only merge in the
+              // machine needs no second mechanism.
+              payload = { role: "tool_result", call: call.id, status: "ok", parts: outcome.parts }
+              otherHeads = [outcome.close] // §14.12: the callee closes atomically with the caller's terminal result
+            } else {
+              payload = { role: "tool_result", call: call.id, status: "fault", fault: outcome.fault as unknown as JsonValue }
+              otherHeads = outcome.close === undefined ? [] : [outcome.close]
+            }
           }
         } else {
           const handler = this.parts.handlers[message.tool as string]
@@ -338,7 +387,7 @@ export class Step {
         type: MESSAGE_TYPE,
         payload,
         provenance: machineProvenance("result"),
-        parents: [execTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
+        parents: [execTip, ...(resultParents ?? exposedBlockIds(MESSAGE_TYPE, payload))],
       })
       view.addBlock(result)
       const settled = decodeMessage(result.payload)

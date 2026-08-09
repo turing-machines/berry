@@ -1,0 +1,395 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { setTimeout as sleepMs } from "node:timers/promises"
+import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
+import { Block, MESSAGE_TYPE, PROCESS_TYPE, BLOB_TYPE } from "../../core/block.ts"
+import type { Bytes, BlockId } from "../../core/codec.ts"
+import { CODEC, blobIdFromText } from "../../core/codec.ts"
+import { headNameFrom } from "../../core/names.ts"
+import type { HeadName } from "../../core/names.ts"
+import { decodeMessage } from "../../core/message.ts"
+import type { RecordCommit } from "../../core/store-model.ts"
+import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
+import type { ProcessId } from "../../core/names.ts"
+import type { RecordStore } from "../../ports/record-store.ts"
+import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
+import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
+import { LineBridge } from "../../adapters/computer/line-bridge.ts"
+import { Head } from "../../machine/head.ts"
+import { Step } from "../../machine/step.ts"
+import { ProcessManager } from "../../machine/process-manager.ts"
+import { COMPUTER_CAPABILITY, SystoolTable } from "../../machine/systool-table.ts"
+import { SYSTOOL_HANDLERS, machineBindPair } from "../../machine/systools.ts"
+
+const utf8 = new TextEncoder()
+const provenance = { kind: "machine", data: null }
+const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
+  Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
+
+const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const main = headNameFrom("main")
+
+class FakeLlm implements Llm {
+  private readonly passes: LlmEvent[][]
+
+  constructor(passes: LlmEvent[][]) {
+    this.passes = passes
+  }
+
+  generate(): AsyncIterable<LlmEvent> {
+    const events = this.passes.shift() ?? []
+    return (async function* () {
+      yield* events
+    })()
+  }
+}
+
+const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+  kind: "call",
+  index,
+  tool,
+  inputDelta: JSON.stringify(input),
+})
+const end: LlmEvent = { kind: "end", carry: null }
+
+class FakeProcess implements Process {
+  readonly writes: Bytes[] = []
+  closed = false
+  /** Scripts: what the process does when stdin closes. */
+  exitOnClose: Readonly<{ code: number | null; signal: string | null }> | undefined
+  endOnClose = false
+  private readonly queue: ProcessEvent[] = []
+  private notify: (() => void) | undefined
+  private ended = false
+
+  emit(event: ProcessEvent): void {
+    this.queue.push(event)
+    this.notify?.()
+  }
+
+  endStream(): void {
+    this.ended = true
+    this.notify?.()
+  }
+
+  writeStdin(bytes: Bytes): Promise<number> {
+    this.writes.push(bytes)
+    return Promise.resolve(bytes.byteLength)
+  }
+
+  async closeStdin(): Promise<void> {
+    if (this.closed) return
+    this.closed = true
+    if (this.exitOnClose !== undefined) {
+      this.emit({ kind: "exit", ...this.exitOnClose })
+      this.exitOnClose = undefined
+    }
+    if (this.endOnClose) this.endStream()
+  }
+
+  async stop(): Promise<void> {}
+
+  events(): AsyncIterable<ProcessEvent> {
+    const self = this
+    return (async function* () {
+      for (;;) {
+        while (self.queue.length > 0) {
+          const event = self.queue.shift() as ProcessEvent
+          yield event
+          if (event.kind === "exit") return
+        }
+        if (self.ended) return
+        await new Promise<void>((resolve) => {
+          self.notify = resolve
+        })
+        self.notify = undefined
+      }
+    })()
+  }
+}
+
+class FakeComputer implements Computer {
+  readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
+  readonly process = new FakeProcess()
+
+  async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+    this.launches.push({ id, program, args })
+    return this.process
+  }
+}
+
+/** Boot a machine whose main head declares tools/run at a message program
+ * implementation, with the Computer capability granted. */
+const rig = async (
+  options: Readonly<{
+    passes: LlmEvent[][]
+    descriptor?: Readonly<{ [key: string]: JsonValue }>
+    bridge?: boolean
+    budgetMs?: number
+    engine?: boolean
+  }>,
+) => {
+  const blobs = new MemoryBlobs()
+  const inner = new MemoryRecords(blobs)
+  const commits: RecordCommit[] = []
+  const records: RecordStore = {
+    snapshot: () => inner.snapshot(),
+    getBlock: (at, id) => inner.getBlock(at, id),
+    getRef: (at, name) => inner.getRef(at, name),
+    getHead: (at, name) => inner.getHead(at, name),
+    listHeads: (at) => inner.listHeads(at),
+    commit: (change) => {
+      commits.push(change)
+      return inner.commit(change)
+    },
+  }
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  const implementation = msg({ role: "user", parts: [{ kind: "text", text: "#!/bin/fake\nbody" }] })
+  await records.commit({ blocks: [root, implementation], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+
+  const descriptor = { description: "run the fake program", input: { type: "object" }, ...(options.descriptor ?? {}) }
+  const pair = machineBindPair(
+    root.id,
+    "test-setup",
+    { key: "tools/run", value: descriptor, at: { block: implementation.id } },
+    { at: implementation.id },
+    { key: "tools/run", value: descriptor, at: { block: implementation.id } },
+  )
+  const state = await records.getHead(await records.snapshot(), main)
+  assert.ok(state !== undefined)
+  await records.commit({ blocks: [pair.call, pair.result], applyRefs: [], headChanges: [new Head(state).advance(pair.tip, 0)] })
+
+  const computer = new FakeComputer()
+  const woken: HeadName[] = []
+  const manager = new ProcessManager({
+    records,
+    blobs,
+    computer,
+    ...(options.bridge === false ? {} : { bridge: () => new LineBridge() }),
+    graceMs: 5,
+    wake: (head) => woken.push(head),
+  })
+  const step = new Step({
+    records,
+    blobs,
+    llm: new FakeLlm(options.passes.map((pass) => [...pass])),
+    config,
+    table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
+    handlers: SYSTOOL_HANDLERS,
+    ...(options.engine === false ? {} : { manager }),
+    ...(options.budgetMs === undefined ? {} : { toolProcessBudgetMs: options.budgetMs }),
+  })
+  const enqueueUser = async (t: string) => {
+    const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
+    const s = await records.getHead(await records.snapshot(), main)
+    assert.ok(s !== undefined)
+    await records.commit({ blocks: [block], applyRefs: [], headChanges: [new Head(s).enqueue([block.id])] })
+  }
+  const lastResult = async () => {
+    const at = await records.snapshot()
+    const s = await records.getHead(at, main)
+    assert.ok(s !== undefined)
+    const block = at.block(s.tip)
+    assert.ok(block !== undefined)
+    return { block, message: decodeMessage(block.payload) }
+  }
+  const queue = async (): Promise<readonly BlockId[]> => {
+    const s = await records.getHead(await records.snapshot(), main)
+    assert.ok(s !== undefined)
+    return s.inputQueue
+  }
+  const payloadOf = async (id: BlockId): Promise<JsonValue> => {
+    const block = await records.getBlock(await records.snapshot(), id)
+    assert.ok(block !== undefined)
+    return block.payload
+  }
+  const until = async (condition: () => Promise<boolean>): Promise<void> => {
+    for (let i = 0; i < 500; i += 1) {
+      if (await condition()) return
+      await sleepMs(2)
+    }
+    assert.fail("condition never held")
+  }
+  return { records, blobs, commits, computer, manager, step, enqueueUser, lastResult, queue, payloadOf, until, woken }
+}
+
+const runPass: LlmEvent[][] = [[call(0, "run", { word: "hi" }), end]]
+
+test("§14.4/§14.13 a granted program tool runs in Computer: exit 0 settles ok, parts in output order, no Head", async () => {
+  const r = await rig({ passes: runPass })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\ntwo\n") })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+
+  const { block, message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  assert.deepEqual(Object.keys(message.extension), ["parts"]) // §14.9: the exact extension, nothing detached
+  const parts = message.extension["parts"]
+  assert.ok(Array.isArray(parts) && parts.length === 2)
+  const texts = await Promise.all(
+    parts.map(async (part) => {
+      assert.ok(isJsonObject(part) && typeof part["block"] === "string")
+      const payload = await r.payloadOf(part["block"] as BlockId)
+      assert.ok(isJsonObject(payload) && payload["event"] === "stdout")
+      return isJsonObject(payload["part"]) ? payload["part"]["text"] : undefined
+    }),
+  )
+  assert.deepEqual(texts, ["one", "two"]) // §11.11: parts preserve output order
+
+  // §14.13/§11.11: referenced output attaches as ordered parents — no
+  // merge; the terminal process block comes last.
+  const first = block.parents[0]
+  assert.ok(first !== undefined)
+  const callPayload = await r.payloadOf(first)
+  assert.ok(isJsonObject(callPayload) && callPayload["role"] === "tool_call")
+  const trailing = block.parents.slice(1)
+  assert.equal(trailing.length, 3)
+  assert.deepEqual(trailing.slice(0, 2), parts.map((p) => (isJsonObject(p) ? p["block"] : undefined)))
+  const last = trailing[2]
+  assert.ok(last !== undefined)
+  const terminal = await r.payloadOf(last)
+  assert.ok(isJsonObject(terminal) && terminal["event"] === "exit" && terminal["code"] === 0)
+
+  // §14.13: no Head — the machine holds only main.
+  const at = await r.records.snapshot()
+  assert.deepEqual([...at.headsInNameOrder()].map((h) => h.name), [main])
+
+  // §13.1: the pinned message projected into program bytes.
+  const launched = r.computer.launches[0]
+  assert.ok(launched !== undefined)
+  assert.ok(new TextDecoder().decode(launched.program).startsWith("#!/bin/fake"))
+})
+
+test("§14.13 the input is written once as canonical JSON, then stdin closes", async () => {
+  const r = await rig({ passes: runPass })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  assert.equal(r.computer.process.writes.length, 1)
+  assert.deepEqual(r.computer.process.writes[0], CODEC.bytes({ word: "hi" }))
+  assert.equal(r.computer.process.closed, true)
+})
+
+test("§14.13 every other exit faults with the same projection — parts kept as diagnostics", async () => {
+  const r = await rig({ passes: runPass })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("log line\n") })
+  r.computer.process.exitOnClose = { code: 3, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "process_exit")
+  assert.ok(isJsonObject(message.fault.detail) && message.fault.detail["code"] === 3)
+  assert.ok(message.parts !== undefined && message.parts.length === 1) // §11.11: evidence never vanishes
+})
+
+test("§11.7/§11.11 byte frames stand as blob descriptors wearing the declared boundary media type", async () => {
+  const raw = new Uint8Array([0xff, 0x00, 0x01])
+  const r = await rig({ passes: runPass, bridge: false, descriptor: { stream: "stdout", mediaType: "image/png" } })
+  r.computer.process.emit({ kind: "stdout", bytes: raw })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { block, message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  const parts = message.extension["parts"]
+  assert.ok(Array.isArray(parts) && parts.length === 1 && isJsonObject(parts[0]))
+  const descriptor = await r.payloadOf(parts[0]["block"] as BlockId)
+  assert.ok(isJsonObject(descriptor))
+  assert.equal(descriptor["mediaType"], "image/png") // §11.7: declared, never sniffed
+  assert.deepEqual(await r.blobs.get(blobIdFromText(descriptor["blob"] as string)), raw)
+  // §11.11: the descriptor precedes its process record among the parents.
+  const trailing = block.parents.slice(1)
+  assert.equal(trailing[0], parts[0]["block"])
+  const record = await r.payloadOf(trailing[1] as BlockId)
+  assert.ok(isJsonObject(record) && record["event"] === "stdout")
+})
+
+test("§11.12 a call that outlives the budget detaches: ok with output so far, process and detached", async () => {
+  const r = await rig({ passes: runPass, budgetMs: 50 })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("early\n") })
+  await r.enqueueUser("use run")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  assert.deepEqual(Object.keys(message.extension).sort(), ["detached", "parts", "process"])
+  assert.equal(message.extension["detached"], true)
+  const parts = message.extension["parts"]
+  assert.ok(Array.isArray(parts) && parts.length === 1)
+
+  // §11.12: nothing is killed — the same session now delivers per-frame
+  // onto the launching Head, and the registry still knows the process.
+  const id = message.extension["process"] as ProcessId
+  assert.ok(r.manager.active(id) !== undefined)
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("late\n") })
+  await r.until(async () => (await r.queue()).length === 1)
+  const landed = (await r.queue())[0]
+  assert.ok(landed !== undefined)
+  const payload = await r.payloadOf(landed)
+  assert.ok(isJsonObject(payload) && payload["event"] === "stdout")
+  assert.ok(r.woken.includes(main))
+  r.computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await r.until(async () => r.manager.active(id) === undefined)
+})
+
+test("§14.15 a lost terminal settles indeterminate — an uncertain Computer effect is never replayed", async () => {
+  const r = await rig({ passes: runPass })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("partial\n") })
+  r.computer.process.endOnClose = true
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "indeterminate")
+  assert.equal(message.fault.code, "process_lost")
+  assert.ok(message.parts !== undefined && message.parts.length === 1)
+})
+
+test("§11.11 files/tree framing is a held law — refused honestly before any spawn", async () => {
+  const r = await rig({ passes: runPass, descriptor: { files: true } })
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "tool_framing_unbuilt")
+  assert.equal(r.computer.launches.length, 0)
+})
+
+test("§14.4 dispatch rechecks authority: an admitted computer route without an engine faults", async () => {
+  const r = await rig({ passes: runPass, engine: false })
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { block, message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "tool_route_ungranted")
+  // Admission admitted the pin — the refusal is dispatch's, not admission's.
+  const first = block.parents[0]
+  assert.ok(first !== undefined)
+  const callPayload = await r.payloadOf(first)
+  assert.ok(isJsonObject(callPayload) && isJsonObject(callPayload["targets"]))
+})
+
+test("§11.4/§11.12 an abort cancels only the wait: the call settles cancelled, keeps parts, the process lives", async () => {
+  const r = await rig({ passes: runPass })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\n") })
+  await r.enqueueUser("use run")
+  const controller = new AbortController()
+  const running = r.step.run(main, controller.signal)
+  await r.until(async () => r.commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE)))
+  controller.abort()
+  const outcome = await running
+  assert.equal(outcome.kind, "settled")
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "cancelled")
+  assert.equal(message.fault.code, "call_interrupted")
+  assert.ok(message.parts !== undefined && message.parts.length === 1)
+  // The drain flipped to persistent delivery; the process was never killed.
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("after\n") })
+  await r.until(async () => (await r.queue()).length === 1)
+  r.computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await r.until(async () => (await r.queue()).length === 2)
+})

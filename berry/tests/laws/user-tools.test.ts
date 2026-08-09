@@ -201,12 +201,21 @@ test("§10.12 a quiescent callee is a fault, and the callee still closes", async
   assert.ok(callee !== undefined && callee.status === "closed")
 })
 
-test("§14.4 a program implementation takes the Computer route, ungranted here", async () => {
+test("§14.4 a program implementation takes the Computer route, ungranted here — the call is inert", async () => {
   const program = { role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }
-  const { step, enqueueUser, lastResult } = await rig(program, [call(0, "echo", { word: "hi" }), end])
+  const { records, step, enqueueUser, lastResult } = await rig(program, [call(0, "echo", { word: "hi" }), end])
   await enqueueUser("use echo")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
-  const { message } = await lastResult()
+  const { block, message } = await lastResult()
   assert.ok(message.role === "tool_result" && message.status === "fault" && message.fault.code === "tool_route_ungranted")
+  // §14.6: an inadmissible call commits with targets: null and stays inert
+  // forever — the refusal is admission's, not a settled dispatch fault.
+  const first = block.parents[0]
+  assert.ok(first !== undefined)
+  const at = await records.snapshot()
+  const callBlock = at.block(first)
+  assert.ok(callBlock !== undefined)
+  const callMessage = decodeMessage(callBlock.payload)
+  assert.ok(callMessage.role === "tool_call" && callMessage.targets === null)
 })
