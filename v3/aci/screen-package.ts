@@ -93,11 +93,16 @@ export const readPackage = (payload: JsonValue): ScreenPackage | undefined => {
  * loaded by, and a static module import. What is built at runtime is not
  * guessed at — a fact invented here would be worse than the silence.
  */
-const REFERENCES = [
-  /\b(?:src|href)\s*=\s*["']([^"'>]+)["']/gi,
-  /\bfrom\s+["']([^"']+)["']/g,
-  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-]
+const ATTRIBUTE_REFS = [/\b(?:src|href)\s*=\s*["']([^"'>]+)["']/gi]
+/** ESM references are read by the MODULE RESOLUTION they actually get: a
+ * specifier is a URL only when it starts with `./`, `../` or `/` — a BARE
+ * one, the naked library name a module states, is resolved by the import
+ * map and never against the package origin. A live tape paid for the
+ * guess: a working page importing its 3D library through its own import
+ * map drew package_incomplete, and the model rewrote a correct page twice
+ * chasing a file that was never missing. A fact invented here is worse
+ * than the silence. */
+const MODULE_REFS = [/\bfrom\s+["']([^"']+)["']/g, /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g]
 
 const relative = (target: string): string | undefined => {
   const trimmed = target.trim()
@@ -112,13 +117,23 @@ export const danglingReferences = (
   held: ReadonlySet<string>,
 ): readonly Readonly<{ from: string; target: string }>[] => {
   const missing: { from: string; target: string }[] = []
+  const note = (from: string, raw: string): void => {
+    const target = relative(raw)
+    if (target === undefined || held.has(target)) return
+    if (!missing.some((seen) => seen.from === from && seen.target === target)) {
+      missing.push({ from, target })
+    }
+  }
   for (const file of files) {
-    for (const pattern of REFERENCES) {
+    for (const pattern of ATTRIBUTE_REFS) {
+      for (const match of file.text.matchAll(pattern)) note(file.path, match[1] ?? "")
+    }
+    for (const pattern of MODULE_REFS) {
       for (const match of file.text.matchAll(pattern)) {
-        const target = relative(match[1] ?? "")
-        if (target === undefined || held.has(target)) continue
-        if (!missing.some((seen) => seen.from === file.path && seen.target === target)) {
-          missing.push({ from: file.path, target })
+        const specifier = (match[1] ?? "").trim()
+        // Only a URL-shaped specifier can name a package file.
+        if (specifier.startsWith("./") || specifier.startsWith("../") || specifier.startsWith("/")) {
+          note(file.path, specifier)
         }
       }
     }

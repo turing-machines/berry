@@ -148,9 +148,11 @@ export const byteDeclaration = (info: string): ByteDeclaration | undefined => {
   return {
     mediaType,
     ...(path === undefined ? {} : { path }),
-    // A block only takes a place in a package: without a path there is
-    // nothing to name it by, and the pin envelope already shows one.
-    ...(at !== undefined && path !== undefined ? { at } : {}),
+    // With a path the block takes that place in a package; without one the
+    // fence IS a pin of that block — a live tape wrote exactly that form,
+    // and dropping the naming left an empty body to settle as a ZERO-BYTE
+    // page. What the author named is never dropped.
+    ...(at !== undefined ? { at } : {}),
     ...(at === undefined && unreadableAt !== undefined ? { unreadableAt } : {}),
   }
 }

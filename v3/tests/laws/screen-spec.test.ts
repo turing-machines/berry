@@ -4,31 +4,25 @@ import {
   actAt,
   actionOf,
   foldData,
-  interpolate,
-  measure,
   pathOf,
   readPatch,
   readSpec,
-  unresolved,
-  resolve,
-  readMessage,
   sends,
   specHasSender,
   writesNothing,
-  type MessageView,
-  type Segment,
 } from "../../app/src/spec.ts"
 import type { Spec } from "../../app/src/spec.ts"
+import { interpolate, measure, resolve, unresolved } from "../../app/src/spec-binding.ts"
+import { readMessage, type MessageView, type Segment } from "../../app/src/message-view.ts"
 import {
   buildFeed,
   faceOf,
   llmAssistantTexts,
-  reportedScreens,
   settledOf,
   short,
-  undrawnOf,
   type Screen,
 } from "../../app/src/feed.ts"
+import { reportedScreens, undrawnOf } from "../../app/src/undrawn.ts"
 import { splitWrittenScreens } from "../../aci/written-screen.ts"
 import { readPageEvent } from "../../app/src/page-event.ts"
 
@@ -1150,7 +1144,7 @@ test("a dead end is drawn and still not what its author meant, and the surface s
       },
     ],
   }
-  const only = undrawnOf(strange as never, display)[0]!.facts.filter((fact) => fact.includes('"g"'))
+  const only = undrawnOf(strange as never, display)[0]!.facts.filter((fact: string) => fact.includes('"g"'))
   assert.deepEqual(only, ['component "g" has type "gauge", which this surface does not draw'])
 
   // What the display DOES wire is nobody's business to report: a button
@@ -1351,4 +1345,69 @@ test("a machine report wrapped in a landing is still the machine speaking", () =
   // And the landing that carries the USER's words is untouched by the same
   // test: one law, both directions.
   assert.ok(chat.includes("what the user typed"), "a landing that carries the user still stands for them")
+})
+
+test("a page some name left is history: the ref fold supersedes its chip", () => {
+  // THE LIVE TAPE: the model revised its game twice, re-pointing
+  // screen/maze-full from the broken block to the fixed one — the record
+  // held the identity all along — while the feed kept three equally live
+  // chips, two of them versions the author had already replaced.
+  const first = `sha256:${"1".repeat(64)}`
+  const second = `sha256:${"2".repeat(64)}`
+  const other = `sha256:${"3".repeat(64)}`
+  const said = (id: string, at: string): object => ({
+    id,
+    type: "message",
+    provenance: { kind: "llm", data: {} },
+    payload: { role: "assistant", parts: [{ kind: "block", block: at }] },
+  })
+  const pointed = (id: string, name: string, at: string): object => ({
+    id,
+    type: "message",
+    provenance: { kind: "machine", data: {} },
+    payload: { role: "tool_result", call: `sha256:${"9".repeat(64)}`, status: "ok", ref: { name, block: at } },
+  })
+  const blob = (id: string): object => ({
+    id,
+    type: "blob",
+    provenance: { kind: "machine", data: {} },
+    payload: { mediaType: "text/html", size: 10 },
+  })
+  const page = {
+    head: { name: "main", tip: other, epoch: 0, status: "open", inputQueue: [] },
+    activity: { busy: false },
+    trajectory: [
+      said(`sha256:${"a".repeat(64)}`, first),
+      pointed(`sha256:${"b".repeat(64)}`, "screen/game", first),
+      said(`sha256:${"c".repeat(64)}`, second),
+      pointed(`sha256:${"d".repeat(64)}`, "screen/game", second),
+      said(`sha256:${"e".repeat(64)}`, other),
+      pointed(`sha256:${"f".repeat(64)}`, "screen/other", other),
+      // The SAME block one name left, another name still holds: history
+      // under screen/game, current under screen/kept — it stays live.
+      pointed(`sha256:${"0".repeat(63)}1`, "screen/kept", first),
+    ],
+    linked: { [first]: blob(first), [second]: blob(second), [other]: blob(other) },
+  }
+  const chips = buildFeed(page as never, "chat").filter((item) => item.kind === "screen") as Screen[]
+  assert.deepEqual(
+    chips.map((chip) => [chip.block, chip.superseded === true]),
+    [
+      [first, false],
+      [second, false],
+      [other, false],
+    ],
+    "a block current under ANY name stays live, whatever another name left behind",
+  )
+  // And with no second name holding it, the left block is history.
+  const alone = { ...page, trajectory: page.trajectory.slice(0, 6) }
+  const dimmed = buildFeed(alone as never, "chat").filter((item) => item.kind === "screen") as Screen[]
+  assert.deepEqual(
+    dimmed.map((chip) => [chip.block, chip.superseded === true]),
+    [
+      [first, true],
+      [second, false],
+      [other, false],
+    ],
+  )
 })

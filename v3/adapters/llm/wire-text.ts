@@ -40,3 +40,30 @@ export const contentText = (content: unknown): string => {
   if (isJsonObject(content as JsonValue)) return textOf(content)
   return ""
 }
+
+/**
+ * The reasoning channel, under every spelling providers publish it as:
+ * `reasoning` / `reasoning_content` as a string or `{text}`, and
+ * `reasoning_details` as a list of `{text}` parts — the one shape a live
+ * trace showed riding ALONE would have read as silence: no thinking phase,
+ * no counter, and a stream of pure reasoning never meeting its wall. It
+ * never becomes content: the machine reports thinking and stores nothing.
+ */
+export const reasoningText = (delta: Readonly<{ [k: string]: unknown }>): string | undefined => {
+  for (const key of ["reasoning", "reasoning_content", "thinking"]) {
+    const value = delta[key]
+    if (typeof value === "string" && value.length > 0) return value
+    if (isJsonObject(value as JsonValue)) {
+      const inner = (value as { [k: string]: JsonValue })["text"]
+      if (typeof inner === "string" && inner.length > 0) return inner
+    }
+  }
+  const details = delta["reasoning_details"]
+  if (Array.isArray(details)) {
+    const joined = details
+      .map((part) => (isJsonObject(part as JsonValue) && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+      .join("")
+    if (joined.length > 0) return joined
+  }
+  return undefined
+}

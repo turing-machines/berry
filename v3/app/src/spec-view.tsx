@@ -1,17 +1,15 @@
 import { useState } from "react"
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 
+import { type JsonValue, isObject } from "./json.ts"
+import { measure, resolve } from "./spec-binding.ts"
 import {
   type Component,
-  type JsonValue,
   type Spec,
   type SpecAction,
   actAt,
-  isObject,
-  measure,
   patchFor,
   pathOf,
-  resolve,
   sends,
   specHasSender,
 } from "./spec.ts"

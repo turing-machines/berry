@@ -49,3 +49,66 @@ test("no Russian text leaks into project sources", async () => {
   }
   assert.deepEqual(offenders, [])
 })
+
+test("the app's projection layers point one way, and the pure ones stay pure", async () => {
+  // The machine's wall never scanned app/ — the whole gen-UI projection
+  // grew unguarded, and its module graph is load-bearing: the pure readers
+  // are witnessed from this suite precisely because they import no React
+  // and no transport. One law, stated as data: every module names what it
+  // may reach, PURE modules may not touch the world, and a new import
+  // either fits the map or fails here, in review, instead of dissolving
+  // the layering one convenience at a time.
+  const may: { [module: string]: readonly string[] } = {
+    // the pure ladder: primitives up to projections
+    "json.ts": [],
+    "spec-binding.ts": ["json.ts"],
+    "spec.ts": ["json.ts", "spec-binding.ts"],
+    "message-view.ts": ["json.ts", "spec.ts", "ACI"],
+    "page-event.ts": ["json.ts"],
+    "screen-frame.ts": [],
+    "page-scan.ts": ["json.ts", "api.ts"],
+    "feed.ts": ["json.ts", "api.ts", "spec.ts", "spec-binding.ts", "message-view.ts", "page-scan.ts", "ACI"],
+    "undrawn.ts": ["json.ts", "api.ts", "spec-binding.ts", "page-scan.ts", "feed.ts"],
+    // the seam and the glass: the only modules that may touch the world
+    "api.ts": ["json.ts", "WORLD"],
+    "use-berry.ts": ["json.ts", "api.ts", "feed.ts", "undrawn.ts", "reporting.ts", "spec-view.tsx", "WORLD"],
+    "reporting.ts": ["json.ts", "api.ts", "undrawn.ts"],
+    "server-url.ts": [],
+    "use-pane.ts": ["api.ts", "feed.ts", "WORLD"],
+    "rows.tsx": ["api.ts", "feed.ts", "attachments.tsx", "spec-view.tsx", "spec.ts", "message-view.ts", "server-url.ts", "use-berry.ts", "WORLD"],
+    "composer.tsx": ["use-berry.ts", "WORLD"],
+    "spec-view.tsx": ["json.ts", "spec.ts", "spec-binding.ts", "WORLD"],
+    "attachments.tsx": ["feed.ts", "dom", "screen-frame.ts", "page-event.ts", "WORLD"],
+    "screen-pane.tsx": ["feed.ts", "attachments.tsx", "dom", "WORLD"],
+    "split.tsx": ["WORLD"],
+    "dom.web.tsx": ["page-event.ts", "WORLD"],
+    "dom.native.tsx": ["page-event.ts", "screen-frame.ts", "WORLD"],
+  }
+  const offenders: string[] = []
+  for (const file of await listFiles(join(ROOT, "app", "src"))) {
+    const name = relative(join(ROOT, "app", "src"), file)
+    const allowed = may[name]
+    if (allowed === undefined) {
+      offenders.push(`${name}: not in the dependency map — name what it may reach`)
+      continue
+    }
+    const source = await readFile(file, "utf8")
+    for (const match of source.matchAll(/from\s+"([^"]+)"/g)) {
+      const target = match[1]!
+      if (target.startsWith("../../aci/")) {
+        if (!allowed.includes("ACI")) offenders.push(`${name} -> ${target}`)
+        continue
+      }
+      if (!target.startsWith(".")) {
+        // React, react-native, expo: the world. Only glass modules touch it.
+        if (!allowed.includes("WORLD")) offenders.push(`${name} -> ${target}`)
+        continue
+      }
+      const bare = target.replace(/^\.\//, "")
+      const resolved = ["", ".ts", ".tsx"].map((ext) => bare + ext)
+      if (bare === "dom" && allowed.includes("dom")) continue
+      if (!resolved.some((one) => allowed.includes(one))) offenders.push(`${name} -> ${target}`)
+    }
+  }
+  assert.deepEqual(offenders, [])
+})

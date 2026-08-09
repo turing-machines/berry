@@ -104,9 +104,10 @@ test("a file already in the graph takes its place in a package by path", () => {
     path: "lib/three.js",
     at: held,
   })
-  // A block with no path has nothing to be named by inside a package, and
-  // the pin envelope already shows a screen that exists.
-  assert.deepEqual(byteDeclaration(`html screen at=${held}`), { mediaType: "text/html" })
+  // A pathless fence naming a block is a PIN of that block: what the
+  // author named is never dropped — a live tape wrote exactly this form,
+  // the naming fell, and the empty body settled as a zero-byte page.
+  assert.deepEqual(byteDeclaration(`html screen at=${held}`), { mediaType: "text/html", at: held })
   // Only a real address is an address — and a near miss is an ATTEMPT,
   // kept verbatim rather than dropped. A live tape watched a model name a
   // block it had just imported, watched the word fall on the floor, and
@@ -159,4 +160,26 @@ test("a package that names a file it does not hold tells its author", () => {
   // What is built at runtime is not guessed at: a fact invented here
   // would be worse than the silence.
   assert.deepEqual(danglingReferences([{ path: "a.js", text: 'const url = "./" + name + ".js"' }], new Set(["a.js"])), [])
+})
+
+test("a bare module specifier is the import map's word, never a missing file", () => {
+  // THE CLASS: a working page importing "three" through its own import map
+  // drew package_incomplete, and a live model rewrote a correct page twice
+  // chasing a file that was never missing. A specifier is a URL only when
+  // it starts with ./, ../ or / — everything else belongs to the import
+  // map, and a fact invented here is worse than the silence.
+  const page = [
+    '<script type="importmap">{"imports":{"three":"https://unpkg.com/three/build/three.module.js"}}</script>',
+    "<script type=\"module\">import * as THREE from 'three'; import('three/addons'); import { x } from './app.js'</script>",
+    '<link href="style.css" rel="stylesheet">',
+  ].join("\n")
+  const missing = danglingReferences([{ path: "index.html", text: page }], new Set(["index.html"]))
+  assert.deepEqual(
+    missing,
+    [
+      { from: "index.html", target: "style.css" },
+      { from: "index.html", target: "app.js" },
+    ],
+    "relative references are real; bare specifiers never are",
+  )
 })

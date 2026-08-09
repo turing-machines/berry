@@ -76,11 +76,20 @@ export const advanceHead = (state: HeadState, advance: Advance): HeadState => {
 }
 
 /** Enqueue appends without invalidating a running Step (§3). A closed target
- * faults; inputs are never silently dropped (§4 Head IPC). */
+ * faults; inputs are never silently dropped (§4 Head IPC) — with ONE
+ * exception that is not a drop: an input identical to one already WAITING
+ * is zero new information (§13 meter repetition), and the queue holds one
+ * copy. Blocks are content-addressed, so "identical" is equality of id.
+ * Re-enqueuing after the copy LANDED delivers again — a later identical
+ * act is a new fact. This is the law, stated once, for every producer: a
+ * live tape held the machine's own retry report three times in one window
+ * and a page's error storm one delivery per render, and each door was
+ * growing its own coalescing patch. */
 export const enqueueHead = (state: HeadState, block: BlockId): HeadState => {
   if (state.status !== "open") {
     throw fault("head_closed", { head: state.name })
   }
+  if (state.inputQueue.includes(block)) return state
   return { ...state, inputQueue: [...state.inputQueue, block] }
 }
 

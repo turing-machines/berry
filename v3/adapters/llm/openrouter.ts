@@ -2,13 +2,13 @@ import OpenAI from "openai"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
-import { canonicalJsonText } from "../../core/codec.ts"
 import type { Llm, LlmConfig, LlmContext, LlmEvent, LlmPart } from "../../ports/llm.ts"
 import { type Log, type Logger, nullLog } from "../../ports/log.ts"
 import { ProviderText } from "./provider-text.ts"
 import { StallGuard } from "./stall.ts"
 import { mediaFromDelta } from "./media-delta.ts"
-import { carrierOf, contentText } from "./wire-text.ts"
+import { carrierOf, contentText, reasoningText } from "./wire-text.ts"
+import { wireMessages } from "./wire-messages.ts"
 
 /**
  * OpenRouter adapter (§7 LLM): authentication, provider wire format and
@@ -40,116 +40,6 @@ export type OpenRouterOptions = Readonly<{
 
 /** How often a running stream says how far it has come. */
 const PROGRESS_MS = 10_000
-
-type WireMessage = { [k: string]: JsonValue }
-
-const partText = (part: LlmPart, redact: (text: string) => string): JsonValue => {
-  switch (part.kind) {
-    case "text":
-      return { type: "text", text: part.text }
-    case "json":
-      return { type: "text", text: canonicalJsonText(part.value) }
-    case "structured":
-      return { type: "text", text: `[${part.block}]\n${canonicalJsonText(part.view)}` }
-    case "descriptor":
-      return {
-        type: "text",
-        text: `[blob block ${part.block}: ${part.mediaType}, ${part.size} bytes — address this block id]`,
-      }
-    case "media": {
-      // Modality lives at the wire: images ride the provider's vision
-      // channel; textual media decodes as text; other binary states itself
-      // honestly instead of pretending to be an image.
-      if (part.mediaType.startsWith("image/")) {
-        const base64 = Buffer.from(part.bytes).toString("base64")
-        return { type: "image_url", image_url: { url: `data:${part.mediaType};base64,${base64}` } }
-      }
-      if (part.mediaType.startsWith("text/") || part.mediaType === "application/json") {
-        try {
-          const text = redact(new TextDecoder("utf-8", { fatal: true }).decode(part.bytes))
-          return { type: "text", text: `[${part.mediaType} block ${part.block}]\n${text}` }
-        } catch {
-          // Mislabeled binary falls through to the descriptor line.
-        }
-      }
-      return {
-        type: "text",
-        text: `[media block ${part.block}: ${part.mediaType}, ${part.bytes.byteLength} bytes — binary content, not projectable as text]`,
-      }
-    }
-  }
-}
-
-const wireMessages = (context: LlmContext, redact: (text: string) => string): readonly WireMessage[] => {
-  const messages: WireMessage[] = []
-  for (const entry of context.system) {
-    messages.push({ role: "system", content: entry })
-  }
-  let pendingCalls: { id: string; type: "function"; function: { name: string; arguments: string } }[] = []
-  const flushCalls = (): void => {
-    if (pendingCalls.length === 0) return
-    messages.push({ role: "assistant", content: null, tool_calls: pendingCalls as unknown as JsonValue })
-    pendingCalls = []
-  }
-  for (const message of context.messages) {
-    switch (message.role) {
-      case "system":
-      case "user": {
-        flushCalls()
-        messages.push({ role: message.role, content: message.parts.map((part) => partText(part, redact)) as unknown as JsonValue })
-        break
-      }
-      case "assistant": {
-        flushCalls()
-        const text = message.parts
-          .map((part) => {
-            const wire = partText(part, redact)
-            return isJsonObject(wire) && wire["type"] === "text" ? String(wire["text"]) : "[media]"
-          })
-          .join("\n")
-        messages.push({ role: "assistant", content: text })
-        break
-      }
-      case "tool_call": {
-        pendingCalls.push({
-          id: message.call,
-          type: "function",
-          function: { name: message.tool, arguments: canonicalJsonText(message.input) },
-        })
-        break
-      }
-      case "tool_result": {
-        flushCalls()
-        const media = message.media?.map((part) => partText(part, redact))
-        messages.push({
-          role: "tool",
-          tool_call_id: message.call,
-          content:
-            media === undefined
-              ? canonicalJsonText(message.rendered)
-              : ([{ type: "text", text: canonicalJsonText(message.rendered) }, ...media] as unknown as JsonValue),
-        })
-        break
-      }
-    }
-  }
-  flushCalls()
-  return messages
-}
-
-/** The reasoning channel under the spellings providers publish it as. It
- * never becomes content: the machine reports thinking and stores nothing. */
-const reasoningText = (delta: { [k: string]: unknown }): string | undefined => {
-  for (const key of ["reasoning", "reasoning_content"]) {
-    const value = delta[key]
-    if (typeof value === "string" && value.length > 0) return value
-    if (isJsonObject(value as JsonValue)) {
-      const inner = (value as { [k: string]: JsonValue })["text"]
-      if (typeof inner === "string" && inner.length > 0) return inner
-    }
-  }
-  return undefined
-}
 
 type PendingCall = { name: string; args: string }
 
@@ -273,12 +163,6 @@ export class OpenRouterLlm implements Llm {
         // silence wait fresh, and never counts as progress.
         const thought = reasoningText(delta)
         if (thought !== undefined && thought.length > 0) {
-          if (!progressed && Date.now() - started > thinkingWall) {
-            throw fault("llm_timeout", {
-              thinkingLimitMs: thinkingWall,
-              detail: "the provider kept reasoning without producing any output",
-            })
-          }
           reasoned += thought.length
           yield { kind: "reasoning", delta: thought }
         }
@@ -301,7 +185,10 @@ export class OpenRouterLlm implements Llm {
           progressed = true
           yield { kind: "media", mediaType: media.mediaType, bytes: media.bytes }
         }
-        for (const item of (delta["tool_calls"] ?? []) as OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[]) {
+        const askedCalls = Array.isArray(delta["tool_calls"])
+          ? (delta["tool_calls"] as OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[])
+          : []
+        for (const item of askedCalls) {
           progressed = true
           const index = item.index ?? 0
           const pending = calls.get(index) ?? { name: "", args: "" }
@@ -314,6 +201,18 @@ export class OpenRouterLlm implements Llm {
             yield { kind: "drafting", characters: item.function.arguments.length }
           }
           calls.set(index, pending)
+        }
+        // ALIVENESS WITHOUT OUTPUT HAS A WALL, and the wall is TOTAL:
+        // judged once per chunk, after this chunk's own progress was read,
+        // whatever shape the chunk took. It used to be judged only on
+        // reasoning deltas — a stream of keepalives, or of a reasoning
+        // shape the reader did not know, refreshed the silence guard with
+        // every arrival and never met any wall at all.
+        if (!progressed && Date.now() - started > thinkingWall) {
+          throw fault("llm_timeout", {
+            thinkingLimitMs: thinkingWall,
+            detail: "the stream stayed alive without producing any output",
+          })
         }
       }
     } catch (error) {

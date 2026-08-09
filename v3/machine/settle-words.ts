@@ -117,6 +117,18 @@ export class SettleWords {
         if (looksLikeInterface(run.html)) misdeclared.push(run.path ?? "the page")
         const bytes = utf8.encode(this.deps.clean(run.html))
         if (run.path === undefined) {
+          // A pathless fence naming a block IS a pin of that block: the
+          // screen already exists, and what the author named is never
+          // dropped. A live tape wrote exactly this form and the dropped
+          // naming left an empty body to settle as a ZERO-BYTE page.
+          if (run.at !== undefined) {
+            parts.push({ kind: "block", block: run.at as BlockId })
+            continue
+          }
+          if (bytes.byteLength === 0) {
+            empty.push({ path: "the page", ...(run.unreadableAt === undefined ? {} : { named: run.unreadableAt }) })
+            continue
+          }
           await land(bytes, run.mediaType)
           continue
         }

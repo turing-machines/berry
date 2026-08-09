@@ -253,3 +253,53 @@ test("a file with no bytes and no readable source is refused, not shipped as an 
   const blobs = path.filter((entry) => (entry.payload as { size?: number }).size === 0)
   assert.deepEqual(blobs, [], "a zero-byte page is not a page")
 })
+
+test("a pathless fence naming a block is a pin: the named screen shows, and nothing empty lands", async () => {
+  // THE LIVE TAPE, exactly: the model imported its page as a blob, then
+  // wrote ```html screen at=<that blob>``` with an empty body — the
+  // fence-form pin. The naming was dropped for lacking a path, and the
+  // empty body settled as a ZERO-BYTE text/html blob that opened as a
+  // blank pane. What the author named is never dropped.
+  let imported = ""
+  const llm = new ScriptedLlm([
+    turn([say("importing first")]),
+    turn(
+      () => [say(["Here it is again:", "", `\`\`\`html screen at=${imported}`, "```"].join("\n"))],
+      contextHas("now pin it"),
+    ),
+  ])
+  const rig = makeRig(llm)
+  await rig.machine.start(testSeed())
+  await rig.machine.submit(MAIN, "make a page")
+  await waitFor(async () => llm.remaining() === 1)
+  await rig.machine.idle()
+
+  // A real screen blob, standing in the graph as an import would leave it.
+  const bytes = new TextEncoder().encode("<!doctype html><title>t</title>live")
+  imported = await (async () => {
+    const submitted = await rig.machine.submitComposite(MAIN, "the file", [
+      { bytes, mediaType: "text/html", label: "index.html" },
+    ])
+    const snapshot = await rig.records.snapshot()
+    const message = (await rig.records.getBlock(snapshot, submitted))!
+    const parts = (message.payload as { parts: readonly { kind: string; block?: string }[] }).parts
+    return parts.find((part) => part.kind === "block")!.block!
+  })()
+  await rig.machine.idle()
+  await rig.machine.submit(MAIN, "now pin it")
+  await waitFor(async () => llm.remaining() === 0, 8000)
+  await rig.machine.idle()
+
+  const path = await walkPath(rig.records, (await rig.machine.head(MAIN))!.tip)
+  const pinned = path.find((entry) => entry.role === "assistant" && JSON.stringify(entry.payload).includes(imported))
+  assert.ok(pinned !== undefined, "the assistant message references the block the author named")
+  // And no zero-byte page exists anywhere on the record.
+  const snapshot = await rig.records.snapshot()
+  let cursor: string | undefined = (await rig.machine.head(MAIN))!.tip
+  while (cursor !== undefined) {
+    const block = await rig.records.getBlock(snapshot, cursor as never)
+    if (block === undefined) break
+    if (block.type === "blob") assert.notEqual((block.payload as { size?: number }).size, 0, "no empty page lands")
+    cursor = block.parents[0]
+  }
+})

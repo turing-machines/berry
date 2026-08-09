@@ -1,4 +1,4 @@
-import { isObject, type JsonValue } from "./spec.ts"
+import { type JsonValue, isObject } from "./json.ts"
 
 /**
  * What a live screen reports through `postMessage`. Two shapes, both

@@ -113,21 +113,6 @@ export const scrubJson = (redact: (text: string) => string, value: JsonValue): J
   }
 }
 
-/**
- * Meter repetition at the door (§13): an identical screen event already
- * WAITING unlanded in the Head FIFO is zero new information — a reload
- * ping-storm must cost one delivery, not a turn per ping. A repeat after
- * landing still delivers: a later identical act is a new fact.
- */
-export const sameScreenEvent = (queuedPayload: JsonValue, value: JsonValue): boolean => {
-  if (!isJsonObject(queuedPayload) || queuedPayload["role"] !== "user") return false
-  const parts = queuedPayload["parts"]
-  if (!Array.isArray(parts) || parts.length !== 1) return false
-  const part = parts[0]
-  if (!isJsonObject(part) || part["kind"] !== "json") return false
-  return JSON.stringify(part["value"]) === JSON.stringify(value)
-}
-
 const MEDIA_TYPE_SHAPE = /^[!-~]+\/[!-~]+$/
 
 export const makeServer = (
@@ -423,15 +408,10 @@ export const makeServer = (
           if (said === undefined) {
             return json(response, 400, { error: "event_unscrubbable" })
           }
+          // An identical event already WAITING coalesces in the queue
+          // itself (core enqueue law, §13 meter repetition) — no door
+          // needs a coalescing patch of its own.
           const value: JsonValue = { screen: { block: read.screen }, [read.said]: said }
-          // Coalesce an identical unlanded repeat instead of re-delivering it.
-          const head = await machine.head(name)
-          for (const queuedId of head?.inputQueue ?? []) {
-            const queued = await machine.block(queuedId)
-            if (queued !== undefined && sameScreenEvent(queued.payload, value)) {
-              return json(response, 200, { enqueued: queuedId, coalesced: true })
-            }
-          }
           const block = await machine.submitJson(name, value, "screen")
           return json(response, 200, { enqueued: block })
         }

@@ -85,17 +85,20 @@ Everything else is projection and declaration:
 | surface-dispatched tools: who may call | `aci/context.ts` (`visibility`), `machine/admission.ts` (`by: "surface"`) |
 | the turn no model spends | `machine/step.ts` (`surfaceCallsOf`, `runDispatch`) |
 | the ask, from a card and from a page | `app/src/spec.ts` (`actionOf`/`actAt` carrying `call`/`args`), `app/src/page-event.ts` |
-| data-only writes into a card | `app/src/spec.ts` (`readPatch`), `app/src/feed.ts` (`writtenPatchesOf`, folded with the acts) |
+| data-only writes into a card | `app/src/spec.ts` (`readPatch`), `app/src/feed.ts` (`writtenPatchesOf`, folded with the acts over `page-scan.ts`) |
 | the Head's face | `machine/machine.ts` (`ref`), `server/http.ts` (`face`), `app/src/feed.ts` (`faceOf`) |
 | what a screen may DO, on every host | `server/http.ts` (the content policy on the byte door) |
 | where it may go and how it speaks back | `app/src/screen-frame.ts` (`allowsNavigation`, `bridgeScript`, `spokenByScreen`) |
 | the two hosts it hangs on | `app/src/dom.web.tsx` (sandboxed iframe), `app/src/dom.native.tsx` (WebView) |
 | the compositor: every Head listed, one standing in front | `server/http.ts` (`GET /heads` with face and activity), `app/src/use-berry.ts` (`heads`, `head`, `openHead`), `app/App.tsx` (`Taskbar`) |
-| what the surface could not draw | `app/src/feed.ts` (`undrawnOf`, `reportedScreens`), `app/src/spec.ts` (`unresolved`), `server/http.ts` (`{screen, fault}`), `app/src/api.ts` (`report`) |
+| what the surface could not draw | `app/src/undrawn.ts` (`undrawnOf`, `reportedScreens`), `app/src/spec-binding.ts` (`unresolved`), `server/http.ts` (`{screen, fault}`), `app/src/api.ts` (`report`) |
 | feed projection incl. delivered artifacts | `app/src/feed.ts` |
 | event uplink | `app/src/api.ts` (`event`), `app/src/use-berry.ts` (`screenEvent`) |
 | the mechanism, taught | `seed/instructions/machine.md` (Bytes / SCREEN paragraphs) |
-| spec reading, binding and the act fold | `app/src/spec.ts` |
+| what a spec IS: envelope, acts, the fold | `app/src/spec.ts` |
+| the binding language (paths, `${…}`, empties) | `app/src/spec-binding.ts` |
+| how a message text reads, streaming and settled | `app/src/message-view.ts` |
+| the one walk of everything a page holds | `app/src/page-scan.ts` |
 | the catalog, the card renderer and the surface statement | `app/src/spec-view.tsx` |
 | surface announcement | `server/http.ts` (`POST /surfaces`), `machine/machine.ts` (`announce`/`environment`), `aci/context.ts` (`SURFACES`) |
 | witnesses | `tests/laws/screen-event.test.ts`, `tests/laws/screen-spec.test.ts`, `tests/scenarios/process.test.ts` |
@@ -483,6 +486,16 @@ Its laws, each one a class the predecessor paid for:
   refused by policy, storage and file access off.
 - No prefix-matched naming (`screen*` once matched `screenshot`): ref
   namespaces are segment-exact.
+- No protocol vocabulary ahead of the tapes. The published shapes are
+  borrowed exactly where a tape confirmed them — the spec's form (flat
+  components + data model + pointer binding) is the one adoption that
+  earned its place. The rest was proposed twice and rejected twice: a
+  JSON-RPC method bridge over `postMessage` (pages already call tools;
+  height and theme have no tape) and a catalog-definition schema for the
+  announcement (prose derived from the catalog is the SSOT; foreign
+  renderers have no tape). A transport standard duplicating the driving
+  API stays an adapter, like any other protocol. When a tape demands a
+  fact, that fact is added — never the vocabulary it arrived in.
 
 ## 6. Scars this design already carries
 

@@ -12,20 +12,9 @@ import {
   isObject,
 } from "./api"
 import { CATALOG, NESTS, PRESSES, surfaceStatement } from "./spec-view"
-import {
-  blockPartRefs,
-  buildFeed,
-  clip,
-  llmAssistantTexts,
-  reportedScreens,
-  type Display,
-  settledOf,
-  undrawnOf,
-  pretty,
-  queuedBubbles,
-  type FeedItem,
-  type FeedMode,
-} from "./feed"
+import { buildFeed, clip, llmAssistantTexts, settledOf, pretty, queuedBubbles, type FeedItem, type FeedMode } from "./feed"
+import { type Display } from "./undrawn"
+import { makeReporter } from "./reporting"
 
 /**
  * The one stateful seam between the machine and the view. Owns the SSE
@@ -55,7 +44,7 @@ type PendingInput = Readonly<{ id: string; text: string }>
 /** What the composer hands over per attachment — the web File shape. */
 export type PickedFile = Readonly<{ name: string; type: string; arrayBuffer(): Promise<ArrayBuffer> }>
 
-export type VisibleItem = Readonly<{ item: FeedItem; order: number; isPending: boolean }>
+export type VisibleItem = Readonly<{ item: FeedItem; isPending: boolean }>
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -82,6 +71,8 @@ export const useBerry = (serverUrl: string) => {
   const [info, setInfo] = useState<Info>()
   const [online, setOnline] = useState(false)
   const [page, setPage] = useState<HeadPage>()
+  /** The page as the long-lived handlers read it: they outlive renders. */
+  const pageRef = useRef<HeadPage | undefined>(undefined)
   const [activity, setActivity] = useState<Activity>(MACHINE_IDLE)
   const [transient, setTransient] = useState<Transient>(NO_TRANSIENT)
   /** Every Head this machine holds, and the one this surface is SHOWING.
@@ -93,9 +84,9 @@ export const useBerry = (serverUrl: string) => {
   /** The shown Head as the long-lived loops read it: they outlive any
    * render, so they must read the choice, not a copy of it. */
   const shown = useRef<string | undefined>(undefined)
-  /** Blocks this session has already reported: the record is the durable
-   * memory, this is only the guard between a send and its landing. */
-  const reported = useRef<Set<string>>(new Set())
+  /** The one decision of when a report travels lives in reporting.ts;
+   * the hook only hands it pages and acts. */
+  const reporter = useMemo(() => makeReporter(api, thisDisplay), [api])
   const [mode, setMode] = useState<FeedMode>("chat")
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -106,8 +97,6 @@ export const useBerry = (serverUrl: string) => {
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const refreshBusy = useRef(false)
   const refreshAgain = useRef(false)
-  const orderMap = useRef(new Map<string, number>())
-  const orderNext = useRef(0)
 
   const showNotice = useCallback((text: string) => {
     setNotice(text)
@@ -115,31 +104,9 @@ export const useBerry = (serverUrl: string) => {
     noticeTimer.current = setTimeout(() => setNotice(undefined), 8000)
   }, [])
 
-  /** Bubbles keep the order in which this surface first learned of them: a
-   * send claims its place immediately, and the landed block adopts it through
-   * the enqueued-block reference — an answer arriving later never jumps
-   * ahead of an input typed earlier. */
-  const claimOrder = useCallback((id: string, refs: readonly string[] = []): number => {
-    const map = orderMap.current
-    const existing = map.get(id)
-    if (existing !== undefined) return existing
-    for (const ref of refs) {
-      const adopted = map.get(ref)
-      if (adopted !== undefined) {
-        map.set(id, adopted)
-        return adopted
-      }
-    }
-    const order = (orderNext.current += 1)
-    map.set(id, order)
-    return order
-  }, [])
-
   const applyPage = useCallback(
     (next: HeadPage) => {
-      // Claim orders over the whole trajectory, not the filtered feed, so a
-      // mode switch never hands old blocks fresh late positions.
-      for (const block of next.trajectory) claimOrder(block.id, blockPartRefs(block))
+      pageRef.current = next
       setPage(next)
       // Every page read re-seeds the mirror from the machine's register.
       setActivity(next.activity ?? MACHINE_IDLE)
@@ -154,24 +121,8 @@ export const useBerry = (serverUrl: string) => {
         prior.filter((entry) => next.linked[entry.id] === undefined && !next.trajectory.some((b) => b.id === entry.id)),
       )
       // WHAT THIS SURFACE COULD NOT DRAW goes back to its author, once
-      // (§7). The model is the only one who can mend an interface and the
-      // only one who cannot see it; the record itself remembers what was
-      // already said, so a reload never repeats a report.
-      const alreadySaid = reportedScreens(next)
-      for (const undrawn of undrawnOf(next, thisDisplay)) {
-        if (alreadySaid.has(undrawn.block) || reported.current.has(undrawn.block)) continue
-        reported.current.add(undrawn.block)
-        void api
-          .report(next.head.name, undrawn.block, {
-            code: "interface_undrawn",
-            detail: {
-              facts: undrawn.facts,
-              observed: "this surface drew the rest of it",
-              mend: "write the interface again with what this surface draws, or say it in words",
-            },
-          } as never)
-          .catch(() => reported.current.delete(undrawn.block))
-      }
+      // (§7): the reporter owns that decision whole.
+      reporter.reportUndrawn(next)
 
       // The committed copy retires the transient the moment it appears —
       // compared as the record KEEPS it, not as the model streamed it: a
@@ -192,7 +143,7 @@ export const useBerry = (serverUrl: string) => {
         return next.activity?.busy === true ? prior : NO_TRANSIENT
       })
     },
-    [claimOrder],
+    [reporter],
   )
 
   const refresh = useCallback(
@@ -355,7 +306,6 @@ export const useBerry = (serverUrl: string) => {
       if (root === undefined || (trimmed === "" && files.length === 0) || sending) return false
       setSending(true)
       const localId = `local-${(localSequence.current += 1)}`
-      claimOrder(localId)
       const echo = [...(trimmed === "" ? [] : [trimmed]), ...files.map((file) => `📎 ${file.name}`)].join("\n")
       setPending((prior) => [...prior, { id: localId, text: echo }])
       try {
@@ -366,8 +316,6 @@ export const useBerry = (serverUrl: string) => {
         const enqueued =
           encoded.length === 0 ? await api.submit(root, trimmed) : await api.compose(root, trimmed, encoded)
         if (enqueued !== "") {
-          const order = orderMap.current.get(localId)
-          if (order !== undefined) orderMap.current.set(enqueued, order)
           setPending((prior) => prior.map((entry) => (entry.id === localId ? { id: enqueued, text: echo } : entry)))
         }
         scheduleRefresh(root)
@@ -380,7 +328,7 @@ export const useBerry = (serverUrl: string) => {
         setSending(false)
       }
     },
-    [api, claimOrder, info, scheduleRefresh, sending, showNotice],
+    [api, info, scheduleRefresh, sending, showNotice],
   )
 
   /** A user act on a rendered screen: fire-and-forget ingress; the record
@@ -411,12 +359,12 @@ export const useBerry = (serverUrl: string) => {
       const root = shown.current ?? info?.root
       const value = fault as JsonValue
       if (root === undefined || !isObject(value) || typeof value["code"] !== "string") return
-      void api
-        .report(root, block, value)
-        .then(() => scheduleRefresh(root))
-        .catch(() => undefined)
+      // A package's manifest is a message; a single-file screen is a blob.
+      const isPackage = pageRef.current?.linked[block]?.type === "message"
+      reporter.reportPageFault(root, block, value, isPackage)
+      scheduleRefresh(root)
     },
-    [api, info, scheduleRefresh],
+    [info, reporter, scheduleRefresh],
   )
 
   const stop = useCallback(async () => {
@@ -439,34 +387,33 @@ export const useBerry = (serverUrl: string) => {
 
   const feed = useMemo(() => (page === undefined ? [] : buildFeed(page, mode)), [page, mode])
 
-  /** The rendered list: committed items, the machine's queued inputs and
-   * optimistic sends merged by the client-chronological order the surface
-   * claimed for each of them. */
+  /** The rendered list, in THE RECORD'S ORDER: the feed as the trajectory
+   * projects it, then the machine's own queue, then this surface's
+   * optimistic sends. There is no second ordering authority — a parallel
+   * client-chronology map once let a derived row drift to the tail on a
+   * reload, and showed one conversation in two different orders before and
+   * after a refresh. The record is totally ordered already; the glass adds
+   * only what has not reached it yet, at the end, where it belongs. */
   const visible = useMemo((): readonly VisibleItem[] => {
-    const entries: VisibleItem[] = feed.map((item) => ({
-      item,
-      // A derived row (files, a screen, the words standing after an inline
-      // card) adopts the chronology of the block it came with; claiming a
-      // fresh order would drift it to the tail on the next full page read.
-      order: claimOrder(item.id, "source" in item && typeof item.source === "string" ? [item.source] : []),
-      isPending: false,
-    }))
+    const entries: VisibleItem[] = feed.map((item) => ({ item, isPending: false }))
+    const landed = new Set(entries.map(({ item }) => item.id))
     // Machine-accepted inputs that have not landed render from the
     // machine's own queue — a reload mid-Step keeps them visible.
     if (page !== undefined) {
       for (const bubble of queuedBubbles(page)) {
-        entries.push({ item: bubble, order: claimOrder(bubble.id), isPending: true })
+        if (!landed.has(bubble.id)) entries.push({ item: bubble, isPending: true })
+        landed.add(bubble.id)
       }
     }
     for (const entry of pending) {
+      if (landed.has(entry.id)) continue
       entries.push({
         item: { kind: "bubble", id: entry.id, role: "user", text: entry.text, extras: [], attachments: [] } as FeedItem,
-        order: claimOrder(entry.id),
         isPending: true,
       })
     }
-    return [...entries].sort((a, b) => a.order - b.order)
-  }, [claimOrder, feed, page, pending])
+    return entries
+  }, [feed, page, pending])
 
   const queued = page?.head.inputQueue.length ?? 0
   const closed = page?.head.status === "closed"

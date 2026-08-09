@@ -2,10 +2,9 @@
  * Client for the berry v3 server (server/http.ts). Types mirror the wire
  * shapes the server emits; the app never invents machine state.
  */
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
+export { type JsonValue, isObject } from "./json.ts"
+import { type JsonValue, isObject } from "./json.ts"
 
-export const isObject = (value: JsonValue | undefined): value is { [key: string]: JsonValue } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
 
 export type Info = Readonly<{ root: string; model: string }>
 

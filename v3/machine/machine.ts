@@ -275,6 +275,10 @@ export class Machine {
     // identical way while the user watched a spinner. So the fault becomes
     // ordinary input: the next pass sees what happened to the last one and
     // can take a different step.
+    // The report is ordinary input, and the queue holds ONE copy of it by
+    // the enqueue law: the same lesson re-told while the first waits is
+    // coalesced in core, not counted here. Once it LANDS and the pass over
+    // it fails again, telling again is a new fact.
     const repeating = runtime.owed && fault !== undefined
     if (repeating) await this.tellFault(head, fault)
     const delay = runtime.nextDelay(this.deps.config.retryBaseMs ?? RETRY_BASE_MS, RETRY_MAX_MS)
