@@ -46,7 +46,8 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
   {
     name: toolNameFrom("sys_exec"),
-    description: "Start the addressed program bytes in Computer. Output lands on this Head as process records.",
+    description:
+      "Start the addressed program bytes in Computer. The success is the launch alone — output and exit arrive on this Head as queued input in later passes, never in this result. sys_stdin feeds the running program; sys_stop ends it.",
     input: {
       type: "object",
       properties: {
@@ -176,7 +177,7 @@ export class SystoolTable {
       if (this.granted.has(tool)) {
         if (binding.at === undefined && binding.value === false) hidden.add(tool)
         else if (binding.at === undefined && binding.value === true) continue // the restated default
-        else notices.push({ code: "tool_entry_malformed", detail: { key: binding.key } }) // §14.5
+        else notices.push({ code: "tool_entry_malformed", detail: { key: binding.key, mend: TOOL_ENTRY_MEND } }) // §14.5
         continue
       }
       const projected = this.projectUser(tool, binding, notices)
@@ -208,7 +209,12 @@ export class SystoolTable {
       }
       return { kind: "user", descriptor, at: binding.at }
     }
-    notices.push({ code: "tool_entry_malformed", detail: { key: binding.key } }) // §14.5
+    notices.push({ code: "tool_entry_malformed", detail: { key: binding.key, mend: TOOL_ENTRY_MEND } }) // §14.5
     return undefined
   }
 }
+
+/** §14.5: the notice teaches the lawful shape — a code alone left a live
+ * machine ignoring it twice while its dead tool stayed invisible. */
+const TOOL_ENTRY_MEND =
+  'a user tool projects only as a descriptor object bound WITH at; rebind with at {ref: "code/<name>"} or at {block: "sha256:…"}'

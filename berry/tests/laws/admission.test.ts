@@ -133,3 +133,28 @@ test("§6.6 a taken head name refuses at admission; §7.1 a closed or unknown ta
   closedView.addBlock(assistant)
   assert.equal(refused(admitSystoolCall(closedView, sys("sys_send"), { to: "main" }, assistant.id)).fault.code, "head_closed")
 })
+
+test("§14.5 a tools/* binding that projection would omit refuses at the write, naming the mend", () => {
+  const { root, view } = rig()
+  // the live tape's exact shape: a description bound with no implementation —
+  // acked ok, projected never, and the machine's tool stayed a ghost
+  const dead = refused(
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/serper_search", value: { description: "Web search via Serper.dev" } }, undefined),
+  )
+  assert.equal(dead.fault.code, "tool_binding_invalid")
+  assert.ok(JSON.stringify(dead.fault.detail).includes("code/<name>")) // the fault teaches the late-binding mend
+  assert.equal(
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: "a string" }, undefined)).fault.code,
+    "tool_binding_invalid",
+  )
+  assert.equal(
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/Broken", value: null }, undefined)).fault.code,
+    "tool_binding_invalid", // a key whose suffix is no lawful ToolName can never project
+  )
+  // the lawful shapes stand: the declaration, the dial, the clear
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: { description: "d" }, at: { block: root.id } }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", value: false }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: null }, undefined))
+  // a non-tool namespace keeps §9.1's generic shapes untouched
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "notes/style", value: { any: "config" } }, undefined))
+})

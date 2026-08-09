@@ -134,6 +134,13 @@ export const renderResult = (read: BlockReader, message: ToolResult): JsonValue 
     for (const [field, value] of Object.entries(message.extension)) {
       enriched[field] = enrichAck(read, field, value as JsonValue)
     }
+    if (typeof enriched["process"] === "string") {
+      // §15.9: the launch ack states the delivery contract — the success
+      // is the launch alone. A live machine read a bare `process` ack,
+      // believed the output lived at that handle, and hunted it with
+      // `block://<process-id>` reads; the invisible state says itself now.
+      enriched["delivery"] = "the success is the launch alone; output and exit arrive on this head as queued input in later passes — nothing returns in this result"
+    }
     return { status: "ok", ...enriched, ...counted }
   }
   const base: { [key: string]: JsonValue } = { status: message.status, fault: message.fault as unknown as JsonValue, ...counted }

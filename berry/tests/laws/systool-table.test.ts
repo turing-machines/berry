@@ -60,6 +60,7 @@ test("§14.5 one malformed entry is omitted with a notice and never blocks the r
   const projection = table.project(view(bind("tools/broken", 42), bind("tools/sys_read", false)))
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_read"))) // the hide beside it still lands
   assert.equal(projection.notices[0]?.code, "tool_entry_malformed")
+  assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("code/<name>")) // §14.5: the notice teaches the mend, not a bare code
 })
 
 test("§14.5 a descriptor shape on a granted systool name is malformed — the sys_ namespace is reserved", () => {

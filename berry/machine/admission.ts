@@ -115,6 +115,33 @@ export const readBindingInput = (
   return { key, at: at as JsonValue, readings }
 }
 
+/**
+ * §14.5 enforced at the write: a `tools/*` binding that projection would
+ * forever omit refuses now, naming the mend. The rival — accept the
+ * write, omit at projection, notice in context — acked "ok" over a tool
+ * that runs nothing; a live machine bound a description without an
+ * implementation twice, believed its tool existed, and hand-rolled a
+ * four-call exec ritual per search instead of ever calling it.
+ */
+const admitToolBindingShape = (key: BindingKey, value: BindingValue | null | undefined, at: JsonValue | undefined): void => {
+  const keyClass = classifyKey(key)
+  if (keyClass.kind === "tool-malformed") {
+    throw fault("tool_binding_invalid", {
+      key,
+      expected: "tools/<name> where <name> is a lawful ToolName",
+    })
+  }
+  if (keyClass.kind !== "tool") return
+  if (value === null) return // the clear (§14.5)
+  if (typeof value === "boolean" && at === undefined) return // the systool dial (§14.3)
+  if (isJsonObject(value) && at !== undefined) return // a user declaration: descriptor + at (§14.5)
+  throw fault("tool_binding_invalid", {
+    key,
+    expected: "a descriptor object WITH at (a user tool), true|false alone (dial a granted systool), or null (clear)",
+    mend: 'attach the implementation: at {ref: "code/<name>"} follows the name so a later re-ref upgrades the tool; at {block: "sha256:…"} pins these exact bytes',
+  })
+}
+
 type Admit = (
   view: StepView,
   input: Readonly<{ [key: string]: JsonValue }>,
@@ -166,6 +193,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
 
   sys_bind: (view, input) => {
     const read = readBindingInput(input)
+    admitToolBindingShape(read.key, read.value, read.at)
     const readings = [...read.readings]
     if (read.at === undefined) return { targets: {}, readings }
     return { targets: { at: resolveAt(view, read.at, readings) }, readings }

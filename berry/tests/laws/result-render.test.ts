@@ -184,3 +184,11 @@ test("§10.2 the Step derives projections at context build — a landed block re
   const wireText = JSON.stringify(wireMessages(seen))
   assert.ok(wireText.includes("the landed question")) // the model reads the input, not a bare id
 })
+
+test("§15.9 the launch ack states the delivery contract — the success is the launch alone", () => {
+  const launched = renderResult(read, okResult({ process: "p1:main:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
+  assert.ok(isJsonObject(launched))
+  assert.ok(String(launched["delivery"]).includes("queued input in later passes")) // the invisible state says itself
+  const written = renderResult(read, okResult({ written: 35 }))
+  assert.ok(isJsonObject(written) && written["delivery"] === undefined) // only the launch carries it
+})
