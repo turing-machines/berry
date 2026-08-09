@@ -155,7 +155,7 @@ type PartItem =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "extra"; text: string }>
   | Readonly<{ kind: "file"; ref: AttachmentRef }>
-  | Readonly<{ kind: "written"; written: WrittenScreen }>
+  | Readonly<{ kind: "written"; written: WrittenScreen; source: string }>
 
 /**
  * A json part that IS an interface — the envelope alone, with nothing
@@ -200,7 +200,7 @@ const walkParts = (
     }
     if (part["kind"] === "json") {
       const written = writtenPart(part["value"] ?? null)
-      if (written !== undefined) items.push({ kind: "written", written })
+      if (written !== undefined) items.push({ kind: "written", written, source: clip(pretty(part["value"] ?? null)) })
       else extra(clip(pretty(part["value"] ?? null)))
       continue
     }
@@ -238,7 +238,7 @@ const walkParts = (
           extra(clip(inner["text"]))
         } else if (inner !== undefined && inner["kind"] === "json") {
           const written = writtenPart(inner["value"] ?? null)
-          if (written !== undefined) items.push({ kind: "written", written })
+          if (written !== undefined) items.push({ kind: "written", written, source: clip(pretty(inner["value"] ?? null)) })
           else extra(clip(pretty(inner["value"] ?? null)))
         } else if (inner !== undefined && inner["kind"] === "block" && typeof inner["block"] === "string") {
           const blob = linked[inner["block"]]
@@ -658,12 +658,20 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
     }
     // Pointing at a screen shows it; the envelope itself is machinery and
     // never becomes chat text. One screen keeps one chip, so a pin of a
-    // block already in the feed adds no row.
-    const pinRow = (id: string): void => {
+    // block already in the feed adds no row. But a pin naming a block the
+    // page does NOT hold falls back to the WORDS that made the claim: a
+    // live tape's chat showed "here is the page" and then silently
+    // nothing, because the display swallowed a refused claim — the record
+    // refused it loudly, and the glass must not hide the evidence.
+    const pinRow = (id: string, source: string): void => {
       const referenced = page.linked[id]
-      if (referenced === undefined || referenced.type !== "blob" || pinnedScreens.has(id)) return
-      pinnedScreens.add(id)
-      screenRow(id, { kind: "page", item: attachmentOf(id, referenced, short(id)) })
+      if (referenced !== undefined && referenced.type === "blob") {
+        if (pinnedScreens.has(id)) return
+        pinnedScreens.add(id)
+        screenRow(id, { kind: "page", item: attachmentOf(id, referenced, short(id)) })
+        return
+      }
+      bubble(source)
     }
     let specRows = 0
     const cardRow = (drawnSpec: Spec): void => {
@@ -712,7 +720,7 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
       // names, and the fold below has it already.
       if (item.kind === "written") {
         if (item.written.kind === "spec") cardRow(item.written.spec)
-        else if (item.written.kind === "pin") pinRow(item.written.block)
+        else if (item.written.kind === "pin") pinRow(item.written.block, item.source)
         continue
       }
       // ONE reading for both projections (message-view.ts readMessage):
@@ -743,7 +751,7 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
         // changes is that card, and the fold below has it already.
         else if (segment.kind === "patch") continue
         else if (segment.kind === "card") cardRow(segment.spec)
-        else if (segment.kind === "pin") pinRow(segment.block)
+        else if (segment.kind === "pin") pinRow(segment.block, segment.source)
       }
     }
     flushFiles()

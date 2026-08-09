@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { LlmEvent } from "../../ports/llm.ts"
-import { foldPass } from "../../aci/decode.ts"
+import { foldPass } from "../../mmi/decode.ts"
 
 const stream = (...events: readonly LlmEvent[]): AsyncIterable<LlmEvent> =>
   (async function* () {

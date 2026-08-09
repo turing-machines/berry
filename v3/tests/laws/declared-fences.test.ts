@@ -151,3 +151,29 @@ test("a queued card renders through the same construction, pending", () => {
   assert.equal(card.pending, true)
   assert.ok(!JSON.stringify(rows.filter((row) => row.kind === "bubble")).includes('"screen"'), "no leak while pending")
 })
+
+test("a pin the page cannot resolve keeps its words in the chat, never a silent gap", () => {
+  // THE LIVE TAPE: the model announced "here is the updated page" around a
+  // CONFABULATED blob id. The record refused the claim loudly — but the
+  // chat swallowed the line whole: the display read it as a pin, found no
+  // such block, and drew nothing. The user saw a promise and then silence.
+  const digest = `sha256:${"9".repeat(64)}`
+  const line = `[blob block ${digest}: text/html, 4258 bytes — address this block id]`
+  const block = {
+    id: sha("e"),
+    type: "message",
+    provenance: { kind: "llm", data: {} },
+    payload: { role: "assistant", parts: [{ kind: "text", text: `Here is the updated page:\n\n${line}\n\nEnjoy!` }] },
+  }
+  const page = {
+    head: { name: "main", tip: block.id, epoch: 0, status: "open", inputQueue: [] },
+    activity: { busy: false },
+    trajectory: [block],
+    linked: {},
+  }
+  const rows = buildFeed(page as never, "chat")
+  assert.equal(rows.filter((row) => row.kind === "screen").length, 0, "nothing stands for a block that is not here")
+  const texts = rows.flatMap((row) => (row.kind === "bubble" ? [row.text] : []))
+  assert.ok(texts.some((text) => text.includes(digest)), "the claim's own words stay visible")
+  assert.ok(texts.some((text) => text.includes("Enjoy!")), "and the words around it keep their places")
+})

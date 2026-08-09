@@ -1426,13 +1426,15 @@ test("the machine's own descriptor line, echoed, reads as the pin it plainly is"
   const echoed = readMessage(`Fixed — the button works now.\n\n[blob block ${digest}: text/html, 12382 bytes — address this block id`)
   assert.deepEqual(echoed.segments, [
     { kind: "text", text: "Fixed — the button works now." },
-    { kind: "pin", block: digest },
+    // The pin keeps its SOURCE words, so a claim the page cannot resolve
+    // falls back to them instead of vanishing from the chat.
+    { kind: "pin", block: digest, source: `[blob block ${digest}: text/html, 12382 bytes — address this block id` },
   ])
   // Closed, with words after it: the words keep their side.
   const closed = readMessage(`Done:\n[blob block ${digest}: text/html, 100 bytes — address this block id]\nEnjoy!`)
   assert.deepEqual(closed.segments, [
     { kind: "text", text: "Done:" },
-    { kind: "pin", block: digest },
+    { kind: "pin", block: digest, source: `[blob block ${digest}: text/html, 100 bytes — address this block id]` },
     { kind: "text", text: "Enjoy!" },
   ])
   // A descriptor of anything but a page stays words: only the type the
@@ -1569,6 +1571,6 @@ test("an echoed package projection reads as the pin of its manifest", () => {
   const echoed = readMessage(`Launching the updated game:\n\n[screen tree ${manifest} — entry index.html: index.html at=sha256:aa]`)
   assert.deepEqual(echoed.segments, [
     { kind: "text", text: "Launching the updated game:" },
-    { kind: "pin", block: manifest },
+    { kind: "pin", block: manifest, source: `[screen tree ${manifest} — entry index.html: index.html at=sha256:aa]` },
   ])
 })

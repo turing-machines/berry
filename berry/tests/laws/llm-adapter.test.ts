@@ -5,7 +5,7 @@ import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { WindowMessage } from "../../ports/llm.ts"
-import { renderResult } from "../../aci/result-render.ts"
+import { renderResult } from "../../mmi/result-render.ts"
 import { DeltaFold, wireMessages } from "../../adapters/llm/openai-chat.ts"
 import type { WireChunk } from "../../adapters/llm/openai-chat.ts"
 

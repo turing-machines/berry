@@ -25,7 +25,7 @@ const address = {
 
 /**
  * Core owns the `sys_ref` and `sys_bind` contracts — the storage-native
- * transitions it must validate and fold without importing ACI — including
+ * transitions it must validate and fold without importing MMI — including
  * their canonical ToolNames (§17.5). Machine owns every other contract.
  */
 export const SYS_REF = toolNameFrom("sys_ref")

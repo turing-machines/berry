@@ -21,7 +21,7 @@
   "include": [
     "core/**/*.ts",
     "ports/**/*.ts",
-    "aci/**/*.ts",
+    "mmi/**/*.ts",
     "machine/**/*.ts",
     "adapters/**/*.ts",
     "composition/**/*.ts",

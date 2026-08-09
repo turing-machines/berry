@@ -7,6 +7,7 @@ import { decodeMessage, decodeMessagePart } from "./message.ts"
 import { decodeProcessRecord } from "./process.ts"
 import { decodeRefRecord } from "./ref.ts"
 import { decodeBindingRecord } from "./binding.ts"
+import type { Block } from "./block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
 
 /**
@@ -66,6 +67,45 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
     return out
   }
   if (type === BLOB_TYPE) return out
+  return out
+}
+
+/**
+ * The copy gesture (§5.6): the unit of copy is a closure — the roots and
+ * their transitive parents, parents first, deterministic in root and
+ * parent order. §4.7 makes parents the complete reference index, so no
+ * payload introspection is needed, and the resulting order satisfies
+ * §4.4 in any destination store. A missing block faults: a closure with
+ * a hole is not a smaller closure, it is no closure at all.
+ */
+export const closureOf = (
+  read: (id: BlockId) => Block | undefined,
+  roots: readonly BlockId[],
+): readonly Block[] => {
+  const out: Block[] = []
+  const done = new Set<string>()
+  const stack: Array<{ block: Block; next: number }> = []
+  const enter = (id: BlockId): void => {
+    if (done.has(id)) return
+    done.add(id)
+    const block = read(id)
+    if (block === undefined) throw fault("block_unknown", { block: id })
+    stack.push({ block, next: 0 })
+  }
+  for (const root of roots) {
+    enter(root)
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!
+      const parent = frame.block.parents[frame.next]
+      if (parent !== undefined) {
+        frame.next += 1
+        enter(parent)
+      } else {
+        stack.pop()
+        out.push(frame.block)
+      }
+    }
+  }
   return out
 }
 

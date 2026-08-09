@@ -175,7 +175,7 @@ type ProcessRecord =
 7. `BlobId` identifies bytes only. Media type lives in the descriptor
    block; two descriptors may describe one BlobId differently; `size` is
    a verified projection of the bytes and admission rejects a mismatch.
-   ACI uses the selected descriptor, never a BlobId-global table.
+   MMI uses the selected descriptor, never a BlobId-global table.
 8. A process record has no message role; Machine wraps one in a `user`
    message only when it lands on a trajectory (§7.3).
 
@@ -250,7 +250,9 @@ interface BlobStore {
 3. A repeated BlockId or BlobId is accepted only for identical canonical
    bytes; a mismatch is a collision fault; re-admission is idempotent
    and creates no second occurrence; stores retain and return no mutable
-   aliases.
+   aliases. Reads re-decide identity: bytes that no longer hash to the
+   requested id are a storage fault — distinct from missing, never
+   content.
 4. A snapshot exposes one complete commit boundary; commit order and
    block order inside each commit are preserved.
 5. Current Refs rebuild from the ordered `applyRefs` result IDs alone —
@@ -262,7 +264,9 @@ interface BlobStore {
 6. Head creation is explicit local state. Imported blocks alone cannot
    create a Head or schedule work; exposing or running a copied graph is
    a separate explicit commit. Copying preserves IDs and the DAG; no
-   Transfer entity exists.
+   Transfer entity exists. The unit of copy is a closure — a block
+   travels with its transitive parents, so §4.4 holds in the
+   destination by construction.
 7. Known-payload admission validates immutable cross-record claims: a
    `tool_result.call` names a `tool_call` on its first-parent path with
    no earlier result there; a `process` block's first parent is the
@@ -534,10 +538,10 @@ are not one shared execution abstraction.
    deltas, cumulative reasoning volume, call fragments correlated by
    index, complete media units, and one terminal `end` bearing the
    continuation carry (§10.15) or null. Faults are thrown, never
-   events. ACI folds the ordered provider-neutral events; Machine
+   events. MMI folds the ordered provider-neutral events; Machine
    persists transient bytes blob-first (§5.9); no LLM adapter writes a
    store.
-2. Stored parts carry pins only. ACI projects a referenced message
+2. Stored parts carry pins only. MMI projects a referenced message
    through its ordered parts, a blob as descriptor or materialized
    media, and any other block as a canonical structured view. A
    reference never injects a second tool-protocol sequence, and
@@ -804,7 +808,7 @@ sys_exec + blob block                    -> program bytes in Computer
 tool_call, tool_result, custom block     -> not directly executable
 ```
 
-1. The operation selects the execution domain; ACI projects the pinned
+1. The operation selects the execution domain; MMI projects the pinned
    block into it. The same blob may be a program under `sys_exec` and a
    standing prompt under `sys_run`; a block neither can project faults
    instead of being coerced or rerouted.
@@ -890,7 +894,7 @@ type ToolEntry =
    no later binding or capability revives it. The admitted variant's
    `tool` is a canonical ToolName; the inert variant keeps the observed
    name verbatim — scrubbed and capped, never interpreted: inertness is
-   what makes an unlawful string lawful in the record. ACI renders only
+   what makes an unlawful string lawful in the record. MMI renders only
    `tool` and `input` back to a provider — `targets` is machine
    metadata, never an argument or wire ID.
 7. Calls from one output prepare in emission order. A valid `sys_ref`
@@ -1103,10 +1107,13 @@ are its own.
    double provider work; the fence still admits at most one outcome.
    Exactly-once provider billing is not promised.
 
-## 17 ACI
+## 17 MMI
 
-ACI is the deterministic interface between machine state and the LLM. It
-names a protocol, not an Agent type.
+MMI — the Machine–Model Interface — is the deterministic interface
+between machine state and the LLM: the model's ABI. It names a protocol,
+not an Agent type. (The agent literature calls this layer an ACI; this
+machine reserves both of those words — no Agent entity exists, and
+Computer names the execution peripheral, §11.)
 
 ```text
 context build   blocks + selected bytes + BindingView -> LlmContext
@@ -1123,16 +1130,16 @@ result render   tool_result fields -> provider-facing result
    one projection; Machine applies authority; Core validates records and
    graph links and never parses executable presentation syntax.
 3. SystoolTable is Machine's immutable ToolName → contract-handler map —
-   dispatch, not discovery. ACI receives the capability-filtered
+   dispatch, not discovery. MMI receives the capability-filtered
    contract values and never imports Machine; declaration and dispatch
-   resolve the same entry, so no parallel table exists. ACI adds wording
+   resolve the same entry, so no parallel table exists. MMI adds wording
    but cannot change semantics or authority.
 4. Within one codec version a ToolName denotes one stable contract; an
    incompatible change requires a new name or version; recomposition may
    remove authority but never reinterprets a stored call. User-tool
    contracts reconstruct from trajectory bindings and the call's pins.
 5. Core owns the `sys_ref` and `sys_bind` contracts — the storage-native
-   transitions it must validate and fold without importing ACI —
+   transitions it must validate and fold without importing MMI —
    including their canonical ToolNames. Machine owns every other
    contract, all visibility, capability checks and handlers.
 6. Result rendering derives acks (§15.9) and the pinned target's

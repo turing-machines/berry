@@ -5,7 +5,7 @@ import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeMessage } from "../core/message.ts"
-import { projectMessageProgram } from "../aci/program.ts"
+import { projectMessageProgram } from "../mmi/program.ts"
 
 const utf8 = new TextEncoder()
 

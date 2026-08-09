@@ -2,12 +2,15 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { BlobId, Bytes } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
+import { fault } from "../../core/fault.ts"
 import type { BlobStore } from "../../ports/blob-store.ts"
 
 /**
  * FileBlobs (§5): content-addressed files, written whole to a temporary
  * name and renamed into place, so a reader never observes partial bytes.
- * Layout and atomic-replacement strategy are private adapter detail.
+ * A read re-derives the content address (§5.3) — bytes that no longer
+ * hash to the requested id are a storage fault, never content. Layout
+ * and atomic-replacement strategy are private adapter detail.
  */
 export class FileBlobs implements BlobStore {
   private readonly dir: string
@@ -41,9 +44,12 @@ export class FileBlobs implements BlobStore {
   }
 
   async get(id: BlobId): Promise<Bytes | undefined> {
-    return readFile(this.path(id)).then(
-      (bytes) => new Uint8Array(bytes),
+    const bytes = await readFile(this.path(id)).then(
+      (raw) => new Uint8Array(raw),
       () => undefined,
     )
+    if (bytes === undefined) return undefined
+    if (CODEC.blobId(bytes) !== id) throw fault("storage_corrupt", { blob: id })
+    return bytes
   }
 }

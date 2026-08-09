@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ContentMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
-import { projectMessageProgram } from "../../aci/program.ts"
+import { projectMessageProgram } from "../../mmi/program.ts"
 
 const msg = (text: string): ContentMessage => ({ role: "user", parts: [{ kind: "text", text }] })
 

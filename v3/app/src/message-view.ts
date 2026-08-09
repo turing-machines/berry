@@ -151,7 +151,11 @@ const echoedPin = (text: string): Readonly<{ start: number; end: number; block: 
 export type Segment =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "card"; spec: Spec }>
-  | Readonly<{ kind: "pin"; block: string }>
+  /** A pin keeps its SOURCE words: a claim naming a block the page does
+   * not hold must fall back to the words that made it — a live tape's
+   * chat showed "here is the page" and then silently nothing, because
+   * the display swallowed a refused claim it could not draw. */
+  | Readonly<{ kind: "pin"; block: string; source: string }>
   | Readonly<{ kind: "page"; html: string }>
   /** A write into a card that already stands: it draws no row of its own —
    * what it changes is the card it names. */
@@ -254,7 +258,11 @@ const readRun = (text: string, claimed: boolean): RunView => {
       const before = text.slice(0, echoed.start)
       const rest = readRun(text.slice(echoed.end), true)
       return {
-        segments: [...words(before), { kind: "pin", block: echoed.block }, ...rest.segments],
+        segments: [
+          ...words(before),
+          { kind: "pin", block: echoed.block, source: text.slice(echoed.start, echoed.end) },
+          ...rest.segments,
+        ],
         building: rest.building,
         claimed: true,
       }
@@ -268,7 +276,7 @@ const readRun = (text: string, claimed: boolean): RunView => {
       ? { kind: "card", spec: first.screen.spec }
       : first.screen.kind === "patch"
         ? { kind: "patch", patch: first.screen.patch }
-        : { kind: "pin", block: first.screen.block }
+        : { kind: "pin", block: first.screen.block, source: text.slice(first.candidate.start, first.end).trim() }
   // The rest of the run reads on, claimed: a later DECLARED fence is the
   // next act at its own place; an unmarked look-alike stays words.
   const rest = readRun(text.slice(first.end).replace(RESIDUE_AFTER, ""), true)
@@ -317,7 +325,7 @@ export const readMessage = (text: string): MessageView => {
           ? { kind: "card", spec: screen.spec }
           : screen.kind === "patch"
             ? { kind: "patch", patch: screen.patch }
-            : { kind: "pin", block: screen.block },
+            : { kind: "pin", block: screen.block, source: run.source },
       )
       claimed = true
       continue
