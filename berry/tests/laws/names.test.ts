@@ -44,10 +44,10 @@ test("§11.1 ProcessId encodes head and launch call, decodable without a store s
   assert.equal(processIdFrom(id as string), id)
 })
 
-test("§11.1 forks sharing the launch call still mint distinct ProcessIds", () => {
+test("§11.1 branches sharing the launch call still mint distinct ProcessIds", () => {
   const call = CODEC.blockId({ type: "message", payload: 1, provenance: { kind: "llm", data: null }, parents: [] })
   const a = processIdFor(headNameFrom("main"), call)
-  const b = processIdFor(headNameFrom("fork"), call)
+  const b = processIdFor(headNameFrom("branch"), call)
   assert.notEqual(a, b)
 })
 

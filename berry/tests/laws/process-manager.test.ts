@@ -185,6 +185,8 @@ test("§11.1 the id becomes unavailable after its terminal record and never reso
   const { computer, manager, call, queue, until } = await rig()
   const id = await manager.launch(main, call.id, utf8.encode("#!x"), [])
   assert.ok(manager.active(id) !== undefined)
+  assert.equal(manager.hasActiveFor(main), true) // §6.7: the owning Head cannot close while this holds
+  assert.equal(manager.hasActiveFor(headNameFrom("other")), false)
   computer.process.emit({ kind: "exit", code: 0, signal: null })
   await until(async () => (await queue()).length === 1)
   await until(async () => manager.active(id) === undefined)

@@ -3,7 +3,7 @@ import type { Bytes, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, BLOB_TYPE, PROCESS_TYPE } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
-import { processIdFor } from "../core/names.ts"
+import { decodeProcessId, processIdFor } from "../core/names.ts"
 import type { JsonValue } from "../core/json.ts"
 import { Head } from "./head.ts"
 import { commitWithFenceRetry } from "./fence.ts"
@@ -83,6 +83,23 @@ export class ProcessManager {
 
   active(id: ProcessId): ProcessSession | undefined {
     return this.sessions.get(id)
+  }
+
+  /** §6.7: a Head owning an active persistent ProcessSession cannot
+   * close — the ephemeral registry is the one lookup (§20). */
+  hasActiveFor(head: HeadName): boolean {
+    for (const id of this.sessions.keys()) {
+      if (decodeProcessId(id).head === head) return true
+    }
+    return false
+  }
+
+  /** §11.13: restart performs no reattachment — an unrecoverable active
+   * session receives one terminal `lost` record through the same
+   * admission and delivery as every other process record. */
+  async markLost(id: ProcessId): Promise<void> {
+    const decoded = decodeProcessId(id)
+    await this.deliver(decoded.head, decoded.call, id, { kind: "lost" })
   }
 
   /** §11.1-2: the id is minted before the process starts; an adapter

@@ -183,7 +183,7 @@ test("§6.7 a self-close commits its own success there", async () => {
   assert.ok(last.role === "tool_result" && last.status === "ok" && last.extension["closed"] === "main")
 })
 
-test("§13.3 sys_run births a Head whose window is empty and whose entry stands bound", async () => {
+test("§13.3 sys_run branches a Head whose window is empty and whose entry stands bound", async () => {
   const { records, root, step, scripted, enqueueUser } = await rig()
   scripted.push([call(0, "sys_run", { at: { block: root.id }, name: "workers/w1", input: { block: root.id } }), end])
   await enqueueUser("spawn a worker")

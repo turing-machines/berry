@@ -1,0 +1,168 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import type { BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { HeadName } from "../core/names.ts"
+import type { HeadState } from "../core/head.ts"
+import type { HeadChange } from "../core/store-model.ts"
+import { mintedHeadName } from "../core/names.ts"
+import { Head } from "./head.ts"
+import { routeOf } from "./materialize.ts"
+
+/**
+ * Unfinished-call settlement — the one reader of "which committed calls
+ * lack their terminal result" and the one composer that terminates a
+ * Head's trajectory (§6.7 close, §14.15 recovery). Derived from history
+ * alone: no pending-call field exists anywhere.
+ *
+ * The rival died here: resuming an LLM callee at boot was rejected —
+ * boot must not run LLM passes, so an unfinished LLM-callee call
+ * terminalizes `cancelled` and its callee closes with it (§14.12); the
+ * caller's continuation pass reads the cancellation and re-decides.
+ */
+
+type Reader = (id: BlockId) => Block | undefined
+type HeadReader = (name: HeadName) => HeadState | undefined
+
+const provenance = { kind: "machine", data: { op: "terminalize" } }
+
+/** §14.15d/§15.6/§15.8: the systools whose operation crosses the
+ * Computer boundary — between effect and result the effect is unknown,
+ * so their unfinished calls settle `indeterminate`, never repeat. The
+ * held `sys_sign` stays out by law: it recomputes instead. */
+const BOUNDARY = new Set(["sys_exec", "sys_stdin", "sys_stop"])
+
+/**
+ * The branch base (§14.11/§13.3): every Head branched from another
+ * trajectory begins at machine-authored branch-setup pairs stamped with
+ * this op, so the walk below can bound this Head's own trajectory — the
+ * branch-point call block belongs to the spawning Head, and without the
+ * base marker a callee's walk would leak into the caller's batch and
+ * recurse forever. The branch-setup writers stamp it; the reader stops
+ * at it.
+ */
+export const BRANCH_OP = "branch"
+
+const atBranchBase = (block: Block): boolean =>
+  block.provenance.kind === "machine" && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
+
+/** §14.15c: an internal systool resumes at restart — its store changes
+ * commit only with its result, so re-execution repeats nothing.
+ * Everything else ends through the terminal table below. */
+export const resumesAtRestart = (message: Extract<ReturnType<typeof decodeMessage>, { role: "tool_call" }>): boolean =>
+  message.targets !== null && message.targets["implementation"] === undefined && !BOUNDARY.has(message.tool)
+
+/**
+ * The unfinished committed calls of one Head, emission order (§14.15):
+ * a settlement batch stands contiguous on the first-parent path — results,
+ * then calls, then the pass output (§16.1) — so the walk from the tip
+ * collects calls not named by a later result and ends at the first block
+ * that is neither. At most one terminal result can ever exist per call
+ * (§5.7), so "unfinished" is exact, not heuristic.
+ */
+export const unfinishedCalls = (read: Reader, tip: BlockId): readonly Block[] => {
+  const settled = new Set<string>()
+  const calls: Block[] = []
+  let cursor: BlockId | undefined = tip
+  while (cursor !== undefined) {
+    const block = read(cursor)
+    if (block === undefined || block.type !== MESSAGE_TYPE) break
+    if (atBranchBase(block)) break // the branch-point call below belongs to the spawning Head
+    const message = decodeMessage(block.payload)
+    if (message.role === "tool_result") settled.add(message.call)
+    else if (message.role === "tool_call") {
+      if (!settled.has(block.id)) calls.unshift(block)
+    } else break
+    cursor = block.parents[0]
+  }
+  return calls
+}
+
+export type Terminal = Readonly<{
+  payload: JsonValue
+  /** Nested blocks and changes of callee closures (§14.12/§6.7). */
+  blocks: readonly Block[]
+  changes: readonly HeadChange[]
+}>
+
+/**
+ * The one terminal table (§14.6/§11.13/§14.12): an inert call settles
+ * with its exact recorded admission fault; a boundary-crossing systool
+ * and a Computer-routed user call settle `indeterminate` — an uncertain
+ * effect is never replayed; everything else settles `cancelled`, and an
+ * LLM-callee's temporary Head closes in the same commit, recursively
+ * terminating its own trajectory. `cause` flavors the fault — the caller
+ * states whether settlement came by closure or by restart.
+ */
+export const terminalFor = (read: Reader, heads: HeadReader, call: Block, cause: Fault): Terminal => {
+  const message = decodeMessage(call.payload)
+  if (message.role !== "tool_call") throw new Error("terminalFor requires a tool_call block")
+  const settle = (status: "fault" | "cancelled" | "indeterminate", failure: Fault): JsonValue => ({
+    role: "tool_result",
+    call: call.id,
+    status,
+    fault: failure as unknown as JsonValue,
+  })
+  if (message.targets === null) {
+    return { payload: settle("fault", message.fault), blocks: [], changes: [] } // §14.6: the recorded fault, forever
+  }
+  const implementation = message.targets["implementation"]
+  if (implementation !== undefined) {
+    if (routeOf(read, implementation) === "computer") {
+      return { payload: settle("indeterminate", cause), blocks: [], changes: [] } // §11.13
+    }
+    const callee = heads(mintedHeadName("call", call.id))
+    const nested = callee !== undefined && callee.status === "open" ? closeWithTerminals(read, heads, callee, cause) : { blocks: [], changes: [] }
+    return { payload: settle("cancelled", cause), blocks: nested.blocks, changes: nested.changes }
+  }
+  if (BOUNDARY.has(message.tool)) {
+    return { payload: settle("indeterminate", cause), blocks: [], changes: [] }
+  }
+  return { payload: settle("cancelled", cause), blocks: [], changes: [] }
+}
+
+/**
+ * One terminal result per call chains from `fromTip` in the given order —
+ * the invoking call stays exposed as a parent (§4.7), nested callee
+ * closures ride along. The chain is the single rendering shared by close,
+ * self-close and recovery, so their records can never differ in shape.
+ */
+export const terminalChain = (
+  read: Reader,
+  heads: HeadReader,
+  calls: readonly Block[],
+  fromTip: BlockId,
+  cause: Fault,
+): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[]; tip: BlockId }> => {
+  const blocks: Block[] = []
+  const changes: HeadChange[] = []
+  let tip = fromTip
+  for (const call of calls) {
+    const terminal = terminalFor(read, heads, call, cause)
+    const result = BlockClass.create({ type: MESSAGE_TYPE, payload: terminal.payload, provenance, parents: [tip, call.id] })
+    blocks.push(result, ...terminal.blocks)
+    changes.push(...terminal.changes)
+    tip = result.id
+  }
+  return { blocks, changes, tip }
+}
+
+/**
+ * §6.7: close is one commit — one terminal result per unfinished
+ * committed call chains from the tip in emission order, the tip advances
+ * through them and the status closes; queued inputs stay readable, never
+ * processed. With nothing unfinished this is the plain close, so there is
+ * no second close mechanism anywhere.
+ */
+export const closeWithTerminals = (
+  read: Reader,
+  heads: HeadReader,
+  state: HeadState,
+  cause: Fault,
+): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> => {
+  const chain = terminalChain(read, heads, unfinishedCalls(read, state.tip), state.tip, cause)
+  return { blocks: chain.blocks, changes: [new Head(state).advance(chain.tip, 0, [], true), ...chain.changes] }
+}

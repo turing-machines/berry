@@ -21,7 +21,7 @@ export class Head {
     Object.freeze(this)
   }
 
-  /** Fork or boot: a new Head at an existing block (§6.6). Creation alone
+  /** Branch or boot: a new Head at an existing block (§6.6). Creation alone
    * schedules nothing (§13.3); a supplied input is its first queue entry. */
   static create(name: HeadName, tip: BlockId, enqueued: readonly BlockId[] = []): HeadChange {
     return { name, expect: null, tip, epoch: 0, status: "open", dequeued: 0, enqueued: [...enqueued] }
@@ -35,7 +35,9 @@ export class Head {
    * Settlement advance (§6.3): compare-and-set on the captured tip and
    * epoch, dequeuing only the captured input prefix — later arrivals stay
    * queued. Every transition increments the epoch (§6.2 faults before
-   * overflow).
+   * overflow). Close (§6.7) is this same transition with `close` set —
+   * there is no second close mechanism; queued inputs stay readable,
+   * never processed, and the name never returns (§6.6).
    */
   advance(tip: BlockId, dequeued: number, enqueued: readonly BlockId[] = [], close = false): HeadChange {
     this.mustBeOpen()
@@ -82,22 +84,6 @@ export class Head {
       status: "open",
       dequeued: 0,
       enqueued: cause === undefined ? [] : [cause],
-    }
-  }
-
-  /** Close (§6.7): one commit — the epoch increments and the status
-   * closes. Queued inputs stay readable, never processed; the name never
-   * returns (§6.6). */
-  close(): HeadChange {
-    this.mustBeOpen()
-    return {
-      name: this.captured.name,
-      expect: this.fence(),
-      tip: this.captured.tip,
-      epoch: this.nextEpoch(),
-      status: "closed",
-      dequeued: 0,
-      enqueued: [],
     }
   }
 

@@ -30,8 +30,8 @@ no concept of programs: there is no core type for agent, tool
 implementation, memory, compaction, task, workflow, planner, skill or
 UI. Each is an arrangement of the five primitives, and §21 proves it.
 
-1. Append-only: a settlement advances a Head; a fork creates a new Head
-   at an existing block; a merge advances one Head with another
+1. Append-only: a settlement advances a Head; a branch creates a new
+   Head at an existing block; a merge advances one Head with another
    trajectory's tip as an additional parent; reading older blocks moves
    the observation window, never a cursor.
 2. Head is the write cursor, Window the read aperture. Conflating them
@@ -318,10 +318,13 @@ type HeadState = Readonly<{
    input can never dangle. Arrival during a run changes neither the
    captured tip nor `epoch`. Buffering strategy is adapter detail;
    messaging protocols build above the queue, not inside it.
-6. Fork creates a new Head at an existing block. Head names are durable
-   identities and are never reused, even after close — Ref is the
-   movable name, Head is not. A machine-minted HeadName derives from
-   the minting call's BlockId — no stored map.
+6. Branch creates a new Head at an existing block — the Machine stays
+   the owner, so every new Head is a branch of the shared DAG; a fork
+   is the other act, a copied graph run by another Machine under its
+   own authority (§5.6). Head names are durable identities and are
+   never reused, even after close — Ref is the movable name, Head is
+   not. A machine-minted HeadName derives from the minting call's
+   BlockId — no stored map.
 7. Close is one commit: epoch increments, status closes, and unfinished
    committed calls terminalize. A self-`sys_close` commits its own
    success there and terminalizes only the others. A Head owning an
@@ -677,8 +680,8 @@ interface ProcessBridge {
 
 1. ProcessId is a domain-tagged canonical encoding of the launching
    HeadName and `tool_call` BlockId — unique, never reused, decodable
-   without a store scan, distinguishing the owning Head even when forks
-   share the launch call. It is an opaque runtime handle: no address, no
+   without a store scan, distinguishing the owning Head even when
+   branches share the launch call. It is an opaque runtime handle: no address, no
    authority, no portable identity. It becomes unavailable after its
    `exit` or `lost` record and never resolves to another process.
 2. Machine passes the ID into `exec` before the process starts; an
@@ -752,7 +755,7 @@ interface ProcessBridge {
     delivery, the call settles `ok` with the output so far plus
     `process` and `detached: true`, and the ack states the leash:
     records keep landing, `sys_stop` ends it. Nothing is killed and
-    nothing hangs — this is the one mechanism a daemon is born from. An
+    nothing hangs — this is the one mechanism that yields a daemon. An
     interrupt requested before the budget keeps its meaning and the call
     settles from its true recorded end.
 13. Restart performs no reattachment: every unrecoverable active session
@@ -813,16 +816,16 @@ tool_call, tool_result, custom block     -> not directly executable
    the LLM route. Under `sys_exec` a shebang or blob is a Computer
    loader format; Core contains no language, binary-format or media
    runners, and the adapter faults honestly on bytes it cannot execute.
-3. `sys_run` birth: a new Head forks at the creation site and inherits
-   BindingView through the first-parent chain. Machine records internal
-   `sys_bind` pairs — `prefix/entry` to the pinned entry, a
+3. `sys_run` branch setup: a new Head branches at the creation site and
+   inherits BindingView through the first-parent chain. Machine records
+   internal `sys_bind` pairs — `prefix/entry` to the pinned entry, a
    `prefix/head` note naming the new Head, its spawner and the
    `sys_send` reply path, and `window/after` to the setup tip — so the
    entry is the standing prompt, both names are stated vocabulary at the
    point of use, and the creation site never enters Window. A supplied
    input becomes the first queued input. Creation alone schedules
-   nothing: a Head steps only for a debt (§10.13), and a newborn Head
-   can owe only queued input, so an entry prompt without a question
+   nothing: a Head steps only for a debt (§10.13), and a just-created
+   Head can owe only queued input, so an entry prompt without a question
    never improvises from an empty window. Its own later bindings may
    shadow inherited ones.
 4. HeadState carries no entry or boundary field: the internal pairs are
@@ -910,7 +913,7 @@ type ToolEntry =
     policy, a `detail` naming the invalid path, the expected shape and —
     when safe — the observed shape, so the next pass can act. A fault
     never includes a composition secret.
-11. LLM callee: a temporary Head forks at the call block; the input
+11. LLM callee: a temporary Head branches at the call block; the input
     lands as one `user` message with one JSON part. Internal pairs bind
     the pinned implementation as `prefix/entry`, clear inherited
     `prefix/*` and the invoked `tools/<name>`, and set `window/after`
@@ -994,7 +997,8 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    It reads records; `sys_stdin` writes one pipe — operations in
    different domains, not a read/write pair over shared memory.
 4. `sys_ref` and `sys_bind`: §8 and §9 own their transition semantics.
-5. `sys_run` and `sys_exec`: §13 owns projection and birth. With `name`
+5. `sys_run` and `sys_exec`: §13 owns projection and branch setup. With
+   `name`
    omitted, the HeadName derives from the call BlockId (§6.6); creation
    and result commit atomically, so recovery never repeats one alone.
 6. `sys_stdin` writes data and never signals EOF — shutdown is the one

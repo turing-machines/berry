@@ -128,7 +128,7 @@ test("§6.6 a taken head name refuses at admission; §7.1 a closed or unknown ta
   assert.equal(refused(admitSystoolCall(view, sys("sys_send"), { to: "nowhere" }, assistant.id)).fault.code, "head_unknown")
   const mainState = model.head(headNameFrom("main"))
   assert.ok(mainState !== undefined)
-  const closedModel = model.apply({ blocks: [], applyRefs: [], headChanges: [new Head(mainState).close()] }, new Map())
+  const closedModel = model.apply({ blocks: [], applyRefs: [], headChanges: [new Head(mainState).advance(mainState.tip, 0, [], true)] }, new Map())
   const closedView = new StepView(closedModel)
   closedView.addBlock(assistant)
   assert.equal(refused(admitSystoolCall(closedView, sys("sys_send"), { to: "main" }, assistant.id)).fault.code, "head_closed")

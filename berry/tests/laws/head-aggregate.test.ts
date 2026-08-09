@@ -76,7 +76,8 @@ test("§6.7 close increments the epoch and keeps queued inputs readable, never p
   const { records, state } = await rig()
   const pending = msg({ role: "user", parts: [{ kind: "text", text: "late" }] })
   await records.commit({ blocks: [pending], applyRefs: [], headChanges: [new Head(await state()).enqueue([pending.id])] })
-  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(await state()).close()] })
+  const open = await state()
+  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(open).advance(open.tip, 0, [], true)] })
   const closed = await state()
   assert.equal(closed.status, "closed")
   assert.equal(closed.epoch, 1)
@@ -85,11 +86,11 @@ test("§6.7 close increments the epoch and keeps queued inputs readable, never p
 
 test("§7.1 a closed target faults — input is never silently dropped", async () => {
   const { records, root, state } = await rig()
-  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(await state()).close()] })
+  const open = await state()
+  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(open).advance(open.tip, 0, [], true)] })
   const closed = new Head(await state())
   assert.throws(() => closed.enqueue([root.id]), (e: unknown) => isFault(e) && e.fault.code === "head_closed")
   assert.throws(() => closed.advance(root.id, 0), (e: unknown) => isFault(e) && e.fault.code === "head_closed")
-  assert.throws(() => closed.close(), (e: unknown) => isFault(e) && e.fault.code === "head_closed")
 })
 
 test("§6.5 enqueue changes neither the captured tip nor the epoch", async () => {
@@ -110,7 +111,7 @@ test("§6.2 a transition faults before epoch overflow", async () => {
     inputQueue: [],
   }
   assert.throws(
-    () => new Head(state).close(),
+    () => new Head(state).advance(state.tip, 0, [], true),
     (e: unknown) => isFault(e) && e.fault.code === "head_epoch_overflow",
   )
 })

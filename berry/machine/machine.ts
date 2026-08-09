@@ -12,6 +12,7 @@ import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
+import { recoverHead } from "./recovery.ts"
 
 export type MachineParts = Omit<StepParts, "signal"> &
   Readonly<{
@@ -54,11 +55,24 @@ export class Machine {
     this.baseDelayMs = parts.baseDelayMs ?? 1000
   }
 
-  /** Boot wake (§5.12): scheduling never rescans the store afterwards. */
+  /** Boot (§5.12): recovery before any pass — every open Head settles its
+   * unfinished committed calls, marks its unrecoverable sessions `lost`
+   * (§11.13) and wakes only for a debt: queued input or a §16.5
+   * continuation. Scheduling never rescans the store afterwards. */
   async start(): Promise<void> {
     const records = this.parts.records
     for await (const head of records.listHeads(await records.snapshot())) {
-      if (head.status === "open" && head.inputQueue.length > 0) this.wake(head.name)
+      if (head.status !== "open") continue
+      const debt = await recoverHead(
+        {
+          records,
+          handlers: this.parts.handlers,
+          ...(this.parts.manager === undefined ? {} : { manager: this.parts.manager }),
+        },
+        head.name,
+      )
+      if (debt.continuation) this.continuation.add(head.name)
+      if (head.inputQueue.length > 0 || debt.continuation) this.wake(head.name)
     }
   }
 

@@ -76,7 +76,7 @@ test("§11.4 stdin crosses as written bytes; args reach the program", async () =
   }
 })
 
-test("§11.4 stop escalates: the first ask is TERM and a stubborn process still terminates", async () => {
+test("§11.4 stop escalates: TERM first, and a process that ignores it still terminates", async () => {
   const { computer, close } = await rig()
   try {
     // exec replaces the shell: TERM reaches the long-running process itself,

@@ -5,7 +5,7 @@ import type { Block } from "../core/block.ts"
 import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
 import { fault } from "../core/fault.ts"
 import type { HeadName, ToolName } from "../core/names.ts"
-import { bindingKeyFrom, headNameFrom } from "../core/names.ts"
+import { bindingKeyFrom, mintedHeadName } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { BindingView } from "../core/binding-view.ts"
 import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
@@ -13,9 +13,8 @@ import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { machineBindPair } from "./systools.ts"
+import { BRANCH_OP } from "./unfinished.ts"
 
-/** §14.12: the temporary HeadName derives from the call BlockId (§6.6). */
-export const calleeHeadName = (callId: BlockId): HeadName => headNameFrom(`call/${callId.slice("sha256:".length)}`)
 
 export type CalleeDeps = Readonly<{
   records: RecordStore
@@ -39,7 +38,7 @@ export type UserToolOutcome =
   | Readonly<{ ok: false; fault: Fault; close: HeadChange | undefined }>
 
 /**
- * The LLM callee (§14.11): a temporary Head forks at the call block; the
+ * The LLM callee (§14.11): a temporary Head branches at the call block; the
  * input lands as one user message with one JSON part. Internal pairs
  * bind the pinned implementation as `prefix/entry`, clear inherited
  * `prefix/*` and the invoked `tools/<name>`, and set `window/after` past
@@ -51,12 +50,12 @@ export type UserToolOutcome =
  * caller's terminal result (§14.12).
  */
 export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> => {
-  const name = calleeHeadName(deps.call.id)
-  const birth = birthBlocks(deps, name)
+  const name = mintedHeadName("call", deps.call.id) // §14.12/§6.6
+  const setup = branchSetup(deps, name)
   await deps.records.commit({
-    blocks: [...birth.blocks, birth.input],
+    blocks: [...setup.blocks, setup.input],
     applyRefs: [],
-    headChanges: [Head.create(name, birth.tip, [birth.input.id])],
+    headChanges: [Head.create(name, setup.tip, [setup.input.id])],
   })
 
   for (;;) {
@@ -87,14 +86,16 @@ const closeChange = async (records: RecordStore, name: HeadName): Promise<HeadCh
   if (state === undefined || state.status !== "open") {
     throw fault("head_unknown", { head: name })
   }
-  return new Head(state).close()
+  // §14.11: a callee settles every call within its pass before the loop
+  // returns, so nothing is unfinished here — the advance-close is whole.
+  return new Head(state).advance(state.tip, 0, [], true)
 }
 
-const birthBlocks = (deps: CalleeDeps, name: HeadName): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
+const branchSetup = (deps: CalleeDeps, name: HeadName): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
   const blocks: Block[] = []
   let tip: BlockId = deps.call.id
   const bind = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, binding: JsonValue): void => {
-    const pair = machineBindPair(tip, "call-setup", input, targets, binding)
+    const pair = machineBindPair(tip, BRANCH_OP, input, targets, binding)
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }

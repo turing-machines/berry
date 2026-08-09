@@ -57,6 +57,13 @@ export const toolNameFrom = (text: string): ToolName => parseFlatName(text, "too
 
 export const blockTypeFrom = (text: string): BlockType => parseFlatName(text, "block_type_invalid") as BlockType
 
+/** §6.6: a machine-minted HeadName derives from the minting call's
+ * BlockId — no stored map. `call/` names a user-tool callee (§14.12),
+ * `run/` a `sys_run` branch (§15.5); one constructor, so the two
+ * namespaces can never drift in shape. */
+export const mintedHeadName = (namespace: "call" | "run", call: BlockId): HeadName =>
+  headNameFrom(`${namespace}/${call.slice("sha256:".length)}`)
+
 /** The `sys_*` namespace is reserved for systools (§14.1). */
 export const SYSTOOL_PREFIX = "sys_"
 
@@ -65,8 +72,9 @@ export const isSystoolName = (name: ToolName): boolean => name.startsWith(SYSTOO
 /**
  * ProcessId (§11.1): a domain-tagged canonical encoding of the launching
  * HeadName and `tool_call` BlockId — unique, never reused, decodable
- * without a store scan, distinguishing the owning Head even when forks
- * share the launch call. No address, no authority, no portable identity.
+ * without a store scan, distinguishing the owning Head even when
+ * branches share the launch call. No address, no authority, no portable
+ * identity.
  */
 const PROCESS_TAG = "p1"
 const PROCESS_ID = /^p1:([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*):(sha256:[0-9a-f]{64})$/

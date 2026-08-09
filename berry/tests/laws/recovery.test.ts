@@ -1,0 +1,303 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
+import { Block, MESSAGE_TYPE, PROCESS_TYPE } from "../../core/block.ts"
+import type { BlockId, Bytes } from "../../core/codec.ts"
+import { headNameFrom, processIdFor, toolNameFrom } from "../../core/names.ts"
+import type { ProcessId } from "../../core/names.ts"
+import { isFault } from "../../core/fault.ts"
+import { decodeMessage } from "../../core/message.ts"
+import type { ToolCall, ToolTargets } from "../../core/message.ts"
+import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Computer, Process, ProcessEvent } from "../../ports/computer.ts"
+import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
+import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
+import { Head } from "../../machine/head.ts"
+import { ProcessManager } from "../../machine/process-manager.ts"
+import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { SystoolTable } from "../../machine/systool-table.ts"
+import { Machine } from "../../machine/machine.ts"
+import { recoverHead } from "../../machine/recovery.ts"
+
+const llm = { kind: "llm", data: null }
+const machineProv = { kind: "machine", data: { op: "test" } }
+const main = headNameFrom("main")
+const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+
+class FakeLlm implements Llm {
+  private readonly passes: LlmEvent[][]
+
+  constructor(passes: LlmEvent[][]) {
+    this.passes = passes
+  }
+
+  generate(): AsyncIterable<LlmEvent> {
+    const events = this.passes.shift() ?? []
+    return (async function* () {
+      yield* events
+    })()
+  }
+}
+
+class DeadProcess implements Process {
+  writeStdin(bytes: Bytes): Promise<number> {
+    return Promise.resolve(bytes.byteLength)
+  }
+  async closeStdin(): Promise<void> {}
+  async stop(): Promise<void> {}
+  events(): AsyncIterable<ProcessEvent> {
+    return (async function* () {})()
+  }
+}
+
+class DeadComputer implements Computer {
+  async exec(): Promise<Process> {
+    return new DeadProcess()
+  }
+}
+
+const block = (payload: JsonValue, parents: readonly BlockId[], provenance: JsonValue = machineProv): Block =>
+  Block.create({ type: MESSAGE_TYPE, payload, provenance: provenance as never, parents })
+
+const rig = async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = block({ role: "user", parts: [{ kind: "text", text: "identity" }] }, [])
+  const state = async (name = main) => {
+    const s = await records.getHead(await records.snapshot(), name)
+    assert.ok(s !== undefined)
+    return s
+  }
+  const tipMessage = async (name = main) => {
+    const at = await records.snapshot()
+    const s = await records.getHead(at, name)
+    assert.ok(s !== undefined)
+    const b = at.block(s.tip)
+    assert.ok(b !== undefined)
+    return { block: b, message: decodeMessage(b.payload) }
+  }
+  return { blobs, records, root, state, tipMessage }
+}
+
+test("§14.15c an internal systool resumes: the effect and its result commit once, never alone", async () => {
+  const { records, root, state, tipMessage } = await rig()
+  const call = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], llm)
+  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+
+  const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
+  const { message } = await tipMessage()
+  assert.ok(message.role === "tool_result" && message.status === "ok" && message.call === call.id)
+  assert.deepEqual(message.extension["binding"], { key: "memory/a", value: 1 })
+  assert.equal((await state()).status, "open")
+  assert.equal(debt.continuation, true) // §16.5: the tip answers an LLM-emitted call
+})
+
+test("§14.15d a boundary systool terminalizes indeterminate — an uncertain effect is never replayed", async () => {
+  const { records, root, tipMessage } = await rig()
+  const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
+  const call = block({ role: "tool_call", tool: "sys_exec", input: { at: program.id }, targets: { at: program.id } }, [root.id, program.id], llm)
+  await records.commit({ blocks: [root, program, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
+  const { message } = await tipMessage()
+  assert.ok(message.role === "tool_result" && message.status === "indeterminate" && message.call === call.id)
+  assert.equal(message.fault.code, "machine_restarted")
+})
+
+test("§14.6 an inert call recovers with its exact recorded admission fault", async () => {
+  const { records, root, tipMessage } = await rig()
+  const call = block(
+    { role: "tool_call", tool: "nope", input: {}, targets: null, fault: { code: "tool_ungranted", detail: { tool: "nope" } } },
+    [root.id],
+    llm,
+  )
+  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
+  const { message } = await tipMessage()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "tool_ungranted")
+})
+
+test("§16.5 boot schedules the continuation a crash stranded; machine-authored results schedule nothing", async () => {
+  const { blobs, records, root, tipMessage } = await rig()
+  const call = block({ role: "tool_call", tool: "sys_read", input: { at: root.id }, targets: { at: root.id } }, [root.id], llm)
+  const result = block(
+    { role: "tool_result", call: call.id, status: "ok", parts: [{ kind: "block", block: root.id }] },
+    [call.id, root.id],
+  )
+  await records.commit({ blocks: [root, call, result], applyRefs: [], headChanges: [Head.create(main, result.id)] })
+
+  const machine = new Machine({
+    records,
+    blobs,
+    llm: new FakeLlm([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null }]]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    sleep: async () => {},
+  })
+  await machine.start()
+  await machine.quiesce()
+  const { message } = await tipMessage()
+  assert.ok(message.role === "assistant" && message.parts[0]?.kind === "text" && message.parts[0].text === "picked up")
+})
+
+test("§13.3 a machine-authored result at the tip owes no continuation", async () => {
+  const { records, root } = await rig()
+  const call = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id])
+  const result = block({ role: "tool_result", call: call.id, status: "ok", binding: { key: "memory/a", value: 1 } }, [call.id])
+  await records.commit({ blocks: [root, call, result], applyRefs: [], headChanges: [Head.create(main, result.id)] })
+
+  const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
+  assert.equal(debt.continuation, false)
+})
+
+test("§11.13 a session the record shows launched without a terminal receives one lost record, once", async () => {
+  const { blobs, records, root, state } = await rig()
+  const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\nsleep 999" }] }, [])
+  const call = block({ role: "tool_call", tool: "sys_exec", input: { at: program.id }, targets: { at: program.id } }, [root.id, program.id], llm)
+  const id: ProcessId = processIdFor(main, call.id)
+  const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
+  const frame = Block.create({
+    type: PROCESS_TYPE,
+    payload: { process: id, event: "stdout", part: { kind: "text", text: "beat" } },
+    provenance: { kind: "process", data: null },
+    parents: [call.id],
+  })
+  await records.commit({ blocks: [root, program, call, result], applyRefs: [], headChanges: [Head.create(main, result.id)] })
+  await records.commit({ blocks: [frame], applyRefs: [], headChanges: [new Head(await state()).enqueue([frame.id])] })
+
+  const woken: string[] = []
+  const manager = new ProcessManager({ records, blobs, computer: new DeadComputer(), wake: (h) => woken.push(h) })
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main)
+
+  const at = await records.snapshot()
+  const queue = (await state()).inputQueue
+  assert.equal(queue.length, 2)
+  const lost = at.block(queue[1] as BlockId)
+  assert.ok(lost !== undefined && lost.type === PROCESS_TYPE)
+  assert.ok(isJsonObject(lost.payload) && lost.payload["event"] === "lost" && lost.payload["process"] === id)
+  assert.ok(woken.includes(main))
+
+  // idempotent: the lost record is the session's terminal record
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main)
+  assert.equal((await state()).inputQueue.length, 2)
+})
+
+test("§6.7 sys_close of another Head terminalizes its unfinished calls in the one closing commit", async () => {
+  const { records, root, state } = await rig()
+  const worker = headNameFrom("worker")
+  const workerCall = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/w", value: 1 }, targets: {} }, [root.id], llm)
+  await records.commit({ blocks: [root, workerCall], applyRefs: [], headChanges: [Head.create(worker, workerCall.id)] })
+
+  const handler = SYSTOOL_HANDLERS["sys_close"]
+  assert.ok(handler !== undefined)
+  const closeCall = block({ role: "tool_call", tool: "sys_close", input: { head: worker }, targets: {} }, [root.id], llm)
+  const message = decodeMessage(closeCall.payload) as ToolCall & { targets: ToolTargets }
+  const outcome = await handler({
+    call: closeCall,
+    message,
+    ownHead: main,
+    records,
+    signal: new AbortController().signal,
+    hasActiveProcess: () => false,
+  })
+  assert.ok(!("indeterminate" in outcome))
+  await records.commit({ blocks: [...(outcome.extraBlocks ?? [])], applyRefs: [], headChanges: [...(outcome.headChanges ?? [])] })
+
+  const closed = await state(worker)
+  assert.equal(closed.status, "closed")
+  const at = await records.snapshot()
+  const terminal = at.block(closed.tip)
+  assert.ok(terminal !== undefined)
+  const m = decodeMessage(terminal.payload)
+  assert.ok(m.role === "tool_result" && m.status === "cancelled" && m.call === workerCall.id)
+  assert.equal(m.status === "cancelled" ? m.fault.code : "", "head_closed")
+})
+
+test("§6.7 a Head owning an active persistent ProcessSession cannot close", async () => {
+  const { records, root } = await rig()
+  const worker = headNameFrom("worker")
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(worker, root.id)] })
+  const handler = SYSTOOL_HANDLERS["sys_close"]
+  assert.ok(handler !== undefined)
+  const closeCall = block({ role: "tool_call", tool: "sys_close", input: { head: worker }, targets: {} }, [root.id], llm)
+  const message = decodeMessage(closeCall.payload) as ToolCall & { targets: ToolTargets }
+  await assert.rejects(
+    handler({
+      call: closeCall,
+      message,
+      ownHead: main,
+      records,
+      signal: new AbortController().signal,
+      hasActiveProcess: (head) => head === worker,
+    }),
+    (e: unknown) => isFault(e) && e.fault.code === "head_has_active_process",
+  )
+})
+
+test("§6.7 a self-close commits its own success there and terminalizes only the batch's later calls", async () => {
+  const { blobs, records, root, state } = await rig()
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const input = block({ role: "user", parts: [{ kind: "text", text: "wrap up" }] }, [])
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(await state()).enqueue([input.id])] })
+
+  const { Step } = await import("../../machine/step.ts")
+  const step = new Step({
+    records,
+    blobs,
+    llm: new FakeLlm([
+      [
+        { kind: "call", index: 0, tool: "sys_close", inputDelta: JSON.stringify({ head: main }) },
+        { kind: "call", index: 1, tool: "sys_bind", inputDelta: JSON.stringify({ key: "memory/late", value: 1 }) },
+        { kind: "end", carry: null },
+      ],
+    ]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+  })
+  const outcome = await step.run(main)
+  assert.equal(outcome.kind, "settled")
+
+  const closed = await state()
+  assert.equal(closed.status, "closed")
+  const at = await records.snapshot()
+  const terminal = at.block(closed.tip)
+  assert.ok(terminal !== undefined)
+  const m = decodeMessage(terminal.payload)
+  assert.ok(m.role === "tool_result" && m.status === "cancelled") // the later sys_bind never executed
+  assert.equal(m.status === "cancelled" ? m.fault.code : "", "head_closed")
+  const closeResult = at.block(terminal.parents[0] as BlockId)
+  assert.ok(closeResult !== undefined)
+  const closeMessage = decodeMessage(closeResult.payload)
+  assert.ok(closeMessage.role === "tool_result" && closeMessage.status === "ok") // its own success committed there
+})
+
+test("§14.12 recovery cancels an unfinished LLM-callee call and closes its callee in the same commit", async () => {
+  const { records, root, state, tipMessage } = await rig()
+  const prompt = block({ role: "system", parts: [{ kind: "text", text: "You echo." }] }, [])
+  const call = block({ role: "tool_call", tool: toolNameFrom("echo"), input: { word: "hi" }, targets: { implementation: prompt.id } }, [root.id, prompt.id], llm)
+  await records.commit({ blocks: [root, prompt, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  // the callee branched before the crash: its branch-setup pair is its base (§14.11)
+  const { mintedHeadName } = await import("../../core/names.ts")
+  const { machineBindPair } = await import("../../machine/systools.ts")
+  const { BRANCH_OP } = await import("../../machine/unfinished.ts")
+  const callee = mintedHeadName("call", call.id)
+  const pair = machineBindPair(
+    call.id,
+    BRANCH_OP,
+    { key: "prefix/entry", at: { block: prompt.id } },
+    { at: prompt.id },
+    { key: "prefix/entry", at: { block: prompt.id } },
+  )
+  await records.commit({ blocks: [pair.call, pair.result], applyRefs: [], headChanges: [Head.create(callee, pair.tip)] })
+
+  const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
+  const { message } = await tipMessage()
+  assert.ok(message.role === "tool_result" && message.status === "cancelled" && message.call === call.id)
+  assert.equal((await state(callee)).status, "closed")
+  assert.equal(debt.continuation, true) // the caller re-decides on its continuation pass
+})

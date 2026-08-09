@@ -27,12 +27,14 @@ import { Head } from "./head.ts"
 import { admitSystoolCall, admitUserCall } from "./admission.ts"
 import type { SystoolTable, ToolEntry } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
+import { settledPayload } from "./systools.ts"
 import { runUserTool } from "./user-tools.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
+import { routeOf } from "./materialize.ts"
+import { terminalChain } from "./unfinished.ts"
 import type { Walls } from "./walls.ts"
 import { wallEvents } from "./walls.ts"
-import { projectMessageProgram } from "../aci/program.ts"
 
 export type StepParts = Readonly<{
   records: RecordStore
@@ -231,7 +233,7 @@ export class Step {
           admitted =
             declared === undefined
               ? { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
-              : admitUserCall(view, declared.at, computerGranted, (impl) => this.routeOf(view, impl))
+              : admitUserCall(view, declared.at, computerGranted, (impl) => routeOf((id) => view.block(id), impl))
         }
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
@@ -280,7 +282,7 @@ export class Step {
     // emission order, each committed with its own advance.
     if (calls.length > 0) observe?.({ kind: "phase", phase: "tool" })
     let execTip = chainTip
-    for (const { block: call, admitted } of calls) {
+    for (const [index, { block: call, admitted }] of calls.entries()) {
       const latest = await records.snapshot()
       const current = await records.getHead(latest, headName)
       if (current === undefined || current.status !== "open") {
@@ -298,7 +300,7 @@ export class Step {
         const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
         const userImplementation = message.targets["implementation"]
         if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
-          if (this.routeOf(view, userImplementation) === "computer") {
+          if (routeOf((id) => view.block(id), userImplementation) === "computer") {
             // §14.4: dispatch consumes the pin and rechecks authority.
             const manager = this.parts.manager
             if (manager === undefined) {
@@ -317,8 +319,9 @@ export class Step {
                 signal,
               })
               // §14.13: referenced output attaches as ordered parents — no
-              // merge; the terminal process block comes last (§11.11).
-              resultParents = outcome.parents
+              // merge; the terminal process block comes last (§11.11), and
+              // the invoking call stays exposed (§4.7) beyond the fan-out.
+              resultParents = [call.id, ...outcome.parents]
               payload =
                 outcome.status === "ok"
                   ? {
@@ -365,12 +368,17 @@ export class Step {
             payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } }
           } else {
             try {
-              const outcome = await handler({ call, message, ownHead: headName, records, signal })
-              if ("indeterminate" in outcome) {
-                // §15.6/§15.8: an uncertain effect settles indeterminate.
-                payload = { role: "tool_result", call: call.id, status: "indeterminate", fault: outcome.indeterminate as unknown as JsonValue }
-              } else {
-                payload = { role: "tool_result", call: call.id, status: "ok", [outcome.field]: outcome.value }
+              const outcome = await handler({
+                call,
+                message,
+                ownHead: headName,
+                records,
+                signal,
+                hasActiveProcess: (h) => this.parts.manager?.hasActiveFor(h) ?? false,
+              })
+              // §15.6/§15.8: an uncertain effect settles indeterminate.
+              payload = settledPayload(call.id, outcome)
+              if (!("indeterminate" in outcome)) {
                 extraBlocks = outcome.extraBlocks ?? []
                 otherHeads = outcome.headChanges ?? []
                 closeSelf = outcome.closeSelf === true
@@ -396,42 +404,38 @@ export class Step {
           ? [result.id] // §8.4: applied through applyRefs in the same commit
           : []
 
+      // §6.7: a self-close commits its own success there and terminalizes
+      // only the others — the batch's later calls end in the same commit.
+      let advanceTip = result.id
+      let terminalBlocks: readonly Block[] = []
+      if (closeSelf) {
+        const chain = terminalChain(
+          (id) => view.block(id),
+          (name) => latest.head(name),
+          calls.slice(index + 1).map((c) => c.block),
+          result.id,
+          { code: "head_closed", detail: { head: headName } },
+        )
+        terminalBlocks = chain.blocks
+        otherHeads = [...otherHeads, ...chain.changes]
+        advanceTip = chain.tip
+      }
+
       try {
         await records.commit({
-          blocks: [...extraBlocks, result],
+          blocks: [...extraBlocks, result, ...terminalBlocks],
           applyRefs,
-          headChanges: [new Head(current).advance(result.id, 0, [], closeSelf), ...otherHeads],
+          headChanges: [new Head(current).advance(advanceTip, 0, [], closeSelf), ...otherHeads],
         })
       } catch (error) {
         if (isFault(error) && error.fault.code === "head_fence_lost") return { kind: "fence-lost" }
         throw error
       }
-      execTip = result.id
+      execTip = advanceTip
       if (closeSelf) return { kind: "settled", tip: execTip, calls: calls.length, continuation: false }
     }
 
     return { kind: "settled", tip: execTip, calls: calls.length, continuation: calls.length > 0 }
-  }
-
-  /** §14.4/§13: the implementation's route. A lawful program projection
-   * takes the Computer route; content takes the LLM route; anything else
-   * faults instead of being coerced (§13.1). */
-  private routeOf(view: StepView, implementation: BlockId): "llm" | "computer" {
-    const block = view.block(implementation)
-    if (block === undefined) throw fault("block_unknown", { block: implementation })
-    if (block.type === BLOB_TYPE) return "computer"
-    if (block.type === MESSAGE_TYPE) {
-      const message = decodeMessage(block.payload)
-      if (message.role === "system" || message.role === "user" || message.role === "assistant") {
-        try {
-          projectMessageProgram(message)
-          return "computer"
-        } catch {
-          return "llm"
-        }
-      }
-    }
-    throw fault("tool_implementation_invalid", { block: implementation })
   }
 
   /** §9.5/§10.18: `llm/config` is one inline LlmConfig; it selects only a

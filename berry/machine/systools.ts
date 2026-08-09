@@ -5,12 +5,13 @@ import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
 import type { HeadName } from "../core/names.ts"
-import { headNameFrom, refNameFrom } from "../core/names.ts"
+import { headNameFrom, mintedHeadName, refNameFrom } from "../core/names.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { readAddressInput, readBindingInput } from "./admission.ts"
+import { BRANCH_OP, closeWithTerminals } from "./unfinished.ts"
 
 /**
  * Systool handlers (§15): each turns one admitted call into the exact
@@ -27,6 +28,9 @@ export type HandlerContext = Readonly<{
   /** §11.4: a Step abort cancels only that Step's wait — a handler's pipe
    * wait listens here; drains and processes never do. */
   signal: AbortSignal
+  /** §6.7: a Head owning an active persistent ProcessSession cannot
+   * close — the ephemeral registry answers here (§20). */
+  hasActiveProcess: (head: HeadName) => boolean
 }>
 
 export type HandlerOutcome =
@@ -43,6 +47,14 @@ export type HandlerOutcome =
   | Readonly<{ indeterminate: Fault }>
 
 export type SystoolHandler = (ctx: HandlerContext) => Promise<HandlerOutcome>
+
+/** The one rendering of a HandlerOutcome as a result payload (§14.9) —
+ * dispatch and recovery share it, so a resumed call and a fresh one can
+ * never settle in different shapes. */
+export const settledPayload = (call: BlockId, outcome: HandlerOutcome): JsonValue =>
+  "indeterminate" in outcome
+    ? { role: "tool_result", call, status: "indeterminate", fault: outcome.indeterminate as unknown as JsonValue }
+    : { role: "tool_result", call, status: "ok", [outcome.field]: outcome.value }
 
 const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
 
@@ -83,9 +95,10 @@ const freshHead = async (records: RecordStore, name: HeadName) => {
   return state
 }
 
-/** §13.3: sys_run birth — internal machine-authored sys_bind pairs land
- * the entry as the standing prompt, state both names at the point of use,
- * and set `window/after` so the creation site never enters Window. */
+/** §13.3: sys_run branch setup — internal machine-authored sys_bind
+ * pairs land the entry as the standing prompt, state both names at the
+ * point of use, and set `window/after` so the creation site never enters
+ * Window. */
 const runSetup = (
   callId: BlockId,
   entry: BlockId,
@@ -95,7 +108,7 @@ const runSetup = (
   const blocks: Block[] = []
   let tip = callId
   const bindPair = (input: JsonValue, targets: ToolTargets, binding: JsonValue): void => {
-    const pair = machineBindPair(tip, "run-setup", input, targets, binding)
+    const pair = machineBindPair(tip, BRANCH_OP, input, targets, binding)
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
@@ -118,8 +131,6 @@ const runSetup = (
   return { blocks, tip }
 }
 
-/** §6.6: a machine-minted HeadName derives from the minting call's BlockId. */
-const derivedHeadName = (callId: BlockId): HeadName => headNameFrom(`run/${callId.slice("sha256:".length)}`)
 
 export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
   /** §15.3: exactly one pinned block part — the ID preserved, the payload
@@ -153,13 +164,13 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     return { field: "binding", value: binding }
   },
 
-  /** §13.3/§15.5: birth and result commit atomically; creation alone
-   * schedules nothing — a Head steps only for a debt (§10.13). */
+  /** §13.3/§15.5: branch setup and result commit atomically; creation
+   * alone schedules nothing — a Head steps only for a debt (§10.13). */
   sys_run: async ({ call, message, ownHead }) => {
     const entry = requirePin(message.targets, "at")
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
-      typeof input["name"] === "string" ? headNameFrom(input["name"]) : derivedHeadName(call.id)
+      typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
     const setup = runSetup(call.id, entry, name, ownHead)
     const firstInput = message.targets["input"]
     const create = Head.create(name, setup.tip, firstInput === undefined ? [] : [firstInput])
@@ -177,14 +188,27 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     return { field: "enqueued", value: { head: to, block }, headChanges: [enqueue] }
   },
 
-  /** §6.7: close is one commit; a self-close commits its own success there. */
-  sys_close: async ({ message, ownHead, records }) => {
+  /** §6.7: close is one commit — the target's unfinished committed calls
+   * terminalize there; a Head owning an active persistent ProcessSession
+   * cannot close; a self-close commits its own success there while the
+   * Step terminalizes only the others. */
+  sys_close: async ({ message, ownHead, records, hasActiveProcess }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
+    if (hasActiveProcess(head)) {
+      throw fault("head_has_active_process", { head, mend: "stop the process first (sys_stop), then close" })
+    }
     if (head === ownHead) {
       return { field: "closed", value: head, closeSelf: true }
     }
     const target = await freshHead(records, head)
-    return { field: "closed", value: head, headChanges: [new Head(target).close()] }
+    const at = await records.snapshot()
+    const closure = closeWithTerminals(
+      (id) => at.block(id),
+      (name) => at.head(name),
+      target,
+      { code: "head_closed", detail: { head } },
+    )
+    return { field: "closed", value: head, extraBlocks: closure.blocks, headChanges: closure.changes }
   },
 }
