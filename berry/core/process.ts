@@ -1,0 +1,44 @@
+import type { JsonValue } from "./json.ts"
+import { isJsonObject } from "./json.ts"
+import { fault } from "./fault.ts"
+import type { ProcessId } from "./names.ts"
+import { processIdFrom } from "./names.ts"
+import type { MessagePart } from "./message.ts"
+import { decodeMessagePart } from "./message.ts"
+
+/**
+ * The `process` payload family (§3.8): a process record has no message
+ * role — Machine wraps one in a `user` message only when it lands on a
+ * trajectory (§7.3). `lost` records uncertainty and never proves
+ * termination (§11.13).
+ */
+export type ProcessRecord =
+  | Readonly<{ process: ProcessId; event: "stdout" | "stderr"; part: MessagePart }>
+  | Readonly<{ process: ProcessId; event: "exit"; code: number | null; signal: string | null }>
+  | Readonly<{ process: ProcessId; event: "lost" }>
+
+export const decodeProcessRecord = (payload: JsonValue): ProcessRecord => {
+  if (!isJsonObject(payload)) {
+    throw fault("process_record_invalid", { expected: "{ process, event, ... }", observed: typeof payload })
+  }
+  const keys = Object.keys(payload).sort()
+  const process = processIdFrom(typeof payload["process"] === "string" ? payload["process"] : "")
+  const event = payload["event"]
+  if ((event === "stdout" || event === "stderr") && keys.join(",") === "event,part,process") {
+    return { process, event, part: decodeMessagePart(payload["part"] as JsonValue, "$.part") }
+  }
+  if (event === "exit" && keys.join(",") === "code,event,process,signal") {
+    const code = payload["code"]
+    const signal = payload["signal"]
+    if ((code === null || (typeof code === "number" && Number.isSafeInteger(code))) && (signal === null || typeof signal === "string")) {
+      return { process, event: "exit", code, signal }
+    }
+  }
+  if (event === "lost" && keys.join(",") === "event,process") {
+    return { process, event: "lost" }
+  }
+  throw fault("process_record_invalid", {
+    expected: "stdout/stderr + part | exit + code + signal | lost",
+    observed: keys,
+  })
+}
