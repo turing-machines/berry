@@ -1,0 +1,205 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { setTimeout as sleepMs } from "node:timers/promises"
+import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
+import { Block, MESSAGE_TYPE, PROCESS_TYPE, BLOB_TYPE } from "../../core/block.ts"
+import type { Bytes, BlockId } from "../../core/codec.ts"
+import { blobIdFromText } from "../../core/codec.ts"
+import { headNameFrom, processIdFor } from "../../core/names.ts"
+import type { HeadName, ProcessId } from "../../core/names.ts"
+import { isFault } from "../../core/fault.ts"
+import type { RecordCommit } from "../../core/store-model.ts"
+import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
+import type { RecordStore } from "../../ports/record-store.ts"
+import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
+import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
+import { LineBridge } from "../../adapters/computer/line-bridge.ts"
+import { Head } from "../../machine/head.ts"
+import { ProcessManager } from "../../machine/process-manager.ts"
+
+const utf8 = new TextEncoder()
+const provenance = { kind: "machine", data: null }
+const main = headNameFrom("main")
+
+class FakeProcess implements Process {
+  private readonly queue: ProcessEvent[] = []
+  private notify: (() => void) | undefined
+  private ended = false
+
+  emit(event: ProcessEvent): void {
+    this.queue.push(event)
+    this.notify?.()
+  }
+
+  endStream(): void {
+    this.ended = true
+    this.notify?.()
+  }
+
+  writeStdin(bytes: Bytes): Promise<number> {
+    return Promise.resolve(bytes.byteLength)
+  }
+
+  async closeStdin(): Promise<void> {}
+
+  async stop(): Promise<void> {}
+
+  events(): AsyncIterable<ProcessEvent> {
+    const self = this
+    return (async function* () {
+      for (;;) {
+        while (self.queue.length > 0) {
+          const event = self.queue.shift() as ProcessEvent
+          yield event
+          if (event.kind === "exit") return
+        }
+        if (self.ended) return
+        await new Promise<void>((resolve) => {
+          self.notify = resolve
+        })
+        self.notify = undefined
+      }
+    })()
+  }
+}
+
+class FakeComputer implements Computer {
+  readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
+  readonly process = new FakeProcess()
+
+  async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+    this.launches.push({ id, program, args })
+    return this.process
+  }
+}
+
+const rig = async (options?: Readonly<{ bridge?: boolean }>) => {
+  const blobs = new MemoryBlobs()
+  const inner = new MemoryRecords(blobs)
+  const commits: RecordCommit[] = []
+  const records: RecordStore = {
+    snapshot: () => inner.snapshot(),
+    getBlock: (at, id) => inner.getBlock(at, id),
+    getRef: (at, name) => inner.getRef(at, name),
+    getHead: (at, name) => inner.getHead(at, name),
+    listHeads: (at) => inner.listHeads(at),
+    commit: (change) => {
+      commits.push(change)
+      return inner.commit(change)
+    },
+  }
+  const root = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "text", text: "id" }] }, provenance, parents: [] })
+  const call = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_call", tool: "sys_exec", input: {}, targets: {} },
+    provenance,
+    parents: [root.id],
+  })
+  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const woken: HeadName[] = []
+  const computer = new FakeComputer()
+  const manager = new ProcessManager({
+    records,
+    blobs,
+    computer,
+    ...(options?.bridge === true ? { bridge: () => new LineBridge() } : {}),
+    graceMs: 5,
+    wake: (head) => woken.push(head),
+  })
+  const queue = async (): Promise<readonly BlockId[]> => {
+    const state = await records.getHead(await records.snapshot(), main)
+    assert.ok(state !== undefined)
+    return state.inputQueue
+  }
+  const until = async (condition: () => Promise<boolean>): Promise<void> => {
+    for (let i = 0; i < 200; i += 1) {
+      if (await condition()) return
+      await sleepMs(2)
+    }
+    assert.fail("condition never held")
+  }
+  return { records, blobs, commits, computer, manager, call, woken, queue, until }
+}
+
+const payloadOf = async (records: RecordStore, id: BlockId): Promise<JsonValue> => {
+  const block = await records.getBlock(await records.snapshot(), id)
+  assert.ok(block !== undefined)
+  return block.payload
+}
+
+test("§11.1-2 launch mints the ProcessId before the start; a duplicate faults", async () => {
+  const { computer, manager, call } = await rig()
+  const id = await manager.launch(main, call.id, utf8.encode("#!x"), ["a"])
+  assert.equal(id, processIdFor(main, call.id))
+  assert.deepEqual(computer.launches[0], { id, program: utf8.encode("#!x"), args: ["a"] })
+  await assert.rejects(manager.launch(main, call.id, utf8.encode("#!x"), []), (e: unknown) => isFault(e) && e.fault.code === "process_duplicate")
+})
+
+test("§11.9 each decoded unit commits its block and the enqueue atomically, FIFO in observed order", async () => {
+  const { records, commits, computer, manager, call, woken, queue, until } = await rig({ bridge: true })
+  const id = await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\ntwo\n") })
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await until(async () => (await queue()).length === 3)
+
+  const landed = await queue()
+  const payloads = await Promise.all(landed.map((block) => payloadOf(records, block)))
+  assert.deepEqual(
+    payloads.map((p) => (isJsonObject(p) ? p["part"] ?? p["event"] : p)),
+    [{ kind: "text", text: "one" }, { kind: "text", text: "two" }, "exit"],
+  )
+  for (const commit of commits.slice(1)) {
+    // §11.9: the process block and its enqueue are one commit
+    const processBlocks = commit.blocks.filter((b) => b.type === PROCESS_TYPE)
+    assert.equal(processBlocks.length, 1)
+    assert.deepEqual(commit.headChanges.map((c) => c.enqueued).flat(), processBlocks.map((b) => b.id))
+  }
+  assert.deepEqual(woken, [main, main, main]) // §7.5: delivery wakes the target
+  assert.equal(payloads.every((p) => isJsonObject(p) && p["process"] === id), true)
+})
+
+test("§11.7 bytes take the blob-first path: descriptor committed before the referencing block", async () => {
+  const { records, blobs, commits, computer, manager, call, queue, until } = await rig()
+  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  const raw = new Uint8Array([0xff, 0x00, 0x01])
+  computer.process.emit({ kind: "stdout", bytes: raw })
+  await until(async () => (await queue()).length === 1)
+
+  const delivery = commits.at(-1)
+  assert.ok(delivery !== undefined)
+  assert.deepEqual(delivery.blocks.map((b) => b.type), [BLOB_TYPE, PROCESS_TYPE])
+  const descriptor = delivery.blocks[0]
+  const record = delivery.blocks[1]
+  assert.ok(descriptor !== undefined && record !== undefined)
+  const payload = await payloadOf(records, record.id)
+  assert.ok(isJsonObject(payload))
+  assert.deepEqual(payload["part"], { kind: "block", block: descriptor.id })
+  assert.ok(isJsonObject(descriptor.payload))
+  assert.equal(descriptor.payload["mediaType"], "application/octet-stream") // §11.7: the sink never sniffs
+  const bytes = await blobs.get(blobIdFromText(descriptor.payload["blob"] as string))
+  assert.deepEqual(bytes, raw)
+})
+
+test("§11.1 the id becomes unavailable after its terminal record and never resolves again", async () => {
+  const { computer, manager, call, queue, until } = await rig()
+  const id = await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  assert.ok(manager.active(id) !== undefined)
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await until(async () => (await queue()).length === 1)
+  await until(async () => manager.active(id) === undefined)
+  await assert.rejects(manager.write(id, utf8.encode("x"), new AbortController().signal), (e: unknown) => isFault(e) && e.fault.code === "process_unknown")
+})
+
+test("§11.4 a drain that ends without exit records lost", async () => {
+  const { records, computer, manager, call, queue, until } = await rig()
+  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  computer.process.endStream()
+  await until(async () => (await queue()).length === 1)
+  const landed = await queue()
+  const first = landed[0]
+  assert.ok(first !== undefined)
+  const payload = await payloadOf(records, first)
+  assert.ok(isJsonObject(payload))
+  assert.equal(payload["event"], "lost")
+})

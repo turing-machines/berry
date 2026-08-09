@@ -1,4 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
@@ -23,20 +24,33 @@ export type HandlerContext = Readonly<{
   message: ToolCall & Readonly<{ targets: ToolTargets }>
   ownHead: HeadName
   records: RecordStore
+  /** §11.4: a Step abort cancels only that Step's wait — a handler's pipe
+   * wait listens here; drains and processes never do. */
+  signal: AbortSignal
 }>
 
-export type HandlerOutcome = Readonly<{
-  field: string
-  value: JsonValue
-  extraBlocks?: readonly Block[]
-  headChanges?: readonly HeadChange[]
-  /** A sys_close of the executing Head commits its own success there (§6.7). */
-  closeSelf?: boolean
-}>
+export type HandlerOutcome =
+  | Readonly<{
+      field: string
+      value: JsonValue
+      extraBlocks?: readonly Block[]
+      headChanges?: readonly HeadChange[]
+      /** A sys_close of the executing Head commits its own success there (§6.7). */
+      closeSelf?: boolean
+    }>
+  /** §15.6/§15.8: an effect that may have happened settles indeterminate —
+   * a structured fault, no state postcondition (§14.9). */
+  | Readonly<{ indeterminate: Fault }>
 
 export type SystoolHandler = (ctx: HandlerContext) => Promise<HandlerOutcome>
 
 const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
+
+export const requirePin = (targets: ToolTargets, field: string): BlockId => {
+  const pin = targets[field]
+  if (pin === undefined) throw fault("pin_missing", { field })
+  return pin
+}
 
 /** One machine-authored sys_bind call/result pair, admitted under the
  * same contracts as every later bind (§13.4, §19.2 — no second
@@ -61,12 +75,6 @@ export const machineBindPair = (
     parents: [call.id, ...Object.values(targets)],
   })
   return { call, result, tip: result.id }
-}
-
-const requirePin = (targets: ToolTargets, field: string): BlockId => {
-  const pin = targets[field]
-  if (pin === undefined) throw fault("pin_missing", { field })
-  return pin
 }
 
 const freshHead = async (records: RecordStore, name: HeadName) => {

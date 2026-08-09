@@ -1,0 +1,112 @@
+import { spawn } from "node:child_process"
+import type { ChildProcessByStdio } from "node:child_process"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import type { Readable, Writable } from "node:stream"
+import { fault } from "../../core/fault.ts"
+import type { Bytes } from "../../core/codec.ts"
+import { CODEC } from "../../core/codec.ts"
+import type { ProcessId } from "../../core/names.ts"
+import type { Computer, Process, ProcessEvent } from "../../ports/computer.ts"
+
+const utf8 = new TextDecoder()
+
+/** §11.8: a blob whose bytes are not a program — no `#!`, not ELF —
+ * never spawns; the fault states the bytes' own nature and the mend. */
+const checkProgram = (program: Bytes): void => {
+  const shebang = program.length >= 2 && program[0] === 0x23 && program[1] === 0x21
+  const elf = program.length >= 4 && program[0] === 0x7f && program[1] === 0x45 && program[2] === 0x4c && program[3] === 0x46
+  if (!shebang && !elf) {
+    throw fault("program_not_executable", {
+      observed: utf8.decode(program.slice(0, 24)),
+      mend: "a program begins with #! or is an ELF binary; prose runs through sys_run, not sys_exec",
+    })
+  }
+}
+
+/**
+ * The first Computer adapter (§11.3): operates the host inside a
+ * configured workspace. Program bytes land content-addressed under the
+ * workspace and spawn from there; files, devices and sockets stay
+ * program business.
+ */
+export class HostComputer implements Computer {
+  private readonly workspace: string
+
+  constructor(config: Readonly<{ workspace: string }>) {
+    this.workspace = config.workspace
+  }
+
+  async exec(_id: ProcessId, program: Bytes, args: readonly string[], _signal: AbortSignal): Promise<Process> {
+    checkProgram(program)
+    const programs = join(this.workspace, ".programs")
+    await mkdir(programs, { recursive: true })
+    const path = join(programs, CODEC.blobId(program).slice("sha256:".length))
+    await writeFile(path, program)
+    await chmod(path, 0o755)
+    const child = spawn(path, [...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"] })
+    return new HostProcess(child)
+  }
+}
+
+class HostProcess implements Process {
+  private readonly child: ChildProcessByStdio<Writable, Readable, Readable>
+  private stopped = false
+
+  constructor(child: ChildProcessByStdio<Writable, Readable, Readable>) {
+    this.child = child
+  }
+
+  writeStdin(bytes: Bytes, _signal: AbortSignal): Promise<number> {
+    return new Promise((resolve, reject) => {
+      this.child.stdin.write(Buffer.from(bytes), (error) => (error ? reject(error) : resolve(bytes.byteLength)))
+    })
+  }
+
+  async closeStdin(): Promise<void> {
+    await new Promise<void>((resolve) => this.child.stdin.end(resolve))
+  }
+
+  /** One escalating stop: TERM on the first ask, KILL on the second. */
+  async stop(): Promise<void> {
+    this.child.kill(this.stopped ? "SIGKILL" : "SIGTERM")
+    this.stopped = true
+  }
+
+  events(_signal: AbortSignal): AsyncIterable<ProcessEvent> {
+    const child = this.child
+    const queue: ProcessEvent[] = []
+    let notify: (() => void) | undefined
+    let done = false
+    const push = (event: ProcessEvent): void => {
+      queue.push(event)
+      notify?.()
+    }
+    child.stdout.on("data", (bytes: Buffer) => push({ kind: "stdout", bytes: new Uint8Array(bytes) }))
+    child.stderr.on("data", (bytes: Buffer) => push({ kind: "stderr", bytes: new Uint8Array(bytes) }))
+    child.on("close", (code, signal) => {
+      push({ kind: "exit", code, signal })
+      done = true
+      notify?.()
+    })
+    child.on("error", () => {
+      push({ kind: "exit", code: null, signal: null })
+      done = true
+      notify?.()
+    })
+    return (async function* () {
+      for (;;) {
+        while (queue.length > 0) {
+          const event = queue.shift() as ProcessEvent
+          yield event
+          if (event.kind === "exit") return
+        }
+        if (done) return
+        await new Promise<void>((resolve) => {
+          notify = resolve
+        })
+        notify = undefined
+      }
+    })()
+  }
+}

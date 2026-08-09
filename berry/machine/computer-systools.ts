@@ -1,0 +1,74 @@
+import type { JsonValue } from "../core/json.ts"
+import { asFault, isFault } from "../core/fault.ts"
+import { processIdFrom } from "../core/names.ts"
+import type { BlobStore } from "../ports/blob-store.ts"
+import type { RecordSnapshot } from "../ports/record-store.ts"
+import { materializePipe, projectProgramBytes } from "./materialize.ts"
+import type { MaterializeSource } from "./materialize.ts"
+import type { ProcessManager } from "./process-manager.ts"
+import type { SystoolHandler } from "./systools.ts"
+import { requirePin } from "./systools.ts"
+
+/**
+ * The Computer systool handlers (§15): wired to the one ProcessManager
+ * and granted only when composition supplies the capability (§19.6).
+ * Handlers consume the pins and never re-resolve (§15.2); every
+ * operation starts only after its canonical call committed (§14.15 —
+ * the Step settles calls before dispatch).
+ */
+export const computerSystools = (
+  manager: ProcessManager,
+  blobs: BlobStore,
+): Readonly<{ [tool: string]: SystoolHandler }> => {
+  const sourceAt = (at: RecordSnapshot): MaterializeSource => ({
+    block: (id) => at.block(id),
+    blobBytes: (blob) => blobs.get(blob),
+  })
+
+  return {
+    /** §13.1/§15.5: the pinned block projects into program bytes and the
+     * launch mints the ProcessId from the launching Head and call. */
+    sys_exec: async ({ call, message, ownHead, records }) => {
+      const program = await projectProgramBytes(sourceAt(await records.snapshot()), requirePin(message.targets, "at"))
+      const input = message.input as Readonly<{ [key: string]: JsonValue }>
+      const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)
+      const process = await manager.launch(ownHead, call.id, program, args)
+      return { field: "process", value: process }
+    },
+
+    /** §15.6: data only, never EOF. `written` is the accepted count equal
+     * to the full materialized length; a fault before the pipe is plain —
+     * bytes that may have crossed settle indeterminate, never partial
+     * success. */
+    sys_stdin: async ({ message, records, signal }) => {
+      const input = message.input as Readonly<{ [key: string]: JsonValue }>
+      const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
+      const bytes = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "at"))
+      try {
+        return { field: "written", value: await manager.write(process, bytes, signal) }
+      } catch (error) {
+        if (isFault(error) && (error.fault.code === "process_unknown" || error.fault.code === "stdin_closed")) {
+          throw error // nothing crossed the boundary
+        }
+        return { indeterminate: asFault(error, "stdin_uncertain") }
+      }
+    },
+
+    /** §15.8: requires an active ProcessId; ok only from the durable exit;
+     * a lost terminal records uncertainty and settles indeterminate. */
+    sys_stop: async ({ message }) => {
+      const input = message.input as Readonly<{ [key: string]: JsonValue }>
+      const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
+      const terminal = await manager.stop(process)
+      if (terminal === "lost") {
+        return {
+          indeterminate: {
+            code: "process_lost",
+            detail: { process, mend: "no exit was observed; treat the process state as unknown" },
+          },
+        }
+      }
+      return { field: "stopped", value: process }
+    },
+  }
+}

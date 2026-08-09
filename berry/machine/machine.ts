@@ -11,6 +11,7 @@ import { Head } from "./head.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
 import { Observation } from "./observation.ts"
+import { commitWithFenceRetry } from "./fence.ts"
 
 export type MachineParts = Omit<StepParts, "signal"> &
   Readonly<{
@@ -75,7 +76,7 @@ export class Machine {
       if (state === undefined) throw fault("ref_unresolved", { ref: address.ref })
       block = state.block
     }
-    await this.withFenceRetry(to, (state) => new Head(state).enqueue([block]))
+    await commitWithFenceRetry(records, to, (state) => new Head(state).enqueue([block]))
     this.wake(to) // §7.5: an idle target becomes runnable
   }
 
@@ -83,7 +84,7 @@ export class Machine {
    * active Step's AbortSignal fires, an optional cause enqueues
    * atomically with the fence. */
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
-    await this.withFenceRetry(head, (state) => new Head(state).interrupt(cause))
+    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).interrupt(cause))
     this.signals.get(head)?.abort()
     this.wake(head) // no cause cancels without scheduling
   }
@@ -194,25 +195,6 @@ export class Machine {
       ],
     }
     const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: { kind: "machine", data: { op: "failure" } }, parents: [] })
-    await this.withFenceRetry(head, (state) => new Head(state).enqueue([block.id]), [block])
-  }
-
-  private async withFenceRetry(
-    head: HeadName,
-    change: (state: HeadState) => ReturnType<Head["enqueue"]>,
-    blocks: readonly Block[] = [],
-  ): Promise<void> {
-    const records = this.parts.records
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const state = await this.headState(head)
-      if (state === undefined) throw fault("head_unknown", { head })
-      try {
-        await records.commit({ blocks, applyRefs: [], headChanges: [change(state)] })
-        return
-      } catch (error) {
-        if (isFault(error) && error.fault.code === "head_fence_lost" && attempt < 4) continue
-        throw error
-      }
-    }
+    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([block.id]), [block])
   }
 }

@@ -1,0 +1,115 @@
+import { fault } from "../core/fault.ts"
+import type { Bytes } from "../core/codec.ts"
+import type { ProcessId } from "../core/names.ts"
+import type { Process, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
+
+export type SessionDelivery =
+  | Readonly<{ kind: "frame"; frame: ProcessFrame }>
+  | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
+  | Readonly<{ kind: "lost" }>
+
+/** The terminal kind (§15.8): only a recorded exit proves termination;
+ * everything else is `lost` — uncertainty, never proof. */
+export type SessionTerminal = "exit" | "lost"
+
+/**
+ * ProcessSession — one active process and its ordered event drain
+ * (§11.4, §20). The sole consumer of `events()` with exactly one drain
+ * under its own lifetime signal: order preserved, exactly one terminal
+ * exit, nothing after it; stream completion without exit is an adapter
+ * fault recorded as `lost`. A Step abort cancels only that Step's wait —
+ * never the drain or the process. Stdin writes fault after closure or
+ * exit. The terminal kind exists only as the resolution of the one
+ * terminal promise, settled after the terminal delivery is durable — an
+ * answer before durability is unrepresentable.
+ */
+export class ProcessSession {
+  readonly id: ProcessId
+  private readonly process: Process
+  private readonly bridge: ProcessBridge | undefined
+  private readonly deliver: (delivery: SessionDelivery) => Promise<void>
+  private readonly lifetime = new AbortController()
+  private stdinClosed = false
+  private terminalSeen = false
+  private readonly terminalDurable: Promise<SessionTerminal>
+  private resolveTerminal!: (kind: SessionTerminal) => void
+
+  constructor(
+    id: ProcessId,
+    process: Process,
+    bridge: ProcessBridge | undefined,
+    deliver: (delivery: SessionDelivery) => Promise<void>,
+  ) {
+    this.id = id
+    this.process = process
+    this.bridge = bridge
+    this.deliver = deliver
+    this.terminalDurable = new Promise((resolve) => {
+      this.resolveTerminal = resolve
+    })
+  }
+
+  /** The one drain. Delivery is awaited per unit, so FIFO order is
+   * observed order (§11.9). Every path that is not a durable exit falls
+   * to the `lost` resolution in `finally` — the first resolution wins. */
+  async drive(): Promise<void> {
+    try {
+      for await (const event of this.process.events(this.lifetime.signal)) {
+        if (event.kind === "exit") {
+          if (this.bridge !== undefined) {
+            for (const frame of this.bridge.finish()) await this.deliver({ kind: "frame", frame })
+          }
+          this.terminalSeen = true
+          await this.deliver({ kind: "exit", code: event.code, signal: event.signal })
+          this.resolveTerminal("exit")
+          return
+        }
+        const frames: readonly ProcessFrame[] =
+          this.bridge !== undefined ? this.bridge.accept(event) : [{ stream: event.kind, part: { kind: "bytes", bytes: event.bytes } }]
+        for (const frame of frames) await this.deliver({ kind: "frame", frame })
+      }
+      this.terminalSeen = true
+      await this.deliver({ kind: "lost" }) // §11.4: completion without exit is an adapter fault
+    } catch {
+      this.terminalSeen = true
+      await this.deliver({ kind: "lost" }).catch(() => undefined) // a dead drain records uncertainty, best effort
+    } finally {
+      this.resolveTerminal("lost")
+      this.lifetime.abort()
+    }
+  }
+
+  async write(bytes: Bytes, signal: AbortSignal): Promise<number> {
+    if (this.stdinClosed || this.terminalSeen) {
+      throw fault("stdin_closed", { process: this.id }) // §11.4
+    }
+    return this.process.writeStdin(bytes, signal)
+  }
+
+  /**
+   * §11.4: `stop()` closes stdin idempotently, waits a grace period,
+   * then escalates; the drain continues throughout and only the recorded
+   * exit proves termination. Resolves with the terminal kind after the
+   * terminal record's delivery is durable (§15.8).
+   */
+  async stop(graceMs: number): Promise<SessionTerminal> {
+    if (!this.stdinClosed) {
+      this.stdinClosed = true
+      await this.process.closeStdin().catch(() => undefined)
+    }
+    if (!(await this.terminalWithin(graceMs))) {
+      await this.process.stop()
+      if (!(await this.terminalWithin(graceMs))) {
+        await this.process.stop() // the adapter escalates on its second ask
+      }
+    }
+    return this.terminalDurable
+  }
+
+  private terminalWithin(ms: number): Promise<boolean> {
+    return Promise.race([
+      this.terminalDurable.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
+    ])
+  }
+}

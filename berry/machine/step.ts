@@ -316,12 +316,17 @@ export class Step {
             payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } }
           } else {
             try {
-              const outcome = await handler({ call, message, ownHead: headName, records })
-              payload = { role: "tool_result", call: call.id, status: "ok", [outcome.field]: outcome.value }
-              extraBlocks = outcome.extraBlocks ?? []
-              otherHeads = outcome.headChanges ?? []
-              closeSelf = outcome.closeSelf === true
-              for (const extra of extraBlocks) view.addBlock(extra)
+              const outcome = await handler({ call, message, ownHead: headName, records, signal })
+              if ("indeterminate" in outcome) {
+                // §15.6/§15.8: an uncertain effect settles indeterminate.
+                payload = { role: "tool_result", call: call.id, status: "indeterminate", fault: outcome.indeterminate as unknown as JsonValue }
+              } else {
+                payload = { role: "tool_result", call: call.id, status: "ok", [outcome.field]: outcome.value }
+                extraBlocks = outcome.extraBlocks ?? []
+                otherHeads = outcome.headChanges ?? []
+                closeSelf = outcome.closeSelf === true
+                for (const extra of extraBlocks) view.addBlock(extra)
+              }
             } catch (error) {
               payload = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
             }
