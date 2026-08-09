@@ -1,0 +1,95 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import type { JsonValue } from "../../core/json.ts"
+import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import type { BlockId } from "../../core/codec.ts"
+import { isFault } from "../../core/fault.ts"
+import { foldWindow } from "../../core/window.ts"
+
+const provenance = { kind: "machine", data: null }
+
+const rig = () => {
+  const blocks = new Map<string, Block>()
+  const add = (payload: JsonValue, parents: readonly BlockId[]): Block => {
+    const block = Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
+    blocks.set(block.id, block)
+    return block
+  }
+  return { add, reader: (id: BlockId) => blocks.get(id) }
+}
+
+const one = { max: Number.MAX_SAFE_INTEGER, sizeOf: () => 1 }
+
+test("§9.9 without boundary or budget the Window is the whole first-parent history, oldest first", () => {
+  const { add, reader } = rig()
+  const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
+  const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
+  const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [m1.id])
+  assert.deepEqual(foldWindow(reader, m2.id, undefined, undefined).map((b) => b.id), [m0.id, m1.id, m2.id])
+})
+
+test("§9.8 the boundary leaves with its predecessors and its establishing call/result pair", () => {
+  const { add, reader } = rig()
+  const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
+  const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
+  const bindCall = add({ role: "tool_call", tool: "sys_bind", input: {}, targets: {} }, [m1.id])
+  const bindResult = add(
+    { role: "tool_result", call: bindCall.id, status: "ok", binding: { key: "window/after", at: { block: m1.id } } },
+    [bindCall.id, m1.id],
+  )
+  const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [bindResult.id])
+  const window = foldWindow(reader, m2.id, { block: m1.id, establishedBy: bindResult.id }, undefined)
+  assert.deepEqual(window.map((b) => b.id), [m2.id])
+})
+
+test("§9.8 an off-path boundary is a projection fault, never a guessed one", () => {
+  const { add, reader } = rig()
+  const m0 = add({ role: "user", parts: [] }, [])
+  const stray = add({ role: "user", parts: [{ kind: "text", text: "stray" }] }, [])
+  const m1 = add({ role: "assistant", parts: [] }, [m0.id])
+  assert.throws(
+    () => foldWindow(reader, m1.id, { block: stray.id }, undefined),
+    (e: unknown) => isFault(e) && e.fault.code === "window_boundary_off_path",
+  )
+})
+
+test("§9.10 an explicit boundary that splits a call/result pair faults", () => {
+  const { add, reader } = rig()
+  const m0 = add({ role: "user", parts: [] }, [])
+  const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [m0.id])
+  const result = add({ role: "tool_result", call: call.id, status: "ok" }, [call.id])
+  assert.throws(
+    () => foldWindow(reader, result.id, { block: call.id }, undefined),
+    (e: unknown) => isFault(e) && e.fault.code === "window_boundary_splits_exchange",
+  )
+})
+
+test("§9.9 the size boundary trims oldest-first at message granularity", () => {
+  const { add, reader } = rig()
+  const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
+  const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
+  const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [m1.id])
+  const m3 = add({ role: "assistant", parts: [{ kind: "text", text: "3" }] }, [m2.id])
+  const window = foldWindow(reader, m3.id, undefined, { ...one, max: 2 })
+  assert.deepEqual(window.map((b) => b.id), [m2.id, m3.id])
+})
+
+test("§9.10 a size cut that would show a result without its call moves back to the call", () => {
+  const { add, reader } = rig()
+  const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
+  const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [m0.id])
+  const result = add({ role: "tool_result", call: call.id, status: "ok" }, [call.id])
+  const m3 = add({ role: "assistant", parts: [{ kind: "text", text: "3" }] }, [result.id])
+  const window = foldWindow(reader, m3.id, undefined, { ...one, max: 2 })
+  assert.deepEqual(window.map((b) => b.id), [call.id, result.id, m3.id])
+})
+
+test("§9.10 one exchange that cannot fit faults composition and demands compaction", () => {
+  const { add, reader } = rig()
+  const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [])
+  const result = add({ role: "tool_result", call: call.id, status: "ok" }, [call.id])
+  assert.throws(
+    () => foldWindow(reader, result.id, undefined, { max: 5, sizeOf: () => 10 }),
+    (e: unknown) => isFault(e) && e.fault.code === "window_exchange_oversized",
+  )
+})

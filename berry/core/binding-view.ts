@@ -1,0 +1,112 @@
+import { fault } from "./fault.ts"
+import type { BlockId } from "./codec.ts"
+import type { Block } from "./block.ts"
+import { MESSAGE_TYPE } from "./block.ts"
+import type { BindingKey, ToolName } from "./names.ts"
+import { bindingKeyFrom, toolNameFrom } from "./names.ts"
+import type { BlockAddress } from "./address.ts"
+import type { BindingValue } from "./binding.ts"
+import { decodeBindingRecord } from "./binding.ts"
+import { decodeMessage } from "./message.ts"
+
+/** A settled binding as the view holds it (§9): the canonical record plus
+ * the result block that carries it. */
+export type Binding = Readonly<{
+  key: BindingKey
+  value?: BindingValue
+  at?: BlockAddress
+  result: BlockId
+}>
+
+export type BindingView = ReadonlyMap<BindingKey, Binding>
+
+export type BlockReader = (id: BlockId) => Block | undefined
+
+/**
+ * BindingView is derived, never stored (§9.2): a pure fold along
+ * `parents[0]` of successful results whose calls satisfy the exact
+ * `sys_bind` contract. Later results shadow earlier; null removes; merge
+ * parents import nothing — the walk never leaves the first-parent path;
+ * a field named `binding` on any other result is inert. Non-success
+ * changes no view (§9.3).
+ */
+export const foldBindingView = (reader: BlockReader, tip: BlockId | undefined): BindingView => {
+  const decided = new Set<string>()
+  const view = new Map<BindingKey, Binding>()
+  let cursor = tip
+  while (cursor !== undefined) {
+    const block = reader(cursor)
+    if (block === undefined) throw fault("graph_parent_unknown", { parent: cursor })
+    const record = readBindingResult(block, reader)
+    if (record !== undefined && !decided.has(record.key)) {
+      decided.add(record.key)
+      if (record.value !== null) {
+        const settled: Binding =
+          record.value !== undefined
+            ? record.at !== undefined
+              ? { key: record.key, value: record.value, at: record.at, result: block.id }
+              : { key: record.key, value: record.value, result: block.id }
+            : { key: record.key, at: record.at as BlockAddress, result: block.id }
+        view.set(record.key, settled)
+      }
+    }
+    cursor = block.parents[0]
+  }
+  return view
+}
+
+const readBindingResult = (block: Block, reader: BlockReader) => {
+  if (block.type !== MESSAGE_TYPE) return undefined
+  const message = decodeMessage(block.payload)
+  if (message.role !== "tool_result" || message.status !== "ok") return undefined
+  const raw = message.extension["binding"]
+  if (raw === undefined) return undefined
+  const call = reader(message.call)
+  if (call === undefined || call.type !== MESSAGE_TYPE) return undefined
+  const callMessage = decodeMessage(call.payload)
+  if (callMessage.role !== "tool_call" || (callMessage.tool as string) !== "sys_bind" || callMessage.targets === null) {
+    return undefined // inert on any other record (§9.2)
+  }
+  return decodeBindingRecord(raw)
+}
+
+/**
+ * Recognized keys (§9.5): `prefix/*` (ordered standing system content),
+ * `tools/*` (tool declaration, §14.1: the suffix is the ToolName through
+ * one canonical constructor), `window/after` (exclusive Window boundary),
+ * `llm/config` (one inline LlmConfig). Every other key is inert stored
+ * state whatever its suffix. A tools key whose suffix is no lawful
+ * ToolName is a malformed declaration, not an inert one (§14.5).
+ */
+export const WINDOW_AFTER_KEY = bindingKeyFrom("window/after")
+export const LLM_CONFIG_KEY = bindingKeyFrom("llm/config")
+export const PREFIX_NAMESPACE = "prefix/"
+export const TOOLS_NAMESPACE = "tools/"
+
+export type KeyClass =
+  | Readonly<{ kind: "prefix" }>
+  | Readonly<{ kind: "tool"; tool: ToolName }>
+  | Readonly<{ kind: "tool-malformed" }>
+  | Readonly<{ kind: "window-after" }>
+  | Readonly<{ kind: "llm-config" }>
+  | Readonly<{ kind: "inert" }>
+
+export const classifyKey = (key: BindingKey): KeyClass => {
+  if (key.startsWith(PREFIX_NAMESPACE)) return { kind: "prefix" }
+  if (key.startsWith(TOOLS_NAMESPACE)) {
+    try {
+      return { kind: "tool", tool: toolNameFrom(key.slice(TOOLS_NAMESPACE.length)) }
+    } catch {
+      return { kind: "tool-malformed" }
+    }
+  }
+  if (key === WINDOW_AFTER_KEY) return { kind: "window-after" }
+  if (key === LLM_CONFIG_KEY) return { kind: "llm-config" }
+  return { kind: "inert" }
+}
+
+/** Prefix and tools order by canonical key byte order (§9.7) — never Map
+ * iteration, filesystem order or adapter whim. Key names are ASCII, so
+ * UTF-16 compare is byte compare. */
+export const inCanonicalKeyOrder = (view: BindingView): readonly Binding[] =>
+  [...view.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
