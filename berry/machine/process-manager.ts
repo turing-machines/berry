@@ -12,6 +12,8 @@ import type { SessionDelivery, SessionTerminal } from "./process-session.ts"
 import type { Computer, Process, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
+import type { Log } from "../ports/log.ts"
+import { SILENT } from "../ports/log.ts"
 
 const processProvenance = { kind: "process", data: null }
 
@@ -26,6 +28,9 @@ export type ProcessManagerParts = Readonly<{
   graceMs?: number
   /** §7.5: an idle target becomes runnable when delivery lands. */
   wake?: (head: HeadName) => void
+  /** §18.3: the `machine.process` channel — launch, detach, exit;
+   * unwired says nothing. */
+  log?: Log
 }>
 
 /** §11.7: byte artifacts wear the media type their launch boundary
@@ -146,6 +151,7 @@ export class ProcessManager {
       terminal,
       detach: () => {
         detached = true
+        this.logPort().info("detach", { process: id })
       },
       collected: () => [...units],
     }
@@ -167,7 +173,9 @@ export class ProcessManager {
 
   private async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
     if (this.sessions.has(id)) throw fault("process_duplicate", { process: id })
-    return this.parts.computer.exec(id, program, args, this.lifetime.signal)
+    const process = await this.parts.computer.exec(id, program, args, this.lifetime.signal)
+    this.logPort().info("launch", { process: id, bytes: program.byteLength })
+    return process
   }
 
   private open(id: ProcessId, process: Process, sink: (delivery: SessionDelivery) => Promise<void>): ProcessSession {
@@ -187,7 +195,13 @@ export class ProcessManager {
   private async deliver(head: HeadName, call: BlockId, id: ProcessId, delivery: SessionDelivery): Promise<void> {
     const made = await this.recordFor(call, id, delivery)
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks)
+    if (delivery.kind === "exit") this.logPort().info("exit", { process: id, code: delivery.code, signal: delivery.signal })
+    if (delivery.kind === "lost") this.logPort().warn("lost", { process: id })
     this.parts.wake?.(head)
+  }
+
+  private logPort(): Log {
+    return this.parts.log ?? SILENT
   }
 
   /** The one process-record admission (§20): payload shape, blob-first

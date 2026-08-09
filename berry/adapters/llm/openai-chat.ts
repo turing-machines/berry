@@ -3,6 +3,8 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import type { MessagePart } from "../../core/message.ts"
 import type { Llm, LlmConfig, LlmContext, LlmEvent } from "../../ports/llm.ts"
+import type { Log } from "../../ports/log.ts"
+import { SILENT } from "../../ports/log.ts"
 
 /**
  * The first LLM adapter: OpenAI-compatible chat streaming (OpenRouter and
@@ -55,30 +57,22 @@ export const wireMessages = (context: LlmContext): readonly WireMessage[] => {
     pending = undefined
   }
 
-  for (const { id, message } of context.window) {
-    switch (message.role) {
-      case "system":
-      case "user":
-        flush()
-        messages.push({ role: message.role, content: renderParts(message.parts) })
-        break
-      case "assistant":
-        flush()
-        pending = { content: renderParts(message.parts), calls: [] }
-        break
-      case "tool_call":
-        if (pending === undefined) pending = { content: "", calls: [] }
-        pending.calls.push({ id, name: message.tool as string, args: JSON.stringify(message.input) })
-        break
-      case "tool_result": {
-        flush()
-        const rendered =
-          message.status === "ok"
-            ? JSON.stringify({ status: "ok", ...message.extension })
-            : JSON.stringify({ status: message.status, fault: message.fault })
-        messages.push({ role: "tool", tool_call_id: message.call, content: rendered })
-        break
+  for (const entry of context.window) {
+    if ("projected" in entry) {
+      flush()
+      if (entry.message.role === "assistant") {
+        pending = { content: renderParts(entry.projected), calls: [] }
+      } else {
+        messages.push({ role: entry.message.role, content: renderParts(entry.projected) })
       }
+    } else if ("rendered" in entry) {
+      flush()
+      // §15.9/§17.6: the enriched projection derived at context build is
+      // the one provider-facing result — the adapter only serializes it.
+      messages.push({ role: "tool", tool_call_id: entry.message.call, content: JSON.stringify(entry.rendered) })
+    } else {
+      if (pending === undefined) pending = { content: "", calls: [] }
+      pending.calls.push({ id: entry.id, name: entry.message.tool as string, args: JSON.stringify(entry.message.input) })
     }
   }
   flush()
@@ -182,35 +176,53 @@ export class DeltaFold {
 export type OpenAiChatConfig = Readonly<{
   apiKey: string
   baseURL?: string
+  /** §18.3: the `llm.<provider>` channel — request size, stream open,
+   * per-delta at trace, what closed; unwired says nothing. */
+  log?: Log
 }>
 
 export class OpenAiChatLlm implements Llm {
   private readonly client: OpenAI
+  private readonly log: Log
 
   constructor(config: OpenAiChatConfig) {
     this.client = new OpenAI(config.baseURL === undefined ? { apiKey: config.apiKey } : { apiKey: config.apiKey, baseURL: config.baseURL })
+    this.log = config.log ?? SILENT
   }
 
   generate(config: LlmConfig, context: LlmContext, signal: AbortSignal): AsyncIterable<LlmEvent> {
     const client = this.client
+    const log = this.log
     return (async function* () {
       const tools = wireTools(context)
       const params = isJsonObject(config.params) ? config.params : {}
+      const messages = wireMessages(context)
+      log.info("request", () => ({
+        model: config.model.model,
+        messages: messages.length,
+        chars: messages.reduce((n, m) => n + m.content.length, 0),
+        tools: tools.length,
+      }))
       const stream = await client.chat.completions.create(
         {
           model: config.model.model,
-          messages: wireMessages(context) as never,
+          messages: messages as never,
           ...(tools.length > 0 ? { tools: tools as never } : {}),
           stream: true,
           ...(params as object),
         },
         { signal },
       )
+      log.debug("stream open", { model: config.model.model })
       const fold = new DeltaFold()
       for await (const chunk of stream) {
-        yield* fold.chunk(chunk as WireChunk)
+        const events = fold.chunk(chunk as WireChunk)
+        if (log.enabled("trace")) log.trace("delta", { kinds: events.map((e) => e.kind) })
+        yield* events
       }
-      yield fold.end()
+      const end = fold.end()
+      log.debug("stream end", { carry: end.kind === "end" && end.carry !== null })
+      yield end
     })()
   }
 }

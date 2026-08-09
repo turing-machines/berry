@@ -1,6 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
 import type { BlockId, Bytes } from "../core/codec.ts"
-import type { Message, MessagePart } from "../core/message.ts"
+import type { ContentMessage, MessagePart, ToolCall, ToolResult } from "../core/message.ts"
 
 /**
  * The LLM port (§10). The port streams because text, audio, tool
@@ -23,9 +23,20 @@ export type LlmEvent =
   | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
   | Readonly<{ kind: "end"; carry: JsonValue | null }>
 
-/** One Window message with its BlockId — Berry ids supply wire
- * correlation; provider-minted ids stay transient adapter state (§10.16). */
-export type WindowMessage = Readonly<{ id: BlockId; message: Message }>
+/**
+ * One Window message with its BlockId — Berry ids supply wire
+ * correlation; provider-minted ids stay transient adapter state (§10.16).
+ * Projection rides beside the decoded message, derived at context build
+ * (§10.2/§15.9), so the adapter renders without reading a store: content
+ * parts arrive with references projected, a `tool_result` arrives as the
+ * enriched provider-facing value, and a `tool_call` renders from `tool`
+ * and `input` alone (§14.6) — the shapes make a missing projection
+ * unrepresentable.
+ */
+export type WindowMessage =
+  | Readonly<{ id: BlockId; message: ContentMessage; projected: readonly MessagePart[] }>
+  | Readonly<{ id: BlockId; message: ToolCall }>
+  | Readonly<{ id: BlockId; message: ToolResult; rendered: JsonValue }>
 
 /** A rendered tool declaration: exact schemas come only from the filtered
  * table (§17.8); rendering adds wording, never semantics (§17.3). */

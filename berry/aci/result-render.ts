@@ -1,0 +1,139 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import type { BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
+import { decodeBlobRecord } from "../core/blob.ts"
+import { decodeProcessRecord } from "../core/process.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { MessagePart, ToolResult } from "../core/message.ts"
+
+/**
+ * Result rendering (§17.1 `result-render`): the provider-facing view of
+ * stored records. Stored parts carry pins only (§10.2); projection
+ * derives what the model sees — acks enriched with the named block's
+ * compact nature (§15.9) and result parts carrying the pinned target's
+ * historical projection (§17.6). The stored record never changes: the
+ * nature derives at projection, so already-written records heal by
+ * reading. Providers never interpret BlockIds.
+ */
+
+export type BlockReader = (id: BlockId) => Block | undefined
+
+/** §15.9: the compact nature of a named block — type, role, process
+ * event or blob descriptor — so a misread wiring shows at the moment of
+ * naming, not at the next failed use. */
+export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined => {
+  const block = read(id)
+  if (block === undefined) return undefined
+  if (block.type === MESSAGE_TYPE) {
+    return { type: "message", role: decodeMessage(block.payload).role }
+  }
+  if (block.type === BLOB_TYPE) {
+    const record = decodeBlobRecord(block.payload)
+    return { type: "blob", mediaType: record.mediaType, size: record.size }
+  }
+  if (block.type === PROCESS_TYPE) {
+    return { type: "process", event: decodeProcessRecord(block.payload).event }
+  }
+  return { type: block.type }
+}
+
+const compactReference = (read: BlockReader, id: BlockId): Readonly<{ [key: string]: JsonValue }> => {
+  const nature = natureOf(read, id)
+  return nature === undefined ? { block: id } : { block: id, nature }
+}
+
+/**
+ * §10.2/§10.3: the one reference projection — a content message through
+ * its ordered parts with nested references staying compact, a process
+ * record through its event and decoded unit, a blob as its compact
+ * descriptor (historical Window references never load bytes, §10.3);
+ * call and result targets stay nature-only. A block the reader cannot
+ * see projects as its id alone — never a guess.
+ */
+export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
+  const block = read(id)
+  if (block === undefined) return { block: id }
+  const nature = natureOf(read, id) as JsonValue
+  if (block.type === MESSAGE_TYPE) {
+    const message = decodeMessage(block.payload)
+    if (message.role === "tool_call" || message.role === "tool_result") {
+      return { block: id, nature }
+    }
+    return {
+      block: id,
+      nature,
+      parts: message.parts.map((part) => (part.kind === "block" ? { kind: "block", ...compactReference(read, part.block) } : (part as unknown as JsonValue))),
+    }
+  }
+  if (block.type === PROCESS_TYPE) {
+    const record = decodeProcessRecord(block.payload)
+    if (record.event === "stdout" || record.event === "stderr") {
+      const part = record.part.kind === "block" ? { kind: "block", ...compactReference(read, record.part.block) } : (record.part as unknown as JsonValue)
+      return { block: id, nature, part }
+    }
+    if (record.event === "exit") {
+      return { block: id, nature, code: record.code, signal: record.signal }
+    }
+    return { block: id, nature }
+  }
+  return { block: id, nature }
+}
+
+/** §10.2: stored parts carry pins only — the projected parts replace
+ * every block reference with its canonical structured view as one JSON
+ * part; text and JSON parts pass verbatim. */
+export const projectParts = (read: BlockReader, parts: readonly MessagePart[]): readonly MessagePart[] =>
+  parts.map((part) => (part.kind === "block" ? { kind: "json", value: projectReference(read, part.block) } : part))
+
+const enrichAck = (read: BlockReader, field: string, value: JsonValue): JsonValue => {
+  if (field === "parts" && Array.isArray(value)) {
+    return value.map((part) =>
+      isJsonObject(part) && part["kind"] === "block" && typeof part["block"] === "string"
+        ? projectReference(read, part["block"] as BlockId)
+        : part,
+    )
+  }
+  if (!isJsonObject(value)) return value
+  if (field === "ref" || field === "enqueued") {
+    const target = value["block"]
+    if (typeof target === "string") {
+      const nature = natureOf(read, target as BlockId)
+      return nature === undefined ? value : { ...value, nature }
+    }
+    return value
+  }
+  if (field === "binding") {
+    const at = value["at"]
+    if (isJsonObject(at) && typeof at["block"] === "string") {
+      const nature = natureOf(read, at["block"] as BlockId)
+      return nature === undefined ? value : { ...value, nature }
+    }
+    return value
+  }
+  return value
+}
+
+/**
+ * §15.9/§17.6: the provider-facing result value — the stored fields
+ * verbatim with every named block enriched: ack fields gain the target's
+ * compact nature, result parts carry the pinned target's historical
+ * projection, and non-success diagnostics parts project the same way so
+ * evidence reads without another call. Never a claim about a later
+ * movable Ref — every nature derives from the pinned block.
+ */
+export const renderResult = (read: BlockReader, message: ToolResult): JsonValue => {
+  if (message.status === "ok") {
+    const enriched: { [key: string]: JsonValue } = {}
+    for (const [field, value] of Object.entries(message.extension)) {
+      enriched[field] = enrichAck(read, field, value as JsonValue)
+    }
+    return { status: "ok", ...enriched }
+  }
+  const base: { [key: string]: JsonValue } = { status: message.status, fault: message.fault as unknown as JsonValue }
+  if (message.parts !== undefined) {
+    base["parts"] = message.parts.map((part) => (part.kind === "block" ? projectReference(read, part.block) : (part as unknown as JsonValue)))
+  }
+  return base
+}

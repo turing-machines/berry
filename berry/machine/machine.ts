@@ -7,6 +7,8 @@ import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { Log } from "../ports/log.ts"
+import { SILENT } from "../ports/log.ts"
 import { Head } from "./head.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
@@ -21,6 +23,9 @@ export type MachineParts = Omit<StepParts, "signal"> &
     baseDelayMs?: number
     /** Injectable for witnesses; real machines sleep. */
     sleep?: (ms: number) => Promise<void>
+    /** §18.3: the `machine.scheduler` channel — input, wake, verdicts,
+     * retries, interrupts; unwired says nothing. */
+    schedulerLog?: Log
   }>
 
 type LadderState = { delayMs: number; strikes: number; fingerprint: string }
@@ -41,6 +46,7 @@ export class Machine {
   private readonly step: Step
   private readonly sleep: (ms: number) => Promise<void>
   private readonly baseDelayMs: number
+  private readonly log: Log
   private readonly running = new Map<HeadName, Promise<void>>()
   private readonly nudged = new Set<HeadName>()
   private readonly continuation = new Set<HeadName>()
@@ -53,6 +59,7 @@ export class Machine {
     this.step = new Step(parts)
     this.sleep = parts.sleep ?? realSleep
     this.baseDelayMs = parts.baseDelayMs ?? 1000
+    this.log = parts.schedulerLog ?? SILENT
   }
 
   /** Boot (§5.12): recovery before any pass — every open Head settles its
@@ -91,6 +98,7 @@ export class Machine {
       block = state.block
     }
     await commitWithFenceRetry(records, to, (state) => new Head(state).enqueue([block]))
+    this.log.debug("input", { head: to, block })
     this.wake(to) // §7.5: an idle target becomes runnable
   }
 
@@ -99,11 +107,13 @@ export class Machine {
    * atomically with the fence. */
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).interrupt(cause))
+    this.log.info("interrupt", { head, cause: cause ?? null })
     this.signals.get(head)?.abort()
     this.wake(head) // no cause cancels without scheduling
   }
 
   wake(head: HeadName): void {
+    this.log.debug("wake", { head, running: this.running.has(head) })
     if (this.running.has(head)) {
       this.nudged.add(head)
       return
@@ -146,6 +156,7 @@ export class Machine {
           if (seen.kind === "event") this.observation.event(head, seen.event)
           else this.observation.phase(head, seen.phase)
         })
+        this.log.debug("verdict", { head, kind: outcome.kind })
         if (outcome.kind === "settled") {
           this.ladder.delete(head) // §10.13: the first settlement resets the ladder
           this.observation.settled(head, outcome.tip)
@@ -159,6 +170,7 @@ export class Machine {
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "llm_transport", detail: String(error) }
+        this.log.warn("pass failed", { head, code: failure.code })
         this.observation.fault(head, failure) // §16.4
         if (failure.code === "llm_no_progress") {
           await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
@@ -185,10 +197,12 @@ export class Machine {
         return
       }
       this.ladder.set(head, { delayMs: state.delayMs * 2, strikes, fingerprint })
+      this.log.info("retry", { head, kind, delayMs: state.delayMs })
       await this.sleep(state.delayMs)
       return
     }
     this.ladder.set(head, { delayMs: state.delayMs * 2, strikes: state.strikes, fingerprint })
+    this.log.info("retry", { head, kind, delayMs: state.delayMs })
     await this.sleep(state.delayMs)
   }
 
@@ -210,5 +224,6 @@ export class Machine {
     }
     const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: { kind: "machine", data: { op: "failure" } }, parents: [] })
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([block.id]), [block])
+    this.log.info("failure landed as input", { head, code: failure.code })
   }
 }

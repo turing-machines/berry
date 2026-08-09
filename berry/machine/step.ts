@@ -19,8 +19,11 @@ import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Llm, LlmConfig, LlmEvent, WindowMessage } from "../ports/llm.ts"
+import type { Log } from "../ports/log.ts"
+import { SILENT } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../aci/context.ts"
 import type { SurfaceStatement } from "../aci/context.ts"
+import { projectParts, renderResult } from "../aci/result-render.ts"
 import { foldPass } from "../aci/decode.ts"
 import { StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
@@ -53,6 +56,9 @@ export type StepParts = Readonly<{
   /** §11.12: the composition wall a Computer-backed call detaches at;
    * absent, the wait lasts to the recorded terminal. */
   toolProcessBudgetMs?: number
+  /** §18.3: the `machine.step` channel — what settled, each call's
+   * dispatch and outcome; unwired says nothing. */
+  log?: Log
   signal?: AbortSignal
 }>
 
@@ -126,7 +132,12 @@ export class Step {
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
     const window: WindowMessage[] = windowBlocks.map((block) => {
       if (block.type !== MESSAGE_TYPE) throw fault("trajectory_invalid", { block: block.id, type: block.type })
-      return { id: block.id, message: decodeMessage(block.payload) }
+      const message = decodeMessage(block.payload)
+      // §10.2/§15.9: projection derives here, once, against the StepView —
+      // the adapter renders it and never reads a store.
+      if (message.role === "tool_call") return { id: block.id, message }
+      if (message.role === "tool_result") return { id: block.id, message, rendered: renderResult(reader, message) }
+      return { id: block.id, message, projected: projectParts(reader, message.parts) }
     })
 
     // §10.4: Machine loads selected bytes before composition.
@@ -267,6 +278,7 @@ export class Step {
 
     // The settlement commit: one atomic act appends the prepared blocks,
     // dequeues the captured prefix and advances the Head (§16.1, §16.6).
+    const log = this.parts.log ?? SILENT
     try {
       await records.commit({
         blocks: [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...calls.map((c) => c.block)],
@@ -277,6 +289,8 @@ export class Step {
       if (isFault(error) && error.fault.code === "head_fence_lost") return { kind: "fence-lost" } // §16.2: a lost fence stops silently
       throw error
     }
+    // §18.5: the record speaks here and nothing between re-derives it.
+    log.info("settled", () => ({ head: headName, tip: chainTip, landed: prefix.length, calls: calls.length }))
 
     // §14.8: every systool is an ordering barrier — results settle in
     // emission order, each committed with its own advance.
@@ -432,6 +446,14 @@ export class Step {
         throw error
       }
       execTip = advanceTip
+      log.debug("call settled", () => {
+        const decoded = decodeMessage(call.payload)
+        return {
+          head: headName,
+          tool: decoded.role === "tool_call" ? decoded.tool : "",
+          status: settled.role === "tool_result" ? settled.status : "",
+        }
+      })
       if (closeSelf) return { kind: "settled", tip: execTip, calls: calls.length, continuation: false }
     }
 

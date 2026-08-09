@@ -5,13 +5,17 @@ import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { WindowMessage } from "../../ports/llm.ts"
+import { renderResult } from "../../aci/result-render.ts"
 import { DeltaFold, wireMessages } from "../../adapters/llm/openai-chat.ts"
 import type { WireChunk } from "../../adapters/llm/openai-chat.ts"
 
 const provenance = { kind: "machine", data: null }
 const wm = (payload: JsonValue, parents: readonly BlockId[] = []): WindowMessage => {
   const block = Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
-  return { id: block.id, message: decodeMessage(block.payload) }
+  const message = decodeMessage(block.payload)
+  if (message.role === "tool_call") return { id: block.id, message }
+  if (message.role === "tool_result") return { id: block.id, message, rendered: renderResult(() => undefined, message) }
+  return { id: block.id, message, projected: message.parts }
 }
 
 const context = (window: readonly WindowMessage[], carry: JsonValue | null = null) => ({

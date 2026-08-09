@@ -3,6 +3,7 @@ import { CODEC } from "../core/codec.ts"
 import { FileBlobs } from "../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../adapters/storage/file-records.ts"
 import { OpenAiChatLlm } from "../adapters/llm/openai-chat.ts"
+import { LogHub } from "../adapters/log/console-hub.ts"
 import { HostComputer } from "../adapters/computer/host.ts"
 import { LineBridge } from "../adapters/computer/line-bridge.ts"
 import { COMPUTER_CAPABILITY, SystoolTable } from "../machine/systool-table.ts"
@@ -26,17 +27,27 @@ export const run = async (): Promise<void> => {
   const dir = process.env["BERRY_DIR"] ?? "."
   const model = process.env["BERRY_MODEL"]
   const apiKey = process.env["OPENROUTER_API_KEY"] ?? process.env["OPENAI_API_KEY"]
+  // §18.2: the composition redactor — built from the secrets composition
+  // holds, applied to every rendered line; §18.4: LOG dials the levels.
+  const hub = new LogHub({
+    ...(process.env["LOG"] === undefined ? {} : { levels: process.env["LOG"] }),
+    ...(process.env["LOG_FORMAT"] === "json" ? { format: "json" as const } : {}),
+    redact: (line) => (apiKey === undefined ? line : line.split(apiKey).join("•••")),
+  })
+  const berryLog = hub.channel("berry")
   if (model === undefined || apiKey === undefined) {
-    console.error("berry needs BERRY_MODEL and OPENROUTER_API_KEY (or OPENAI_API_KEY)")
+    berryLog.error("boot refused", { expected: "BERRY_MODEL and OPENROUTER_API_KEY (or OPENAI_API_KEY)" })
     process.exitCode = 1
     return
   }
   const baseURL =
     process.env["BERRY_BASE_URL"] ?? (process.env["OPENROUTER_API_KEY"] !== undefined ? "https://openrouter.ai/api/v1" : undefined)
+  const provider = baseURL === undefined ? "openai" : "openrouter"
 
   const blobs = await FileBlobs.open(join(dir, ".berry", "blobs"))
   const records = await FileRecords.open(join(dir, ".berry", "records"), blobs)
   await boot(records, await loadSeedImage(join(dir, "seed")))
+  berryLog.info("booted", { dir })
 
   // §11.3: the host Computer operates inside a configured workspace;
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
@@ -48,12 +59,13 @@ export const run = async (): Promise<void> => {
     bridge: () => new LineBridge(),
     graceMs: 2000,
     wake: (head) => machine.wake(head),
+    log: hub.channel("machine.process"),
   })
   machine = new Machine({
     records,
     blobs,
-    llm: new OpenAiChatLlm(baseURL === undefined ? { apiKey } : { apiKey, baseURL }),
-    config: { model: { provider: baseURL === undefined ? "openai" : "openrouter", model } },
+    llm: new OpenAiChatLlm({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel(`llm.${provider}`) }),
+    config: { model: { provider, model } },
     table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
     manager,
@@ -61,11 +73,14 @@ export const run = async (): Promise<void> => {
     walls: { silenceMs: 60_000, progressMs: 180_000 },
     budget: { max: 400_000, sizeOf: (block) => CODEC.text(block.payload).length },
     baseDelayMs: 1000,
+    log: hub.channel("machine.step"),
+    schedulerLog: hub.channel("machine.scheduler"),
   })
   await machine.start()
 
   const port = Number(process.env["PORT"] ?? 4400)
-  const http = await startHttp({ records, machine, port })
+  const http = await startHttp({ records, machine, port, log: hub.channel("server.http") })
+  berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)
 }
 

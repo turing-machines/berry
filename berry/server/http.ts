@@ -6,6 +6,8 @@ import { asFault } from "../core/fault.ts"
 import { Block, MESSAGE_TYPE } from "../core/block.ts"
 import { headNameFrom } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { Log } from "../ports/log.ts"
+import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
 
 /**
@@ -18,6 +20,9 @@ export type HttpDeps = Readonly<{
   records: RecordStore
   machine: Machine
   port: number
+  /** §18.3: the `server.http` channel — method, path, status, ms;
+   * unwired says nothing. */
+  log?: Log
 }>
 
 const json = (res: ServerResponse, status: number, body: JsonValue): void => {
@@ -33,7 +38,12 @@ const readBody = async (req: IncomingMessage): Promise<JsonValue> => {
 }
 
 export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number; close: () => Promise<void> }>> => {
+  const log = deps.log ?? SILENT
   const server: Server = createServer((req, res) => {
+    const startedAt = Date.now()
+    res.on("finish", () => {
+      log.info("request", { method: req.method ?? "", path: (req.url ?? "/").split("?")[0], status: res.statusCode, ms: Date.now() - startedAt })
+    })
     void handle(deps, req, res).catch((error) => json(res, 500, { fault: asFault(error, "server_failed") as unknown as JsonValue }))
   })
   await new Promise<void>((resolve) => server.listen(deps.port, "127.0.0.1", resolve))
