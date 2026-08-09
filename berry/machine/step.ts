@@ -1,0 +1,326 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import { asFault, isFault } from "../core/fault.ts"
+import { fault } from "../core/fault.ts"
+import type { BlobId, BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { BLOB_TYPE, Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import { decodeBlobRecord } from "../core/blob.ts"
+import type { HeadName } from "../core/names.ts"
+import { toolNameFrom } from "../core/names.ts"
+import type { HeadChange } from "../core/store-model.ts"
+import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
+import type { ToolCall, ToolTargets } from "../core/message.ts"
+import { exposedBlockIds } from "../core/graph.ts"
+import { foldBindingView, WINDOW_AFTER_KEY, classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import { foldWindow } from "../core/window.ts"
+import type { WindowBudget } from "../core/window.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import type { BlobStore } from "../ports/blob-store.ts"
+import type { Llm, LlmConfig, WindowMessage } from "../ports/llm.ts"
+import { composeBrief, composeContext, projectPrefix } from "../aci/context.ts"
+import type { SurfaceStatement } from "../aci/context.ts"
+import { foldPass } from "../aci/decode.ts"
+import { StepView } from "./step-view.ts"
+import { Head } from "./head.ts"
+import { admitSystoolCall } from "./admission.ts"
+import type { SystoolTable } from "./systool-table.ts"
+import type { SystoolHandler } from "./systools.ts"
+
+export type StepParts = Readonly<{
+  records: RecordStore
+  blobs: BlobStore
+  llm: Llm
+  config: LlmConfig
+  table: SystoolTable
+  handlers: Readonly<{ [tool: string]: SystoolHandler }>
+  surfaces?: readonly SurfaceStatement[]
+  budget?: WindowBudget
+  carry?: JsonValue | null
+  signal?: AbortSignal
+}>
+
+export type StepOutcome =
+  | Readonly<{ kind: "settled"; tip: BlockId; calls: number; continuation: boolean }>
+  | Readonly<{ kind: "empty"; fault: Fault }>
+  | Readonly<{ kind: "fence-lost" }>
+
+const llmProvenance = { kind: "llm", data: null }
+const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
+
+const utf8Strict = new TextDecoder("utf-8", { fatal: true })
+
+/**
+ * The Step (§16): the settlement around exactly one LLM pass over one
+ * captured HeadState. The composer holds two laws — the fence (every
+ * commit carries the captured tip and epoch, and a lost fence stops
+ * silently) and the order (§14.8: systools are barriers settling in
+ * emission order). Every other duty is a part beside it (§16.2).
+ */
+export class Step {
+  private readonly parts: StepParts
+
+  constructor(parts: StepParts) {
+    this.parts = parts
+  }
+
+  async run(headName: HeadName): Promise<StepOutcome> {
+    const { records } = this.parts
+    const snapshot = await records.snapshot()
+    const state = await records.getHead(snapshot, headName)
+    if (state === undefined) throw fault("head_unknown", { head: headName })
+    if (state.status !== "open") throw fault("head_closed", { head: headName })
+
+    const view = new StepView(snapshot)
+    const prefix = state.inputQueue
+
+    // §7.3: the captured queue prefix becomes chained first-parent user
+    // blocks, prepared before the provider call and committed only with
+    // the settlement (§7.4).
+    const landings: Block[] = []
+    let chainTip: BlockId = state.tip
+    for (const queued of prefix) {
+      const landing = BlockClass.create({
+        type: MESSAGE_TYPE,
+        payload: { role: "user", parts: [{ kind: "block", block: queued }] },
+        provenance: machineProvenance("landing"),
+        parents: [chainTip, queued],
+      })
+      view.addBlock(landing)
+      landings.push(landing)
+      chainTip = landing.id
+    }
+
+    // §16.1: fold BindingView from the captured tip.
+    const reader = (id: BlockId) => view.block(id)
+    const bindings = foldBindingView(reader, state.tip)
+
+    // §9.8: the window/after boundary with its establishing pair.
+    const windowAfter = bindings.get(WINDOW_AFTER_KEY)
+    let boundary
+    if (windowAfter !== undefined) {
+      if (windowAfter.at === undefined) throw fault("window_after_invalid", { expected: "an address, no content" })
+      boundary = { block: view.resolveAddress(windowAfter.at), establishedBy: windowAfter.result }
+    }
+
+    const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
+    const window: WindowMessage[] = windowBlocks.map((block) => {
+      if (block.type !== MESSAGE_TYPE) throw fault("trajectory_invalid", { block: block.id, type: block.type })
+      return { id: block.id, message: decodeMessage(block.payload) }
+    })
+
+    // §10.4: Machine loads selected bytes before composition.
+    const blobText = new Map<BlobId, string>()
+    for (const binding of inCanonicalKeyOrder(bindings)) {
+      if (classifyKey(binding.key).kind !== "prefix" || binding.at === undefined) continue
+      const block = view.block(view.resolveAddress(binding.at))
+      if (block === undefined || block.type !== BLOB_TYPE) continue
+      const record = decodeBlobRecord(block.payload)
+      const bytes = await this.parts.blobs.get(record.blob)
+      if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
+      try {
+        blobText.set(record.blob, utf8Strict.decode(bytes))
+      } catch {
+        // stays unset: projectPrefix faults it as prefix_blob_not_text (§9.6)
+      }
+    }
+
+    const prefixEntries = projectPrefix(bindings, {
+      resolve: (address) => view.resolveAddress(address),
+      block: reader,
+      blobText: (id) => blobText.get(id),
+    })
+    const projection = this.parts.table.project(bindings)
+    const config = this.resolveConfig(bindings)
+
+    const context = composeContext({
+      prefix: prefixEntries,
+      surfaces: this.parts.surfaces ?? [],
+      window,
+      brief: composeBrief(prefix.length > 0 ? "input" : "results"),
+      tools: projection.tools,
+      carry: this.parts.carry ?? null,
+      notices: projection.notices,
+    })
+
+    const signal = this.parts.signal ?? new AbortController().signal
+    const pass = await foldPass(this.parts.llm.generate(config, context, signal))
+
+    // §10.12: a quiescent pass without an assistant block is a fault;
+    // nothing empty reaches the record (§16.3).
+    if (pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0) {
+      return { kind: "empty", fault: { code: "llm_empty_pass", detail: { head: headName } } }
+    }
+
+    // §5.9: blob bytes become durable before the commit referencing them.
+    const descriptors: Block[] = []
+    for (const media of pass.media) {
+      const blob = await this.parts.blobs.put(media.bytes)
+      const descriptor = BlockClass.create({
+        type: BLOB_TYPE,
+        payload: { blob, mediaType: media.mediaType, size: media.bytes.byteLength },
+        provenance: llmProvenance,
+        parents: [],
+      })
+      view.addBlock(descriptor)
+      descriptors.push(descriptor)
+    }
+
+    let assistant: Block | undefined
+    if (pass.text.length > 0 || descriptors.length > 0) {
+      const parts = [
+        ...(pass.text.length > 0 ? [{ kind: "text", text: pass.text }] : []),
+        ...descriptors.map((d) => ({ kind: "block", block: d.id })),
+      ]
+      assistant = BlockClass.create({
+        type: MESSAGE_TYPE,
+        payload: { role: "assistant", parts },
+        provenance: llmProvenance,
+        parents: [chainTip, ...descriptors.map((d) => d.id)],
+      })
+      view.addBlock(assistant)
+      chainTip = assistant.id
+    }
+
+    // §16.1: resolve targets in emission order; §14.6: an inadmissible
+    // call commits with targets: null and its exact fault.
+    const calls: { block: Block; admitted: ReturnType<typeof admitSystoolCall> }[] = []
+    for (const decoded of pass.calls) {
+      let admitted: ReturnType<typeof admitSystoolCall>
+      let toolText: string
+      try {
+        const tool = toolNameFrom(decoded.tool)
+        toolText = tool
+        admitted =
+          this.parts.table.contract(tool) === undefined
+            ? { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
+            : admitSystoolCall(view, tool, decoded.input, assistant?.id)
+      } catch {
+        // §14.6: the inert variant keeps the observed name — scrubbed and
+        // capped, never interpreted; the fault teaches the mend.
+        toolText = scrubObservedToolText(decoded.tool)
+        admitted = {
+          targets: null,
+          fault: {
+            code: "tool_name_invalid",
+            detail: {
+              expected: "lowercase [a-z0-9_-], starting with a letter",
+              mend: "call a declared tool by its exact name",
+            },
+          },
+        }
+      }
+      const payload: JsonValue =
+        admitted.targets === null
+          ? { role: "tool_call", tool: toolText, input: decoded.input, targets: null, fault: admitted.fault as unknown as JsonValue }
+          : { role: "tool_call", tool: toolText, input: decoded.input, targets: admitted.targets }
+      const block = BlockClass.create({
+        type: MESSAGE_TYPE,
+        payload,
+        provenance: llmProvenance,
+        parents: [chainTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
+      })
+      view.addBlock(block)
+      calls.push({ block, admitted })
+      chainTip = block.id
+    }
+
+    // The settlement commit: one atomic act appends the prepared blocks,
+    // dequeues the captured prefix and advances the Head (§16.1, §16.6).
+    try {
+      await records.commit({
+        blocks: [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...calls.map((c) => c.block)],
+        applyRefs: [],
+        headChanges: [new Head(state).advance(chainTip, prefix.length)],
+      })
+    } catch (error) {
+      if (isFault(error) && error.fault.code === "head_fence_lost") return { kind: "fence-lost" } // §16.2: a lost fence stops silently
+      throw error
+    }
+
+    // §14.8: every systool is an ordering barrier — results settle in
+    // emission order, each committed with its own advance.
+    let execTip = chainTip
+    for (const { block: call, admitted } of calls) {
+      const latest = await records.snapshot()
+      const current = await records.getHead(latest, headName)
+      if (current === undefined || current.status !== "open") {
+        return { kind: "settled", tip: execTip, calls: calls.length, continuation: false }
+      }
+
+      let payload: JsonValue
+      let extraBlocks: readonly Block[] = []
+      let otherHeads: readonly HeadChange[] = []
+      let closeSelf = false
+      if (admitted.targets === null) {
+        payload = { role: "tool_result", call: call.id, status: "fault", fault: admitted.fault as unknown as JsonValue }
+      } else {
+        const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
+        const handler = this.parts.handlers[message.tool as string]
+        if (handler === undefined) {
+          // §14.4: dispatch rechecks authority.
+          payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } }
+        } else {
+          try {
+            const outcome = await handler({ call, message, ownHead: headName, records })
+            payload = { role: "tool_result", call: call.id, status: "ok", [outcome.field]: outcome.value }
+            extraBlocks = outcome.extraBlocks ?? []
+            otherHeads = outcome.headChanges ?? []
+            closeSelf = outcome.closeSelf === true
+            for (const extra of extraBlocks) view.addBlock(extra)
+          } catch (error) {
+            payload = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
+          }
+        }
+      }
+
+      const result = BlockClass.create({
+        type: MESSAGE_TYPE,
+        payload,
+        provenance: machineProvenance("result"),
+        parents: [execTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
+      })
+      view.addBlock(result)
+      const settled = decodeMessage(result.payload)
+      const applyRefs =
+        settled.role === "tool_result" && settled.status === "ok" && settled.extension["ref"] !== undefined
+          ? [result.id] // §8.4: applied through applyRefs in the same commit
+          : []
+
+      try {
+        await records.commit({
+          blocks: [...extraBlocks, result],
+          applyRefs,
+          headChanges: [new Head(current).advance(result.id, 0, [], closeSelf), ...otherHeads],
+        })
+      } catch (error) {
+        if (isFault(error) && error.fault.code === "head_fence_lost") return { kind: "fence-lost" }
+        throw error
+      }
+      execTip = result.id
+      if (closeSelf) return { kind: "settled", tip: execTip, calls: calls.length, continuation: false }
+    }
+
+    return { kind: "settled", tip: execTip, calls: calls.length, continuation: calls.length > 0 }
+  }
+
+  /** §9.5/§10.18: `llm/config` is one inline LlmConfig; it selects only a
+   * composition-admitted model and can mint nothing. */
+  private resolveConfig(bindings: ReturnType<typeof foldBindingView>): LlmConfig {
+    for (const binding of bindings.values()) {
+      if (classifyKey(binding.key).kind !== "llm-config") continue
+      const value = binding.value
+      if (
+        isJsonObject(value) &&
+        isJsonObject(value["model"]) &&
+        typeof value["model"]["provider"] === "string" &&
+        typeof value["model"]["model"] === "string"
+      ) {
+        const model = { provider: value["model"]["provider"], model: value["model"]["model"] }
+        return value["params"] !== undefined ? { model, params: value["params"] as JsonValue } : { model }
+      }
+    }
+    return this.parts.config
+  }
+}

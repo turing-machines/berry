@@ -7,6 +7,8 @@ import { readDigestText } from "../core/codec.ts"
 import type { ToolName } from "../core/names.ts"
 import { bindingKeyFrom, headNameFrom, processIdFrom, refNameFrom } from "../core/names.ts"
 import type { BlockAddress } from "../core/address.ts"
+import type { BindingKey } from "../core/names.ts"
+import type { BindingValue } from "../core/binding.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { classifyKey } from "../core/binding-view.ts"
 import type { StepView } from "./step-view.ts"
@@ -84,6 +86,35 @@ const looksLikeAddress = (value: JsonValue): boolean => {
   return keys.length === 1 && (keys[0] === "block" || keys[0] === "ref" || keys[0] === "at")
 }
 
+/**
+ * The one reading of a sys_bind input (§9.1, §17 Priors 2) — shared by
+ * admission and the handler, so the lift can never disagree with itself.
+ * `at` stays the raw requested value; resolution is admission's.
+ */
+export const readBindingInput = (
+  input: Readonly<{ [key: string]: JsonValue }>,
+): Readonly<{ key: BindingKey; value?: BindingValue | null; at?: JsonValue; readings: readonly string[] }> => {
+  const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
+  const readings: string[] = []
+  let at = input["at"]
+  let value = input["value"]
+  if (at === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
+    at = value // §17 Priors 2: a value-embedded address on a reserved key lifts to at
+    value = undefined
+    readings.push("value_lifted_to_at")
+  }
+  if (value === null && at !== undefined) {
+    throw fault("binding_record_invalid", { expected: "no at beside value: null", observed: Object.keys(input).sort() }) // §9.1
+  }
+  if (value === undefined && at === undefined) {
+    throw fault("binding_record_invalid", { expected: "a value, an at, or value: null", observed: Object.keys(input).sort() }) // §9.1
+  }
+  if (value === null) return { key, value: null, readings }
+  if (value !== undefined && at !== undefined) return { key, value: value as BindingValue, at, readings }
+  if (value !== undefined) return { key, value: value as BindingValue, readings }
+  return { key, at: at as JsonValue, readings }
+}
+
 type Admit = (
   view: StepView,
   input: Readonly<{ [key: string]: JsonValue }>,
@@ -134,23 +165,10 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   },
 
   sys_bind: (view, input) => {
-    const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
-    const readings: string[] = []
-    let at = input["at"]
-    let value = input["value"]
-    if (at === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
-      at = value // §17 Priors 2: a value-embedded address on a reserved key lifts to at
-      value = undefined
-      readings.push("value_lifted_to_at")
-    }
-    if (value === null && at !== undefined) {
-      throw fault("binding_record_invalid", { expected: "no at beside value: null", observed: Object.keys(input).sort() }) // §9.1
-    }
-    if (value === undefined && at === undefined) {
-      throw fault("binding_record_invalid", { expected: "a value, an at, or value: null", observed: Object.keys(input).sort() }) // §9.1
-    }
-    if (at === undefined) return { targets: {}, readings }
-    return { targets: { at: resolveAt(view, at, readings) }, readings }
+    const read = readBindingInput(input)
+    const readings = [...read.readings]
+    if (read.at === undefined) return { targets: {}, readings }
+    return { targets: { at: resolveAt(view, read.at, readings) }, readings }
   },
 
   sys_run: (view, input) => {

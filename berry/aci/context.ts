@@ -1,5 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
@@ -112,6 +113,9 @@ export type ContextInputs = Readonly<{
   brief: string
   tools: readonly ProjectedTool[]
   carry: JsonValue | null
+  /** Deterministic context notices (§14.5): malformed optional
+   * projections named without blocking the rest. */
+  notices?: readonly Fault[]
 }>
 
 /**
@@ -126,6 +130,10 @@ export const composeContext = (inputs: ContextInputs): LlmContext => {
   if (inputs.surfaces.length > 0) {
     const region = inputs.surfaces.map((s) => `${s.surface}: ${s.statement}`).join("\n")
     system.push({ kind: "text", text: `SURFACES\n${region}` })
+  }
+  if (inputs.notices !== undefined && inputs.notices.length > 0) {
+    const region = inputs.notices.map((n) => `${n.code}: ${JSON.stringify(n.detail ?? null)}`).join("\n")
+    system.push({ kind: "text", text: `NOTICES\n${region}` })
   }
   return {
     system,

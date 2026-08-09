@@ -1,0 +1,168 @@
+import type { JsonValue } from "../core/json.ts"
+import { fault } from "../core/fault.ts"
+import type { BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import type { HeadName } from "../core/names.ts"
+import { headNameFrom, refNameFrom } from "../core/names.ts"
+import type { ToolCall, ToolTargets } from "../core/message.ts"
+import type { HeadChange } from "../core/store-model.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import { Head } from "./head.ts"
+import { readAddressInput, readBindingInput } from "./admission.ts"
+
+/**
+ * Systool handlers (§15): each turns one admitted call into the exact
+ * success field its contract names, plus the store changes that commit
+ * atomically with the result (§14.15: internal store changes commit with
+ * their exact result, so neither repeats alone). Handlers consume the
+ * pins and never re-resolve (§15.2).
+ */
+export type HandlerContext = Readonly<{
+  call: Block
+  message: ToolCall & Readonly<{ targets: ToolTargets }>
+  ownHead: HeadName
+  records: RecordStore
+}>
+
+export type HandlerOutcome = Readonly<{
+  field: string
+  value: JsonValue
+  extraBlocks?: readonly Block[]
+  headChanges?: readonly HeadChange[]
+  /** A sys_close of the executing Head commits its own success there (§6.7). */
+  closeSelf?: boolean
+}>
+
+export type SystoolHandler = (ctx: HandlerContext) => Promise<HandlerOutcome>
+
+const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
+
+const requirePin = (targets: ToolTargets, field: string): BlockId => {
+  const pin = targets[field]
+  if (pin === undefined) throw fault("pin_missing", { field })
+  return pin
+}
+
+const freshHead = async (records: RecordStore, name: HeadName) => {
+  const state = await records.getHead(await records.snapshot(), name)
+  if (state === undefined) throw fault("head_unknown", { head: name })
+  return state
+}
+
+/** §13.3: sys_run birth — internal machine-authored sys_bind pairs land
+ * the entry as the standing prompt, state both names at the point of use,
+ * and set `window/after` so the creation site never enters Window. */
+const runSetup = (
+  callId: BlockId,
+  entry: BlockId,
+  name: HeadName,
+  spawner: HeadName,
+): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
+  const blocks: Block[] = []
+  let tip = callId
+  const bindPair = (input: JsonValue, targets: ToolTargets, binding: JsonValue): void => {
+    const call = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_call", tool: "sys_bind", input, targets },
+      provenance: machineProvenance("run-setup"),
+      parents: [tip, ...Object.values(targets)],
+    })
+    const result = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_result", call: call.id, status: "ok", binding },
+      provenance: machineProvenance("run-setup"),
+      parents: [call.id, ...Object.values(targets)],
+    })
+    blocks.push(call, result)
+    tip = result.id
+  }
+  bindPair(
+    { key: "prefix/entry", at: { block: entry } },
+    { at: entry },
+    { key: "prefix/entry", at: { block: entry } },
+  )
+  bindPair(
+    { key: "prefix/head", value: { head: name, spawner, reply: { tool: "sys_send", to: spawner } } },
+    {},
+    { key: "prefix/head", value: { head: name, spawner, reply: { tool: "sys_send", to: spawner } } },
+  )
+  const boundary = tip
+  bindPair(
+    { key: "window/after", at: { block: boundary } },
+    { at: boundary },
+    { key: "window/after", at: { block: boundary } },
+  )
+  return { blocks, tip }
+}
+
+/** §6.6: a machine-minted HeadName derives from the minting call's BlockId. */
+const derivedHeadName = (callId: BlockId): HeadName => headNameFrom(`run/${callId.slice("sha256:".length)}`)
+
+export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
+  /** §15.3: exactly one pinned block part — the ID preserved, the payload
+   * never copied. */
+  sys_read: async ({ message }) => ({
+    field: "parts",
+    value: [{ kind: "block", block: requirePin(message.targets, "at") }],
+  }),
+
+  /** §8.4: the exact ref field, applied through applyRefs in the same
+   * commit — the Step adds this result's own id there. */
+  sys_ref: async ({ message }) => {
+    const name = refNameFrom(typeof message.input === "object" && message.input !== null && !Array.isArray(message.input) && typeof (message.input as { [k: string]: JsonValue })["name"] === "string" ? ((message.input as { [k: string]: JsonValue })["name"] as string) : "")
+    const pin = message.targets["at"]
+    return { field: "ref", value: { name, block: pin ?? null } }
+  },
+
+  /** §9.3-4: the successful result stores the one canonical binding; the
+   * record keeps the requested address, the pin stays in targets. */
+  sys_bind: async ({ message }) => {
+    if (typeof message.input !== "object" || message.input === null || Array.isArray(message.input)) {
+      throw fault("tool_input_invalid", { expected: "a JSON object" })
+    }
+    const read = readBindingInput(message.input as { [k: string]: JsonValue })
+    const binding: { [k: string]: JsonValue } = { key: read.key }
+    if (read.value !== undefined) binding["value"] = read.value
+    if (read.at !== undefined) {
+      const requested = readAddressInput(read.at, "$.at")
+      binding["at"] = requested.address as unknown as JsonValue
+    }
+    return { field: "binding", value: binding }
+  },
+
+  /** §13.3/§15.5: birth and result commit atomically; creation alone
+   * schedules nothing — a Head steps only for a debt (§10.13). */
+  sys_run: async ({ call, message, ownHead }) => {
+    const entry = requirePin(message.targets, "at")
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const name =
+      typeof input["name"] === "string" ? headNameFrom(input["name"]) : derivedHeadName(call.id)
+    const setup = runSetup(call.id, entry, name, ownHead)
+    const firstInput = message.targets["input"]
+    const create = Head.create(name, setup.tip, firstInput === undefined ? [] : [firstInput])
+    return { field: "head", value: name, extraBlocks: setup.blocks, headChanges: [create] }
+  },
+
+  /** §7.5: a successful send commits its source result and the target
+   * enqueue atomically; an idle target becomes runnable. */
+  sys_send: async ({ message, records }) => {
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
+    const block = requirePin(message.targets, "at")
+    const target = await freshHead(records, to)
+    const enqueue = new Head(target).enqueue([block])
+    return { field: "enqueued", value: { head: to, block }, headChanges: [enqueue] }
+  },
+
+  /** §6.7: close is one commit; a self-close commits its own success there. */
+  sys_close: async ({ message, ownHead, records }) => {
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
+    if (head === ownHead) {
+      return { field: "closed", value: head, closeSelf: true }
+    }
+    const target = await freshHead(records, head)
+    return { field: "closed", value: head, headChanges: [new Head(target).close()] }
+  },
+}

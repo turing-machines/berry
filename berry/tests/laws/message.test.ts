@@ -40,6 +40,25 @@ test("§14.6 an inadmissible call is unrepresentable without its recorded fault"
   )
 })
 
+test("§14.6 the inert variant keeps the observed name verbatim; the admitted variant demands the canon", () => {
+  const inert = decodeMessage({
+    role: "tool_call",
+    tool: "Sys_Read!!",
+    input: {},
+    targets: null,
+    fault: { code: "tool_name_invalid" },
+  })
+  assert.ok(inert.role === "tool_call" && inert.targets === null && inert.tool === "Sys_Read!!")
+  assert.throws(
+    () => decodeMessage({ role: "tool_call", tool: "Sys_Read", input: {}, targets: {} }),
+    (e: unknown) => isFault(e) && e.fault.code === "tool_name_invalid",
+  )
+  assert.throws(
+    () => decodeMessage({ role: "tool_call", tool: "un\u0007scrubbed", input: {}, targets: null, fault: { code: "x" } }),
+    (e: unknown) => isFault(e) && e.fault.code === "tool_call_invalid",
+  )
+})
+
 test("§14.9 core validates the result header; extension fields ride for Machine", () => {
   const ok = decodeMessage({ role: "tool_result", call: someId, status: "ok", ref: { name: "a", block: null } })
   assert.ok(ok.role === "tool_result" && ok.status === "ok")

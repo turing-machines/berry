@@ -117,7 +117,7 @@ type ToolTargets = Readonly<{ [field: string]: BlockId }>
 type ToolCall =
   | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue
                targets: ToolTargets }>
-  | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue
+  | Readonly<{ role: "tool_call"; tool: string; input: JsonValue
                targets: null; fault: Fault }>
 
 type Fault = Readonly<{ code: string; detail?: JsonValue }>
@@ -881,9 +881,12 @@ type ToolEntry =
    nothing; partial targets are forbidden. A decodable but inadmissible
    call commits with `targets: null` and its exact admission fault,
    stays inert forever, and settles or recovers with that same fault;
-   no later binding or capability revives it. ACI renders only `tool`
-   and `input` back to a provider — `targets` is machine metadata, never
-   an argument or wire ID.
+   no later binding or capability revives it. The admitted variant's
+   `tool` is a canonical ToolName; the inert variant keeps the observed
+   name verbatim — scrubbed and capped, never interpreted: inertness is
+   what makes an unlawful string lawful in the record. ACI renders only
+   `tool` and `input` back to a provider — `targets` is machine
+   metadata, never an argument or wire ID.
 7. Calls from one output prepare in emission order. A valid `sys_ref`
    extends a speculative overlay and an admitted `sys_run` reserves its
    predicted Head so later same-output calls resolve; nothing applies

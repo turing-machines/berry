@@ -36,11 +36,25 @@ export type ToolTargets = Readonly<{ [field: string]: BlockId }>
 /**
  * A decodable but inadmissible call commits with `targets: null` and its
  * exact admission fault, and stays inert forever (§14.6) — the state
- * "inadmissible without a recorded fault" is unrepresentable.
+ * "inadmissible without a recorded fault" is unrepresentable. The
+ * admitted variant's `tool` is a canonical ToolName; the inert variant
+ * keeps the observed name verbatim — scrubbed and capped, never
+ * interpreted: inertness is what makes an unlawful string lawful in the
+ * record.
  */
 export type ToolCall =
   | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue; targets: ToolTargets }>
-  | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue; targets: null; fault: Fault }>
+  | Readonly<{ role: "tool_call"; tool: string; input: JsonValue; targets: null; fault: Fault }>
+
+export const MAX_OBSERVED_TOOL = 128
+
+/** The one scrub of an observed tool name (§14.6): control characters
+ * drop, length caps; minting scrubs, decoding validates idempotence. */
+export const scrubObservedToolText = (text: string): string =>
+  [...text]
+    .filter((c) => (c.codePointAt(0) ?? 0) >= 0x20)
+    .join("")
+    .slice(0, MAX_OBSERVED_TOOL)
 
 export type ToolStatus = "ok" | "fault" | "cancelled" | "indeterminate"
 
@@ -110,7 +124,6 @@ const decodeContent = (payload: JsonObject, role: ContentRole): ContentMessage =
 
 const decodeToolCall = (payload: JsonObject): ToolCall => {
   const keys = Object.keys(payload).sort()
-  const tool = toolNameFrom(typeof payload["tool"] === "string" ? payload["tool"] : "")
   if (!("input" in payload) || payload["input"] === undefined) {
     throw fault("tool_call_invalid", { expected: "input present", observed: keys })
   }
@@ -120,8 +133,13 @@ const decodeToolCall = (payload: JsonObject): ToolCall => {
     if (keys.length !== 5 || keys.join(",") !== "fault,input,role,targets,tool") {
       throw fault("tool_call_invalid", { expected: "{ role, tool, input, targets: null, fault }", observed: keys })
     }
-    return { role: "tool_call", tool, input, targets: null, fault: decodeFault(payload["fault"] as JsonValue) }
+    const observed = payload["tool"]
+    if (typeof observed !== "string" || observed !== scrubObservedToolText(observed)) {
+      throw fault("tool_call_invalid", { expected: "an observed tool name, scrubbed and capped", observed: typeof observed })
+    }
+    return { role: "tool_call", tool: observed, input, targets: null, fault: decodeFault(payload["fault"] as JsonValue) }
   }
+  const tool = toolNameFrom(typeof payload["tool"] === "string" ? payload["tool"] : "")
   if (!isJsonObject(targets) || keys.length !== 4 || keys.join(",") !== "input,role,targets,tool") {
     throw fault("tool_call_invalid", { expected: "{ role, tool, input, targets }", observed: keys })
   }

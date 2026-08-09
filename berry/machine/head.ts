@@ -37,7 +37,7 @@ export class Head {
    * queued. Every transition increments the epoch (§6.2 faults before
    * overflow).
    */
-  advance(tip: BlockId, dequeued: number, enqueued: readonly BlockId[] = []): HeadChange {
+  advance(tip: BlockId, dequeued: number, enqueued: readonly BlockId[] = [], close = false): HeadChange {
     this.mustBeOpen()
     if (dequeued < 0 || dequeued > this.captured.inputQueue.length) {
       throw fault("head_dequeue_invalid", { head: this.captured.name, dequeued })
@@ -47,7 +47,7 @@ export class Head {
       expect: this.fence(),
       tip,
       epoch: this.nextEpoch(),
-      status: "open",
+      status: close ? "closed" : "open", // §6.7: a self-sys_close commits its own success there
       dequeued,
       enqueued: [...enqueued],
     }
