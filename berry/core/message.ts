@@ -40,11 +40,13 @@ export type ToolTargets = Readonly<{ [field: string]: BlockId }>
  * admitted variant's `tool` is a canonical ToolName; the inert variant
  * keeps the observed name verbatim — scrubbed and capped, never
  * interpreted: inertness is what makes an unlawful string lawful in the
- * record.
+ * record. Identical consecutive calls collapse into the first carrying
+ * the count (§17 Priors 5) — `repeated` is that count, present only
+ * when at least one call collapsed.
  */
 export type ToolCall =
-  | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue; targets: ToolTargets }>
-  | Readonly<{ role: "tool_call"; tool: string; input: JsonValue; targets: null; fault: Fault }>
+  | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue; targets: ToolTargets; repeated?: number }>
+  | Readonly<{ role: "tool_call"; tool: string; input: JsonValue; targets: null; fault: Fault; repeated?: number }>
 
 export const MAX_OBSERVED_TOOL = 128
 
@@ -129,25 +131,32 @@ const decodeToolCall = (payload: JsonObject): ToolCall => {
   }
   const input = payload["input"] as JsonValue
   const targets = payload["targets"]
+  // §17 Priors 5: the count exists only when at least one call collapsed.
+  const repeated = payload["repeated"]
+  if (repeated !== undefined && (typeof repeated !== "number" || !Number.isInteger(repeated) || repeated < 2)) {
+    throw fault("tool_call_invalid", { expected: "repeated: an integer >= 2, or absent", observed: typeof repeated })
+  }
+  const counted = repeated === undefined ? {} : { repeated }
+  const shape = keys.filter((key) => key !== "repeated").join(",")
   if (targets === null) {
-    if (keys.length !== 5 || keys.join(",") !== "fault,input,role,targets,tool") {
-      throw fault("tool_call_invalid", { expected: "{ role, tool, input, targets: null, fault }", observed: keys })
+    if (shape !== "fault,input,role,targets,tool") {
+      throw fault("tool_call_invalid", { expected: "{ role, tool, input, targets: null, fault, repeated? }", observed: keys })
     }
     const observed = payload["tool"]
     if (typeof observed !== "string" || observed !== scrubObservedToolText(observed)) {
       throw fault("tool_call_invalid", { expected: "an observed tool name, scrubbed and capped", observed: typeof observed })
     }
-    return { role: "tool_call", tool: observed, input, targets: null, fault: decodeFault(payload["fault"] as JsonValue) }
+    return { role: "tool_call", tool: observed, input, targets: null, fault: decodeFault(payload["fault"] as JsonValue), ...counted }
   }
   const tool = toolNameFrom(typeof payload["tool"] === "string" ? payload["tool"] : "")
-  if (!isJsonObject(targets) || keys.length !== 4 || keys.join(",") !== "input,role,targets,tool") {
-    throw fault("tool_call_invalid", { expected: "{ role, tool, input, targets }", observed: keys })
+  if (!isJsonObject(targets) || shape !== "input,role,targets,tool") {
+    throw fault("tool_call_invalid", { expected: "{ role, tool, input, targets, repeated? }", observed: keys })
   }
   const pins: { [field: string]: BlockId } = {}
   for (const [field, raw] of Object.entries(targets)) {
     pins[field] = blockIdFromText(typeof raw === "string" ? raw : "")
   }
-  return { role: "tool_call", tool, input, targets: pins }
+  return { role: "tool_call", tool, input, targets: pins, ...counted }
 }
 
 const decodeToolResult = (payload: JsonObject): ToolResult => {

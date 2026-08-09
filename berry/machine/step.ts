@@ -56,6 +56,10 @@ export type StepParts = Readonly<{
   /** §11.12: the composition wall a Computer-backed call detaches at;
    * absent, the wait lasts to the recorded terminal. */
   toolProcessBudgetMs?: number
+  /** §17 Priors 5: the composition bound on one pass's calls — overflow
+   * lands as one inert record naming what it dropped; absent means
+   * unbounded. */
+  passCallLimit?: number
   /** §18.3: the `machine.step` channel — what settled, each call's
    * dispatch and outcome; unwired says nothing. */
   log?: Log
@@ -228,10 +232,17 @@ export class Step {
       chainTip = assistant.id
     }
 
+    // §17 Priors 5: output is bounded by the composition limit; overflow
+    // lands as one inert record naming what it dropped — an invisible
+    // truncation is the same lie as a silent empty success.
+    const limit = this.parts.passCallLimit
+    const bounded = limit === undefined ? pass.calls : pass.calls.slice(0, limit)
+    const droppedCalls = pass.calls.slice(bounded.length)
+
     // §16.1: resolve targets in emission order; §14.6: an inadmissible
     // call commits with targets: null and its exact fault.
     const calls: { block: Block; admitted: ReturnType<typeof admitSystoolCall> }[] = []
-    for (const decoded of pass.calls) {
+    for (const decoded of bounded) {
       let admitted: ReturnType<typeof admitSystoolCall>
       let toolText: string
       try {
@@ -261,10 +272,12 @@ export class Step {
           },
         }
       }
+      // §17 Priors 5: the first call carries the collapse count.
+      const counted = decoded.repeated > 1 ? { repeated: decoded.repeated } : {}
       const payload: JsonValue =
         admitted.targets === null
-          ? { role: "tool_call", tool: toolText, input: decoded.input, targets: null, fault: admitted.fault as unknown as JsonValue }
-          : { role: "tool_call", tool: toolText, input: decoded.input, targets: admitted.targets }
+          ? { role: "tool_call", tool: toolText, input: decoded.input, targets: null, fault: admitted.fault as unknown as JsonValue, ...counted }
+          : { role: "tool_call", tool: toolText, input: decoded.input, targets: admitted.targets, ...counted }
       const block = BlockClass.create({
         type: MESSAGE_TYPE,
         payload,
@@ -273,6 +286,29 @@ export class Step {
       })
       view.addBlock(block)
       calls.push({ block, admitted })
+      chainTip = block.id
+    }
+
+    const firstDropped = droppedCalls[0]
+    if (firstDropped !== undefined) {
+      const overflowFault: JsonValue = {
+        code: "pass_output_overflow",
+        detail: {
+          limit: limit ?? 0,
+          dropped: droppedCalls.length,
+          mend: "the pass emitted more calls than the composition limit; repeat the essential calls next pass",
+        },
+      }
+      const payload: JsonValue = {
+        role: "tool_call",
+        tool: scrubObservedToolText(firstDropped.tool),
+        input: firstDropped.input,
+        targets: null,
+        fault: overflowFault,
+      }
+      const block = BlockClass.create({ type: MESSAGE_TYPE, payload, provenance: machineProvenance("overflow"), parents: [chainTip] })
+      view.addBlock(block)
+      calls.push({ block, admitted: { targets: null, fault: overflowFault as unknown as Fault } })
       chainTip = block.id
     }
 

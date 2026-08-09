@@ -71,6 +71,7 @@ export const run = async (): Promise<void> => {
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
     manager,
     toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
+    passCallLimit: 16, // §17 Priors 5: overflow lands as one inert record
     walls: { silenceMs: 60_000, progressMs: 180_000 },
     budget: { max: 400_000, sizeOf: (block) => CODEC.text(block.payload).length },
     baseDelayMs: 1000,
@@ -80,7 +81,7 @@ export const run = async (): Promise<void> => {
   await machine.start()
 
   const port = Number(process.env["PORT"] ?? 4400)
-  const http = await startHttp({ records, machine, port, log: hub.channel("server.http") })
+  const http = await startHttp({ records, blobs, machine, port, log: hub.channel("server.http") })
   berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)
 }

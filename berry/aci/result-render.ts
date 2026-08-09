@@ -124,14 +124,19 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue): JsonValu
  * movable Ref — every nature derives from the pinned block.
  */
 export const renderResult = (read: BlockReader, message: ToolResult): JsonValue => {
+  // §17 Priors 5: the ack states the collapse — the count derives from
+  // the invoking call at projection, never a second stored copy.
+  const invoking = read(message.call)
+  const decoded = invoking !== undefined && invoking.type === MESSAGE_TYPE ? decodeMessage(invoking.payload) : undefined
+  const counted = decoded?.role === "tool_call" && decoded.repeated !== undefined ? { repeated: decoded.repeated } : {}
   if (message.status === "ok") {
     const enriched: { [key: string]: JsonValue } = {}
     for (const [field, value] of Object.entries(message.extension)) {
       enriched[field] = enrichAck(read, field, value as JsonValue)
     }
-    return { status: "ok", ...enriched }
+    return { status: "ok", ...enriched, ...counted }
   }
-  const base: { [key: string]: JsonValue } = { status: message.status, fault: message.fault as unknown as JsonValue }
+  const base: { [key: string]: JsonValue } = { status: message.status, fault: message.fault as unknown as JsonValue, ...counted }
   if (message.parts !== undefined) {
     base["parts"] = message.parts.map((part) => (part.kind === "block" ? projectReference(read, part.block) : (part as unknown as JsonValue)))
   }
