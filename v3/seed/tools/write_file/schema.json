@@ -1,0 +1,12 @@
+{
+  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Use edit_file for a targeted change instead of rewriting an existing file.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "file": { "type": "string", "description": "Path relative to the Computer workspace." },
+      "content": { "type": "string", "description": "Complete file content, with no omission placeholders." }
+    },
+    "required": ["file", "content"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "description": "Import the exact current bytes of one Computer workspace file into Berry as one immutable blob block. mediaType names what the bytes are (e.g. \"text/html\" — a screen, \"image/png\") — the blob wears it; omitted lands untyped bytes. The successful result parts reference that blob block; bind it under tools/* or run it with sys_exec to use the content natively. Later file changes do not alter the imported blob.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "file": { "type": "string", "description": "Path relative to the Computer workspace." },
+      "mediaType": { "type": "string", "description": "Declared \"type/subtype\" of the file's bytes." }
+    },
+    "required": ["file"],
+    "additionalProperties": false
+  },
+  "stream": "whole",
+  "mediaTypeFrom": "mediaType"
+}

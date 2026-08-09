@@ -1,0 +1,239 @@
+import type { JsonValue } from "../core/json.ts"
+import { type BlockId, type Bytes } from "../core/codec.ts"
+import type { HeadName } from "../core/names.ts"
+import type { Block } from "../core/block.ts"
+import type { MessagePart } from "../core/message.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import type { DecodedPiece } from "../aci/types.ts"
+import {
+  type UnreadableFence,
+  looksLikeInterface,
+  splitWrittenScreens,
+  unreadableInterfaces,
+} from "../aci/written-screen.ts"
+import { danglingReferences, packagePayload } from "../aci/screen-package.ts"
+import { messageBlock } from "./changes.ts"
+import { machineProvenance } from "./types.ts"
+
+/**
+ * WHAT BECOMES OF A PASS'S WORDS — and what its author is told about the
+ * parts that could not stand.
+ *
+ * A pass folds into text and media pieces, and no model can author a media
+ * part: bytes it means to SHOW have to arrive as words. This hides the
+ * translation from those words into the parts a message actually carries,
+ * and the faults that translation discovers on the way. The two belong
+ * together: every fault here is a finding OF this translation, and a new
+ * finding is one edit, not two.
+ *
+ * THE LAWS, each bought on a tape:
+ * - A page written in the model's own words settles as BYTES at the place
+ *   it stands (§13), because the alternative — a file, an import, a pin —
+ *   costs two acts against zero and a cost gradient decides which lane a
+ *   model uses.
+ * - Files that declared a PATH are one PACKAGE under one manifest (§11):
+ *   a page with an origin of its own can address its siblings, which is
+ *   the whole reason a package exists. A file already in the graph takes
+ *   its place by naming its block — bytes are never written twice.
+ * - The model's own text is DATA and is never tidied: a witness caught a
+ *   trimmed trailing newline leaving a process that reads a LINE from
+ *   stdin waiting forever.
+ * - A fence that never closed is not bytes: the pass ended mid-document,
+ *   and the words stand exactly as they were written.
+ * - A fence that DECLARED an interface and does not hold valid JSON is a
+ *   promise the surface cannot keep, and its author is the only one who
+ *   can mend it while being the one who cannot see it. Syntax only —
+ *   what an interface must CONTAIN is the surface's vocabulary and is
+ *   never guessed here.
+ * - A package that NAMES a file it does not hold loads nothing, and the
+ *   browser says so only to itself: a live tape shipped a game whose page
+ *   pulled an `./app.js` that was never written in, and the user got a
+ *   dark screen with a HUD and no game.
+ */
+export type WordsDeps = Readonly<{
+  records: RecordStore
+  storeBlob: (bytes: Bytes, mediaType: string) => Promise<Block>
+  clean: (text: string) => string
+}>
+
+/** The settlement of one pass's words: the parts the message will carry,
+ * the blocks that must be committed with it, and what its author has to
+ * be told once it lands. */
+export type SettledWords = Readonly<{
+  parts: readonly MessagePart[]
+  blocks: readonly Block[]
+  unreadable: readonly UnreadableFence[]
+  dangling: readonly Readonly<{ from: string; target: string }>[]
+  /** Bytes that settled as a page and read like an INTERFACE: the
+   * declaration was obeyed, and its author is told it was probably a
+   * slip. */
+  misdeclared: readonly string[]
+  /** Files declared with NOTHING in them and no readable source. Nothing
+   * was written for these: a zero-byte page is not a page. */
+  empty: readonly Readonly<{ path: string; named?: string }>[]
+}>
+
+const utf8 = new TextEncoder()
+
+export class SettleWords {
+  private readonly deps: WordsDeps
+
+  constructor(deps: WordsDeps) {
+    this.deps = deps
+  }
+
+  async settle(pieces: readonly DecodedPiece[]): Promise<SettledWords> {
+    const parts: MessagePart[] = []
+    const blocks: Block[] = []
+    /** Files that declared a path: one package, standing at the place the
+     * first of them was written. */
+    const packaged: { path: string; block: BlockId }[] = []
+    /** The text this pass WROTE, for the completeness check: a file that
+     * arrived as an existing block is not re-read. */
+    const written: { path: string; text: string }[] = []
+    const misdeclared: string[] = []
+    const empty: { path: string; named?: string }[] = []
+    let packageAt: number | undefined
+
+    const land = async (bytes: Bytes, mediaType: string): Promise<void> => {
+      const descriptor = await this.deps.storeBlob(bytes, mediaType)
+      blocks.push(descriptor)
+      parts.push({ kind: "block", block: descriptor.id })
+    }
+
+    for (const piece of pieces) {
+      if (piece.kind !== "text") {
+        await land(piece.bytes, piece.mediaType)
+        continue
+      }
+      for (const run of splitWrittenScreens(piece.text)) {
+        if (run.kind !== "screen") {
+          parts.push({ kind: "text", text: this.deps.clean(run.kind === "text" ? run.text : run.source) })
+          continue
+        }
+        // The declaration decides the lane and nothing else — but bytes
+        // that read as an envelope are almost certainly a card written in
+        // a page's fence, and the author is the only one who can tell.
+        if (looksLikeInterface(run.html)) misdeclared.push(run.path ?? "the page")
+        const bytes = utf8.encode(this.deps.clean(run.html))
+        if (run.path === undefined) {
+          await land(bytes, run.mediaType)
+          continue
+        }
+        packageAt ??= parts.length
+        if (run.at !== undefined) {
+          packaged.push({ path: run.path, block: run.at as BlockId })
+          continue
+        }
+        // A FILE WITH NO BYTES AND NO SOURCE IS NOT A FILE. The one reason
+        // to write an empty body is to name a block that already holds
+        // them, so an empty one means that naming did not arrive — and a
+        // live tape shipped the result as a screen: a zero-byte page, in a
+        // package, opened in the pane, with nobody told anything. Storing
+        // it would be an empty success.
+        if (bytes.byteLength === 0) {
+          empty.push({ path: run.path, ...(run.unreadableAt === undefined ? {} : { named: run.unreadableAt }) })
+          continue
+        }
+        const descriptor = await this.deps.storeBlob(bytes, run.mediaType)
+        blocks.push(descriptor)
+        packaged.push({ path: run.path, block: descriptor.id })
+        written.push({ path: run.path, text: run.html })
+      }
+    }
+
+    const held = new Set(packaged.map((file) => file.path))
+    const dangling = danglingReferences(
+      written.filter((file) => held.has(file.path)),
+      held,
+    )
+    if (packaged.length > 0 && packageAt !== undefined) {
+      const manifest = messageBlock(packagePayload(packaged) as never, machineProvenance("package"), undefined)
+      blocks.push(manifest)
+      parts.splice(packageAt, 0, { kind: "block", block: manifest.id })
+    }
+    const unreadable = pieces.flatMap((piece) =>
+      piece.kind === "text" ? [...unreadableInterfaces(piece.text)] : [],
+    )
+    return { parts, blocks, unreadable, dangling, misdeclared, empty }
+  }
+
+  /**
+   * Tell the author what could not stand, as ordinary input: the next
+   * window holds the fault beside the message that carried it, and it
+   * names the mending act. Nothing is repaired here — a reader that
+   * guesses at broken syntax is a wall a model climbs, not a law it can
+   * read.
+   */
+  async report(head: HeadName, written: BlockId, settled: SettledWords): Promise<void> {
+    if (settled.unreadable.length > 0) {
+      await this.tell(head, {
+        screen: { block: written },
+        fault: {
+          code: "interface_unreadable",
+          detail: {
+            fences: settled.unreadable.map((fault) => ({ declared: fault.declared, parser: fault.reason })),
+            observed: "the surface drew nothing for it; your words about that interface stand alone",
+            mend: "write the interface again in one fenced block of valid JSON",
+          },
+        },
+      })
+    }
+    if (settled.misdeclared.length > 0) {
+      await this.tell(head, {
+        screen: { block: written },
+        fault: {
+          code: "screen_is_an_interface",
+          detail: {
+            files: settled.misdeclared,
+            observed:
+              "it settled as a page, because the fence declared one — so the pane shows that JSON as the page's own text",
+            mend: "an interface goes in a fence declared for one (```json screen); a page's fence is for the document itself",
+          },
+        },
+      })
+    }
+    if (settled.empty.length > 0) {
+      await this.tell(head, {
+        screen: { block: written },
+        fault: {
+          code: "screen_file_empty",
+          detail: {
+            files: settled.empty.map((one) => ({
+              path: one.path,
+              ...(one.named === undefined ? {} : { named: one.named }),
+            })),
+            observed: "nothing was written for them: they are not in the package, and no bytes stand behind them",
+            mend: "put the bytes in the fence, or name the block that already holds them — at=sha256:<64 hex digits>, the id exactly as the machine gave it to you",
+          },
+        },
+      })
+    }
+    if (settled.dangling.length > 0) {
+      await this.tell(head, {
+        screen: { block: written },
+        fault: {
+          code: "package_incomplete",
+          detail: {
+            missing: settled.dangling.map((one) => ({ in: one.from, references: one.target })),
+            observed: "the package settled with the files it holds; what it names is not in it and will not load",
+            mend: "write the missing files into the same package (```<language> screen path=<path>), or point at bytes already in the graph with at=<block>",
+          },
+        },
+      })
+    }
+  }
+
+  private async tell(head: HeadName, value: JsonValue): Promise<void> {
+    const report = messageBlock(
+      { role: "user", parts: [{ kind: "json", value }] },
+      machineProvenance("screen"),
+      undefined,
+    )
+    await this.deps.records.commit({
+      blocks: [report],
+      applyRefs: [],
+      headChanges: [{ kind: "enqueue", name: head, blocks: [report.id] }],
+    })
+  }
+}

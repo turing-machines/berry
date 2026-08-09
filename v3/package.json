@@ -1,0 +1,24 @@
+{
+  "name": "@berry/machine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "arch": "node scripts/arch-check.mjs",
+    "test": "node --test --test-force-exit --test-reporter=spec \"tests/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run arch && npm test",
+    "dev": "bash scripts/dev.sh",
+    "dev:fresh": "bash scripts/dev.sh --fresh"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "openai": "^7.4.0"
+  }
+}

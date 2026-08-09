@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+const input = await readInput()
+if (typeof input.old !== 'string' || input.old.length === 0) fail('old is required and must be exact existing text')
+if (typeof input.new !== 'string') fail('new is required; an empty string deletes the match')
+if (input.old === input.new) fail('old and new are identical')
+const file = pathOf(input.file)
+let text
+try { text = await fs.readFile(file, 'utf8') } catch (error) { fail(error?.code === 'ENOENT' ? 'file does not exist' : String(error?.message ?? error)) }
+
+const indices = []
+for (let at = text.indexOf(input.old); at >= 0; at = text.indexOf(input.old, at + 1)) indices.push(at)
+const lines = text.split('\n')
+let windows = []
+let match = 'exact'
+if (indices.length === 0 && input.old.includes('\n')) {
+  const wanted = input.old.split('\n')
+  for (const [label, normalize] of [
+    ['trailing-whitespace-insensitive', (line) => line.trimEnd()],
+    ['whitespace-insensitive', (line) => line.trim()],
+  ]) {
+    const normalized = wanted.map(normalize)
+    windows = lines.flatMap((_, start) => start + wanted.length <= lines.length
+      && normalized.every((line, offset) => normalize(lines[start + offset]) === line) ? [start] : [])
+    if (windows.length > 0) { match = label; break }
+  }
+}
+const count = indices.length > 0 ? indices.length : windows.length
+if (count === 0) {
+  const words = input.old.split('\n')[0].trim().toLowerCase().split(/\s+/).filter((word) => word.length > 2)
+  const suggestions = lines.flatMap((line, index) => {
+    const lower = line.trim().toLowerCase()
+    const score = words.reduce((sum, word) => sum + (lower.includes(word) ? 1 : 0), 0)
+    return score > 0 ? [{ line, index, score }] : []
+  }).sort((left, right) => right.score - left.score || left.index - right.index).slice(0, 3)
+  const hint = suggestions.length === 0 ? '' : `; nearest lines: ${suggestions.map((row) => `${row.index + 1}\t${row.line}`).join(' | ')}`
+  fail(`old text does not match the file${hint}`)
+}
+if (count > 1 && input.all !== true) {
+  const rows = indices.length > 0
+    ? indices.slice(0, 10).map((index) => text.slice(0, index).split('\n').length)
+    : windows.slice(0, 10).map((index) => index + 1)
+  fail(`old text matches ${count} places at lines ${rows.join(', ')}; add context or set all=true`)
+}
+
+const replacements = input.all === true ? count : 1
+let updated
+let first
+if (indices.length > 0) {
+  updated = input.all === true ? text.split(input.old).join(input.new) : text.replace(input.old, input.new)
+  first = text.slice(0, indices[0]).split('\n').length
+} else {
+  const wanted = input.old.split('\n')
+  const replacement = input.new.split('\n')
+  const chosen = new Set(input.all === true ? windows : windows.slice(0, 1))
+  const output = []
+  for (let index = 0; index < lines.length;) {
+    if (chosen.has(index)) { output.push(...replacement); index += wanted.length }
+    else { output.push(lines[index]); index += 1 }
+  }
+  updated = output.join('\n')
+  first = windows[0] + 1
+}
+if (updated === text) fail('the edit changes nothing')
+if (input.file.endsWith('.py')) {
+  const syntax = (source) => spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), sys.argv[1], "exec")', input.file], { input: source, encoding: 'utf8' })
+  const before = syntax(text)
+  const after = syntax(updated)
+  if (before.status === 0 && after.status !== 0) fail(`edit introduces a Python syntax error; file was not changed: ${String(after.stderr ?? '').trim()}`)
+}
+await fs.writeFile(file, updated, 'utf8')
+const outputLines = updated.split('\n')
+const lo = Math.max(0, first - 3)
+const hi = Math.min(outputLines.length, first + Math.max(1, input.new.split('\n').length) + 2)
+const snippet = outputLines.slice(lo, hi).map((line, index) => `${lo + index + 1}\t${line}`).join('\n')
+process.stdout.write(JSON.stringify({ file: input.file, replacements, match, snippet }))
+
+async function readInput() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { fail('input must be one JSON object') }
+}
+
+function pathOf(file) {
+  if (typeof file !== 'string' || file.length === 0) fail('file is required')
+  if (path.isAbsolute(file)) fail('file must be relative to the Computer workspace')
+  const root = process.cwd()
+  const target = path.resolve(root, file)
+  if (target !== root && !target.startsWith(root + path.sep)) fail('file escapes the Computer workspace')
+  return target
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }))
+  process.exit(1)
+}

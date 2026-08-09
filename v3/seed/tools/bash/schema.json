@@ -1,0 +1,13 @@
+{
+  "description": "Run one bash command in the workspace. Returns stdout and stderr lines; a non-zero exit fails the call with the same output as diagnostics.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "string",
+        "description": "the bash command to run"
+      }
+    },
+    "required": ["command"]
+  }
+}
