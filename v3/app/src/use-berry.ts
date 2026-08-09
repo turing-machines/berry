@@ -12,9 +12,10 @@ import {
   isObject,
 } from "./api"
 import { CATALOG, NESTS, PRESSES, surfaceStatement } from "./spec-view"
-import { buildFeed, clip, llmAssistantTexts, settledOf, pretty, queuedBubbles, type FeedItem, type FeedMode } from "./feed"
+import { buildFeed, clip, llmAssistantTexts, settledOf, pretty, queuedItems, type FeedItem, type FeedMode } from "./feed"
 import { type Display } from "./undrawn"
 import { makeReporter } from "./reporting"
+import { remember, settings } from "./settings"
 
 /**
  * The one stateful seam between the machine and the view. Owns the SSE
@@ -87,7 +88,17 @@ export const useBerry = (serverUrl: string) => {
   /** The one decision of when a report travels lives in reporting.ts;
    * the hook only hands it pages and acts. */
   const reporter = useMemo(() => makeReporter(api, thisDisplay), [api])
-  const [mode, setMode] = useState<FeedMode>("chat")
+  // The toggle is the glass's setting: restored on reload, written on
+  // flip. The restore validates — an unknown remembered value reads as
+  // the default, never as a mode nothing can render.
+  const [mode, setModeState] = useState<FeedMode>(() => {
+    const saved = settings().mode
+    return saved === "chat" || saved === "trace" ? saved : "chat"
+  })
+  const setMode = useCallback((next: FeedMode) => {
+    remember({ mode: next })
+    setModeState(next)
+  }, [])
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [pending, setPending] = useState<readonly PendingInput[]>([])
@@ -400,15 +411,15 @@ export const useBerry = (serverUrl: string) => {
     // Machine-accepted inputs that have not landed render from the
     // machine's own queue — a reload mid-Step keeps them visible.
     if (page !== undefined) {
-      for (const bubble of queuedBubbles(page)) {
-        if (!landed.has(bubble.id)) entries.push({ item: bubble, isPending: true })
-        landed.add(bubble.id)
+      for (const item of queuedItems(page)) {
+        if (!landed.has(item.id)) entries.push({ item, isPending: true })
+        landed.add(item.id)
       }
     }
     for (const entry of pending) {
       if (landed.has(entry.id)) continue
       entries.push({
-        item: { kind: "bubble", id: entry.id, role: "user", text: entry.text, extras: [], attachments: [] } as FeedItem,
+        item: { kind: "bubble", id: entry.id, role: "user", text: entry.text, extras: [] } as FeedItem,
         isPending: true,
       })
     }

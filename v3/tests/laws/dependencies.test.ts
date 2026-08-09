@@ -66,21 +66,25 @@ test("the app's projection layers point one way, and the pure ones stay pure", a
     "message-view.ts": ["json.ts", "spec.ts", "ACI"],
     "page-event.ts": ["json.ts"],
     "screen-frame.ts": [],
+    "say-chips.ts": [],
     "page-scan.ts": ["json.ts", "api.ts"],
     "feed.ts": ["json.ts", "api.ts", "spec.ts", "spec-binding.ts", "message-view.ts", "page-scan.ts", "ACI"],
     "undrawn.ts": ["json.ts", "api.ts", "spec-binding.ts", "page-scan.ts", "feed.ts"],
     // the seam and the glass: the only modules that may touch the world
     "api.ts": ["json.ts", "WORLD"],
-    "use-berry.ts": ["json.ts", "api.ts", "feed.ts", "undrawn.ts", "reporting.ts", "spec-view.tsx", "WORLD"],
+    "use-berry.ts": ["json.ts", "api.ts", "feed.ts", "undrawn.ts", "reporting.ts", "spec-view.tsx", "settings.ts", "WORLD"],
     "reporting.ts": ["json.ts", "api.ts", "undrawn.ts"],
     "server-url.ts": [],
+    // The glass's persisted settings: imports nothing, but reaches the
+    // browser's storage — worldly by contract, not by import.
+    "settings.ts": ["WORLD"],
     "use-pane.ts": ["api.ts", "feed.ts", "WORLD"],
-    "rows.tsx": ["api.ts", "feed.ts", "attachments.tsx", "spec-view.tsx", "spec.ts", "message-view.ts", "server-url.ts", "use-berry.ts", "WORLD"],
+    "rows.tsx": ["api.ts", "feed.ts", "attachments.tsx", "spec-view.tsx", "spec.ts", "message-view.ts", "say-chips.ts", "server-url.ts", "use-berry.ts", "WORLD"],
     "composer.tsx": ["use-berry.ts", "WORLD"],
     "spec-view.tsx": ["json.ts", "spec.ts", "spec-binding.ts", "WORLD"],
     "attachments.tsx": ["feed.ts", "dom", "screen-frame.ts", "page-event.ts", "WORLD"],
     "screen-pane.tsx": ["feed.ts", "attachments.tsx", "dom", "WORLD"],
-    "split.tsx": ["WORLD"],
+    "split.tsx": ["settings.ts", "WORLD"],
     "dom.web.tsx": ["page-event.ts", "WORLD"],
     "dom.native.tsx": ["page-event.ts", "screen-frame.ts", "WORLD"],
   }

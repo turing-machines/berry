@@ -27,13 +27,14 @@ export type AttachmentRef = Readonly<{
   package?: true
 }>
 
+/** Words and nothing else: an attachment never rides INSIDE a bubble — it
+ * stands as its own files row, at its place among the words. */
 export type Bubble = Readonly<{
   kind: "bubble"
   id: string
   role: "user" | "assistant"
   text: string
   extras: readonly string[]
-  attachments: readonly AttachmentRef[]
   /** The block this bubble came from. REQUIRED of every row whose id is
    * not itself a block id: the chronology is claimed per block, so a
    * derived row without an anchor claims a fresh place and drifts to the
@@ -41,12 +42,14 @@ export type Bubble = Readonly<{
   source?: string
 }>
 
-/** Agent artifacts: blob parts of a tool result surfaced as a tile row.
- * `source` is the result block — the chronological anchor. */
+/** A bare attachment row — a user's files, an agent's artifacts — standing
+ * on its own, never inside a bubble. `source` is the block it came from —
+ * the chronological anchor; `role` is the side it reads from. */
 export type Files = Readonly<{
   kind: "files"
   id: string
   source: string
+  role: "user" | "assistant"
   items: readonly AttachmentRef[]
 }>
 
@@ -245,10 +248,11 @@ export const resolveParts = (
 }
 
 /** The machine's queue projected for display: inputs it accepted but has
- * not landed yet. They render as pending bubbles from the machine's own
- * state, so a reload mid-Step never hides what the user already said. */
-export const queuedBubbles = (page: HeadPage): readonly Bubble[] => {
-  const bubbles: Bubble[] = []
+ * not landed yet. They render as pending rows from the machine's own
+ * state, so a reload mid-Step never hides what the user already said —
+ * the words as a bubble, the attachments as their own files row. */
+export const queuedItems = (page: HeadPage): readonly (Bubble | Files)[] => {
+  const rows: (Bubble | Files)[] = []
   for (const id of page.head.inputQueue) {
     const block = page.linked[id]
     if (block === undefined || block.type !== "message" || !isObject(block.payload)) continue
@@ -256,10 +260,10 @@ export const queuedBubbles = (page: HeadPage): readonly Bubble[] => {
     if (isScreenEvent(block)) continue
     const { text, extras, attachments } = resolveParts(block.payload["parts"] ?? null, page.linked)
     const files = attachments.filter((attachment) => !isScreenRef(attachment))
-    if (text === "" && extras.length === 0 && files.length === 0) continue
-    bubbles.push({ kind: "bubble", id, role: "user", text, extras, attachments: files })
+    if (text !== "" || extras.length > 0) rows.push({ kind: "bubble", id, role: "user", text, extras })
+    if (files.length > 0) rows.push({ kind: "files", id: `${id}:files1`, source: id, role: "user", items: files })
   }
-  return bubbles
+  return rows
 }
 
 /** Joined text of every model-authored assistant block, newest last — the
@@ -580,15 +584,11 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
       // between them, and its chip never floats to the top of the message.
       const walked = walkParts(payload["parts"] ?? null, page.linked)
       const extras = walked.flatMap((item) => (item.kind === "extra" ? [item.text] : []))
-      // A page shows in the pane; the feed keeps its chip, standing on
-      // its own — never a tile inside a message bubble.
-      const files = walked.flatMap((item) => (item.kind === "file" && !isScreenRef(item.ref) ? [item.ref] : []))
       let carried = true
       let drawn = 0
       const bubble = (text: string): void => {
         const own = carried ? extras : []
-        const tiles = carried ? files : []
-        if (text === "" && own.length === 0 && tiles.length === 0) return
+        if (text === "" && own.length === 0) return
         drawn += 1
         items.push({
           kind: "bubble",
@@ -597,9 +597,19 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
           role,
           text,
           extras: own,
-          attachments: tiles,
         })
         carried = false
+      }
+      // An attachment never rides inside a bubble: consecutive ones gather
+      // into ONE files row, standing at their place among the words — the
+      // same order law a written page keeps.
+      let tiles: AttachmentRef[] = []
+      let fileRows = 0
+      const flushFiles = (): void => {
+        if (tiles.length === 0) return
+        fileRows += 1
+        items.push({ kind: "files", id: `${block.id}:files${String(fileRows)}`, source: block.id, role, items: tiles })
+        tiles = []
       }
       const screenRow = (id: string, view: Screen["view"]): void => {
         items.push({
@@ -632,8 +642,12 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
       }
       for (const item of walked) {
         if (item.kind === "extra") continue
+        if (item.kind === "file" && !isScreenRef(item.ref)) {
+          tiles.push(item.ref)
+          continue
+        }
+        flushFiles()
         if (item.kind === "file") {
-          if (!isScreenRef(item.ref)) continue
           pinnedScreens.add(item.ref.block)
           screenRow(item.ref.block, { kind: "page", item: item.ref })
           continue
@@ -674,8 +688,9 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
           }
         }
       }
-      // Nothing was drawn to carry them: the extras and files still belong
-      // to this block, and a message never loses its own content.
+      flushFiles()
+      // Nothing was drawn to carry them: the extras still belong to this
+      // block, and a message never loses its own content.
       if (carried) bubble("")
       if (spec !== undefined) cardRow(spec)
       continue
@@ -697,7 +712,7 @@ export const buildFeed = (page: HeadPage, mode: FeedMode): readonly FeedItem[] =
       }
       const files = artifacts.filter((artifact) => !isScreenRef(artifact))
       if (files.length > 0) {
-        items.push({ kind: "files", id: `${block.id}:files`, source: block.id, items: files })
+        items.push({ kind: "files", id: `${block.id}:files`, source: block.id, role: "assistant", items: files })
       }
     }
     if (mode !== "trace") continue

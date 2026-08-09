@@ -1,10 +1,15 @@
 import { useMemo, useRef, useState, type ReactNode } from "react"
 import { PanResponder, Platform, StyleSheet, View } from "react-native"
 
+import { remember, settings } from "./settings"
+
 /**
  * The two-pane split with a draggable separator: chat keeps the left, the
  * screen pane takes the right. The fraction is glass-local state — no
- * machine truth lives here.
+ * machine truth lives here — and it is the glass's SETTING: the fraction
+ * the user dragged to is remembered on release and restored on reload,
+ * clamped on the way back in because a remembered number is a wish, not a
+ * law.
  *
  * Two web facts shape the implementation. A live drag once died the moment
  * the cursor crossed the screen's iframe: an iframe is another document, so
@@ -17,15 +22,22 @@ import { PanResponder, Platform, StyleSheet, View } from "react-native"
 const MIN_FRACTION = 0.22
 const MAX_FRACTION = 0.72
 
+const restoredFraction = (): number => {
+  const saved = settings().split
+  return typeof saved === "number" && Number.isFinite(saved)
+    ? Math.min(MAX_FRACTION, Math.max(MIN_FRACTION, saved))
+    : 0.44
+}
+
 export const Split = ({ left, right }: { left: ReactNode; right?: ReactNode }) => {
-  const [fraction, setFraction] = useState(0.44)
+  const [fraction, setFraction] = useState(restoredFraction)
   const [dragging, setDragging] = useState(false)
   const width = useRef(0)
   /** The live fraction, mirrored: the responder is built ONCE — rebuilding
    * it mid-gesture (a state dependency) drops the grab it was granted. */
-  const current = useRef(0.44)
+  const current = useRef(fraction)
   /** The fraction at the grab: every move is measured against it. */
-  const grabbed = useRef(0.44)
+  const grabbed = useRef(fraction)
 
   const responder = useMemo(
     () =>
@@ -44,8 +56,16 @@ export const Split = ({ left, right }: { left: ReactNode; right?: ReactNode }) =
           current.current = next
           setFraction(next)
         },
-        onPanResponderRelease: () => setDragging(false),
-        onPanResponderTerminate: () => setDragging(false),
+        // The setting writes when the gesture ends, never per move: a drag
+        // is one decision, not a hundred.
+        onPanResponderRelease: () => {
+          setDragging(false)
+          remember({ split: current.current })
+        },
+        onPanResponderTerminate: () => {
+          setDragging(false)
+          remember({ split: current.current })
+        },
       }),
     [],
   )

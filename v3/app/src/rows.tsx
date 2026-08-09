@@ -8,6 +8,7 @@ import { AttachmentGrid } from "./attachments"
 import { SpecCard } from "./spec-view"
 import { writesNothing, type SpecAction } from "./spec.ts"
 import { readMessage } from "./message-view.ts"
+import { sayRuns } from "./say-chips.ts"
 import { serverUrl } from "./server-url.ts"
 
 /**
@@ -17,24 +18,40 @@ import { serverUrl } from "./server-url.ts"
  * drawn here.
  */
 
+/** Words and nothing else: attachments stand as their own FilesView row.
+ * Inside the model's words an inline offer (`[label](say: …)`) draws as a
+ * pressable chip; pressing it says its target as the user's next message.
+ * The user's own bubbles stay plain text — the mark is the model's. */
 export const BubbleView = ({
   item,
   isPending,
-  onOpen,
+  onSay,
 }: {
   item: Bubble
   isPending: boolean
-  onOpen: (attachment: AttachmentRef) => void
+  onSay: (text: string) => void
 }) => (
   <View
     style={[styles.bubble, item.role === "user" ? styles.bubbleUser : styles.bubbleAssistant, isPending && styles.bubblePending]}
   >
-    {item.text !== "" && (
-      <Text selectable style={item.role === "user" ? styles.bubbleUserText : styles.bubbleText}>
-        {item.text}
-      </Text>
-    )}
-    {item.attachments.length > 0 && <AttachmentGrid items={item.attachments} serverUrl={serverUrl} onOpen={onOpen} />}
+    {item.text !== "" &&
+      (item.role === "user" ? (
+        <Text selectable style={styles.bubbleUserText}>
+          {item.text}
+        </Text>
+      ) : (
+        <Text selectable style={styles.bubbleText}>
+          {sayRuns(item.text).map((run, index) =>
+            run.kind === "text" ? (
+              <Text key={index}>{run.text}</Text>
+            ) : (
+              <Text key={index} style={styles.sayChip} onPress={() => onSay(run.say)}>
+                {run.label}
+              </Text>
+            ),
+          )}
+        </Text>
+      ))}
     {item.extras.map((extra, index) => (
       <Text selectable key={index} style={[styles.mono, item.role === "user" && styles.monoOnAccent]}>
         {extra}
@@ -43,9 +60,10 @@ export const BubbleView = ({
   </View>
 )
 
-/** Agent artifacts ride the assistant side as a plain tile row. */
+/** Every attachment row — a user's files, an agent's artifacts — is the
+ * same bare tile row: no bubble around it, reading from its author's side. */
 export const FilesView = ({ item, onOpen }: { item: Files; onOpen: (attachment: AttachmentRef) => void }) => (
-  <View style={[styles.bubble, styles.bubbleAssistant]}>
+  <View style={[styles.filesRow, item.role === "user" && styles.filesRowUser]}>
     <AttachmentGrid items={item.items} serverUrl={serverUrl} onOpen={onOpen} />
   </View>
 )
@@ -316,7 +334,12 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 4,
   },
   bubblePending: { opacity: 0.7 },
+  /** Attachment chips wear no bubble: bare tiles at the row's own place. */
+  filesRow: { maxWidth: "85%", alignSelf: "flex-start" },
+  filesRowUser: { alignSelf: "flex-end" },
   bubbleText: { color: "#1c1f26", fontSize: 15, lineHeight: 21 },
+  /** An inline offer: a chip in the flow of the words, pressed where read. */
+  sayChip: { color: "#1d6ef2", backgroundColor: "#eaf1ff", borderRadius: 6, fontWeight: "600" },
   bubbleUserText: { color: "#ffffff", fontSize: 15, lineHeight: 21 },
   mono: { fontFamily: MONO, fontSize: 12, lineHeight: 17, color: "#5b6270" },
   monoOnAccent: { color: "#d7e5ff" },

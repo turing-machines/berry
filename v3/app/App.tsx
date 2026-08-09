@@ -138,7 +138,7 @@ export default function App() {
               ) : (
                 berry.visible.map(({ item, isPending }) =>
                   item.kind === "bubble" ? (
-                    <BubbleView key={item.id} item={item} isPending={isPending} onOpen={pane.setViewer} />
+                    <BubbleView key={item.id} item={item} isPending={isPending} onSay={(text) => void berry.send(text)} />
                   ) : item.kind === "files" ? (
                     <FilesView key={item.id} item={item} onOpen={pane.setViewer} />
                   ) : item.kind === "screen" ? (
