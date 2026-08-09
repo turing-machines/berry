@@ -56,7 +56,7 @@ export const run = async (): Promise<void> => {
   const manager = new ProcessManager({
     records,
     blobs,
-    computer: new HostComputer({ workspace: join(dir, "workspace") }),
+    computer: new HostComputer({ workspace: join(dir, ".berry", "workspace") }), // everything machine-lived stays under .berry
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs: 2000,
     wake: (head) => machine.wake(head),

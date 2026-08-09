@@ -95,6 +95,15 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
     res.on("finish", () => {
       log.info("request", { method: req.method ?? "", path: (req.url ?? "/").split("?")[0], status: res.statusCode, ms: Date.now() - startedAt })
     })
+    // The surface is cross-origin by construction (the app dev server owns
+    // its own port); this door grants no authority, so origin narrows
+    // nothing — every response says so once, here.
+    res.setHeader("access-control-allow-origin", "*")
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, { "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" })
+      res.end()
+      return
+    }
     void handle(deps, req, res).catch((error) => json(res, 500, { fault: asFault(error, "server_failed") as unknown as JsonValue }))
   })
   await new Promise<void>((resolve) => server.listen(deps.port, "127.0.0.1", resolve))

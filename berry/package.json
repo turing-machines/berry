@@ -7,7 +7,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm test",
-    "start": "node composition/main.ts"
+    "start": "node composition/main.ts",
+    "dev": "bash scripts/dev.sh",
+    "dev:fresh": "bash scripts/dev.sh --fresh"
   },
   "engines": {
     "node": ">=24"

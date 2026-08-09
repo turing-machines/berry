@@ -4,3 +4,5 @@ tape.jsonl*
 .berry/
 eval/runs/
 __pycache__/
+.expo/
+app/dist/

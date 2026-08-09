@@ -1,0 +1,173 @@
+import { isObject, type BlockView, type JsonValue, type RecordPage } from "./api"
+
+/**
+ * The fold from the head's record to feed rows. The record is the truth;
+ * this derives a view and invents nothing: user landings resolve through
+ * `referenced`, an LLM call and its result share one card, machine
+ * plumbing (seed and branch-setup bind pairs) stays out of the chat.
+ */
+export type FeedItem =
+  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string }>
+  | Readonly<{ kind: "card"; id: string; title: string; body: string; tone: "ok" | "bad" | "pending" | "info" }>
+
+const CLIP = 600
+
+export const clip = (text: string): string => (text.length > CLIP ? `${text.slice(0, CLIP)}…` : text)
+
+export const pretty = (value: JsonValue | undefined): string => {
+  if (value === undefined) return ""
+  const text = JSON.stringify(value, null, 1) ?? ""
+  return clip(text)
+}
+
+const partsOf = (payload: JsonValue): readonly JsonValue[] => {
+  if (!isObject(payload) || !Array.isArray(payload["parts"])) return []
+  return payload["parts"]
+}
+
+const textOf = (payload: JsonValue): string =>
+  partsOf(payload)
+    .flatMap((part) => (isObject(part) && part["kind"] === "text" && typeof part["text"] === "string" ? [part["text"]] : []))
+    .join("")
+
+const jsonPartOf = (payload: JsonValue): JsonValue | undefined => {
+  for (const part of partsOf(payload)) {
+    if (isObject(part) && part["kind"] === "json") return part["value"]
+  }
+  return undefined
+}
+
+const blockPartOf = (payload: JsonValue): string | undefined => {
+  for (const part of partsOf(payload)) {
+    if (isObject(part) && part["kind"] === "block" && typeof part["block"] === "string") return part["block"]
+  }
+  return undefined
+}
+
+const roleOf = (block: BlockView): string =>
+  block.type === "message" && isObject(block.payload) && typeof block.payload["role"] === "string" ? block.payload["role"] : ""
+
+/** One landed block, rendered by what it is — a message speaks, a
+ * process record reports, everything else shows its structured view. */
+const landedItem = (id: string, target: BlockView): FeedItem => {
+  if (target.type === "message") {
+    const role = roleOf(target)
+    const text = textOf(target.payload)
+    const value = jsonPartOf(target.payload)
+    if (isObject(value) && typeof value["fault"] === "string") {
+      return { kind: "card", id, title: `fault ${value["fault"]}`, body: pretty(value["detail"] ?? value["act"] ?? null), tone: "bad" }
+    }
+    if (isObject(value) && typeof value["screen"] === "string") {
+      return { kind: "card", id, title: "screen act", body: pretty(value["event"] ?? null), tone: "info" }
+    }
+    if (text !== "") return { kind: "bubble", id, side: role === "assistant" ? "assistant" : "user", text }
+    return { kind: "card", id, title: role === "" ? target.type : role, body: pretty(target.payload), tone: "info" }
+  }
+  if (target.type === "process" && isObject(target.payload)) {
+    const event = String(target.payload["event"] ?? "")
+    const path = typeof target.payload["path"] === "string" ? ` ${target.payload["path"]}` : ""
+    if (event === "exit") {
+      return { kind: "card", id, title: "process exit", body: `code ${String(target.payload["code"])}`, tone: "info" }
+    }
+    if (event === "lost") return { kind: "card", id, title: "process lost", body: "no exit was observed", tone: "bad" }
+    const part = target.payload["part"]
+    const body = isObject(part) && typeof part["text"] === "string" ? clip(part["text"]) : pretty(part)
+    return { kind: "card", id, title: `process ${event}${path}`, body, tone: "info" }
+  }
+  if (target.type === "blob" && isObject(target.payload)) {
+    return { kind: "card", id, title: `blob ${String(target.payload["mediaType"] ?? "")}`, body: `${String(target.payload["size"] ?? "?")} bytes`, tone: "info" }
+  }
+  return { kind: "card", id, title: target.type, body: pretty(target.payload), tone: "info" }
+}
+
+const resultSummary = (payload: { readonly [key: string]: JsonValue }): Readonly<{ line: string; tone: "ok" | "bad" }> => {
+  const status = String(payload["status"] ?? "")
+  if (status === "ok") {
+    const fields = Object.keys(payload)
+      .filter((key) => key !== "role" && key !== "call" && key !== "status")
+      .sort()
+    return { line: `ok${fields.length > 0 ? ` · ${fields.join(", ")}` : ""}`, tone: "ok" }
+  }
+  const fault = payload["fault"]
+  const code = isObject(fault) && typeof fault["code"] === "string" ? fault["code"] : status
+  return { line: `${status} · ${code}`, tone: "bad" }
+}
+
+export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
+  const items: FeedItem[] = []
+  const cards = new Map<string, { item: FeedItem & { kind: "card" }; at: number; shown: boolean }>()
+
+  for (const block of page.record) {
+    if (block.type !== "message" || !isObject(block.payload)) {
+      items.push({ kind: "card", id: block.id, title: block.type, body: pretty(block.payload), tone: "info" })
+      continue
+    }
+    const role = roleOf(block)
+
+    if (role === "user") {
+      const wrapped = blockPartOf(block.payload)
+      if (wrapped !== undefined) {
+        const target = page.referenced[wrapped]
+        items.push(target === undefined ? { kind: "card", id: block.id, title: "block", body: wrapped, tone: "info" } : landedItem(block.id, target))
+        continue
+      }
+      const text = textOf(block.payload)
+      if (text !== "") {
+        items.push({ kind: "bubble", id: block.id, side: "user", text })
+        continue
+      }
+      items.push(landedItem(block.id, block))
+      continue
+    }
+
+    if (role === "assistant") {
+      const text = textOf(block.payload)
+      if (text !== "") items.push({ kind: "bubble", id: block.id, side: "assistant", text })
+      continue
+    }
+
+    if (role === "tool_call") {
+      const shown = block.provenance.kind === "llm" // machine plumbing (seed, branch setup) stays out
+      const tool = String(block.payload["tool"] ?? "")
+      const repeated = typeof block.payload["repeated"] === "number" ? ` ×${block.payload["repeated"]}` : ""
+      const card = {
+        item: {
+          kind: "card" as const,
+          id: block.id,
+          title: `${tool}${repeated}`,
+          body: pretty(block.payload["input"] ?? null),
+          tone: "pending" as const,
+        },
+        at: items.length,
+        shown,
+      }
+      cards.set(block.id, card)
+      if (shown) items.push(card.item)
+      continue
+    }
+
+    if (role === "tool_result") {
+      const call = typeof block.payload["call"] === "string" ? block.payload["call"] : ""
+      const summary = resultSummary(block.payload)
+      const open = cards.get(call)
+      if (open === undefined) {
+        items.push({ kind: "card", id: block.id, title: "result", body: summary.line, tone: summary.tone })
+        continue
+      }
+      const settledCard: FeedItem & { kind: "card" } = {
+        ...open.item,
+        body: `${open.item.body}\n${summary.line}`,
+        tone: summary.tone,
+      }
+      if (open.shown) items[open.at] = settledCard
+      continue
+    }
+
+    if (role === "system") continue // standing prompt content projects as context, never as chat
+
+    const text = textOf(block.payload)
+    items.push({ kind: "card", id: block.id, title: role === "" ? "message" : role, body: text === "" ? pretty(block.payload) : clip(text), tone: "info" })
+  }
+
+  return items
+}
