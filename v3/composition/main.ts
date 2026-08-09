@@ -14,19 +14,10 @@ const log = options.log.channel("berry")
 // wrong. A defect the operator can only learn about by watching a notice
 // bar is a defect that reads as silence: a live tape lost words for days
 // with the evidence going nowhere but a browser tab.
-const { machine, seed } = await wire({
-  ...options,
-  observer: (event) => {
-    if (event.kind === "fault") {
-      log.error("fault", {
-        head: event.head ?? "-",
-        code: event.fault.code,
-        ...(event.fault.detail !== undefined ? { detail: event.fault.detail } : {}),
-      })
-    }
-    events.observer(event)
-  },
-})
+// Faults are logged AT THEIR CAUSE — every emitter pairs its fault with an
+// error line carrying the full context — so the observer only forwards to
+// the surfaces. An echo here once printed every failure twice.
+const { machine, seed } = await wire({ ...options, observer: events.observer })
 await machine.start(seed)
 
 // An explicit IPv4 host: a bare listen(port) binds "::", which the WSL2

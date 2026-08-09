@@ -1,5 +1,5 @@
 {
-  "description": "Replace text in one UTF-8 file in the Computer workspace. It tries an exact match first, then permits whitespace-insensitive matching for multiline text. The old text must identify one place unless all is true. Empty new text deletes the match. The result includes a numbered snippet; an edit that would introduce a syntax error into a valid Python file is rejected without changing it.",
+  "description": "Replace text in one UTF-8 file in the Computer workspace. It tries an exact match first, then permits whitespace-insensitive matching for multiline text. The old text must identify one place unless all is true. Empty new text deletes the match. Old equal to new asserts the text stands: ok with replacements 0, noop true and the snippet as proof — no separate read needed. The result includes a numbered snippet; an edit that would introduce a syntax error into a valid Python file is rejected without changing it.",
   "input": {
     "type": "object",
     "properties": {

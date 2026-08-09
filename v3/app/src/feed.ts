@@ -194,22 +194,9 @@ export const walkParts = (
         // A manifest is not a message to unfold: it is ONE screen, and its
         // files are its own, reached through its origin and never spilled
         // into the chat as loose attachments.
-        const held = readPackage(referenced.payload as never)
-        if (held !== undefined) {
-          const sizes = [...held.files.values()].map((file) => {
-            const blob = linked[file]
-            return isObject(blob?.payload) && typeof blob.payload["size"] === "number" ? blob.payload["size"] : 0
-          })
-          items.push({
-            kind: "file",
-            ref: {
-              block: id,
-              mediaType: SCREEN_MEDIA_TYPE,
-              size: sizes.reduce((total, size) => total + size, 0),
-              label: held.entry ?? `${String(held.files.size)} files`,
-              package: true,
-            },
-          })
+        const manifest = packageRefOf(id, referenced, linked)
+        if (manifest !== undefined) {
+          items.push({ kind: "file", ref: manifest })
           continue
         }
         items.push(...walkParts(referenced.payload["parts"] ?? null, linked, depth + 1))
@@ -441,13 +428,49 @@ export const faceOf = (page: HeadPage): AttachmentRef | undefined => {
  * and its linked blocks directly (tool results, deliveries, wrappers, the
  * queue), so it never depends on what the feed chooses to display.
  */
+/** A package manifest as the one attachment it is: the manifest block is
+ * the screen, its files are its body. The SAME reading walkParts uses —
+ * two builders of this ref once let the face resolver see THROUGH a
+ * manifest to its entry blob and open it naked: /blobs/<html> has no
+ * directory, ./game.js died, and a live model repackaged a CORRECT
+ * package three times fighting the glass's own bug. */
+const packageRefOf = (
+  id: string,
+  block: BlockView,
+  linked: Readonly<{ [id: string]: BlockView }>,
+): AttachmentRef | undefined => {
+  if (block.type !== "message" || !isObject(block.payload)) return undefined
+  const held = readPackage(block.payload as never)
+  if (held === undefined) return undefined
+  const sizes = [...held.files.values()].map((file) => {
+    const blob = linked[file]
+    return isObject(blob?.payload) && typeof blob.payload["size"] === "number" ? blob.payload["size"] : 0
+  })
+  return {
+    block: id,
+    mediaType: SCREEN_MEDIA_TYPE,
+    size: sizes.reduce((total, size) => total + size, 0),
+    label: held.entry ?? `${String(held.files.size)} files`,
+    package: true,
+  }
+}
+
 export const newestScreenOf = (page: HeadPage): AttachmentRef | undefined => {
   // ONE walk (page-scan.ts): a screen is found wherever it stands —
   // behind a landing, inside a tool result, carried by a process record,
-  // or still waiting in the queue.
+  // or still waiting in the queue. A MANIFEST is the screen; the file
+  // blobs behind it are its body and never stand as screens of their own.
   let found: AttachmentRef | undefined
+  const bodies = new Set<string>()
   for (const { id, block } of heldRecords(page)) {
-    if (block.type !== "blob") continue
+    const manifest = packageRefOf(id, block, page.linked)
+    if (manifest !== undefined) {
+      found = manifest
+      const held = readPackage(block.payload as never)!
+      for (const file of held.files.values()) bodies.add(file)
+      continue
+    }
+    if (block.type !== "blob" || bodies.has(id)) continue
     const attachment = attachmentOf(id, block, short(id))
     if (isScreenRef(attachment)) found = attachment
   }

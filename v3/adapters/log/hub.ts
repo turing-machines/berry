@@ -48,7 +48,11 @@ export class LogHub implements Log {
   }
 
   channel(name: string): Logger {
-    return this.logger(name, {})
+    // Levels are fixed at construction, so a channel's threshold is a
+    // CONSTANT: resolved once here, never re-walked per call. The gate a
+    // hot loop pays is one compare against a captured integer — a stream
+    // once paid a prefix walk per chunk for its own disabled trace guard.
+    return this.logger(name, {}, SEVERITY[this.levelOf(name)])
   }
 
   /** A channel inherits the nearest configured prefix: `machine=debug`
@@ -65,9 +69,9 @@ export class LogHub implements Log {
     }
   }
 
-  private emit(channel: string, level: Level, bound: Fields, msg: string, fields?: LazyFields): void {
+  private emit(channel: string, level: Level, threshold: number, bound: Fields, msg: string, fields?: LazyFields): void {
     try {
-      if (SEVERITY[level] < SEVERITY[this.levelOf(channel)]) return
+      if (SEVERITY[level] < threshold) return
       const supplied = typeof fields === "function" ? fields() : fields
       const record: LogRecord = {
         ts: this.now(),
@@ -89,19 +93,44 @@ export class LogHub implements Log {
     }
   }
 
-  private logger(name: string, bound: Fields): Logger {
+  private logger(name: string, bound: Fields, threshold: number): Logger {
     const at =
       (level: Level) =>
       (msg: string, fields?: LazyFields): void =>
-        this.emit(name, level, bound, msg, fields)
+        this.emit(name, level, threshold, bound, msg, fields)
     return {
       error: at("error"),
       warn: at("warn"),
       info: at("info"),
       debug: at("debug"),
       trace: at("trace"),
-      enabled: (level: Level) => SEVERITY[level] >= SEVERITY[this.levelOf(name)],
-      child: (bindings: Fields) => this.logger(name, { ...bound, ...normalizeFields(bindings) }),
+      enabled: (level: Level) => SEVERITY[level] >= threshold,
+      child: (bindings: Fields) => this.logger(name, { ...bound, ...normalizeFields(bindings) }, threshold),
     }
   }
+}
+
+/**
+ * `LOG=info,machine.step=debug,llm=trace` — the shape every operator
+ * already knows from RUST_LOG. A bare token is the default level; the
+ * rest are per-channel dials, and a prefix lifts everything under it.
+ */
+export const parseLogDirective = (
+  directive: string | undefined,
+): Readonly<{ level?: Level; levels: Readonly<{ [channel: string]: Level }> }> => {
+  const isLevel = (word: string): word is Level =>
+    word === "error" || word === "warn" || word === "info" || word === "debug" || word === "trace"
+  const levels: { [channel: string]: Level } = {}
+  let level: Level | undefined
+  for (const part of (directive ?? "").split(",").map((one) => one.trim()).filter((one) => one !== "")) {
+    const at = part.indexOf("=")
+    if (at < 0) {
+      if (isLevel(part)) level = part
+      continue
+    }
+    const channel = part.slice(0, at).trim()
+    const named = part.slice(at + 1).trim()
+    if (channel !== "" && isLevel(named)) levels[channel] = named
+  }
+  return { ...(level !== undefined ? { level } : {}), levels }
 }

@@ -8,6 +8,7 @@ import { ProviderText } from "./provider-text.ts"
 import { StallGuard } from "./stall.ts"
 import { mediaFromDelta } from "./media-delta.ts"
 import { carrierOf, contentText, reasoningText } from "./wire-text.ts"
+import { CarryAssembler } from "./wire-carry.ts"
 import { wireMessages } from "./wire-messages.ts"
 
 /**
@@ -122,6 +123,9 @@ export class OpenRouterLlm implements Llm {
 
     const calls = new Map<number, PendingCall>()
     const words = new ProviderText()
+    // The continuation carry: the reasoning this pass produces, kept in the
+    // provider's own structure so a batch-bearing pass can hand it back.
+    const carry = new CarryAssembler()
     // A stream can stay alive forever without producing anything the
     // machine can use — a reasoning model that never reaches its answer
     // holds the connection open while the surface shows one dead spinner.
@@ -166,6 +170,7 @@ export class OpenRouterLlm implements Llm {
           reasoned += thought.length
           yield { kind: "reasoning", delta: thought }
         }
+        carry.push(delta)
         const content = contentText(delta["content"])
         if (content.length > 0) {
           progressed = true
@@ -208,8 +213,12 @@ export class OpenRouterLlm implements Llm {
         // reasoning deltas — a stream of keepalives, or of a reasoning
         // shape the reader did not know, refreshed the silence guard with
         // every arrival and never met any wall at all.
+        // Its own code, not llm_timeout's: silence is the WIRE's failure
+        // and earns a silent retry; aliveness without output is the
+        // WINDOW's, and rerunning the same window unchanged can only end
+        // the same way — the scheduler must tell the two apart.
         if (!progressed && Date.now() - started > thinkingWall) {
-          throw fault("llm_timeout", {
+          throw fault("llm_no_progress", {
             thinkingLimitMs: thinkingWall,
             detail: "the stream stayed alive without producing any output",
           })
@@ -237,6 +246,13 @@ export class OpenRouterLlm implements Llm {
       reasoned,
       calls: calls.size,
     }))
+    // A pass that emitted calls will be continued, and the continuation
+    // must return what the model reasoned to it (§7). A pass without calls
+    // ends the turn; its reasoning leaves with the stream.
+    if (calls.size > 0) {
+      const value = carry.value()
+      if (value !== undefined) yield { kind: "carry", value }
+    }
     for (const index of [...calls.keys()].sort((a, b) => a - b)) {
       const pending = calls.get(index)!
       let input: JsonValue

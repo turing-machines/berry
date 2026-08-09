@@ -114,6 +114,19 @@ const INTERFACE_WINDOW = 400
 const SPEC_OPENING = /^\s*\{[\s\S]{0,400}?"(?:screen|surface)"\s*:/
 
 /**
+ * THE MACHINE'S OWN DESCRIPTOR LINE, echoed. A blob part is shown to the
+ * model as `[blob block sha256:…: text/html, N bytes — address this block
+ * id]` — and models copy what they see: a live session twice ended its
+ * answer with that line verbatim, meaning "here is the screen", and the
+ * chat printed machinery as prose. A projection of the system's own output
+ * is read as the act it plainly is — a pin of that block. Only a page
+ * (text/html, the type the line itself declares) reads this way; the
+ * closing bracket is optional because the live echoes dropped it.
+ */
+const DESCRIPTOR_LINE =
+  /^\[(?:blob block (sha256:[0-9a-f]{64}): text\/html\b|screen package (sha256:[0-9a-f]{64}))[^\n]*$/m
+
+/**
  * A message reads as an ordered list of SEGMENTS, because that is what the
  * settled record is — text parts and blob parts in the order they were
  * written. The words KEEP THEIR SIDE: a model writes what it is about to
@@ -232,7 +245,20 @@ const readRun = (text: string, claimed: boolean): RunView => {
     first = { candidate, screen: outcome.screen, end: outcome.end }
     break
   }
-  if (first === undefined) return { segments: words(text), building: false, claimed }
+  if (first === undefined) {
+    const echoed = DESCRIPTOR_LINE.exec(text)
+    if (echoed !== null && echoed.index !== undefined) {
+      const named = echoed[1] ?? echoed[2]!
+      const before = text.slice(0, echoed.index)
+      const rest = readRun(text.slice(echoed.index + echoed[0].length), true)
+      return {
+        segments: [...words(before), { kind: "pin", block: named }, ...rest.segments],
+        building: rest.building,
+        claimed: true,
+      }
+    }
+    return { segments: words(text), building: false, claimed }
+  }
 
   const before = text.slice(0, first.candidate.start).replace(RESIDUE_BEFORE, "")
   const after = text.slice(first.end).replace(RESIDUE_AFTER, "")

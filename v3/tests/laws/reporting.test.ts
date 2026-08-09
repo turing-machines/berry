@@ -67,3 +67,33 @@ test("faults that are not the known class pass through untouched", () => {
   reporter.reportPageFault("main", SCREEN, error, false)
   assert.deepEqual(sent[0]!.fault, error)
 })
+
+test("a fault already standing on the record is never re-reported, by any surface", () => {
+  // THE LIVE TAPE: the same page_error landed twice, ~600ms apart — two
+  // surfaces (a second tab, a reloaded pane) each observing the same
+  // broken page, each with its own session guard. The record is the one
+  // memory every surface shares, so the guard reads from it.
+  const { sent, reporter } = rig()
+  const fault = { code: "page_error", detail: { message: "Uncaught SyntaxError: Unexpected identifier 'animate'", line: 459 } }
+  const landed = {
+    head: { name: "main", tip: `sha256:${"1".repeat(64)}`, epoch: 0, status: "open", inputQueue: [] },
+    activity: { busy: false },
+    trajectory: [
+      {
+        id: `sha256:${"1".repeat(64)}`,
+        type: "message",
+        provenance: { kind: "adapter", data: { adapter: "screen" } },
+        payload: { role: "user", parts: [{ kind: "json", value: { screen: { block: SCREEN }, fault } }] },
+      },
+    ],
+    linked: {},
+  }
+  // The page read is what shares the memory: a fresh reporter — a second
+  // tab — learns what the record already holds.
+  reporter.reportUndrawn(landed as never)
+  reporter.reportPageFault("main", SCREEN, fault, false)
+  assert.equal(sent.length, 0, "zero new information travels zero times")
+  // A DIFFERENT fact about the same screen still travels.
+  reporter.reportPageFault("main", SCREEN, { code: "page_error", detail: { message: "other", line: 1 } }, false)
+  assert.equal(sent.length, 1)
+})

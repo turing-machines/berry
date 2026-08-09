@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import vm from "node:vm"
 import { contentPolicy, withDiagnostics } from "../../server/page-diagnostics.ts"
 
 /**
@@ -42,6 +43,53 @@ test("every way a page can fail has a way back", () => {
   assert.ok(prelude.includes("page_resource_failed"))
   // Bounded: a page faulting every frame must not own the next window.
   assert.match(prelude, /left--<=0/)
+})
+
+test("a muted husk is never relayed as the fault: the prelude names what the browser hid", () => {
+  // The class, from a live tape: the browser mutes errors it deems foreign
+  // — and in an opaque-origin sandbox that covers ES modules — so the model
+  // read "Uncaught , line 0", confabulated a cause, and rewrote the wrong
+  // thing while the real error waited underneath. The prelude runs here
+  // exactly as the page runs it, against the husk the tape delivered.
+  const handlers: { [name: string]: ((event: unknown) => void)[] } = {}
+  const posted: { fault: { code: string; detail: { [k: string]: unknown } } }[] = []
+  const listen = (name: string, handler: (event: unknown) => void): void => {
+    ;(handlers[name] ??= []).push(handler)
+  }
+  const script = /<script>([\s\S]*?)<\/script>/.exec(withDiagnostics("<html><head></head></html>"))![1]!
+  const context = {
+    window: { addEventListener: listen },
+    document: { addEventListener: listen },
+    parent: { postMessage: (message: (typeof posted)[number]) => posted.push(message) },
+  }
+  vm.runInNewContext(script, context)
+
+  handlers["error"]![0]!({ message: "Uncaught ", filename: "http://door/blobs/sha256:b", lineno: 0 })
+  handlers["error"]![0]!({ message: "Script error.", filename: "", lineno: 0 })
+  handlers["error"]![0]!({
+    message: "Uncaught SecurityError: localStorage denied",
+    filename: "http://door/blobs/sha256:b",
+    lineno: 236,
+  })
+
+  assert.equal(posted.length, 3)
+  for (const husk of posted.slice(0, 2)) {
+    assert.equal(husk.fault.code, "page_error")
+    assert.equal(husk.fault.detail["muted"], true, "the hiding itself is the stated fact")
+    // The fault teaches the mend at the point of failure: where the text
+    // is, and the two gestures that unhide it.
+    assert.match(String(husk.fault.detail["message"]), /muted/)
+    assert.match(String(husk.fault.detail["message"]), /devtools/)
+    assert.match(String(husk.fault.detail["message"]), /type=module|try\/catch/)
+  }
+  // A real message passes through whole — the husk branch takes nothing else.
+  // (JSON round-trip: the detail was minted in the vm realm, whose Object
+  // prototype is not this realm's.)
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[2]!.fault.detail)), {
+    message: "Uncaught SecurityError: localStorage denied",
+    source: "http://door/blobs/sha256:b",
+    line: 236,
+  })
 })
 
 test("the policy names the origin explicitly, because a sandboxed page has no self", () => {

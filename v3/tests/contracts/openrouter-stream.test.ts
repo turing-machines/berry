@@ -62,9 +62,6 @@ test("what the provider sends is what the machine gets, in every shape a tape ha
     { kind: "reasoning", delta: "weighing it" },
     { kind: "text", delta: "Hello there, I" },
     { kind: "text", delta: " Berry" },
-    // The adapter ends every stream by handing over its own copy of what
-    // it said: the fold checks itself against this, and every hop after
-    // the adapter can only lose.
   ])
   // The whole answer in ONE delta, opening newlines and all — the live
   // shape that lost its first word before this layer kept count.
@@ -108,15 +105,36 @@ test("reasoning under every spelling is aliveness, including details riding alon
   ])
 })
 
+test("a call-bearing pass hands over its carry; a call-less pass does not", async () => {
+  // The continuation contract: what the model reasoned before a call rides
+  // back with the batch, in the provider's own structure. A pass without
+  // calls is never continued, so its reasoning leaves with the stream.
+  const withCall = await streamOf([
+    chunk({ reasoning_details: [{ type: "reasoning.text", text: "the " }] }),
+    chunk({ reasoning_details: [{ type: "reasoning.text", text: "plan" }] }),
+    chunk({ tool_calls: [{ index: 0, function: { name: "bash", arguments: "{}" } }] }),
+  ])
+  assert.deepEqual(withCall[withCall.length - 2], {
+    kind: "carry",
+    value: { reasoning_details: [{ type: "reasoning.text", text: "the plan" }] },
+  })
+  assert.deepEqual(withCall[withCall.length - 1], { kind: "tool_call", tool: "bash", input: {} })
+
+  const noCall = await streamOf([chunk({ reasoning: "hm" }), chunk({ content: "answer" })])
+  assert.ok(noCall.every((event) => event.kind !== "carry"))
+})
+
 test("aliveness without output meets the wall, whatever shape the chunks take", async () => {
   // A stream of chunks the reader knows nothing about: every arrival
   // refreshes the silence guard, nothing is ever produced. The wall is
   // judged per CHUNK — judged only on reasoning deltas, this stream would
   // outlive any limit.
   const strange = Array.from({ length: 6 }, () => chunk({ keepalive: true }))
+  // Its own code, never llm_timeout's: silence is the wire's failure, this
+  // one is the window's, and the scheduler treats the two differently.
   await assert.rejects(
     () => streamOf(strange, { thinkingLimitMs: 10, chunkDelayMs: 8 }),
-    (error: Error) => /llm_timeout/.test(error.message) && /without producing any output/.test(error.message),
+    (error: Error) => /llm_no_progress/.test(error.message) && /without producing any output/.test(error.message),
   )
   // And a slow first answer SURVIVES the wall: the chunk that carries the
   // words is read before it is judged.

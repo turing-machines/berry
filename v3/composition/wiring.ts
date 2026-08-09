@@ -11,8 +11,8 @@ import type { MachineObserver } from "../machine/types.ts"
 import { type SeedContent, } from "../machine/boot.ts"
 import { seedFromDirectory } from "./seed.ts"
 import type { Log } from "../ports/log.ts"
-import { LogHub } from "../adapters/log/hub.ts"
-import { ConsoleSink, parseLogDirective } from "../adapters/log/console.ts"
+import { LogHub, parseLogDirective } from "../adapters/log/hub.ts"
+import { ConsoleSink } from "../adapters/log/console.ts"
 import { type Redactor, buildRedactor } from "./redaction.ts"
 
 /**

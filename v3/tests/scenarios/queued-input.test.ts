@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { fault } from "../../core/fault.ts"
 import type { Llm, LlmConfig, LlmContext, LlmEvent } from "../../ports/llm.ts"
 import type { MachineEvent } from "../../machine/types.ts"
 import { MAIN, makeRig, testSeed, waitFor, walkPath } from "../helpers/rig.ts"
@@ -141,5 +142,45 @@ test("a second failure over the same window changes it: the fault becomes input"
   assert.match(taught, /the pass before this one died without settling anything/)
   assert.match(taught, /take a SMALLER first step/)
   assert.match(taught, /your input is still standing unanswered/)
+  await rig.machine.stop()
+})
+
+test("a window-determined failure is taught from the FIRST: no silent rerun of a rumination", async () => {
+  // THE CLASS, off a live tape: the thinking wall stopped a stream that was
+  // ALIVE and producing nothing — a failure the window itself determines —
+  // and the ladder's silent first retry ran the identical window into the
+  // identical wall (39.8k then 39.6k reasoned characters, 135 seconds paid
+  // twice). The wire's one silent retry absorbs a wire hiccup; it must not
+  // be extended to a failure that can only repeat.
+  const seen: LlmContext[] = []
+  const llm: Llm = {
+    // eslint-disable-next-line require-yield
+    async *generate(_config: LlmConfig, context: LlmContext): AsyncIterable<LlmEvent> {
+      seen.push(context)
+      if (seen.length === 1) {
+        throw fault("llm_no_progress", { thinkingLimitMs: 10, detail: "the stream stayed alive without producing any output" })
+      }
+      yield { kind: "text", delta: "a smaller step, settled" }
+    },
+  }
+  const rig = makeRig(llm, undefined, testSeed(), undefined, { retryBaseMs: 20 })
+  await rig.machine.start(testSeed())
+  await rig.machine.submit(MAIN, "make a 3d game")
+  await waitFor(async () => seen.length >= 2, 10_000)
+  await rig.machine.idle()
+
+  const asText = (context: LlmContext): string =>
+    context.messages
+      .flatMap((message) => ("parts" in message ? message.parts : []))
+      .map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? JSON.stringify(part.value) : ""))
+      .join("\n")
+  // The SECOND attempt already reads the lesson — no bare rerun happened —
+  // and the observed line is true for this case: nothing ran twice yet.
+  const taught = asText(seen[1]!)
+  assert.match(taught, /llm_no_progress/)
+  assert.match(taught, /stayed alive without settling anything/)
+  assert.match(taught, /rerunning the same window unchanged could only end the same way/)
+  assert.match(taught, /take a SMALLER first step/)
+  assert.equal(seen.length, 2, "one failure, one taught attempt, settled")
   await rig.machine.stop()
 })

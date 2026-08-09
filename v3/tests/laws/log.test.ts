@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { SEVERITY, normalizeFields, nullLog, type Level, type LogRecord, type Sink } from "../../ports/log.ts"
-import { LogHub } from "../../adapters/log/hub.ts"
-import { ConsoleSink, parseLogDirective } from "../../adapters/log/console.ts"
+import { LogHub, parseLogDirective } from "../../adapters/log/hub.ts"
+import { ConsoleSink } from "../../adapters/log/console.ts"
 
 const collector = (): { records: LogRecord[]; sink: Sink } => {
   const records: LogRecord[] = []

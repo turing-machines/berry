@@ -16,6 +16,7 @@ import { interpolate, measure, resolve, unresolved } from "../../app/src/spec-bi
 import { readMessage, type MessageView, type Segment } from "../../app/src/message-view.ts"
 import {
   buildFeed,
+  newestScreenOf,
   faceOf,
   llmAssistantTexts,
   settledOf,
@@ -107,8 +108,11 @@ test("a spec reads through the shapes a model actually emits, or not at all", ()
       ],
     },
   } as never)!
-  assert.equal(written.root, "root")
-  assert.deepEqual(written.components.find((c) => c.id === "root")?.["children"], ["a", "b"])
+  // The LAW is that the written-out node roots the card and keeps its
+  // children — its minted name is the reader's own business.
+  const rooted = written.components.find((c) => c.id === written.root)!
+  assert.equal(rooted.type, "column")
+  assert.deepEqual(rooted["children"], ["a", "b"])
   assert.equal(written.components.length, 3)
 
   // Prose stays prose: no envelope, no components, no interface.
@@ -1410,4 +1414,161 @@ test("a page some name left is history: the ref fold supersedes its chip", () =>
       [other, false],
     ],
   )
+})
+
+test("the machine's own descriptor line, echoed, reads as the pin it plainly is", () => {
+  // THE LIVE SESSION, twice: the model ended its answer with the very line
+  // its window shows it for a blob — meaning "here is the screen" — and
+  // the chat printed machinery as prose. Models copy what they see; a
+  // projection of the system's own output is read as the act it means.
+  const digest = `sha256:${"a".repeat(64)}`
+  // The exact live shape: the closing bracket never arrived.
+  const echoed = readMessage(`Fixed — the button works now.\n\n[blob block ${digest}: text/html, 12382 bytes — address this block id`)
+  assert.deepEqual(echoed.segments, [
+    { kind: "text", text: "Fixed — the button works now." },
+    { kind: "pin", block: digest },
+  ])
+  // Closed, with words after it: the words keep their side.
+  const closed = readMessage(`Done:\n[blob block ${digest}: text/html, 100 bytes — address this block id]\nEnjoy!`)
+  assert.deepEqual(closed.segments, [
+    { kind: "text", text: "Done:" },
+    { kind: "pin", block: digest },
+    { kind: "text", text: "Enjoy!" },
+  ])
+  // A descriptor of anything but a page stays words: only the type the
+  // line itself declares makes it a screen.
+  const binary = readMessage(`Here: [blob block ${digest}: application/zip, 999 bytes]`)
+  assert.ok(binary.segments.every((segment) => segment.kind === "text"))
+  // After a claimed interface the echo is documentation, as every later
+  // look-alike is.
+  const documented = readMessage(
+    `{"screen": {"components": [{"id": "a", "type": "text", "text": "hi"}]}}\n[blob block ${digest}: text/html, 5 bytes]`,
+  )
+  assert.deepEqual(
+    documented.segments.map((segment) => segment.kind),
+    ["card", "text"],
+  )
+})
+
+test("an unnamed node is named, never dropped — and never takes its subtree with it", () => {
+  // THE LIVE CARD, exactly: an HTML-shaped tree — sections and labels
+  // without ids, controls with them. The reader dropped every unnamed node
+  // WITH ITS WHOLE SUBTREE: the user saw two inputs where four sections
+  // stood, the model was told nothing, and the spec had read
+  // "successfully" smaller — the silent kind of loss.
+  const spec = readSpec({
+    screen: {
+      root: {
+        type: "column",
+        children: [
+          { type: "text", text: "🎮 Which game?", size: "title" },
+          {
+            type: "column",
+            children: [
+              { type: "text", text: "Genre" },
+              { id: "genre", type: "choice", options: [{ value: "sandbox", label: "🏝️ Sandbox" }] },
+            ],
+          },
+          {
+            type: "column",
+            children: [
+              { type: "text", text: "Style" },
+              { id: "style", type: "choice", options: [{ value: "lowpoly", label: "🔷 Low-poly" }] },
+            ],
+          },
+          { id: "go", type: "button", label: "Go!", action: { name: "submit" } },
+        ],
+      },
+      data: { genre: "", style: "" },
+    },
+  } as never)!
+  // Every node survives: 1 root + 1 title + 2 sections + 2 labels + 2
+  // choices + 1 button.
+  assert.equal(spec.components.length, 9)
+  // The named controls keep their own ids; the unnamed nodes are named.
+  assert.ok(spec.components.some((c) => c.id === "genre"))
+  assert.ok(spec.components.some((c) => c.id === "style"))
+  const rooted = spec.components.find((c) => c.id === spec.root)!
+  assert.equal(rooted["children"] !== undefined && (rooted["children"] as string[]).length, 4)
+  // Minted names never collide with authored ones.
+  const ids = spec.components.map((c) => c.id)
+  assert.equal(new Set(ids).size, ids.length)
+  // And the tree is fully wired: every child reference resolves.
+  const known = new Set(ids)
+  for (const component of spec.components) {
+    for (const child of (component["children"] as string[] | undefined) ?? []) {
+      assert.ok(known.has(child), `dangling child ${child}`)
+    }
+  }
+})
+
+test("a manifest is the screen: the face never opens a package's entry naked", () => {
+  // THE LIVE CASCADE: the model shipped a CORRECT two-file package, and
+  // the face resolver walked through the manifest to its entry blob and
+  // opened /blobs/<html> — no directory, ./game.js dead — and the model
+  // repackaged a working package three times fighting the glass.
+  const html = `sha256:${"1".repeat(64)}`
+  const js = `sha256:${"2".repeat(64)}`
+  const manifest = `sha256:${"3".repeat(64)}`
+  const page = {
+    head: { name: "main", tip: `sha256:${"9".repeat(64)}`, epoch: 0, status: "open", inputQueue: [] },
+    activity: { busy: false },
+    trajectory: [
+      {
+        id: `sha256:${"9".repeat(64)}`,
+        type: "message",
+        provenance: { kind: "llm", data: {} },
+        payload: { role: "assistant", parts: [{ kind: "text", text: "here" }, { kind: "block", block: manifest }] },
+      },
+    ],
+    linked: {
+      [manifest]: {
+        id: manifest,
+        type: "message",
+        provenance: { kind: "machine", data: { op: "package" } },
+        payload: {
+          role: "assistant",
+          parts: [
+            { kind: "json", value: { package: { "index.html": 0, "game.js": 1 } } },
+            { kind: "block", block: html },
+            { kind: "block", block: js },
+          ],
+        },
+      },
+      [html]: { id: html, type: "blob", provenance: { kind: "machine", data: {} }, payload: { mediaType: "text/html", size: 2514 } },
+      [js]: { id: js, type: "blob", provenance: { kind: "machine", data: {} }, payload: { mediaType: "text/javascript", size: 21955 } },
+    },
+  }
+  const face = newestScreenOf(page as never)!
+  assert.equal(face.block, manifest, "the manifest is the screen")
+  assert.equal(face.package, true)
+  assert.equal(face.label, "index.html")
+})
+
+test("a dispatched action's args resolve in the card's one binding language", () => {
+  // THE LIVE CALL, verbatim: the button carried args {"genre":
+  // "${data.genre}"} — the exact prior every other card property teaches —
+  // and the surface shipped the literal dollar-strings to the tool.
+  const act = actAt(
+    {
+      id: "go",
+      type: "button",
+      label: "Create",
+      action: { name: "create", call: "make_game", args: { genre: "${data.genre}", nested: { style: "${data.style}" }, mode: "voxel" } },
+    } as never,
+    true,
+    "go",
+    { genre: "sandbox", style: "lowpoly" },
+  )!
+  assert.equal(act.call, "make_game")
+  assert.deepEqual(act.args, { genre: "sandbox", nested: { style: "lowpoly" }, mode: "voxel" })
+})
+
+test("an echoed package projection reads as the pin of its manifest", () => {
+  const manifest = `sha256:${"4".repeat(64)}`
+  const echoed = readMessage(`Launching the updated game:\n\n[screen package ${manifest} — entry index.html: index.html at=sha256:aa]`)
+  assert.deepEqual(echoed.segments, [
+    { kind: "text", text: "Launching the updated game:" },
+    { kind: "pin", block: manifest },
+  ])
 })

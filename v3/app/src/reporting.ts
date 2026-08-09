@@ -9,7 +9,7 @@
  */
 import type { BerryApi, HeadPage } from "./api.ts"
 import { type JsonValue, isObject } from "./json.ts"
-import { type Display, reportedScreens, undrawnOf } from "./undrawn.ts"
+import { type Display, reportedFaultKeys, reportedScreens, undrawnOf } from "./undrawn.ts"
 
 export type Reporter = Readonly<{
   /** Screens whose report already stands on the record, per the last page. */
@@ -25,12 +25,16 @@ export const makeReporter = (api: BerryApi, display: Display): Reporter => {
   /** The send-to-landing guard; the record is the durable memory. */
   const inFlight = new Set<string>()
   let said: ReadonlySet<string> = new Set()
+  /** Fault content already landed, refreshed from every page read: the
+   * record is the one memory every surface shares. */
+  let saidFaults: ReadonlySet<string> = new Set()
   return {
     get said() {
       return said
     },
     reportUndrawn: (page) => {
       said = reportedScreens(page)
+      saidFaults = reportedFaultKeys(page)
       for (const undrawn of undrawnOf(page, display)) {
         if (said.has(undrawn.block) || inFlight.has(undrawn.block)) continue
         inFlight.add(undrawn.block)
@@ -54,7 +58,9 @@ export const makeReporter = (api: BerryApi, display: Display): Reporter => {
       // the author diagnosed from half the evidence.
       const enriched = enrichPageFault(fault, isPackage)
       const key = `${block}:${JSON.stringify(enriched)}`
-      if (inFlight.has(key)) return
+      // The record first, the session second: a fault another surface
+      // already landed is zero new information here.
+      if (saidFaults.has(key) || inFlight.has(key)) return
       inFlight.add(key)
       void api.report(head, block, enriched as never).catch(() => inFlight.delete(key))
     },

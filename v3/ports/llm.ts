@@ -35,7 +35,19 @@ export type LlmPart =
  * tool_call/tool_result identity. Berry BlockIds supply wire correlation. */
 export type LlmMessage =
   | Readonly<{ role: "system" | "user" | "assistant"; parts: readonly LlmPart[] }>
-  | Readonly<{ role: "tool_call"; call: BlockId; tool: ToolName; input: JsonValue }>
+  | Readonly<{
+      role: "tool_call"
+      call: BlockId
+      tool: ToolName
+      input: JsonValue
+      /** The provider's continuation state for the pass that emitted this
+       * call, riding back so the adapter can hand it to the provider with
+       * the reconstructed batch. Opaque above the adapter, runtime-only:
+       * Machine carries it between the passes of one turn and no block
+       * ever holds it. Absent is lawful — a restart forgets it and the
+       * model re-derives, which is exactly the pre-carry world. */
+      carry?: JsonValue
+    }>
   | Readonly<{
       role: "tool_result"
       call: BlockId
@@ -68,28 +80,26 @@ export type LlmEvent =
   | Readonly<{ kind: "text"; delta: string }>
   | Readonly<{ kind: "tool_call"; tool: string; input: JsonValue }>
   | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
-  /** The adapter's own copy of everything it emitted as text this pass,
-   * yielded once when the stream ends. The fold's text MUST equal it: the
-   * adapter is the boundary that owns the provider's output, and every hop
-   * after it is a projection that can only lose. A live tape settled a
-   * greeting without its first word and no layer could say which hop ate
-   * it — with this, the fold repairs what it can prove is missing and
-   * reports what it cannot. */
   /** The pass is composing a tool call's ARGUMENTS: bytes are arriving
    * that will never be text and never be words on a screen. Without this
    * a model writing a file into a call looks exactly like a hung
    * connection — the one channel a surface could see stays silent for as
    * long as the file takes. */
   | Readonly<{ kind: "drafting"; characters: number }>
-  /** The adapter's own accounting broke: what it received from the
-   * provider is not what it handed on. Never durable and never fatal —
-   * the pass keeps its words — but text that vanishes silently is the
-   * worst failure this layer can have, so it is said out loud. */
   /** The model's own reasoning channel. Transient by nature and NEVER
    * durable: no block carries it. It exists so a pass that thinks for
    * minutes before writing a word can say so — a surface that cannot tell
    * thinking from hanging shows the same spinner for both. */
   | Readonly<{ kind: "reasoning"; delta: string }>
+  /** The provider's continuation state for THIS pass, yielded once when
+   * the stream ends and only when the pass emitted calls. Interleaved
+   * models put their plan on the reasoning channel and the wire contract
+   * says: hand it back with the batch, unmodified, or the continuation
+   * starts lobotomized — a live tape paid 26k re-derived reasoning tokens
+   * and a self-contradicting turn for its absence. Opaque above the
+   * adapter, and NEVER durable: Machine carries it between the passes of
+   * one turn in runtime memory only. */
+  | Readonly<{ kind: "carry"; value: JsonValue }>
 
 export interface Llm {
   generate(config: LlmConfig, context: LlmContext, signal: AbortSignal): AsyncIterable<LlmEvent>

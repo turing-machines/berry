@@ -6,7 +6,6 @@ import path from 'node:path'
 const input = await readInput()
 if (typeof input.old !== 'string' || input.old.length === 0) fail('old is required and must be exact existing text')
 if (typeof input.new !== 'string') fail('new is required; an empty string deletes the match')
-if (input.old === input.new) fail('old and new are identical')
 const file = pathOf(input.file)
 let text
 try { text = await fs.readFile(file, 'utf8') } catch (error) { fail(error?.code === 'ENOENT' ? 'file does not exist' : String(error?.message ?? error)) }
@@ -39,6 +38,14 @@ if (count === 0) {
   const hint = suggestions.length === 0 ? '' : `; nearest lines: ${suggestions.map((row) => `${row.index + 1}\t${row.line}`).join(' | ')}`
   fail(`old text does not match the file${hint}`)
 }
+// old equal to new is an ASSERTION, not a mistake: "replace X with X"
+// asks whether X stands, and the truthful answer is the numbered snippet
+// proving it — nothing changes, nothing faults. Refusing it sent a live
+// model into a shell detour to verify what this answer states directly.
+if (input.old === input.new) {
+  const first = indices.length > 0 ? text.slice(0, indices[0]).split('\n').length : windows[0] + 1
+  respond(text, first, 0)
+}
 if (count > 1 && input.all !== true) {
   const rows = indices.length > 0
     ? indices.slice(0, 10).map((index) => text.slice(0, index).split('\n').length)
@@ -64,7 +71,7 @@ if (indices.length > 0) {
   updated = output.join('\n')
   first = windows[0] + 1
 }
-if (updated === text) fail('the edit changes nothing')
+if (updated === text) respond(text, first, 0)
 if (input.file.endsWith('.py')) {
   const syntax = (source) => spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), sys.argv[1], "exec")', input.file], { input: source, encoding: 'utf8' })
   const before = syntax(text)
@@ -72,11 +79,19 @@ if (input.file.endsWith('.py')) {
   if (before.status === 0 && after.status !== 0) fail(`edit introduces a Python syntax error; file was not changed: ${String(after.stderr ?? '').trim()}`)
 }
 await fs.writeFile(file, updated, 'utf8')
-const outputLines = updated.split('\n')
-const lo = Math.max(0, first - 3)
-const hi = Math.min(outputLines.length, first + Math.max(1, input.new.split('\n').length) + 2)
-const snippet = outputLines.slice(lo, hi).map((line, index) => `${lo + index + 1}\t${line}`).join('\n')
-process.stdout.write(JSON.stringify({ file: input.file, replacements, match, snippet }))
+respond(updated, first, replacements)
+
+function respond(content, line, replaced) {
+  const outputLines = content.split('\n')
+  const lo = Math.max(0, line - 3)
+  const hi = Math.min(outputLines.length, line + Math.max(1, input.new.split('\n').length) + 2)
+  const snippet = outputLines.slice(lo, hi).map((row, index) => `${lo + index + 1}\t${row}`).join('\n')
+  process.stdout.write(JSON.stringify({
+    file: input.file, replacements: replaced, match, snippet,
+    ...(replaced === 0 ? { noop: true } : {}),
+  }))
+  process.exit(0)
+}
 
 async function readInput() {
   const chunks = []

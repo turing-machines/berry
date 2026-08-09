@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "arch": "node scripts/arch-check.mjs",
-    "test": "node --test --test-force-exit --test-reporter=spec \"tests/**/*.test.ts\"",
+    "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run arch && npm test",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh"

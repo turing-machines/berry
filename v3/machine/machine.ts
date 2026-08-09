@@ -275,21 +275,30 @@ export class Machine {
     // identical way while the user watched a spinner. So the fault becomes
     // ordinary input: the next pass sees what happened to the last one and
     // can take a different step.
+    // AND A FAILURE THE WINDOW ITSELF DETERMINES IS A REPETITION FROM THE
+    // FIRST. The silent retry absorbs a wire hiccup — but llm_no_progress
+    // is no hiccup: the stream was alive and the window is what kept it
+    // producing nothing, so the unchanged rerun ends the same way by
+    // construction. A live tape paid a second 135-second attempt to prove
+    // it (39.8k then 39.6k reasoned characters, zero output, twice).
     // The report is ordinary input, and the queue holds ONE copy of it by
     // the enqueue law: the same lesson re-told while the first waits is
     // coalesced in core, not counted here. Once it LANDS and the pass over
     // it fails again, telling again is a new fact.
-    const repeating = runtime.owed && fault !== undefined
-    if (repeating) await this.tellFault(head, fault)
+    const taught = fault !== undefined && (runtime.owed || fault.code === "llm_no_progress")
+    if (taught) await this.tellFault(head, fault, runtime.owed)
     const delay = runtime.nextDelay(this.deps.config.retryBaseMs ?? RETRY_BASE_MS, RETRY_MAX_MS)
-    this.log.warn("retry armed", { head, delayMs: delay, queued: state.inputQueue.length, continuing, ...(repeating ? { taught: fault.code } : {}) })
+    this.log.warn("retry armed", { head, delayMs: delay, queued: state.inputQueue.length, continuing, ...(taught ? { taught: fault.code } : {}) })
     runtime.arm(delay, owed, () => this.wake(head))
   }
 
   /** The failure the last attempt died on, as ordinary input: the machine
    * states what happened and the one act that can change it, and says
-   * nothing about why — it judges no prose and guesses no cause (§13). */
-  private async tellFault(head: HeadName, fault: Fault): Promise<void> {
+   * nothing about why — it judges no prose and guesses no cause (§13).
+   * The observed line is TRUE for the case that earned it: a repetition
+   * says the rerun already happened; a first window-determined failure
+   * says why no bare rerun will. */
+  private async tellFault(head: HeadName, fault: Fault, repeated: boolean): Promise<void> {
     const report = messageBlock(
       {
         role: "user",
@@ -298,8 +307,9 @@ export class Machine {
             kind: "json",
             value: {
               fault: fault as unknown as JsonValue,
-              observed:
-                "the pass before this one died without settling anything, and the machine ran the same window again with the same ending; your input is still standing unanswered",
+              observed: repeated
+                ? "the pass before this one died without settling anything, and the machine ran the same window again with the same ending; your input is still standing unanswered"
+                : "the pass before this one stayed alive without settling anything until the machine stopped it; rerunning the same window unchanged could only end the same way, so it is told here instead; your input is still standing unanswered",
               mend: "take a SMALLER first step in this pass — settle something, however partial, rather than composing the whole answer before producing a character",
             },
           },

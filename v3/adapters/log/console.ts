@@ -1,4 +1,4 @@
-import type { Level, LogRecord, Sink } from "../../ports/log.ts"
+import type { LogRecord, Sink } from "../../ports/log.ts"
 
 /**
  * Two renders of ONE record, never two logging APIs: a line a person
@@ -64,29 +64,4 @@ export class ConsoleSink implements Sink {
     return `${time} ${level} ${record.channel} ${record.msg}${fields.length > 0 ? `  ${fields}` : ""}\n`
   }
 
-}
-
-/**
- * `LOG=info,machine.step=debug,llm=trace` — the shape every operator
- * already knows from RUST_LOG. A bare token is the default level; the
- * rest are per-channel dials, and a prefix lifts everything under it.
- */
-export const parseLogDirective = (
-  directive: string | undefined,
-): Readonly<{ level?: Level; levels: Readonly<{ [channel: string]: Level }> }> => {
-  const isLevel = (word: string): word is Level =>
-    word === "error" || word === "warn" || word === "info" || word === "debug" || word === "trace"
-  const levels: { [channel: string]: Level } = {}
-  let level: Level | undefined
-  for (const part of (directive ?? "").split(",").map((one) => one.trim()).filter((one) => one !== "")) {
-    const at = part.indexOf("=")
-    if (at < 0) {
-      if (isLevel(part)) level = part
-      continue
-    }
-    const channel = part.slice(0, at).trim()
-    const named = part.slice(at + 1).trim()
-    if (channel !== "" && isLevel(named)) levels[channel] = named
-  }
-  return { ...(level !== undefined ? { level } : {}), levels }
 }

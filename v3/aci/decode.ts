@@ -1,3 +1,4 @@
+import type { JsonValue } from "../core/json.ts"
 import type { LlmEvent } from "../ports/llm.ts"
 import type { DecodedCall, DecodedOutput, DecodedPiece } from "./types.ts"
 
@@ -17,6 +18,7 @@ import type { DecodedCall, DecodedOutput, DecodedPiece } from "./types.ts"
 export const foldOutput = async (events: AsyncIterable<LlmEvent>): Promise<DecodedOutput> => {
   const pieces: DecodedPiece[] = []
   const calls: DecodedCall[] = []
+  let carry: JsonValue | undefined
   let text = ""
 
   const flushText = (): void => {
@@ -38,8 +40,11 @@ export const foldOutput = async (events: AsyncIterable<LlmEvent>): Promise<Decod
       case "tool_call":
         calls.push({ tool: event.tool, input: event.input })
         break
+      case "carry":
+        carry = event.value
+        break
     }
   }
   flushText()
-  return { pieces, calls }
+  return { pieces, calls, ...(carry !== undefined ? { carry } : {}) }
 }

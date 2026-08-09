@@ -986,20 +986,17 @@ surface is told. The parts never import the composer — the road back into
 a Step is a callback the composer passes in, so the LLM-backed tool drives
 its temporary Head without closing a cycle.
 
-THE WORDS ARE LEDGERED FROM END TO END. The adapter is the boundary that
-owns the provider's output: it transforms exactly twice (a stray reasoning
-marker scrubbed, the channel's opening newlines dropped) and keeps count of
-what it received against what it handed on. Every hop after it is a
-projection that can only lose, so the adapter ends each stream by handing
-over its own copy of the text it emitted, and the fold CHECKS ITSELF
-against that copy. Words missing at the front — the class two live tapes
-paid for, a greeting settling without its first word — are restored where
-they belong, with media and calls keeping their places; any other
-disagreement is reported and never guessed at, because a fold that invented
-an arrangement would be worse than the loss it covered. Either way the
-disagreement becomes a fault the surfaces show and the operator's terminal
-prints: text that vanishes without a word leaves every layer above it
-telling the user something the model never said.
+THE PATH FROM WIRE TO RECORD IS SHORT AND WITNESSED. The adapter is the
+boundary that owns the provider's output: it transforms exactly twice (a
+stray reasoning marker scrubbed, the channel's opening newlines dropped),
+and after it the fold is a fold and nothing else. There was briefly more —
+a ledger counting what came in against what went out, an adapter copy the
+fold checked itself against, a repair that put a missing prefix back — and
+a live tape still settled a greeting with its first word gone: every layer
+only re-derived what the previous one said, so five accounts agreed while
+the truth stayed unfalsifiable. What actually named the wire was one trace
+line printing the raw chunk. The evidence is the trace and the tape; a
+third account that can only agree is not a check.
 
 A pass that produced NOTHING is not a lawful ending on any Head. The
 callee's law — a quiescent pass without an assistant block is a fault —
@@ -1010,7 +1007,14 @@ input, or a continuation Machine itself asked for), because a retry starts
 a fresh scheduler loop and the reason cannot live in that loop's own
 variables; a Head woken with nothing owed stays quiet, whatever fails on
 it. Nothing empty ever reaches the record: the tape holds acts, not
-silences.
+silences. The first failure costs a silent delay — a wire hiccup passes; a
+SECOND failure over the same window is a repetition, and the fault becomes
+ordinary input the next pass reads, with the one act that can change it.
+One failure skips the silent rung: `llm_no_progress` is determined by the
+window itself — the stream was alive, the window kept it settling nothing —
+so an unchanged rerun ends the same way by construction, and the machine
+teaches from the first. A live tape paid a second 135-second attempt to
+name that rung.
 
 While a pass PRODUCES, the same channel reports how much it has produced —
 its words, and the bytes of a call it is writing. A model writing a file
@@ -1040,17 +1044,37 @@ and nothing of it settles.
 The adapter contains authentication, provider wire format and provider-specific
 quirks. The `llm/config` binding may select only a model admitted by composition; it
 cannot create credentials, provider access or spending authority. Core and
-Machine remain independent of provider wire formats. A provider adapter groups
-the `tool_call` blocks emitted by one pass into the provider's single assistant
-call batch and follows it with the corresponding results in call order. Berry
+Machine remain independent of provider wire formats. A provider adapter
+reconstructs each PASS as the one assistant message the provider saw the
+model produce — its text, its call batch and its continuation carry
+together, with the corresponding results following in call order. Berry
 BlockIds supply reconstructed wire correlation; provider-minted IDs remain
-transient adapter state. A configured adapter deadline measures SILENCE, not
+transient adapter state.
+
+THE CONTINUATION CARRY. A pass that emits calls is continued after they
+settle, and the wire contract for interleaved models is that the
+continuation hands back what the model reasoned, with the batch it
+reasoned it for, unmodified — or the next pass starts from the model's
+visible words alone. A live tape paid for the omission: the model
+reasoned a plan, announced an ask, emitted a probe call, and the
+continuation re-derived everything from scratch (26k reasoning tokens)
+before contradicting its own announced words. So the adapter ends a
+call-bearing stream by handing over the pass's reasoning in the
+provider's own structure as one opaque carry value; Machine keys it to
+the minted `tool_call` block ids in runtime memory — never a block, the
+tape holds acts and not one reasoning byte — and returns it on each
+call's message when the window is recomposed. The store is bounded by
+the window horizon; a restart forgets it, and absence is lawful: the
+model re-derives, which is exactly the pre-carry world. A configured adapter deadline measures SILENCE, not
 duration: every arriving chunk refreshes it, so a generation that keeps
 producing is never cut for its length, and only a provider that stops
 sending reports `llm_timeout`. A second wall bounds aliveness WITHOUT
-output — a model that reasons past it without producing a word reports the
-same fault with that cause named — because a stream can hold a connection
-open forever while settling nothing.
+output — a model that reasons past it without producing a word reports its
+OWN fault, `llm_no_progress` — because a stream can hold a connection open
+forever while settling nothing, and because the two failures are not one
+concept: silence is the wire's and may pass with a bare retry; aliveness
+without output is the window's, and the scheduler must know it will repeat
+on an unchanged window.
 
 The reasoning channel is a transient LlmEvent of its own. It never becomes
 a block and never enters the streamed preview: it moves the reported phase
@@ -2018,7 +2042,7 @@ one door where a live key would otherwise reach a terminal.
 
 | Channel | What it accounts for |
 |---|---|
-| `berry` | boot, listening, faults reaching the observer, shutdown |
+| `berry` | boot, listening, shutdown; every fault is logged at its CAUSE, once |
 | `machine.scheduler` | input arriving, wake, each Step's verdict, retries armed, interrupts |
 | `machine.step` | what a pass settled on the tape, and each call's dispatch and outcome |
 | `machine.process` | launch, detach at the budget wall, exit |

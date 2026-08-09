@@ -45,6 +45,24 @@ export const reportedScreens = (page: HeadPage): ReadonlySet<string> => {
   return said
 }
 
+/** Faults already STANDING on the record, keyed by their content: the
+ * durable memory every surface shares. A session guard lives and dies
+ * with one tab — a live tape took the same page_error twice, one delivery
+ * per surface showing the page, and the model apologized twice for one
+ * missing comma. */
+export const reportedFaultKeys = (page: HeadPage): ReadonlySet<string> => {
+  const keys = new Set<string>()
+  for (const { block } of heldRecords(page)) {
+    for (const value of spokenJson(block)) {
+      const screen = value["screen"]
+      if (value["fault"] === undefined || typeof screen !== "object" || screen === null || Array.isArray(screen)) continue
+      const named = (screen as { [key: string]: JsonValue })["block"]
+      if (typeof named === "string") keys.add(`${named}:${JSON.stringify(value["fault"])}`)
+    }
+  }
+  return keys
+}
+
 /** What a display can do, in its own words: the types it draws, the ones
  * it wires a press on, and the ones it draws children for. The display
  * states this beside the catalog it announces, so what it PROMISES and

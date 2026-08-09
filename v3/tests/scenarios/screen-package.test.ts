@@ -303,3 +303,59 @@ test("a pathless fence naming a block is a pin: the named screen shows, and noth
     cursor = block.parents[0]
   }
 })
+
+test("a lone page's relative references are told at settle, before anyone watches a broken screen", async () => {
+  // THE LIVE TAPE: the model wrote index.html and game.js to the
+  // workspace, then shipped the page ALONE as a fenced screen still
+  // pulling ./game.js. The user watched a dark screen for the whole
+  // runtime fault round-trip — while the settlement had known from the
+  // first byte that a lone file has no directory.
+  const alone = [
+    "The game:",
+    "",
+    "```html screen",
+    '<!doctype html><canvas id="c"></canvas><script src="./game.js"></script>',
+    "```",
+  ].join("\n")
+  const llm = new ScriptedLlm([
+    turn([say(alone)]),
+    turn([say("packaging it properly")], contextHas("screen_references_siblings")),
+  ])
+  const rig = makeRig(llm)
+  await rig.machine.start(testSeed())
+  await rig.machine.submit(MAIN, "ship the game")
+  await waitFor(async () => llm.remaining() === 0, 15_000)
+  await rig.machine.idle()
+
+  const path = await walkPath(rig.records, (await rig.machine.head(MAIN))!.tip)
+  const bodies: string[] = []
+  for (const entry of path) {
+    for (const part of ((entry.payload as { parts?: { kind: string; block?: string }[] }).parts ?? [])) {
+      if (part.kind !== "block" || part.block === undefined) continue
+      const referenced = await rig.machine.block(part.block as never)
+      if (referenced !== undefined) bodies.push(JSON.stringify(referenced.payload))
+    }
+  }
+  const report = bodies.find((body) => body.includes("screen_references_siblings"))
+  assert.ok(report !== undefined, "the settlement says what it knows, when it knows it")
+  assert.match(report, /"game\.js"/, "the reference that will not load, by name")
+  assert.match(report, /one PACKAGE/, "and the mending road")
+  // A page whose references are absolute or external is left in peace.
+  const clean = [
+    "```html screen",
+    '<!doctype html><script src="/blobs/sha256:aa"></script><script src="https://unpkg.com/three"></script>',
+    "```",
+  ].join("\n")
+  // No report means no second wake: the machine lawfully sleeps.
+  const quiet = new ScriptedLlm([turn([say(clean)])])
+  const calm = makeRig(quiet)
+  await calm.machine.start(testSeed())
+  await calm.machine.submit(MAIN, "ship it")
+  await waitFor(async () => quiet.remaining() === 0, 15_000)
+  await calm.machine.idle()
+  const calmPath = await walkPath(calm.records, (await calm.machine.head(MAIN))!.tip)
+  assert.ok(
+    !JSON.stringify(calmPath.map((entry) => entry.payload)).includes("screen_references_siblings"),
+    "absolute and external references are lawful on a lone page",
+  )
+})

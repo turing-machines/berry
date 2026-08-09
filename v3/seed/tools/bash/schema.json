@@ -1,5 +1,5 @@
 {
-  "description": "Run one bash command in the workspace. Returns stdout and stderr lines; a non-zero exit fails the call with the same output as diagnostics.",
+  "description": "Run one bash command in the workspace. The shell STARTS in the workspace directory — the same place the file tools' relative paths resolve against — so a file written as game.html stands here as ./game.html: address workspace files by those same relative names, never by a guessed absolute path. Returns stdout and stderr lines; a non-zero exit fails the call with the same output as diagnostics.",
   "input": {
     "type": "object",
     "properties": {

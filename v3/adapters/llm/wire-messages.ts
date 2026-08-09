@@ -5,12 +5,14 @@ import type { LlmContext, LlmPart } from "../../ports/llm.ts"
 
 /**
  * THE OUTBOUND PROJECTION: Berry context to the provider's wire, and
- * nothing else. It groups the tool_call blocks of one pass into the
- * provider's single assistant call batch, follows them with results in
- * call order, and uses Berry BlockIds as reconstructed wire correlation.
- * Split from the stream reader because the two change for different
- * reasons: this file grows when CONTEXT parts grow; the reader changes
- * when providers mutate their chunk shapes.
+ * nothing else. It reconstructs each PASS as the provider saw the model
+ * produce it — the assistant text, the call batch and the continuation
+ * carry are ONE assistant message, because that is the message the wire
+ * contract says to hand back unmodified. Results follow in call order,
+ * and Berry BlockIds supply reconstructed wire correlation. Split from
+ * the stream reader because the two change for different reasons: this
+ * file grows when CONTEXT parts grow; the reader changes when providers
+ * mutate their chunk shapes.
  */
 type WireMessage = { [k: string]: JsonValue }
 
@@ -56,29 +58,45 @@ export const wireMessages = (context: LlmContext, redact: (text: string) => stri
   for (const entry of context.system) {
     messages.push({ role: "system", content: entry })
   }
+  // One pass, one assistant message. Assistant text followed directly by
+  // calls IS one pass — the tape orders a pass's blocks adjacently — so
+  // the text is held until the flush that knows whether calls joined it.
+  let pendingText: string | undefined
   let pendingCalls: { id: string; type: "function"; function: { name: string; arguments: string } }[] = []
-  const flushCalls = (): void => {
-    if (pendingCalls.length === 0) return
-    messages.push({ role: "assistant", content: null, tool_calls: pendingCalls as unknown as JsonValue })
+  let pendingCarry: JsonValue | undefined
+  const flushAssistant = (): void => {
+    if (pendingText === undefined && pendingCalls.length === 0) return
+    const assistant: WireMessage = { role: "assistant", content: pendingText ?? null }
+    if (pendingCalls.length > 0) {
+      assistant["tool_calls"] = pendingCalls as unknown as JsonValue
+      // The carry rides only a batch: a pass without calls is never
+      // continued, and a provider handed reasoning beside no call would
+      // read it as this pass's own.
+      if (isJsonObject(pendingCarry)) {
+        for (const key of Object.keys(pendingCarry)) assistant[key] = pendingCarry[key]!
+      }
+    }
+    messages.push(assistant)
+    pendingText = undefined
     pendingCalls = []
+    pendingCarry = undefined
   }
   for (const message of context.messages) {
     switch (message.role) {
       case "system":
       case "user": {
-        flushCalls()
+        flushAssistant()
         messages.push({ role: message.role, content: message.parts.map((part) => partText(part, redact)) as unknown as JsonValue })
         break
       }
       case "assistant": {
-        flushCalls()
-        const text = message.parts
+        flushAssistant()
+        pendingText = message.parts
           .map((part) => {
             const wire = partText(part, redact)
             return isJsonObject(wire) && wire["type"] === "text" ? String(wire["text"]) : "[media]"
           })
           .join("\n")
-        messages.push({ role: "assistant", content: text })
         break
       }
       case "tool_call": {
@@ -87,10 +105,11 @@ export const wireMessages = (context: LlmContext, redact: (text: string) => stri
           type: "function",
           function: { name: message.tool, arguments: canonicalJsonText(message.input) },
         })
+        pendingCarry ??= message.carry
         break
       }
       case "tool_result": {
-        flushCalls()
+        flushAssistant()
         const media = message.media?.map((part) => partText(part, redact))
         messages.push({
           role: "tool",
@@ -104,7 +123,7 @@ export const wireMessages = (context: LlmContext, redact: (text: string) => stri
       }
     }
   }
-  flushCalls()
+  flushAssistant()
   return messages
 }
 

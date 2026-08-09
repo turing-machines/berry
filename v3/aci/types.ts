@@ -20,4 +20,8 @@ export type DecodedCall = Readonly<{
 export type DecodedOutput = Readonly<{
   pieces: readonly DecodedPiece[]
   calls: readonly DecodedCall[]
+  /** The provider's continuation state for this pass, opaque here: Machine
+   * keys it to the minted call blocks and returns it with the next window.
+   * Never durable — no block carries it (§7). */
+  carry?: JsonValue
 }>

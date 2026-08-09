@@ -14,6 +14,7 @@ import {
   decodeMessage,
 } from "../core/message.ts"
 import { LLM_CONFIG, PREFIX_NAMESPACE, WINDOW_AFTER, isToolsKey, toolNameOfKey } from "../core/binding.ts"
+import { readPackage } from "./screen-package.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { ToolName } from "../core/names.ts"
 import type { Binding, BindingView } from "../core/binding-view.ts"
@@ -277,6 +278,25 @@ export class ContextComposer {
           size: descriptor.size,
         },
       ]
+    }
+    // A PACKAGE projects as the one thing it is, in the vocabulary its
+    // author can WRITE BACK. Its raw shape — the index json plus one
+    // descriptor line per file — taught the wrong lesson: models copy what
+    // they see, and a live one, needing to revise its package, echoed that
+    // exact projection into its message text — the index, the descriptor
+    // lines — and nothing settled; the user got no game. The projection
+    // now names the manifest, its files, and the revision act.
+    if (block.type === MESSAGE_TYPE) {
+      const held = readPackage(block.payload)
+      if (held !== undefined) {
+        const files = [...held.files.entries()].map(([path, target]) => `${path} at=${target}`).join("; ")
+        return [
+          {
+            kind: "text",
+            text: `[screen package ${block.id}${held.entry === undefined ? "" : ` — entry ${held.entry}`}: ${files}. To show it again: {"screen": {"block": "${block.id}"}}. To revise it, write marked fences — path=<name> with new bytes, or path=<name> at=<block> for bytes already in the graph.]`,
+          },
+        ]
+      }
     }
     // A referenced CONTENT message projects through its ordered parts, one
     // level deep — so a landed input (and its attachment blobs) reads as

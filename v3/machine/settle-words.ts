@@ -71,6 +71,13 @@ export type SettledWords = Readonly<{
   /** Files declared with NOTHING in them and no readable source. Nothing
    * was written for these: a zero-byte page is not a page. */
   empty: readonly Readonly<{ path: string; named?: string }>[]
+  /** Relative references written into a LONE page: a screen that settled
+   * as one self-contained file has no directory, so every one of these
+   * loads nothing — by construction, knowable at settle time. A live tape
+   * shipped a game whose page pulled ./game.js and the user watched a
+   * broken screen for the whole fault round-trip the machine could have
+   * pre-empted right here. */
+  lonely: readonly string[]
 }>
 
 const utf8 = new TextEncoder()
@@ -93,6 +100,7 @@ export class SettleWords {
     const written: { path: string; text: string }[] = []
     const misdeclared: string[] = []
     const empty: { path: string; named?: string }[] = []
+    const lonely: string[] = []
     let packageAt: number | undefined
 
     const land = async (bytes: Bytes, mediaType: string): Promise<void> => {
@@ -128,6 +136,12 @@ export class SettleWords {
           if (bytes.byteLength === 0) {
             empty.push({ path: "the page", ...(run.unreadableAt === undefined ? {} : { named: run.unreadableAt }) })
             continue
+          }
+          // A lone page's relative references load nothing — there is no
+          // directory around one file. Known here, told here, instead of a
+          // broken screen and a runtime fault round-trip.
+          for (const missing of danglingReferences([{ path: "index.html", text: run.html }], new Set(["index.html"]))) {
+            if (!lonely.includes(missing.target)) lonely.push(missing.target)
           }
           await land(bytes, run.mediaType)
           continue
@@ -167,7 +181,7 @@ export class SettleWords {
     const unreadable = pieces.flatMap((piece) =>
       piece.kind === "text" ? [...unreadableInterfaces(piece.text)] : [],
     )
-    return { parts, blocks, unreadable, dangling, misdeclared, empty }
+    return { parts, blocks, unreadable, dangling, misdeclared, empty, lonely }
   }
 
   /**
@@ -217,6 +231,20 @@ export class SettleWords {
             })),
             observed: "nothing was written for them: they are not in the package, and no bytes stand behind them",
             mend: "put the bytes in the fence, or name the block that already holds them — at=sha256:<64 hex digits>, the id exactly as the machine gave it to you",
+          },
+        },
+      })
+    }
+    if (settled.lonely.length > 0) {
+      await this.tell(head, {
+        screen: { block: written },
+        fault: {
+          code: "screen_references_siblings",
+          detail: {
+            references: settled.lonely,
+            observed:
+              "this screen settled as ONE self-contained file: it has no directory, and these relative paths will load nothing",
+            mend: "ship the files as one PACKAGE — a marked fence per file with its path (```js screen path=game.js), bytes already in the graph taking their place with at=<block id>; index.html is the entry",
           },
         },
       })

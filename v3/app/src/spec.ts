@@ -12,7 +12,7 @@
  * session's.
  */
 import { type JsonValue, isObject } from "./json.ts"
-import { segmentsOf } from "./spec-binding.ts"
+import { resolve, segmentsOf } from "./spec-binding.ts"
 
 export { type JsonValue, isObject } from "./json.ts"
 
@@ -46,9 +46,15 @@ const DIGEST = /sha256:[0-9a-f]{64}/
 
 // ---------------------------------------------------------------- reading
 
-const componentOf = (value: JsonValue): Component | undefined => {
-  if (!isObject(value) || typeof value["id"] !== "string" || typeof value["type"] !== "string") return undefined
-  return value as unknown as Component
+/** A node is a component by its TYPE; the id is our addressing need, not
+ * the author's duty. A live card arrived as an HTML-shaped tree — sections
+ * and labels without ids, controls with them — and the reader dropped
+ * every unnamed node WITH ITS WHOLE SUBTREE: the user saw two inputs where
+ * four sections stood, and nothing anywhere said a thing, because the spec
+ * had read "successfully" smaller. Unnamed nodes are named here instead. */
+const componentOf = (value: JsonValue): Readonly<{ node: { [key: string]: JsonValue }; id?: string }> | undefined => {
+  if (!isObject(value) || typeof value["type"] !== "string") return undefined
+  return { node: value, ...(typeof value["id"] === "string" && value["id"] !== "" ? { id: value["id"] } : {}) }
 }
 
 /**
@@ -69,29 +75,39 @@ export const readSpec = (value: JsonValue): Spec | undefined => {
   const raw = envelope["components"]
   const listed: JsonValue[] = Array.isArray(raw) ? raw : isObject(raw) ? Object.values(raw) : []
   // The whole interface may stand under `root` with no list beside it —
-  // the nested form a model writes when it thinks of a UI as a tree, and
-  // the shape a live tape wrote when its fence had already declared what
-  // it was. Hoisting flattens it exactly as it flattens nested children.
+  // the nested tree a model writes — or BESIDE the list as a written-out
+  // object: one road, it hoists like any nested child, and an unnamed
+  // node is named like any other.
   const written = envelope["root"]
-  if (listed.length === 0 && isObject(written) && typeof written["type"] === "string") {
-    listed.push(typeof written["id"] === "string" && written["id"] !== "" ? written : { ...written, id: "root" })
-  }
+  if (isObject(written) && typeof written["type"] === "string") listed.unshift(written)
   if (listed.length === 0) return undefined
 
   const components: Component[] = []
   const seen = new Set<string>()
+  let minted = 0
+  const mint = (): string => {
+    let name: string
+    do {
+      minted += 1
+      name = `c${String(minted)}`
+    } while (seen.has(name))
+    return name
+  }
   const hoist = (entry: JsonValue): string | undefined => {
-    const component = componentOf(entry)
-    if (component === undefined || seen.has(component.id)) return component?.id
-    seen.add(component.id)
-    const children = component["children"]
+    const read = componentOf(entry)
+    if (read === undefined) return undefined
+    if (read.id !== undefined && seen.has(read.id)) return read.id
+    const id = read.id ?? mint()
+    seen.add(id)
+    const children = read.node["children"]
     const ids = Array.isArray(children)
       ? children
           .map((child) => (typeof child === "string" ? child : hoist(child)))
-          .filter((id): id is string => id !== undefined)
+          .filter((child): child is string => child !== undefined)
       : undefined
-    components.push(ids === undefined ? component : ({ ...component, children: ids } as Component))
-    return component.id
+    const component = { ...read.node, id, ...(ids === undefined ? {} : { children: ids }) } as unknown as Component
+    components.push(component)
+    return id
   }
 
   // The author's own first entry is the fallback root: hoisting pushes a
@@ -107,16 +123,6 @@ export const readSpec = (value: JsonValue): Spec | undefined => {
   const rootRaw = envelope["root"]
   let root: string | undefined
   if (typeof rootRaw === "string" && seen.has(rootRaw)) root = rootRaw
-  else if (isObject(rootRaw) && typeof rootRaw["type"] === "string") {
-    // The root WRITTEN OUT instead of named — the same charity nested
-    // children get, at the top. A live tape wrote its whole layout there,
-    // and rooting at the first leaf showed one line of a full card.
-    const named =
-      typeof rootRaw["id"] === "string" && rootRaw["id"] !== ""
-        ? rootRaw
-        : { ...rootRaw, id: seen.has("root") ? `root-${String(components.length)}` : "root" }
-    root = hoist(named as JsonValue)
-  }
   if (root === undefined) root = first ?? components[0]!.id
 
   const data = isObject(envelope["data"]) ? envelope["data"] : {}
@@ -319,13 +325,32 @@ export const actionOf = (component: Component, value: JsonValue, fallbackName: s
   }
 }
 
+/** ONE binding language everywhere on the card: a dispatched action's args
+ * resolve against the same data every other property reads. A live card
+ * wrote args: {"genre": "${data.genre}"} — the exact prior the rest of the
+ * card teaches — and the surface shipped the literal dollar-strings to the
+ * tool. A rival law by omission: args were the one property that did not
+ * bind. */
+const resolveArgs = (value: JsonValue, data: Readonly<{ [key: string]: JsonValue }>): JsonValue => {
+  const bound = resolve(value, data)
+  if (bound !== value) return bound ?? null
+  if (Array.isArray(value)) return value.map((entry) => resolveArgs(entry, data))
+  if (isObject(value)) {
+    const out: { [key: string]: JsonValue } = {}
+    for (const key of Object.keys(value)) out[key] = resolveArgs(value[key]!, data)
+    return out
+  }
+  return value
+}
+
 /**
  * The act as it TRAVELS: the control's own write laid over the whole form
  * as the card stands. A live tape paid for the difference — a submit
  * carried one typed name, and the model, reading the promise the surface
  * gives it ("everything collected so far — the whole form"), told the user
  * the untouched controls had come along too. What the surface SHOWS is
- * what the act reports.
+ * what the act reports — and the args a dispatch carries resolve against
+ * that same data, in the card's one binding language.
  */
 export const actAt = (
   component: Component,
@@ -334,5 +359,11 @@ export const actAt = (
   shown: Readonly<{ [key: string]: JsonValue }>,
 ): SpecAction | undefined => {
   const action = actionOf(component, value, fallbackName)
-  return action === undefined ? undefined : { ...action, data: { ...shown, ...action.data } }
+  if (action === undefined) return undefined
+  const data = { ...shown, ...action.data }
+  return {
+    ...action,
+    data,
+    ...(action.args !== undefined ? { args: resolveArgs(action.args, data) } : {}),
+  }
 }

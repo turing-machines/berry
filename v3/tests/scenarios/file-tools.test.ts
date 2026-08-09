@@ -26,7 +26,11 @@ test("seeded file tools write, read and edit a workspace file end to end", async
     turn([call("write_file", { file: "notes.txt", content: "alpha\nbeta\n" })]),
     turn([call("read_file", { file: "notes.txt" })], contextHas("created")),
     turn([call("edit_file", { file: "notes.txt", old: "beta", new: "gamma" })], contextHas("alpha")),
-    turn([say("edited")], contextHas("replacements")),
+    // old equal to new is an ASSERTION: ok, replacements 0, the snippet as
+    // proof. A live model asked exactly this — and the refusal it got sent
+    // it into a three-call shell detour to learn what this answer states.
+    turn([call("edit_file", { file: "notes.txt", old: "gamma", new: "gamma" })], contextHas("replacements")),
+    turn([say("edited")], contextHas("noop")),
   ])
   const rig = makeRig(llm, computer, seed)
   await rig.machine.start(seed)

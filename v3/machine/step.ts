@@ -31,6 +31,7 @@ import {
   llmProvenance,
   machineProvenance,
 } from "./types.ts"
+import { CarryStore } from "./carry.ts"
 import { Debts } from "./debts.ts"
 import { Observation } from "./observation.ts"
 import { ProcessDelivery } from "./process-delivery.ts"
@@ -92,6 +93,9 @@ const toolOf = (call: PlannedCall): string => {
 export class StepEngine implements MachineServices {
   private readonly deps: StepEngineDeps
   private readonly debts: Debts
+  /** The continuation carry between the passes of one turn (§7): runtime
+   * memory keyed by minted call ids, never a block. */
+  private readonly carries = new CarryStore()
   private readonly watcher: Observation
   private readonly delivery: ProcessDelivery
   private readonly words: SettleWords
@@ -583,7 +587,9 @@ export class StepEngine implements MachineServices {
       this.emit({ kind: "status", head: headName, status: "generating" })
       let decoded: DecodedOutput
       try {
-        const events = this.deps.llm.generate(config, composed.context, signal)
+        // The recomposed window carries each known call's continuation
+        // state back to the adapter that produced it (§7).
+        const events = this.deps.llm.generate(config, this.carries.attach(composed.context), signal)
         decoded = await foldOutput(this.watcher.watch(headName, events))
       } catch (error) {
         if (signal.aborted) return this.withdrawn(headName)
@@ -646,6 +652,12 @@ export class StepEngine implements MachineServices {
       )
       blocks.push(...admission.blocks)
       tip = admission.tip
+      if (decoded.carry !== undefined && admission.planned.length > 0) {
+        this.carries.remember(
+          admission.planned.map((call) => call.block.id),
+          decoded.carry,
+        )
+      }
       log.info("settled", () => ({
         parts: settled.parts.length,
         blocks: blocks.length,
