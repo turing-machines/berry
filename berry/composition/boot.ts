@@ -1,0 +1,128 @@
+import type { JsonValue } from "../core/json.ts"
+import type { BlockId } from "../core/codec.ts"
+import { CODEC } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import type { BindingKey, HeadName } from "../core/names.ts"
+import { bindingKeyFrom, headNameFrom } from "../core/names.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { BindingRecord } from "../core/binding.ts"
+import { readSettledBinding } from "../core/binding-view.ts"
+import type { BlockReader } from "../core/binding-view.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import { Head } from "../machine/head.ts"
+import { machineBindPair } from "../machine/systools.ts"
+import type { SeedImage } from "./seed.ts"
+
+const seedProvenance = { kind: "machine", data: { op: "seed" } }
+
+const seedMessage = (text: string): Block =>
+  BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text }] },
+    provenance: seedProvenance,
+    parents: [],
+  })
+
+type SeedEntry = Readonly<{ key: BindingKey; value?: JsonValue; content: Block }>
+
+/** Every seed entry as one immutable content message plus one ordinary
+ * binding (§19.4): content addressing makes "unchanged" a hash equality. */
+const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
+  const entries: SeedEntry[] = []
+  for (const instruction of seed.instructions) {
+    entries.push({ key: bindingKeyFrom(`prefix/${instruction.path}`), content: seedMessage(instruction.text) })
+  }
+  for (const tool of seed.tools) {
+    entries.push({ key: bindingKeyFrom(`tools/${tool.name}`), value: tool.descriptor, content: seedMessage(tool.main) })
+  }
+  return entries
+}
+
+const bindEntry = (tip: BlockId, entry: SeedEntry): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
+  const record: { [k: string]: JsonValue } = { key: entry.key, at: { block: entry.content.id } }
+  if (entry.value !== undefined) record["value"] = entry.value
+  const pair = machineBindPair(tip, "seed", record, { at: entry.content.id }, record)
+  return { blocks: [entry.content, pair.call, pair.result], tip: pair.tip }
+}
+
+/** The latest settled binding for one key, with its call's provenance
+ * kind — walked with the same one reader the fold consumes (§9.2). */
+const latestBindingFor = (
+  reader: BlockReader,
+  tip: BlockId,
+  key: BindingKey,
+): Readonly<{ record: BindingRecord; authoredBy: string }> | undefined => {
+  let cursor: BlockId | undefined = tip
+  while (cursor !== undefined) {
+    const block = reader(cursor)
+    if (block === undefined) return undefined
+    const record = readSettledBinding(block, reader)
+    if (record !== undefined && record.key === key) {
+      const message = decodeMessage(block.payload)
+      const call = message.role === "tool_result" ? reader(message.call) : undefined
+      return { record, authoredBy: call?.provenance.kind ?? "unknown" }
+    }
+    cursor = block.parents[0]
+  }
+  return undefined
+}
+
+const sameAsSeed = (record: BindingRecord, entry: SeedEntry): boolean => {
+  if (record.at === undefined || !("block" in record.at) || record.at.block !== entry.content.id) return false
+  if (entry.value === undefined) return record.value === undefined
+  try {
+    return record.value !== undefined && record.value !== null && CODEC.text(record.value) === CODEC.text(entry.value)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Boot and seed reconciliation (§19.1-5). A store with no local Heads
+ * boots one root Head from the composition-supplied identity message —
+ * imported blocks alone never suppress boot, and reopening a store with
+ * local Heads continues them and never replays boot. Boot binds through
+ * ordinary sys_bind call/result pairs with machine provenance under the
+ * same table and contracts — no privileged format. On reopening,
+ * composition adds a missing seed entry or replaces one whose latest
+ * valid binding call is still Machine-authored; an LLM-authored change
+ * or clear relinquishes ownership and is never silently reinstalled.
+ */
+export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName = headNameFrom("main")): Promise<void> => {
+  const at = await records.snapshot()
+  let anyHead = false
+  for await (const _head of records.listHeads(at)) {
+    anyHead = true
+    break
+  }
+
+  if (!anyHead) {
+    const identity = seedMessage(seed.identity)
+    const blocks: Block[] = [identity]
+    let tip: BlockId = identity.id
+    for (const entry of seedEntries(seed)) {
+      const bound = bindEntry(tip, entry)
+      blocks.push(...bound.blocks)
+      tip = bound.tip
+    }
+    await records.commit({ blocks, applyRefs: [], headChanges: [Head.create(root, tip, [])] })
+    return
+  }
+
+  const state = await records.getHead(at, root)
+  if (state === undefined || state.status !== "open") return
+  const reader: BlockReader = (id) => at.block(id)
+  const blocks: Block[] = []
+  let tip = state.tip
+  for (const entry of seedEntries(seed)) {
+    const latest = latestBindingFor(reader, state.tip, entry.key)
+    if (latest !== undefined && latest.authoredBy !== "machine") continue // relinquished (§19.4)
+    if (latest !== undefined && sameAsSeed(latest.record, entry)) continue
+    const bound = bindEntry(tip, entry)
+    blocks.push(...bound.blocks)
+    tip = bound.tip
+  }
+  if (blocks.length === 0) return
+  await records.commit({ blocks, applyRefs: [], headChanges: [new Head(state).advance(tip, 0)] })
+}

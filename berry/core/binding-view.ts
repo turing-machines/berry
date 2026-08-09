@@ -37,7 +37,7 @@ export const foldBindingView = (reader: BlockReader, tip: BlockId | undefined): 
   while (cursor !== undefined) {
     const block = reader(cursor)
     if (block === undefined) throw fault("graph_parent_unknown", { parent: cursor })
-    const record = readBindingResult(block, reader)
+    const record = readSettledBinding(block, reader)
     if (record !== undefined && !decided.has(record.key)) {
       decided.add(record.key)
       if (record.value !== null) {
@@ -55,7 +55,11 @@ export const foldBindingView = (reader: BlockReader, tip: BlockId | undefined): 
   return view
 }
 
-const readBindingResult = (block: Block, reader: BlockReader) => {
+/** The one reader of a settled sys_bind result (§9.2-3): the fold and
+ * every audit consume it, so no second mechanism can disagree. Returns
+ * undefined for anything that is not a successful result of a lawful
+ * `sys_bind` call — a `binding` field elsewhere stays inert. */
+export const readSettledBinding = (block: Block, reader: BlockReader) => {
   if (block.type !== MESSAGE_TYPE) return undefined
   const message = decodeMessage(block.payload)
   if (message.role !== "tool_result" || message.status !== "ok") return undefined
