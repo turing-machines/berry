@@ -61,9 +61,12 @@ addressing:
 
 A closure arrival lists the binding records it brought under
 `bindings`. A binding is trajectory-local and never takes effect from
-an import: `sys_read` the record for the descriptor and the
-implementation address, then re-emit that shape as your own
-`sys_bind`.
+an import: `sys_read` the record for the descriptor, and take the
+implementation from the entry's `target` — it names the block the
+source wiring actually ran. A movable name inside the record does not
+travel, so never bind an imported `code/<name>` you have not created:
+`sys_ref` the target under your own `code/<name>`, then `sys_bind`,
+in one output.
 
 Bind `address` by the ref name when the tool should follow future
 revisions; bind `address` by digest (`sha256:…`) to pin one revision

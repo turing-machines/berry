@@ -4,12 +4,14 @@ import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import { asFault, fault } from "../core/fault.ts"
 import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
-import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
+import { blobIdFromText, blockIdFromText, CODEC } from "../core/codec.ts"
 import { decodeBlobRecord, MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, encodeBundle, rootsOf } from "../core/bundle.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
-import { readSettledBinding } from "../core/binding-view.ts"
-import type { HeadName } from "../core/names.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { BindingView } from "../core/binding-view.ts"
+import { classifyKey, foldBindingView, readSettledBinding } from "../core/binding-view.ts"
+import type { BindingKey, HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
@@ -135,23 +137,64 @@ const readHeadName = (text: string): Readonly<{ head: HeadName }> | Readonly<{ f
  * standing create ritual and retyped a script it had read three times —
  * the record must cost one read, not a hunt through the chain.
  */
-const closureArrivalParts = (all: readonly Block[], fresh: readonly Block[], roots: readonly BlockId[]): JsonValue[] => {
+/** Wiring identity (§5.6): two binding records mean the same wiring when
+ * their value and address encode identically under the one canonical
+ * codec — never when their record blocks coincide, because a divergent
+ * twin of the local seed re-records identical wiring under fresh IDs. */
+const wiringText = (value: JsonValue | undefined, address: JsonValue | undefined): string =>
+  CODEC.text({ value: value ?? null, address: address ?? null })
+
+const closureArrivalParts = (
+  all: readonly Block[],
+  fresh: readonly Block[],
+  roots: readonly BlockId[],
+  standing: BindingView | undefined,
+): JsonValue[] => {
   // §9.2 semantics over the arrival's own blocks: the one settled-record
   // reader, folded in closure order — later shadows earlier, null
   // removes — over the blocks the store had not seen. A binding is
   // trajectory-local and never takes effect from an import; the listing
-  // names the evidence, never applies it.
+  // names the evidence, never applies it. It lists ADOPTABLE wiring the
+  // delivery head does not already hold: `window/after` never enters (a
+  // position on its own trajectory, not wiring — re-emitting a foreign
+  // boundary is refused at the write, §9.8), and a record whose wiring
+  // already stands identically on the head is a no-op the note must not
+  // invite — a re-imported twin of the local seed listed five standing
+  // tools on a live tape.
   const byId = new Map<string, Block>(all.map((block) => [block.id as string, block]))
-  const decided = new Map<string, string>()
+  const decided = new Map<string, Readonly<{ key: BindingKey; wiring: string; block: string; target?: string }>>()
   for (const block of fresh) {
     const record = readSettledBinding(block, (id) => byId.get(id))
     if (record === undefined) continue
     if (record.value === null) decided.delete(record.key as string)
-    else decided.set(record.key as string, block.id as string)
+    else {
+      // §8: the record's call pinned its resolution in targets — the one
+      // truth of what the source wiring ran. A movable name inside the
+      // record does not travel (refs never apply from imports), and a
+      // live machine handed only the name hunted the filesystem and
+      // rewrote a program the closure carried; the entry states the pin.
+      const message = decodeMessage(block.payload)
+      const callBlock = message.role === "tool_result" ? byId.get(message.call as string) : undefined
+      const callMessage = callBlock !== undefined && callBlock.type === MESSAGE_TYPE ? decodeMessage(callBlock.payload) : undefined
+      const target =
+        callMessage !== undefined && callMessage.role === "tool_call" && callMessage.targets !== null
+          ? callMessage.targets["address"]
+          : undefined
+      decided.set(record.key as string, {
+        key: record.key,
+        wiring: wiringText(record.value as JsonValue | undefined, record.address as unknown as JsonValue | undefined),
+        block: block.id as string,
+        ...(target === undefined ? {} : { target: target as string }),
+      })
+    }
   }
-  const bindings = [...decided.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : 1)) // canonical key order (§9.7)
-    .map(([key, record]) => ({ key, record }) as JsonValue)
+  const bindings: JsonValue[] = []
+  for (const entry of [...decided.values()].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+    if (classifyKey(entry.key).kind === "window-after") continue
+    const held = standing?.get(entry.key)
+    if (held !== undefined && wiringText(held.value as JsonValue | undefined, held.address as unknown as JsonValue | undefined) === entry.wiring) continue
+    bindings.push({ key: entry.key as string, record: entry.block, ...(entry.target === undefined ? {} : { target: entry.target }) })
+  }
   return [
     {
       kind: "json",
@@ -167,7 +210,9 @@ const closureArrivalParts = (all: readonly Block[], fresh: readonly Block[], roo
             ? ""
             : " Binding records rode inside, listed under bindings. A binding is trajectory-local " +
               "and never takes effect from an import: sys_read a record and re-emit its shape " +
-              "as your own sys_bind to adopt the wiring."),
+              "as your own sys_bind to adopt the wiring. An entry's target names the " +
+              "implementation block the source wiring ran — a movable name inside a record does " +
+              "not travel: sys_ref the target under your own name, then bind address to that name."),
       },
     },
     ...roots.map((root) => ({ kind: "block", block: root }) as JsonValue),
@@ -231,6 +276,7 @@ const readAttachment = (
 const composeSend = async (
   deps: HttpDeps,
   body: JsonValue,
+  head: HeadName,
 ): Promise<Readonly<{ value: SendComposition }> | Readonly<{ fault: JsonValue }>> => {
   if (!isJsonObject(body)) {
     return { fault: { code: "send_invalid", detail: { expected: "{ head?, text?, attachments? } | { head?, screen, event }" } } }
@@ -269,6 +315,20 @@ const composeSend = async (
       composed.add(block.id)
       blocks.push(block)
     }
+    // §5.6: the delivery head's standing view, folded once and only when
+    // a bundle actually arrives — the listing filter compares wiring
+    // against it. An unknown head filters nothing; delivery answers that
+    // separately.
+    let standing: BindingView | undefined
+    let standingFolded = false
+    const standingView = async (): Promise<BindingView | undefined> => {
+      if (!standingFolded) {
+        standingFolded = true
+        const headState = await deps.records.getHead(at, head)
+        standing = headState === undefined ? undefined : foldBindingView((id) => at.block(id), headState.tip)
+      }
+      return standing
+    }
     for (const [index, entry] of declared.entries()) {
       let attachment: ReturnType<typeof readAttachment>
       try {
@@ -297,7 +357,7 @@ const composeSend = async (
         for (const block of fresh) admit(block)
         blobs.push(...bundle.blobs)
         const roots = rootsOf(bundle.blocks)
-        parts.push(...closureArrivalParts(bundle.blocks, fresh, roots))
+        parts.push(...closureArrivalParts(bundle.blocks, fresh, roots, await standingView()))
         parents.push(...roots)
         continue
       }
@@ -371,7 +431,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const body = await readBody(req)
     const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : (ROOT_HEAD as string))
     if ("fault" in named) return json(res, 400, { fault: named.fault })
-    const composed = await composeSend(deps, body)
+    const composed = await composeSend(deps, body, named.head)
     if ("fault" in composed) return json(res, 400, { fault: composed.fault })
     const block = Block.create({
       type: MESSAGE_TYPE,
@@ -551,21 +611,23 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // imports never grow the log by what it already holds.
     const at = await deps.records.snapshot()
     const fresh = bundle.blocks.filter((block) => at.block(block.id) === undefined)
-    const notice =
-      named === undefined
-        ? undefined
-        : Block.create({
-            type: MESSAGE_TYPE,
-            // §5.6/§7.1: the one arrival-evidence composer — the same parts
-            // a send carrying a bundle attachment lands, never a second
-            // shape for the same fact.
-            payload: {
-              role: "user",
-              parts: closureArrivalParts(bundle.blocks, fresh, roots),
-            },
-            provenance: { kind: "adapter", data: { via: "http" } },
-            parents: [...roots],
-          })
+    let notice: Block | undefined
+    if (named !== undefined && !("fault" in named)) {
+      const headState = await deps.records.getHead(at, named.head)
+      const standing = headState === undefined ? undefined : foldBindingView((id) => at.block(id), headState.tip)
+      notice = Block.create({
+        type: MESSAGE_TYPE,
+        // §5.6/§7.1: the one arrival-evidence composer — the same parts
+        // a send carrying a bundle attachment lands, never a second
+        // shape for the same fact.
+        payload: {
+          role: "user",
+          parts: closureArrivalParts(bundle.blocks, fresh, roots, standing),
+        },
+        provenance: { kind: "adapter", data: { via: "http" } },
+        parents: [...roots],
+      })
+    }
     try {
       for (const entry of bundle.blobs) await deps.blobs.put(entry.bytes)
       await deps.records.commit({ blocks: notice === undefined ? fresh : [...fresh, notice], applyRefs: [], headChanges: [] })

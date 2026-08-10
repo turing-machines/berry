@@ -106,6 +106,36 @@ test("§17 Priors 2: a value-embedded address on a reserved binding key lifts to
   assert.deepEqual(inert.readings, [])
 })
 
+test("§17 Priors 2: a JSON-encoded object in a string husk reads as the object on object-demanding keys; §9.6: prefix takes no dial", () => {
+  // the live tape: a constrained emitter stringified a whole descriptor
+  // and the write refused three identical times while the model hunted
+  // its own serializer; the same output aimed the tools/* dial at a
+  // prefix key, acked ok and replaced the instruction file with "true"
+  const { root, view } = rig()
+  const descriptor = { description: "web search", input: { type: "object", properties: {}, additionalProperties: false } }
+  const husked = admitted(
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: JSON.stringify(descriptor), address: { block: root.id } }, undefined),
+  )
+  assert.deepEqual(husked.targets, { address: root.id })
+  assert.deepEqual(husked.readings, ["value_json_unhusked"])
+  // the one reading stores the canonical object, never the husk
+  const read = readBindingInput({ key: "tools/x", value: JSON.stringify(descriptor), address: { block: root.id } })
+  assert.deepEqual(read.value, descriptor)
+  // a plain string is no husk — still refused with the pointed fault
+  const plain = refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: "a string", address: { block: root.id } }, undefined))
+  assert.equal(plain.fault.code, "tool_binding_invalid")
+  // an inert key never reinterprets — the husk stays a string value
+  const inert = readBindingInput({ key: "memory/x", value: JSON.stringify(descriptor) })
+  assert.equal(typeof inert.value, "string")
+  // §9.6: a boolean on prefix is the dial vocabulary aimed at standing
+  // content — refused at the write, naming the mend
+  const dial = refused(admitSystoolCall(view, sys("sys_bind"), { key: "prefix/instructions/tools.md", value: true }, undefined))
+  assert.equal(dial.fault.code, "prefix_binding_invalid")
+  // inline text and the clear stay lawful standing-content gestures
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "prefix/note", value: "standing text" }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "prefix/note", value: null }, undefined))
+})
+
 test("§9.1 at admission: null clears alone and an empty bind refuses", () => {
   const { root, view } = rig()
   assert.equal(

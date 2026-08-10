@@ -152,6 +152,27 @@ export const readBindingInput = (
   const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
   let address = input["address"]
   let value = input["value"]
+  // §17 Priors 2 (this tape): a JSON-encoded object inside a string husk
+  // reads as the object it is — a constrained emitter stringified the
+  // whole descriptor and the write refused three identical times while
+  // the model hunted its own serializer. Only keys whose contract
+  // demands an object reinterpret; a plain string stays itself, and an
+  // inert key never reinterprets (§9.5). Unhusking precedes the lift so
+  // a husked address composes through the same readings.
+  if (typeof value === "string") {
+    const kind = classifyKey(key).kind
+    if (kind === "tool" || kind === "model-config") {
+      try {
+        const parsed = JSON.parse(value) as JsonValue
+        if (isJsonObject(parsed)) {
+          value = parsed
+          readings.push("value_json_unhusked")
+        }
+      } catch {
+        // not a husk — the string stays itself, refused by shape below
+      }
+    }
+  }
   if (address === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
     address = value // §17 Priors 2: a value-embedded address on a reserved key lifts to address
     value = undefined
@@ -282,8 +303,25 @@ const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefin
     if (isJsonObject(value) && address !== undefined) return // a user declaration: descriptor + address (§14.5)
     throw toolBindingFault(key, value, address)
   }
+  if (keyClass.kind === "prefix") {
+    // §9.6: prefix is standing content — an address, or a value
+    // projected as text. A boolean is the tools/* dial vocabulary aimed
+    // at a non-dial key: on a live tape `value: true` acked ok,
+    // projected as the literal text "true", silently replaced the
+    // machine's own instruction file and relinquished its seed
+    // ownership (§19.4).
+    if (typeof value === "boolean") {
+      throw fault("prefix_binding_invalid", {
+        key,
+        observed: `value: ${String(value)}`,
+        expected: "standing content — an address, or string/object value projected as text; there is no prefix dial",
+        mend: "to set content, bind an address or the text itself; value: null clears the key",
+      })
+    }
+    return
+  }
   if (keyClass.kind === "window-after") {
-    if (value === null || (value === undefined && address !== undefined)) return // the clear, or address-only; on-path stays projection's (§9.8)
+    if (value === null || (value === undefined && address !== undefined)) return // the clear, or address-only; ancestry refuses at the handler write (§9.8) — shape admission holds no graph
     throw fault("window_after_invalid", {
       key,
       received: ["key", ...(value !== undefined ? ["value"] : []), ...(address !== undefined ? ["address"] : [])],

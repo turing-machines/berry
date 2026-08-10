@@ -292,7 +292,23 @@ interface BlobStore {
    binding records among the blocks the store had not seen, read by the
    one §9.2 reader and folded in closure order — later shadows earlier,
    null removes — listed as key and record block in canonical key
-   order. A binding is trajectory-local (§9) and never takes effect
+   order. The listing holds ADOPTABLE wiring the delivery head does not
+   already hold, a wiring fact, never a block fact: `window/after`
+   never enters (a position on its own trajectory is not wiring, and
+   re-emitting a foreign boundary refuses at the write, §9.8), and a
+   record whose value and address encode identically — under the one
+   canonical codec — to what stands on the head is dropped, because a
+   divergent twin of the local seed re-records identical wiring under
+   fresh block IDs, and a live listing of five standing tools plus a
+   foreign boundary invited five no-op re-emissions and one wedge. Each
+   entry also states its `target` — the pin from the record's own call
+   (§8: targets carry admission's resolution, the one truth of what the
+   source wiring ran) — because a record may bind by a movable name and
+   refs never apply from imports: handed only the dangling name, a live
+   machine hunted the workspace filesystem for a program whose blob sat
+   addressable in the store, declared it absent and rewrote it from
+   scratch in a different language. A
+   binding is trajectory-local (§9) and never takes effect
    from an import, so the listing is evidence beside a re-emission
    teaching — read the record, re-emit its shape as your own sys_bind —
    because a live machine taught adoption in the abstract still reran
@@ -537,7 +553,12 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    `tool_call` and `tool_result` never project. The projection is a
    consequence of the binding, never a rewrite of the source block or
    its role — one rule that lets generated content or an imported file
-   become standing control text.
+   become standing control text. An addressless value projects as its
+   text — inline standing content — but a boolean value refuses at the
+   write (`prefix_binding_invalid`): there is no prefix dial, and the
+   dial vocabulary aimed at a prefix key once acked ok, projected the
+   literal text "true" over the machine's own instruction file and
+   relinquished its seed ownership (§19.4).
 7. Prefix and tools order by canonical key byte order; no Map iteration,
    filesystem order or adapter changes the composed ModelContext.
 8. `window/after` addresses a block on the first-parent path and
@@ -545,7 +566,15 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    or malformed address is a projection fault, never a guessed boundary.
    The call/result pair that established the current boundary is
    excluded too — setting a boundary never becomes the only visible
-   content above it.
+   content above it. The write refuses what projection could never
+   read: a live `sys_bind` of `window/after` whose pinned resolution is
+   not on the call's own first-parent ancestry faults at the handler
+   (`window_after_off_path`) — an off-path boundary faults every later
+   projection BEFORE generation, a wedge no gesture can mend, and an
+   arrival listing once handed a foreign boundary to a machine taught
+   to re-emit what it reads. A later re-ref moving a name-bound
+   boundary stays projection's fault; machine-authored pairs are
+   on-ancestry by construction.
 9. The Window is the first-parent history from the captured tip back to
    the nearer of the `window/after` boundary and a composition-fixed
    size budget; the size boundary lands only where §9.10 permits.
@@ -1333,7 +1362,12 @@ the environment, not defects to instruct away.
    at the write and again at projection, so an already-written
    descriptor heals by reading alone; a JSON-encoded address inside a
    string husk IS the address — a ref name can never begin a JSON
-   document, so the readings cannot collide.
+   document, so the readings cannot collide; a JSON-encoded object
+   inside a string husk, on a binding key whose contract demands an
+   object (`tools/*`, `model/config`), IS that object — a constrained
+   emitter stringified a whole descriptor and the write refused three
+   identical times while the model hunted its own serializer; a plain
+   string stays itself and an inert key never reinterprets.
 3. What no enumerated reading disambiguates is refused, and the refusal
    teaches a mend computed from the observed shape — an unconditional
    mend text teaches the wrong act on most firings. The refusal answers

@@ -7,6 +7,7 @@ import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, mintedHeadName, refNameFrom } from "../core/names.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
+import { classifyKey } from "../core/binding-view.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
@@ -150,7 +151,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
 
   /** §9.3-4: the successful result stores the one canonical binding; the
    * record keeps the requested address, the pin stays in targets. */
-  sys_bind: async ({ message }) => {
+  sys_bind: async ({ call, message, records }) => {
     if (typeof message.input !== "object" || message.input === null || Array.isArray(message.input)) {
       throw fault("tool_input_invalid", { expected: "a JSON object" })
     }
@@ -159,6 +160,26 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     if (read.value !== undefined) binding["value"] = read.value
     if (read.address !== undefined) {
       const requested = readAddressInput(read.address, "$.address")
+      // §9.8 at the write: an off-path boundary faults every later
+      // projection BEFORE generation — a wedge no gesture can mend, so
+      // the write refuses instead of the pass. The pin carries
+      // admission's resolution; a later re-ref moving a named boundary
+      // stays projection's fault.
+      if (classifyKey(read.key).kind === "window-after") {
+        const boundary = requirePin(message.targets, "address")
+        const at = await records.snapshot()
+        let cursor = call.parents[0]
+        while (cursor !== undefined && cursor !== boundary) {
+          cursor = (await records.getBlock(at, cursor))?.parents[0]
+        }
+        if (cursor === undefined) {
+          throw fault("window_after_off_path", {
+            boundary,
+            expected: "a block on this head's own first-parent path (§9.8)",
+            mend: "address a block from your own trajectory — an imported or foreign block can never bound your window; value: null clears the boundary",
+          })
+        }
+      }
       binding["address"] = requested.address as unknown as JsonValue
     }
     return { field: "binding", value: binding }

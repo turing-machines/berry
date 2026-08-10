@@ -294,6 +294,32 @@ const payloads = async (records: MemoryRecords, head = main): Promise<readonly J
   return chain
 }
 
+test("§9.8 the write refuses an off-path window boundary — the projection wedge is unconstructible", async () => {
+  // an arrival listing once handed a foreign trajectory's window/after
+  // to a machine taught to re-emit what it reads; bound, every later
+  // pass would fault BEFORE generation with no gesture left to mend it
+  const stray = msg({ role: "user", parts: [{ kind: "text", text: "foreign" }] })
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] }) // the rig's own genesis block
+  const { records, machine, sendUser } = await rig([
+    { events: [text("bounding"), call(0, "sys_bind", { key: "window/after", address: stray.id }), end] },
+    { events: [text("mending"), call(0, "sys_bind", { key: "window/after", address: root.id }), end] },
+    { events: [text("rested"), end] },
+  ])
+  await records.commit({ blocks: [stray], applyRefs: [], headChanges: [] })
+  await sendUser("bound the window")
+  await machine.quiesce()
+  const chain = await payloads(records)
+  const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
+  // the foreign boundary refused at the write, teaching the mend
+  const refused = results.find((r) => r["status"] === "fault")
+  assert.ok(refused !== undefined && isJsonObject(refused["fault"]))
+  assert.equal(refused["fault"]["code"], "window_after_off_path")
+  // it never settled — the same bind to the head's own history lands
+  const settled = results.find((r) => r["status"] === "ok" && isJsonObject(r["binding"]) && r["binding"]["key"] === "window/after")
+  assert.ok(settled !== undefined)
+  assert.deepEqual(settled["binding"], { key: "window/after", address: { block: root.id } })
+})
+
 const mediaPartsOf = (context: unknown): readonly JsonValue[] => {
   const window = (context as { window: readonly ({ projected?: readonly { kind: string }[] } & JsonValue)[] }).window
   return window.flatMap((entry) => (entry.projected ?? []).filter((part) => part.kind === "media")) as JsonValue[]

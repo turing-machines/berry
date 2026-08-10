@@ -544,54 +544,103 @@ test("a malformed head name answers 400 with the grammar's own fault, never a 50
   }
 })
 
-test("§5.6 the arrival evidence names the wiring it brought: settled binding records folded — later shadows earlier, null removes", async () => {
-  // the live tape: a machine taught adoption in the abstract still reran
-  // its standing create ritual and retyped a script it had read three
-  // times — the wiring must cost one read, not a hunt through the chain
+test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: fold, standing-identical drop, window/after never", async () => {
+  // the live tapes: a machine taught adoption in the abstract still
+  // reran its standing create ritual (the wiring must cost one read),
+  // and a re-imported twin of the local seed then listed five standing
+  // tools plus a foreign window boundary — no-op invitations and a gun
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const raw = new TextEncoder().encode("#!/bin/sh\necho searched")
-  const blob = await new MemoryBlobs().put(raw)
+  // §5.9: the destination commits the descriptor pre-import, so its
+  // bytes are durable in the live store; the bundle carries them anyway
+  const blob = await blobs.put(raw)
   const descriptor = Block.create({
     type: BLOB_TYPE,
     payload: { blob, mediaType: "text/plain", size: raw.byteLength },
     provenance: { kind: "machine", data: null },
     parents: [],
   })
+  const echoValue = { description: "echo", input: { type: "object", properties: {}, additionalProperties: false } }
+  const searcherValue = {
+    description: "web search",
+    input: { type: "object", properties: { q: { type: "string", description: "query" } }, required: ["q"], additionalProperties: false },
+  }
+  const goneValue = { description: "temporary", input: { type: "object", properties: {}, additionalProperties: false } }
+
+  // the source trajectory: a divergent twin — tools/echo re-records the
+  // SAME wiring the destination holds, under fresh block ids
   const base = Block.create({
     type: MESSAGE_TYPE,
     payload: { role: "user", parts: [{ kind: "text", text: "a session that built a tool" }] },
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  const searcherValue = {
-    description: "web search",
-    input: { type: "object", properties: { q: { type: "string", description: "query" } }, required: ["q"], additionalProperties: false },
-  }
-  const searcher = machineBindPair(
+  const echo = machineBindPair(
     base.id,
     "test",
-    { key: "tools/searcher", value: searcherValue, address: { block: descriptor.id } },
+    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
     { address: descriptor.id },
-    { key: "tools/searcher", value: searcherValue, address: { block: descriptor.id } },
+    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
   )
-  const goneValue = { description: "temporary", input: { type: "object", properties: {}, additionalProperties: false } }
+  // bound by a movable name — the live tape's exact shape: the record
+  // carries {ref}, the call's targets pin what the name meant there
+  const searcher = machineBindPair(
+    echo.tip,
+    "test",
+    { key: "tools/searcher", value: searcherValue, address: { ref: "code/searcher" } },
+    { address: descriptor.id },
+    { key: "tools/searcher", value: searcherValue, address: { ref: "code/searcher" } },
+  )
   const gone = machineBindPair(searcher.tip, "test", { key: "tools/gone", value: goneValue }, {}, { key: "tools/gone", value: goneValue })
   const cleared = machineBindPair(gone.tip, "test", { key: "tools/gone", value: null }, {}, { key: "tools/gone", value: null })
-  const closure = [descriptor, base, searcher.call, searcher.result, gone.call, gone.result, cleared.call, cleared.result]
+  const boundary = machineBindPair(
+    cleared.tip,
+    "test",
+    { key: "window/after", address: { block: base.id } },
+    { address: base.id },
+    { key: "window/after", address: { block: base.id } },
+  )
+  const closure = [
+    descriptor,
+    base,
+    echo.call,
+    echo.result,
+    searcher.call,
+    searcher.result,
+    gone.call,
+    gone.result,
+    cleared.call,
+    cleared.result,
+    boundary.call,
+    boundary.result,
+  ]
   const bytes = await encodeBundle(
     (id) => closure.find((block) => block.id === id),
     (id) => Promise.resolve(id === blob ? raw : undefined),
-    [cleared.result.id],
+    [boundary.result.id],
   )
 
+  // the destination: tools/echo already stands with identical wiring,
+  // recorded on its own trajectory (different record blocks)
   const root = Block.create({
     type: MESSAGE_TYPE,
     payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const local = machineBindPair(
+    root.id,
+    "seed",
+    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
+    { address: descriptor.id },
+    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
+  )
+  await records.commit({
+    blocks: [root, descriptor, local.call, local.result],
+    applyRefs: [],
+    headChanges: [Head.create(main, local.tip)],
+  })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -608,13 +657,19 @@ test("§5.6 the arrival evidence names the wiring it brought: settled binding re
     assert.ok(isJsonObject(parts[0]))
     const evidence = parts[0]["value"]
     assert.ok(isJsonObject(evidence))
-    assert.deepEqual(evidence["closure"], { blocks: 8, present: 0, roots: [cleared.result.id] })
-    // one settled record survives the fold: tools/gone was set then
-    // cleared inside the same closure — null removed it from the listing
-    assert.deepEqual(evidence["bindings"], [{ key: "tools/searcher", record: searcher.result.id }])
+    assert.deepEqual(evidence["closure"], { blocks: 12, present: 1, roots: [boundary.result.id] })
+    // exactly one entry survives: tools/gone folded away by its own
+    // null, tools/echo dropped as standing-identical wiring (the record
+    // block differs — wiring identity is the canonical value+address,
+    // never the block id), window/after never enters the listing; the
+    // entry's target states the call's pin — a movable name inside the
+    // record does not travel, and handed only the name a live machine
+    // rewrote a program whose blob sat addressable in the store
+    assert.deepEqual(evidence["bindings"], [{ key: "tools/searcher", record: searcher.result.id, target: descriptor.id }])
     // the listing is evidence beside a re-emission teaching, never an act
     assert.ok(String(evidence["note"]).includes("trajectory-local"))
     assert.ok(String(evidence["note"]).includes("re-emit"))
+    assert.ok(String(evidence["note"]).includes("target"))
     const view = await records.getHead(at, main)
     assert.ok(view !== undefined) // and no binding took effect: the head never ran a bind
 
@@ -630,7 +685,7 @@ test("§5.6 the arrival evidence names the wiring it brought: settled binding re
     assert.ok(isJsonObject(repeat.payload["parts"][0]))
     const repeatEvidence = repeat.payload["parts"][0]["value"]
     assert.ok(isJsonObject(repeatEvidence))
-    assert.deepEqual(repeatEvidence["closure"], { blocks: 8, present: 8, roots: [cleared.result.id] })
+    assert.deepEqual(repeatEvidence["closure"], { blocks: 12, present: 12, roots: [boundary.result.id] })
     assert.equal(repeatEvidence["bindings"], undefined)
   } finally {
     await http.close()
