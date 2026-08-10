@@ -20,15 +20,19 @@ export type Activity = Readonly<{
   phase: Phase
   text: string
   reasoningVolume: number
+  /** §10.10: the bytes of a call being written — a model writing a file
+   * emits no text, and the count is the one sign of life. */
+  callBytes: number
 }>
 
 export type Notice =
   | Readonly<{ kind: "status"; head: HeadName; phase: Phase }>
   | Readonly<{ kind: "delta"; head: HeadName; text: string }>
+  | Readonly<{ kind: "call"; head: HeadName; bytes: number }>
   | Readonly<{ kind: "settled"; head: HeadName; tip: BlockId }>
   | Readonly<{ kind: "fault"; head: HeadName; fault: Fault }>
 
-const IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0 }
+const IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0 }
 
 export class Observation {
   private readonly activity = new Map<HeadName, Activity>()
@@ -44,7 +48,7 @@ export class Observation {
   }
 
   begin(head: HeadName): void {
-    this.activity.set(head, { busy: true, phase: "generating", text: "", reasoningVolume: 0 })
+    this.activity.set(head, { busy: true, phase: "generating", text: "", reasoningVolume: 0, callBytes: 0 })
     this.emit({ kind: "status", head, phase: "generating" })
   }
 
@@ -61,6 +65,15 @@ export class Observation {
     if (event.kind === "reasoning") {
       this.activity.set(head, { ...current, busy: true, phase: "reasoning", reasoningVolume: event.volume })
       if (current.phase !== "reasoning") this.emit({ kind: "status", head, phase: "reasoning" })
+      return
+    }
+    if (event.kind === "call") {
+      // §10.10: a pass writing only calls emits no text — the growing
+      // byte count is its sign of life.
+      const bytes = current.callBytes + event.inputDelta.length
+      this.activity.set(head, { ...current, busy: true, phase: "generating", callBytes: bytes })
+      if (current.phase !== "generating") this.emit({ kind: "status", head, phase: "generating" })
+      this.emit({ kind: "call", head, bytes })
       return
     }
   }

@@ -1,12 +1,14 @@
 import { test } from "node:test"
+import { setTimeout as sleepMs } from "node:timers/promises"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom } from "../../core/names.ts"
+import { bindingKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
+import { runUserTool } from "../../machine/user-tools.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
@@ -218,4 +220,139 @@ test("§14.4 a program implementation takes the Computer route, ungranted here �
   assert.ok(callBlock !== undefined)
   const callMessage = decodeMessage(callBlock.payload)
   assert.ok(callMessage.role === "tool_call" && callMessage.targets === null)
+})
+
+test("§7.10 an aborted caller signal stops the callee driver before any pass, and the callee still closes", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  const implementation = msg(prompt)
+  const callBlock = msg(
+    { role: "tool_call", tool: "echo", input: { word: "hi" }, targets: { implementation: implementation.id } },
+    [root.id, implementation.id],
+  )
+  await records.commit({ blocks: [root, implementation, callBlock], applyRefs: [], headChanges: [Head.create(main, callBlock.id)] })
+  const controller = new AbortController()
+  controller.abort()
+  let stepped = 0
+  const outcome = await runUserTool({
+    records,
+    runStep: async () => {
+      stepped += 1
+      return { kind: "empty", fault: { code: "unreachable" } }
+    },
+    ownHead: main,
+    call: callBlock,
+    tool: toolNameFrom("echo"),
+    implementation: implementation.id,
+    input: { word: "hi" },
+    callerBindings: new Map(),
+    signal: controller.signal,
+  })
+  assert.equal(stepped, 0) // no pass runs past the abort — no provider spend
+  assert.ok(!outcome.ok && outcome.fault.code === "call_interrupted")
+  assert.ok(outcome.close !== undefined && outcome.close.status === "closed") // §14.12
+})
+
+class SeeingModel implements Model {
+  readonly contexts: unknown[] = []
+  private readonly passes: ModelEvent[][]
+
+  constructor(passes: ModelEvent[][]) {
+    this.passes = passes
+  }
+
+  generate(_config: ModelConfig, context: unknown): AsyncIterable<ModelEvent> {
+    this.contexts.push(context)
+    const events = this.passes.shift() ?? []
+    return (async function* () {
+      yield* events
+    })()
+  }
+}
+
+test("§14.4 a computer-routed declaration never projects without the capability — the notice teaches instead of a dead tool", async () => {
+  const program = { role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }
+  const { records } = await rig(program)
+  const blobs = new MemoryBlobs()
+  const model = new SeeingModel([[text("noted"), end]])
+  const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const s = await records.getHead(await records.snapshot(), main)
+  assert.ok(s !== undefined)
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "go" }] })
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(s).enqueue([input.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  const context = model.contexts[0] as { tools: readonly { name: string }[]; system: readonly unknown[] }
+  assert.ok(!context.tools.some((t) => t.name === "echo")) // the ungranted route is omitted (§14.4)
+  const system = JSON.stringify(context.system)
+  assert.ok(system.includes("tool_route_ungranted")) // the notice names the omission and its mend
+})
+
+test("§14.8 consecutive user tools fan out: the callees run concurrently, results settle in emission order", async () => {
+  const { records, step: unused, ...rest } = await rig(prompt)
+  void unused
+  void rest
+  class FanModel implements Model {
+    private first = true
+    started = 0
+    overlapped = false
+    private release: (() => void) | undefined
+
+    generate(): AsyncIterable<ModelEvent> {
+      if (this.first) {
+        this.first = false
+        return (async function* () {
+          yield call(0, "echo", { word: "a" })
+          yield call(1, "echo", { word: "b" })
+          yield end
+        })()
+      }
+      const self = this
+      return (async function* () {
+        self.started += 1
+        if (self.started >= 2) {
+          self.overlapped = true
+          self.release?.()
+        } else {
+          await Promise.race([
+            new Promise<void>((resolve) => {
+              self.release = resolve
+            }),
+            sleepMs(2000), // a regression fails in bounded time instead of hanging
+          ])
+        }
+        yield text("done")
+        yield end
+      })()
+    }
+  }
+  const model = new FanModel()
+  const blobs = new MemoryBlobs()
+  const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const s = await records.getHead(await records.snapshot(), main)
+  assert.ok(s !== undefined)
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "use echo twice" }] })
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(s).enqueue([input.id])] })
+  const outcome = await step.run(main)
+  assert.equal(outcome.kind, "settled")
+  assert.equal(model.overlapped, true) // the second callee began while the first still waited
+  // results land in original call order, never completion order (§14.8)
+  const at = await records.snapshot()
+  const after = await records.getHead(at, main)
+  assert.ok(after !== undefined)
+  const calls: string[] = []
+  const results: string[] = []
+  let cursor: BlockId | undefined = after.tip
+  while (cursor !== undefined) {
+    const block = at.block(cursor)
+    assert.ok(block !== undefined)
+    const message = decodeMessage(block.payload)
+    if (message.role === "tool_call") calls.unshift(block.id)
+    if (message.role === "tool_result") {
+      results.unshift(message.call)
+      assert.equal(message.status, "ok")
+    }
+    cursor = block.parents[0]
+  }
+  assert.deepEqual(results, calls)
 })

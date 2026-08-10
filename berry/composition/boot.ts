@@ -4,7 +4,7 @@ import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
 import type { BindingKey, HeadName } from "../core/names.ts"
-import { bindingKeyFrom, headNameFrom } from "../core/names.ts"
+import { bindingKeyFrom, ROOT_HEAD } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { BindingRecord } from "../core/binding.ts"
 import { readSettledBinding } from "../core/binding-view.ts"
@@ -12,6 +12,7 @@ import type { BlockReader } from "../core/binding-view.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "../machine/head.ts"
 import { machineBindPair } from "../machine/systools.ts"
+import { readLawfulBinding } from "../machine/admission.ts"
 import type { SeedImage } from "./seed.ts"
 
 const seedProvenance = { kind: "machine", data: { op: "seed" } }
@@ -29,14 +30,25 @@ type SeedEntry = Readonly<{ key: BindingKey; value?: JsonValue; content: Block }
 /** Every seed entry as one immutable content message plus one ordinary
  * binding (§19.4): content addressing makes "unchanged" a hash equality.
  * Systools never appear here — hardware projects by default (§14.3), so
- * the seed carries only user content. */
+ * the seed carries only user content. §19.5: each entry passes the one
+ * write reading sys_bind admission uses — canonicalized the same way,
+ * refused the same way — so the seed door and the binding door cannot
+ * drift and a defective seed descriptor refuses at boot, never booting
+ * an invisible tool.
+ */
 const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
   const entries: SeedEntry[] = []
+  const admit = (key: string, value: JsonValue | undefined, content: Block): SeedEntry => {
+    const raw: { [k: string]: JsonValue } = { key, at: { block: content.id } }
+    if (value !== undefined) raw["value"] = value
+    const read = readLawfulBinding(raw)
+    return { key: read.key, ...(read.value !== undefined && read.value !== null ? { value: read.value } : {}), content }
+  }
   for (const instruction of seed.instructions) {
-    entries.push({ key: bindingKeyFrom(`prefix/${instruction.path}`), content: seedMessage(instruction.text) })
+    entries.push(admit(`prefix/${instruction.path}`, undefined, seedMessage(instruction.text)))
   }
   for (const tool of seed.tools) {
-    entries.push({ key: bindingKeyFrom(`tools/${tool.name}`), value: tool.descriptor, content: seedMessage(tool.main) })
+    entries.push(admit(`tools/${tool.name}`, tool.descriptor, seedMessage(tool.main)))
   }
   return entries
 }
@@ -91,7 +103,7 @@ const sameAsSeed = (record: BindingRecord, entry: SeedEntry): boolean => {
  * valid binding call is still Machine-authored; a Model-authored change
  * or clear relinquishes ownership and is never silently reinstalled.
  */
-export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName = headNameFrom("main")): Promise<void> => {
+export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName = ROOT_HEAD): Promise<void> => {
   const at = await records.snapshot()
   let anyHead = false
   for await (const _head of records.listHeads(at)) {

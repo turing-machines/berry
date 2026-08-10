@@ -56,7 +56,7 @@ export const settledPayload = (call: BlockId, outcome: HandlerOutcome): JsonValu
     ? { role: "tool_result", call, status: "indeterminate", fault: outcome.indeterminate as unknown as JsonValue }
     : { role: "tool_result", call, status: "ok", [outcome.field]: outcome.value }
 
-const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
+export const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
 
 export const requirePin = (targets: ToolTargets, field: string): BlockId => {
   const pin = targets[field]

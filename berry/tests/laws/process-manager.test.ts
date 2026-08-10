@@ -239,3 +239,26 @@ test("§11.4 a drain that ends without exit records lost", async () => {
   assert.ok(isJsonObject(payload))
   assert.equal(payload["event"], "lost")
 })
+
+test("§6.7/§14.12 delivery to a closed head lands as unattached evidence and asks the orphan to stop — nothing is silently lost", async () => {
+  const { records, commits, computer, manager, call, queue, until } = await rig({ bridge: true })
+  await manager.launch(main, call.id, utf8.encode("#!/bin/fake"), [])
+  // the owner closes under the live session
+  const state = await records.getHead(await records.snapshot(), main)
+  assert.ok(state !== undefined)
+  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(state).advance(state.tip, 0, [], true)] })
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("orphan frame\n") })
+  // the frame's record still commits — evidence parented to its call, no enqueue
+  await until(async () =>
+    commits.some((c) =>
+      c.headChanges.length === 0 &&
+      c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && JSON.stringify(b.payload).includes("orphan frame")),
+    ),
+  )
+  assert.deepEqual(await queue(), []) // the closed head’s queue never gained an entry
+  // the orphaned process was asked to stop; its exit record lands the same way
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await until(async () =>
+    commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")),
+  )
+})

@@ -66,7 +66,6 @@ export const run = async (): Promise<void> => {
     blobs,
     computer: new HostComputer({ workspace: join(dir, ".berry", "workspace") }), // everything machine-lived stays under .berry
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
-    graceMs: 2000,
     wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block
@@ -94,9 +93,31 @@ export const run = async (): Promise<void> => {
   await machine.start()
 
   const port = Number(process.env["PORT"] ?? 4400)
-  const http = await startHttp({ records, blobs, machine, port, log: hub.channel("server.http") })
+  const origins = process.env["BERRY_ORIGINS"]
+  const http = await startHttp({
+    records,
+    blobs,
+    machine,
+    port,
+    redact: redactor, // §12.2: scrubbed at the door
+    ...(origins === undefined ? {} : { allowedOrigins: origins.split(",") }),
+    log: hub.channel("server.http"),
+  })
   berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)
+
+  // §18.3 shutdown: the door closes, children end under the lifetime
+  // signal, the log releases its lock — the record needs nothing said;
+  // boot recovery is the other half of this gesture.
+  const shutdown = async (signalName: string): Promise<void> => {
+    berryLog.info("shutdown", { signal: signalName })
+    await http.close().catch(() => undefined)
+    manager.shutdown()
+    await records.close().catch(() => undefined)
+    process.exit(0)
+  }
+  process.once("SIGINT", () => void shutdown("SIGINT"))
+  process.once("SIGTERM", () => void shutdown("SIGTERM"))
 }
 
 if (process.argv[1]?.endsWith("main.ts")) {

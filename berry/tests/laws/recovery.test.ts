@@ -171,7 +171,7 @@ test("§11.13 a session the record shows launched without a terminal receives on
 
   const woken: string[] = []
   const manager = new ProcessManager({ records, blobs, computer: new DeadComputer(), wake: (h) => woken.push(h) })
-  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main)
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main, { scanLost: true })
 
   const at = await records.snapshot()
   const queue = (await state()).inputQueue
@@ -182,7 +182,7 @@ test("§11.13 a session the record shows launched without a terminal receives on
   assert.ok(woken.includes(main))
 
   // idempotent: the lost record is the session's terminal record
-  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main)
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main, { scanLost: true })
   assert.equal((await state()).inputQueue.length, 2)
 })
 

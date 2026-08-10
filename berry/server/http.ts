@@ -8,11 +8,12 @@ import { blockIdFromText } from "../core/codec.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeBundle, encodeBundle, rootsOf } from "../core/bundle.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
-import { headNameFrom } from "../core/names.ts"
+import type { HeadName } from "../core/names.ts"
+import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Log } from "../ports/log.ts"
-import { SILENT } from "../ports/log.ts"
+import type { Log, Redactor } from "../ports/log.ts"
+import { redactJson, SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
 
 /**
@@ -27,10 +28,31 @@ export type HttpDeps = Readonly<{
   blobs: BlobStore
   machine: Machine
   port: number
+  /** Browser origins granted beside the loopback ones; the door refuses
+   * every other cross-origin page whole — reads and writes alike. */
+  allowedOrigins?: readonly string[]
+  /** §12.2/§18.2: the door's scrub — external input is redacted before
+   * it becomes an immutable block; unwired, input lands as sent. */
+  redact?: Redactor
   /** §18.3: the `server.http` channel — method, path, status, ms;
    * unwired says nothing. */
   log?: Log
 }>
+
+/** §12/§18.1: the server binds loopback-only, and a browser page speaks
+ * here only from a loopback origin or one composition granted — any
+ * other page reads nothing and injects nothing. A request without an
+ * Origin header is not a browser cross-origin context. */
+const originAllowed = (origin: string | undefined, granted: readonly string[]): boolean => {
+  if (origin === undefined) return true
+  try {
+    const host = new URL(origin).hostname
+    if (host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]") return true
+  } catch {
+    return false
+  }
+  return granted.includes(origin)
+}
 
 /** §12.2: the door's scrub — a page report larger than this refuses
  * rather than half-lands. */
@@ -58,6 +80,16 @@ const readBlockId = (text: string | null): BlockId | undefined => {
     return blockIdFromText(text)
   } catch {
     return undefined
+  }
+}
+
+/** A malformed head name is the caller's defect, answered 400 with the
+ * name grammar's own fault — never a thrown 500. */
+const readHeadName = (text: string): Readonly<{ head: HeadName }> | Readonly<{ fault: JsonValue }> => {
+  try {
+    return { head: headNameFrom(text) }
+  } catch (error) {
+    return { fault: asFault(error, "head_name_invalid") as unknown as JsonValue }
   }
 }
 
@@ -100,13 +132,28 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
     res.on("finish", () => {
       log.info("request", { method: req.method ?? "", path: (req.url ?? "/").split("?")[0], status: res.statusCode, ms: Date.now() - startedAt })
     })
-    // The surface is cross-origin by construction (the app dev server owns
-    // its own port); this door grants no authority, so origin narrows
-    // nothing — every response says so once, here.
-    res.setHeader("access-control-allow-origin", "*")
+    // The surface is cross-origin by construction (the app dev server
+    // owns its own port), but only for pages of this host: the door
+    // reflects an allowed origin and refuses the rest whole — CORS `*`
+    // on an ingress door let any web page drive the machine.
+    const origin = req.headers.origin
+    const allowed = originAllowed(origin, deps.allowedOrigins ?? [])
+    if (origin !== undefined && allowed) {
+      res.setHeader("access-control-allow-origin", origin)
+      res.setHeader("vary", "origin")
+    }
     if (req.method === "OPTIONS") {
-      res.writeHead(204, { "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" })
+      res.writeHead(allowed ? 204 : 403, { "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" })
       res.end()
+      return
+    }
+    if (!allowed) {
+      json(res, 403, {
+        fault: {
+          code: "origin_forbidden",
+          detail: { origin: (origin ?? "").slice(0, 120), mend: "serve the page from this host, or grant the origin at composition" },
+        },
+      })
       return
     }
     void handle(deps, req, res).catch((error) => json(res, 500, { fault: asFault(error, "server_failed") as unknown as JsonValue }))
@@ -126,18 +173,21 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
 
   if (route === "POST /send") {
     const body = await readBody(req)
-    const head = headNameFrom(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : "main")
+    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : (ROOT_HEAD as string))
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
     const payload = await sendPayload(deps, body)
     if ("fault" in payload) return json(res, 400, { fault: payload.fault })
     const block = Block.create({
       type: MESSAGE_TYPE,
-      payload: payload.value,
+      // §12.2/§18.2: scrubbed at the door — external input becomes an
+      // immutable block only after the composition redactor walked it.
+      payload: redactJson(deps.redact, payload.value),
       provenance: { kind: "adapter", data: { via: "http" } },
       parents: [],
     })
     await deps.records.commit({ blocks: [block], applyRefs: [], headChanges: [] })
-    await deps.machine.send(head, { block: block.id })
-    return json(res, 202, { block: block.id, head })
+    await deps.machine.send(named.head, { block: block.id })
+    return json(res, 202, { block: block.id, head: named.head })
   }
 
   // §10.6: byte egress — one addressed block as its stored value.
@@ -229,13 +279,26 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     return json(res, 200, { roots: [...rootsOf(bundle.blocks)] })
   }
 
+  // §10.8: a surface announces what it is and can render — a runtime
+  // register, never a record; restart forgets and surfaces re-announce.
+  if (route === "POST /surface") {
+    const body = await readBody(req)
+    if (!isJsonObject(body) || typeof body["surface"] !== "string" || typeof body["statement"] !== "string" || body["surface"].length === 0) {
+      return json(res, 400, { fault: { code: "surface_invalid", detail: { expected: "{ surface, statement }" } } })
+    }
+    deps.machine.announceSurface(body["surface"], body["statement"])
+    return json(res, 202, { surface: body["surface"] })
+  }
+
   if (route === "POST /interrupt") {
     const body = await readBody(req)
     if (!isJsonObject(body) || typeof body["head"] !== "string") {
       return json(res, 400, { fault: { code: "interrupt_invalid", detail: { expected: "{ head }" } } })
     }
-    await deps.machine.interrupt(headNameFrom(body["head"]))
-    return json(res, 202, { head: body["head"] })
+    const named = readHeadName(body["head"])
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    await deps.machine.interrupt(named.head)
+    return json(res, 202, { head: named.head })
   }
 
   if (route === "GET /heads") {
@@ -248,7 +311,9 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   }
 
   if (route === "GET /record") {
-    const name = headNameFrom(url.searchParams.get("head") ?? "main")
+    const named = readHeadName(url.searchParams.get("head") ?? (ROOT_HEAD as string))
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    const name = named.head
     const at = await deps.records.snapshot()
     const state = await deps.records.getHead(at, name)
     if (state === undefined) return json(res, 404, { fault: { code: "head_unknown", detail: { head: name } } })
@@ -271,8 +336,9 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   }
 
   if (route === "GET /activity") {
-    const name = headNameFrom(url.searchParams.get("head") ?? "main")
-    return json(res, 200, deps.machine.observation.activityOf(name) as unknown as JsonValue)
+    const named = readHeadName(url.searchParams.get("head") ?? (ROOT_HEAD as string))
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    return json(res, 200, deps.machine.observation.activityOf(named.head) as unknown as JsonValue)
   }
 
   if (route === "GET /events") {

@@ -1,8 +1,9 @@
-import { mkdir, open, readFile } from "node:fs/promises"
+import { mkdir, open, readFile, realpath, unlink, writeFile } from "node:fs/promises"
 import type { FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
+import type { Fault } from "../../core/fault.ts"
 import { fault } from "../../core/fault.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { blockIdFromText } from "../../core/codec.ts"
@@ -23,22 +24,34 @@ import { gatherBlobSizes } from "./memory-records.ts"
  * fold replays it on open, so every derived index is rebuilt from the
  * canonical records and applied changes alone (§5.8). A torn final line is
  * an unfinished commit and is ignored; corruption earlier in the log is a
- * storage fault. Log format and locking are private adapter detail (§5.10).
+ * storage fault. Log format and locking are private adapter detail (§5.10):
+ * one process owns a directory through an adapter-private lock file naming
+ * this process and this resolved path — a byte-for-byte fork carries only
+ * a stale foreign claim and takes ownership cleanly, while a second
+ * process on the live directory is refused before it can interleave the
+ * log. A write failure poisons the instance: once bytes may have touched
+ * the log while the memory model cannot vouch for them, only a reopen
+ * replay is the truth — an optimistic retry would append a second commit
+ * under the same fence and corrupt the log forever.
  */
 export class FileRecords implements RecordStore {
   private model: StoreModel
   private readonly log: FileHandle
   private readonly blobs: BlobStore
+  private readonly lockPath: string
+  private broken: Fault | undefined
   private queue: Promise<void> = Promise.resolve()
 
-  private constructor(model: StoreModel, log: FileHandle, blobs: BlobStore) {
+  private constructor(model: StoreModel, log: FileHandle, blobs: BlobStore, lockPath: string) {
     this.model = model
     this.log = log
     this.blobs = blobs
+    this.lockPath = lockPath
   }
 
   static async open(dir: string, blobs: BlobStore): Promise<FileRecords> {
     await mkdir(dir, { recursive: true })
+    const lockPath = await acquireLock(dir)
     const path = join(dir, "log.ndjson")
     const text = await readFile(path, "utf8").catch(() => "")
     let model = StoreModel.empty()
@@ -57,11 +70,12 @@ export class FileRecords implements RecordStore {
       model = model.apply(commit, await gatherBlobSizes(commit.blocks, blobs))
     }
     const log = await open(path, "a")
-    return new FileRecords(model, log, blobs)
+    return new FileRecords(model, log, blobs, lockPath)
   }
 
   async close(): Promise<void> {
     await this.log.close()
+    await unlink(this.lockPath).catch(() => undefined)
   }
 
   async snapshot(): Promise<RecordSnapshot> {
@@ -86,14 +100,67 @@ export class FileRecords implements RecordStore {
 
   commit(change: RecordCommit): Promise<void> {
     const turn = this.queue.then(async () => {
+      if (this.broken !== undefined) throw fault(this.broken.code, this.broken.detail)
       const sizes = await gatherBlobSizes(change.blocks, this.blobs)
       const next = this.model.apply(change, sizes) // validate before any byte lands
-      await this.log.appendFile(encodeCommitLine(change), "utf8")
-      await this.log.datasync()
+      try {
+        await this.log.appendFile(encodeCommitLine(change), "utf8")
+        await this.log.datasync()
+      } catch (error) {
+        // §5.1: the commit's bytes may or may not have reached the log —
+        // the memory model can no longer vouch for the disk. Poisoned,
+        // not retried: a reopen replays the one truth.
+        this.broken = fault("storage_failed", {
+          cause: String(error),
+          mend: "the log write failed; reopen the store — the replay is the truth",
+        }).fault
+        throw fault(this.broken.code, this.broken.detail)
+      }
       this.model = next
     })
     this.queue = turn.catch(() => undefined)
     return turn
+  }
+}
+
+/**
+ * §5.10: the adapter-private ownership claim. The lock names this
+ * process and this resolved directory; a claim naming another directory
+ * is a fork's carried junk and a claim naming a dead process is a
+ * crash's residue — both are taken over. Only a live process on this
+ * very directory refuses.
+ */
+const acquireLock = async (dir: string): Promise<string> => {
+  const path = join(dir, "lock")
+  const resolved = await realpath(dir)
+  const claim = JSON.stringify({ pid: process.pid, dir: resolved })
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await writeFile(path, claim, { flag: "wx", flush: true })
+      return path
+    } catch {
+      const held = await readFile(path, "utf8").catch(() => "")
+      if (!lockIsStale(held, resolved)) {
+        throw fault("storage_locked", {
+          dir: resolved,
+          held: held.slice(0, 200),
+          mend: "another process owns this records directory; stop it, or copy the directory and open the copy",
+        })
+      }
+      await unlink(path).catch(() => undefined)
+    }
+  }
+  throw fault("storage_locked", { dir: resolved })
+}
+
+const lockIsStale = (held: string, resolved: string): boolean => {
+  try {
+    const parsed = JSON.parse(held) as { pid?: number; dir?: string }
+    if (parsed.dir !== resolved || typeof parsed.pid !== "number") return true
+    process.kill(parsed.pid, 0) // throws when no such process
+    return false
+  } catch {
+    return true
   }
 }
 

@@ -18,12 +18,13 @@ import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { FileBridge } from "../../adapters/computer/file-bridge.ts"
 import { LineBridge } from "../../adapters/computer/line-bridge.ts"
-import { decodeTree } from "../../machine/tree.ts"
+import { decodeTree } from "../../core/tree.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { ProcessManager } from "../../machine/process-manager.ts"
 import { COMPUTER_CAPABILITY, SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS, machineBindPair } from "../../machine/systools.ts"
+import { computerSystools } from "../../machine/computer-systools.ts"
 
 const utf8 = new TextEncoder()
 const provenance = { kind: "machine", data: null }
@@ -91,7 +92,11 @@ class FakeProcess implements Process {
     if (this.endOnClose) this.endStream()
   }
 
-  async stop(): Promise<void> {}
+  stops = 0
+
+  async stop(): Promise<void> {
+    this.stops += 1
+  }
 
   events(): AsyncIterable<ProcessEvent> {
     const self = this
@@ -179,7 +184,7 @@ const rig = async (
     model: new FakeModel(options.passes.map((pass) => [...pass])),
     config,
     table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
-    handlers: SYSTOOL_HANDLERS,
+    handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) }, // §17.3: a granted contract carries its handler
     ...(options.engine === false ? {} : { manager }),
     ...(options.budgetMs === undefined ? {} : { toolProcessBudgetMs: options.budgetMs }),
   })
@@ -432,7 +437,7 @@ test("§14.4 dispatch rechecks authority: an admitted computer route without an 
   assert.ok(isJsonObject(callPayload) && isJsonObject(callPayload["targets"]))
 })
 
-test("§11.4/§11.12 an abort cancels only the wait: the call settles cancelled, keeps parts, the process lives", async () => {
+test("§7.10/§11.11 an abort requests a stop and keeps the loose parts; the drain continues to the exit record", async () => {
   const r = await rig({ passes: runPass })
   r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\n") })
   await r.enqueueUser("use run")
@@ -446,9 +451,13 @@ test("§11.4/§11.12 an abort cancels only the wait: the call settles cancelled,
   assert.ok(message.role === "tool_result" && message.status === "cancelled")
   assert.equal(message.fault.code, "call_interrupted")
   assert.ok(message.parts !== undefined && message.parts.length === 1)
-  // The drain flipped to persistent delivery; the process was never killed.
-  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("after\n") })
-  await r.until(async () => (await r.queue()).length === 1)
+  // §7.10: the stop sequence escalates past the grace period
+  await r.until(async () => r.computer.process.stops > 0)
+  // the drain continues to its exit record — landed as evidence, never
+  // enqueued on the head whose wait was cancelled
   r.computer.process.emit({ kind: "exit", code: 0, signal: null })
-  await r.until(async () => (await r.queue()).length === 2)
+  await r.until(async () =>
+    r.commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")),
+  )
+  assert.equal((await r.queue()).length, 0)
 })

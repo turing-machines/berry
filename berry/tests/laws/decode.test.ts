@@ -19,7 +19,7 @@ test("§17 decode is a fold: text accumulates, the carry surfaces, reasoning vol
     ),
   )
   assert.equal(pass.text, "Hello")
-  assert.equal(pass.reasoningVolume, 40)
+  // reasoning stays transient (§10.10): the decoded pass carries no volume
   assert.deepEqual(pass.carry, { plan: "opaque" })
 })
 

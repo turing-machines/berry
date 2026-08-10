@@ -6,13 +6,15 @@ import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readDigestText } from "../core/codec.ts"
 import type { ToolName } from "../core/names.ts"
-import { bindingKeyFrom, headNameFrom, processIdFrom, refNameFrom } from "../core/names.ts"
+import { bindingKeyFrom, headNameFrom, isSystoolName, processIdFrom, refNameFrom } from "../core/names.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { BindingKey } from "../core/names.ts"
 import type { BindingValue } from "../core/binding.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { classifyKey } from "../core/binding-view.ts"
+import type { ModelConfig } from "../ports/model.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
+import { SYSTOOL_CONTRACTS } from "./systool-table.ts"
 import type { StepView } from "./step-view.ts"
 
 /**
@@ -102,10 +104,26 @@ const looksLikeAddress = (value: JsonValue): boolean => {
  * `at` stays the raw requested value; resolution is admission's.
  */
 export const readBindingInput = (
-  input: Readonly<{ [key: string]: JsonValue }>,
+  raw: Readonly<{ [key: string]: JsonValue }>,
 ): Readonly<{ key: BindingKey; value?: BindingValue | null; at?: JsonValue; readings: readonly string[] }> => {
-  const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
   const readings: string[] = []
+  // §17 Priors 2: sibling fields folded into the `at` object unfold to
+  // their canonical place, an outer copy winning — `at: { ref, key,
+  // value }` reads as the sibling shape with `at` reduced to its
+  // address; an `at` left empty by the unfold drops.
+  let input = raw
+  const rawAt = raw["at"]
+  if (isJsonObject(rawAt) && (rawAt["key"] !== undefined || rawAt["value"] !== undefined)) {
+    const { key: innerKey, value: innerValue, ...addressPart } = rawAt
+    const unfolded: { [k: string]: JsonValue } = { ...raw }
+    if (Object.keys(addressPart).length > 0) unfolded["at"] = addressPart as JsonValue
+    else delete unfolded["at"]
+    if (raw["key"] === undefined && innerKey !== undefined) unfolded["key"] = innerKey
+    if (raw["value"] === undefined && innerValue !== undefined) unfolded["value"] = innerValue
+    input = unfolded
+    readings.push("at_siblings_unfolded")
+  }
+  const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
   let at = input["at"]
   let value = input["value"]
   if (at === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
@@ -153,24 +171,66 @@ export const readBindingInput = (
  * pass. Inert keys never reinterpret (§9.5).
  */
 const canonicalToolValue = (key: BindingKey, value: BindingValue, readings: string[]): BindingValue => {
-  if (classifyKey(key).kind !== "tool" || !isJsonObject(value) || value["input"] === undefined) return value
-  const read = readToolInputSchema(value["input"] as JsonValue)
+  const keyClass = classifyKey(key)
+  if (keyClass.kind !== "tool" || !isJsonObject(value)) return value
+  // §17 Priors 2 at the write: a descriptor `name` equal to the derived
+  // ToolName drops; a differing one refuses — the tools/<name> suffix is
+  // the one ToolName (§14.1) and the record stores no second copy.
+  let canonical: Readonly<{ [k: string]: JsonValue }> = value
+  const declared = value["name"]
+  if (declared !== undefined) {
+    if (declared !== (keyClass.tool as string)) {
+      throw fault("tool_name_conflict", {
+        key,
+        declared: typeof declared === "string" ? declared.slice(0, 80) : typeof declared,
+        expected: "the tools/<name> suffix is the tool's one name; a descriptor carries no second copy",
+        mend: typeof declared === "string" ? `drop name from the descriptor, or bind under tools/${declared}` : "drop name from the descriptor",
+      })
+    }
+    const { name: _dropped, ...rest } = value
+    canonical = rest
+    readings.push("descriptor_name_dropped")
+  }
+  if (canonical["input"] === undefined) return canonical as BindingValue
+  const read = readToolInputSchema(canonical["input"] as JsonValue)
   if (read.defects.length > 0) {
     throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND })
   }
   readings.push(...read.readings)
-  return read.readings.length === 0 ? value : ({ ...value, input: read.schema } as BindingValue)
+  return read.readings.length === 0 ? (canonical as BindingValue) : ({ ...canonical, input: read.schema } as BindingValue)
+}
+
+/** §9.5/§10.18: the one reader of a `model/config` binding value — the
+ * write door refuses what it cannot read, and composition's resolve
+ * consumes the same reading, so the two can never disagree. */
+export const readModelConfigValue = (value: JsonValue | undefined): ModelConfig | undefined => {
+  if (!isJsonObject(value)) return undefined
+  const model = value["model"]
+  if (!isJsonObject(model) || typeof model["provider"] !== "string" || typeof model["model"] !== "string") return undefined
+  const ref = { provider: model["provider"], model: model["model"] }
+  return value["params"] !== undefined ? { model: ref, params: value["params"] as JsonValue } : { model: ref }
+}
+
+/** §19.5: the one write reading — sys_bind admission and the seed door
+ * share it, so the two doors cannot drift: a defective seed descriptor
+ * refuses at boot with the same pointed fault a live bind would earn. */
+export const readLawfulBinding = (
+  input: Readonly<{ [key: string]: JsonValue }>,
+): ReturnType<typeof readBindingInput> => {
+  const read = readBindingInput(input)
+  admitBindingShape(read.key, read.value, read.at)
+  return read
 }
 
 /**
- * §14.5 enforced at the write: a `tools/*` binding that projection would
- * forever omit refuses now, naming the mend. The rival — accept the
- * write, omit at projection, notice in context — acked "ok" over a tool
- * that runs nothing; a live machine bound a description without an
- * implementation twice, believed its tool existed, and hand-rolled a
- * four-call launch ritual per search instead of ever calling it.
+ * §14.5 enforced at the write, for every reserved key (§9.5): a binding
+ * that projection would forever omit — or brick — refuses now, naming
+ * the mend. The rival — accept the write, fault at projection — acked
+ * "ok" over a tool that runs nothing on one live tape, and over a
+ * `prefix` that stalled every later pass on another. Inert keys never
+ * validate (§9.5).
  */
-const admitToolBindingShape = (key: BindingKey, value: BindingValue | null | undefined, at: JsonValue | undefined): void => {
+const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefined, at: JsonValue | undefined): void => {
   const keyClass = classifyKey(key)
   if (keyClass.kind === "tool-malformed") {
     throw fault("tool_binding_invalid", {
@@ -178,11 +238,50 @@ const admitToolBindingShape = (key: BindingKey, value: BindingValue | null | und
       expected: "tools/<name> where <name> is a lawful ToolName: lowercase [a-z0-9_-], starting with a letter",
     })
   }
-  if (keyClass.kind !== "tool") return
-  if (value === null) return // the clear (§14.5)
-  if (typeof value === "boolean" && at === undefined) return // the systool dial (§14.3)
-  if (isJsonObject(value) && at !== undefined) return // a user declaration: descriptor + at (§14.5)
-  throw toolBindingFault(key, value, at)
+  if (keyClass.kind === "tool") {
+    if (value === null) return // the clear (§14.5)
+    if (typeof value === "boolean" && at === undefined) return // the systool dial (§14.3)
+    // §14.1: the sys_* namespace is reserved — a user declaration wearing
+    // a hardware name would change meaning the day the capability is
+    // granted (§17.4: one ToolName, one stable contract).
+    if (isSystoolName(keyClass.tool) && (value !== undefined || at !== undefined)) {
+      throw fault("tool_name_reserved", {
+        key,
+        expected: "the sys_* namespace names machine systools only; true|false dials a granted one, null clears",
+        mend: "declare the tool under another name: sys_bind(\"tools/<name>\", value: <descriptor>, at: ...)",
+      })
+    }
+    if (isJsonObject(value) && at !== undefined) return // a user declaration: descriptor + at (§14.5)
+    throw toolBindingFault(key, value, at)
+  }
+  if (keyClass.kind === "window-after") {
+    if (value === null || (value === undefined && at !== undefined)) return // the clear, or at-only; on-path stays projection's (§9.8)
+    throw fault("window_after_invalid", {
+      key,
+      received: ["key", ...(value !== undefined ? ["value"] : []), ...(at !== undefined ? ["at"] : [])],
+      expected: "an address only — the boundary carries no content (§9.5)",
+      mend: 'send sys_bind("window/after", at: "sha256:<digest>" | "<ref name>"); value: null clears the boundary',
+    })
+  }
+  if (keyClass.kind === "model-config") {
+    if (value === null) return // the clear
+    if (at !== undefined) {
+      throw fault("model_config_invalid", {
+        key,
+        received: ["key", ...(value !== undefined ? ["value"] : []), "at"],
+        expected: "one inline ModelConfig, no address — model and parameters change atomically (§9.5)",
+        mend: "send the config object as value and drop at",
+      })
+    }
+    if (readModelConfigValue(value) === undefined) {
+      throw fault("model_config_invalid", {
+        key,
+        observed: isJsonObject(value) ? Object.keys(value).sort() : typeof value,
+        expected: '{ model: { provider: string, model: string }, params?: object }',
+        mend: "re-send with model.provider and model.model as strings",
+      })
+    }
+  }
 }
 
 /**
@@ -331,7 +430,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       }
       throw error
     }
-    admitToolBindingShape(read.key, read.value, read.at)
+    admitBindingShape(read.key, read.value, read.at)
     const readings = [...read.readings]
     if (read.at === undefined) return { targets: {}, readings }
     return { targets: { at: resolveAt(view, read.at, readings) }, readings }
@@ -438,6 +537,13 @@ export const admitUserCall = (
   }
 }
 
+/** §14.1: the pinned-input fields each admitter may resolve — consumed
+ * from the contracts themselves, so an admitter and its declaration can
+ * never drift. */
+const CONTRACT_PINS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  SYSTOOL_CONTRACTS.map((c) => [c.name as string, new Set(c.pins)]),
+)
+
 export const admitSystoolCall = (
   view: StepView,
   tool: ToolName,
@@ -452,7 +558,16 @@ export const admitSystoolCall = (
     return { targets: null, fault: { code: "tool_input_invalid", detail: { expected: "a JSON object", observed: typeof input } } }
   }
   try {
-    return admit(view, input, assistant)
+    const admitted = admit(view, input, assistant)
+    if (admitted.targets !== null) {
+      const pins = CONTRACT_PINS.get(tool as string)
+      for (const field of Object.keys(admitted.targets)) {
+        if (pins === undefined || !pins.has(field)) {
+          throw fault("systool_contract_violated", { tool, field, expected: pins === undefined ? [] : [...pins] })
+        }
+      }
+    }
+    return admitted
   } catch (error) {
     return { targets: null, fault: asFault(error, "admission_failed") } // §14.6: inadmissible commits with its exact fault
   }

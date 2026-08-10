@@ -8,9 +8,10 @@ import type { HeadState } from "./head.ts"
 import { isLawfulEpoch } from "./head.ts"
 import type { RefState } from "./ref.ts"
 import { decodeRefRecord } from "./ref.ts"
+import { SYS_REF } from "./contracts.ts"
 import type { Message, ToolResult } from "./message.ts"
 import { decodeMessage } from "./message.ts"
-import { decodeBlobRecord } from "./blob.ts"
+import { decodeBlobRecord, verifyBlobRecordSize } from "./blob.ts"
 import { decodeProcessRecord } from "./process.ts"
 import { checkExposedParents } from "./graph.ts"
 
@@ -136,9 +137,7 @@ export class StoreModel {
       if (size === undefined) {
         throw fault("blob_bytes_missing", { blob: record.blob }) // §5.9: never a committed dangling reference
       }
-      if (size !== record.size) {
-        throw fault("blob_size_mismatch", { blob: record.blob, expected: size, observed: record.size }) // §3.7
-      }
+      verifyBlobRecordSize(record, size) // §3.7: the descriptor claims, the bytes decide
       return
     }
     if (block.type === PROCESS_TYPE) {
@@ -212,7 +211,7 @@ export class StoreModel {
       throw fault("ref_call_invalid", { call: message.call })
     }
     const call = decodeMessage(callBlock.payload)
-    if (call.role !== "tool_call" || (call.tool as string) !== "sys_ref" || call.targets === null) {
+    if (call.role !== "tool_call" || (call.tool as string) !== (SYS_REF as string) || call.targets === null) {
       throw fault("ref_call_invalid", { call: message.call })
     }
     if (record.block !== null && call.targets["at"] !== record.block) {

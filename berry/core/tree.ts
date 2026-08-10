@@ -1,10 +1,10 @@
-import type { JsonValue } from "../core/json.ts"
-import { isJsonObject } from "../core/json.ts"
-import { fault } from "../core/fault.ts"
-import type { BlockId } from "../core/codec.ts"
-import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
-import { decodeMessage } from "../core/message.ts"
+import type { JsonValue } from "./json.ts"
+import { isJsonObject } from "./json.ts"
+import { fault } from "./fault.ts"
+import type { BlockId } from "./codec.ts"
+import type { Block } from "./block.ts"
+import { Block as BlockClass, MESSAGE_TYPE } from "./block.ts"
+import { decodeMessage } from "./message.ts"
 
 /**
  * The tree manifest (§11.10): one `message` — one JSON part holding a

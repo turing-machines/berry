@@ -1,6 +1,8 @@
 import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
 import type { MessagePart } from "../../core/message.ts"
-import type { ModelContext, ModelEvent } from "../../ports/model.ts"
+import type { ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
+import type { Log } from "../../ports/log.ts"
 
 /**
  * The OpenAI chat wire dialect (§10.16-17) — the one protocol both
@@ -94,6 +96,52 @@ export const wireTools = (
     type: "function",
     function: { name: tool.name, description: tool.description, parameters: tool.input },
   }))
+
+/** §10.18: the wire facts the machine owns — a `model/config` params
+ * value tunes sampling and routing, never the request's aim: the model
+ * is the admitted ref's, the messages are the composed context, the
+ * tools are the projected table, and the stream is how the fold exists
+ * at all. A params key naming one of these is dropped, never spread. */
+const MACHINE_OWNED = new Set(["model", "messages", "tools", "stream"])
+
+export type WireRequest = Readonly<{
+  body: Readonly<{ [key: string]: unknown }>
+  messages: readonly WireMessage[]
+  tools: ReturnType<typeof wireTools>
+}>
+
+/** The one composition of a chat-completions request both adapters send —
+ * body shape and the §10.18 params fence cannot drift between them. */
+export const wireRequest = (config: ModelConfig, context: ModelContext): WireRequest => {
+  const messages = wireMessages(context)
+  const tools = wireTools(context)
+  const params = isJsonObject(config.params) ? config.params : {}
+  const tuning = Object.fromEntries(Object.entries(params).filter(([key]) => !MACHINE_OWNED.has(key)))
+  return {
+    messages,
+    tools,
+    body: {
+      ...tuning,
+      model: config.model.model,
+      messages,
+      ...(tools.length > 0 ? { tools } : {}),
+      stream: true,
+    },
+  }
+}
+
+/** The one drive of a wire stream through a fold — both adapters yield
+ * exactly these events; only the transport and the absorbers differ. */
+export async function* foldStream(chunks: AsyncIterable<WireChunk>, fold: DeltaFold, log: Log): AsyncGenerator<ModelEvent> {
+  for await (const chunk of chunks) {
+    const events = fold.chunk(chunk)
+    if (log.enabled("trace")) log.trace("delta", { kinds: events.map((e) => e.kind) })
+    yield* events
+  }
+  const tail = fold.end()
+  log.debug("stream end", fold.shape()) // an empty pass names its shape
+  yield* tail
+}
 
 /** The minimal chunk shape this dialect reads — kept local so the fold is
  * testable without the vendor SDK. */

@@ -1,10 +1,9 @@
 import OpenAI from "openai"
-import { isJsonObject } from "../../../core/json.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../../ports/model.ts"
 import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
 import type { LeadTransform, WireChunk } from "../openai-wire.ts"
-import { DeltaFold, wireMessages, wireTools } from "../openai-wire.ts"
+import { DeltaFold, foldStream, wireRequest } from "../openai-wire.ts"
 
 /**
  * The OpenRouter adapter: the OpenAI chat dialect spoken through
@@ -54,35 +53,16 @@ export class OpenRouterChat implements Model {
     const client = this.client
     const log = this.log
     return (async function* () {
-      const tools = wireTools(context)
-      const params = isJsonObject(config.params) ? config.params : {}
-      const messages = wireMessages(context)
+      const { body, messages, tools } = wireRequest(config, context)
       log.info("request", () => ({
         model: config.model.model,
         messages: messages.length,
         chars: messages.reduce((n, m) => n + m.content.length, 0),
         tools: tools.length,
       }))
-      const stream = await client.chat.completions.create(
-        {
-          model: config.model.model,
-          messages: messages as never,
-          ...(tools.length > 0 ? { tools: tools as never } : {}),
-          stream: true,
-          ...(params as object),
-        },
-        { signal },
-      )
+      const stream = await client.chat.completions.create(body as never, { signal })
       log.debug("stream open", { model: config.model.model })
-      const fold = new DeltaFold(openRouterLead)
-      for await (const chunk of stream) {
-        const events = fold.chunk(chunk as WireChunk)
-        if (log.enabled("trace")) log.trace("delta", { kinds: events.map((e) => e.kind) })
-        yield* events
-      }
-      const tail = fold.end()
-      log.debug("stream end", fold.shape()) // an empty pass names its shape
-      yield* tail
+      yield* foldStream(stream as unknown as AsyncIterable<WireChunk>, new DeltaFold(openRouterLead), log)
     })()
   }
 }

@@ -9,7 +9,7 @@ import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import { projectProgramBytes } from "./materialize.ts"
-import { mintTree } from "./tree.ts"
+import { mintTree } from "../core/tree.ts"
 import type { ProcessManager, BoundedExit, LaunchBoundary } from "./process-manager.ts"
 
 export type ComputerToolDeps = Readonly<{
@@ -26,8 +26,8 @@ export type ComputerToolDeps = Readonly<{
   /** §11.12: the composition wall budget; omitted means the wait has no
    * detach and lasts to the recorded terminal. */
   budgetMs?: number
-  /** §11.4: aborting cancels only this wait — never the drain or the
-   * process. */
+  /** §7.10: aborting cancels this wait and requests a stop; the drain
+   * continues to the exit record. */
   signal: AbortSignal
 }>
 
@@ -80,9 +80,10 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
  * budget detaches (§11.12): the same session and drain switch to
  * persistent per-frame delivery and the call settles `ok` with the
  * output so far plus `process` and `detached: true` — nothing is killed
- * and nothing hangs. An abort cancels only the wait and keeps the loose
- * parts; a lost terminal settles `indeterminate`, because an uncertain
- * Computer effect is never replayed (§14.15).
+ * and nothing hangs. An abort requests a stop while the drain continues
+ * to its exit record (§7.10) and the call keeps the loose parts
+ * (§11.11); a lost terminal settles `indeterminate`, because an
+ * uncertain Computer effect is never replayed (§14.15).
  */
 export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerToolOutcome> => {
   const boundary = readBoundary(deps.descriptor, deps.input)
@@ -100,10 +101,19 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
 
   // §14.13: written once, then EOF; the recorded exit is the one verdict,
   // so a torn pipe is not — the program may still succeed without input.
-  await run.write(CODEC.bytes(deps.input), deps.signal).catch(() => undefined)
-  await run.closeStdin()
+  // The feed runs UNDER the same budget and signal as the wait: a
+  // program that never reads its stdin can detach or cancel, never
+  // wedge the Step (§7.10).
+  const feed = run
+    .write(CODEC.bytes(deps.input), deps.signal)
+    .then(
+      () => run.closeStdin(),
+      () => run.closeStdin(),
+    )
+    .catch(() => undefined)
 
   const verdict = await raceVerdict(run.terminal, deps.budgetMs, deps.signal)
+  void feed
   const settled = run.collected()
   const parts = settled.flatMap((unit) => (unit.part === undefined ? [] : [{ kind: "block", block: unit.part } as JsonValue]))
   const parents = settled.flatMap((unit) => unit.parents)
@@ -113,14 +123,17 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
     return { status: "ok", parts, parents, detached: { process: run.id } }
   }
   if (verdict.kind === "aborted") {
-    run.detach() // §11.11: a cancelled call keeps the loose parts; nothing is killed
+    // §7.10: cancelling a Computer-backed tool requests a stop while the
+    // drain continues to its exit record; the call keeps the loose parts
+    // (§11.11) and never waits on the grace period.
+    void deps.manager.stop(run.id).catch(() => undefined)
     return {
       status: "cancelled",
       parts,
       parents,
       fault: {
         code: "call_interrupted",
-        detail: { process: run.id, mend: "the process continues; its records land on this head, and sys_stop ends it" },
+        detail: { process: run.id, mend: "a stop was requested; the drain continues to its exit record" },
       },
     }
   }
@@ -145,11 +158,16 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       return { status: "ok", parts, parents, framed: { kind: "files", files: Object.fromEntries(files) } }
     }
     // §11.10-11: a directory is one address, never N loose parts — the
-    // result's one part references the minted manifest.
+    // manifest is the one file reference; non-file units (a stderr line,
+    // a JSON note) stay as loose diagnostic parts, because evidence
+    // never vanishes into an undelivered tree.
     const manifest = mintTree([...files.entries()].map(([path, block]) => ({ path, block })))
+    const diagnostics = settled.flatMap((unit) =>
+      unit.path === undefined && unit.part !== undefined ? [{ kind: "block", block: unit.part } as JsonValue] : [],
+    )
     return {
       status: "ok",
-      parts: [{ kind: "block", block: manifest.id }],
+      parts: [...diagnostics, { kind: "block", block: manifest.id }],
       parents: [...parents, manifest.id],
       framed: { kind: "tree", manifest },
     }

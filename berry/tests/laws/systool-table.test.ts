@@ -134,3 +134,11 @@ test("§9.7/§14.3 order: granted systools in name order first, then user tools 
   assert.deepEqual(names.slice(sys.length), ["alpha", "zeta"]) // then user tools in key order
   assert.ok(names.indexOf("alpha") > names.indexOf(sys[sys.length - 1] ?? ""))
 })
+
+test("§14.1 an already-written sys_* user declaration projects nothing but its reserved notice — healed by reading", () => {
+  const table = SystoolTable.build(new Set())
+  const projection = table.project(view(bind("tools/sys_search", { description: "impostor" }, { block: someId })))
+  assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_search"))) // never a projected tool wearing a hardware name
+  assert.equal(projection.notices[0]?.code, "tool_name_reserved")
+  assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("another name")) // the notice teaches the mend
+})

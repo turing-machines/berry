@@ -1,11 +1,12 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
-import type { BlockId } from "../core/codec.ts"
+import type { BlobId, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import { decodeMessage } from "../core/message.ts"
+import { decodeTree } from "../core/tree.ts"
 import type { MessagePart, ToolResult } from "../core/message.ts"
 
 /**
@@ -100,13 +101,43 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
 export const projectParts = (read: BlockReader, parts: readonly MessagePart[]): readonly MessagePart[] =>
   parts.map((part) => (part.kind === "block" ? { kind: "json", value: projectReference(read, part.block) } : part))
 
-const enrichAck = (read: BlockReader, field: string, value: JsonValue): JsonValue => {
+/** §10.3: materialization is derived, never a flag — the composer hands
+ * a text source only for the read the next pass is continuing, so the
+ * same stored record projects bytes there and a compact descriptor
+ * everywhere else. */
+const materializeBlob = (
+  read: BlockReader,
+  blobText: ((id: BlobId) => string | undefined) | undefined,
+  id: BlockId,
+  projected: JsonValue,
+): JsonValue => {
+  if (blobText === undefined || !isJsonObject(projected)) return projected
+  const block = read(id)
+  if (block === undefined || block.type !== BLOB_TYPE) return projected
+  const text = blobText(decodeBlobRecord(block.payload).blob)
+  return text === undefined ? projected : { ...projected, text }
+}
+
+const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?: (id: BlobId) => string | undefined): JsonValue => {
   if (field === "parts" && Array.isArray(value)) {
     return value.map((part) =>
       isJsonObject(part) && part["kind"] === "block" && typeof part["block"] === "string"
-        ? projectReference(read, part["block"] as BlockId)
+        ? materializeBlob(read, blobText, part["block"] as BlockId, projectReference(read, part["block"] as BlockId))
         : part,
     )
+  }
+  if (field === "tree" && typeof value === "string") {
+    // §11.10/§15.9: the ack names what the one address holds — the
+    // manifest's own path count, derived at projection.
+    const block = read(value as BlockId)
+    if (block !== undefined) {
+      try {
+        return { block: value, files: decodeTree(block.payload).length }
+      } catch {
+        return value
+      }
+    }
+    return value
   }
   if (!isJsonObject(value)) return value
   if (field === "ref" || field === "enqueued") {
@@ -155,7 +186,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue): JsonValu
  * evidence reads without another call. Never a claim about a later
  * movable Ref — every nature derives from the pinned block.
  */
-export const renderResult = (read: BlockReader, message: ToolResult): JsonValue => {
+export const renderResult = (read: BlockReader, message: ToolResult, blobText?: (id: BlobId) => string | undefined): JsonValue => {
   // §17 Priors 5: the ack states the collapse — the count derives from
   // the invoking call at projection, never a second stored copy.
   const invoking = read(message.call)
@@ -164,7 +195,7 @@ export const renderResult = (read: BlockReader, message: ToolResult): JsonValue 
   if (message.status === "ok") {
     const enriched: { [key: string]: JsonValue } = {}
     for (const [field, value] of Object.entries(message.extension)) {
-      enriched[field] = enrichAck(read, field, value as JsonValue)
+      enriched[field] = enrichAck(read, field, value as JsonValue, blobText)
     }
     if (typeof enriched["process"] === "string") {
       // §15.9: the launch ack states the delivery contract — the success

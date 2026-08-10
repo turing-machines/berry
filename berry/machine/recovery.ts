@@ -1,38 +1,58 @@
 import type { JsonValue } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { asFault, isFault } from "../core/fault.ts"
+import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
+import { MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { decodeProcessRecord } from "../core/process.ts"
-import { exposedBlockIds } from "../core/graph.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import { decodeProcessId, processIdFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
-import type { HeadChange } from "../core/store-model.ts"
 import type { RecordSnapshot, RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import type { SystoolHandler } from "./systools.ts"
 import { settledPayload } from "./systools.ts"
+import type { SettledCall } from "./settlement.ts"
+import { composeCallSettlement } from "./settlement.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { resumesAtRestart, terminalChain, unfinishedCalls } from "./unfinished.ts"
 
 /**
- * Boot recovery (§14.15/§16.5/§11.13): before any pass, every open Head
- * settles its unfinished committed calls — derived from history, no
- * pending-call field — marks its reattachment-impossible sessions `lost`
- * and answers whether the tip owes a continuation. An internal systool
- * resumes through the very handler and result shape dispatch uses, so a
- * resumed call and a fresh one cannot differ; everything that may have
- * crossed a boundary terminalizes through the one terminal table. A lost
- * fence stops silently — a competing instance owns the truth (§16.2).
+ * Unfinished-call recovery (§14.15/§16.5/§11.13): before any pass, an
+ * open Head settles its unfinished committed calls — derived from
+ * history, no pending-call field — and answers whether the tip owes a
+ * continuation. Boot runs it once per Head with the lost-session scan;
+ * the runtime scheduler runs it on every loop entry (§7.9), so no
+ * committed call ever strands behind newer blocks until a restart. An
+ * internal systool resumes through the very handler and result shape
+ * dispatch uses, so a resumed call and a fresh one cannot differ; an
+ * interrupted Head terminalizes everything by the §7.9 table instead —
+ * resume is restart's law (§14.15c), never interrupt's. A lost own
+ * fence stops silently — a competing instance owns the truth (§16.2); a
+ * lost foreign fence re-reads and recomposes, because the target moving
+ * is not this Head's conflict.
  */
 export type RecoveryParts = Readonly<{
   records: RecordStore
   handlers: Readonly<{ [tool: string]: SystoolHandler }>
   manager?: ProcessManager
+  /** §7.5: a resumed delivery makes its foreign targets runnable. */
+  wake?: (head: HeadName) => void
+}>
+
+export type RecoveryMode = Readonly<{
+  /** Flavors the terminal faults (§7.9): restart, interrupt or a severed
+   * step — the caller states which event ended the call. */
+  cause?: Fault
+  /** §7.9: terminalize everything — internal systools resume only at
+   * restart (§14.15c), an interrupted call settles cancelled. */
+  terminalize?: boolean
+  /** §11.13: the lost-session scan walks the whole trajectory — boot
+   * runs it once; the runtime loop never rescans. */
+  scanLost?: boolean
 }>
 
 const provenance = { kind: "machine", data: { op: "recovery" } }
@@ -42,8 +62,14 @@ const restartCause: Fault = {
   detail: { mend: "the machine restarted before this call settled; verify any external effect before repeating" },
 }
 
-export const recoverHead = async (parts: RecoveryParts, name: HeadName): Promise<Readonly<{ continuation: boolean }>> => {
+export const recoverHead = async (
+  parts: RecoveryParts,
+  name: HeadName,
+  mode: RecoveryMode = {},
+): Promise<Readonly<{ continuation: boolean }>> => {
   const signal = new AbortController().signal
+  const cause = mode.cause ?? restartCause
+  let foreignRetries = 0
   for (;;) {
     const at = await parts.records.snapshot()
     const state = await parts.records.getHead(at, name)
@@ -53,17 +79,17 @@ export const recoverHead = async (parts: RecoveryParts, name: HeadName): Promise
     const unfinished = unfinishedCalls(read, state.tip)
     const first = unfinished[0]
     if (first === undefined) {
-      await markLostSessions(parts, at, state)
+      if (mode.scanLost === true) await markLostSessions(parts, at, state)
       return { continuation: answersModelCall(read, state.tip) }
     }
     const message = decodeMessage(first.payload)
     if (message.role !== "tool_call") return { continuation: false }
     try {
-      if (resumesAtRestart(message)) {
+      if (mode.terminalize !== true && resumesAtRestart(message)) {
         const closed = await resume(parts, state, first, message as ToolCall & { targets: ToolTargets }, signal, unfinished.slice(1), at)
         if (closed) return { continuation: false }
       } else {
-        const chain = terminalChain(read, heads, [first], state.tip, restartCause)
+        const chain = terminalChain(read, heads, mode.terminalize === true ? unfinished : [first], state.tip, cause)
         await parts.records.commit({
           blocks: chain.blocks,
           applyRefs: [],
@@ -71,15 +97,22 @@ export const recoverHead = async (parts: RecoveryParts, name: HeadName): Promise
         })
       }
     } catch (error) {
-      if (isFault(error) && error.fault.code === "head_fence_lost") return { continuation: false }
+      if (isFault(error) && error.fault.code === "head_fence_lost") {
+        const lost = isJsonObject(error.fault.detail) ? error.fault.detail["head"] : undefined
+        if (lost === undefined || lost === (name as string) || foreignRetries >= 8) return { continuation: false }
+        foreignRetries += 1
+        continue // §7.5: the foreign target moved; re-read and recompose
+      }
       throw error
     }
   }
 }
 
-/** §14.15c: the resume is dispatch's own systool settlement — same
- * handler, same payload shape, same applyRefs law, same §6.7 self-close
- * terminalization of the batch's later calls. */
+/** §14.15c: the resume is dispatch's own systool settlement — the one
+ * settlement composer renders the same payload shape, the same applyRefs
+ * law, the same §6.7 self-close terminalization of the batch's later
+ * calls and the same self-arrival fold, so a resumed call and a fresh
+ * one can never differ. */
 const resume = async (
   parts: RecoveryParts,
   state: HeadState,
@@ -90,13 +123,11 @@ const resume = async (
   at: RecordSnapshot,
 ): Promise<boolean> => {
   const handler = parts.handlers[message.tool as string]
-  let payload: JsonValue
-  let extraBlocks: readonly Block[] = []
-  let otherHeads: readonly HeadChange[] = []
-  let closeSelf = false
+  let settled: SettledCall
+  const inert = (payload: JsonValue): SettledCall => ({ payload, extraBlocks: [], otherHeads: [], closeSelf: false })
   if (handler === undefined) {
     // §14.4: dispatch rechecks authority — so does its recovery replay.
-    payload = { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } }
+    settled = inert({ role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } })
   } else {
     try {
       const outcome = await handler({
@@ -107,45 +138,35 @@ const resume = async (
         signal,
         hasActiveProcess: (h) => parts.manager?.hasActiveFor(h) ?? false,
       })
-      payload = settledPayload(call.id, outcome)
-      if (!("indeterminate" in outcome)) {
-        extraBlocks = outcome.extraBlocks ?? []
-        otherHeads = outcome.headChanges ?? []
-        closeSelf = outcome.closeSelf === true
-      }
+      const payload = settledPayload(call.id, outcome)
+      settled =
+        "indeterminate" in outcome
+          ? inert(payload)
+          : {
+              payload,
+              extraBlocks: outcome.extraBlocks ?? [],
+              otherHeads: outcome.headChanges ?? [],
+              closeSelf: outcome.closeSelf === true,
+            }
     } catch (error) {
-      payload = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
+      settled = inert({ role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue })
     }
   }
-  const result = BlockClass.create({
-    type: MESSAGE_TYPE,
-    payload,
+  const settlement = composeCallSettlement({
+    read: (id) => at.block(id),
+    heads: (n) => at.head(n),
+    state,
+    fromTip: state.tip,
     provenance,
-    parents: [state.tip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
+    settled,
+    remaining,
+    closeCause: { code: "head_closed", detail: { head: state.name } },
   })
-  const settled = decodeMessage(result.payload)
-  const applyRefs =
-    settled.role === "tool_result" && settled.status === "ok" && settled.extension["ref"] !== undefined ? [result.id] : []
-  let advanceTip: BlockId = result.id
-  let terminalBlocks: readonly Block[] = []
-  if (closeSelf) {
-    const chain = terminalChain(
-      (id) => at.block(id),
-      (n) => at.head(n),
-      remaining,
-      result.id,
-      { code: "head_closed", detail: { head: state.name } },
-    )
-    terminalBlocks = chain.blocks
-    otherHeads = [...otherHeads, ...chain.changes]
-    advanceTip = chain.tip
+  await parts.records.commit(settlement.commit)
+  for (const change of settlement.commit.headChanges) {
+    if (change.name !== state.name && change.status === "open") parts.wake?.(change.name) // §7.5
   }
-  await parts.records.commit({
-    blocks: [...extraBlocks, result, ...terminalBlocks],
-    applyRefs,
-    headChanges: [new Head(state).advance(advanceTip, 0, [], closeSelf), ...otherHeads],
-  })
-  return closeSelf
+  return settled.closeSelf
 }
 
 /**

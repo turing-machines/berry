@@ -29,10 +29,21 @@ export const buildRedactor = (env: Readonly<{ [name: string]: string | undefined
       names.set(value, name)
     }
   }
+  // Two needles per value: the raw bytes and the JSON-escaped form — the
+  // doors this redactor stands at carry JSON text, where a value holding
+  // a quote, backslash or control character appears only escaped and the
+  // raw needle would walk past it.
+  const needles = new Map<string, string>()
+  for (const [value, name] of names) {
+    const mark = `[${name}: ${value.length} chars redacted]`
+    needles.set(value, mark)
+    const escaped = JSON.stringify(value).slice(1, -1)
+    if (escaped !== value && !needles.has(escaped)) needles.set(escaped, mark)
+  }
   // Longer values first, so a value containing another is scrubbed whole.
-  const entries: readonly Entry[] = [...names.entries()]
+  const entries: readonly Entry[] = [...needles.entries()]
     .sort(([a], [b]) => b.length - a.length || (a < b ? -1 : 1))
-    .map(([value, name]) => ({ value, mark: `[${name}: ${value.length} chars redacted]` }))
+    .map(([value, mark]) => ({ value, mark }))
   return {
     empty: entries.length === 0,
     text: (value) => {

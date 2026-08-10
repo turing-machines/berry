@@ -8,11 +8,14 @@ import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
+import type { RecordCommit } from "../../core/store-model.ts"
+import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
+import type { SystoolHandler } from "../../machine/systools.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import type { Walls } from "../../machine/walls.ts"
 
@@ -22,17 +25,20 @@ const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
 
 const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
+const worker = headNameFrom("worker")
 
 type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; delayMs?: number; forever?: "reasoning" }>
 
 class ScriptedModel implements Model {
   private readonly passes: Pass[]
+  readonly contexts: unknown[] = []
 
   constructor(passes: Pass[]) {
     this.passes = passes
   }
 
-  generate(_config: ModelConfig, _context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
+  generate(_config: ModelConfig, context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
+    this.contexts.push(context)
     const pass = this.passes.shift() ?? {}
     return (async function* () {
       if (pass.error !== undefined) throw new Error(pass.error)
@@ -51,21 +57,52 @@ class ScriptedModel implements Model {
 }
 
 const text = (t: string): ModelEvent => ({ kind: "text", delta: t })
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
+  kind: "call",
+  index,
+  tool,
+  inputDelta: JSON.stringify(input),
+})
 const end: ModelEvent = { kind: "end", carry: null }
 
-const rig = async (passes: Pass[], walls?: Walls) => {
+type RigOpts = Readonly<{
+  handlers?: Readonly<{ [tool: string]: SystoolHandler }>
+  /** Interpose on the record door — fence-conflict witnesses inject a
+   * competing commit between a handler's read and its settlement. */
+  wrapCommit?: (base: MemoryRecords) => (change: RecordCommit) => Promise<void>
+  /** A second open head beside main. */
+  worker?: boolean
+}>
+
+const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
+  const door: RecordStore =
+    opts?.wrapCommit === undefined
+      ? records
+      : {
+          snapshot: () => records.snapshot(),
+          getBlock: (at, id) => records.getBlock(at, id),
+          getRef: (at, name) => records.getRef(at, name),
+          getHead: (at, name) => records.getHead(at, name),
+          listHeads: (at) => records.listHeads(at),
+          commit: opts.wrapCommit(records),
+        }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({
+    blocks: [root],
+    applyRefs: [],
+    headChanges: [Head.create(main, root.id), ...(opts?.worker === true ? [Head.create(worker, root.id)] : [])],
+  })
   const sleeps: number[] = []
+  const model = new ScriptedModel(passes)
   const machine = new Machine({
-    records,
+    records: door,
     blobs,
-    model: new ScriptedModel(passes),
+    model,
     config,
     table: SystoolTable.build(new Set()),
-    handlers: SYSTOOL_HANDLERS,
+    handlers: opts?.handlers ?? SYSTOOL_HANDLERS,
     baseDelayMs: 10,
     sleep: async (ms) => {
       sleeps.push(ms)
@@ -101,7 +138,7 @@ const rig = async (passes: Pass[], walls?: Walls) => {
     await machine.send(main, { block: block.id })
     return block
   }
-  return { records, machine, sleeps, state, sendUser, landedInputs }
+  return { records, machine, model, sleeps, state, sendUser, landedInputs }
 }
 
 const isTeaching = (payload: JsonValue, code: string): boolean => {
@@ -190,4 +227,198 @@ test("§7.7 interrupt fires the running Step's signal and its cause lands throug
     .filter(isJsonObject)
     .map((p) => (Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) ? p["parts"][0]["text"] : undefined))
   assert.ok(texts.includes("changed my mind"))
+})
+
+test("§10.13 a compose fault is deterministic: no silent rung, teaching from the first strike, rest after two", async () => {
+  const { records, machine, sleeps, state, sendUser } = await rig([]) // the provider is never reached
+  // an already-written malformed boundary: the write door refuses this
+  // shape today, but the record plane may carry it (import, old tape)
+  const before = await state()
+  const call = msg(
+    { role: "tool_call", tool: "sys_bind", input: { key: "window/after", value: "content" }, targets: {} },
+    [before.tip],
+  )
+  const result = msg({ role: "tool_result", call: call.id, status: "ok", binding: { key: "window/after", value: "content" } }, [call.id])
+  await records.commit({ blocks: [call, result], applyRefs: [], headChanges: [new Head(before).advance(result.id, 0)] })
+  const faults: string[] = []
+  machine.observation.subscribe((notice) => {
+    if (notice.kind === "fault") faults.push(notice.fault.code)
+  })
+  await sendUser("hello")
+  await machine.quiesce() // resolves BECAUSE the head rests instead of retrying the identical composition forever
+  assert.deepEqual(sleeps, []) // the silent rung is skipped: an unchanged rerun ends identically by construction
+  assert.ok(faults.includes("window_after_invalid"))
+  assert.ok(faults.includes("model_stalled")) // the top rung
+  const rested = await state()
+  assert.equal(rested.inputQueue.length, 3) // the input and both teachings stay readable
+})
+
+test("§10.13 an output fault takes the empty class: one silent rung, then the fault lands as teaching input", async () => {
+  const big = "x".repeat(300_000) // beyond the codec's block bound
+  const { machine, sleeps, sendUser, landedInputs } = await rig([
+    { events: [text(big), end] },
+    { events: [text(big), end] },
+    { events: [text("recovered"), end] },
+  ])
+  await sendUser("hello")
+  await machine.quiesce()
+  assert.deepEqual(sleeps, [10]) // exactly one silent doubling delay — a rerun samples anew
+  const landed = await landedInputs()
+  assert.ok(landed.some((p) => isTeaching(p, "block_too_large"))) // the failure became ordinary input naming the bound
+})
+
+/** Every payload on the head's first-parent path, oldest first. */
+const payloads = async (records: MemoryRecords, head = main): Promise<readonly JsonValue[]> => {
+  const at = await records.snapshot()
+  const s = await records.getHead(at, head)
+  assert.ok(s !== undefined)
+  const chain: JsonValue[] = []
+  let cursor: BlockId | undefined = s.tip
+  while (cursor !== undefined) {
+    const block = at.block(cursor)
+    assert.ok(block !== undefined)
+    chain.unshift(block.payload)
+    cursor = block.parents[0]
+  }
+  return chain
+}
+
+test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result never lands, the strand settles cancelled, the head continues", async () => {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let entered: () => void = () => {}
+  const running = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const inner = SYSTOOL_HANDLERS["sys_bind"]
+  assert.ok(inner !== undefined)
+  const slow: SystoolHandler = async (ctx) => {
+    entered()
+    await gate
+    return inner(ctx)
+  }
+  const { records, machine, sendUser } = await rig(
+    [
+      {
+        events: [
+          text("two binds"),
+          call(0, "sys_bind", { key: "memory/a", value: 1 }),
+          call(1, "sys_bind", { key: "memory/b", value: 2 }),
+          end,
+        ],
+      },
+      { events: [text("acknowledged"), end] },
+    ],
+    undefined,
+    { handlers: { ...SYSTOOL_HANDLERS, sys_bind: slow } },
+  )
+  await sendUser("go")
+  await running // the settlement committed; the first barrier is executing
+  await machine.interrupt(main) // the epoch bump is the fence (§7.7)
+  release()
+  await machine.quiesce()
+  const chain = await payloads(records)
+  const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
+  // the ok result composed under the stale fence never landed — both
+  // calls settle by the §7.9 table, flavored by what severed them
+  assert.equal(results.filter((r) => r["status"] === "cancelled").length, 2)
+  assert.ok(results.every((r) => r["status"] !== "ok"))
+  assert.ok(results.every((r) => isJsonObject(r["fault"]) && r["fault"]["code"] === "call_interrupted"))
+  // and the head kept living: the continuation pass read the cancellations
+  assert.ok(chain.some((p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "acknowledged"))
+})
+
+test("§7.5 a send to the sending head itself is one advance carrying its own arrival — settled ok, landed next pass", async () => {
+  const { machine, state, sendUser, landedInputs } = await rig([
+    { events: [text("note to self"), call(0, "sys_send", { to: "main" }), end] },
+    { events: [text("read it"), end] },
+  ])
+  await sendUser("go")
+  await machine.quiesce() // resolves BECAUSE the commit carries one change for the one name — never commit_head_repeated
+  const landed = await landedInputs()
+  assert.ok(
+    landed.some(
+      (p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "note to self",
+    ),
+  ) // the pinned words came back as the head's own next input
+  assert.equal((await state()).inputQueue.length, 0)
+})
+
+test("§7.5/§21 a settled sys_send wakes the idle target: the second head answers with no external ingress", async () => {
+  const { records, machine, sendUser } = await rig(
+    [
+      { events: [text("for worker"), call(0, "sys_send", { to: "worker" }), end] },
+      { events: [text("done"), end] },
+      { events: [text("done"), end] },
+    ],
+    undefined,
+    { worker: true },
+  )
+  await sendUser("go")
+  await machine.quiesce()
+  const w = await records.getHead(await records.snapshot(), worker)
+  assert.ok(w !== undefined)
+  assert.equal(w.inputQueue.length, 0) // delivered AND consumed: the woken target ran its own pass
+  assert.ok(w.epoch >= 1)
+})
+
+test("§7.5 a target that advanced between the handler's read and the commit loses nothing: the foreign fence recomposes", async () => {
+  let raced = false
+  const { records, machine, sendUser } = await rig(
+    [
+      { events: [text("for worker"), call(0, "sys_send", { to: "worker" }), end] },
+      { events: [text("done"), end] },
+      { events: [text("done"), end] },
+    ],
+    undefined,
+    {
+      worker: true,
+      wrapCommit: (base) => async (change) => {
+        if (!raced && change.headChanges.some((c) => c.name === worker && c.enqueued.length > 0)) {
+          raced = true
+          // the target settles a pass of its own between read and commit
+          const s = await base.getHead(await base.snapshot(), worker)
+          assert.ok(s !== undefined)
+          const moved = msg({ role: "assistant", parts: [{ kind: "text", text: "worker moved" }] }, [s.tip])
+          await base.commit({ blocks: [moved], applyRefs: [], headChanges: [new Head(s).advance(moved.id, 0)] })
+        }
+        await base.commit(change)
+      },
+    },
+  )
+  await sendUser("go")
+  await machine.quiesce()
+  assert.equal(raced, true)
+  // the message landed despite the race — the send settled ok, nothing stranded
+  const chain = await payloads(records)
+  assert.ok(chain.some((p) => isJsonObject(p) && p["role"] === "tool_result" && p["status"] === "ok" && isJsonObject(p["enqueued"])))
+  const w = await payloads(records, worker)
+  assert.ok(
+    w.some((p) => {
+      if (!isJsonObject(p) || p["role"] !== "user" || !Array.isArray(p["parts"])) return false
+      const part = p["parts"][0]
+      return isJsonObject(part) && part["kind"] === "block"
+    }),
+  ) // the sent block landed on the target's trajectory
+})
+
+test("§10.8 an announced surface enters the system region as SURFACES; nothing of it settles", async () => {
+  const { records, machine, model, sendUser, state } = await rig([{ events: [text("seen"), end] }])
+  machine.announceSurface("glass", "renders markdown and images")
+  await sendUser("hello")
+  await machine.quiesce()
+  const composed = JSON.stringify(model.contexts[0])
+  assert.ok(composed.includes("SURFACES"))
+  assert.ok(composed.includes("glass: renders markdown and images"))
+  // the statement is runtime memory, never a record
+  const at = await records.snapshot()
+  let cursor: BlockId | undefined = (await state()).tip
+  while (cursor !== undefined) {
+    const block = at.block(cursor)
+    assert.ok(block !== undefined)
+    assert.ok(!JSON.stringify(block.payload).includes("renders markdown"))
+    cursor = block.parents[0]
+  }
 })

@@ -13,6 +13,7 @@ import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { startHttp } from "../../server/http.ts"
+import { buildRedactor } from "../../composition/redactor.ts"
 
 const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
@@ -254,5 +255,94 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
   } finally {
     await doorA.close()
     await doorB.close()
+  }
+})
+
+test("§12/§18.1 the door refuses a foreign browser origin whole and reflects only an allowed one", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0, allowedOrigins: ["https://glass.example"] })
+  try {
+    const evil = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+      body: JSON.stringify({ text: "injected" }),
+    })
+    assert.equal(evil.status, 403) // reads and writes alike — refused whole
+    assert.equal(evil.headers.get("access-control-allow-origin"), null)
+    const read = await fetch(`http://127.0.0.1:${http.port}/record?head=main`, { headers: { origin: "https://evil.example" } })
+    assert.equal(read.status, 403) // the record never leaks to a foreign page
+
+    const local = await fetch(`http://127.0.0.1:${http.port}/heads`, { headers: { origin: "http://localhost:5173" } })
+    assert.equal(local.status, 200) // any loopback origin speaks
+    assert.equal(local.headers.get("access-control-allow-origin"), "http://localhost:5173")
+    const granted = await fetch(`http://127.0.0.1:${http.port}/heads`, { headers: { origin: "https://glass.example" } })
+    assert.equal(granted.status, 200) // and a composition-granted one
+    const bare = await fetch(`http://127.0.0.1:${http.port}/heads`)
+    assert.equal(bare.status, 200) // no Origin header is not a browser cross-origin context
+  } finally {
+    await http.close()
+  }
+})
+
+test("§12.2/§18.2 external input is scrubbed at the door: a pasted secret becomes its evidence mark before the block exists", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const secret = "8d0c60222647abfe1d1d5b3ce7c84cc5e6ee8a30"
+  const http = await startHttp({ records, blobs, machine, port: 0, redact: buildRedactor({ PASTED_API_KEY: secret }) })
+  try {
+    const sent = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text: `here is my key: ${secret}` }),
+    })
+    assert.equal(sent.status, 202)
+    const body = (await sent.json()) as JsonValue
+    assert.ok(isJsonObject(body) && typeof body["block"] === "string")
+    const at = await records.snapshot()
+    const landed = at.block(body["block"] as never)
+    assert.ok(landed !== undefined)
+    const text = JSON.stringify(landed.payload)
+    assert.ok(!text.includes(secret)) // the immutable record never holds the value
+    assert.ok(text.includes("[PASTED_API_KEY: 40 chars redacted]")) // evidence, never absence
+  } finally {
+    await http.close()
+  }
+})
+
+test("a malformed head name answers 400 with the grammar's own fault, never a 500", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const bad = await fetch(`http://127.0.0.1:${http.port}/record?head=not%20a%20name%21`)
+    assert.equal(bad.status, 400)
+    const body = (await bad.json()) as JsonValue
+    assert.ok(isJsonObject(body) && isJsonObject(body["fault"]) && body["fault"]["code"] === "head_name_invalid")
+  } finally {
+    await http.close()
   }
 })

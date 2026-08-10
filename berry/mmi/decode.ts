@@ -23,7 +23,6 @@ export type DecodedPass = Readonly<{
   text: string
   calls: readonly DecodedCall[]
   media: readonly Readonly<{ mediaType: string; bytes: Bytes }>[]
-  reasoningVolume: number
   carry: JsonValue | null
 }>
 
@@ -53,7 +52,6 @@ const canonicalOf = (value: JsonValue): string => {
 
 export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<DecodedPass> => {
   let text = ""
-  let reasoningVolume = 0
   let carry: JsonValue | null = null
   const media: Readonly<{ mediaType: string; bytes: Bytes }>[] = []
   const fragments = new Map<number, { tool: string; parts: string[] }>()
@@ -65,8 +63,7 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
         text += event.delta
         break
       case "reasoning":
-        reasoningVolume = Math.max(reasoningVolume, event.volume)
-        break
+        break // §10.10: volume is observation's, transient — never part of the decoded pass
       case "call": {
         const existing = fragments.get(event.index)
         if (existing === undefined) {
@@ -99,5 +96,5 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
     calls.push({ tool: fragment.tool, input, repeated: 1, readings })
   }
 
-  return { text, calls, media, reasoningVolume, carry }
+  return { text, calls, media, carry }
 }

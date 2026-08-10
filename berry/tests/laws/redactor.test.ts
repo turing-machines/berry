@@ -40,3 +40,16 @@ test("§18.2 a value containing another scrubs whole — longer values first", (
   const redactor = buildRedactor({ SHORT_KEY: "abcdefgh", LONG_KEY: `xx-abcdefgh-yy` })
   assert.equal(redactor.text("xx-abcdefgh-yy"), "[LONG_KEY: 14 chars redacted]")
 })
+
+test("§18.2/§11.16 a value with JSON-escaped characters scrubs inside JSON text — the doors carry JSON, not raw bytes", () => {
+  const secret = 'quo"te\\back\nline0123456789'
+  const redactor = buildRedactor({ AWKWARD_API_KEY: secret })
+  // the provider door: the composed context leaves as one JSON text
+  const context = JSON.stringify({ window: [`the model printed ${secret} here`] })
+  const scrubbed = redactor.text(context)
+  assert.ok(!scrubbed.includes(JSON.stringify(secret).slice(1, -1)))
+  assert.ok(scrubbed.includes("[AWKWARD_API_KEY: 26 chars redacted]"))
+  assert.deepEqual(JSON.parse(scrubbed), { window: ["the model printed [AWKWARD_API_KEY: 26 chars redacted] here"] }) // the text stays valid JSON
+  // the raw form still scrubs where text is plain
+  assert.equal(redactor.text(secret), "[AWKWARD_API_KEY: 26 chars redacted]")
+})

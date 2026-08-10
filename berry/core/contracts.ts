@@ -1,6 +1,8 @@
 import type { JsonValue } from "./json.ts"
+import type { Fault } from "./fault.ts"
 import type { ToolName } from "./names.ts"
 import { toolNameFrom } from "./names.ts"
+import type { BlockAddress } from "./address.ts"
 
 /**
  * The serializable systool contract (§14.1): the Model-facing description and
@@ -18,10 +20,29 @@ export type SystoolContract = Readonly<{
   requires: string | null
 }>
 
-const address = {
+/** One projected tool (§14.5): a granted systool or a user declaration.
+ * The shape is core's — MMI composes over it without importing Machine
+ * (§17.3). */
+export type ToolEntry =
+  | Readonly<{ kind: "user"; descriptor: JsonValue; at: BlockAddress }>
+  | Readonly<{ kind: "sys"; contract: SystoolContract }>
+
+export type ProjectedTool = Readonly<{ tool: ToolName; entry: ToolEntry }>
+
+export type ToolProjection = Readonly<{
+  tools: readonly ProjectedTool[]
+  /** Deterministic context notices (§14.5): one malformed optional
+   * projection never blocks Window or the remaining tools. */
+  notices: readonly Fault[]
+}>
+
+/** The one address fragment every contract's schema speaks (§8.1). */
+export const ADDRESS_SCHEMA = {
   description: 'an address: a ref name ("code/x") follows the name, a digest ("sha256:<hex>") pins exactly; { ref } / { block } objects read the same',
   type: ["string", "object"],
 } as const
+
+const address = ADDRESS_SCHEMA
 
 /**
  * Core owns the `sys_ref` and `sys_bind` contracts — the storage-native

@@ -4,7 +4,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { isFault } from "../../core/fault.ts"
-import { decodeTree, mintTree } from "../../machine/tree.ts"
+import { decodeTree, mintTree } from "../../core/tree.ts"
 
 const blockId = (fill: string): BlockId => `sha256:${fill.repeat(64)}` as BlockId
 

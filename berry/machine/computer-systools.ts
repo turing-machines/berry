@@ -45,7 +45,14 @@ export const computerSystools = (
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
       const bytes = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "at"))
       try {
-        return { field: "written", value: await manager.write(process, bytes, signal) }
+        const written = await manager.write(process, bytes, signal)
+        if (written !== bytes.byteLength) {
+          // §15.1/§15.6: `written` is the accepted count equal to the full
+          // materialized length — a short write is uncertainty, never
+          // partial success.
+          return { indeterminate: { code: "stdin_uncertain", detail: { expected: bytes.byteLength, written } } }
+        }
+        return { field: "written", value: written }
       } catch (error) {
         if (isFault(error) && (error.fault.code === "process_unknown" || error.fault.code === "stdin_closed")) {
           throw error // nothing crossed the boundary

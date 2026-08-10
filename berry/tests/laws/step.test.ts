@@ -1,19 +1,21 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
-import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { bindingKeyFrom, headNameFrom, refNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
+import { isFault } from "../../core/fault.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
 import { foldWindow } from "../../core/window.ts"
-import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { Carries } from "../../machine/carries.ts"
 import { buildRedactor } from "../../composition/redactor.ts"
 
 const provenance = { kind: "machine", data: null }
@@ -280,4 +282,84 @@ test("§16.2 the fence: an interrupt during generation makes the settlement stop
   assert.equal(outcome.kind, "fence-lost")
   const after = await state()
   assert.deepEqual(after.inputQueue, [input.id]) // nothing consumed
+})
+
+class SeeingModel implements Model {
+  readonly contexts: ModelContext[] = []
+  private readonly passes: ModelEvent[][]
+
+  constructor(passes: ModelEvent[][]) {
+    this.passes = passes
+  }
+
+  generate(_config: ModelConfig, context: ModelContext): AsyncIterable<ModelEvent> {
+    this.contexts.push(context)
+    const events = this.passes.shift() ?? []
+    return (async function* () {
+      yield* events
+    })()
+  }
+}
+
+test("§10.15 the carry returns while the window still ends with the exchange that minted it, and only then", async () => {
+  const { records, blobs, enqueueUser } = await rig()
+  const model = new SeeingModel([
+    [call(0, "sys_bind", { key: "memory/x", value: 1 }), { kind: "end", carry: { reasoning: "the plan" } } as ModelEvent],
+    [text("done"), end],
+    [text("later"), end],
+  ])
+  const step = new Step({
+    records,
+    blobs,
+    model,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    carries: new Carries(),
+  })
+  await enqueueUser("go")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(main)).kind, "settled") // the continuation
+  assert.deepEqual(model.contexts[1]?.carry, { reasoning: "the plan" }) // §10.15: keyed to the minted calls, returned on recomposition
+  await enqueueUser("more")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal(model.contexts[2]?.carry, null) // the assistant settled; the window no longer ends with that exchange
+})
+
+test("§10.3 the blob target of the sys_read being continued materializes; history returns to the descriptor", async () => {
+  const { records, blobs, enqueueUser } = await rig()
+  const bytes = new TextEncoder().encode("the file's own text")
+  const blob = await blobs.put(bytes)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: bytes.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] })
+  const model = new SeeingModel([
+    [call(0, "sys_read", { at: { block: descriptor.id } }), end],
+    [text("read it"), end],
+    [text("later"), end],
+  ])
+  const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  await enqueueUser("read the file")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(main)).kind, "settled") // the continuation sees the bytes
+  assert.ok(JSON.stringify(model.contexts[1]?.window).includes("the file's own text"))
+  await enqueueUser("next")
+  assert.equal((await step.run(main)).kind, "settled")
+  const historic = JSON.stringify(model.contexts[2]?.window)
+  assert.ok(!historic.includes("the file's own text")) // descriptor form again (§10.3)
+  assert.ok(historic.includes("text/plain")) // the compact nature still names it
+})
+
+test("§17.3 a granted contract without its handler refuses composition — never a projected tool that dispatches ungranted", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const { sys_read: _dropped, ...partial } = SYSTOOL_HANDLERS
+  assert.throws(
+    () => new Step({ records, blobs, model: new FakeModel([]), config, table: SystoolTable.build(new Set()), handlers: partial }),
+    (e: unknown) => isFault(e) && e.fault.code === "systool_handler_missing",
+  )
 })

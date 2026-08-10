@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
+import { isFault } from "../../core/fault.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { bindingKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
@@ -167,3 +169,35 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
   }
 })
 
+
+test("§19.5 the seed door and the binding door cannot drift: a defective descriptor refuses at boot, a readable one stores canonically", async () => {
+  const { dir, records, view, cleanup } = await rig()
+  try {
+    // a descriptor whose schema no reading disambiguates refuses at boot
+    // with the write door's own fault — never a booted invisible tool
+    await writeFile(
+      join(dir, "tools", "echo", "schema.json"),
+      JSON.stringify({ description: "echo", input: { type: "object", required: 7 } }),
+    )
+    await assert.rejects(
+      async () => boot(records, await loadSeedImage(dir)),
+      (e: unknown) => isFault(e) && e.fault.code === "tool_schema_invalid",
+    )
+    // a descriptor the readings canonicalize stores the canonical form —
+    // the same §17 Priors coercions the live write door applies
+    await writeFile(
+      join(dir, "tools", "echo", "schema.json"),
+      JSON.stringify({ name: "echo", description: "echo", input: { type: "object", additionalProperties: "false" } }),
+    )
+    await boot(records, await loadSeedImage(dir))
+    const { bindings } = await view()
+    const bound = bindings.get(bindingKeyFrom("tools/echo"))
+    assert.ok(bound !== undefined && isJsonObject(bound.value))
+    assert.equal(bound.value["name"], undefined) // the equal name dropped — no second copy
+    const input = bound.value["input"]
+    assert.ok(isJsonObject(input))
+    assert.equal(input["additionalProperties"], false) // the stringly boolean stored canonical
+  } finally {
+    await cleanup()
+  }
+})

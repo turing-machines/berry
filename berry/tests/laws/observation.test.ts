@@ -81,8 +81,8 @@ test("§10.7 settlement clears the activity register — already at the settled 
   })
   await machine.send(main, { block: input.id })
   await machine.quiesce()
-  assert.deepEqual(atSettlement, { busy: false, phase: "idle", text: "", reasoningVolume: 0 })
-  assert.deepEqual(machine.observation.activityOf(main), { busy: false, phase: "idle", text: "", reasoningVolume: 0 })
+  assert.deepEqual(atSettlement, { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0 })
+  assert.deepEqual(machine.observation.activityOf(main), { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0 })
   assert.ok(notices.some((n) => n.kind === "settled"))
 })
 

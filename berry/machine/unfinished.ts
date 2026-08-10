@@ -11,6 +11,7 @@ import type { HeadChange } from "../core/store-model.ts"
 import { mintedHeadName } from "../core/names.ts"
 import { Head } from "./head.ts"
 import { routeOf } from "./materialize.ts"
+import { BOUNDARY_TOOLS } from "./systool-table.ts"
 
 /**
  * Unfinished-call settlement — the one reader of "which committed calls
@@ -32,8 +33,9 @@ const provenance = { kind: "machine", data: { op: "terminalize" } }
 /** §14.15d/§15.6/§15.8: the systools whose operation crosses the
  * Computer boundary — between effect and result the effect is unknown,
  * so their unfinished calls settle `indeterminate`, never repeat. The
- * held `sys_sign` stays out by law: it recomputes instead. */
-const BOUNDARY = new Set(["sys_spawn", "sys_stdin", "sys_stop"])
+ * set derives from the contracts' own capability requirement (§19.6);
+ * the held `sys_sign` stays out by law: it recomputes instead. */
+const BOUNDARY = BOUNDARY_TOOLS
 
 /**
  * The branch base (§14.11/§13.3): every Head branched from another

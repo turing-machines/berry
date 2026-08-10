@@ -286,3 +286,84 @@ test("§15.2 sys_spawn joins the omitted-at default: the same-Step assistant mes
   assert.deepEqual(inline.targets, { at: assistant.id }) // the one-liner just written IS the program — no shell, no fabricated address
   assert.equal(refused(admitSystoolCall(view, sys("sys_spawn"), {}, undefined)).fault.code, "no_same_step_assistant")
 })
+
+test("§14.1 the sys_* namespace is reserved at the write: a user declaration refuses; the dial and the clear stand", () => {
+  const { root, view } = rig()
+  const reserved = refused(
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_search", value: { description: "d" }, at: { block: root.id } }, undefined),
+  )
+  assert.equal(reserved.fault.code, "tool_name_reserved")
+  assert.ok(JSON.stringify(reserved.fault.detail).includes("another name")) // the mend names the act
+  // an ungranted hardware name refuses the same way — meaning must not
+  // change the day the capability is granted (§17.4)
+  assert.equal(
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_spawn", value: { description: "d" }, at: { block: root.id } }, undefined)).fault.code,
+    "tool_name_reserved",
+  )
+  // at-only on a sys_* key is the same dead wiring, refused as reserved
+  assert.equal(
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", at: { block: root.id } }, undefined)).fault.code,
+    "tool_name_reserved",
+  )
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", value: false }, undefined)) // the hide (§14.3)
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", value: null }, undefined)) // the clear
+})
+
+test("§14.1/§17 Priors 2 a descriptor name equal to the derived ToolName drops at the write; a differing one refuses", () => {
+  const { root, view } = rig()
+  const equal = admitted(
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/search", value: { name: "search", description: "d" }, at: { block: root.id } }, undefined),
+  )
+  assert.ok(equal.readings.includes("descriptor_name_dropped"))
+  const stored = readBindingInput({ key: "tools/search", value: { name: "search", description: "d" }, at: { block: root.id } })
+  assert.equal((stored.value as { name?: unknown }).name, undefined) // the stored record carries no second copy
+  const conflict = refused(
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/search", value: { name: "other", description: "d" }, at: { block: root.id } }, undefined),
+  )
+  assert.equal(conflict.fault.code, "tool_name_conflict")
+  assert.ok(JSON.stringify(conflict.fault.detail).includes("tools/other")) // the mend is computed from the observed name
+})
+
+test("§9.5 window/after refuses content at the write: an address stands, a value refuses, an address-shaped value lifts", () => {
+  const { root, view } = rig()
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", at: { block: root.id } }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", value: null }, undefined)) // the clear
+  const lifted = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", value: root.id }, undefined))
+  assert.deepEqual(lifted.targets, { at: root.id }) // §17 Priors 2: the embedded address lifts
+  const content = refused(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", value: "some text" }, undefined))
+  assert.equal(content.fault.code, "window_after_invalid")
+  const detail = content.fault.detail as { received: string[] }
+  assert.deepEqual(detail.received, ["key", "value"]) // computed from the observed shape (§14.10)
+})
+
+test("§9.5 model/config is one inline ModelConfig at the write: a lawful object stands; an address or a wrong shape refuses pointedly", () => {
+  const { root, view } = rig()
+  admitted(
+    admitSystoolCall(view, sys("sys_bind"), { key: "model/config", value: { model: { provider: "openrouter", model: "x/y" } } }, undefined),
+  )
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", value: null }, undefined)) // the clear
+  const addressed = refused(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", at: { block: root.id } }, undefined))
+  assert.equal(addressed.fault.code, "model_config_invalid")
+  assert.ok(JSON.stringify(addressed.fault.detail).includes("no address"))
+  const wrong = refused(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", value: { model: "gpt" } }, undefined))
+  assert.equal(wrong.fault.code, "model_config_invalid")
+  assert.ok(JSON.stringify(wrong.fault.detail).includes("provider")) // the expected shape is stated
+})
+
+test("§17 Priors 2 sibling fields folded into the at object unfold to their canonical place, an outer copy winning", () => {
+  const { root, view } = rig()
+  const folded = admitted(
+    admitSystoolCall(view, sys("sys_bind"), { at: { block: root.id, key: "memory/spot", value: 7 } }, undefined),
+  )
+  assert.deepEqual(folded.targets, { at: root.id })
+  assert.ok(folded.readings.includes("at_siblings_unfolded"))
+  const stored = readBindingInput({ at: { block: root.id, key: "memory/spot", value: 7 } })
+  assert.equal(stored.key, "memory/spot")
+  assert.equal(stored.value, 7) // the siblings landed in their canonical place
+  const outer = readBindingInput({ key: "memory/outer", at: { block: root.id, key: "memory/inner" } })
+  assert.equal(outer.key, "memory/outer") // the outer copy wins
+  // an at emptied by the unfold drops instead of standing as {}
+  const emptied = readBindingInput({ at: { key: "memory/bare", value: 1 } })
+  assert.equal(emptied.at, undefined)
+  assert.equal(emptied.key, "memory/bare")
+})

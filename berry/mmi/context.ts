@@ -11,7 +11,8 @@ import type { MessagePart } from "../core/message.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { BindingView } from "../core/binding-view.ts"
 import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
-import type { ProjectedTool } from "../machine/systool-table.ts"
+import type { ProjectedTool } from "../core/contracts.ts"
+import { projectParts } from "./result-render.ts"
 import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/model.ts"
 
 /**
@@ -48,8 +49,11 @@ export type PrefixSources = Readonly<{
 
 /**
  * Prefix projection (§9.6): accepts addressed `system`, `user` or
- * `assistant` messages — ordered parts as system entries — and a blob
- * whose bytes decode as UTF-8 text as one system entry; any other blob
+ * `assistant` messages — ordered parts as system entries — a blob
+ * whose bytes decode as UTF-8 text as one system entry, and an inline
+ * bound value as one system entry (a string verbatim, other JSON as its
+ * text) — the machine's own `prefix/head` note is a value, and a model
+ * binding standing text inline means exactly that; any other blob
  * faults; `tool_call` and `tool_result` never project. The projection is
  * a consequence of the binding, never a rewrite of the source block.
  * Order is canonical key byte order (§9.7).
@@ -59,11 +63,11 @@ export const projectPrefix = (view: BindingView, sources: PrefixSources): readon
   for (const binding of inCanonicalKeyOrder(view)) {
     if (classifyKey(binding.key).kind !== "prefix") continue
     if (binding.at === undefined) {
-      throw fault("prefix_entry_invalid", {
-        key: binding.key,
-        expected: "an addressed message or UTF-8 blob",
-        mend: "bind the key at a block address: sys_bind(key, at: { ... })",
+      entries.push({
+        kind: "text",
+        text: typeof binding.value === "string" ? binding.value : JSON.stringify(binding.value ?? null),
       })
+      continue
     }
     const id = sources.resolve(binding.at)
     const block = sources.block(id)
@@ -73,7 +77,10 @@ export const projectPrefix = (view: BindingView, sources: PrefixSources): readon
       if (message.role === "tool_call" || message.role === "tool_result") {
         throw fault("prefix_entry_invalid", { key: binding.key, observed: message.role, expected: "system|user|assistant" })
       }
-      entries.push(...message.parts)
+      // §10.2: stored parts carry pins only — a block part projects as
+      // its canonical structured view, never a bare bracketed id on the
+      // wire.
+      entries.push(...projectParts(sources.block, message.parts))
       continue
     }
     if (block.type === BLOB_TYPE) {

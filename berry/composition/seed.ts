@@ -61,7 +61,16 @@ export const loadSeedImage = async (dir: string): Promise<SeedImage> => {
     const schemaText = await readFile(join(dir, "tools", entry.name, "schema.json"), "utf8").catch(() => {
       throw fault("seed_tool_invalid", { tool: entry.name, expected: "schema.json beside main" })
     })
-    const descriptor = JSON.parse(schemaText) as JsonValue
+    let descriptor: JsonValue
+    try {
+      descriptor = JSON.parse(schemaText) as JsonValue
+    } catch (error) {
+      throw fault("seed_tool_invalid", {
+        tool: entry.name,
+        expected: "schema.json holding one JSON object",
+        observed: String(error).slice(0, 200),
+      })
+    }
     if (!isJsonObject(descriptor)) {
       throw fault("seed_tool_invalid", { tool: entry.name, expected: "schema.json holding one JSON object" })
     }

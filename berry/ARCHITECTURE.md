@@ -76,8 +76,8 @@ type JsonValue =
    store admission recomputes the hash from canonical bytes.
 3. One canonical JSON codec: finite numbers only, one number encoding,
    one object-key order; host iteration never affects an ID. Its version
-   bounds the maximum encoded block size — larger payloads are blobs.
-   There is no second serializer.
+   bounds the maximum encoded block size and the maximum nesting depth —
+   larger payloads are blobs. There is no second serializer.
 4. `Block.id` is computed by the one Block constructor — a verified
    derived value, never caller-supplied.
 5. All name types are opaque; conversion happens only in validating
@@ -270,9 +270,11 @@ interface BlobStore {
    and nothing else: canonical block lines in closure order, one empty
    line, then each distinct blob's bytes in first-descriptor order —
    sizes, identities and even the codec version all come from inside
-   the blocks, so the form carries no manifest, and a hole, a reorder,
-   a byte flip, a truncation or a trailing byte is undecodable rather
-   than a smaller bundle.
+   the blocks, so the form carries no manifest, and a hole, a byte
+   flip, a truncation or a trailing byte is undecodable rather than a
+   smaller bundle; block order is validated as parent-closure — any
+   accepted order is parent-closed and every ID re-verifies on the
+   destination floor.
 7. Known-payload admission validates immutable cross-record claims: a
    `tool_result.call` names a `tool_call` on its first-parent path with
    no earlier result there; a `process` block's first parent is the
@@ -590,10 +592,11 @@ are not one shared execution abstraction.
    hardware and no catalog or component vocabulary is ever stored.
 9. One composed message order: the identity prefix (§17.8), then Prefix
    entries in canonical key order (§9.7), then the SURFACES region
-   (§10.8), then Window messages oldest to newest ending with the
-   prepared landings, then the turn brief (§10.14). Nothing else enters
-   the composed messages; tools ride beside them as the filtered table
-   (§17.3); no adapter reorders any of it.
+   (§10.8), then the NOTICES region (§14.5), then Window messages oldest
+   to newest ending with the prepared landings, then the turn brief
+   (§10.14). Nothing else enters the composed messages; tools ride
+   beside them as the filtered table (§17.3); no adapter reorders any
+   of it.
 10. Progress: while producing, the channel reports the words and the
     bytes of a call being written — a model writing a file emits no
     text, and the count is the one sign of life. While reasoning, it
@@ -716,7 +719,8 @@ interface ProcessBridge {
    drain under its own lifetime signal: order preserved, exactly one
    terminal `exit`, nothing after it; stream completion without exit is
    an adapter fault recorded as `lost`. A Step abort cancels only that
-   Step's wait — never the drain or the process. `stop()` closes stdin
+   Step's wait — the drain continues; a cancelled Computer-backed call
+   requests the stop sequence (§7.10). `stop()` closes stdin
    idempotently, waits a grace period, then escalates; the drain
    continues throughout and only the recorded `exit` proves termination.
    Stdin writes fault after closure or exit.
@@ -1170,9 +1174,10 @@ action project  pinned block -> Model entry, program bytes or fault
 result render   tool_result fields -> provider-facing result
 ```
 
-1. Modules: `contract` (serializable systool contracts), `context`,
-   `decode`, `program`, `result-render`. Provider adapters translate
-   only between ModelContext/ModelEvent and wire formats; quirks stop there.
+1. Modules: `context`, `decode`, `program`, `result-render`. The
+   serializable systool contracts live in Core (§17.5). Provider
+   adapters translate only between ModelContext/ModelEvent and wire
+   formats; quirks stop there.
 2. Action projection is model-neutral and single: declaration,
    admission, dispatch, `sys_spawn` and capability filtering consume the
    one projection; Machine applies authority; Core validates records and
@@ -1249,7 +1254,7 @@ transcript -> minimal witness -> responsible component -> fix -> regression eval
 |---|---|
 | Core invariant or fold | `core/` and a property test |
 | Machine sequencing, interruption, recovery | `machine/` and a scenario test |
-| ModelContext, wording, output decoding | `aci/` and an eval |
+| ModelContext, wording, output decoding | `mmi/` and an eval |
 | Provider wire behaviour | that Model adapter |
 | Capability or secret wiring | `composition/` and an integration test |
 | Missing instruction | boot content, tool or skill |

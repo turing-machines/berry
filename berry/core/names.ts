@@ -49,6 +49,9 @@ export const refNameFrom = (text: string): RefName => parsePathName(text, "ref_n
 
 export const headNameFrom = (text: string): HeadName => parsePathName(text, "head_name_invalid") as HeadName
 
+/** §19.1: the root Head a bare machine boots and a bare door addresses. */
+export const ROOT_HEAD: HeadName = "main" as HeadName
+
 export const bindingKeyFrom = (text: string): BindingKey => parsePathName(text, "binding_key_invalid") as BindingKey
 
 export const keyNameFrom = (text: string): KeyName => parsePathName(text, "key_name_invalid") as KeyName

@@ -2,18 +2,16 @@ import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import type { ToolName } from "../core/names.ts"
-import { toolNameFrom } from "../core/names.ts"
+import { isSystoolName, toolNameFrom } from "../core/names.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { SystoolContract } from "../core/contracts.ts"
-import { SYS_BIND_CONTRACT, SYS_REF_CONTRACT } from "../core/contracts.ts"
+import { ADDRESS_SCHEMA, SYS_BIND_CONTRACT, SYS_REF_CONTRACT } from "../core/contracts.ts"
+import type { ProjectedTool, ToolEntry, ToolProjection } from "../core/contracts.ts"
 import type { Binding, BindingView } from "../core/binding-view.ts"
 import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 
-const address = {
-  description: 'an address: a ref name ("code/x") follows the name, a digest ("sha256:<hex>") pins exactly; { ref } / { block } objects read the same',
-  type: ["string", "object"],
-} as const
+const address = ADDRESS_SCHEMA
 
 /** The Computer capability name (§19.6): a table entry declares what it
  * needs; composition exposes only entries whose requirements it supplies. */
@@ -110,19 +108,17 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
 ]
 
-/** One projected tool: a granted systool or a user declaration (§14.5). */
-export type ToolEntry =
-  | Readonly<{ kind: "user"; descriptor: JsonValue; at: BlockAddress }>
-  | Readonly<{ kind: "sys"; contract: SystoolContract }>
+/** §17.3: the one complete contract list — admission's pin coherence,
+ * the boundary set and the table build all read it; no second copy of a
+ * contract fact exists anywhere. */
+export const SYSTOOL_CONTRACTS: readonly SystoolContract[] = [SYS_REF_CONTRACT, SYS_BIND_CONTRACT, ...MACHINE_CONTRACTS]
 
-export type ProjectedTool = Readonly<{ tool: ToolName; entry: ToolEntry }>
-
-export type ToolProjection = Readonly<{
-  tools: readonly ProjectedTool[]
-  /** Deterministic context notices (§14.5): one malformed optional
-   * projection never blocks Window or the remaining tools. */
-  notices: readonly Fault[]
-}>
+/** §14.15d/§15.6/§15.8: the systools whose operation crosses the
+ * Computer boundary — exactly those requiring the Computer capability;
+ * the boundary and the capability are one fact, never two lists. */
+export const BOUNDARY_TOOLS: ReadonlySet<string> = new Set(
+  SYSTOOL_CONTRACTS.filter((c) => c.requires === COMPUTER_CAPABILITY).map((c) => c.name as string),
+)
 
 /**
  * SystoolTable (§17.3): Machine's immutable ToolName → contract map —
@@ -141,7 +137,7 @@ export class SystoolTable {
 
   static build(capabilities: ReadonlySet<string>): SystoolTable {
     const granted = new Map<ToolName, SystoolContract>()
-    for (const contract of [SYS_REF_CONTRACT, SYS_BIND_CONTRACT, ...MACHINE_CONTRACTS]) {
+    for (const contract of SYSTOOL_CONTRACTS) {
       if (contract.requires === null || capabilities.has(contract.requires)) {
         granted.set(contract.name, contract)
       }
@@ -151,6 +147,13 @@ export class SystoolTable {
 
   contract(tool: ToolName): SystoolContract | undefined {
     return this.granted.get(tool)
+  }
+
+  /** The granted contracts, for construction-time coherence checks
+   * (§17.3): declaration and dispatch can never observe different
+   * grants. */
+  contracts(): readonly SystoolContract[] {
+    return [...this.granted.values()]
   }
 
   /**
@@ -196,6 +199,16 @@ export class SystoolTable {
   private projectUser(tool: ToolName, binding: Binding, notices: Fault[]): ToolEntry | undefined {
     if (binding.value === true && binding.at === undefined) {
       notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
+      return undefined
+    }
+    // §14.1: the sys_* namespace is reserved — the write door refuses new
+    // declarations; an already-written one heals by reading into its
+    // teaching notice, never a projected tool wearing a hardware name.
+    if (isSystoolName(tool)) {
+      notices.push({
+        code: "tool_name_reserved",
+        detail: { key: binding.key, mend: "the sys_* namespace is machine firmware; rebind the declaration under another name" },
+      })
       return undefined
     }
     if (isJsonObject(binding.value) && binding.at !== undefined) {

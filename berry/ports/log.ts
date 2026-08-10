@@ -48,6 +48,16 @@ export type Redactor = Readonly<{
   bytes(value: Uint8Array): Uint8Array
 }>
 
+/** §11.16: pure JSON scrubs through one canonical text round-trip — an
+ * unchanged text keeps the composed value. Every JSON-carrying door
+ * uses this one idiom, so no door can invent a partial walk. */
+export const redactJson = <T>(redact: Redactor | undefined, value: T): T => {
+  if (redact === undefined || redact.empty) return value
+  const text = JSON.stringify(value)
+  const scrubbed = redact.text(text)
+  return scrubbed === text ? value : (JSON.parse(scrubbed) as T)
+}
+
 /** §18.2: a composition secret a log record can hold but never render —
  * normalization replaces it before any sink sees it. */
 export class Secret {

@@ -9,11 +9,14 @@ import type { BlockAddress } from "../core/address.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
+import type { SurfaceStatement } from "../mmi/context.ts"
 import { Head } from "./head.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
+import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
+import type { RecoveryParts } from "./recovery.ts"
 import { recoverHead } from "./recovery.ts"
 
 export type MachineParts = Omit<StepParts, "signal"> &
@@ -29,6 +32,21 @@ export type MachineParts = Omit<StepParts, "signal"> &
   }>
 
 type LadderState = { delayMs: number; strikes: number; fingerprint: string }
+
+/** The doubling stops here: past ~21 unbounded doublings the host timer
+ * clamps to milliseconds and the silent rung becomes a hot loop. */
+const MAX_RETRY_DELAY_MS = 60_000
+
+/** §7.9: what severed a committed call flavors its terminal fault — the
+ * status still comes from the one terminal table (§14.6). */
+const INTERRUPT_CAUSE: Fault = {
+  code: "call_interrupted",
+  detail: { mend: "an interrupt severed this call before it settled; verify any external effect before repeating" },
+}
+const SEVERED_CAUSE: Fault = {
+  code: "call_unsettled",
+  detail: { mend: "the settling step ended before this call settled; verify any external effect before repeating" },
+}
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -53,34 +71,59 @@ export class Machine {
   private readonly ladder = new Map<HeadName, LadderState>()
   private readonly taught = new Map<HeadName, number>()
   private readonly signals = new Map<HeadName, AbortController>()
+  private readonly interrupted = new Set<HeadName>()
+  private readonly surfaceRegister = new Map<string, string>()
   readonly observation = new Observation()
 
   constructor(parts: MachineParts) {
     this.parts = parts
-    this.step = new Step(parts)
+    this.step = new Step({
+      ...parts,
+      carries: parts.carries ?? new Carries(), // §10.15: runtime memory; restart forgets
+      surfaces: () => [...(parts.surfaces?.() ?? []), ...this.surfaceStatements()], // §10.8
+      wake: (head) => this.wake(head), // §7.5: the Step wakes the foreign targets its commits made runnable
+    })
     this.sleep = parts.sleep ?? realSleep
     this.baseDelayMs = parts.baseDelayMs ?? 1000
     this.log = parts.schedulerLog ?? SILENT
   }
 
+  /** §10.8: a surface states what it is and can render — scrubbed and
+   * capped, keyed by surface name, asserted on nobody's behalf; restart
+   * forgets it and surfaces re-announce. */
+  announceSurface(surface: string, statement: string): void {
+    const scrubbed = this.parts.redact === undefined ? statement : this.parts.redact.text(statement)
+    this.surfaceRegister.set(surface.slice(0, 64), scrubbed.slice(0, 2048))
+  }
+
+  private surfaceStatements(): readonly SurfaceStatement[] {
+    return [...this.surfaceRegister.entries()].map(([surface, statement]) => ({ surface, statement }))
+  }
+
+  private recoveryParts(wake: boolean): RecoveryParts {
+    return {
+      records: this.parts.records,
+      handlers: this.parts.handlers,
+      ...(this.parts.manager === undefined ? {} : { manager: this.parts.manager }),
+      ...(wake ? { wake: (head: HeadName) => this.wake(head) } : {}),
+    }
+  }
+
   /** Boot (§5.12): recovery before any pass — every open Head settles its
-   * unfinished committed calls, marks its unrecoverable sessions `lost`
-   * (§11.13) and wakes only for a debt: queued input or a §16.5
-   * continuation. Scheduling never rescans the store afterwards. */
+   * unfinished committed calls and marks its unrecoverable sessions
+   * `lost` (§11.13); then, from the post-recovery truth — a resumed
+   * delivery may have enqueued on any Head — every open Head with a
+   * debt wakes. Scheduling never rescans the store afterwards. */
   async start(): Promise<void> {
     const records = this.parts.records
     for await (const head of records.listHeads(await records.snapshot())) {
       if (head.status !== "open") continue
-      const debt = await recoverHead(
-        {
-          records,
-          handlers: this.parts.handlers,
-          ...(this.parts.manager === undefined ? {} : { manager: this.parts.manager }),
-        },
-        head.name,
-      )
+      const debt = await recoverHead(this.recoveryParts(false), head.name, { scanLost: true })
       if (debt.continuation) this.continuation.add(head.name)
-      if (head.inputQueue.length > 0 || debt.continuation) this.wake(head.name)
+    }
+    for await (const head of records.listHeads(await records.snapshot())) {
+      if (head.status !== "open") continue
+      if (head.inputQueue.length > 0 || this.continuation.has(head.name)) this.wake(head.name)
     }
   }
 
@@ -110,6 +153,9 @@ export class Machine {
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).interrupt(cause))
     this.log.info("interrupt", { head, cause: cause ?? null })
+    this.interrupted.add(head) // §7.9: the next look terminalizes what the fence stranded
+    this.taught.delete(head) // §10.13: user ingress re-arms a rested head
+    this.ladder.delete(head)
     this.signals.get(head)?.abort()
     this.wake(head) // no cause cancels without scheduling
   }
@@ -126,7 +172,16 @@ export class Machine {
       this.observation.idle(head)
       if (this.nudged.delete(head)) this.wake(head)
     })
-    this.running.set(head, loop.catch(() => undefined))
+    // §16.4: a scheduler failure emits a structured runtime fault before
+    // the idle notification — never swallowed as apparent work.
+    this.running.set(
+      head,
+      loop.catch((error) => {
+        const failure = isFault(error) ? error.fault : { code: "scheduler_failed", detail: String(error) }
+        this.log.error("scheduler failed", { head, code: failure.code })
+        this.observation.fault(head, failure)
+      }),
+    )
   }
 
   /** Resolves when every loop has gone quiet. */
@@ -144,6 +199,18 @@ export class Machine {
   private async loop(head: HeadName): Promise<void> {
     while (true) {
       this.nudged.delete(head)
+      // §7.9/§14.15 at runtime: unfinished committed calls settle before
+      // any pass — a strand behind newer blocks would compose an
+      // unanswerable window forever. An interrupt terminalizes by the
+      // §7.9 table; any other severed step resumes what is internal and
+      // terminalizes the rest, exactly as boot does.
+      const interrupted = this.interrupted.delete(head)
+      const recovered = await recoverHead(
+        this.recoveryParts(true),
+        head,
+        interrupted ? { cause: INTERRUPT_CAUSE, terminalize: true } : { cause: SEVERED_CAUSE },
+      )
+      if (recovered.continuation) this.continuation.add(head)
       const state = await this.headState(head)
       if (state === undefined || state.status !== "open") return
       const debt = state.inputQueue.length > 0 || this.continuation.has(head)
@@ -168,11 +235,29 @@ export class Machine {
           continue
         }
         if (outcome.kind === "fence-lost") continue // §16.2: silently; the next look re-reads the truth
+        if (outcome.kind === "fault") {
+          this.log.warn("pass failed", { head, code: outcome.fault.code, phase: outcome.phase })
+          this.observation.fault(head, outcome.fault) // §16.4
+          if (outcome.phase === "compose") {
+            // §10.13: deterministic for the StepView — an unchanged rerun
+            // ends identically by construction, so the silent rung is
+            // skipped and the fault lands as teaching from the first
+            // strike, carrying the one act that can change it.
+            if (this.rests(head, outcome.fault)) return
+            await this.teach(head, outcome.fault)
+            this.ladder.delete(head)
+            continue
+          }
+          // output class: a rerun samples anew — one silent rung, then teach.
+          if ((await this.climb(head, "empty", outcome.fault, fingerprint)) === "rests") return
+          continue
+        }
         this.observation.fault(head, outcome.fault) // §16.4: before the idle notification
         if ((await this.climb(head, "empty", outcome.fault, fingerprint)) === "rests") return // §10.12 quiescent pass
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
+        if (failure.code === "head_closed" || failure.code === "head_unknown") return // the head is gone; nothing owes an answer here
         this.log.warn("pass failed", { head, code: failure.code })
         this.observation.fault(head, failure) // §16.4
         if (failure.code === "model_no_progress") {
@@ -217,12 +302,12 @@ export class Machine {
         this.ladder.delete(head)
         return
       }
-      this.ladder.set(head, { delayMs: state.delayMs * 2, strikes, fingerprint })
+      this.ladder.set(head, { delayMs: Math.min(state.delayMs * 2, MAX_RETRY_DELAY_MS), strikes, fingerprint })
       this.log.info("retry", { head, kind, delayMs: state.delayMs })
       await this.sleep(state.delayMs)
       return
     }
-    this.ladder.set(head, { delayMs: state.delayMs * 2, strikes: state.strikes, fingerprint })
+    this.ladder.set(head, { delayMs: Math.min(state.delayMs * 2, MAX_RETRY_DELAY_MS), strikes: state.strikes, fingerprint })
     this.log.info("retry", { head, kind, delayMs: state.delayMs })
     await this.sleep(state.delayMs)
   }

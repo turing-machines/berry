@@ -7,6 +7,7 @@ import { bindingKeyFrom, toolNameFrom } from "./names.ts"
 import type { BlockAddress } from "./address.ts"
 import type { BindingValue } from "./binding.ts"
 import { decodeBindingRecord } from "./binding.ts"
+import { SYS_BIND } from "./contracts.ts"
 import { decodeMessage } from "./message.ts"
 
 /** A settled binding as the view holds it (§9): the canonical record plus
@@ -68,10 +69,14 @@ export const readSettledBinding = (block: Block, reader: BlockReader) => {
   const call = reader(message.call)
   if (call === undefined || call.type !== MESSAGE_TYPE) return undefined
   const callMessage = decodeMessage(call.payload)
-  if (callMessage.role !== "tool_call" || (callMessage.tool as string) !== "sys_bind" || callMessage.targets === null) {
+  if (callMessage.role !== "tool_call" || (callMessage.tool as string) !== (SYS_BIND as string) || callMessage.targets === null) {
     return undefined // inert on any other record (§9.2)
   }
-  return decodeBindingRecord(raw)
+  try {
+    return decodeBindingRecord(raw)
+  } catch {
+    return undefined // §9.2: an undecodable claim is inert — an imported forgery never wedges the fold
+  }
 }
 
 /**

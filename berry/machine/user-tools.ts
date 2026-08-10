@@ -1,5 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
+import { isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
@@ -13,24 +14,24 @@ import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { machineBindPair } from "./systools.ts"
-import { BRANCH_OP } from "./unfinished.ts"
+import type { StepOutcome } from "./step.ts"
+import { BRANCH_OP, closeWithTerminals } from "./unfinished.ts"
 
 
 export type CalleeDeps = Readonly<{
   records: RecordStore
   /** §16.2: parts re-enter only through a passed callback — the driver
    * steps the callee with the caller's own composer. */
-  runStep: (head: HeadName) => Promise<
-    | Readonly<{ kind: "settled"; tip: BlockId; calls: number; continuation: boolean }>
-    | Readonly<{ kind: "empty"; fault: Fault }>
-    | Readonly<{ kind: "fence-lost" }>
-  >
+  runStep: (head: HeadName) => Promise<StepOutcome>
   ownHead: HeadName
   call: Block
   tool: ToolName
   implementation: BlockId
   input: JsonValue
   callerBindings: BindingView
+  /** §7.10: the Step signal propagates to user tools — an interrupted
+   * caller stops stepping its callee instead of burning passes. */
+  signal: AbortSignal
 }>
 
 export type UserToolOutcome =
@@ -59,8 +60,28 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
   })
 
   for (;;) {
-    const outcome = await deps.runStep(name)
+    // §7.10: an interrupted caller stops here — the caller's own commit
+    // then loses its fence and recovery settles the batch (§7.9).
+    if (deps.signal.aborted) {
+      return { ok: false, fault: { code: "call_interrupted", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
+    }
+    let outcome: StepOutcome
+    try {
+      outcome = await deps.runStep(name)
+    } catch (error) {
+      // §6.7: a callee that closed itself mid-batch answers as its own
+      // closure, never as a caller crash.
+      if (isFault(error) && (error.fault.code === "head_closed" || error.fault.code === "head_unknown")) {
+        return { ok: false, fault: { code: "callee_closed", detail: { tool: deps.tool } }, close: undefined }
+      }
+      throw error
+    }
     if (outcome.kind === "fence-lost") continue
+    if (outcome.kind === "fault") {
+      // the callee's deterministic fault is the caller's answer — the
+      // callee has no scheduler ladder of its own (§14.11)
+      return { ok: false, fault: outcome.fault, close: await closeChange(deps.records, name) }
+    }
     if (outcome.kind === "empty") {
       return { ok: false, fault: { code: "callee_quiescent", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
     }
@@ -79,6 +100,24 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
       close: await closeChange(deps.records, name),
     }
   }
+}
+
+/**
+ * §14.12: no callee outlives its caller's terminal result. The whole
+ * closure of the temporary Head derived from `callId` — terminals for
+ * anything unfinished, the advance-close — or nothing when it never
+ * committed or already closed. Dispatch uses it when the callee driver
+ * throws, and to recompose the close after a foreign fence loss.
+ */
+export const closeStrandedCallee = async (
+  records: RecordStore,
+  callId: BlockId,
+  cause: Fault,
+): Promise<Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }>> => {
+  const at = await records.snapshot()
+  const state = at.head(mintedHeadName("call", callId))
+  if (state === undefined || state.status !== "open") return { blocks: [], changes: [] }
+  return closeWithTerminals((id) => at.block(id), (n) => at.head(n), state, cause)
 }
 
 const closeChange = async (records: RecordStore, name: HeadName): Promise<HeadChange> => {

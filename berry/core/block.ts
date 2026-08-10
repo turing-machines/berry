@@ -42,6 +42,16 @@ export type BlockInput = Readonly<{
   parents: readonly BlockId[]
 }>
 
+const deepFreeze = <T>(value: T): T => {
+  if (value !== null && (typeof value === "object" || typeof value === "function") && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.getOwnPropertyNames(value)) {
+      deepFreeze((value as { [k: string]: unknown })[key])
+    }
+  }
+  return value
+}
+
 /**
  * Block — the immutable addressed record (§1). The class hides id minting
  * and admission recompute; instances are frozen. `id` is a verified derived
@@ -57,7 +67,9 @@ export class Block {
   private constructor(id: BlockId, input: BlockInput) {
     this.id = id
     this.type = input.type
-    this.payload = input.payload
+    // §4.6: the payload is immutable in fact, not by convention — a later
+    // mutation would silently diverge from the already-minted id.
+    this.payload = deepFreeze(input.payload)
     this.provenance = input.provenance
     this.parents = Object.freeze([...input.parents])
     Object.freeze(this)

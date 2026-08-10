@@ -1,4 +1,4 @@
-import { fault } from "../core/fault.ts"
+import { fault, isFault } from "../core/fault.ts"
 import type { Bytes, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, BLOB_TYPE, PROCESS_TYPE } from "../core/block.ts"
@@ -13,7 +13,7 @@ import type { Computer, Process, ProcessBridge, ProcessFrame } from "../ports/co
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log, Redactor } from "../ports/log.ts"
-import { SILENT } from "../ports/log.ts"
+import { redactJson, SILENT } from "../ports/log.ts"
 
 const processProvenance = { kind: "process", data: null }
 
@@ -179,6 +179,12 @@ export class ProcessManager {
     return session.stop(this.parts.graceMs ?? 2000)
   }
 
+  /** §18.3 shutdown: the lifetime signal ends every child the Computer
+   * spawned under it; sessions drain their exits through the usual door. */
+  shutdown(): void {
+    this.lifetime.abort()
+  }
+
   private async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
     if (this.sessions.has(id)) throw fault("process_duplicate", { process: id })
     const process = await this.parts.computer.spawn(id, program, args, this.lifetime.signal)
@@ -202,7 +208,21 @@ export class ProcessManager {
    * enqueued on the launching Head atomically. */
   private async deliver(head: HeadName, call: BlockId, id: ProcessId, delivery: SessionDelivery): Promise<void> {
     const made = await this.recordFor(call, id, delivery)
-    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks)
+    try {
+      await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks)
+    } catch (error) {
+      if (isFault(error) && (error.fault.code === "head_closed" || error.fault.code === "head_unknown")) {
+        // §6.7/§14.12: the owner closed under the session — the record
+        // still lands as unattached evidence parented to its call, and
+        // the orphaned process is asked to stop; nothing is silently
+        // dropped and nothing delivers to a closed queue.
+        await this.parts.records.commit({ blocks: made.blocks, applyRefs: [], headChanges: [] })
+        this.logPort().warn("delivery to closed head", { process: id, head })
+        if (delivery.kind === "frame") void this.sessions.get(id)?.stop(this.parts.graceMs ?? 2000)
+        return
+      }
+      throw error
+    }
     if (delivery.kind === "exit") this.logPort().info("exit", { process: id, code: delivery.code, signal: delivery.signal })
     if (delivery.kind === "lost") this.logPort().warn("lost", { process: id })
     this.parts.wake?.(head)
@@ -215,16 +235,6 @@ export class ProcessManager {
   private redactText(text: string): string {
     const redact = this.parts.redact
     return redact === undefined || redact.empty ? text : redact.text(text)
-  }
-
-  /** A JSON frame scrubs through its one canonical text form; the mark
-   * contains no JSON specials, so a changed string stays decodable. */
-  private redactJson(value: JsonValue): JsonValue {
-    const redact = this.parts.redact
-    if (redact === undefined || redact.empty) return value
-    const text = JSON.stringify(value)
-    const scrubbed = redact.text(text)
-    return scrubbed === text ? value : (JSON.parse(scrubbed) as JsonValue)
   }
 
   /** The one process-record admission (§20): payload shape, blob-first
@@ -272,7 +282,7 @@ export class ProcessManager {
     // redactor, and the evidence mark says exactly what flowed. A live
     // machine printed `env` and its search key became immutable.
     if (frame.part.kind === "text") return { part: { kind: "text", text: this.redactText(frame.part.text) } }
-    if (frame.part.kind === "json") return { part: { kind: "json", value: this.redactJson(frame.part.value) } }
+    if (frame.part.kind === "json") return { part: { kind: "json", value: redactJson(this.parts.redact, frame.part.value) } }
     const bytes = this.parts.redact === undefined || this.parts.redact.empty ? frame.part.bytes : this.parts.redact.bytes(frame.part.bytes)
     const declared = boundary !== undefined && frame.stream === boundary.stream ? boundary.mediaType : undefined
     const mediaType = frame.part.kind === "file" ? frame.part.mediaType : (declared ?? "application/octet-stream") // §11.7: the sink never sniffs

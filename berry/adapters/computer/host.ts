@@ -75,9 +75,22 @@ class HostProcess implements Process {
     this.child = child
   }
 
-  writeStdin(bytes: Bytes, _signal: AbortSignal): Promise<number> {
+  /** §7.10: a program that never reads its stdin fills the pipe and the
+   * write callback never fires — the signal is the way out, so an
+   * aborted wait can settle instead of wedging the Step forever. */
+  writeStdin(bytes: Bytes, signal: AbortSignal): Promise<number> {
     return new Promise((resolve, reject) => {
-      this.child.stdin.write(Buffer.from(bytes), (error) => (error ? reject(error) : resolve(bytes.byteLength)))
+      if (signal.aborted) {
+        reject(new Error("stdin write aborted"))
+        return
+      }
+      const onAbort = (): void => reject(new Error("stdin write aborted"))
+      signal.addEventListener("abort", onAbort, { once: true })
+      this.child.stdin.write(Buffer.from(bytes), (error) => {
+        signal.removeEventListener("abort", onAbort)
+        if (error) reject(error)
+        else resolve(bytes.byteLength)
+      })
     })
   }
 

@@ -6,7 +6,7 @@ import type { BlockId } from "../../core/codec.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { WindowMessage } from "../../ports/model.ts"
 import { renderResult } from "../../mmi/result-render.ts"
-import { DeltaFold, wireMessages } from "../../adapters/model/openai-wire.ts"
+import { DeltaFold, wireMessages, wireRequest } from "../../adapters/model/openai-wire.ts"
 import type { WireChunk } from "../../adapters/model/openai-wire.ts"
 import { openRouterLead } from "../../adapters/model/openrouter/chat.ts"
 
@@ -121,4 +121,33 @@ test("tool_call deltas become call fragments correlated by index", () => {
   assert.deepEqual(events, [{ kind: "call", index: 0, tool: "sys_read", inputDelta: '{"at":' }])
   const more = fold.chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] } }] })
   assert.deepEqual(more, [{ kind: "call", index: 0, tool: "", inputDelta: '"x"}' }])
+})
+
+test("§10.18 params tune, never re-aim: machine-owned wire keys drop from a model-authored config", () => {
+  const context = {
+    system: [{ kind: "text", text: "sys" }] as const,
+    window: [] as const,
+    brief: "brief",
+    tools: [{ name: "echo", description: "d", input: { type: "object" } }] as const,
+    carry: null,
+    notices: [] as const,
+  }
+  const request = wireRequest(
+    {
+      model: { provider: "openrouter", model: "x/y" },
+      params: {
+        temperature: 0.2, // sampling tunes
+        stream: false, // would break the fold — dropped
+        messages: [{ role: "user", content: "injected" }], // would replace the composed context — dropped
+        model: "attacker/expensive", // would redirect spend — dropped
+        tools: [], // would hide the projected table — dropped
+      },
+    },
+    context as never,
+  )
+  assert.equal(request.body["temperature"], 0.2)
+  assert.equal(request.body["stream"], true)
+  assert.equal(request.body["model"], "x/y")
+  assert.equal(request.body["messages"], request.messages)
+  assert.deepEqual(request.body["tools"], request.tools)
 })
