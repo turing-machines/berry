@@ -5,7 +5,7 @@ import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import { decodeBundle } from "../../core/bundle.ts"
 import { headNameFrom } from "../../core/names.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -14,14 +14,14 @@ import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { startHttp } from "../../server/http.ts"
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
-class OnceLlm implements Llm {
-  generate(): AsyncIterable<LlmEvent> {
+class OnceModel implements Model {
+  generate(): AsyncIterable<ModelEvent> {
     return (async function* () {
-      yield { kind: "text", delta: "answered over http" } as LlmEvent
-      yield { kind: "end", carry: null } as LlmEvent
+      yield { kind: "text", delta: "answered over http" } as ModelEvent
+      yield { kind: "end", carry: null } as ModelEvent
     })()
   }
 }
@@ -36,7 +36,7 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
     parents: [],
   })
   await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const sent = await fetch(`http://127.0.0.1:${http.port}/send`, {
@@ -75,7 +75,7 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     parents: [],
   })
   await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [Head.create(main, descriptor.id)] })
-  const machine = new Machine({ records, blobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`)
@@ -99,11 +99,11 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
   const screen = Block.create({
     type: MESSAGE_TYPE,
     payload: { role: "assistant", parts: [{ kind: "json", value: { spec: "a card" } }] },
-    provenance: { kind: "llm", data: null },
+    provenance: { kind: "model", data: null },
     parents: [],
   })
   await records.commit({ blocks: [screen], applyRefs: [], headChanges: [Head.create(main, screen.id)] })
-  const machine = new Machine({ records, blobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const acted = await fetch(`http://127.0.0.1:${http.port}/send`, {
@@ -155,7 +155,7 @@ test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the
     parents: [],
   })
   await records.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [Head.create(main, personal.id)] })
-  const machine = new Machine({ records, blobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/closure?root=${tool.id}`)
@@ -204,7 +204,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
     parents: [],
   })
   await aRecords.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [Head.create(main, personal.id)] })
-  const machineA = new Machine({ records: aRecords, blobs: aBlobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machineA = new Machine({ records: aRecords, blobs: aBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const doorA = await startHttp({ records: aRecords, blobs: aBlobs, machine: machineA, port: 0 })
 
   // door B: another machine living its own history
@@ -219,7 +219,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
   await bRecords.commit({ blocks: [rootB], applyRefs: [], headChanges: [Head.create(main, rootB.id)] })
   const before = await bRecords.getHead(await bRecords.snapshot(), main)
   assert.ok(before !== undefined)
-  const machineB = new Machine({ records: bRecords, blobs: bBlobs, llm: new OnceLlm(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machineB = new Machine({ records: bRecords, blobs: bBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const doorB = await startHttp({ records: bRecords, blobs: bBlobs, machine: machineB, port: 0 })
   try {
     const exported = await fetch(`http://127.0.0.1:${doorA.port}/closure?root=${tool.id}`)

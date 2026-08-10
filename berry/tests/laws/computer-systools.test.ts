@@ -10,7 +10,7 @@ import { headNameFrom, processIdFor } from "../../core/names.ts"
 import type { ProcessId } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -25,7 +25,7 @@ import { ProcessManager } from "../../machine/process-manager.ts"
 
 const utf8 = new TextEncoder()
 const provenance = { kind: "machine", data: null }
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
@@ -45,14 +45,14 @@ const blobProgram = (text: string) => {
   }
 }
 
-class FakeLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class FakeModel implements Model {
+  private readonly passes: ModelEvent[][]
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<LlmEvent> {
+  generate(): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -60,13 +60,13 @@ class FakeLlm implements Llm {
   }
 }
 
-const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   kind: "call",
   index,
   tool,
   inputDelta: JSON.stringify(input),
 })
-const end: LlmEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null }
 
 class FakeProcess implements Process {
   readonly written: Bytes[] = []
@@ -121,7 +121,7 @@ class FakeComputer implements Computer {
   readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
   readonly processes: FakeProcess[] = []
 
-  async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
     this.launches.push({ id, program, args })
     const process = new FakeProcess()
     this.processes.push(process)
@@ -148,11 +148,11 @@ const rig = async () => {
   await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
   const computer = new FakeComputer()
   const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
-  const scripted: LlmEvent[][] = []
+  const scripted: ModelEvent[][] = []
   const step = new Step({
     records,
     blobs,
-    llm: new FakeLlm(scripted),
+    model: new FakeModel(scripted),
     config,
     table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
@@ -189,7 +189,7 @@ const rig = async () => {
   const commitBlocks = async (...blocks: Block[]) => {
     await records.commit({ blocks, applyRefs: [], headChanges: [] })
   }
-  const runPass = async (events: LlmEvent[]) => {
+  const runPass = async (events: ModelEvent[]) => {
     scripted.push(events)
     const outcome = await step.run(main)
     assert.equal(outcome.kind, "settled")
@@ -204,12 +204,12 @@ const rig = async () => {
   return { records, blobs, commits, computer, step, state, trajectory, lastResult, commitBlocks, runPass, until }
 }
 
-test("§13.1/§15.5 sys_exec projects blob program bytes and settles the minted ProcessId", async () => {
+test("§13.1/§15.5 sys_spawn projects blob program bytes and settles the minted ProcessId", async () => {
   const r = await rig()
   const { bytes, descriptor } = blobProgram("#!/bin/sh\necho hi")
   await r.blobs.put(bytes)
   await r.commitBlocks(descriptor)
-  await r.runPass([call(0, "sys_exec", { at: { block: descriptor.id }, args: ["a", "b"] }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: descriptor.id }, args: ["a", "b"] }), end])
 
   const result = await r.lastResult()
   assert.equal(result.status, "ok")
@@ -221,23 +221,23 @@ test("§13.1/§15.5 sys_exec projects blob program bytes and settles the minted 
   assert.deepEqual(r.computer.launches[0], { id: pid, program: bytes, args: ["a", "b"] })
 })
 
-test("§13.2 sys_exec on a fenced message program runs the fence body", async () => {
+test("§13.2 sys_spawn on a fenced message program runs the fence body", async () => {
   const r = await rig()
   const program = msg({
     role: "assistant",
     parts: [{ kind: "text", text: "plan\n```sh\n#!/bin/sh\necho fenced\n```\ndone" }],
   })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_exec", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
   assert.equal((await r.lastResult()).status, "ok")
   assert.deepEqual(r.computer.launches[0]?.program, utf8.encode("#!/bin/sh\necho fenced"))
 })
 
-test("§13.1 sys_exec on a block neither domain projects settles its exact fault", async () => {
+test("§13.1 sys_spawn on a block neither domain projects settles its exact fault", async () => {
   const r = await rig()
   const stray = msg({ role: "tool_call", tool: "sys_read", input: {}, targets: {} })
   await r.commitBlocks(stray)
-  await r.runPass([call(0, "sys_exec", { at: { block: stray.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: stray.id } }), end])
   const result = await r.lastResult()
   assert.equal(result.status, "fault")
   assert.ok(isJsonObject(result.fault))
@@ -249,7 +249,7 @@ test("§11.9/§15.6 launched output lands as process records; sys_stdin writes t
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_exec", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
 
   const fake = r.computer.processes[0]
@@ -289,7 +289,7 @@ test("§15.6 bytes that may have crossed settle indeterminate, never partial suc
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   const data = msg({ role: "user", parts: [{ kind: "text", text: "doomed" }] })
   await r.commitBlocks(program, data)
-  await r.runPass([call(0, "sys_exec", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
   const fake = r.computer.processes[0]
   assert.ok(fake !== undefined)
@@ -305,7 +305,7 @@ test("§15.8 sys_stop settles ok only after the exit record and its delivery are
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_exec", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
   const fake = r.computer.processes[0]
   assert.ok(fake !== undefined)
@@ -333,7 +333,7 @@ test("§15.8 a lost terminal yields indeterminate — lost never proves terminat
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_exec", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
   const fake = r.computer.processes[0]
   assert.ok(fake !== undefined)

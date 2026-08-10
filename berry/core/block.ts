@@ -8,7 +8,7 @@ import { blockTypeFrom } from "./names.ts"
 
 /**
  * Provenance records the production path (§3.4): assigned at Machine
- * admission, preserved on import, never taken from an LLM payload. Core
+ * admission, preserved on import, never taken from a Model payload. Core
  * validates only the `{ kind, data }` envelope; boundary constructors
  * define known kinds; unknown kinds ride as metadata. Provenance resolves
  * nothing and grants nothing.

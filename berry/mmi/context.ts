@@ -12,7 +12,7 @@ import type { BlockAddress } from "../core/address.ts"
 import type { BindingView } from "../core/binding-view.ts"
 import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
 import type { ProjectedTool } from "../machine/systool-table.ts"
-import type { LlmContext, ToolDeclaration, WindowMessage } from "../ports/llm.ts"
+import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/model.ts"
 
 /**
  * The identity prefix stays minimal (§17.8): what the machine is, and the
@@ -125,7 +125,7 @@ export type ContextInputs = Readonly<{
  * turn brief. Nothing else enters the composed messages; tools ride
  * beside them as the filtered table.
  */
-export const composeContext = (inputs: ContextInputs): LlmContext => {
+export const composeContext = (inputs: ContextInputs): ModelContext => {
   const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.prefix]
   if (inputs.surfaces.length > 0) {
     const region = inputs.surfaces.map((s) => `${s.surface}: ${s.statement}`).join("\n")

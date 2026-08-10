@@ -37,7 +37,7 @@ test("§14.1 tool names are flat and the sys_ namespace is recognizable", () => 
 })
 
 test("§11.1 ProcessId encodes head and launch call, decodable without a store scan", () => {
-  const call = CODEC.blockId({ type: "message", payload: null, provenance: { kind: "llm", data: null }, parents: [] })
+  const call = CODEC.blockId({ type: "message", payload: null, provenance: { kind: "model", data: null }, parents: [] })
   const head = headNameFrom("agents/worker")
   const id = processIdFor(head, call)
   assert.deepEqual(decodeProcessId(id), { head, call })
@@ -45,7 +45,7 @@ test("§11.1 ProcessId encodes head and launch call, decodable without a store s
 })
 
 test("§11.1 branches sharing the launch call still mint distinct ProcessIds", () => {
-  const call = CODEC.blockId({ type: "message", payload: 1, provenance: { kind: "llm", data: null }, parents: [] })
+  const call = CODEC.blockId({ type: "message", payload: 1, provenance: { kind: "model", data: null }, parents: [] })
   const a = processIdFor(headNameFrom("main"), call)
   const b = processIdFor(headNameFrom("branch"), call)
   assert.notEqual(a, b)

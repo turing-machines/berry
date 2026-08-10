@@ -12,7 +12,7 @@ import type { SessionDelivery, SessionTerminal } from "./process-session.ts"
 import type { Computer, Process, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Log } from "../ports/log.ts"
+import type { Log, Redactor } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 
 const processProvenance = { kind: "process", data: null }
@@ -32,6 +32,10 @@ export type ProcessManagerParts = Readonly<{
   /** §18.3: the `machine.process` channel — launch, detach, exit;
    * unwired says nothing. */
   log?: Log
+  /** §11.16/§18.2: the composition redactor at the record plane — a
+   * frame carrying a secret value lands as an evidence mark, never the
+   * bytes; unwired, frames land verbatim. */
+  redact?: Redactor
 }>
 
 /** §11.7: byte artifacts wear the media type their launch boundary
@@ -115,7 +119,7 @@ export class ProcessManager {
    * never associates one id with two processes. */
   async launch(head: HeadName, call: BlockId, program: Bytes, args: readonly string[]): Promise<ProcessId> {
     const id = processIdFor(head, call)
-    const process = await this.exec(id, program, args)
+    const process = await this.spawn(id, program, args)
     this.open(id, process, "line", (delivery) => this.deliver(head, call, id, delivery))
     return id
   }
@@ -130,7 +134,7 @@ export class ProcessManager {
     boundary?: LaunchBoundary,
   ): Promise<BoundedRun> {
     const id = processIdFor(head, call)
-    const process = await this.exec(id, program, [])
+    const process = await this.spawn(id, program, [])
     let detached = false
     const units: BoundedUnit[] = []
     let resolveTerminal!: (exit: BoundedExit) => void
@@ -175,9 +179,9 @@ export class ProcessManager {
     return session.stop(this.parts.graceMs ?? 2000)
   }
 
-  private async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  private async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
     if (this.sessions.has(id)) throw fault("process_duplicate", { process: id })
-    const process = await this.parts.computer.exec(id, program, args, this.lifetime.signal)
+    const process = await this.parts.computer.spawn(id, program, args, this.lifetime.signal)
     this.logPort().info("launch", { process: id, bytes: program.byteLength })
     return process
   }
@@ -206,6 +210,21 @@ export class ProcessManager {
 
   private logPort(): Log {
     return this.parts.log ?? SILENT
+  }
+
+  private redactText(text: string): string {
+    const redact = this.parts.redact
+    return redact === undefined || redact.empty ? text : redact.text(text)
+  }
+
+  /** A JSON frame scrubs through its one canonical text form; the mark
+   * contains no JSON specials, so a changed string stays decodable. */
+  private redactJson(value: JsonValue): JsonValue {
+    const redact = this.parts.redact
+    if (redact === undefined || redact.empty) return value
+    const text = JSON.stringify(value)
+    const scrubbed = redact.text(text)
+    return scrubbed === text ? value : (JSON.parse(scrubbed) as JsonValue)
   }
 
   /** The one process-record admission (§20): payload shape, blob-first
@@ -248,9 +267,13 @@ export class ProcessManager {
     frame: ProcessFrame,
     boundary?: LaunchBoundary,
   ): Promise<Readonly<{ part: JsonValue; descriptor?: Block }>> {
-    if (frame.part.kind === "text") return { part: { kind: "text", text: frame.part.text } }
-    if (frame.part.kind === "json") return { part: { kind: "json", value: frame.part.value } }
-    const bytes = frame.part.bytes
+    // §11.16 at the one record door: an environment secret's value is
+    // never a block — text, JSON and bytes each pass the composition
+    // redactor, and the evidence mark says exactly what flowed. A live
+    // machine printed `env` and its search key became immutable.
+    if (frame.part.kind === "text") return { part: { kind: "text", text: this.redactText(frame.part.text) } }
+    if (frame.part.kind === "json") return { part: { kind: "json", value: this.redactJson(frame.part.value) } }
+    const bytes = this.parts.redact === undefined || this.parts.redact.empty ? frame.part.bytes : this.parts.redact.bytes(frame.part.bytes)
     const declared = boundary !== undefined && frame.stream === boundary.stream ? boundary.mediaType : undefined
     const mediaType = frame.part.kind === "file" ? frame.part.mediaType : (declared ?? "application/octet-stream") // §11.7: the sink never sniffs
     const blob = await this.parts.blobs.put(bytes) // §5.9: durable before the referencing commit

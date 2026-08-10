@@ -3,7 +3,7 @@ import { isObject, type BlockView, type JsonValue, type RecordPage } from "./api
 /**
  * The fold from the head's record to feed rows. The record is the truth;
  * this derives a view and invents nothing: user landings resolve through
- * `referenced`, an LLM call and its result share one card, machine
+ * `referenced`, a Model call and its result share one card, machine
  * plumbing (seed and branch-setup bind pairs) stays out of the chat.
  */
 export type FeedItem =
@@ -145,7 +145,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     }
 
     if (role === "tool_call") {
-      const shown = block.provenance.kind === "llm" // machine plumbing (seed, branch setup) stays out
+      const shown = block.provenance.kind === "model" // machine plumbing (seed, branch setup) stays out
       const tool = String(block.payload["tool"] ?? "")
       const repeated = typeof block.payload["repeated"] === "number" ? ` ×${block.payload["repeated"]}` : ""
       const card = {

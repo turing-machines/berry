@@ -20,7 +20,7 @@ const bind = (
 test("§19.6/§14.3 composition exposes only entries whose capability it supplies", () => {
   const bare = SystoolTable.build(new Set())
   const full = SystoolTable.build(new Set([COMPUTER_CAPABILITY]))
-  for (const computerish of ["sys_exec", "sys_stdin", "sys_stop"]) {
+  for (const computerish of ["sys_spawn", "sys_stdin", "sys_stop"]) {
     assert.equal(bare.contract(toolNameFrom(computerish)), undefined)
     assert.ok(full.contract(toolNameFrom(computerish)) !== undefined)
   }
@@ -33,9 +33,9 @@ test("§14.3 hardware projects by default: an empty view already shows every gra
   const bare = SystoolTable.build(new Set())
   const names = bare.project(view()).tools.map((t) => t.tool)
   assert.ok(names.includes(toolNameFrom("sys_read")) && names.includes(toolNameFrom("sys_bind")))
-  assert.ok(!names.includes(toolNameFrom("sys_exec"))) // ungranted never projects
+  assert.ok(!names.includes(toolNameFrom("sys_spawn"))) // ungranted never projects
   const full = SystoolTable.build(new Set([COMPUTER_CAPABILITY]))
-  assert.ok(full.project(view()).tools.map((t) => t.tool).includes(toolNameFrom("sys_exec")))
+  assert.ok(full.project(view()).tools.map((t) => t.tool).includes(toolNameFrom("sys_spawn")))
 })
 
 test("§14.3 a binding on a granted systool can only hide it or restate the default", () => {
@@ -50,8 +50,8 @@ test("§14.3 a binding on a granted systool can only hide it or restate the defa
 
 test("§14.3 exposing an ungranted systool grants nothing and leaves a notice", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/sys_exec", true)))
-  assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_exec")))
+  const projection = table.project(view(bind("tools/sys_spawn", true)))
+  assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_spawn")))
   assert.equal(projection.notices[0]?.code, "tool_ungranted")
 })
 
@@ -81,6 +81,40 @@ test("§14.5 a user descriptor projects with its address; §17 Priors 2 name han
   const conflict = table.project(view(bind("tools/search", { name: "other", description: "d" }, at)))
   assert.equal(conflict.tools.find((t) => t.tool === toolNameFrom("search")), undefined) // a differing one refuses
   assert.equal(conflict.notices[0]?.code, "tool_name_conflict")
+})
+
+test("§17 Priors an already-written garbage schema heals at projection by reading alone — the live tape's exact bind", () => {
+  const table = SystoolTable.build(new Set())
+  const at = { block: someId }
+  const projection = table.project(
+    view(
+      bind(
+        "tools/serper_search",
+        {
+          description: "Web search via Serper.dev",
+          input: { type: "object", properties: { query: { type: "string" } }, required: { item: "query" }, additionalProperties: "false" },
+        },
+        at,
+      ),
+    ),
+  )
+  const entry = projection.tools.find((t) => t.tool === toolNameFrom("serper_search"))?.entry
+  assert.ok(entry !== undefined && entry.kind === "user")
+  const input = (entry.descriptor as { input: { [k: string]: unknown } }).input
+  assert.deepEqual(input["required"], ["query"]) // the provider now receives a lawful schema
+  assert.equal(input["additionalProperties"], false)
+  assert.equal(projection.notices.length, 0) // healing is a reading, not a defect
+})
+
+test("§14.5 a stored schema beyond reading projects nothing but its teaching notice", () => {
+  const table = SystoolTable.build(new Set())
+  const at = { block: someId }
+  const projection = table.project(view(bind("tools/broken", { description: "d", input: { required: 42 } }, at)))
+  assert.equal(projection.tools.find((t) => t.tool === toolNameFrom("broken")), undefined)
+  assert.equal(projection.notices[0]?.code, "tool_schema_invalid")
+  const detail = JSON.stringify(projection.notices[0]?.detail)
+  assert.ok(detail.includes("$.value.input.required")) // the defect names its path
+  assert.ok(detail.includes("re-bind")) // and the mend
 })
 
 test("§14.1 a tools key with no lawful ToolName suffix is malformed, with a notice", () => {

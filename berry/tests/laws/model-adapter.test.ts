@@ -4,10 +4,11 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { decodeMessage } from "../../core/message.ts"
-import type { WindowMessage } from "../../ports/llm.ts"
+import type { WindowMessage } from "../../ports/model.ts"
 import { renderResult } from "../../mmi/result-render.ts"
-import { DeltaFold, wireMessages } from "../../adapters/llm/openai-chat.ts"
-import type { WireChunk } from "../../adapters/llm/openai-chat.ts"
+import { DeltaFold, wireMessages } from "../../adapters/model/openai-wire.ts"
+import type { WireChunk } from "../../adapters/model/openai-wire.ts"
+import { openRouterLead } from "../../adapters/model/openrouter/chat.ts"
 
 const provenance = { kind: "machine", data: null }
 const wm = (payload: JsonValue, parents: readonly BlockId[] = []): WindowMessage => {
@@ -63,7 +64,7 @@ test("§10.15/§10.16 the carry returns on the pass's own assistant message", ()
 const contentChunk = (content: string): WireChunk => ({ choices: [{ delta: { content } }] })
 
 test("§10.17 exactly two transforms: opening newlines drop and one stray reasoning marker scrubs", () => {
-  const fold = new DeltaFold()
+  const fold = new DeltaFold(openRouterLead)
   const first = fold.chunk(contentChunk("\n\n</think>\nHello"))
   assert.deepEqual(first, [{ kind: "text", delta: "Hello" }])
   const later = fold.chunk(contentChunk(" world </think> stays"))
@@ -71,16 +72,45 @@ test("§10.17 exactly two transforms: opening newlines drop and one stray reason
 })
 
 test("§10.17 a marker split across deltas still scrubs once", () => {
-  const fold = new DeltaFold()
+  const fold = new DeltaFold(openRouterLead)
   assert.deepEqual(fold.chunk(contentChunk("</thi")), [])
   assert.deepEqual(fold.chunk(contentChunk("nk>Hey")), [{ kind: "text", delta: "Hey" }])
+})
+
+test("§10.17 a lead held at stream end flushes as text — a swallowed lead would report a real stream as empty", () => {
+  const fold = new DeltaFold(openRouterLead)
+  assert.deepEqual(fold.chunk(contentChunk("<tool_call")), []) // held: could still become a marker
+  const tail = fold.end()
+  assert.deepEqual(tail, [
+    { kind: "text", delta: "<tool_call" },
+    { kind: "end", carry: null },
+  ])
+  assert.equal(fold.shape().textChars, 10) // the shape names what the stream carried
+})
+
+test("§10.17 the marker is a class, not a listed pair: a vendor-namespaced think tag scrubs, other tags pass whole", () => {
+  const fold = new DeltaFold(openRouterLead) // the live tape's exact residue: minimax closes its reasoning into content
+  assert.deepEqual(fold.chunk(contentChunk("</mm:th")), [])
+  assert.deepEqual(fold.chunk(contentChunk("ink>The answer")), [{ kind: "text", delta: "The answer" }])
+  const thinking = new DeltaFold(openRouterLead)
+  assert.deepEqual(thinking.chunk(contentChunk("<thinking>After a look")), [{ kind: "text", delta: "After a look" }])
+  const notMarker = new DeltaFold(openRouterLead)
+  assert.deepEqual(notMarker.chunk(contentChunk("<div")), []) // held while it could still be a marker
+  assert.deepEqual(notMarker.chunk(contentChunk(">hello")), [{ kind: "text", delta: "<div>hello" }]) // flushed whole, nothing lost
+})
+
+test("§17.1 the absorbers are OpenRouter's alone: the plain dialect fold opens verbatim, newlines and tags included", () => {
+  const fold = new DeltaFold()
+  assert.deepEqual(fold.chunk(contentChunk("\n\n</think>\nHello")), [{ kind: "text", delta: "\n\n</think>\nHello" }])
+  const held = new DeltaFold()
+  assert.deepEqual(held.chunk(contentChunk("<div")), [{ kind: "text", delta: "<div" }]) // nothing is ever held on a clean stream
 })
 
 test("§10.9-events reasoning accumulates as volume and returns whole as the carry", () => {
   const fold = new DeltaFold()
   assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning: "step one, " } }] }), [{ kind: "reasoning", volume: 10 }])
   assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning: "step two" } }] }), [{ kind: "reasoning", volume: 18 }])
-  assert.deepEqual(fold.end(), { kind: "end", carry: { reasoning: "step one, step two" } })
+  assert.deepEqual(fold.end(), [{ kind: "end", carry: { reasoning: "step one, step two" } }])
 })
 
 test("tool_call deltas become call fragments correlated by index", () => {

@@ -19,7 +19,7 @@ const checkProgram = (program: Bytes): void => {
   if (!shebang && !elf) {
     throw fault("program_not_executable", {
       observed: utf8.decode(program.slice(0, 24)),
-      mend: "a program begins with #! or is an ELF binary; prose runs through sys_run, not sys_exec",
+      mend: "a program begins with #! or is an ELF binary; prose runs through sys_run, not sys_spawn",
     })
   }
 }
@@ -41,7 +41,7 @@ export class HostComputer implements Computer {
     this.workspace = resolve(config.workspace)
   }
 
-  async exec(_id: ProcessId, program: Bytes, args: readonly string[], _signal: AbortSignal): Promise<Process> {
+  async spawn(_id: ProcessId, program: Bytes, args: readonly string[], _signal: AbortSignal): Promise<Process> {
     checkProgram(program)
     const programs = join(this.workspace, ".programs")
     await mkdir(programs, { recursive: true })

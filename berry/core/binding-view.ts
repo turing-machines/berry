@@ -78,12 +78,12 @@ export const readSettledBinding = (block: Block, reader: BlockReader) => {
  * Recognized keys (§9.5): `prefix/*` (ordered standing system content),
  * `tools/*` (tool declaration, §14.1: the suffix is the ToolName through
  * one canonical constructor), `window/after` (exclusive Window boundary),
- * `llm/config` (one inline LlmConfig). Every other key is inert stored
+ * `model/config` (one inline ModelConfig). Every other key is inert stored
  * state whatever its suffix. A tools key whose suffix is no lawful
  * ToolName is a malformed declaration, not an inert one (§14.5).
  */
 export const WINDOW_AFTER_KEY = bindingKeyFrom("window/after")
-export const LLM_CONFIG_KEY = bindingKeyFrom("llm/config")
+export const MODEL_CONFIG_KEY = bindingKeyFrom("model/config")
 export const PREFIX_NAMESPACE = "prefix/"
 export const TOOLS_NAMESPACE = "tools/"
 
@@ -92,7 +92,7 @@ export type KeyClass =
   | Readonly<{ kind: "tool"; tool: ToolName }>
   | Readonly<{ kind: "tool-malformed" }>
   | Readonly<{ kind: "window-after" }>
-  | Readonly<{ kind: "llm-config" }>
+  | Readonly<{ kind: "model-config" }>
   | Readonly<{ kind: "inert" }>
 
 export const classifyKey = (key: BindingKey): KeyClass => {
@@ -105,7 +105,7 @@ export const classifyKey = (key: BindingKey): KeyClass => {
     }
   }
   if (key === WINDOW_AFTER_KEY) return { kind: "window-after" }
-  if (key === LLM_CONFIG_KEY) return { kind: "llm-config" }
+  if (key === MODEL_CONFIG_KEY) return { kind: "model-config" }
   return { kind: "inert" }
 }
 

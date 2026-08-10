@@ -17,8 +17,13 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { LineBridge } from "../../adapters/computer/line-bridge.ts"
 import { Head } from "../../machine/head.ts"
 import { ProcessManager } from "../../machine/process-manager.ts"
+import { buildRedactor } from "../../composition/redactor.ts"
 
 const utf8 = new TextEncoder()
+// the live tape's exact leak: a debugged `env` printed this value and it
+// became an immutable block
+const LIVE_KEY = "8d0c60222647abfe1d1d5b3ce7c84cc5e6ee8a30"
+const LIVE_MARK = "[SERPER_API_KEY: 40 chars redacted]"
 const provenance = { kind: "machine", data: null }
 const main = headNameFrom("main")
 
@@ -68,13 +73,13 @@ class FakeComputer implements Computer {
   readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
   readonly process = new FakeProcess()
 
-  async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
     this.launches.push({ id, program, args })
     return this.process
   }
 }
 
-const rig = async (options?: Readonly<{ bridge?: boolean }>) => {
+const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) => {
   const blobs = new MemoryBlobs()
   const inner = new MemoryRecords(blobs)
   const commits: RecordCommit[] = []
@@ -92,7 +97,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean }>) => {
   const root = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "text", text: "id" }] }, provenance, parents: [] })
   const call = Block.create({
     type: MESSAGE_TYPE,
-    payload: { role: "tool_call", tool: "sys_exec", input: {}, targets: {} },
+    payload: { role: "tool_call", tool: "sys_spawn", input: {}, targets: {} },
     provenance,
     parents: [root.id],
   })
@@ -104,6 +109,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean }>) => {
     blobs,
     computer,
     ...(options?.bridge === true ? { bridge: () => new LineBridge() } : {}),
+    ...(options?.redact === true ? { redact: buildRedactor({ SERPER_API_KEY: LIVE_KEY }) } : {}),
     graceMs: 5,
     wake: (head) => woken.push(head),
   })
@@ -179,6 +185,34 @@ test("§11.7 bytes take the blob-first path: descriptor committed before the ref
   assert.equal(descriptor.payload["mediaType"], "application/octet-stream") // §11.7: the sink never sniffs
   const bytes = await blobs.get(blobIdFromText(descriptor.payload["blob"] as string))
   assert.deepEqual(bytes, raw)
+})
+
+test("§11.16 a secret value is never a block: every frame kind passes the redactor at the one record door", async () => {
+  const { records, computer, manager, call, queue, until } = await rig({ bridge: true, redact: true })
+  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode(`SERPER_API_KEY=${LIVE_KEY}\n`) })
+  await until(async () => (await queue()).length === 1)
+  const landed = await queue()
+  const first = landed[0]
+  assert.ok(first !== undefined)
+  const payload = await payloadOf(records, first)
+  assert.ok(isJsonObject(payload))
+  // the mark is evidence, never absence: name and count, no bytes
+  assert.deepEqual(payload["part"], { kind: "text", text: `SERPER_API_KEY=${LIVE_MARK}` })
+
+  // bytes take the blob-first path and scrub byte-exact before the put
+  const raw = await rig({ redact: true })
+  await raw.manager.launch(main, raw.call.id, utf8.encode("#!x"), [])
+  raw.computer.process.emit({ kind: "stdout", bytes: utf8.encode(`key=${LIVE_KEY}`) })
+  await raw.until(async () => (await raw.queue()).length === 1)
+  const delivery = raw.commits.at(-1)
+  assert.ok(delivery !== undefined)
+  const descriptor = delivery.blocks[0]
+  assert.ok(descriptor !== undefined && isJsonObject(descriptor.payload))
+  const bytes = await raw.blobs.get(blobIdFromText(descriptor.payload["blob"] as string))
+  assert.ok(bytes !== undefined)
+  assert.equal(new TextDecoder().decode(bytes), `key=${LIVE_MARK}`)
+  assert.equal(descriptor.payload["size"], utf8.encode(`key=${LIVE_MARK}`).byteLength) // the descriptor states the stored size
 })
 
 test("§11.1 the id becomes unavailable after its terminal record and never resolves again", async () => {

@@ -1,7 +1,8 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import { asFault, fault } from "../core/fault.ts"
+import type { FaultError } from "../core/fault.ts"
+import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readDigestText } from "../core/codec.ts"
 import type { ToolName } from "../core/names.ts"
@@ -11,6 +12,7 @@ import type { BindingKey } from "../core/names.ts"
 import type { BindingValue } from "../core/binding.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { classifyKey } from "../core/binding-view.ts"
+import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 import type { StepView } from "./step-view.ts"
 
 /**
@@ -46,11 +48,19 @@ export const readAddressInput = (
         readings: digest.restored ? ["digest_tag_restored"] : [],
       }
     }
-    throw fault("address_invalid", {
-      path,
-      observed: value.slice(0, 80),
-      mend: `pass { ref: "${value.slice(0, 80)}" } to follow a ref, or { block: "sha256:<hex>" } to pin`,
-    })
+    // §17 Priors 2: a bare name reads as { ref } — the two shapes cannot
+    // collide (a digest is sha256-tagged or 64 hex; a path name is
+    // neither), so the plain string is the simplest lawful address and
+    // the object forms become the exception, not the requirement.
+    try {
+      return { address: { ref: refNameFrom(value) }, readings: ["bare_name_read_as_ref"] }
+    } catch {
+      throw fault("address_invalid", {
+        path,
+        observed: value.slice(0, 80),
+        mend: 'an address is a ref name ("code/x") or a digest ("sha256:<64 hex>")',
+      })
+    }
   }
   if (isJsonObject(value)) {
     const keys = Object.keys(value)
@@ -74,7 +84,7 @@ export const readAddressInput = (
   }
   throw fault("address_invalid", {
     path,
-    expected: "{ block: \"sha256:<hex>\" } | { ref: \"<name>\" }",
+    expected: 'a ref name ("code/x"), a digest ("sha256:<hex>"), or a { ref } / { block } object',
     observed: typeof value,
   })
 }
@@ -103,6 +113,21 @@ export const readBindingInput = (
     value = undefined
     readings.push("value_lifted_to_at")
   }
+  // §17 Priors 2 (this tape): a descriptor carrying its address INSIDE —
+  // value: { description, input, at } — reads to the canonical sibling
+  // shape. The field is literally named `at` and a descriptor has no
+  // lawful `at` field, so the meaning is single; an outer copy wins and
+  // the inner one drops either way. A live machine put it there once and
+  // was refused eight passes in a row.
+  if (classifyKey(key).kind === "tool" && isJsonObject(value) && value["at"] !== undefined) {
+    const inner = value["at"] as JsonValue
+    if (typeof inner === "string" || looksLikeAddress(inner)) {
+      const { at: _dropped, ...rest } = value
+      if (at === undefined) at = inner
+      value = rest as BindingValue
+      readings.push("descriptor_at_lifted")
+    }
+  }
   if (value === null && at !== undefined) {
     throw fault("binding_record_invalid", { expected: "no at beside value: null", observed: Object.keys(input).sort() }) // §9.1
   }
@@ -110,9 +135,31 @@ export const readBindingInput = (
     throw fault("binding_record_invalid", { expected: "a value, an at, or value: null", observed: Object.keys(input).sort() }) // §9.1
   }
   if (value === null) return { key, value: null, readings }
-  if (value !== undefined && at !== undefined) return { key, value: value as BindingValue, at, readings }
-  if (value !== undefined) return { key, value: value as BindingValue, readings }
+  if (value !== undefined) {
+    const canonical = canonicalToolValue(key, value as BindingValue, readings)
+    if (at !== undefined) return { key, value: canonical, at, readings }
+    return { key, value: canonical, readings }
+  }
   return { key, at: at as JsonValue, readings }
+}
+
+/**
+ * §17 Priors 1-2 at the write: a `tools/*` descriptor's input schema
+ * reads through the enumerated coercions and only the canonical form is
+ * stored — the ack echoes it, so the canon is taught by success. What
+ * no reading disambiguates refuses here, naming each path: a live tape
+ * bound `required: {"item": "query"}`, the write blessed it verbatim
+ * and projection carried the garbage to the provider on every later
+ * pass. Inert keys never reinterpret (§9.5).
+ */
+const canonicalToolValue = (key: BindingKey, value: BindingValue, readings: string[]): BindingValue => {
+  if (classifyKey(key).kind !== "tool" || !isJsonObject(value) || value["input"] === undefined) return value
+  const read = readToolInputSchema(value["input"] as JsonValue)
+  if (read.defects.length > 0) {
+    throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND })
+  }
+  readings.push(...read.readings)
+  return read.readings.length === 0 ? value : ({ ...value, input: read.schema } as BindingValue)
 }
 
 /**
@@ -121,25 +168,95 @@ export const readBindingInput = (
  * write, omit at projection, notice in context — acked "ok" over a tool
  * that runs nothing; a live machine bound a description without an
  * implementation twice, believed its tool existed, and hand-rolled a
- * four-call exec ritual per search instead of ever calling it.
+ * four-call launch ritual per search instead of ever calling it.
  */
 const admitToolBindingShape = (key: BindingKey, value: BindingValue | null | undefined, at: JsonValue | undefined): void => {
   const keyClass = classifyKey(key)
   if (keyClass.kind === "tool-malformed") {
     throw fault("tool_binding_invalid", {
       key,
-      expected: "tools/<name> where <name> is a lawful ToolName",
+      expected: "tools/<name> where <name> is a lawful ToolName: lowercase [a-z0-9_-], starting with a letter",
     })
   }
   if (keyClass.kind !== "tool") return
   if (value === null) return // the clear (§14.5)
   if (typeof value === "boolean" && at === undefined) return // the systool dial (§14.3)
   if (isJsonObject(value) && at !== undefined) return // a user declaration: descriptor + at (§14.5)
-  throw fault("tool_binding_invalid", {
+  throw toolBindingFault(key, value, at)
+}
+
+/**
+ * §17 Priors 3: the refusal is COMPUTED from the observed shape — it
+ * confirms which fields arrived, names ONLY what is missing or wrong
+ * and states that field's exact format. The rival — one unconditional
+ * wall listing every lawful shape — fired fifteen times on a live tape:
+ * never told the machine had SEEN its value, the model decided the
+ * parser was dropping parameters and spiraled into empty strings,
+ * null-byte probes and wrapper files.
+ */
+const toolBindingFault = (key: string, value: BindingValue | null | undefined, at: JsonValue | undefined): FaultError => {
+  const received = ["key", ...(value !== undefined ? ["value"] : []), ...(at !== undefined ? ["at"] : [])]
+  if (value === undefined && at === undefined) {
+    return fault("tool_binding_invalid", {
+      key,
+      received,
+      missing: ["value", "at"],
+      value: VALUE_FORMAT,
+      at: AT_FORMAT,
+      example: TOOL_BIND_EXAMPLE,
+      mend: "send ONE sys_bind carrying key, value and at together",
+    })
+  }
+  if (isJsonObject(value) && at === undefined) {
+    return fault("tool_binding_invalid", {
+      key,
+      received,
+      missing: ["at"],
+      at: AT_FORMAT,
+      mend: "value arrived and is a descriptor — re-send the SAME call with at added beside it",
+    })
+  }
+  if (value === undefined) {
+    return fault("tool_binding_invalid", {
+      key,
+      received,
+      missing: ["value"],
+      value: VALUE_FORMAT,
+      mend: "at arrived — re-send the SAME call with value added beside it",
+    })
+  }
+  if (typeof value === "boolean") {
+    return fault("tool_binding_invalid", {
+      key,
+      received,
+      observed: `value: ${String(value)} WITH at`,
+      expected: "true|false alone dials a granted systool and takes no at; a user tool takes a descriptor object as value",
+      mend: "drop at to dial a systool, or replace value with the descriptor object",
+    })
+  }
+  return fault("tool_binding_invalid", {
     key,
-    expected: "a descriptor object WITH at (a user tool), true|false alone (dial a granted systool), or null (clear)",
-    mend: 'attach the implementation: at {ref: "code/<name>"} follows the name so a later re-ref upgrades the tool; at {block: "sha256:…"} pins these exact bytes',
+    received,
+    observed: `value: ${JSON.stringify(value).slice(0, 60)}`,
+    value: VALUE_FORMAT,
+    example: TOOL_BIND_EXAMPLE,
+    mend: "replace value with the descriptor object, keep at beside it; null clears, true|false dials a systool",
   })
+}
+
+const AT_FORMAT =
+  'the implementation address, BESIDE key and value: at: "code/<name>" (a ref name — a later re-ref upgrades the tool) or at: "sha256:<digest>" (pins these exact bytes)'
+
+const VALUE_FORMAT =
+  "the descriptor object the caller sees: { description: what it does and what the input means, input: a JSON-Schema object }"
+
+/** Models copy shapes far better than they parse prose — a live machine
+ * assembled this object over three faults and two user nudges; the
+ * example is the teaching. */
+const TOOL_BIND_EXAMPLE = {
+  key: "tools/<name>",
+  value: { description: "what it does and what the input means", input: { type: "object", properties: {} } },
+  at: "code/<name>",
 }
 
 type Admit = (
@@ -149,7 +266,8 @@ type Admit = (
 ) => Readonly<{ targets: ToolTargets; readings: readonly string[] }>
 
 /** §15.2: the omitted-`at` default — the same-Step `assistant` block —
- * pins by one standing rule (`sys_ref`, `sys_send`, `sys_stdin`). */
+ * pins by one standing rule (`sys_ref`, `sys_send`, `sys_stdin`,
+ * `sys_spawn`). */
 const defaultAssistant = (assistant: BlockId | undefined): BlockAddress => {
   if (assistant === undefined) {
     throw fault("no_same_step_assistant", {
@@ -192,7 +310,27 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   },
 
   sys_bind: (view, input) => {
-    const read = readBindingInput(input)
+    let read: ReturnType<typeof readBindingInput>
+    try {
+      read = readBindingInput(input)
+    } catch (error) {
+      // §14.5: a tools/* key earns the pointed tool fault even when the
+      // generic §9.1 shape check fires first — a bare {key} taught
+      // nothing on a live tape and the model went dark instead of
+      // rebinding.
+      if (isFault(error) && error.fault.code === "binding_record_invalid" && typeof input["key"] === "string" && input["key"].startsWith("tools/")) {
+        if (input["value"] === null && input["at"] !== undefined) {
+          throw fault("tool_binding_invalid", {
+            key: input["key"],
+            received: ["key", "value", "at"],
+            expected: "value: null clears alone and takes no at",
+            mend: "to clear, send key and value: null only; to declare, replace null with the descriptor object",
+          })
+        }
+        throw toolBindingFault(input["key"], undefined, undefined)
+      }
+      throw error
+    }
     admitToolBindingShape(read.key, read.value, read.at)
     const readings = [...read.readings]
     if (read.at === undefined) return { targets: {}, readings }
@@ -218,14 +356,20 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     return { targets, readings }
   },
 
-  sys_exec: (view, input) => {
-    if (input["at"] === undefined) throw fault("address_missing", { path: "$.at", expected: "sys_exec pins its program block" })
+  sys_spawn: (view, input, assistant) => {
     const args = input["args"]
     if (args !== undefined && (!Array.isArray(args) || args.some((a) => typeof a !== "string"))) {
-      throw fault("exec_args_invalid", { expected: "args: string[]", observed: typeof args })
+      throw fault("spawn_args_invalid", { expected: "args: string[]", observed: typeof args })
     }
     const readings: string[] = []
-    return { targets: { at: resolveAt(view, input["at"], readings) }, readings }
+    // §15.2: the omitted-at default — a model that wants to run the
+    // one-liner it just wrote reaches for a shell that does not exist;
+    // its own #! message IS the program, pinned by the standing rule.
+    const target =
+      input["at"] === undefined
+        ? view.resolveAddress(defaultAssistant(assistant))
+        : resolveAt(view, input["at"], readings)
+    return { targets: { at: target }, readings }
   },
 
   sys_send: (view, input, assistant) => {
@@ -274,14 +418,14 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
  * the StepView, pins it as the `implementation` target and derives its
  * §13 route through the one route reader dispatch will consult again. A
  * computer-routed call without that capability is inert with its exact
- * fault; a granted one admits with the same pin as the LLM route —
+ * fault; a granted one admits with the same pin as the Model route —
  * dispatch consumes the pin and rechecks authority.
  */
 export const admitUserCall = (
   view: StepView,
   at: BlockAddress,
   computerGranted: boolean,
-  route: (implementation: BlockId) => "llm" | "computer",
+  route: (implementation: BlockId) => "model" | "computer",
 ): AdmittedCall => {
   try {
     const implementation = view.resolveAddress(at)

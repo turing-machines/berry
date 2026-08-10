@@ -10,7 +10,7 @@ import type { HeadState } from "../../core/head.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { closeWithTerminals, resumesAtRestart, terminalFor, unfinishedCalls } from "../../machine/unfinished.ts"
 
-const llm = { kind: "llm", data: null }
+const model = { kind: "model", data: null }
 const machine = { kind: "machine", data: { op: "test" } }
 const main = headNameFrom("main")
 const cause = { code: "head_closed", detail: { head: main } }
@@ -42,11 +42,11 @@ const callPayload = (tool: string, input: JsonValue, targets: JsonValue): JsonVa
 test("§14.15 the reader collects the batch's unsettled tail in emission order and stops at the pass output", () => {
   const g = new Graph()
   const root = g.add(user("id"), [])
-  const older = g.add(callPayload("sys_bind", { key: "memory/old", value: 1 }, {}), [root.id], llm)
+  const older = g.add(callPayload("sys_bind", { key: "memory/old", value: 1 }, {}), [root.id], model)
   const olderResult = g.add({ role: "tool_result", call: older.id, status: "ok", binding: { key: "memory/old", value: 1 } }, [older.id])
-  const out = g.add(assistant("next pass"), [olderResult.id], llm)
-  const call1 = g.add(callPayload("sys_bind", { key: "memory/a", value: 1 }, {}), [out.id], llm)
-  const call2 = g.add(callPayload("sys_bind", { key: "memory/b", value: 2 }, {}), [call1.id], llm)
+  const out = g.add(assistant("next pass"), [olderResult.id], model)
+  const call1 = g.add(callPayload("sys_bind", { key: "memory/a", value: 1 }, {}), [out.id], model)
+  const call2 = g.add(callPayload("sys_bind", { key: "memory/b", value: 2 }, {}), [call1.id], model)
   const r1 = g.add({ role: "tool_result", call: call1.id, status: "ok", binding: { key: "memory/a", value: 1 } }, [call2.id, call1.id])
 
   assert.deepEqual(unfinishedCalls(g.read, r1.id).map((b) => b.id), [call2.id])
@@ -60,9 +60,9 @@ test("§6.7 close is one commit: terminal results chain from the tip, the status
   const inert = g.add(
     { role: "tool_call", tool: "nope", input: {}, targets: null, fault: { code: "tool_ungranted", detail: { tool: "nope" } } },
     [root.id],
-    llm,
+    model,
   )
-  const internal = g.add(callPayload("sys_bind", { key: "memory/a", value: 1 }, {}), [inert.id], llm)
+  const internal = g.add(callPayload("sys_bind", { key: "memory/a", value: 1 }, {}), [inert.id], model)
   const state = g.head(main, internal.id)
 
   const closure = closeWithTerminals(g.read, g.heads, state, cause)
@@ -83,12 +83,12 @@ test("§6.7 close is one commit: terminal results chain from the tip, the status
   assert.equal(change.dequeued, 0) // queued inputs stay readable, never processed
 })
 
-test("§14.12 an unfinished LLM-callee call cancels and its callee closes recursively in the same closure", () => {
+test("§14.12 an unfinished Model-callee call cancels and its callee closes recursively in the same closure", () => {
   const g = new Graph()
   const branchProv = { kind: "machine", data: { op: "branch" } }
   const root = g.add(user("id"), [])
   const prompt = g.add({ role: "system", parts: [{ kind: "text", text: "You echo." }] }, [])
-  const call = g.add(callPayload("echo", { word: "hi" }, { implementation: prompt.id }), [root.id], llm)
+  const call = g.add(callPayload("echo", { word: "hi" }, { implementation: prompt.id }), [root.id], model)
   const state = g.head(main, call.id)
   const setupCall = g.add(callPayload("sys_bind", { key: "prefix/entry", at: { block: prompt.id } }, { at: prompt.id }), [call.id], branchProv)
   const setupResult = g.add(
@@ -96,13 +96,13 @@ test("§14.12 an unfinished LLM-callee call cancels and its callee closes recurs
     [setupCall.id, prompt.id],
     branchProv,
   )
-  const calleeCall = g.add(callPayload("sys_exec", { at: prompt.id }, { at: prompt.id }), [setupResult.id], llm)
+  const calleeCall = g.add(callPayload("sys_spawn", { at: prompt.id }, { at: prompt.id }), [setupResult.id], model)
   const callee = g.head(mintedHeadName("call", call.id), calleeCall.id)
 
   const closure = closeWithTerminals(g.read, g.heads, state, cause)
   const caller = decodeMessage((closure.blocks[0] as Block).payload)
   assert.ok(caller.role === "tool_result" && caller.status === "cancelled")
-  // the callee's own unfinished sys_exec terminalizes indeterminate inside its nested closure
+  // the callee's own unfinished sys_spawn terminalizes indeterminate inside its nested closure
   const nested = closure.blocks.find((b) => {
     const m = decodeMessage(b.payload)
     return m.role === "tool_result" && m.call === calleeCall.id
@@ -119,8 +119,8 @@ test("§11.13 the terminal table: a Computer-routed user call and a boundary sys
   const g = new Graph()
   const root = g.add(user("id"), [])
   const program = g.add({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
-  const computerCall = g.add(callPayload("run", {}, { implementation: program.id }), [root.id], llm)
-  const execCall = g.add(callPayload("sys_exec", { at: program.id }, { at: program.id }), [computerCall.id], llm)
+  const computerCall = g.add(callPayload("run", {}, { implementation: program.id }), [root.id], model)
+  const execCall = g.add(callPayload("sys_spawn", { at: program.id }, { at: program.id }), [computerCall.id], model)
 
   const t1 = terminalFor(g.read, g.heads, computerCall, cause)
   assert.ok(isJsonObject(t1.payload) && t1.payload["status"] === "indeterminate")
@@ -139,7 +139,7 @@ test("§14.15c only an internal systool resumes at restart", () => {
   }
   assert.equal(resumesAtRestart(toolCall(admitted("sys_bind", {}))), true)
   assert.equal(resumesAtRestart(toolCall(admitted("sys_send", { at: prompt.id }))), true)
-  assert.equal(resumesAtRestart(toolCall(admitted("sys_exec", { at: prompt.id }))), false) // §14.15d
+  assert.equal(resumesAtRestart(toolCall(admitted("sys_spawn", { at: prompt.id }))), false) // §14.15d
   assert.equal(resumesAtRestart(toolCall(admitted("echo", { implementation: prompt.id }))), false) // §11.13/§14.12
   const inert = decodeMessage({
     role: "tool_call",

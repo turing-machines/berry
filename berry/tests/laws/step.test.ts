@@ -7,29 +7,30 @@ import { bindingKeyFrom, headNameFrom, refNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
 import { foldWindow } from "../../core/window.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { buildRedactor } from "../../composition/redactor.ts"
 
 const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
   Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 
-class FakeLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class FakeModel implements Model {
+  private readonly passes: ModelEvent[][]
   onGenerate: (() => Promise<void>) | undefined
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<LlmEvent> {
+  generate(): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     const hook = this.onGenerate
     return (async function* () {
@@ -39,25 +40,25 @@ class FakeLlm implements Llm {
   }
 }
 
-const text = (t: string): LlmEvent => ({ kind: "text", delta: t })
-const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+const text = (t: string): ModelEvent => ({ kind: "text", delta: t })
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   kind: "call",
   index,
   tool,
   inputDelta: JSON.stringify(input),
 })
-const end: LlmEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null }
 
 const main = headNameFrom("main")
 
-const rig = async (...passes: LlmEvent[][]) => {
+const rig = async (...passes: ModelEvent[][]) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
-  const scripted: LlmEvent[][] = passes
-  const llm = new FakeLlm(scripted)
-  const step = new Step({ records, blobs, llm, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const scripted: ModelEvent[][] = passes
+  const model = new FakeModel(scripted)
+  const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const state = async (head = main) => {
     const s = await records.getHead(await records.snapshot(), head)
     assert.ok(s !== undefined)
@@ -82,7 +83,7 @@ const rig = async (...passes: LlmEvent[][]) => {
     }
     return chain
   }
-  return { records, blobs, root, step, llm, scripted, state, enqueueUser, trajectory }
+  return { records, blobs, root, step, model, scripted, state, enqueueUser, trajectory }
 }
 
 test("§16.1/§7.3 a full pass: the landing wraps the input, the assistant settles, the prefix dequeues", async () => {
@@ -203,10 +204,76 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   assert.deepEqual(window, []) // the creation site never enters Window
 })
 
+test("§14.4 a user-tool call missing a declared-required field settles inert with the field's own declaration", async () => {
+  const descriptor = {
+    description: "look things up",
+    input: { type: "object", properties: { q: { type: "string", description: "the query" } }, required: ["q"] },
+  }
+  const { root, step, scripted, enqueueUser, trajectory } = await rig()
+  // the first pass declares the tool through the real fold; the second
+  // calls it with the required field forgotten
+  scripted.push(
+    [call(0, "sys_bind", { key: "tools/lookup", value: descriptor, at: { block: root.id } }), end],
+    [call(0, "lookup", { n: 3 }), end],
+  )
+  await enqueueUser("bind it")
+  assert.equal((await step.run(main)).kind, "settled")
+  await enqueueUser("go")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const callBlock = chain.find((b) => {
+    const p = b.payload as { role?: string; tool?: string }
+    return p.role === "tool_call" && p.tool === "lookup"
+  })
+  assert.ok(callBlock !== undefined)
+  const payload = callBlock.payload as { fault?: { code: string; detail: { received: string[]; missing: { [k: string]: string } } } }
+  assert.equal(payload.fault?.code, "tool_input_invalid") // answered from the descriptor, no engine ran
+  assert.deepEqual(payload.fault?.detail.received, ["n"]) // the machine states what arrived
+  assert.equal(payload.fault?.detail.missing["q"], "string — the query") // and the forgotten field's declaration
+})
+
+test("§11.16 the composed context passes the redactor: a block a value leaked into projects its mark", async () => {
+  const key = "8d0c60222647abfe1d1d5b3ce7c84cc5e6ee8a30" // the live tape's exact leak
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  // the poison stands on the trajectory already — healing must be a reading
+  const root = msg({ role: "user", parts: [{ kind: "text", text: `env said: SERPER_API_KEY=${key}` }] })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const contexts: string[] = []
+  const model: Model = {
+    generate: (_config, context) => {
+      contexts.push(JSON.stringify(context))
+      return (async function* () {
+        yield text("noted")
+        yield end
+      })()
+    },
+  }
+  const step = new Step({
+    records,
+    blobs,
+    model,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    redact: buildRedactor({ SERPER_API_KEY: key }),
+  })
+  const state = await records.getHead(await records.snapshot(), main)
+  assert.ok(state !== undefined)
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "check" }] })
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(state).enqueue([input.id])] })
+  const outcome = await step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const sent = contexts[0]
+  assert.ok(sent !== undefined)
+  assert.ok(!sent.includes(key)) // the value never leaves for a provider again
+  assert.ok(sent.includes("[SERPER_API_KEY: 40 chars redacted]")) // evidence, not absence
+})
+
 test("§16.2 the fence: an interrupt during generation makes the settlement stop silently", async () => {
-  const { records, step, llm, state, enqueueUser } = await rig([text("too late"), end])
+  const { records, step, model, state, enqueueUser } = await rig([text("too late"), end])
   const input = await enqueueUser("hi")
-  llm.onGenerate = async () => {
+  model.onGenerate = async () => {
     await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(await state()).interrupt()] })
   }
   const outcome = await step.run(main)

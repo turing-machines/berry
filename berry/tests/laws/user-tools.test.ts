@@ -7,7 +7,7 @@ import type { BlockId } from "../../core/codec.ts"
 import { bindingKeyFrom, headNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -19,17 +19,17 @@ const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
   Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
-class FakeLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class FakeModel implements Model {
+  private readonly passes: ModelEvent[][]
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<LlmEvent> {
+  generate(): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -37,18 +37,18 @@ class FakeLlm implements Llm {
   }
 }
 
-const text = (t: string): LlmEvent => ({ kind: "text", delta: t })
-const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+const text = (t: string): ModelEvent => ({ kind: "text", delta: t })
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   kind: "call",
   index,
   tool,
   inputDelta: JSON.stringify(input),
 })
-const end: LlmEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null }
 
 /** Boot a machine whose main head declares tools/echo at `implementation`
  * and carries prefix/task plus memory/mark for the isolation witness. */
-const rig = async (implementationPayload: JsonValue, ...passes: LlmEvent[][]) => {
+const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
@@ -79,7 +79,7 @@ const rig = async (implementationPayload: JsonValue, ...passes: LlmEvent[][]) =>
   assert.ok(state !== undefined)
   await records.commit({ blocks: setup, applyRefs: [], headChanges: [new Head(state).advance(tip, 0)] })
 
-  const step = new Step({ records, blobs, llm: new FakeLlm(passes), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const step = new Step({ records, blobs, model: new FakeModel(passes), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const enqueueUser = async (t: string) => {
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
     const s = await records.getHead(await records.snapshot(), main)

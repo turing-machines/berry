@@ -9,7 +9,7 @@ import { toolNameFrom } from "./names.ts"
 
 /**
  * The `message` payload family (§3). `type` selects this codec; `role`
- * exists only inside `message` and selects LLM semantics (§3.2). The five
+ * exists only inside `message` and selects Model semantics (§3.2). The five
  * roles are stored canon, not one provider's names (§3.3).
  */
 

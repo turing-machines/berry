@@ -3,7 +3,7 @@ import type { ToolName } from "./names.ts"
 import { toolNameFrom } from "./names.ts"
 
 /**
- * The serializable systool contract (§14.1): the LLM-facing description and
+ * The serializable systool contract (§14.1): the Model-facing description and
  * input schema, the pinned-input fields admission resolves into `targets`,
  * the exact success field (§15) and the required composition capability
  * (§19.6). Handlers live only in the SystoolTable (§17.3). Within one codec
@@ -19,8 +19,8 @@ export type SystoolContract = Readonly<{
 }>
 
 const address = {
-  description: "a block address: { block: \"sha256:<hex>\" } pins exactly, { ref: \"<name>\" } follows the named ref",
-  type: "object",
+  description: 'an address: a ref name ("code/x") follows the name, a digest ("sha256:<hex>") pins exactly; { ref } / { block } objects read the same',
+  type: ["string", "object"],
 } as const
 
 /**

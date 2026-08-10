@@ -42,7 +42,7 @@ test("§11.3 a relative workspace still executes — the adapter resolves it bef
     const relative = relativePath(process.cwd(), dir)
     assert.ok(!relative.startsWith("..")) // the trap only arms for an inward path
     const computer = new HostComputer({ workspace: relative })
-    const proc = await computer.exec(id, utf8Encode.encode("#!/bin/sh\necho resolved"), [], signal())
+    const proc = await computer.spawn(id, utf8Encode.encode("#!/bin/sh\necho resolved"), [], signal())
     await proc.closeStdin()
     const seen = await drain(proc.events(signal()))
     assert.equal(textOf(seen, "stdout").trim(), "resolved")
@@ -56,7 +56,7 @@ test("§11.5 a launch that fails is a fault naming its cause — never a fabrica
   const { computer, close } = await rig()
   try {
     await assert.rejects(
-      computer.exec(id, utf8Encode.encode("#!/definitely/not/an/interpreter\n"), [], signal()),
+      computer.spawn(id, utf8Encode.encode("#!/definitely/not/an/interpreter\n"), [], signal()),
       (e: unknown) =>
         isFault(e) && e.fault.code === "process_spawn_failed" && JSON.stringify(e.fault.detail).includes("ENOENT"),
     )
@@ -69,7 +69,7 @@ test("§11.8 bytes that are not a program never spawn; the fault teaches the men
   const { computer, close } = await rig()
   try {
     await assert.rejects(
-      computer.exec(id, utf8Encode.encode("just prose"), [], signal()),
+      computer.spawn(id, utf8Encode.encode("just prose"), [], signal()),
       (e: unknown) => isFault(e) && e.fault.code === "program_not_executable",
     )
   } finally {
@@ -81,7 +81,7 @@ test("§11.3-4 a #! program runs in the workspace; events end with exactly one e
   const { computer, dir, close } = await rig()
   try {
     const program = utf8Encode.encode('#!/bin/sh\npwd\nprintf err >&2\nexit 3\n')
-    const process = await computer.exec(id, program, [], signal())
+    const process = await computer.spawn(id, program, [], signal())
     const seen = await drain(process.events(signal()))
     const last = seen.at(-1)
     assert.deepEqual(last, { kind: "exit", code: 3, signal: null })
@@ -97,7 +97,7 @@ test("§11.4 stdin crosses as written bytes; args reach the program", async () =
   const { computer, close } = await rig()
   try {
     const program = utf8Encode.encode('#!/bin/sh\nprintf "%s:" "$1"\ncat\n')
-    const process = await computer.exec(id, program, ["greeting"], signal())
+    const process = await computer.spawn(id, program, ["greeting"], signal())
     await process.writeStdin(utf8Encode.encode("hello"), signal())
     await process.closeStdin()
     const seen = await drain(process.events(signal()))
@@ -114,7 +114,7 @@ test("§11.4 stop escalates: TERM first, and a process that ignores it still ter
     // exec replaces the shell: TERM reaches the long-running process itself,
     // and no orphan keeps the stdio pipes — and thus the event stream — open.
     const program = utf8Encode.encode("#!/bin/sh\nexec sleep 30\n")
-    const process = await computer.exec(id, program, [], signal())
+    const process = await computer.spawn(id, program, [], signal())
     const drained = drain(process.events(signal()))
     await process.stop()
     const seen = await drained

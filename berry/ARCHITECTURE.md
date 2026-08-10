@@ -8,7 +8,7 @@ core sections.
 
 ## 1 Machine
 
-Berry is a language machine. Its native compute pass is one LLM
+Berry is a language machine. Its native compute pass is one Model
 generation; immutable blocks are its memory; a computer is an external
 environment reached through a port.
 
@@ -152,16 +152,16 @@ type ProcessRecord =
 1. Initial BlockTypes: `message`, `blob`, `process`. The set is open;
    unknown types are transportable and inert.
 2. `type` selects the payload family and codec; `role` exists only
-   inside `message` and selects LLM semantics. They are different facts:
+   inside `message` and selects Model semantics. They are different facts:
    removing `type` forces non-dialogue records into fake roles, removing
    `role` erases canonical dialogue and tool order.
 3. The five roles are stored canon, not one provider's names; adapters
    translate them to wire forms and back.
 4. `provenance` is assigned at Machine admission, preserved on import,
-   never taken from an LLM payload. Role describes the record;
+   never taken from a Model payload. Role describes the record;
    provenance records the production path. Core validates only the
    `{ kind, data }` envelope; boundary constructors define known kinds
-   (`machine`, `llm`, `process`, `adapter`); unknown kinds ride as
+   (`machine`, `model`, `process`, `adapter`); unknown kinds ride as
    metadata. Provenance resolves nothing and grants nothing — a hash
    proves integrity, not real-world identity.
 5. A MessagePart is inline text, inline JSON, or one pinned block
@@ -340,7 +340,7 @@ type HeadState = Readonly<{
    success there and terminalizes only the others. A Head owning an
    active persistent ProcessSession cannot close. Queued inputs stay
    readable, never processed.
-8. Every Head is an LLM cursor. Computer execution never creates or
+8. Every Head is a Model cursor. Computer execution never creates or
    advances one; persistent output only enters a FIFO.
 
 ## 7 Input
@@ -355,7 +355,7 @@ interrupt(head: HeadName, cause?: BlockId)
    target faults — input is never silently dropped; exhaustion is a
    storage fault, not a hidden capacity policy.
 2. `enqueue(head, block)` is the Head mutation. `sys_send` is its
-   LLM-facing entry; external adapters enqueue through Machine ingress
+   Model-facing entry; external adapters enqueue through Machine ingress
    and synthesize no call.
 3. Landing: at the next settlement the captured queue prefix becomes
    chained first-parent `user` blocks in queue order, each holding one
@@ -391,7 +391,7 @@ interrupt(head: HeadName, cause?: BlockId)
    touched Computer settles `indeterminate`; recovery applies the same
    rule after a crash. No committed call is stranded behind newer
    blocks.
-10. The Step signal propagates to its LLM call, user tools and
+10. The Step signal propagates to its Model call, user tools and
     process-progress waits. A persistent session outlives it: cancelling
     a Computer-backed tool requests a stop while the drain continues to
     exit. Closing a Head and stopping a process stay the separate
@@ -478,7 +478,7 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    recover the pin from the linked call.
 5. Recognized keys: `prefix/*` (ordered standing system content),
    `tools/*` (tool declaration, §14), `window/after` (exclusive Window
-   boundary, no content), `llm/config` (one inline LlmConfig, no
+   boundary, no content), `model/config` (one inline ModelConfig, no
    address, so model and parameters change atomically). Every other key
    is inert stored state whatever its suffix. Reserved keys admit
    charitable readings (§17 Priors); inert keys never reinterpret.
@@ -490,7 +490,7 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    its role — one rule that lets generated content or an imported file
    become standing control text.
 7. Prefix and tools order by canonical key byte order; no Map iteration,
-   filesystem order or adapter changes the composed LlmContext.
+   filesystem order or adapter changes the composed ModelContext.
 8. `window/after` addresses a block on the first-parent path and
    excludes it with every predecessor. It emits no message. An off-path
    or malformed address is a projection fault, never a guessed boundary.
@@ -509,13 +509,13 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
     invalid context.
 11. A binding affects the next Step; it cannot modify a running request.
 
-## 10 LLM
+## 10 Model
 
 ```ts
 type ModelRef = Readonly<{ provider: string; model: string }>
-type LlmConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
+type ModelConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
 
-type LlmEvent =
+type ModelEvent =
   | Readonly<{ kind: "text"; delta: string }>
   | Readonly<{ kind: "reasoning"; volume: number }>
   | Readonly<{ kind: "call"; index: number; tool: string
@@ -523,29 +523,29 @@ type LlmEvent =
   | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
   | Readonly<{ kind: "end"; carry: JsonValue | null }>
 
-interface Llm {
-  generate(config: LlmConfig, context: LlmContext,
-           signal: AbortSignal): AsyncIterable<LlmEvent>
+interface Model {
+  generate(config: ModelConfig, context: ModelContext,
+           signal: AbortSignal): AsyncIterable<ModelEvent>
 }
 ```
 
 ```text
-Berry    -- generate(config, context) --> LLM provider
-Berry    -- exec / stdin bytes ---------> Computer
+Berry    -- generate(config, context) --> Model provider
+Berry    -- spawn / stdin bytes --------> Computer
 Computer -- stdout/stderr/exit events --> Machine ingress
 ```
 
-LLM and Computer are asymmetric by design: the LLM returns output inside
+Model and Computer are asymmetric by design: the Model returns output inside
 Berry's native Step; Computer is an external execution environment. They
 are not one shared execution abstraction.
 
 1. The port streams because text, audio, tool fragments and media share
-   no one response shape, and `LlmEvent` is the whole alphabet: text
+   no one response shape, and `ModelEvent` is the whole alphabet: text
    deltas, cumulative reasoning volume, call fragments correlated by
    index, complete media units, and one terminal `end` bearing the
    continuation carry (§10.15) or null. Faults are thrown, never
    events. MMI folds the ordered provider-neutral events; Machine
-   persists transient bytes blob-first (§5.9); no LLM adapter writes a
+   persists transient bytes blob-first (§5.9); no Model adapter writes a
    store.
 2. Stored parts carry pins only. MMI projects a referenced message
    through its ordered parts, a blob as descriptor or materialized
@@ -602,8 +602,8 @@ are not one shared execution abstraction.
     fact that tells deep work from a dead connection.
 11. Two walls, two owners. The configured deadline measures silence —
     every arriving chunk refreshes it, so length never kills healthy
-    work; only a stopped stream is `llm_timeout`, the wire's fault.
-    Aliveness without output past its wall is `llm_no_progress`, the
+    work; only a stopped stream is `model_timeout`, the wire's fault.
+    Aliveness without output past its wall is `model_no_progress`, the
     window's fault. An outer abort is never reported as a stall; each
     wall's consequence is its rung on the failure ladder (§10.13).
 12. A pass that produced nothing is unlawful on every Head: a quiescent
@@ -615,14 +615,18 @@ are not one shared execution abstraction.
     memory of its cause; a failure with nothing owed is reported once
     and stays quiet, and the first settlement resets the ladder. The
     rung is the class's: a wire fault — transport failure or
-    `llm_timeout` — retries silently with a doubling delay while
+    `model_timeout` — retries silently with a doubling delay while
     failures continue and never lands as input, because no act of the
     window changes a dead wire; an empty pass (§10.12) costs one silent
     doubling delay, and a second over the same unchanged window becomes
     ordinary input the next pass reads, carrying the one act that can
-    change it; `llm_no_progress` skips the silent rung — an unchanged
+    change it; `model_no_progress` skips the silent rung — an unchanged
     rerun ends identically by construction — and lands as input from
-    the first strike.
+    the first strike. The top rung is rest: after two landed teachings
+    with no settlement between, the head stops running — the loop ends
+    with a structured fault on the observation channel, the queued debt
+    stays readable, and user ingress re-arms the ladder. A teaching
+    that changed nothing is never repeated unboundedly.
 14. The turn brief closes every window: one transient tail `system`
     message stating which question this pass answers — input landed, or
     its own results returning — and what each ending performs: calls
@@ -642,12 +646,17 @@ are not one shared execution abstraction.
     message the provider saw — text, call batch and carry together,
     results following in call order. Berry BlockIds supply wire
     correlation; provider-minted IDs stay transient adapter state.
-17. The wire-to-record path transforms exactly twice — a stray reasoning
-    marker scrubbed, the channel's opening newlines dropped — and after
-    the adapter the fold is a fold. No ledger, mirror copy or repair
-    layer: an account that can only agree is not a check; the evidence
-    is the raw trace and the record.
-18. `llm/config` selects only a composition-admitted model; it can mint
+17. The wire-to-record path transforms only in the adapter's own
+    declared absorber set, and after the adapter the fold is a fold.
+    One wire dialect is one shared codec; each provider adapter owns
+    its absorbers over it — OpenRouter's model zoo scrubs a stray
+    reasoning marker and drops the channel's opening newlines through
+    the codec's one variance seam, a first-party provider declares
+    none — so one zoo's quirk never rides along to a clean stream. No
+    ledger, mirror copy or repair layer: an account that can only
+    agree is not a check; the evidence is the raw trace and the
+    record.
+18. `model/config` selects only a composition-admitted model; it can mint
     no credentials, provider access or spending authority. The adapter
     owns authentication, wire format and quirks; they stop there.
 
@@ -661,7 +670,7 @@ type ProcessEvent =
                signal: string | null }>
 
 interface Computer {
-  exec(id: ProcessId, program: Bytes, args: readonly string[],
+  spawn(id: ProcessId, program: Bytes, args: readonly string[],
        signal: AbortSignal): Promise<Process>
 }
 
@@ -695,7 +704,7 @@ interface ProcessBridge {
    branches share the launch call. It is an opaque runtime handle: no address, no
    authority, no portable identity. It becomes unavailable after its
    `exit` or `lost` record and never resolves to another process.
-2. Machine passes the ID into `exec` before the process starts; an
+2. Machine passes the ID into `spawn` before the process starts; an
    adapter never associates one ID with two processes and may use it
    only to reject or reconcile a duplicate launch.
 3. The first adapter operates the host inside a configured workspace;
@@ -711,7 +720,7 @@ interface ProcessBridge {
    idempotently, waits a grace period, then escalates; the drain
    continues throughout and only the recorded `exit` proves termination.
    Stdin writes fault after closure or exit.
-5. `exec` receives the session lifetime signal, not the Step signal. A
+5. `spawn` receives the session lifetime signal, not the Step signal. A
    cancellation race settles `cancelled` only when no process started,
    `ok` when the session reconciles, `indeterminate` only when the
    adapter cannot establish which.
@@ -775,7 +784,7 @@ interface ProcessBridge {
     uncertainty; it never proves termination.
 14. Driving-adapter bytes follow the same blob-first rule and may
     enqueue directly — no session, no synthesized call; no adapter
-    writes a store, and data admission needs no LLM operation.
+    writes a store, and data admission needs no Model operation.
 15. Pipe materialization is narrow: a blob becomes its raw bytes; a
     message with exactly one text or JSON part becomes UTF-8 or
     canonical JSON; a single `block` part becomes bytes only when it
@@ -783,7 +792,13 @@ interface ProcessBridge {
     coerced.
 16. Provider credentials and environment secrets are supplied by
     composition; their values are never blocks, and no systool reaches
-    them.
+    them. The composition redactor (§18.2) enforces this at the two
+    doors content crosses: every process frame — text, JSON or bytes —
+    passes it at the one record admission, and the composed ModelContext
+    passes it before any provider sees it, so a historic block a value
+    leaked into projects clean with zero migration. A scrubbed value
+    lands as an evidence mark naming the variable and counting the
+    characters — proof a live value flowed, never a silent absence.
 
 ## 12 Screen
 
@@ -808,15 +823,15 @@ A generated interface is content, not a machine concept.
 ## 13 Execution
 
 ```text
-sys_run  + system/user/assistant message -> new Head stepped through LLM
+sys_run  + system/user/assistant message -> new Head stepped through Model
 sys_run  + UTF-8 text blob               -> blob text as standing prompt
-sys_exec + shebang or fenced-shebang msg -> program bytes in Computer
-sys_exec + blob block                    -> program bytes in Computer
+sys_spawn + shebang or fenced-shebang msg -> program bytes in Computer
+sys_spawn + blob block                    -> program bytes in Computer
 tool_call, tool_result, custom block     -> not directly executable
 ```
 
 1. The operation selects the execution domain; MMI projects the pinned
-   block into it. The same blob may be a program under `sys_exec` and a
+   block into it. The same blob may be a program under `sys_spawn` and a
    standing prompt under `sys_run`; a block neither can project faults
    instead of being coerced or rerouted.
 2. A message program is one text part beginning `#!`, or one
@@ -824,7 +839,7 @@ tool_call, tool_result, custom block     -> not directly executable
    around the single fence. The source is never rewritten — only the
    transient program bytes omit prose and fence. Multiple, stray or
    unterminated fences fault, never guessed, never falling through to
-   the LLM route. Under `sys_exec` a shebang or blob is a Computer
+   the Model route. Under `sys_spawn` a shebang or blob is a Computer
    loader format; Core contains no language, binary-format or media
    runners, and the adapter faults honestly on bytes it cannot execute.
 3. `sys_run` branch setup: a new Head branches at the creation site and
@@ -865,7 +880,7 @@ type ToolEntry =
    constructor; declaration and dispatch share that conversion and the
    entry stores no second copy of the name. A user descriptor is a JSON
    object without a top-level `name`; the `sys_*` namespace is reserved.
-   A descriptor is the LLM-facing description and input schema plus
+   A descriptor is the Model-facing description and input schema plus
    launch-boundary declarations (`stream`, `mediaType`, `mediaTypeFrom`,
    `files`, `tree` — §11.7) — it selects no engine and grants nothing.
    A SystoolContract is the serializable same: description, input
@@ -886,13 +901,26 @@ type ToolEntry =
 4. User-tool admission resolves the address once against the StepView,
    pins it as the `implementation` target and derives its §13 route;
    projection omits an ungranted route; dispatch consumes the pin and
-   rechecks authority.
+   rechecks authority. The declared schema answers a defective input
+   before any engine runs: an object input missing a declared-required
+   field or mistyping a declared one settles inert with the field's
+   own declared type and description (§14.10 grammar) — the machine
+   already holds the descriptor. Charity stays total where the schema
+   is silent: a non-object input is shorthand the implementation
+   reads, an undeclared extra field and an unknown type name never
+   block.
 5. Tool projection accepts two stored shapes: `descriptor + at` for a
    user tool, or `value: true | false` on a granted systool — the
    restated default and the hide. Anything else is omitted with a
    structured fault included as a deterministic context notice — one
    malformed optional projection never blocks Window or the remaining
-   tools. `value: null` stays the clear — back to the default.
+   tools. `value: null` stays the clear — back to the default. A
+   descriptor's input schema admits the §17 Priors readings at the
+   write and only the canonical form is stored; what no reading
+   disambiguates refuses at the write naming each defective path, and
+   an already-written schema beyond reading projects nothing but its
+   teaching notice — the provider never receives a schema the machine
+   cannot vouch for.
 6. Admission resolves every contract input in the StepView. `targets`
    carries the exact complete shape — empty only for a contract pinning
    nothing; partial targets are forbidden. A decodable but inadmissible
@@ -925,9 +953,15 @@ type ToolEntry =
    header; Machine validates the extension.
 10. Boundary faults are corrective machine output: a stable `code` for
     policy, a `detail` naming the invalid path, the expected shape and —
-    when safe — the observed shape, so the next pass can act. A fault
+    when safe — the observed shape, so the next pass can act. A
+    refusal over a structured input is COMPUTED from the observed
+    shape: it confirms the fields that DID arrive (`received`), names
+    only the missing or wrong ones and states each one's exact format
+    — an unconditional wall listing every lawful shape fired fifteen
+    identical times on a live tape while the model, never told its
+    value had been seen, hunted a parameter-dropping parser. A fault
     never includes a composition secret.
-11. LLM callee: a temporary Head branches at the call block; the input
+11. Model callee: a temporary Head branches at the call block; the input
     lands as one `user` message with one JSON part. Internal pairs bind
     the pinned implementation as `prefix/entry`, clear inherited
     `prefix/*` and the invoked `tools/<name>`, and set `window/after`
@@ -947,7 +981,7 @@ type ToolEntry =
     JSON and stdin closes; only `code: 0, signal: null` succeeds; parts
     preserve output order (§11.11); every other exit faults with the
     same projection; referenced output attaches as parents — no merge.
-14. A program that must outlive one invocation is `sys_exec`, not a user
+14. A program that must outlive one invocation is `sys_spawn`, not a user
     tool; a tool that overruns detaches (§11.12).
 15. Recovery: a `tool_call` is a durable request with at most one
     contract-valid terminal result on its invoking first-parent path —
@@ -987,8 +1021,8 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 | `sys_read(at)` | Read one addressed block | `parts` |
 | `sys_ref(name, at?)` | Set or clear a durable block name | `ref` |
 | `sys_bind(key, value?, at?)` | Bind or clear one trajectory key | `binding` |
-| `sys_run(at, input?, name?)` | Start an LLM entry on a new Head | `head` |
-| `sys_exec(at, args?)` | Start a program in Computer | `process` |
+| `sys_run(at, input?, name?)` | Start a Model entry on a new Head | `head` |
+| `sys_spawn(at, args?)` | Start a program in Computer | `process` |
 | `sys_send(to, at?)` | Enqueue a block on an open Head | `enqueued` |
 | `sys_stdin(process, at?)` | Write bytes to a process stdin | `written` |
 | `sys_close(head)` | Close a Head | `closed` |
@@ -1004,14 +1038,16 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 2. Every accepted BlockAddress resolves during admission into `targets`;
    handlers and recovery consume the pins and never re-resolve. The
    omitted-`at` default — the same-Step `assistant` block — pins by the
-   same rule (`sys_ref`, `sys_send`, `sys_stdin`).
+   same rule (`sys_ref`, `sys_send`, `sys_stdin`, `sys_spawn`): the
+   one-shot script a model wants to run is the `#!` message it just
+   wrote, so no shell and no fabricated address is ever needed.
 3. `sys_read` returns exactly one pinned `block` part, preserving the ID
    and never copying the payload. It accepts no HeadName, walks no
    trajectory, applies no Window, BindingView or process-stream policy.
    It reads records; `sys_stdin` writes one pipe — operations in
    different domains, not a read/write pair over shared memory.
 4. `sys_ref` and `sys_bind`: §8 and §9 own their transition semantics.
-5. `sys_run` and `sys_exec`: §13 owns projection and branch setup. With
+5. `sys_run` and `sys_spawn`: §13 owns projection and branch setup. With
    `name`
    omitted, the HeadName derives from the call BlockId (§6.6); creation
    and result commit atomically, so recovery never repeats one alone.
@@ -1024,10 +1060,15 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    are durable; recovery may settle an unfinished stop from that exit
    fact. A `lost` record or a mere request yields `indeterminate`.
 9. Acks teach at the moment of naming: projection enriches an ack that
-   names a block with that block's compact nature — type, role, process
-   event or blob descriptor — so a misread wiring shows now, not at the
-   next failed use. The stored result stays the exact field; the nature
-   derives at projection, so already-written records heal by reading.
+   names a block with that block's compact nature — for a message its
+   type, role AND clipped leading text (role alone discriminates
+   nothing: the lawful `#!`-message flow and a pinned narration are
+   both `assistant`, and a live machine named its own "wiring it up
+   now" prose as its tool's implementation under a blessing ack); for
+   a process its event, for a blob its descriptor — so a misread
+   wiring shows now, not at the next failed use. The stored result
+   stays the exact field; the nature derives at projection, so
+   already-written records heal by reading.
 10. Sources stay distinct: process events enter once through
     ProcessSession; external data through Machine ingress. Pulling a
     file, device or URL is Computer program behaviour — the waist has no
@@ -1074,14 +1115,14 @@ sys_sign(at?: BlockAddress, key?: KeyName)
 
 ## 16 Step
 
-One Step is the settlement around exactly one LLM pass over one captured
+One Step is the settlement around exactly one Model pass over one captured
 HeadState — not one block, not a Head's lifetime; a callee Head's Steps
 are its own.
 
 1. Sequence: capture snapshot, tip, epoch and queue prefix → prepare
    landing blocks uncommitted → fold BindingView from the captured tip →
    project prefix, tools, config and Window including prepared inputs →
-   compose neutral LlmContext → stream and decode events into new
+   compose neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving
    targets in emission order → after blob durability, one commit of
    descriptors, prepared `user`, `assistant` and `tool_call` blocks that
@@ -1104,7 +1145,7 @@ are its own.
 4. Scheduler failures emit structured runtime faults before the `idle`
    notification — never swallowed as apparent work.
 5. Recovery schedules an open Head whose last committed result answers
-   an LLM-emitted call, so a crash cannot strand a required
+   a Model-emitted call, so a crash cannot strand a required
    continuation.
 6. Only Head advancement moves a tip; record commit and CAS are one
    transaction; no adapter mutates graph or heads.
@@ -1117,23 +1158,23 @@ are its own.
 ## 17 MMI
 
 MMI — the Machine–Model Interface — is the deterministic interface
-between machine state and the LLM: the model's ABI. It names a protocol,
+between machine state and the Model: the model's ABI. It names a protocol,
 not an Agent type. (The agent literature calls this layer an ACI; this
 machine reserves both of those words — no Agent entity exists, and
 Computer names the execution peripheral, §11.)
 
 ```text
-context build   blocks + selected bytes + BindingView -> LlmContext
-output decode   LlmEvent stream -> optional assistant block + calls
-action project  pinned block -> LLM entry, program bytes or fault
+context build   blocks + selected bytes + BindingView -> ModelContext
+output decode   ModelEvent stream -> optional assistant block + calls
+action project  pinned block -> Model entry, program bytes or fault
 result render   tool_result fields -> provider-facing result
 ```
 
 1. Modules: `contract` (serializable systool contracts), `context`,
    `decode`, `program`, `result-render`. Provider adapters translate
-   only between LlmContext/LlmEvent and wire formats; quirks stop there.
+   only between ModelContext/ModelEvent and wire formats; quirks stop there.
 2. Action projection is model-neutral and single: declaration,
-   admission, dispatch, `sys_exec` and capability filtering consume the
+   admission, dispatch, `sys_spawn` and capability filtering consume the
    one projection; Machine applies authority; Core validates records and
    graph links and never parses executable presentation syntax.
 3. SystoolTable is Machine's immutable ToolName → contract-handler map —
@@ -1173,9 +1214,19 @@ the environment, not defects to instruct away.
    witness, never an ad-hoc guess: a value-embedded address on a
    reserved binding key lifts to `at`; an `{at: …}` husk around a
    BlockAddress unwraps; a bare 64-hex digest restores its `sha256:`
-   tag; a descriptor `name` equal to the derived ToolName drops (a
+   tag; a bare name reads as `{ ref }` — a digest and a path name
+   cannot collide, so the plain string is the simplest lawful address;
+   a descriptor `name` equal to the derived ToolName drops (a
    differing one refuses); sibling fields folded into an `at` object
-   unfold to their canonical place, an outer copy winning.
+   unfold to their canonical place, an outer copy winning; a
+   descriptor carrying its address INSIDE (`value: { …, at }`) reads
+   to the canonical sibling shape — the field is literally named `at`
+   and a descriptor has no lawful `at` field, an outer copy winning;
+   in a descriptor's input schema, a `required` that is not an array
+   reads as the array of its string values (a bare string wraps) and a
+   boolean position spelled `"true"`/`"false"` reads as the boolean —
+   at the write and again at projection, so an already-written
+   descriptor heals by reading alone.
 3. What no enumerated reading disambiguates is refused, and the refusal
    teaches a mend computed from the observed shape — an unconditional
    mend text teaches the wrong act on most firings.
@@ -1198,8 +1249,8 @@ transcript -> minimal witness -> responsible component -> fix -> regression eval
 |---|---|
 | Core invariant or fold | `core/` and a property test |
 | Machine sequencing, interruption, recovery | `machine/` and a scenario test |
-| LlmContext, wording, output decoding | `aci/` and an eval |
-| Provider wire behaviour | that LLM adapter |
+| ModelContext, wording, output decoding | `aci/` and an eval |
+| Provider wire behaviour | that Model adapter |
 | Capability or secret wiring | `composition/` and an integration test |
 | Missing instruction | boot content, tool or skill |
 
@@ -1222,15 +1273,17 @@ no layer speaks.
    constant and everything variable is a field; records normalize at
    construction — credential-shaped keys masked, `secret()` values
    unloggable, errors shaped, cycles cut; every rendered line passes the
-   composition redactor, the same one the record plane uses — the one
-   door where a live key could otherwise reach a terminal.
+   composition redactor — one object built at composition from every
+   credential-shaped environment value, the same one the record plane
+   and the provider door apply (§11.16), marking what it scrubs with
+   the variable's name and character count.
 3. Channels: `berry` (boot, listening, shutdown; every fault logged once
    at its cause), `machine.scheduler` (input, wake, verdicts, retries,
    interrupts), `machine.step` (what settled; each call's dispatch and
    outcome), `machine.process` (launch, detach, exit),
-   `llm.<provider>` (request size, stream open, per-delta at `trace`,
+   `model.<provider>` (request size, stream open, per-delta at `trace`,
    what closed), `server.http` (method, path, status, ms).
-4. `LOG` dials levels (`LOG=debug`, `LOG=info,llm.openrouter=trace`, a
+4. `LOG` dials levels (`LOG=debug`, `LOG=info,model.openrouter=trace`, a
    prefix lifts everything under it); levels are fixed at construction;
    `LOG_FORMAT=json` renders the same records as NDJSON.
 5. One boundary, one account: the wire speaks at the adapter channel,
@@ -1253,7 +1306,7 @@ no layer speaks.
 4. Seeds: a user tool is one immutable implementation message plus one
    ordinary `tools/*` binding. On reopening, composition adds a missing
    seed or replaces one whose latest valid binding call is still
-   Machine-authored; an LLM-authored change or clear relinquishes
+   Machine-authored; a Model-authored change or clear relinquishes
    ownership and is never silently reinstalled.
 5. The seed image is plain files, loaded in canonical path order:
 
@@ -1332,7 +1385,7 @@ update, replace the binding to redescribe, null to remove.
 `sys_run({ref}, input, name)`. A file-authored prompt imports as a blob
 and runs directly — its UTF-8 text is the standing prompt.
 
-**Process or daemon** — emit `#!` program; `sys_ref`; `sys_exec({ref},
+**Process or daemon** — emit `#!` program; `sys_ref`; `sys_spawn({ref},
 args)`; `sys_stdin` feeds it; ordered process blocks land on the
 launching Head; a program touches files and devices, but those locations
 never enter Berry's addressing model.
@@ -1361,12 +1414,12 @@ blocks remaining the source of truth.
 **Agent Skills** — a bundle is a file tree; `SKILL.md` a message block.
 Progressive disclosure is composed projection: name + description bound
 as standing prefix content; full text via `sys_read` on activation;
-referenced files on request; a script as a user tool or `sys_exec`.
+referenced files on request; a script as a user tool or `sys_spawn`.
 `allowed-tools` is instruction metadata — it narrows advice, never
 grants. No Skill type, no directory API.
 
 **MCP** — a stdio client is a persistent process plus a protocol
-component: server block → `sys_exec`; JSON-RPC lines → `sys_stdin`;
+component: server block → `sys_spawn`; JSON-RPC lines → `sys_stdin`;
 stdout → newline ProcessBridge → process blocks → FIFO; shutdown →
 `sys_stop`. The bridge owns newline framing only; the component owns
 IDs, negotiation and request state — none of it in ProcessSession.
@@ -1375,7 +1428,7 @@ blocks; subscriptions become ordered process blocks. A Streamable HTTP
 client is a Computer program with network capability; Berry gains no URL
 reader.
 
-**ACP** — as client: the same `sys_exec` + `sys_stdin` + bridge mapping;
+**ACP** — as client: the same `sys_spawn` + `sys_stdin` + bridge mapping;
 a protocol component owns correlation and permissions; bidirectional
 requests are message blocks with JSON parts. As agent: ACP is a driving
 adapter — session ID ↔ HeadName, `session/prompt` → FIFO,

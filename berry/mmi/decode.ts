@@ -1,10 +1,10 @@
 import type { JsonValue } from "../core/json.ts"
 import type { Bytes } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
-import type { LlmEvent } from "../ports/llm.ts"
+import type { ModelEvent } from "../ports/model.ts"
 
 /**
- * Output decoding (§17): the ordered LlmEvent stream folds into one
+ * Output decoding (§17): the ordered ModelEvent stream folds into one
  * pass — text, assembled calls, media units, reasoning volume and the
  * continuation carry. After the adapter the fold is a fold (§10.17): no
  * transform happens here.
@@ -51,7 +51,7 @@ const canonicalOf = (value: JsonValue): string => {
   }
 }
 
-export const foldPass = async (events: AsyncIterable<LlmEvent>): Promise<DecodedPass> => {
+export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<DecodedPass> => {
   let text = ""
   let reasoningVolume = 0
   let carry: JsonValue | null = null

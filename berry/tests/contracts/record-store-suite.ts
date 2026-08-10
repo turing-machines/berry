@@ -181,7 +181,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
   test(`${adapter}: §5.7 a process block's first parent is its decoded launch call`, () =>
     withRig(async ({ records }) => {
       const root = user("proc-root")
-      const call = msg({ role: "tool_call", tool: "sys_exec", input: {}, targets: {} }, [root.id])
+      const call = msg({ role: "tool_call", tool: "sys_spawn", input: {}, targets: {} }, [root.id])
       const pid = processIdFor(headNameFrom("main"), call.id)
       const lawful = Block.create({ type: PROCESS_TYPE, payload: { process: pid, event: "lost" }, provenance, parents: [call.id] })
       await records.commit({ blocks: [root, call, lawful], applyRefs: [], headChanges: [] })

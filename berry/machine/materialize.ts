@@ -63,9 +63,9 @@ export const materializePipe = async (source: MaterializeSource, id: BlockId): P
  * The one route reader (§14.4/§13.1) — admission, dispatch and recovery
  * consult the same answer, so no two of them can ever disagree. A blob or
  * a lawful program projection takes the Computer route; content takes the
- * LLM route; anything else faults instead of being coerced.
+ * Model route; anything else faults instead of being coerced.
  */
-export const routeOf = (read: (id: BlockId) => Block | undefined, implementation: BlockId): "llm" | "computer" => {
+export const routeOf = (read: (id: BlockId) => Block | undefined, implementation: BlockId): "model" | "computer" => {
   const block = read(implementation)
   if (block === undefined) throw fault("block_unknown", { block: implementation })
   if (block.type === BLOB_TYPE) return "computer"
@@ -76,7 +76,7 @@ export const routeOf = (read: (id: BlockId) => Block | undefined, implementation
         projectMessageProgram(message)
         return "computer"
       } catch {
-        return "llm"
+        return "model"
       }
     }
   }
@@ -85,7 +85,7 @@ export const routeOf = (read: (id: BlockId) => Block | undefined, implementation
 
 /**
  * Program projection (§13.1): the operation selects the execution domain,
- * and under `sys_exec` the pinned block projects into program bytes — a
+ * and under `sys_spawn` the pinned block projects into program bytes — a
  * blob as a Computer loader format, a content message through the one
  * §13.2 program reader. A block neither can project faults instead of
  * being coerced or rerouted.

@@ -2,7 +2,8 @@ import { join } from "node:path"
 import { CODEC } from "../core/codec.ts"
 import { FileBlobs } from "../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../adapters/storage/file-records.ts"
-import { OpenAiChatLlm } from "../adapters/llm/openai-chat.ts"
+import { OpenAiChat } from "../adapters/model/openai/chat.ts"
+import { OpenRouterChat } from "../adapters/model/openrouter/chat.ts"
 import { LogHub } from "../adapters/log/console-hub.ts"
 import { HostComputer } from "../adapters/computer/host.ts"
 import { FileBridge } from "../adapters/computer/file-bridge.ts"
@@ -12,6 +13,7 @@ import { SYSTOOL_HANDLERS } from "../machine/systools.ts"
 import { computerSystools } from "../machine/computer-systools.ts"
 import { ProcessManager } from "../machine/process-manager.ts"
 import { Machine } from "../machine/machine.ts"
+import { buildRedactor } from "./redactor.ts"
 import { loadSeedImage } from "./seed.ts"
 import { boot } from "./boot.ts"
 import { startHttp } from "../server/http.ts"
@@ -28,12 +30,16 @@ export const run = async (): Promise<void> => {
   const dir = process.env["BERRY_DIR"] ?? "."
   const model = process.env["BERRY_MODEL"]
   const apiKey = process.env["OPENROUTER_API_KEY"] ?? process.env["OPENAI_API_KEY"]
-  // §18.2: the composition redactor — built from the secrets composition
-  // holds, applied to every rendered line; §18.4: LOG dials the levels.
+  // §18.2/§11.16: the one composition redactor — built from every
+  // credential-shaped environment value, passed to each door a live
+  // value could cross: log lines, process frames entering the record,
+  // the composed ModelContext leaving for a provider.
+  const redactor = buildRedactor(process.env)
+  // §18.4: LOG dials the levels.
   const hub = new LogHub({
     ...(process.env["LOG"] === undefined ? {} : { levels: process.env["LOG"] }),
     ...(process.env["LOG_FORMAT"] === "json" ? { format: "json" as const } : {}),
-    redact: (line) => (apiKey === undefined ? line : line.split(apiKey).join("•••")),
+    redact: (line) => redactor.text(line),
   })
   const berryLog = hub.channel("berry")
   if (model === undefined || apiKey === undefined) {
@@ -41,9 +47,10 @@ export const run = async (): Promise<void> => {
     process.exitCode = 1
     return
   }
-  const baseURL =
-    process.env["BERRY_BASE_URL"] ?? (process.env["OPENROUTER_API_KEY"] !== undefined ? "https://openrouter.ai/api/v1" : undefined)
-  const provider = baseURL === undefined ? "openai" : "openrouter"
+  // §17.1: the key names the provider, the provider names the adapter —
+  // OpenRouter's model-zoo absorbers never ride along to api.openai.com.
+  const provider = process.env["OPENROUTER_API_KEY"] !== undefined ? "openrouter" : "openai"
+  const baseURL = process.env["BERRY_BASE_URL"]
 
   const blobs = await FileBlobs.open(join(dir, ".berry", "blobs"))
   const records = await FileRecords.open(join(dir, ".berry", "records"), blobs)
@@ -62,11 +69,15 @@ export const run = async (): Promise<void> => {
     graceMs: 2000,
     wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),
+    redact: redactor, // §11.16: a secret value never becomes a block
   })
   machine = new Machine({
     records,
     blobs,
-    llm: new OpenAiChatLlm({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel(`llm.${provider}`) }),
+    model:
+      provider === "openrouter"
+        ? new OpenRouterChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openrouter") })
+        : new OpenAiChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openai") }),
     config: { model: { provider, model } },
     table,
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
@@ -78,6 +89,7 @@ export const run = async (): Promise<void> => {
     baseDelayMs: 1000,
     log: hub.channel("machine.step"),
     schedulerLog: hub.channel("machine.scheduler"),
+    redact: redactor, // §11.16: no ModelContext carries a secret value
   })
   await machine.start()
 

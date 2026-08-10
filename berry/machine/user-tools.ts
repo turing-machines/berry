@@ -38,7 +38,7 @@ export type UserToolOutcome =
   | Readonly<{ ok: false; fault: Fault; close: HeadChange | undefined }>
 
 /**
- * The LLM callee (§14.11): a temporary Head branches at the call block; the
+ * The Model callee (§14.11): a temporary Head branches at the call block; the
  * input lands as one user message with one JSON part. Internal pairs
  * bind the pinned implementation as `prefix/entry`, clear inherited
  * `prefix/*` and the invoked `tools/<name>`, and set `window/after` past

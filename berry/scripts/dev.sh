@@ -17,7 +17,7 @@ if [[ -f .env ]]; then
 fi
 
 # Development runs LOUD: nobody has to guess where a run went wrong. The
-# caller's LOG still wins, so `LOG=info,llm.openrouter=trace npm run dev`
+# caller's LOG still wins, so `LOG=info,model.openrouter=trace npm run dev`
 # narrows it (§18.4).
 export LOG="${LOG:-debug}"
 

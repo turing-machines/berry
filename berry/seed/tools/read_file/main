@@ -14,7 +14,7 @@ try {
 // A NUL byte in the head is not text: showing mojibake as content teaches
 // a false file. The fault names the lawful road instead.
 if (bytes.subarray(0, 8192).includes(0)) {
-  fail(`file is binary (${bytes.byteLength} bytes); read_file shows UTF-8 text — inspect it with a #! program via sys_exec`)
+  fail(`file is binary (${bytes.byteLength} bytes); read_file shows UTF-8 text — inspect binary bytes with the bash tool`)
 }
 const content = bytes.toString('utf8')
 const offset = Number.isSafeInteger(input.offset) && input.offset > 0 ? input.offset : 1

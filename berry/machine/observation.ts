@@ -1,7 +1,7 @@
 import type { Fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
-import type { LlmEvent } from "../ports/llm.ts"
+import type { ModelEvent } from "../ports/model.ts"
 
 /**
  * Observation is one channel and never a commit path (§10.6): transient
@@ -50,7 +50,7 @@ export class Observation {
 
   /** Progress (§10.10): words while producing, volume on a heartbeat
    * while reasoning — reasoning stays transient, never a block. */
-  event(head: HeadName, event: LlmEvent): void {
+  event(head: HeadName, event: ModelEvent): void {
     const current = this.activity.get(head) ?? IDLE
     if (event.kind === "text") {
       this.activity.set(head, { ...current, busy: true, phase: "generating", text: current.text + event.delta })

@@ -29,7 +29,7 @@ test("§4.5 BlockId is deterministic over type, payload, provenance and ordered 
   assert.equal(a, b)
   assert.match(a, /^sha256:[0-9a-f]{64}$/)
   assert.notEqual(a, CODEC.blockId({ ...preimage, payload: { role: "system", parts: [] } }))
-  assert.notEqual(a, CODEC.blockId({ ...preimage, provenance: { kind: "llm", data: null } }))
+  assert.notEqual(a, CODEC.blockId({ ...preimage, provenance: { kind: "model", data: null } }))
   assert.notEqual(a, CODEC.blockId({ ...preimage, type: "custom" }))
 })
 

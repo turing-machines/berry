@@ -49,7 +49,7 @@ if (text === original) {
 }
 const broken = await syntaxGate(input.file, original, text)
 if (broken !== null) fail(`the edits introduce a syntax error into a previously valid file; file unchanged: ${broken}`)
-await fs.writeFile(file, text, 'utf8')
+try { await fs.writeFile(file, text, 'utf8') } catch (error) { fail(String(error?.message ?? error)) }
 respond(text, reports, false)
 
 // ---------------------------------------------------------------- matching

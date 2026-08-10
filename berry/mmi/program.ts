@@ -7,7 +7,7 @@ import type { ContentMessage } from "../core/message.ts"
  * around the single fence. The source is never rewritten — only the
  * transient program text omits prose and fence. Multiple, stray or
  * unterminated fences fault, never guessed, never falling through to the
- * LLM route.
+ * Model route.
  */
 export const projectMessageProgram = (message: ContentMessage): string => {
   if (message.parts.length !== 1 || message.parts[0]?.kind !== "text") {

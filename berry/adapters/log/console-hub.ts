@@ -1,5 +1,5 @@
 import type { Log, LogFields, LogLevel } from "../../ports/log.ts"
-import { Secret } from "../../ports/log.ts"
+import { CREDENTIAL_KEY, Secret } from "../../ports/log.ts"
 
 /**
  * The log hub (§18): one place composition builds, handing each part its
@@ -14,10 +14,8 @@ import { Secret } from "../../ports/log.ts"
 
 const LEVEL_RANK: Readonly<{ [level in LogLevel]: number }> = { error: 50, warn: 40, info: 30, debug: 20, trace: 10 }
 
-const CREDENTIAL_KEY = /key|token|secret|password|authorization|credential/i
-
 export type LogHubConfig = Readonly<{
-  /** §18.4: the LOG dial — `debug`, or `info,llm.openrouter=trace`; a
+  /** §18.4: the LOG dial — `debug`, or `info,model.openrouter=trace`; a
    * prefix lifts everything under it. Absent means `info`. */
   levels?: string
   /** §18.4: `json` renders the same records as NDJSON; default text. */
@@ -30,7 +28,7 @@ export type LogHubConfig = Readonly<{
 
 type Spec = Readonly<{ base: number; prefixes: readonly Readonly<{ prefix: string; rank: number }>[] }>
 
-/** §18.4: `LOG=debug` or `LOG=info,llm.openrouter=trace`; the longest
+/** §18.4: `LOG=debug` or `LOG=info,model.openrouter=trace`; the longest
  * matching prefix wins, so `machine=debug` lifts `machine.step`. */
 const parseSpec = (levels: string | undefined): Spec => {
   let base = LEVEL_RANK.info

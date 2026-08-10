@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import { headNameFrom } from "../../core/names.ts"
-import type { Llm, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelEvent } from "../../ports/model.ts"
 import { secret, SILENT } from "../../ports/log.ts"
 import { LogHub } from "../../adapters/log/console-hub.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -68,9 +68,9 @@ test("§18.2 records normalize at construction: credentials mask, secrets stay u
 })
 
 test("§18.4 LOG dials levels and a prefix lifts everything under it; levels fix at construction", () => {
-  const { hub } = capture({ levels: "info,llm.openrouter=trace,machine=debug" })
-  assert.equal(hub.channel("llm.openrouter").enabled("trace"), true)
-  assert.equal(hub.channel("llm.other").enabled("trace"), false)
+  const { hub } = capture({ levels: "info,model.openrouter=trace,machine=debug" })
+  assert.equal(hub.channel("model.openrouter").enabled("trace"), true)
+  assert.equal(hub.channel("model.other").enabled("trace"), false)
   assert.equal(hub.channel("machine.step").enabled("debug"), true) // machine= lifts machine.step
   assert.equal(hub.channel("machine.step").enabled("trace"), false)
   assert.equal(hub.channel("server.http").enabled("debug"), false)
@@ -118,18 +118,18 @@ test("§18.3/§18.5 the record speaks once at machine.step — a settlement rend
   await records.commit({ blocks: [root, input], applyRefs: [], headChanges: [Head.create(main, root.id, [input.id])] })
 
   const { hub, lines } = capture({ levels: "debug", format: "json" })
-  const llm: Llm = {
-    generate(): AsyncIterable<LlmEvent> {
+  const model: Model = {
+    generate(): AsyncIterable<ModelEvent> {
       return (async function* () {
-        yield { kind: "text", delta: "hi" } as LlmEvent
-        yield { kind: "end", carry: null } as LlmEvent
+        yield { kind: "text", delta: "hi" } as ModelEvent
+        yield { kind: "end", carry: null } as ModelEvent
       })()
     },
   }
   const step = new Step({
     records,
     blobs,
-    llm,
+    model,
     config: { model: { provider: "fake", model: "fake-1" } },
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,

@@ -54,7 +54,7 @@ export const recoverHead = async (parts: RecoveryParts, name: HeadName): Promise
     const first = unfinished[0]
     if (first === undefined) {
       await markLostSessions(parts, at, state)
-      return { continuation: answersLlmCall(read, state.tip) }
+      return { continuation: answersModelCall(read, state.tip) }
     }
     const message = decodeMessage(first.payload)
     if (message.role !== "tool_call") return { continuation: false }
@@ -196,12 +196,12 @@ const markLostSessions = async (parts: RecoveryParts, at: RecordSnapshot, state:
 }
 
 /** §16.5: the Head owes a continuation when its tip answers an
- * LLM-emitted call — machine-authored pairs schedule nothing (§13.3). */
-const answersLlmCall = (read: (id: BlockId) => Block | undefined, tip: BlockId): boolean => {
+ * Model-emitted call — machine-authored pairs schedule nothing (§13.3). */
+const answersModelCall = (read: (id: BlockId) => Block | undefined, tip: BlockId): boolean => {
   const block = read(tip)
   if (block === undefined || block.type !== MESSAGE_TYPE) return false
   const message = decodeMessage(block.payload)
   if (message.role !== "tool_result") return false
   const call = read(message.call)
-  return call !== undefined && call.provenance.kind === "llm"
+  return call !== undefined && call.provenance.kind === "model"
 }

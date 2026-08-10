@@ -127,7 +127,7 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
   }
 })
 
-test("§19.4 an LLM-authored change or clear relinquishes ownership and is never silently reinstalled", async () => {
+test("§19.4 a Model-authored change or clear relinquishes ownership and is never silently reinstalled", async () => {
   const { dir, records, view, cleanup } = await rig()
   try {
     const seed = await loadSeedImage(dir)
@@ -136,13 +136,13 @@ test("§19.4 an LLM-authored change or clear relinquishes ownership and is never
     const own = Block.create({
       type: MESSAGE_TYPE,
       payload: { role: "system", parts: [{ kind: "text", text: "my own echo now" }] },
-      provenance: { kind: "llm", data: null },
+      provenance: { kind: "model", data: null },
       parents: [],
     })
     const call = Block.create({
       type: MESSAGE_TYPE,
       payload: { role: "tool_call", tool: "sys_bind", input: { key: "tools/echo" }, targets: { at: own.id } },
-      provenance: { kind: "llm", data: null },
+      provenance: { kind: "model", data: null },
       parents: [state.tip, own.id],
     })
     const result = Block.create({
@@ -160,7 +160,7 @@ test("§19.4 an LLM-authored change or clear relinquishes ownership and is never
     await boot(records, seed)
     const after = await view()
     const echo = after.bindings.get(bindingKeyFrom("tools/echo"))
-    assert.deepEqual(echo?.value, { description: "mine" }) // the LLM's change stands
+    assert.deepEqual(echo?.value, { description: "mine" }) // the Model's change stands
     assert.deepEqual(echo?.at, { block: own.id })
   } finally {
     await cleanup()

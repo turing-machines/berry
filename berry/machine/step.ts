@@ -18,8 +18,8 @@ import { foldWindow } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Llm, LlmConfig, LlmEvent, WindowMessage } from "../ports/llm.ts"
-import type { Log } from "../ports/log.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent, WindowMessage } from "../ports/model.ts"
+import type { Log, Redactor } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
@@ -28,6 +28,7 @@ import { foldPass } from "../mmi/decode.ts"
 import { StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { admitSystoolCall, admitUserCall } from "./admission.ts"
+import { pointedInputFault } from "./input-hints.ts"
 import type { SystoolTable, ToolEntry } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
 import { settledPayload } from "./systools.ts"
@@ -42,8 +43,8 @@ import { wallEvents } from "./walls.ts"
 export type StepParts = Readonly<{
   records: RecordStore
   blobs: BlobStore
-  llm: Llm
-  config: LlmConfig
+  model: Model
+  config: ModelConfig
   table: SystoolTable
   handlers: Readonly<{ [tool: string]: SystoolHandler }>
   surfaces?: readonly SurfaceStatement[]
@@ -63,6 +64,12 @@ export type StepParts = Readonly<{
   /** §18.3: the `machine.step` channel — what settled, each call's
    * dispatch and outcome; unwired says nothing. */
   log?: Log
+  /** §11.16/§18.2: the composition redactor at the provider door — the
+   * composed ModelContext never carries a secret value, so a block a
+   * value once leaked into projects its evidence mark instead of
+   * re-sending the bytes forever; unwired, the context leaves as
+   * composed. */
+  redact?: Redactor
   signal?: AbortSignal
 }>
 
@@ -73,15 +80,15 @@ export type StepOutcome =
 
 /** What the composer tells a surface (§10.6): a part beside it, entered
  * through a passed callback (§16.2). */
-export type StepObserver = (seen: Readonly<{ kind: "event"; event: LlmEvent }> | Readonly<{ kind: "phase"; phase: "tool" }>) => void
+export type StepObserver = (seen: Readonly<{ kind: "event"; event: ModelEvent }> | Readonly<{ kind: "phase"; phase: "tool" }>) => void
 
-const llmProvenance = { kind: "llm", data: null }
+const modelProvenance = { kind: "model", data: null }
 const machineProvenance = (op: string) => ({ kind: "machine", data: { op } })
 
 const utf8Strict = new TextDecoder("utf-8", { fatal: true })
 
 /**
- * The Step (§16): the settlement around exactly one LLM pass over one
+ * The Step (§16): the settlement around exactly one Model pass over one
  * captured HeadState. The composer holds two laws — the fence (every
  * commit carries the captured tip and epoch, and a lost fence stops
  * silently) and the order (§14.8: systools are barriers settling in
@@ -169,21 +176,27 @@ export class Step {
     const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
       projection.tools.flatMap((t) => (t.entry.kind === "user" ? [[t.tool as string, t.entry]] : [])),
     )
-    const computerGranted = this.parts.table.contract(toolNameFrom("sys_exec")) !== undefined
+    const computerGranted = this.parts.table.contract(toolNameFrom("sys_spawn")) !== undefined
     const config = this.resolveConfig(bindings)
 
-    const context = composeContext({
-      prefix: prefixEntries,
-      surfaces: this.parts.surfaces ?? [],
-      window,
-      brief: composeBrief(prefix.length > 0 ? "input" : "results"),
-      tools: projection.tools,
-      carry: this.parts.carry ?? null,
-      notices: projection.notices,
-    })
+    // §11.16 at the provider door: the whole composed context — pure
+    // JSON by its types — passes the composition redactor through one
+    // canonical text form, so a historic block a value leaked into
+    // reads as its evidence mark with zero migration.
+    const context = this.redactContext(
+      composeContext({
+        prefix: prefixEntries,
+        surfaces: this.parts.surfaces ?? [],
+        window,
+        brief: composeBrief(prefix.length > 0 ? "input" : "results"),
+        tools: projection.tools,
+        carry: this.parts.carry ?? null,
+        notices: projection.notices,
+      }),
+    )
 
     const signal = runSignal ?? this.parts.signal ?? new AbortController().signal
-    const raw = this.parts.llm.generate(config, context, signal)
+    const raw = this.parts.model.generate(config, context, signal)
     const walled = this.parts.walls === undefined ? raw : wallEvents(raw, this.parts.walls)
     const stream =
       observe === undefined
@@ -199,7 +212,7 @@ export class Step {
     // §10.12: a quiescent pass without an assistant block is a fault;
     // nothing empty reaches the record (§16.3).
     if (pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0) {
-      return { kind: "empty", fault: { code: "llm_empty_pass", detail: { head: headName } } }
+      return { kind: "empty", fault: { code: "model_empty_pass", detail: { head: headName } } }
     }
 
     // §5.9: blob bytes become durable before the commit referencing them.
@@ -209,7 +222,7 @@ export class Step {
       const descriptor = BlockClass.create({
         type: BLOB_TYPE,
         payload: { blob, mediaType: media.mediaType, size: media.bytes.byteLength },
-        provenance: llmProvenance,
+        provenance: modelProvenance,
         parents: [],
       })
       view.addBlock(descriptor)
@@ -225,7 +238,7 @@ export class Step {
       assistant = BlockClass.create({
         type: MESSAGE_TYPE,
         payload: { role: "assistant", parts },
-        provenance: llmProvenance,
+        provenance: modelProvenance,
         parents: [chainTip, ...descriptors.map((d) => d.id)],
       })
       view.addBlock(assistant)
@@ -252,10 +265,19 @@ export class Step {
           admitted = admitSystoolCall(view, tool, decoded.input, assistant?.id)
         } else {
           const declared = userTools.get(tool)
-          admitted =
-            declared === undefined
-              ? { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
-              : admitUserCall(view, declared.at, computerGranted, (impl) => routeOf((id) => view.block(id), impl))
+          if (declared === undefined) {
+            admitted = { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
+          } else {
+            // §14.4: the declared schema answers a defective input
+            // pointedly before any engine runs — the machine already
+            // holds the descriptor.
+            const schema = isJsonObject(declared.descriptor) ? (declared.descriptor["input"] as JsonValue) ?? null : null
+            const hint = pointedInputFault(tool, decoded.input, schema)
+            admitted =
+              hint !== undefined
+                ? { targets: null, fault: hint }
+                : admitUserCall(view, declared.at, computerGranted, (impl) => routeOf((id) => view.block(id), impl))
+          }
         }
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
@@ -281,7 +303,7 @@ export class Step {
       const block = BlockClass.create({
         type: MESSAGE_TYPE,
         payload,
-        provenance: llmProvenance,
+        provenance: modelProvenance,
         parents: [chainTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
       })
       view.addBlock(block)
@@ -501,11 +523,11 @@ export class Step {
     return { kind: "settled", tip: execTip, calls: calls.length, continuation: calls.length > 0 }
   }
 
-  /** §9.5/§10.18: `llm/config` is one inline LlmConfig; it selects only a
+  /** §9.5/§10.18: `model/config` is one inline ModelConfig; it selects only a
    * composition-admitted model and can mint nothing. */
-  private resolveConfig(bindings: ReturnType<typeof foldBindingView>): LlmConfig {
+  private resolveConfig(bindings: ReturnType<typeof foldBindingView>): ModelConfig {
     for (const binding of bindings.values()) {
-      if (classifyKey(binding.key).kind !== "llm-config") continue
+      if (classifyKey(binding.key).kind !== "model-config") continue
       const value = binding.value
       if (
         isJsonObject(value) &&
@@ -518,5 +540,16 @@ export class Step {
       }
     }
     return this.parts.config
+  }
+
+  /** §11.16/§18.2: ModelContext is pure JSON by its types, so one
+   * canonical text round-trip scrubs every string in it; an unchanged
+   * text keeps the composed object. */
+  private redactContext(context: ModelContext): ModelContext {
+    const redact = this.parts.redact
+    if (redact === undefined || redact.empty) return context
+    const text = JSON.stringify(context)
+    const scrubbed = redact.text(text)
+    return scrubbed === text ? context : (JSON.parse(scrubbed) as ModelContext)
   }
 }

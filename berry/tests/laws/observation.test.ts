@@ -4,7 +4,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -17,17 +17,17 @@ const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
   Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
-class ScriptedLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class ScriptedModel implements Model {
+  private readonly passes: ModelEvent[][]
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<LlmEvent> {
+  generate(): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -35,7 +35,7 @@ class ScriptedLlm implements Llm {
   }
 }
 
-const rig = async (passes: LlmEvent[][]) => {
+const rig = async (passes: ModelEvent[][]) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
@@ -43,7 +43,7 @@ const rig = async (passes: LlmEvent[][]) => {
   const machine = new Machine({
     records,
     blobs,
-    llm: new ScriptedLlm(passes),
+    model: new ScriptedModel(passes),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
@@ -90,7 +90,7 @@ test("§16.4 a scheduler failure emits its structured fault before the idle noti
   const { machine, notices, input } = await rig([[], [{ kind: "text", delta: "recovered" }, { kind: "end", carry: null }]])
   await machine.send(main, { block: input.id })
   await machine.quiesce()
-  const faultIndex = notices.findIndex((n) => n.kind === "fault" && n.fault.code === "llm_empty_pass")
+  const faultIndex = notices.findIndex((n) => n.kind === "fault" && n.fault.code === "model_empty_pass")
   const idleIndex = notices.findIndex((n) => n.kind === "status" && n.phase === "idle")
   assert.ok(faultIndex >= 0)
   assert.ok(idleIndex > faultIndex)

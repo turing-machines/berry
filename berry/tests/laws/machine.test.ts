@@ -7,7 +7,7 @@ import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -20,19 +20,19 @@ const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
   Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
-type Pass = Readonly<{ events?: readonly LlmEvent[]; error?: string; delayMs?: number; forever?: "reasoning" }>
+type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; delayMs?: number; forever?: "reasoning" }>
 
-class ScriptedLlm implements Llm {
+class ScriptedModel implements Model {
   private readonly passes: Pass[]
 
   constructor(passes: Pass[]) {
     this.passes = passes
   }
 
-  generate(_config: LlmConfig, _context: unknown, signal: AbortSignal): AsyncIterable<LlmEvent> {
+  generate(_config: ModelConfig, _context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
     const pass = this.passes.shift() ?? {}
     return (async function* () {
       if (pass.error !== undefined) throw new Error(pass.error)
@@ -42,7 +42,7 @@ class ScriptedLlm implements Llm {
         for (let volume = 1; ; volume += 1) {
           await sleepMs(5)
           if (signal.aborted) throw new Error("aborted")
-          yield { kind: "reasoning", volume } as LlmEvent
+          yield { kind: "reasoning", volume } as ModelEvent
         }
       }
       yield* pass.events ?? []
@@ -50,8 +50,8 @@ class ScriptedLlm implements Llm {
   }
 }
 
-const text = (t: string): LlmEvent => ({ kind: "text", delta: t })
-const end: LlmEvent = { kind: "end", carry: null }
+const text = (t: string): ModelEvent => ({ kind: "text", delta: t })
+const end: ModelEvent = { kind: "end", carry: null }
 
 const rig = async (passes: Pass[], walls?: Walls) => {
   const blobs = new MemoryBlobs()
@@ -62,7 +62,7 @@ const rig = async (passes: Pass[], walls?: Walls) => {
   const machine = new Machine({
     records,
     blobs,
-    llm: new ScriptedLlm(passes),
+    model: new ScriptedModel(passes),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
@@ -125,7 +125,7 @@ test("§10.13 an empty pass costs one silent rung; the second over the same wind
   await machine.quiesce()
   assert.deepEqual(sleeps, [10]) // exactly one silent doubling delay
   const landed = await landedInputs()
-  assert.ok(landed.some((p) => isTeaching(p, "llm_empty_pass"))) // the failure became ordinary input
+  assert.ok(landed.some((p) => isTeaching(p, "model_empty_pass"))) // the failure became ordinary input
 })
 
 test("§10.13 wire faults retry silently with a doubling delay and never land as input", async () => {
@@ -138,10 +138,10 @@ test("§10.13 wire faults retry silently with a doubling delay and never land as
   await machine.quiesce()
   assert.deepEqual(sleeps, [10, 20])
   const landed = await landedInputs()
-  assert.ok(!landed.some((p) => isTeaching(p, "llm_transport")))
+  assert.ok(!landed.some((p) => isTeaching(p, "model_transport")))
 })
 
-test("§10.11/§10.13 llm_no_progress skips the silent rung and teaches from the first strike", async () => {
+test("§10.11/§10.13 model_no_progress skips the silent rung and teaches from the first strike", async () => {
   const { machine, sleeps, sendUser, landedInputs } = await rig(
     [{ forever: "reasoning" }, { events: [text("moving again"), end] }],
     { silenceMs: 1000, progressMs: 40 },
@@ -150,7 +150,28 @@ test("§10.11/§10.13 llm_no_progress skips the silent rung and teaches from the
   await machine.quiesce()
   assert.deepEqual(sleeps, []) // no silent rung
   const landed = await landedInputs()
-  assert.ok(landed.some((p) => isTeaching(p, "llm_no_progress")))
+  assert.ok(landed.some((p) => isTeaching(p, "model_no_progress")))
+})
+
+test("§10.13 the top rung is rest: two unheeded teachings end the loop; user ingress re-arms it", async () => {
+  const { machine, state, sendUser } = await rig([
+    {}, {}, {}, {}, {}, {}, // silent, teach, silent, teach, silent, rest — exactly six passes
+    { events: [text("alive again"), end] },
+  ])
+  const faults: string[] = []
+  machine.observation.subscribe((notice) => {
+    if (notice.kind === "fault") faults.push(notice.fault.code)
+  })
+  await sendUser("hello")
+  await machine.quiesce() // resolves BECAUSE the head rests instead of looping forever
+  assert.ok(faults.includes("model_stalled"))
+  const rested = await state()
+  assert.equal(rested.inputQueue.length, 3) // the debt stays readable: the input and both teachings
+  await sendUser("wake up")
+  await machine.quiesce()
+  const woken = await state()
+  assert.deepEqual(woken.inputQueue, []) // re-armed: the pass settled and consumed the whole debt
+  assert.ok(woken.epoch > rested.epoch)
 })
 
 test("§7.7 interrupt fires the running Step's signal and its cause lands through the queue", async () => {

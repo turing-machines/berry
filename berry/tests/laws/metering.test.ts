@@ -7,7 +7,7 @@ import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import { isFault } from "../../core/fault.ts"
 import { decodeMessage } from "../../core/message.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { renderResult } from "../../mmi/result-render.ts"
@@ -16,18 +16,18 @@ import { Step } from "../../machine/step.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 const provenance = { kind: "machine", data: null }
 
-class FakeLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class FakeModel implements Model {
+  private readonly passes: ModelEvent[][]
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<LlmEvent> {
+  generate(): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -35,15 +35,15 @@ class FakeLlm implements Llm {
   }
 }
 
-const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   kind: "call",
   index,
   tool,
   inputDelta: JSON.stringify(input),
 })
-const end: LlmEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null }
 
-const rig = async (passes: LlmEvent[][], passCallLimit?: number) => {
+const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = Block.create({
@@ -62,7 +62,7 @@ const rig = async (passes: LlmEvent[][], passCallLimit?: number) => {
   const step = new Step({
     records,
     blobs,
-    llm: new FakeLlm(passes),
+    model: new FakeModel(passes),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,

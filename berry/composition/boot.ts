@@ -88,7 +88,7 @@ const sameAsSeed = (record: BindingRecord, entry: SeedEntry): boolean => {
  * ordinary sys_bind call/result pairs with machine provenance under the
  * same table and contracts — no privileged format. On reopening,
  * composition adds a missing seed entry or replaces one whose latest
- * valid binding call is still Machine-authored; an LLM-authored change
+ * valid binding call is still Machine-authored; a Model-authored change
  * or clear relinquishes ownership and is never silently reinstalled.
  */
 export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName = headNameFrom("main")): Promise<void> => {

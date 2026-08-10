@@ -51,6 +51,7 @@ export class Machine {
   private readonly nudged = new Set<HeadName>()
   private readonly continuation = new Set<HeadName>()
   private readonly ladder = new Map<HeadName, LadderState>()
+  private readonly taught = new Map<HeadName, number>()
   private readonly signals = new Map<HeadName, AbortController>()
   readonly observation = new Observation()
 
@@ -99,6 +100,7 @@ export class Machine {
     }
     await commitWithFenceRetry(records, to, (state) => new Head(state).enqueue([block]))
     this.log.debug("input", { head: to, block })
+    this.taught.delete(to) // §10.13: user ingress re-arms a rested head
     this.wake(to) // §7.5: an idle target becomes runnable
   }
 
@@ -159,6 +161,7 @@ export class Machine {
         this.log.debug("verdict", { head, kind: outcome.kind })
         if (outcome.kind === "settled") {
           this.ladder.delete(head) // §10.13: the first settlement resets the ladder
+          this.taught.delete(head)
           this.observation.settled(head, outcome.tip)
           if (outcome.continuation) this.continuation.add(head)
           else this.continuation.delete(head)
@@ -166,20 +169,37 @@ export class Machine {
         }
         if (outcome.kind === "fence-lost") continue // §16.2: silently; the next look re-reads the truth
         this.observation.fault(head, outcome.fault) // §16.4: before the idle notification
-        await this.climb(head, "empty", outcome.fault, fingerprint) // §10.12 quiescent pass
+        if ((await this.climb(head, "empty", outcome.fault, fingerprint)) === "rests") return // §10.12 quiescent pass
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
-        const failure = isFault(error) ? error.fault : { code: "llm_transport", detail: String(error) }
+        const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
         this.log.warn("pass failed", { head, code: failure.code })
         this.observation.fault(head, failure) // §16.4
-        if (failure.code === "llm_no_progress") {
+        if (failure.code === "model_no_progress") {
+          if (this.rests(head, failure)) return // §10.13: the head rests, the debt stays
           await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
           this.ladder.delete(head)
           continue
         }
-        await this.climb(head, "wire", failure, fingerprint) // transport or llm_timeout
+        await this.climb(head, "wire", failure, fingerprint) // transport or model_timeout
       }
     }
+  }
+
+  /** §10.13 the top rung: a teaching that changed nothing must not be
+   * repeated forever — a live machine looped teach → empty → teach,
+   * burning two provider calls per cycle unboundedly. After two landed
+   * teachings with no settlement between, the head rests: the loop ends
+   * with a structured fault on the observation channel, the queued debt
+   * stays readable, and user ingress re-arms the ladder. */
+  private rests(head: HeadName, failure: Fault): boolean {
+    if ((this.taught.get(head) ?? 0) < 2) return false
+    this.log.error("head rests", { head, code: failure.code })
+    this.observation.fault(head, {
+      code: "model_stalled",
+      detail: { last: failure.code, teachings: this.taught.get(head) ?? 0, mend: "two teachings changed nothing; the head rests — new input re-arms it" },
+    })
+    return true
   }
 
   /** The class rungs (§10.13). Wire faults retry silently with a
@@ -187,11 +207,12 @@ export class Machine {
    * act of the window changes a dead wire. An empty pass costs one
    * silent doubling delay; a second over the same unchanged window
    * becomes ordinary input the next pass reads. */
-  private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string): Promise<void> {
+  private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string): Promise<"rests" | undefined> {
     const state = this.ladder.get(head) ?? { delayMs: this.baseDelayMs, strikes: 0, fingerprint }
     if (kind === "empty") {
       const strikes = state.fingerprint === fingerprint ? state.strikes + 1 : 1
       if (strikes >= 2) {
+        if (this.rests(head, failure)) return "rests"
         await this.teach(head, failure)
         this.ladder.delete(head)
         return
@@ -224,6 +245,7 @@ export class Machine {
     }
     const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: { kind: "machine", data: { op: "failure" } }, parents: [] })
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([block.id]), [block])
+    this.taught.set(head, (this.taught.get(head) ?? 0) + 1)
     this.log.info("failure landed as input", { head, code: failure.code })
   }
 }

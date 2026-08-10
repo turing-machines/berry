@@ -1,18 +1,14 @@
-import OpenAI from "openai"
 import type { JsonValue } from "../../core/json.ts"
-import { isJsonObject } from "../../core/json.ts"
 import type { MessagePart } from "../../core/message.ts"
-import type { Llm, LlmConfig, LlmContext, LlmEvent } from "../../ports/llm.ts"
-import type { Log } from "../../ports/log.ts"
-import { SILENT } from "../../ports/log.ts"
+import type { ModelContext, ModelEvent } from "../../ports/model.ts"
 
 /**
- * The first LLM adapter: OpenAI-compatible chat streaming (OpenRouter and
- * kin through `baseURL`). It translates only between LlmContext/LlmEvent
- * and the wire (§17.1) — authentication, wire format and quirks stop
- * here (§10.18). The wire-to-record path transforms exactly twice
- * (§10.17): a stray reasoning marker scrubbed, the channel's opening
- * newlines dropped; after this adapter the fold is a fold.
+ * The OpenAI chat wire dialect (§10.16-17) — the one protocol both
+ * provider adapters speak. This module hides exactly how a composed
+ * ModelContext renders to chat-completions messages and tools, and how
+ * stream chunks fold back to ModelEvents. It is SDK-free and carries no
+ * provider quirk: a provider's own absorbers enter through the one
+ * variance seam, the content channel's LeadTransform.
  */
 
 const renderParts = (parts: readonly MessagePart[]): string =>
@@ -24,7 +20,7 @@ const renderParts = (parts: readonly MessagePart[]): string =>
     })
     .join("\n")
 
-type WireMessage = Readonly<{
+export type WireMessage = Readonly<{
   role: "system" | "user" | "assistant" | "tool"
   content: string
   tool_calls?: readonly Readonly<{ id: string; type: "function"; function: Readonly<{ name: string; arguments: string }> }>[]
@@ -39,7 +35,7 @@ type WireMessage = Readonly<{
  * only `tool` and `input` render back — `targets` is machine metadata and
  * never reaches the wire.
  */
-export const wireMessages = (context: LlmContext): readonly WireMessage[] => {
+export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
   const messages: WireMessage[] = [{ role: "system", content: renderParts(context.system) }]
   let pending: { content: string; calls: { id: string; name: string; args: string }[] } | undefined
 
@@ -92,14 +88,14 @@ export const wireMessages = (context: LlmContext): readonly WireMessage[] => {
 }
 
 export const wireTools = (
-  context: LlmContext,
+  context: ModelContext,
 ): readonly Readonly<{ type: "function"; function: Readonly<{ name: string; description: string; parameters: JsonValue }> }>[] =>
   context.tools.map((tool) => ({
     type: "function",
     function: { name: tool.name, description: tool.description, parameters: tool.input },
   }))
 
-/** The minimal chunk shape this adapter reads — kept local so the fold is
+/** The minimal chunk shape this dialect reads — kept local so the fold is
  * testable without the vendor SDK. */
 export type WireChunk = Readonly<{
   choices?: readonly Readonly<{
@@ -111,21 +107,37 @@ export type WireChunk = Readonly<{
   }>[]
 }>
 
-const MARKERS = ["<think>", "</think>"]
+/**
+ * The one variance seam (§10.17): a provider's absorber over the content
+ * channel's opening. It receives the accumulated lead after each chunk
+ * and answers the opened text — or undefined to keep holding while the
+ * lead could still become residue. The fold owns the hold-and-flush
+ * state; the provider owns only the decision.
+ */
+export type LeadTransform = (lead: string) => string | undefined
 
 /**
- * The stream fold with the two §10.17 transforms. Opening newlines drop;
- * one stray reasoning marker at the channel's start scrubs; nothing else
- * is ever touched — an account that can only agree is not a check.
+ * The stream fold. Without a LeadTransform the content channel opens
+ * verbatim on the first delta; with one, the provider's absorber decides
+ * the opening and nothing else is ever touched — an account that can
+ * only agree is not a check. A lead still held at stream end is content,
+ * never residue: a swallowed lead would report a real stream as empty.
  */
 export class DeltaFold {
+  private readonly transform: LeadTransform | undefined
   private opened = false
   private lead = ""
   private reasoningChars = 0
   private reasoningText = ""
+  private textChars = 0
+  private calls = 0
 
-  chunk(chunk: WireChunk): readonly LlmEvent[] {
-    const events: LlmEvent[] = []
+  constructor(transform?: LeadTransform) {
+    this.transform = transform
+  }
+
+  chunk(chunk: WireChunk): readonly ModelEvent[] {
+    const events: ModelEvent[] = []
     const delta = chunk.choices?.[0]?.delta
     if (delta === undefined) return events
     if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
@@ -135,9 +147,13 @@ export class DeltaFold {
     }
     if (typeof delta.content === "string" && delta.content.length > 0) {
       const text = this.open(delta.content)
-      if (text.length > 0) events.push({ kind: "text", delta: text })
+      if (text.length > 0) {
+        this.textChars += text.length
+        events.push({ kind: "text", delta: text })
+      }
     }
     for (const call of delta.tool_calls ?? []) {
+      this.calls += 1
       events.push({
         kind: "call",
         index: call.index,
@@ -148,81 +164,35 @@ export class DeltaFold {
     return events
   }
 
-  end(): LlmEvent {
-    return { kind: "end", carry: this.reasoningText.length > 0 ? { reasoning: this.reasoningText } : null }
+  end(): readonly ModelEvent[] {
+    const events: ModelEvent[] = []
+    if (!this.opened && this.lead.length > 0) {
+      this.opened = true
+      this.textChars += this.lead.length
+      events.push({ kind: "text", delta: this.lead })
+      this.lead = ""
+    }
+    events.push({ kind: "end", carry: this.reasoningText.length > 0 ? { reasoning: this.reasoningText } : null })
+    return events
+  }
+
+  /** What the stream actually carried — the empty pass stops being
+   * invisible: a stall's log names the shape it kept receiving. */
+  shape(): Readonly<{ textChars: number; reasoningChars: number; calls: number }> {
+    return { textChars: this.textChars, reasoningChars: this.reasoningChars, calls: this.calls }
   }
 
   private open(delta: string): string {
     if (this.opened) return delta
-    this.lead += delta
-    this.lead = this.lead.replace(/^\n+/, "")
-    for (const marker of MARKERS) {
-      if (this.lead.startsWith(marker)) {
-        this.lead = this.lead.slice(marker.length).replace(/^\n+/, "")
-        this.opened = true
-        const out = this.lead
-        this.lead = ""
-        return out
-      }
-      if (marker.startsWith(this.lead)) return "" // a possible marker still building — hold the lead
+    if (this.transform === undefined) {
+      this.opened = true
+      return delta
     }
+    this.lead += delta
+    const out = this.transform(this.lead)
+    if (out === undefined) return "" // the absorber holds — the lead could still become residue
     this.opened = true
-    const out = this.lead
     this.lead = ""
     return out
-  }
-}
-
-export type OpenAiChatConfig = Readonly<{
-  apiKey: string
-  baseURL?: string
-  /** §18.3: the `llm.<provider>` channel — request size, stream open,
-   * per-delta at trace, what closed; unwired says nothing. */
-  log?: Log
-}>
-
-export class OpenAiChatLlm implements Llm {
-  private readonly client: OpenAI
-  private readonly log: Log
-
-  constructor(config: OpenAiChatConfig) {
-    this.client = new OpenAI(config.baseURL === undefined ? { apiKey: config.apiKey } : { apiKey: config.apiKey, baseURL: config.baseURL })
-    this.log = config.log ?? SILENT
-  }
-
-  generate(config: LlmConfig, context: LlmContext, signal: AbortSignal): AsyncIterable<LlmEvent> {
-    const client = this.client
-    const log = this.log
-    return (async function* () {
-      const tools = wireTools(context)
-      const params = isJsonObject(config.params) ? config.params : {}
-      const messages = wireMessages(context)
-      log.info("request", () => ({
-        model: config.model.model,
-        messages: messages.length,
-        chars: messages.reduce((n, m) => n + m.content.length, 0),
-        tools: tools.length,
-      }))
-      const stream = await client.chat.completions.create(
-        {
-          model: config.model.model,
-          messages: messages as never,
-          ...(tools.length > 0 ? { tools: tools as never } : {}),
-          stream: true,
-          ...(params as object),
-        },
-        { signal },
-      )
-      log.debug("stream open", { model: config.model.model })
-      const fold = new DeltaFold()
-      for await (const chunk of stream) {
-        const events = fold.chunk(chunk as WireChunk)
-        if (log.enabled("trace")) log.trace("delta", { kinds: events.map((e) => e.kind) })
-        yield* events
-      }
-      const end = fold.end()
-      log.debug("stream end", { carry: end.kind === "end" && end.carry !== null })
-      yield end
-    })()
   }
 }

@@ -8,11 +8,11 @@ import { blobIdFromText } from "../../core/codec.ts"
 import { headNameFrom, processIdFor } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { ToolResult } from "../../core/message.ts"
-import type { Llm, LlmConfig, LlmContext, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { natureOf, projectParts, projectReference, renderResult } from "../../mmi/result-render.ts"
-import { wireMessages } from "../../adapters/llm/openai-chat.ts"
+import { wireMessages } from "../../adapters/model/openai-wire.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
@@ -61,7 +61,7 @@ test("§15.9/§17.6 a result part names a block: the ack carries its nature and 
   assert.ok(isJsonObject(rendered))
   const parts = rendered["parts"]
   assert.ok(Array.isArray(parts) && isJsonObject(parts[0]))
-  assert.deepEqual(parts[0]["nature"], { type: "message", role: "assistant" })
+  assert.deepEqual(parts[0]["nature"], { type: "message", role: "assistant", text: "the answer" })
   assert.deepEqual(parts[0]["parts"], [{ kind: "text", text: "the answer" }]) // the historical projection, not a copy in the record
 })
 
@@ -73,18 +73,37 @@ test("§10.3 a blob reference stays a compact descriptor — media type and size
   })
 })
 
+test("§15.9 the nature's leading text tells a program from a narration — the live tape's exact miswire", () => {
+  // a live machine emitted "wiring it up now" prose, called sys_ref with
+  // no at, and the default pinned the narration as its tool's
+  // implementation; role alone blessed it — the leading text convicts it
+  const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Works. Wiring it up as a tool now." }] })
+  const prose = renderResult(read, okResult({ ref: { name: "code/web_search", block: narration.id } }))
+  assert.ok(isJsonObject(prose) && isJsonObject(prose["ref"]) && isJsonObject(prose["ref"]["nature"]))
+  assert.equal(prose["ref"]["nature"]["text"], "Works. Wiring it up as a tool now.")
+
+  // the lawful flow pins the same role — its text says #! and confirms
+  const program = msg({ role: "assistant", parts: [{ kind: "text", text: `#!/usr/bin/env python3\n${"x".repeat(80)}` }] })
+  const lawful = renderResult(read, okResult({ ref: { name: "code/tool", block: program.id } }))
+  assert.ok(isJsonObject(lawful) && isJsonObject(lawful["ref"]) && isJsonObject(lawful["ref"]["nature"]))
+  const nature = lawful["ref"]["nature"] as { text: string; chars: number }
+  assert.ok(nature.text.startsWith("#!/usr/bin/env python3"))
+  assert.equal(nature.text.length, 64) // clipped, with the full length stated
+  assert.equal(nature.chars, 103)
+})
+
 test("§15.9 ref, binding and enqueued acks gain the pinned target's nature — never a later Ref's", () => {
   const ref = renderResult(read, okResult({ ref: { name: "answer", block: assistant.id } }))
   assert.ok(isJsonObject(ref) && isJsonObject(ref["ref"]))
-  assert.deepEqual(ref["ref"]["nature"], { type: "message", role: "assistant" })
+  assert.deepEqual(ref["ref"]["nature"], { type: "message", role: "assistant", text: "the answer" })
 
   const binding = renderResult(read, okResult({ binding: { key: "prefix/entry", at: { block: assistant.id } } }))
   assert.ok(isJsonObject(binding) && isJsonObject(binding["binding"]))
-  assert.deepEqual(binding["binding"]["nature"], { type: "message", role: "assistant" })
+  assert.deepEqual(binding["binding"]["nature"], { type: "message", role: "assistant", text: "the answer" })
 
   const enqueued = renderResult(read, okResult({ enqueued: { head: "worker", block: assistant.id } }))
   assert.ok(isJsonObject(enqueued) && isJsonObject(enqueued["enqueued"]))
-  assert.deepEqual(enqueued["enqueued"]["nature"], { type: "message", role: "assistant" })
+  assert.deepEqual(enqueued["enqueued"]["nature"], { type: "message", role: "assistant", text: "the answer" })
 })
 
 test("§10.2 a landing projects its process record whole — event and decoded unit beside the pin", () => {
@@ -103,7 +122,7 @@ test("§10.2 nested references stay compact — one level of projection, never a
   const inner = projected["parts"][0]
   assert.ok(isJsonObject(inner))
   assert.equal(inner["kind"], "block")
-  assert.deepEqual(inner["nature"], { type: "message", role: "assistant" })
+  assert.deepEqual(inner["nature"], { type: "message", role: "assistant", text: "the answer" })
   assert.equal(inner["parts"], undefined) // nested content requires its own read (§10.3)
 })
 
@@ -131,7 +150,7 @@ test("§10.2 a block the reader cannot see projects as its id alone — never a 
 
 test("§15.9 the adapter serializes the derived projection — the wire result is the enriched value", () => {
   const result = okResult({ parts: [{ kind: "block", block: assistant.id }] })
-  const context: LlmContext = {
+  const context: ModelContext = {
     system: [{ kind: "text", text: "identity" }],
     window: [{ id: assistant.id, message: result, rendered: renderResult(read, result) }],
     brief: "brief",
@@ -156,20 +175,20 @@ test("§10.2 the Step derives projections at context build — a landed block re
   })
   await records.commit({ blocks: [root, inner], applyRefs: [], headChanges: [Head.create(headNameFrom("main"), root.id, [inner.id])] })
 
-  let seen: LlmContext | undefined
-  const llm: Llm = {
-    generate(_config: LlmConfig, context: LlmContext): AsyncIterable<LlmEvent> {
+  let seen: ModelContext | undefined
+  const model: Model = {
+    generate(_config: ModelConfig, context: ModelContext): AsyncIterable<ModelEvent> {
       seen = context
       return (async function* () {
-        yield { kind: "text", delta: "read it" } as LlmEvent
-        yield { kind: "end", carry: null } as LlmEvent
+        yield { kind: "text", delta: "read it" } as ModelEvent
+        yield { kind: "end", carry: null } as ModelEvent
       })()
     },
   }
   const step = new Step({
     records,
     blobs,
-    llm,
+    model,
     config: { model: { provider: "fake", model: "fake-1" } } ,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
@@ -180,7 +199,7 @@ test("§10.2 the Step derives projections at context build — a landed block re
   assert.ok(landing !== undefined && "projected" in landing)
   const part = landing.projected[0]
   assert.ok(part !== undefined && part.kind === "json" && isJsonObject(part.value))
-  assert.deepEqual(part.value["nature"], { type: "message", role: "user" })
+  assert.deepEqual(part.value["nature"], { type: "message", role: "user", text: "the landed question" })
   const wireText = JSON.stringify(wireMessages(seen))
   assert.ok(wireText.includes("the landed question")) // the model reads the input, not a bare id
 })
@@ -191,4 +210,33 @@ test("§15.9 the launch ack states the delivery contract — the success is the 
   assert.ok(String(launched["delivery"]).includes("queued input in later passes")) // the invisible state says itself
   const written = renderResult(read, okResult({ written: 35 }))
   assert.ok(isJsonObject(written) && written["delivery"] === undefined) // only the launch carries it
+})
+
+test("§15.9 a live tool binding's ack states the projection fact; the reserved namespace never earns it", () => {
+  const bound = renderResult(
+    read,
+    okResult({ binding: { key: "tools/serper_search", value: { description: "d" }, at: { block: blobBlock.id } } }),
+  )
+  assert.ok(isJsonObject(bound) && isJsonObject(bound["binding"]))
+  assert.ok(String(bound["binding"]["projects"]).includes("callable tool serper_search")) // bound means callable, said at the moment of naming
+  const dial = renderResult(read, okResult({ binding: { key: "tools/sys_read", value: false } }))
+  assert.ok(isJsonObject(dial) && isJsonObject(dial["binding"]) && dial["binding"]["projects"] === undefined)
+  const config = renderResult(read, okResult({ binding: { key: "model/config", value: { model: "x" } } }))
+  assert.ok(isJsonObject(config) && isJsonObject(config["binding"]) && config["binding"]["projects"] === undefined)
+})
+
+test("§15.9 a stdin ack names what actually flowed: the pinned source's nature rides beside the count", () => {
+  const call = msg({
+    role: "tool_call",
+    tool: "sys_stdin",
+    input: { process: "p1:main:sha256:" + "a".repeat(64) },
+    targets: { at: blobBlock.id },
+  })
+  const decoded = decodeMessage({ role: "tool_result", call: call.id, status: "ok", written: 3 })
+  assert.ok(decoded.role === "tool_result")
+  const rendered = renderResult(read, decoded)
+  assert.ok(isJsonObject(rendered))
+  const source = rendered["source"]
+  assert.ok(isJsonObject(source) && source["block"] === blobBlock.id)
+  assert.ok(isJsonObject(source["nature"]) && source["nature"]["mediaType"] === "image/png") // a program piped its own source would show here
 })

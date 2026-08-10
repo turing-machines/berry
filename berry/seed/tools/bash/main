@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// One bash command as one tool call. Input on stdin: {"command": "..."}.
+// The command starts in the workspace directory; its own stdout and
+// stderr stream through verbatim as they happen — evidence, never
+// rewrapped — and its exit status is the exit. The command reads no
+// stdin: one-shot, never interactive. A command that outruns the tool
+// budget detaches into a process whose records keep landing.
+import { spawn } from 'node:child_process'
+
+const chunks = []
+for await (const chunk of process.stdin) chunks.push(chunk)
+let input
+try {
+  input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+} catch {
+  fail('input must be one JSON object')
+}
+const command = typeof input.command === 'string' ? input.command : ''
+if (command.trim() === '') fail('input must be { "command": "<bash command>" }')
+const child = spawn('bash', ['-c', command], { stdio: ['ignore', 'inherit', 'inherit'] })
+child.on('error', (error) => fail(String(error?.message ?? error)))
+child.on('close', (code, signal) => process.exit(code ?? (signal === null ? 0 : 1)))
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(2)
+}

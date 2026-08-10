@@ -18,8 +18,8 @@ import { routeOf } from "./materialize.ts"
  * Head's trajectory (§6.7 close, §14.15 recovery). Derived from history
  * alone: no pending-call field exists anywhere.
  *
- * The rival died here: resuming an LLM callee at boot was rejected —
- * boot must not run LLM passes, so an unfinished LLM-callee call
+ * The rival died here: resuming a Model callee at boot was rejected —
+ * boot must not run Model passes, so an unfinished Model-callee call
  * terminalizes `cancelled` and its callee closes with it (§14.12); the
  * caller's continuation pass reads the cancellation and re-decides.
  */
@@ -33,7 +33,7 @@ const provenance = { kind: "machine", data: { op: "terminalize" } }
  * Computer boundary — between effect and result the effect is unknown,
  * so their unfinished calls settle `indeterminate`, never repeat. The
  * held `sys_sign` stays out by law: it recomputes instead. */
-const BOUNDARY = new Set(["sys_exec", "sys_stdin", "sys_stop"])
+const BOUNDARY = new Set(["sys_spawn", "sys_stdin", "sys_stop"])
 
 /**
  * The branch base (§14.11/§13.3): every Head branched from another
@@ -93,7 +93,7 @@ export type Terminal = Readonly<{
  * with its exact recorded admission fault; a boundary-crossing systool
  * and a Computer-routed user call settle `indeterminate` — an uncertain
  * effect is never replayed; everything else settles `cancelled`, and an
- * LLM-callee's temporary Head closes in the same commit, recursively
+ * Model-callee's temporary Head closes in the same commit, recursively
  * terminating its own trajectory. `cause` flavors the fault — the caller
  * states whether settlement came by closure or by restart.
  */

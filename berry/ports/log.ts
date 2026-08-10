@@ -31,6 +31,23 @@ export const SILENT: Log = {
   trace: () => undefined,
 }
 
+/** §18.2: the one credential shape — field keys mask by it, the
+ * composition redactor collects environment values by it. */
+export const CREDENTIAL_KEY = /key|token|secret|password|authorization|credential/i
+
+/** §18.2/§11.16: the composition redactor — one object composition
+ * builds from the secrets it holds and hands to every door a live value
+ * could cross: rendered log lines, process frames entering the record,
+ * the composed ModelContext leaving for a provider. The replacement is an
+ * evidence mark naming the variable and counting the scrubbed
+ * characters — proof a value flowed, never a silent absence. */
+export type Redactor = Readonly<{
+  /** True when composition holds no secrets — a door may skip the walk. */
+  empty: boolean
+  text(value: string): string
+  bytes(value: Uint8Array): Uint8Array
+}>
+
 /** §18.2: a composition secret a log record can hold but never render —
  * normalization replaces it before any sink sees it. */
 export class Secret {

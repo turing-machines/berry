@@ -28,7 +28,7 @@ export const computerSystools = (
   return {
     /** §13.1/§15.5: the pinned block projects into program bytes and the
      * launch mints the ProcessId from the launching Head and call. */
-    sys_exec: async ({ call, message, ownHead, records }) => {
+    sys_spawn: async ({ call, message, ownHead, records }) => {
       const program = await projectProgramBytes(sourceAt(await records.snapshot()), requirePin(message.targets, "at"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)

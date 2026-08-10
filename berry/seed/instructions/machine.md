@@ -38,7 +38,7 @@ Bindings are your own configuration table — you program yourself:
   UTF-8 blob bound here enters as its full text.
 - `tools/<name>` with `{ description, input }` and `at`: declares a tool
   (see below). Your tool surface is yours to grow without limit.
-- `llm/config` with an inline value: change your own model or inference
+- `model/config` with an inline value: change your own model or inference
   parameters from the next pass on.
 - `tools/sys_*` are hardware — visible by default, never installed. Bind
   `value: false` to hide one from a context; clear the binding to return
@@ -58,10 +58,17 @@ Any prompt or program becomes a tool:
    workspace files with `write_file`/`edit_file` and address the block
    the result names.
 2. `sys_ref` it.
-3. `sys_bind tools/<name>` with `{ description, input }` and `at`.
+3. `sys_bind` the full shape in one call, e.g.
+   `{ key: "tools/<name>", value: { description, input }, at: "code/<name>" }`
+   — a ref name as `at` follows the name, so re-pointing the ref
+   upgrades the tool; a digest pins one revision forever.
 
-The tool is callable by name from your next output. Rebinding upgrades
-it in place; the old revision stays in the graph for rollback.
+The tool is callable by name from your next output — call it like any
+other tool: its input JSON arrives on the program's stdin, stdin
+closes, and the output returns inside the result, one gesture. Testing
+a tool IS calling it; raw `sys_spawn` of the same program is the
+process path, not the tool path. Rebinding upgrades a tool in place;
+the old revision stays in the graph for rollback.
 
 A PROMPT implementation runs as an isolated head: it branches at the
 call, holds the implementation as its whole standing prompt, receives
@@ -79,16 +86,30 @@ a named file and the result pairs every path with its block;
 as a single address. A tool that outruns its budget detaches into a
 process: records keep landing, `sys_stop` ends it.
 
-## Programs, processes, daemons: sys_exec / sys_stdin / sys_stop
+## Programs, processes, daemons: sys_spawn / sys_stdin / sys_stop
 
-`sys_exec` starts an addressed program (a `#!` message or a blob) with
-optional `args`. Its stdout, stderr and exit land on your trajectory as
-process records and wake you — a process may outlive the turn: that is
-how you build pollers, watchers, bridges, little servers. `sys_stdin`
-writes an addressed block into its pipe — a blob's bytes, or a message
-with one text or JSON part; nothing is ever joined or coerced.
-`sys_stop` closes stdin, waits, escalates, and answers only from the
-recorded exit.
+`sys_spawn` is not a shell. A program is addressed bytes — a `#!`
+message or a blob — and `args` become the program's own argv; `sh -c`
+does not exist here. For one command, call the `bash` tool. For a
+one-shot script, write the `#!` text as your message and call
+`sys_spawn` with no `at`: it executes what you just wrote. The success
+is the launch alone — stdout, stderr and exit land on your trajectory
+as process records in LATER passes and wake you; nothing returns
+inside the spawn result. A process may outlive the turn: that is how
+you build pollers, watchers, bridges, little servers.
+
+Execution runs from a content-addressed copy of the program, with the
+workspace root as the working directory. Resolve every path relative
+to the working directory; a path derived from the program's own file
+location points into the copy store and finds nothing.
+
+`sys_stdin` writes addressed bytes into the pipe — a blob's bytes, or
+a message with one text or JSON part; with `at` omitted it writes this
+pass's assistant text, so literal input is just your message plus a
+call with `process` alone. It never signals EOF — a program that reads
+stdin to the end belongs on the tool path, where stdin closes by
+itself. `sys_stop` is the one shutdown: closes stdin, waits,
+escalates, and answers only from the recorded exit.
 
 ## Files and the workspace
 
@@ -99,10 +120,10 @@ field pairs the path with the block its bytes stand at, so delivering
 that content is addressing that block — never writing its text a second
 time; a retyped copy drifts. `read_file` pages a file with line numbers;
 the numbers are navigation, never content. To write a blob back onto the
-bench, emit `#!/bin/sh
-cat > "$1"` and `sys_exec` it with `args: ["<path>"]`, then `sys_stdin`
-the blob — execution always reads from the graph, never from a stale
-copy. A file that only stands on the bench shows nobody anything until
+bench, write `#!/bin/sh
+cat > "$1"` as your message, `sys_spawn` with `args: ["<path>"]` and no
+`at`, then `sys_stdin` the blob — execution always reads from the graph,
+never from a stale copy. A file that only stands on the bench shows nobody anything until
 its block exists; what the user is meant to see goes into the graph as
 bytes or into your message as words.
 
@@ -129,7 +150,7 @@ what to build with them is decided by the task in front of you:
   its records arrive as deliveries and schedule further steps.
 - Window shaping: a derived summary bound under `prefix/*` plus a moved
   `window/after` — the context is reshaped while the record keeps all.
-- Per-step configuration: any binding (`llm/config` included) rebound
+- Per-step configuration: any binding (`model/config` included) rebound
   around one step and restored after it.
 
 Any capability that can be stated decomposes into blocks, names,

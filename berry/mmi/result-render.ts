@@ -20,14 +20,27 @@ import type { MessagePart, ToolResult } from "../core/message.ts"
 
 export type BlockReader = (id: BlockId) => Block | undefined
 
-/** §15.9: the compact nature of a named block — type, role, process
- * event or blob descriptor — so a misread wiring shows at the moment of
- * naming, not at the next failed use. */
+/** §15.9: the compact nature of a named block — type, role and leading
+ * text for a message, process event, or blob descriptor — so a misread
+ * wiring shows at the moment of naming, not at the next failed use.
+ * Role alone discriminates nothing: the lawful `#!`-message flow and a
+ * pinned narration are both `assistant` — a live machine named its own
+ * "wiring it up now" prose as its tool's implementation and the ack
+ * blessed it; the leading text is the fact that tells them apart. */
 export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined => {
   const block = read(id)
   if (block === undefined) return undefined
   if (block.type === MESSAGE_TYPE) {
-    return { type: "message", role: decodeMessage(block.payload).role }
+    const message = decodeMessage(block.payload)
+    const first = "parts" in message ? message.parts.find((part) => part.kind === "text") : undefined
+    if (first === undefined || first.kind !== "text") return { type: "message", role: message.role }
+    const text = first.text.slice(0, 64)
+    return {
+      type: "message",
+      role: message.role,
+      text,
+      ...(first.text.length > text.length ? { chars: first.text.length } : {}),
+    }
   }
   if (block.type === BLOB_TYPE) {
     const record = decodeBlobRecord(block.payload)
@@ -105,12 +118,31 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue): JsonValu
     return value
   }
   if (field === "binding") {
+    let enriched = value
     const at = value["at"]
     if (isJsonObject(at) && typeof at["block"] === "string") {
       const nature = natureOf(read, at["block"] as BlockId)
-      return nature === undefined ? value : { ...value, nature }
+      if (nature !== undefined) enriched = { ...enriched, nature }
     }
-    return value
+    // §15.9: the ack states what the system will see — a live machine
+    // bound its tool lawfully, then narrated "running it via tools/…"
+    // while raw-launching the program: the echo never said the binding
+    // became a callable tool. The reserved sys_* namespace never earns
+    // the claim (§14.1).
+    const key = value["key"]
+    if (
+      typeof key === "string" &&
+      key.startsWith("tools/") &&
+      !key.startsWith("tools/sys_") &&
+      isJsonObject(value["value"]) &&
+      at !== undefined
+    ) {
+      enriched = {
+        ...enriched,
+        projects: `the callable tool ${key.slice("tools/".length)} from the next pass — a call's input JSON arrives on the program's stdin`,
+      }
+    }
+    return enriched
   }
   return value
 }
@@ -140,6 +172,15 @@ export const renderResult = (read: BlockReader, message: ToolResult): JsonValue 
       // believed the output lived at that handle, and hunted it with
       // `block://<process-id>` reads; the invisible state says itself now.
       enriched["delivery"] = "the success is the launch alone; output and exit arrive on this head as queued input in later passes — nothing returns in this result"
+    }
+    if (typeof enriched["written"] === "number" && decoded?.role === "tool_call" && decoded.targets !== null) {
+      const source = decoded.targets["at"]
+      if (source !== undefined) {
+        // §15.9: the ack names what actually flowed — a live machine
+        // piped a program its own source twice, and the bare byte count
+        // never told it; the source's nature does.
+        enriched["source"] = compactReference(read, source)
+      }
     }
     return { status: "ok", ...enriched, ...counted }
   }

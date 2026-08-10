@@ -3,20 +3,20 @@ import type { BlockId, Bytes } from "../core/codec.ts"
 import type { ContentMessage, MessagePart, ToolCall, ToolResult } from "../core/message.ts"
 
 /**
- * The LLM port (§10). The port streams because text, audio, tool
- * fragments and media share no one response shape (§10.1), and `LlmEvent`
+ * The Model port (§10). The port streams because text, audio, tool
+ * fragments and media share no one response shape (§10.1), and `ModelEvent`
  * is the whole alphabet: text deltas, cumulative reasoning volume, call
  * fragments correlated by index, complete media units, and one terminal
  * `end` bearing the continuation carry or null. Faults are thrown, never
  * events. Adapters translate only between this shape and wire formats;
- * quirks stop there (§17.1), and the wire-to-record path transforms
- * exactly twice inside the adapter (§10.17).
+ * quirks stop there (§17.1), and the wire-to-record path transforms only
+ * in the adapter's own declared absorber set (§10.17).
  */
 export type ModelRef = Readonly<{ provider: string; model: string }>
 
-export type LlmConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
+export type ModelConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
 
-export type LlmEvent =
+export type ModelEvent =
   | Readonly<{ kind: "text"; delta: string }>
   | Readonly<{ kind: "reasoning"; volume: number }>
   | Readonly<{ kind: "call"; index: number; tool: string; inputDelta: string }>
@@ -48,7 +48,7 @@ export type ToolDeclaration = Readonly<{ name: string; description: string; inpu
  * prepared landings, the turn brief as the transient tail. Tools ride
  * beside the messages; no adapter reorders any of it.
  */
-export type LlmContext = Readonly<{
+export type ModelContext = Readonly<{
   system: readonly MessagePart[]
   window: readonly WindowMessage[]
   brief: string
@@ -56,6 +56,6 @@ export type LlmContext = Readonly<{
   carry: JsonValue | null
 }>
 
-export interface Llm {
-  generate(config: LlmConfig, context: LlmContext, signal: AbortSignal): AsyncIterable<LlmEvent>
+export interface Model {
+  generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent>
 }

@@ -4,7 +4,7 @@ import type { ProcessId } from "../core/names.ts"
 
 /**
  * The Computer port (§11): an external execution environment reached
- * through exec and pipes. Core imports no filesystem, shell or OS
+ * through spawn and pipes. Core imports no filesystem, shell or OS
  * process APIs (§11.3); files, devices and sockets are program
  * business, crossing Berry only as process streams or Machine ingress.
  */
@@ -14,7 +14,7 @@ export type ProcessEvent =
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
 
 export interface Computer {
-  exec(id: ProcessId, program: Bytes, args: readonly string[], signal: AbortSignal): Promise<Process>
+  spawn(id: ProcessId, program: Bytes, args: readonly string[], signal: AbortSignal): Promise<Process>
 }
 
 export interface Process {

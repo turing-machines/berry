@@ -8,10 +8,11 @@ import type { SystoolContract } from "../core/contracts.ts"
 import { SYS_BIND_CONTRACT, SYS_REF_CONTRACT } from "../core/contracts.ts"
 import type { Binding, BindingView } from "../core/binding-view.ts"
 import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 
 const address = {
-  description: "a block address: { block: \"sha256:<hex>\" } pins exactly, { ref: \"<name>\" } follows the named ref",
-  type: "object",
+  description: 'an address: a ref name ("code/x") follows the name, a digest ("sha256:<hex>") pins exactly; { ref } / { block } objects read the same',
+  type: ["string", "object"],
 } as const
 
 /** The Computer capability name (§19.6): a table entry declares what it
@@ -30,7 +31,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: toolNameFrom("sys_run"),
     description:
-      "Start an LLM entry on a new Head: the addressed block becomes its standing prompt, the optional input its first question.",
+      "Start a Model entry on a new Head: the addressed block becomes its standing prompt, the optional input its first question.",
     input: {
       type: "object",
       properties: {
@@ -45,9 +46,9 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: null,
   },
   {
-    name: toolNameFrom("sys_exec"),
+    name: toolNameFrom("sys_spawn"),
     description:
-      "Start the addressed program bytes in Computer. The success is the launch alone — output and exit arrive on this Head as queued input in later passes, never in this result. sys_stdin feeds the running program; sys_stop ends it.",
+      "Start the addressed program bytes in Computer. There is no shell: args become the program's own argv. `at` omitted executes this pass's assistant text — write one #! script as your message and call sys_spawn alone. The success is the launch alone — output and exit arrive on this Head as queued input in later passes, never in this result. sys_stdin feeds the running program; sys_stop ends it.",
     input: {
       type: "object",
       properties: {
@@ -77,7 +78,8 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
   {
     name: toolNameFrom("sys_stdin"),
-    description: "Write the addressed bytes to a process stdin. Never signals EOF — sys_stop is the one shutdown.",
+    description:
+      "Write the addressed bytes to a process stdin. `at` omitted writes this pass's assistant text — write the literal input as your message and call with process alone. Never signals EOF — sys_stop is the one shutdown.",
     input: {
       type: "object",
       properties: {
@@ -203,11 +205,8 @@ export class SystoolTable {
         notices.push({ code: "tool_name_conflict", detail: { key: binding.key, declared: declared as JsonValue } }) // §17 Priors 2: a differing name refuses
         return undefined
       }
-      if (declared !== undefined) {
-        const { name: _dropped, ...rest } = descriptor // §17 Priors 2: an equal name drops
-        return { kind: "user", descriptor: rest, at: binding.at }
-      }
-      return { kind: "user", descriptor, at: binding.at }
+      const { name: _dropped, ...rest } = descriptor // §17 Priors 2: an equal name drops
+      return projectSchema(binding.key, declared !== undefined ? rest : descriptor, binding.at, notices)
     }
     notices.push({ code: "tool_entry_malformed", detail: { key: binding.key, mend: TOOL_ENTRY_MEND } }) // §14.5
     return undefined
@@ -217,4 +216,29 @@ export class SystoolTable {
 /** §14.5: the notice teaches the lawful shape — a code alone left a live
  * machine ignoring it twice while its dead tool stayed invisible. */
 const TOOL_ENTRY_MEND =
-  'a user tool projects only as a descriptor object bound WITH at; rebind with at {ref: "code/<name>"} or at {block: "sha256:…"}'
+  'a user tool projects only as a descriptor object bound WITH at; rebind with at: "code/<name>" or at: "sha256:…"'
+
+/**
+ * §17 Priors at the projection door: an already-written descriptor's
+ * input schema reads through the same enumerated coercions the write
+ * door stores canonically — the live tape whose stored bind carried
+ * `required: {"item": "query"}` and `additionalProperties: "false"`
+ * heals by reading alone, zero migration. What stays beyond reading
+ * projects nothing but its teaching notice (§14.5): the provider must
+ * never receive a schema the machine cannot vouch for.
+ */
+const projectSchema = (
+  key: Binding["key"],
+  descriptor: Readonly<{ [k: string]: JsonValue }>,
+  at: BlockAddress,
+  notices: Fault[],
+): ToolEntry | undefined => {
+  if (descriptor["input"] === undefined) return { kind: "user", descriptor, at }
+  const read = readToolInputSchema(descriptor["input"] as JsonValue)
+  if (read.defects.length > 0) {
+    notices.push({ code: "tool_schema_invalid", detail: { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND } })
+    return undefined
+  }
+  if (read.readings.length === 0) return { kind: "user", descriptor, at }
+  return { kind: "user", descriptor: { ...descriptor, input: read.schema }, at }
+}

@@ -1,9 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { LlmEvent } from "../../ports/llm.ts"
+import type { ModelEvent } from "../../ports/model.ts"
 import { foldPass } from "../../mmi/decode.ts"
 
-const stream = (...events: readonly LlmEvent[]): AsyncIterable<LlmEvent> =>
+const stream = (...events: readonly ModelEvent[]): AsyncIterable<ModelEvent> =>
   (async function* () {
     yield* events
   })()

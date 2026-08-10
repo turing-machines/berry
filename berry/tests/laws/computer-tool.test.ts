@@ -10,7 +10,7 @@ import { headNameFrom } from "../../core/names.ts"
 import type { HeadName } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
 import type { ProcessId } from "../../core/names.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
@@ -30,17 +30,17 @@ const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
   Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
-class FakeLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class FakeModel implements Model {
+  private readonly passes: ModelEvent[][]
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<LlmEvent> {
+  generate(): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -48,13 +48,13 @@ class FakeLlm implements Llm {
   }
 }
 
-const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   kind: "call",
   index,
   tool,
   inputDelta: JSON.stringify(input),
 })
-const end: LlmEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null }
 
 class FakeProcess implements Process {
   readonly writes: Bytes[] = []
@@ -116,7 +116,7 @@ class FakeComputer implements Computer {
   readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
   readonly process = new FakeProcess()
 
-  async exec(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
     this.launches.push({ id, program, args })
     return this.process
   }
@@ -126,7 +126,7 @@ class FakeComputer implements Computer {
  * implementation, with the Computer capability granted. */
 const rig = async (
   options: Readonly<{
-    passes: LlmEvent[][]
+    passes: ModelEvent[][]
     descriptor?: Readonly<{ [key: string]: JsonValue }>
     bridge?: boolean
     budgetMs?: number
@@ -176,7 +176,7 @@ const rig = async (
   const step = new Step({
     records,
     blobs,
-    llm: new FakeLlm(options.passes.map((pass) => [...pass])),
+    model: new FakeModel(options.passes.map((pass) => [...pass])),
     config,
     table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
     handlers: SYSTOOL_HANDLERS,
@@ -217,7 +217,7 @@ const rig = async (
   return { records, blobs, commits, computer, manager, step, enqueueUser, lastResult, queue, payloadOf, until, woken }
 }
 
-const runPass: LlmEvent[][] = [[call(0, "run", { word: "hi" }), end]]
+const runPass: ModelEvent[][] = [[call(0, "run", { word: "hi" }), end]]
 
 test("§14.4/§14.13 a granted program tool runs in Computer: exit 0 settles ok, parts in output order, no Head", async () => {
   const r = await rig({ passes: runPass })

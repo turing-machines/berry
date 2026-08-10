@@ -62,8 +62,8 @@ test("§9.5 recognized keys and the inert rest", () => {
   assert.deepEqual(classifyKey(bindingKeyFrom("tools/search")), { kind: "tool", tool: "search" })
   assert.deepEqual(classifyKey(bindingKeyFrom("tools/Bad")), { kind: "tool-malformed" })
   assert.deepEqual(classifyKey(bindingKeyFrom("window/after")), { kind: "window-after" })
-  assert.deepEqual(classifyKey(bindingKeyFrom("llm/config")), { kind: "llm-config" })
-  for (const inert of ["window/before", "llm/params", "memory/anything", "prefix"]) {
+  assert.deepEqual(classifyKey(bindingKeyFrom("model/config")), { kind: "model-config" })
+  for (const inert of ["window/before", "model/params", "memory/anything", "prefix"]) {
     assert.deepEqual(classifyKey(bindingKeyFrom(inert)), { kind: "inert" })
   }
 })

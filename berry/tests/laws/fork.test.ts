@@ -11,7 +11,7 @@ import { headNameFrom, refNameFrom } from "../../core/names.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { encodeBundle, decodeBundle } from "../../core/bundle.ts"
-import type { Llm, LlmConfig, LlmEvent } from "../../ports/llm.ts"
+import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { FileBlobs } from "../../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../../adapters/storage/file-records.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -27,17 +27,17 @@ const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
   Block.create({ type: MESSAGE_TYPE, payload, provenance, parents })
 
-const config: LlmConfig = { model: { provider: "fake", model: "fake-1" } }
+const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
-class ScriptedLlm implements Llm {
-  private readonly passes: LlmEvent[][]
+class ScriptedModel implements Model {
+  private readonly passes: ModelEvent[][]
 
-  constructor(passes: LlmEvent[][]) {
+  constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(_config: LlmConfig, _context: unknown, _signal: AbortSignal): AsyncIterable<LlmEvent> {
+  generate(_config: ModelConfig, _context: unknown, _signal: AbortSignal): AsyncIterable<ModelEvent> {
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -45,14 +45,14 @@ class ScriptedLlm implements Llm {
   }
 }
 
-const text = (t: string): LlmEvent => ({ kind: "text", delta: t })
-const call = (index: number, tool: string, input: JsonValue): LlmEvent => ({
+const text = (t: string): ModelEvent => ({ kind: "text", delta: t })
+const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   kind: "call",
   index,
   tool,
   inputDelta: JSON.stringify(input),
 })
-const end: LlmEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null }
 
 const openStores = async (dir: string) => {
   const blobs = await FileBlobs.open(join(dir, "blobs"))
@@ -60,11 +60,11 @@ const openStores = async (dir: string) => {
   return { blobs, records }
 }
 
-const machineWith = (records: RecordStore, blobs: BlobStore, passes: LlmEvent[][]): Machine =>
+const machineWith = (records: RecordStore, blobs: BlobStore, passes: ModelEvent[][]): Machine =>
   new Machine({
     records,
     blobs,
-    llm: new ScriptedLlm(passes),
+    model: new ScriptedModel(passes),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
