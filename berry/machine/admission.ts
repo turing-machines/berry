@@ -57,6 +57,20 @@ export const readAddressInput = (
     try {
       return { address: { ref: refNameFrom(value) }, readings: ["bare_name_read_as_ref"] }
     } catch {
+      // §17 Priors 2 (this tape): a JSON-encoded address inside a string
+      // husk IS the address — a live machine sent at: "{\"ref\":\"code/x\"}"
+      // and was refused. A ref name can never begin a JSON document, so
+      // the readings cannot collide; the husk decodes to exactly one
+      // enumerated shape or the original refusal stands.
+      const husk = decodeJsonHusk(value)
+      if (husk !== undefined) {
+        try {
+          const inner = readAddressInput(husk, path, unwrapped)
+          return { address: inner.address, readings: ["json_husk_decoded", ...inner.readings] }
+        } catch {
+          // the decoded value names no address either — refuse the string
+        }
+      }
       throw fault("address_invalid", {
         path,
         observed: value.slice(0, 80),
@@ -89,6 +103,18 @@ export const readAddressInput = (
     expected: 'a ref name ("code/x"), a digest ("sha256:<hex>"), or a { ref } / { block } object',
     observed: typeof value,
   })
+}
+
+/** Only an object or a quoted string can husk an address — an array,
+ * number or boolean never names one, so they fall to the refusal. */
+const decodeJsonHusk = (text: string): JsonValue | undefined => {
+  const lead = text.trimStart()
+  if (!lead.startsWith("{") && !lead.startsWith('"')) return undefined
+  try {
+    return JSON.parse(text) as JsonValue
+  } catch {
+    return undefined
+  }
 }
 
 const looksLikeAddress = (value: JsonValue): boolean => {

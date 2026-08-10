@@ -12,6 +12,7 @@ import { SILENT } from "../ports/log.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
 import { Head } from "./head.ts"
 import { Step } from "./step.ts"
+import { unknownBlockFault } from "./step-view.ts"
 import type { StepParts } from "./step.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
@@ -134,7 +135,9 @@ export class Machine {
     const at = await records.snapshot()
     let block: BlockId
     if ("block" in address) {
-      if (at.block(address.block) === undefined) throw fault("block_unknown", { block: address.block })
+      if (at.block(address.block) === undefined) {
+        throw unknownBlockFault((id) => at.block(id), at.blockIds(), address.block) // §17 Priors 3: a pasted typo teaches, never a dead end
+      }
       block = address.block
     } else {
       const state = at.ref(address.ref)

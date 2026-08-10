@@ -78,6 +78,13 @@ export class StoreModel {
     return this.blocks.get(id)
   }
 
+  /** Every known BlockId — the enumeration behind §17 Priors 3 teaching:
+   * a refusal of an unknown digest reads the nearest known block from
+   * here. Read-only; never a second index. */
+  blockIds(): Iterable<BlockId> {
+    return this.blocks.keys() as Iterable<BlockId>
+  }
+
   ref(name: RefName): RefState | undefined {
     return this.refs.get(name)
   }

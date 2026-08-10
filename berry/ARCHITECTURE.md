@@ -1070,9 +1070,16 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    both `assistant`, and a live machine named its own "wiring it up
    now" prose as its tool's implementation under a blessing ack); for
    a process its event, for a blob its descriptor — so a misread
-   wiring shows now, not at the next failed use. The stored result
-   stays the exact field; the nature derives at projection, so
-   already-written records heal by reading.
+   wiring shows now, not at the next failed use. A message nature also
+   states the one program reader's verdict: `program` present carries
+   the program's own first line and IS the fact that dispatch would
+   run this block — leading text alone convicted a lawful fenced
+   implementation on a live tape, and the machine hunted a success it
+   already held for eight passes. A binding ack whose `at` names a
+   movable Ref additionally states `resolved` — the block the name
+   held when admission pinned it, never a claim about the Ref's later
+   position. The stored result stays the exact field; the nature
+   derives at projection, so already-written records heal by reading.
 10. Sources stay distinct: process events enter once through
     ProcessSession; external data through Machine ingress. Pulling a
     file, device or URL is Computer program behaviour — the waist has no
@@ -1231,10 +1238,18 @@ the environment, not defects to instruct away.
    reads as the array of its string values (a bare string wraps) and a
    boolean position spelled `"true"`/`"false"` reads as the boolean —
    at the write and again at projection, so an already-written
-   descriptor heals by reading alone.
+   descriptor heals by reading alone; a JSON-encoded address inside a
+   string husk IS the address — a ref name can never begin a JSON
+   document, so the readings cannot collide.
 3. What no enumerated reading disambiguates is refused, and the refusal
    teaches a mend computed from the observed shape — an unconditional
-   mend text teaches the wrong act on most firings.
+   mend text teaches the wrong act on most firings. The refusal answers
+   from the machine's own knowledge: an unknown digest within two hex
+   characters of exactly one known block names that block and its
+   nature (the machine holds every id, so a copy typo is answerable —
+   a bare dead end sent a live machine hunting its own bytes through a
+   forty-block ritual), and a dangling ref names the `sys_ref` gesture
+   that creates it.
 4. Strictness stays at permanence boundaries: a hash pin never heals a
    typo; `applyRefs`, Head names and the canonical codec stay strict.
 5. Calls are metered before admission: identical consecutive calls

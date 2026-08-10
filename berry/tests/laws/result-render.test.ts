@@ -92,6 +92,56 @@ test("§15.9 the nature's leading text tells a program from a narration — the 
   assert.equal(nature.chars, 103)
 })
 
+test("§15.9 the nature states the program reader's verdict — prose around one #! fence no longer convicts a working implementation", () => {
+  // a live machine narrated, fenced a #! script below the prose, and read
+  // its own leading prose in ack after ack as "the wrong block" — eight
+  // passes hunting a success it already held; `program` IS the verdict of
+  // the one reader dispatch runs
+  const wired = msg({
+    role: "assistant",
+    parts: [{ kind: "text", text: "Doing it now — the script only, then ref and bind.\n\n```\n#!/usr/bin/env python3\nprint(1)\n```" }],
+  })
+  const rendered = renderResult(read, okResult({ ref: { name: "code/web_search", block: wired.id } }))
+  assert.ok(isJsonObject(rendered) && isJsonObject(rendered["ref"]) && isJsonObject(rendered["ref"]["nature"]))
+  const nature = rendered["ref"]["nature"]
+  assert.ok((nature["text"] as string).startsWith("Doing it now"))
+  assert.equal(nature["program"], "#!/usr/bin/env python3")
+
+  // pure narration earns no verdict — its absence is the conviction
+  const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Wiring it up now." }] })
+  const prose = renderResult(read, okResult({ ref: { name: "code/web_search", block: narration.id } }))
+  assert.ok(isJsonObject(prose) && isJsonObject(prose["ref"]) && isJsonObject(prose["ref"]["nature"]))
+  assert.equal("program" in (prose["ref"]["nature"] as object), false)
+})
+
+test("§15.9 a late-binding tool ack states what the name held when admission pinned it", () => {
+  // the live tape bound tools/web_search at a movable ref six times and no
+  // ack ever said the name resolved to narration — the bind-time pin is
+  // the fact, stated as `resolved`, never a claim about the Ref's later
+  // position
+  const implementation = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/usr/bin/env python3\nprint(1)" }] })
+  const call = msg({
+    role: "tool_call",
+    tool: "sys_bind",
+    input: { key: "tools/web_search", value: { description: "d" }, at: "code/web_search" },
+    targets: { at: implementation.id },
+  })
+  const decoded = decodeMessage({
+    role: "tool_result",
+    call: call.id,
+    status: "ok",
+    binding: { key: "tools/web_search", value: { description: "d" }, at: { ref: "code/web_search" } },
+  })
+  assert.ok(decoded.role === "tool_result")
+  const rendered = renderResult(read, decoded)
+  assert.ok(isJsonObject(rendered) && isJsonObject(rendered["binding"]))
+  const resolved = rendered["binding"]["resolved"]
+  assert.ok(isJsonObject(resolved))
+  assert.equal(resolved["block"], implementation.id)
+  assert.ok(isJsonObject(resolved["nature"]))
+  assert.equal(resolved["nature"]["program"], "#!/usr/bin/env python3")
+})
+
 test("§15.9 ref, binding and enqueued acks gain the pinned target's nature — never a later Ref's", () => {
   const ref = renderResult(read, okResult({ ref: { name: "answer", block: assistant.id } }))
   assert.ok(isJsonObject(ref) && isJsonObject(ref["ref"]))

@@ -367,3 +367,54 @@ test("§17 Priors 2 sibling fields folded into the at object unfold to their can
   assert.equal(emptied.at, undefined)
   assert.equal(emptied.key, "memory/bare")
 })
+
+test("§17 Priors 2 a JSON-encoded address inside a string husk IS the address — the live tape's refused at", () => {
+  // a live machine sent at: "{\"ref\":\"code/web_search\"}" — the address
+  // object JSON-encoded into a string — and the refusal cost it the pass
+  const { view, assistant } = rig()
+  const husk = admitted(
+    admitSystoolCall(view, sys("sys_ref"), { name: "code/x", at: `{"block":"${assistant.id}"}` }, assistant.id),
+  )
+  assert.deepEqual(husk.targets, { at: assistant.id })
+  assert.ok(husk.readings.includes("json_husk_decoded"))
+  // a doubly-encoded bare name unwraps the same way
+  const quoted = admitted(admitSystoolCall(view, sys("sys_read"), { at: `"${assistant.id}"` }, undefined))
+  assert.deepEqual(quoted.targets, { at: assistant.id })
+  // a string no reading disambiguates still refuses with the mend
+  const garbage = refused(admitSystoolCall(view, sys("sys_read"), { at: "{not json" }, undefined))
+  assert.equal(garbage.fault.code, "address_invalid")
+})
+
+test("§17 Priors 3/4 an unknown digest one character from a known block names it — teaching, never healing", () => {
+  // a live machine copied one hex digit wrong, read a bare dead end,
+  // decided the digest path was impossible and hunted its own bytes
+  // through a forty-block ritual — the machine held the answer all along
+  const { view, assistant } = rig()
+  const last = assistant.id.slice(-1)
+  const typo = assistant.id.slice(0, -1) + (last === "0" ? "1" : "0")
+  const miss = refused(admitSystoolCall(view, sys("sys_read"), { at: typo }, undefined))
+  assert.equal(miss.fault.code, "block_unknown")
+  const detail = miss.fault.detail
+  assert.ok(isJsonObject(detail))
+  const nearest = detail["nearest"]
+  assert.ok(isJsonObject(nearest), "the refusal names the nearest known block")
+  assert.equal(nearest["block"], assistant.id)
+  assert.equal(nearest["differs"], 1)
+  assert.ok(isJsonObject(nearest["nature"])) // the named block's nature rides with the teaching
+  // a digest far from every known block stays a bare refusal — no guess
+  const far = refused(admitSystoolCall(view, sys("sys_read"), { at: `sha256:${"f".repeat(64)}` }, undefined))
+  assert.equal(far.fault.code, "block_unknown")
+  assert.ok(isJsonObject(far.fault.detail))
+  assert.equal("nearest" in far.fault.detail, false)
+})
+
+test("§17 Priors 3 a dangling ref refusal teaches the naming act, not a bare name", () => {
+  // the live tape's first bind carried at: "code/web_search" before any
+  // sys_ref — the bare {ref} detail taught nothing about the mend
+  const { view } = rig()
+  const dangling = refused(admitSystoolCall(view, sys("sys_read"), { at: "code/nope" }, undefined))
+  assert.equal(dangling.fault.code, "ref_unresolved")
+  const text = JSON.stringify(dangling.fault.detail)
+  assert.ok(text.includes("sys_ref"), "the mend names the creating gesture")
+  assert.ok(text.includes("re-send"), "the mend names the recovery")
+})

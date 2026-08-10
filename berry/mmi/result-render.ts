@@ -7,7 +7,8 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import { decodeMessage } from "../core/message.ts"
 import { decodeTree } from "../core/tree.ts"
-import type { MessagePart, ToolResult } from "../core/message.ts"
+import type { Message, MessagePart, ToolResult } from "../core/message.ts"
+import { projectMessageProgram } from "./program.ts"
 
 /**
  * Result rendering (§17.1 `result-render`): the provider-facing view of
@@ -21,13 +22,31 @@ import type { MessagePart, ToolResult } from "../core/message.ts"
 
 export type BlockReader = (id: BlockId) => Block | undefined
 
+/** §15.9: the nature states the one program reader's verdict, never a
+ * guess from the prefix. Leading text alone convicted a lawful
+ * implementation on a live tape: the model fenced a `#!` script below
+ * its narration — a shape `projectMessageProgram` accepts — but every
+ * ack showed only the prose, and it hunted a success it already held
+ * for eight passes. `program` present IS the fact that `sys_spawn` and
+ * a `tools/*` dispatch would run this block; its value is the program's
+ * own first line. */
+const programVerdict = (message: Message): Readonly<{ program?: string }> => {
+  if (message.role === "tool_call" || message.role === "tool_result") return {}
+  try {
+    return { program: (projectMessageProgram(message).split("\n", 1)[0] ?? "").slice(0, 64) }
+  } catch {
+    return {}
+  }
+}
+
 /** §15.9: the compact nature of a named block — type, role and leading
  * text for a message, process event, or blob descriptor — so a misread
  * wiring shows at the moment of naming, not at the next failed use.
  * Role alone discriminates nothing: the lawful `#!`-message flow and a
  * pinned narration are both `assistant` — a live machine named its own
  * "wiring it up now" prose as its tool's implementation and the ack
- * blessed it; the leading text is the fact that tells them apart. */
+ * blessed it; the leading text and the program verdict are the facts
+ * that tell them apart. */
 export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined => {
   const block = read(id)
   if (block === undefined) return undefined
@@ -41,6 +60,7 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
       role: message.role,
       text,
       ...(first.text.length > text.length ? { chars: first.text.length } : {}),
+      ...programVerdict(message),
     }
   }
   if (block.type === BLOB_TYPE) {
@@ -196,6 +216,20 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
     const enriched: { [key: string]: JsonValue } = {}
     for (const [field, value] of Object.entries(message.extension)) {
       enriched[field] = enrichAck(read, field, value as JsonValue, blobText)
+    }
+    const binding = enriched["binding"]
+    if (isJsonObject(binding) && decoded?.role === "tool_call" && decoded.targets !== null) {
+      const pin = decoded.targets["at"]
+      const at = binding["at"]
+      if (pin !== undefined && isJsonObject(at) && typeof at["ref"] === "string") {
+        // §15.9 (this tape): a late-binding `at` names a movable Ref — the
+        // ack states what the name held when admission pinned it, so a
+        // tool wired to narration convicts at the bind, not at the next
+        // failed call. The pin is the fact; the Ref's later position is
+        // never claimed.
+        const nature = natureOf(read, pin)
+        enriched["binding"] = { ...binding, resolved: { block: pin, ...(nature === undefined ? {} : { nature }) } }
+      }
     }
     if (typeof enriched["process"] === "string") {
       // §15.9: the launch ack states the delivery contract — the success
