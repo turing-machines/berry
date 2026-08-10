@@ -1305,7 +1305,10 @@ no layer speaks.
 2. Boot binds through ordinary `sys_bind` call/result pairs with machine
    provenance under the same table and contracts — no privileged
    format, and no second mechanism for portable records or bindings
-   exists.
+   exists. Genesis ends by establishing `window/after` past the whole
+   setup — the §13.3 gesture — so boot plumbing never enters a composed
+   window: the seed speaks through Prefix and the tool table, never as
+   replayed messages.
 3. Composition supplies external adapters, secrets, authority and fixed
    operational limits; none is portable graph state.
 4. Seeds: a user tool is one immutable implementation message plus one
@@ -1324,7 +1327,8 @@ no layer speaks.
    ```
 
    Paths deterministically derive binding and tool names — files repeat
-   neither. `identity.md` is the boot identity message (§19.1);
+   neither. `identity.md` is the boot identity message (§19.1), bound as
+   `prefix/identity` so it stands in every window's system region;
    instructions map to `prefix/<path>`.
    `schema.json` is exactly the stored descriptor, read by the same one
    reader as a live binding, so the seed door and the binding door

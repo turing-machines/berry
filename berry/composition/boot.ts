@@ -1,6 +1,7 @@
 import type { JsonValue } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
+import { fault } from "../core/fault.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
 import type { BindingKey, HeadName } from "../core/names.ts"
@@ -44,6 +45,10 @@ const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
     const read = readLawfulBinding(raw)
     return { key: read.key, ...(read.value !== undefined && read.value !== null ? { value: read.value } : {}), content }
   }
+  // §19.5: identity.md is standing content like every other seed file —
+  // bound as `prefix/identity`, it speaks in every window's system
+  // region instead of riding as a replayed trajectory message.
+  entries.push(admit("prefix/identity", undefined, seedMessage(seed.identity)))
   for (const instruction of seed.instructions) {
     entries.push(admit(`prefix/${instruction.path}`, undefined, seedMessage(instruction.text)))
   }
@@ -112,15 +117,29 @@ export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName
   }
 
   if (!anyHead) {
-    const identity = seedMessage(seed.identity)
-    const blocks: Block[] = [identity]
-    let tip: BlockId = identity.id
-    for (const entry of seedEntries(seed)) {
+    const entries = seedEntries(seed)
+    const genesis = entries[0] // prefix/identity — the seed image always carries it
+    if (genesis === undefined) throw fault("seed_identity_missing", { expected: "seed/identity.md" })
+    const blocks: Block[] = []
+    let tip: BlockId = genesis.content.id
+    for (const entry of entries) {
       const bound = bindEntry(tip, entry)
       blocks.push(...bound.blocks)
       tip = bound.tip
     }
-    await records.commit({ blocks, applyRefs: [], headChanges: [Head.create(root, tip, [])] })
+    // §9.8/§13.3: genesis ends by establishing the Window boundary past
+    // the whole setup — the same gesture branch setup performs — so
+    // boot plumbing never enters a composed window: the seed speaks
+    // through Prefix and the tool table, never as replayed messages.
+    const boundary = machineBindPair(
+      tip,
+      "seed",
+      { key: "window/after", at: { block: tip } },
+      { at: tip },
+      { key: "window/after", at: { block: tip } },
+    )
+    blocks.push(boundary.call, boundary.result)
+    await records.commit({ blocks, applyRefs: [], headChanges: [Head.create(root, boundary.tip, [])] })
     return
   }
 

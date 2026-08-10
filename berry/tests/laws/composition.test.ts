@@ -14,6 +14,10 @@ import { foldBindingView } from "../../core/binding-view.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
+import { Step } from "../../machine/step.ts"
+import { SystoolTable } from "../../machine/systool-table.ts"
+import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { loadSeedImage } from "../../composition/seed.ts"
 import { boot } from "../../composition/boot.ts"
 
@@ -197,6 +201,53 @@ test("§19.5 the seed door and the binding door cannot drift: a defective descri
     const input = bound.value["input"]
     assert.ok(isJsonObject(input))
     assert.equal(input["additionalProperties"], false) // the stringly boolean stored canonical
+  } finally {
+    await cleanup()
+  }
+})
+
+test("§19.2/§9.8 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through Prefix and the table", async () => {
+  const { dir, records, cleanup } = await rig()
+  try {
+    await boot(records, await loadSeedImage(dir))
+    class SeeingModel implements Model {
+      readonly contexts: ModelContext[] = []
+
+      generate(_config: ModelConfig, context: ModelContext): AsyncIterable<ModelEvent> {
+        this.contexts.push(context)
+        return (async function* () {
+          yield { kind: "text", delta: "hello" } as ModelEvent
+          yield { kind: "end", carry: null } as ModelEvent
+        })()
+      }
+    }
+    const model = new SeeingModel()
+    const step = new Step({
+      records,
+      blobs: new MemoryBlobs(),
+      model,
+      config: { model: { provider: "fake", model: "fake-1" } },
+      table: SystoolTable.build(new Set()),
+      handlers: SYSTOOL_HANDLERS,
+    })
+    const state = await records.getHead(await records.snapshot(), main)
+    assert.ok(state !== undefined)
+    const input = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "text", text: "first question" }] },
+      provenance: { kind: "adapter", data: { via: "test" } },
+      parents: [],
+    })
+    await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(state).enqueue([input.id])] })
+    assert.equal((await step.run(main)).kind, "settled")
+    const context = model.contexts[0]
+    assert.ok(context !== undefined)
+    assert.equal(context.window.length, 1) // only the landing — no seed bind pair replays as a message
+    assert.ok(!JSON.stringify(context.window).includes("sys_bind"))
+    const system = JSON.stringify(context.system)
+    assert.ok(system.includes("I am the seeded machine.")) // identity stands as prefix/identity (§19.5)
+    assert.ok(system.includes("Answer tersely.")) // instructions too
+    assert.ok(context.tools.some((t) => t.name === "echo")) // tools ride as the table, never as history
   } finally {
     await cleanup()
   }
