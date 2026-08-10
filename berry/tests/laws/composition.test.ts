@@ -38,7 +38,7 @@ const rig = async () => {
   const records = new MemoryRecords(new MemoryBlobs())
   const view = async () => {
     const at = await records.snapshot()
-    const state = await records.getHead(at, main)
+    const state = at.head(main)
     assert.ok(state !== undefined)
     return { at, state, bindings: foldBindingView((id) => at.block(id), state.tip) }
   }
@@ -230,7 +230,7 @@ test("§19.2/§9.8 genesis establishes the Window boundary: boot plumbing never 
       table: SystoolTable.build(new Set()),
       handlers: SYSTOOL_HANDLERS,
     })
-    const state = await records.getHead(await records.snapshot(), main)
+    const state = (await records.snapshot()).head(main)
     assert.ok(state !== undefined)
     const input = Block.create({
       type: MESSAGE_TYPE,

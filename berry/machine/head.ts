@@ -2,7 +2,7 @@ import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
-import { isLawfulEpoch } from "../core/head.ts"
+import { HEAD_CLOSED, isLawfulEpoch } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 
 /**
@@ -25,10 +25,6 @@ export class Head {
    * schedules nothing (§13.3); a supplied input is its first queue entry. */
   static create(name: HeadName, tip: BlockId, enqueued: readonly BlockId[] = []): HeadChange {
     return { name, expect: null, tip, epoch: 0, status: "open", dequeued: 0, enqueued: [...enqueued] }
-  }
-
-  state(): HeadState {
-    return this.captured
   }
 
   /**
@@ -89,7 +85,7 @@ export class Head {
 
   private mustBeOpen(): void {
     if (this.captured.status !== "open") {
-      throw fault("head_closed", { head: this.captured.name })
+      throw fault(HEAD_CLOSED, { head: this.captured.name })
     }
   }
 

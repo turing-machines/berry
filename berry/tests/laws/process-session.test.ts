@@ -159,3 +159,14 @@ test("§15.8 a terminal that is not an exit resolves lost", async () => {
   assert.equal(await session.stop(5), "lost")
   await driven
 })
+
+test("§11.6 a lost path flushes the bridge's buffered tail — the partial line lands before the lost record", async () => {
+  const { process, deliveries, driven } = rig({ bridge: new LineBridge() })
+  process.emit({ kind: "stdout", bytes: utf8.encode("partial-tail") }) // buffered: no newline yet
+  process.endStream() // the stream dies without an exit
+  await driven
+  assert.deepEqual(
+    deliveries.map((d) => (d.kind === "frame" ? d.frame.part : d.kind)),
+    [{ kind: "text", text: "partial-tail" }, "lost"], // the evidence lands, then the verdict
+  )
+})

@@ -1,16 +1,17 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
+import { asFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import { Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import { mintedHeadName } from "../core/names.ts"
 import { Head } from "./head.ts"
-import { routeOf } from "./materialize.ts"
+import { routeOf } from "./projection.ts"
 import { BOUNDARY_TOOLS } from "./systool-table.ts"
 
 /**
@@ -28,7 +29,7 @@ import { BOUNDARY_TOOLS } from "./systool-table.ts"
 type Reader = (id: BlockId) => Block | undefined
 type HeadReader = (name: HeadName) => HeadState | undefined
 
-const provenance = { kind: "machine", data: { op: "terminalize" } }
+const provenance = machineProvenance("terminalize")
 
 /** §14.15d/§15.6/§15.8: the systools whose operation crosses the
  * Computer boundary — between effect and result the effect is unknown,
@@ -49,7 +50,7 @@ const BOUNDARY = BOUNDARY_TOOLS
 export const BRANCH_OP = "branch"
 
 const atBranchBase = (block: Block): boolean =>
-  block.provenance.kind === "machine" && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
+  block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
 
 /** §14.15c: an internal systool resumes at restart — its store changes
  * commit only with its result, so re-execution repeats nothing.
@@ -113,7 +114,15 @@ export const terminalFor = (read: Reader, heads: HeadReader, call: Block, cause:
   }
   const implementation = message.targets["implementation"]
   if (implementation !== undefined) {
-    if (routeOf(read, implementation) === "computer") {
+    let route: "model" | "computer"
+    try {
+      route = routeOf(read, implementation)
+    } catch (error) {
+      // §13.2: a broken implementation terminalizes as the call's own
+      // fault — never a crash out of close or recovery.
+      return { payload: settle("fault", asFault(error, "tool_implementation_invalid")), blocks: [], changes: [] }
+    }
+    if (route === "computer") {
       return { payload: settle("indeterminate", cause), blocks: [], changes: [] } // §11.13
     }
     const callee = heads(mintedHeadName("call", call.id))

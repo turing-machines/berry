@@ -135,10 +135,6 @@ const rig = async () => {
   const commits: RecordCommit[] = []
   const records: RecordStore = {
     snapshot: () => inner.snapshot(),
-    getBlock: (at, id) => inner.getBlock(at, id),
-    getRef: (at, name) => inner.getRef(at, name),
-    getHead: (at, name) => inner.getHead(at, name),
-    listHeads: (at) => inner.listHeads(at),
     commit: (change) => {
       commits.push(change)
       return inner.commit(change)
@@ -158,7 +154,7 @@ const rig = async () => {
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
   })
   const state = async () => {
-    const s = await records.getHead(await records.snapshot(), main)
+    const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
     return s
   }

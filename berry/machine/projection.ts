@@ -1,4 +1,4 @@
-import { fault } from "../core/fault.ts"
+import { fault, isFault } from "../core/fault.ts"
 import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
@@ -59,6 +59,11 @@ export const materializePipe = async (source: MaterializeSource, id: BlockId): P
   })
 }
 
+/** §13.2: multiple, stray or unterminated fences fault, never guessed —
+ * only the plain not-a-program shapes (no `#!`, a prose fence that holds
+ * no program) are content and fall through to the Model route. */
+const FENCE_FAULTS: ReadonlySet<string> = new Set(["program_fence_unterminated", "program_fence_multiple"])
+
 /**
  * The one route reader (§14.4/§13.1) — admission, dispatch and recovery
  * consult the same answer, so no two of them can ever disagree. A blob or
@@ -75,7 +80,8 @@ export const routeOf = (read: (id: BlockId) => Block | undefined, implementation
       try {
         projectMessageProgram(message)
         return "computer"
-      } catch {
+      } catch (error) {
+        if (isFault(error) && FENCE_FAULTS.has(error.fault.code)) throw error // §13.2: a broken fence never runs as a Model callee
         return "model"
       }
     }

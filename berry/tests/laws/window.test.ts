@@ -93,3 +93,22 @@ test("§9.10 one exchange that cannot fit faults composition and demands compact
     (e: unknown) => isFault(e) && e.fault.code === "window_exchange_oversized",
   )
 })
+
+test("§9.10 an irreducible multi-call settlement batch over budget faults instead of emitting an invalid context", () => {
+  const { add, reader } = rig()
+  // two calls, then their results — the move-back rule cannot cut inside
+  // the batch, so the suffix is irreducible and over budget
+  const callA = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [])
+  const callB = add({ role: "tool_call", tool: "fetch", input: {}, targets: {} }, [callA.id])
+  const resultA = add({ role: "tool_result", call: callA.id, status: "ok" }, [callB.id])
+  const resultB = add({ role: "tool_result", call: callB.id, status: "ok" }, [resultA.id])
+  assert.throws(
+    () => foldWindow(reader, resultB.id, undefined, { max: 5, sizeOf: () => 10 }),
+    (e: unknown) => {
+      if (!isFault(e) || e.fault.code !== "window_exchange_oversized") return false
+      // the fault names what could not fit
+      const detail = e.fault.detail as { blocks?: readonly string[] }
+      return Array.isArray(detail.blocks) && detail.blocks.length === 4
+    },
+  )
+})

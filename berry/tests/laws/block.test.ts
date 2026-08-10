@@ -1,7 +1,19 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
-import { Block, MESSAGE_TYPE, decodeProvenance } from "../../core/block.ts"
+import {
+  ADAPTER_KIND,
+  adapterProvenance,
+  Block,
+  MACHINE_KIND,
+  machineProvenance,
+  MESSAGE_TYPE,
+  MODEL_KIND,
+  modelProvenance,
+  PROCESS_KIND,
+  processProvenance,
+  decodeProvenance,
+} from "../../core/block.ts"
 import { CODEC } from "../../core/codec.ts"
 import { blockTypeFrom } from "../../core/names.ts"
 import { isFault } from "../../core/fault.ts"
@@ -66,4 +78,27 @@ test("§4.6 stored blocks are immutable: instances are frozen", () => {
   const block = someBlock("still")
   assert.throws(() => Object.assign(block, { payload: "moved" }))
   assert.throws(() => (block.parents as unknown as string[]).push("x"))
+})
+
+test("§3.4 the provenance constructors mint the canonical kinds — no free literal anywhere", () => {
+  assert.deepEqual(machineProvenance("seed"), { kind: "machine", data: { op: "seed" } })
+  assert.deepEqual(modelProvenance, { kind: "model", data: null })
+  assert.deepEqual(processProvenance, { kind: "process", data: null })
+  assert.deepEqual(adapterProvenance({ via: "http" }), { kind: "adapter", data: { via: "http" } })
+  assert.deepEqual([MACHINE_KIND, MODEL_KIND, PROCESS_KIND, ADAPTER_KIND], ["machine", "model", "process", "adapter"])
+})
+
+test("§2.4 the Block type is nominal — a hand-written block-shaped literal never typechecks as a Block", () => {
+  const genuine = someBlock("real")
+  // @ts-expect-error a forged literal with an invented id is not a Block:
+  // only create/verify mint instances, so the id is verified by construction
+  const forged: Block = {
+    id: genuine.id,
+    type: genuine.type,
+    payload: "forged",
+    provenance,
+    parents: [],
+  }
+  void forged
+  assert.equal(Block.verify(asCandidate(genuine)).id, genuine.id)
 })

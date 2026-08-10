@@ -11,7 +11,12 @@ import type { ModelEvent } from "../ports/model.ts"
  */
 export type Walls = Readonly<{ silenceMs: number; progressMs: number }>
 
-export async function* wallEvents(events: AsyncIterable<ModelEvent>, walls: Walls): AsyncIterable<ModelEvent> {
+/** The wall fault codes, minted only below — the ladder dispatches on
+ * them (§10.13) and imports them from here. */
+export const MODEL_TIMEOUT = "model_timeout"
+export const MODEL_NO_PROGRESS = "model_no_progress"
+
+export async function* wallEvents(events: AsyncIterable<ModelEvent>, walls: Walls, abort?: () => void): AsyncIterable<ModelEvent> {
   const iterator = events[Symbol.asyncIterator]()
   let progressDeadline = Date.now() + walls.progressMs
   try {
@@ -22,8 +27,15 @@ export async function* wallEvents(events: AsyncIterable<ModelEvent>, walls: Wall
       if (event.kind !== "reasoning") progressDeadline = Date.now() + walls.progressMs
       yield event
     }
+  } catch (error) {
+    // §10.11: a fired wall aborts the provider request FIRST, so the
+    // wedged read rejects and the generator can complete — kept pending,
+    // a hung SDK await would absorb the cleanup below and the fault
+    // could never escape the stream it convicts.
+    abort?.()
+    throw error
   } finally {
-    await iterator.return?.(undefined)
+    await iterator.return?.(undefined).catch(() => undefined)
   }
 }
 
@@ -32,17 +44,17 @@ const race = async (
   silenceMs: number,
   progressDeadline: number,
 ): Promise<IteratorResult<ModelEvent>> => {
-  let silenceTimer: NodeJS.Timeout | undefined
-  let progressTimer: NodeJS.Timeout | undefined
+  let silenceTimer: ReturnType<typeof setTimeout> | undefined
+  let progressTimer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       next,
       new Promise<never>((_resolve, reject) => {
-        silenceTimer = setTimeout(() => reject(fault("model_timeout", { silenceMs })), silenceMs)
+        silenceTimer = setTimeout(() => reject(fault(MODEL_TIMEOUT, { silenceMs })), silenceMs)
       }),
       new Promise<never>((_resolve, reject) => {
         const ms = Math.max(0, progressDeadline - Date.now())
-        progressTimer = setTimeout(() => reject(fault("model_no_progress", {})), ms)
+        progressTimer = setTimeout(() => reject(fault(MODEL_NO_PROGRESS, {})), ms)
       }),
     ])
   } finally {

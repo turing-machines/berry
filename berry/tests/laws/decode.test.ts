@@ -37,10 +37,9 @@ test("§17 call fragments assemble by index in first-seen order", async () => {
   assert.deepEqual(pass.calls[1]?.input, { q: "x" })
 })
 
-test("§14.6 input that never parses stays the raw string with its reading — the pass survives", async () => {
+test("§14.6 input that never parses stays the raw string — the pass survives", async () => {
   const pass = await foldPass(stream({ kind: "call", index: 0, tool: "search", inputDelta: "not json {" }, { kind: "end", carry: null }))
   assert.equal(pass.calls[0]?.input, "not json {")
-  assert.deepEqual(pass.calls[0]?.readings, ["input_not_json"])
 })
 
 test("§17 Priors 5: identical consecutive calls collapse into the first carrying the count", async () => {

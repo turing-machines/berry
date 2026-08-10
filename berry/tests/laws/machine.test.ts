@@ -8,7 +8,7 @@ import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
-import { bytesToBase64 } from "../../ports/model.ts"
+import { bytesToBase64 } from "../../machine/media.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -79,6 +79,9 @@ type RigOpts = Readonly<{
   /** Interpose on the record door — fence-conflict witnesses inject a
    * competing commit between a handler's read and its settlement. */
   wrapCommit?: (base: MemoryRecords) => (change: RecordCommit) => Promise<void>
+  /** Interpose on the snapshot reads — race witnesses fire an interrupt
+   * inside the scheduler's own read window. */
+  wrapSnapshot?: (base: MemoryRecords) => RecordStore["snapshot"]
   /** A second open head beside main. */
   worker?: boolean
   /** §10.5: what the scripted model reads as input. */
@@ -89,15 +92,11 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const door: RecordStore =
-    opts?.wrapCommit === undefined
+    opts?.wrapCommit === undefined && opts?.wrapSnapshot === undefined
       ? records
       : {
-          snapshot: () => records.snapshot(),
-          getBlock: (at, id) => records.getBlock(at, id),
-          getRef: (at, name) => records.getRef(at, name),
-          getHead: (at, name) => records.getHead(at, name),
-          listHeads: (at) => records.listHeads(at),
-          commit: opts.wrapCommit(records),
+          snapshot: opts?.wrapSnapshot === undefined ? () => records.snapshot() : opts.wrapSnapshot(records),
+          commit: opts?.wrapCommit === undefined ? (change) => records.commit(change) : opts.wrapCommit(records),
         }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({
@@ -121,13 +120,13 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     ...(walls === undefined ? {} : { walls }),
   })
   const state = async () => {
-    const s = await records.getHead(await records.snapshot(), main)
+    const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
     return s
   }
   const landedInputs = async (): Promise<readonly JsonValue[]> => {
     const at = await records.snapshot()
-    const s = await records.getHead(at, main)
+    const s = at.head(main)
     assert.ok(s !== undefined)
     const landed: JsonValue[] = []
     let cursor: BlockId | undefined = s.tip
@@ -281,7 +280,7 @@ test("§10.13 an output fault takes the empty class: one silent rung, then the f
 /** Every payload on the head's first-parent path, oldest first. */
 const payloads = async (records: MemoryRecords, head = main): Promise<readonly JsonValue[]> => {
   const at = await records.snapshot()
-  const s = await records.getHead(at, head)
+  const s = at.head(head)
   assert.ok(s !== undefined)
   const chain: JsonValue[] = []
   let cursor: BlockId | undefined = s.tip
@@ -492,7 +491,7 @@ test("§7.5/§21 a settled sys_send wakes the idle target: the second head answe
   )
   await sendUser("go")
   await machine.quiesce()
-  const w = await records.getHead(await records.snapshot(), worker)
+  const w = (await records.snapshot()).head(worker)
   assert.ok(w !== undefined)
   assert.equal(w.inputQueue.length, 0) // delivered AND consumed: the woken target ran its own pass
   assert.ok(w.epoch >= 1)
@@ -513,7 +512,7 @@ test("§7.5 a target that advanced between the handler's read and the commit los
         if (!raced && change.headChanges.some((c) => c.name === worker && c.enqueued.length > 0)) {
           raced = true
           // the target settles a pass of its own between read and commit
-          const s = await base.getHead(await base.snapshot(), worker)
+          const s = (await base.snapshot()).head(worker)
           assert.ok(s !== undefined)
           const moved = msg({ role: "assistant", parts: [{ kind: "text", text: "worker moved" }] }, [s.tip])
           await base.commit({ blocks: [moved], applyRefs: [], headChanges: [new Head(s).advance(moved.id, 0)] })
@@ -555,4 +554,157 @@ test("§10.8 an announced surface enters the system region as SURFACES; nothing 
     assert.ok(!JSON.stringify(block.payload).includes("renders markdown"))
     cursor = block.parents[0]
   }
+})
+
+test("§14.15 a settlement the store refuses settles as the call's own fault — the name race's loser keeps running and the store boots clean", async () => {
+  // two heads emit sys_run(name: "workers/w") concurrently; the loser's
+  // settlement commit throws head_name_reused at the store — once, that
+  // rethrow looped the scheduler forever and a restart could not boot
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "start" }] }) // sendUser("start") mints this exact id
+  let raced = false
+  const { records, blobs, machine, sendUser } = await rig(
+    [
+      { events: [text("spawning"), call(0, "sys_run", { name: "workers/w", address: input.id }), end] },
+      { events: [text("noted"), end] },
+    ],
+    undefined,
+    {
+      wrapCommit: (base) => async (change) => {
+        if (!raced && change.headChanges.some((c) => (c.name as string) === "workers/w" && c.expect === null)) {
+          raced = true
+          const s = (await base.snapshot()).head(main)
+          assert.ok(s !== undefined)
+          await base.commit({ blocks: [], applyRefs: [], headChanges: [Head.create(headNameFrom("workers/w"), s.tip)] })
+        }
+        await base.commit(change)
+      },
+    },
+  )
+  await sendUser("start")
+  await machine.quiesce() // resolves BECAUSE the refused settlement recomposed instead of rethrowing forever
+  assert.equal(raced, true)
+  const chain = await payloads(records)
+  const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
+  const lost = results.find((r) => r["status"] === "fault")
+  assert.ok(lost !== undefined && isJsonObject(lost["fault"]))
+  assert.equal(lost["fault"]["code"], "head_name_reused")
+  // the machine kept running: the continuation pass answered the fault
+  assert.ok(
+    chain.some(
+      (p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "noted",
+    ),
+  )
+  // a restart over the same store boots cleanly — recovery keeps the settled fault, no throw
+  const restarted = new Machine({
+    records,
+    blobs,
+    model: new ScriptedModel([]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    sleep: async () => {},
+  })
+  await restarted.start()
+  await restarted.quiesce()
+})
+
+test("§7.7 an interrupt landing between loop entry and Step start prevents the pass — the flags are re-checked once the live controller registers", async () => {
+  // the race: the loop consumed the flags, then the interrupt landed
+  // while the loop was still reading state — it aborted a dead
+  // controller, bumped the epoch BEFORE the Step captured its snapshot,
+  // and the pass the user had just cancelled ran to completion
+  let reads = 0
+  let armed: (() => Promise<void>) | undefined
+  const { machine, model, state, sendUser } = await rig(
+    [{ events: [text("too late"), end] }, { events: [text("resumed"), end] }],
+    undefined,
+    {
+      wrapSnapshot: (base) => async () => {
+        const result = await base.snapshot()
+        reads += 1
+        // reads 1-2 are the send's own (address resolve, fence retry);
+        // read 3 is the scheduler's recovery read: after the flag
+        // consumption, before the Step — the interrupt lands inside the
+        // window
+        if (reads === 3 && armed !== undefined) {
+          const fire = armed
+          armed = undefined
+          await fire()
+        }
+        return result
+      },
+    },
+  )
+  armed = () => machine.interrupt(main)
+  await sendUser("start")
+  await machine.quiesce() // resolves BECAUSE the re-check rests the head instead of running the cancelled pass
+  assert.equal(armed, undefined) // the interrupt fired inside the window
+  assert.equal(model.contexts.length, 0) // the cancelled pass never started — no provider spend, no settled assistant
+  assert.equal((await state()).inputQueue.length, 1) // §7.4: the debt stays queued and readable
+})
+
+test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out the backoff", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({
+    records,
+    blobs,
+    model: new ScriptedModel([{ error: "connection reset" }]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    baseDelayMs: 60_000, // the real sleep: only the interrupt can end this test in time
+  })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [] })
+  const started = Date.now()
+  await machine.send(main, { block: input.id })
+  for (let i = 0; i < 500 && machine.observation.activityOf(main).phase !== "retrying"; i += 1) await sleepMs(2)
+  assert.equal(machine.observation.activityOf(main).phase, "retrying") // the wire rung began its 60s delay
+  await machine.interrupt(main)
+  await machine.quiesce() // resolves BECAUSE the interrupt cut the sleep
+  assert.ok(Date.now() - started < 5_000)
+})
+
+test("§16.4 a scheduler failure states its fault before the idle notification", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  let explode = false
+  const door: RecordStore = {
+    snapshot: async () => {
+      if (explode) {
+        explode = false
+        throw new Error("store exploded")
+      }
+      return records.snapshot()
+    },
+    commit: (change) => records.commit(change),
+  }
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({
+    records: door,
+    blobs,
+    model: new ScriptedModel([]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    sleep: async () => {},
+  })
+  const notices: string[] = []
+  machine.observation.subscribe((notice) => notices.push(notice.kind))
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [] })
+  await machine.send(main, { block: input.id })
+  explode = true // the loop's next snapshot read rejects the whole loop
+  await machine.quiesce()
+  assert.ok(notices.includes("fault"))
+  // §16.4: the structured fault lands BEFORE the idle notification — the
+  // register never reads clean-idle ahead of the failure it swallowed
+  assert.equal(notices[0], "fault")
+  const after = machine.observation.activityOf(main)
+  assert.equal(after.busy, false)
+  assert.equal(after.fault?.code, "scheduler_failed") // the governing fault survives quiescence
 })

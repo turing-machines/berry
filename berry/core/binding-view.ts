@@ -91,6 +91,13 @@ export const WINDOW_AFTER_KEY = bindingKeyFrom("window/after")
 export const MODEL_CONFIG_KEY = bindingKeyFrom("model/config")
 export const PREFIX_NAMESPACE = "prefix/"
 export const TOOLS_NAMESPACE = "tools/"
+/** The machine-authored Prefix keys (§13.3): the branch entry and the
+ * spawn note — writers name them from here, never as literals. */
+export const PREFIX_ENTRY_KEY = bindingKeyFrom(`${PREFIX_NAMESPACE}entry`)
+export const PREFIX_HEAD_KEY = bindingKeyFrom(`${PREFIX_NAMESPACE}head`)
+
+/** BindingKey for a tool declaration (§14.1): `tools/<name>`. */
+export const toolBindingKey = (tool: ToolName): BindingKey => bindingKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
 
 export type KeyClass =
   | Readonly<{ kind: "prefix" }>

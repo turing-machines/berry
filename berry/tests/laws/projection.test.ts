@@ -6,8 +6,8 @@ import type { Bytes } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
 import { blockTypeFrom } from "../../core/names.ts"
 import { isFault } from "../../core/fault.ts"
-import { materializePipe, projectProgramBytes } from "../../machine/materialize.ts"
-import type { MaterializeSource } from "../../machine/materialize.ts"
+import { materializePipe, projectProgramBytes, routeOf } from "../../machine/projection.ts"
+import type { MaterializeSource } from "../../machine/projection.ts"
 
 const utf8 = new TextEncoder()
 const provenance = { kind: "machine", data: null }
@@ -110,4 +110,26 @@ test("§13.1 a block neither domain can project faults instead of being coerced"
   await rejectsFault(projectProgramBytes(source, call.id), "program_invalid")
   const prose = add(msg({ role: "user", parts: [{ kind: "text", text: "no shebang here" }] }))
   await rejectsFault(projectProgramBytes(source, prose.id), "program_invalid")
+})
+
+test("§13.2 multiple or unterminated fences fault the route — a plain prose fence stays content", async () => {
+  const { source, add } = rig()
+  const read = (id: Block["id"]) => source.block(id)
+  const unterminated = add(msg({ role: "user", parts: [{ kind: "text", text: "prose\n```\n#!/bin/sh\necho hi" }] }))
+  assert.throws(
+    () => routeOf(read, unterminated.id),
+    (e: unknown) => isFault(e) && e.fault.code === "program_fence_unterminated",
+  )
+  const multiple = add(
+    msg({ role: "user", parts: [{ kind: "text", text: "```\n#!/bin/a\n```\ntext\n```\n#!/bin/b\n```" }] }),
+  )
+  assert.throws(
+    () => routeOf(read, multiple.id),
+    (e: unknown) => isFault(e) && e.fault.code === "program_fence_multiple",
+  )
+  // the plain not-a-program shapes are content, never a refused prompt
+  const example = add(msg({ role: "user", parts: [{ kind: "text", text: "docs\n```\nplain example\n```\nmore" }] }))
+  assert.equal(routeOf(read, example.id), "model")
+  const prose = add(msg({ role: "user", parts: [{ kind: "text", text: "no shebang here" }] }))
+  assert.equal(routeOf(read, prose.id), "model")
 })

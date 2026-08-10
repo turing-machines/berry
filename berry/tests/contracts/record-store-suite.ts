@@ -73,7 +73,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
         (e: unknown) => isFault(e) && e.fault.code === "graph_parent_unknown",
       )
       const at = await records.snapshot()
-      assert.equal(await records.getBlock(at, good.id), undefined)
+      assert.equal(at.block(good.id), undefined)
     }))
 
   test(`${adapter}: §4.7/§22 an admission refusal names the block it refused — a retired-vocabulary binding convicts its record, not the whole closure`, () =>
@@ -100,7 +100,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       await records.commit({ blocks: [block, block], applyRefs: [], headChanges: [] })
       await records.commit({ blocks: [block], applyRefs: [], headChanges: [] })
       const at = await records.snapshot()
-      assert.equal((await records.getBlock(at, block.id))?.id, block.id)
+      assert.equal(at.block(block.id)?.id, block.id)
     }))
 
   test(`${adapter}: §5.4 a snapshot is one complete commit boundary`, () =>
@@ -110,8 +110,8 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       const before = await records.snapshot()
       const second = user("second")
       await records.commit({ blocks: [second], applyRefs: [], headChanges: [] })
-      assert.equal(await records.getBlock(before, second.id), undefined)
-      assert.equal((await records.getBlock(await records.snapshot(), second.id))?.id, second.id)
+      assert.equal(before.block(second.id), undefined)
+      assert.equal((await records.snapshot()).block(second.id)?.id, second.id)
     }))
 
   test(`${adapter}: §5.5 refs move only through applied sys_ref results`, () =>
@@ -119,7 +119,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       const { root, call, result } = refChain("code/search")
       await records.commit({ blocks: [root, call, result], applyRefs: [result.id], headChanges: [] })
       const at = await records.snapshot()
-      const state = await records.getRef(at, refNameFrom("code/search"))
+      const state = at.ref(refNameFrom("code/search"))
       assert.deepEqual(state, { name: "code/search", block: root.id, result: result.id })
     }))
 
@@ -170,8 +170,8 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       )
       await records.commit({ blocks: [clearCall, clearResult], applyRefs: [clearResult.id], headChanges: [] })
       const at = await records.snapshot()
-      assert.equal(await records.getRef(at, refNameFrom("code/clear")), undefined)
-      assert.equal((await records.getBlock(at, root.id))?.id, root.id)
+      assert.equal(at.ref(refNameFrom("code/clear")), undefined)
+      assert.equal(at.block(root.id)?.id, root.id)
     }))
 
   test(`${adapter}: §5.7 a result must find its call on the first-parent path`, () =>
@@ -229,10 +229,17 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       await records.commit({ blocks: [next], applyRefs: [], headChanges: [advance] })
       await assert.rejects(
         records.commit({ blocks: [], applyRefs: [], headChanges: [advance] }),
-        (e: unknown) => isFault(e) && e.fault.code === "head_fence_lost",
+        // the fault SHAPE is cross-layer protocol (ports/record-store.ts):
+        // detail.head names the lost Head — dispatch and recovery
+        // distinguish their own lost fence from a foreign one by it
+        (e: unknown) =>
+          isFault(e) &&
+          e.fault.code === "head_fence_lost" &&
+          isJsonObject(e.fault.detail as JsonValue) &&
+          (e.fault.detail as { head?: unknown })["head"] === "main",
       )
       const at = await records.snapshot()
-      assert.equal((await records.getHead(at, headNameFrom("main")))?.tip, next.id)
+      assert.equal(at.head(headNameFrom("main"))?.tip, next.id)
     }))
 
   test(`${adapter}: §6.6 head names are never reused, even after close`, () =>
@@ -282,10 +289,31 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
         headChanges: [{ name: headNameFrom("main"), expect: { tip: root.id, epoch: 0 }, tip: tip.id, epoch: 1, status: "open", dequeued: 1, enqueued: [] }],
       })
       const at = await records.snapshot()
-      assert.deepEqual((await records.getHead(at, headNameFrom("main")))?.inputQueue, [b.id])
+      assert.deepEqual(at.head(headNameFrom("main"))?.inputQueue, [b.id])
     }))
 
-  test(`${adapter}: §5.12 listHeads yields canonical name order`, () =>
+  test(`${adapter}: §6.1 a captured HeadState is frozen — record-side immutability is enforced, not convention`, () =>
+    withRig(async ({ records }) => {
+      const root = user("frozen")
+      const queued = user("frozen-queued")
+      await records.commit({
+        blocks: [root, queued],
+        applyRefs: [],
+        headChanges: [{ ...createHead("main", root.id), enqueued: [queued.id] }],
+      })
+      const state = (await records.snapshot()).head(headNameFrom("main"))
+      assert.ok(state !== undefined)
+      assert.ok(Object.isFrozen(state))
+      assert.ok(Object.isFrozen(state.inputQueue))
+      assert.throws(() => {
+        ;(state as { epoch: number }).epoch = 99
+      }, TypeError)
+      assert.throws(() => {
+        ;(state.inputQueue as unknown as string[]).push("mutation")
+      }, TypeError)
+    }))
+
+  test(`${adapter}: §5.12 a snapshot yields heads in canonical name order for boot and recovery`, () =>
     withRig(async ({ records }) => {
       const root = user("order")
       await records.commit({
@@ -294,8 +322,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
         headChanges: [createHead("zulu", root.id)],
       })
       await records.commit({ blocks: [], applyRefs: [], headChanges: [createHead("alpha", root.id)] })
-      const names: string[] = []
-      for await (const head of records.listHeads(await records.snapshot())) names.push(head.name)
+      const names = (await records.snapshot()).headsInNameOrder().map((head) => head.name as string)
       assert.deepEqual(names, ["alpha", "zulu"])
     }))
 
@@ -332,6 +359,41 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       )
     }))
 
+  test(`${adapter}: §6.7 a closed head admits no change at the store floor — no advance, arrival or reopen`, () =>
+    withRig(async ({ records }) => {
+      const root = user("closed-floor")
+      await records.commit({ blocks: [root], applyRefs: [], headChanges: [createHead("done", root.id)] })
+      await records.commit({
+        blocks: [],
+        applyRefs: [],
+        headChanges: [
+          { name: headNameFrom("done"), expect: { tip: root.id, epoch: 0 }, tip: root.id, epoch: 1, status: "closed", dequeued: 0, enqueued: [] },
+        ],
+      })
+      // CAS-consistent, yet unlawful: only the Head aggregate guarded this
+      // once — any future composer could reopen a closed head
+      const arrival = user("late")
+      const reopen: HeadChange = {
+        name: headNameFrom("done"),
+        expect: { tip: root.id, epoch: 1 },
+        tip: root.id,
+        epoch: 2,
+        status: "open",
+        dequeued: 0,
+        enqueued: [arrival.id],
+      }
+      await assert.rejects(
+        records.commit({ blocks: [arrival], applyRefs: [], headChanges: [reopen] }),
+        (e: unknown) => isFault(e) && e.fault.code === "head_closed",
+      )
+      const at = await records.snapshot()
+      const head = at.head(headNameFrom("done"))
+      assert.equal(head?.status, "closed")
+      assert.equal(head?.epoch, 1)
+      assert.deepEqual(head?.inputQueue, [])
+      assert.equal(at.block(arrival.id), undefined) // atomically: the commit applied nothing
+    }))
+
   test(`${adapter}: §5.8 everything derived is rebuilt from the log alone`, () =>
     withRig(async (rig) => {
       if (rig.reopen === undefined) return
@@ -339,8 +401,8 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       await rig.records.commit({ blocks: [root, call, result], applyRefs: [result.id], headChanges: [createHead("main", root.id)] })
       const reopened = await rig.reopen()
       const at = await reopened.snapshot()
-      assert.equal((await reopened.getBlock(at, result.id))?.id, result.id)
-      assert.deepEqual(await reopened.getRef(at, refNameFrom("code/durable")), { name: "code/durable", block: root.id, result: result.id })
-      assert.equal((await reopened.getHead(at, headNameFrom("main")))?.tip, root.id)
+      assert.equal(at.block(result.id)?.id, result.id)
+      assert.deepEqual(at.ref(refNameFrom("code/durable")), { name: "code/durable", block: root.id, result: result.id })
+      assert.equal(at.head(headNameFrom("main"))?.tip, root.id)
     }))
 }

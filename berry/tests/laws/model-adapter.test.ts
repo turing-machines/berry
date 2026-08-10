@@ -6,7 +6,7 @@ import type { BlockId } from "../../core/codec.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
 import type { WindowMessage } from "../../ports/model.ts"
-import { mediaAccepted } from "../../ports/model.ts"
+import { mediaAccepted } from "../../machine/media.ts"
 import { renderResult } from "../../mmi/result-render.ts"
 import { DeltaFold, wireMessages, wireRequest } from "../../adapters/model/openai-wire.ts"
 import type { WireChunk } from "../../adapters/model/openai-wire.ts"
@@ -55,12 +55,14 @@ test("§14.6 only tool and input render back — targets and faults never reach 
   assert.ok(!JSON.stringify(assistant).includes("targets"))
 })
 
-test("§10.15/§10.16 the carry returns on the pass's own assistant message", () => {
+test("§10.15/§10.16 the carry returns flat on the pass's own assistant message — exactly what the provider streamed", () => {
   const assistant = wm({ role: "assistant", parts: [{ kind: "text", text: "planning" }] })
   const call = wm({ role: "tool_call", tool: "search", input: {}, targets: {} })
   const wire = wireMessages(context([assistant, call], { reasoning: "the plan" }))
   const pass = wire.find((m) => m.role === "assistant")
-  assert.deepEqual(pass?.reasoning, { reasoning: "the plan" })
+  // the fold minted { reasoning } once; a second wrapping
+  // (reasoning: { reasoning }) was silently dropped by every provider
+  assert.equal(pass?.reasoning, "the plan")
 })
 
 test("§10.5 mediaAccepted: exact and one-level wildcard patterns, case-blind, parameters stripped; no modalities means text-only", () => {
@@ -124,6 +126,12 @@ test("§10.17 exactly two transforms: opening newlines drop and one stray reason
   assert.deepEqual(first, [{ kind: "text", delta: "Hello" }])
   const later = fold.chunk(contentChunk(" world </think> stays"))
   assert.deepEqual(later, [{ kind: "text", delta: " world </think> stays" }]) // nothing else is ever touched
+})
+
+test("§10.17 an all-newline first delta keeps holding: a marker arriving in the next chunk still scrubs, nothing leaks", () => {
+  const fold = new DeltaFold(openRouterLead)
+  assert.deepEqual(fold.chunk(contentChunk("\n\n")), []) // held — opening on "" would let the next chunk through verbatim
+  assert.deepEqual(fold.chunk(contentChunk("</think>\nHello")), [{ kind: "text", delta: "Hello" }])
 })
 
 test("§10.17 a marker split across deltas still scrubs once", () => {

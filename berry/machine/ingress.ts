@@ -1,0 +1,407 @@
+import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import { asFault, fault } from "../core/fault.ts"
+import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
+import { blobIdFromText, blockIdFromText, CODEC } from "../core/codec.ts"
+import { MAX_MEDIA_TYPE } from "../core/blob.ts"
+import { decodeBundle, rootsOf } from "../core/bundle.ts"
+import { adapterProvenance, BLOB_TYPE, Block, MESSAGE_TYPE } from "../core/block.ts"
+import { decodeMessage } from "../core/message.ts"
+import type { BindingView } from "../core/binding-view.ts"
+import { classifyKey, foldBindingView, readSettledBinding } from "../core/binding-view.ts"
+import type { BindingKey, HeadName } from "../core/names.ts"
+import type { BlockAddress } from "../core/address.ts"
+import type { RecordSnapshot } from "../core/store-model.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import type { BlobStore } from "../ports/blob-store.ts"
+import type { Redactor } from "../ports/log.ts"
+import { redactJson } from "../ports/log.ts"
+import { closureArrivalNote } from "../mmi/teachings.ts"
+
+/**
+ * Door-independent external ingress (§7.2, §5.6, §11.14): whichever
+ * transport parses the bytes, the composition of blocks, the store
+ * writes and the delivery run here — no adapter writes a store. Three
+ * gestures: blob-first byte landing, closure landing with optional
+ * delivery, and the send composition that turns text, attachments and
+ * screen acts into the canonical message plus its graph.
+ */
+export type IngressDeps = Readonly<{
+  records: RecordStore
+  blobs: BlobStore
+  /** §12.2/§18.2: the door's scrub — external input is redacted before
+   * it becomes an immutable block; unwired, input lands as sent. */
+  redact?: Redactor
+  /** §7.1: the one delivery path — Machine's own send. */
+  send: (to: HeadName, address: BlockAddress) => Promise<void>
+}>
+
+/** §12.2: the door's scrub — a page report larger than this refuses
+ * rather than half-lands. */
+const EVENT_CAP = 64 * 1024
+
+/** One send carries at most this many attachments — a gallery, not a
+ * transfer protocol; a closure moves any number of blocks as one. */
+const ATTACHMENT_CAP = 16
+
+const MAX_ATTACHMENT_NAME = 160
+
+/** The one scrub of an attachment's declared name: control characters
+ * drop, length caps — presentation metadata, never identity (§3.7). */
+const scrubAttachmentName = (text: string): string =>
+  [...text]
+    .filter((c) => (c.codePointAt(0) ?? 0) >= 0x20)
+    .join("")
+    .slice(0, MAX_ATTACHMENT_NAME)
+
+/** §3.7 provenance every HTTP-door block wears. */
+const viaHttp = (name?: string): ReturnType<typeof adapterProvenance> =>
+  adapterProvenance({ via: "http", ...(name === undefined ? {} : { name }) })
+
+/** Wiring identity (§5.6): two binding records mean the same wiring when
+ * their value and address encode identically under the one canonical
+ * codec — never when their record blocks coincide, because a divergent
+ * twin of the local seed re-records identical wiring under fresh IDs. */
+const wiringText = (value: JsonValue | undefined, address: JsonValue | undefined): string =>
+  CODEC.text({ value: value ?? null, address: address ?? null })
+
+/**
+ * §5.6/§7.1: the one composer of closure arrival evidence — whichever
+ * door lands a closure with delivery composes the same parts: one JSON
+ * part carrying the counts, the roots, the wiring the arrival brought
+ * and the adoption teaching (mmi/teachings.ts), then the roots as block
+ * parts (projection gives them natures).
+ */
+export const closureArrivalParts = (
+  all: readonly Block[],
+  fresh: readonly Block[],
+  roots: readonly BlockId[],
+  standing: BindingView | undefined,
+): JsonValue[] => {
+  // §9.2 semantics over the arrival's own blocks: the one settled-record
+  // reader, folded in closure order — later shadows earlier, null
+  // removes — over the blocks the store had not seen. A binding is
+  // trajectory-local and never takes effect from an import; the listing
+  // names the evidence, never applies it. It lists ADOPTABLE wiring the
+  // delivery head does not already hold: `window/after` never enters (a
+  // position on its own trajectory, not wiring — re-emitting a foreign
+  // boundary is refused at the write, §9.8), and a record whose wiring
+  // already stands identically on the head is a no-op the note must not
+  // invite — a re-imported twin of the local seed listed five standing
+  // tools on a live tape.
+  const byId = new Map<string, Block>(all.map((block) => [block.id as string, block]))
+  const decided = new Map<string, Readonly<{ key: BindingKey; wiring: string; block: string; target?: string }>>()
+  for (const block of fresh) {
+    const record = readSettledBinding(block, (id) => byId.get(id))
+    if (record === undefined) continue
+    if (record.value === null) decided.delete(record.key as string)
+    else {
+      // §8: the record's call pinned its resolution in targets — the one
+      // truth of what the source wiring ran. A movable name inside the
+      // record does not travel (refs never apply from imports), and a
+      // live machine handed only the name hunted the filesystem and
+      // rewrote a program the closure carried; the entry states the pin.
+      const message = decodeMessage(block.payload)
+      const callBlock = message.role === "tool_result" ? byId.get(message.call as string) : undefined
+      const callMessage = callBlock !== undefined && callBlock.type === MESSAGE_TYPE ? decodeMessage(callBlock.payload) : undefined
+      const target =
+        callMessage !== undefined && callMessage.role === "tool_call" && callMessage.targets !== null
+          ? callMessage.targets["address"]
+          : undefined
+      decided.set(record.key as string, {
+        key: record.key,
+        wiring: wiringText(record.value as JsonValue | undefined, record.address as unknown as JsonValue | undefined),
+        block: block.id as string,
+        ...(target === undefined ? {} : { target: target as string }),
+      })
+    }
+  }
+  const bindings: JsonValue[] = []
+  for (const entry of [...decided.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    if (classifyKey(entry.key).kind === "window-after") continue
+    const held = standing?.get(entry.key)
+    if (held !== undefined && wiringText(held.value as JsonValue | undefined, held.address as unknown as JsonValue | undefined) === entry.wiring) continue
+    bindings.push({ key: entry.key as string, record: entry.block, ...(entry.target === undefined ? {} : { target: entry.target }) })
+  }
+  return [
+    {
+      kind: "json",
+      value: {
+        closure: { blocks: all.length, present: all.length - fresh.length, roots: [...roots] },
+        ...(bindings.length === 0 ? {} : { bindings }),
+        note: closureArrivalNote(bindings.length > 0),
+      },
+    },
+    ...roots.map((root) => ({ kind: "block", block: root }) as JsonValue),
+  ]
+}
+
+/** §5.6: the delivery head's standing view — folded once, only when a
+ * closure actually arrives. An unknown head filters nothing; delivery
+ * answers that separately. */
+const standingViewOf = (at: RecordSnapshot, head: HeadName): BindingView | undefined => {
+  const state = at.head(head)
+  return state === undefined ? undefined : foldBindingView((id) => at.block(id), state.tip)
+}
+
+export type BlobIngress = Readonly<{
+  blob: BlobId
+  mediaType: string
+  size: number
+  closure?: Readonly<{ blocks: number; roots: readonly BlockId[] }>
+}>
+
+/** §5.9/§11.14: attachment byte ingress — bytes land blob-first and stay
+ * unreferenced until a send references them. The answer states what the
+ * machine now holds; bytes that decode as a closure bundle carry that
+ * reading too — pure detection, nothing lands until the send. */
+export const ingressBlob = async (deps: IngressDeps, bytes: Bytes, mediaType: string): Promise<BlobIngress> => {
+  if (mediaType.length > MAX_MEDIA_TYPE) {
+    throw fault("media_type_invalid", { cap: MAX_MEDIA_TYPE, observed: mediaType.length })
+  }
+  const blob = await deps.blobs.put(bytes)
+  try {
+    const bundle = decodeBundle(bytes)
+    return { blob, mediaType, size: bytes.byteLength, closure: { blocks: bundle.blocks.length, roots: [...rootsOf(bundle.blocks)] } }
+  } catch {
+    return { blob, mediaType, size: bytes.byteLength } // not a closure — ordinary bytes
+  }
+}
+
+export type ClosureIngress = Readonly<{
+  roots: readonly BlockId[]
+  delivered?: Readonly<{ head: HeadName; block: BlockId }>
+  /** The landing stood; only the delivery failed — two facts, separated. */
+  delivery?: Fault
+}>
+
+/**
+ * §5.6/§5.9: bundle ingress — a closure lands as one blocks-only commit,
+ * blob bytes durable first. Inert by law: no Head, no name, no scheduled
+ * work; the commit carries only blocks the store has not seen (§5.3
+ * makes re-admission idempotent, so the filter is log hygiene). A
+ * delivery head asks for the arrival as its own evidence block (§7.1) —
+ * the roots ride as parts, enqueued through the one ingress path.
+ */
+export const ingressClosure = async (
+  deps: IngressDeps,
+  bundle: ReturnType<typeof decodeBundle>,
+  head?: HeadName,
+): Promise<ClosureIngress> => {
+  const roots = rootsOf(bundle.blocks)
+  const at = await deps.records.snapshot()
+  const fresh = bundle.blocks.filter((block) => at.block(block.id) === undefined)
+  let notice: Block | undefined
+  if (head !== undefined) {
+    notice = Block.create({
+      type: MESSAGE_TYPE,
+      // §5.6/§7.1: the one arrival-evidence composer — the same parts a
+      // send carrying a bundle attachment lands, never a second shape.
+      payload: { role: "user", parts: closureArrivalParts(bundle.blocks, fresh, roots, standingViewOf(at, head)) },
+      provenance: viaHttp(),
+      parents: [...roots],
+    })
+  }
+  for (const entry of bundle.blobs) await deps.blobs.put(entry.bytes) // §5.9
+  await deps.records.commit({ blocks: notice === undefined ? fresh : [...fresh, notice], applyRefs: [], headChanges: [] })
+  if (notice === undefined || head === undefined) return { roots: [...roots] }
+  try {
+    await deps.send(head, { block: notice.id })
+  } catch (error) {
+    return { roots: [...roots], delivery: asFault(error, "delivery_refused") }
+  }
+  return { roots: [...roots], delivered: { head, block: notice.id } }
+}
+
+/** What one send composes beyond its message: attachment descriptors and
+ * fresh closure blocks to commit first, inner bundle blob bytes to make
+ * durable first (§5.9), and the exposed part ids that become parents
+ * (§4.7). */
+type SendComposition = Readonly<{
+  payload: JsonValue
+  blocks: readonly Block[]
+  blobs: readonly Readonly<{ blob: BlobId; bytes: Bytes }>[]
+  parents: readonly BlockId[]
+}>
+
+/** One declared attachment, read charitably but refused pointedly: the
+ * upload's own answer supplies every field, so a defect is the caller's
+ * drift and the refusal names the exact index and mend. */
+const readAttachment = (
+  entry: JsonValue,
+  at: number,
+): Readonly<{ blob: BlobId; mediaType: string; name?: string; size: number }> => {
+  if (!isJsonObject(entry)) {
+    throw fault("attachment_invalid", { at, expected: "{ blob, mediaType, size, name? }", observed: typeof entry })
+  }
+  const mediaType = entry["mediaType"]
+  const size = entry["size"]
+  const name = entry["name"]
+  if (typeof mediaType !== "string" || mediaType.length === 0 || mediaType.length > MAX_MEDIA_TYPE) {
+    throw fault("attachment_invalid", { at, expected: `mediaType: 1..${MAX_MEDIA_TYPE} chars`, observed: typeof mediaType })
+  }
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
+    throw fault("attachment_invalid", { at, expected: "size: non-negative integer", observed: typeof size })
+  }
+  if (name !== undefined && typeof name !== "string") {
+    throw fault("attachment_invalid", { at, expected: "name: string, or absent", observed: typeof name })
+  }
+  const scrubbed = name === undefined ? undefined : scrubAttachmentName(name)
+  return {
+    blob: blobIdFromText(typeof entry["blob"] === "string" ? entry["blob"] : ""),
+    mediaType,
+    size,
+    ...(scrubbed === undefined || scrubbed.length === 0 ? {} : { name: scrubbed }),
+  }
+}
+
+const readScreenId = (text: string): BlockId | undefined => {
+  try {
+    return blockIdFromText(text)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The one reading of a send body (§7.2): `text` lands as one text part;
+ * `attachments` land as pinned blob descriptors — bytes uploaded
+ * blob-first, the declared name riding as descriptor provenance (§3.7);
+ * an attachment whose bytes decode as a closure bundle is closure
+ * ingress (§5.6) and the message itself is the arrival evidence — the
+ * same one mechanism as the closure door, never a second; a screen act
+ * (§12.2) lands as one `user` message with one JSON part. Everything
+ * refuses whole rather than half-lands: unknown bytes, a size the bytes
+ * contradict, an oversized report — none enters the queue.
+ */
+const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): Promise<SendComposition> => {
+  if (!isJsonObject(body)) {
+    throw fault("send_invalid", { expected: "{ head?, text?, attachments? } | { head?, screen, event }" })
+  }
+  if (body["screen"] !== undefined) {
+    const screen = typeof body["screen"] === "string" ? readScreenId(body["screen"]) : undefined
+    const event = body["event"]
+    if (screen === undefined || event === undefined) {
+      throw fault("screen_act_invalid", { expected: "{ head?, screen: sha256:<hex>, event }" })
+    }
+    const at = await deps.records.snapshot()
+    if (at.block(screen) === undefined) {
+      throw fault("screen_act_invalid", { screen, mend: "the screen must name a committed source block" })
+    }
+    if (JSON.stringify(event).length > EVENT_CAP) {
+      throw fault("screen_act_invalid", { cap: EVENT_CAP, mend: "the page's report exceeds the door's cap" })
+    }
+    return { payload: { role: "user", parts: [{ kind: "json", value: { screen, event } }] }, blocks: [], blobs: [], parents: [] }
+  }
+
+  const text = typeof body["text"] === "string" ? body["text"] : ""
+  const declared = body["attachments"]
+  const parts: JsonValue[] = text.length === 0 ? [] : [{ kind: "text", text }]
+  const blocks: Block[] = []
+  const blobs: Readonly<{ blob: BlobId; bytes: Bytes }>[] = []
+  const parents: BlockId[] = []
+
+  if (declared !== undefined) {
+    if (!Array.isArray(declared) || declared.length === 0 || declared.length > ATTACHMENT_CAP) {
+      throw fault("attachment_invalid", {
+        expected: `1..${ATTACHMENT_CAP} attachments`,
+        observed: Array.isArray(declared) ? declared.length : typeof declared,
+      })
+    }
+    const at = await deps.records.snapshot()
+    const composed = new Set<string>()
+    const admit = (block: Block): void => {
+      if (composed.has(block.id)) return
+      composed.add(block.id)
+      blocks.push(block)
+    }
+    let standing: BindingView | undefined
+    let standingFolded = false
+    const standingView = (): BindingView | undefined => {
+      if (!standingFolded) {
+        standingFolded = true
+        standing = standingViewOf(at, head)
+      }
+      return standing
+    }
+    for (const [index, entry] of declared.entries()) {
+      const attachment = readAttachment(entry as JsonValue, index)
+      const bytes = await deps.blobs.get(attachment.blob)
+      if (bytes === undefined) {
+        throw fault("attachment_unknown", { at: index, blob: attachment.blob, mend: "upload the bytes through POST /blob first" })
+      }
+      if (bytes.byteLength !== attachment.size) {
+        // §3.7: the descriptor claims, the bytes decide.
+        throw fault("blob_size_mismatch", { at: index, blob: attachment.blob, expected: bytes.byteLength, observed: attachment.size })
+      }
+      let bundle: ReturnType<typeof decodeBundle> | undefined
+      try {
+        bundle = decodeBundle(bytes)
+      } catch {
+        bundle = undefined // not a closure — ordinary media; the bytes decide, never a flag
+      }
+      if (bundle !== undefined) {
+        // §5.6: closure ingress through the send door — content lands
+        // inert, the message is the arrival evidence, one mechanism.
+        const fresh = bundle.blocks.filter((block) => at.block(block.id) === undefined)
+        for (const block of fresh) admit(block)
+        blobs.push(...bundle.blobs)
+        const roots = rootsOf(bundle.blocks)
+        parts.push(...closureArrivalParts(bundle.blocks, fresh, roots, standingView()))
+        parents.push(...roots)
+        continue
+      }
+      const descriptor = Block.create({
+        type: BLOB_TYPE,
+        payload: { blob: attachment.blob, mediaType: attachment.mediaType, size: attachment.size },
+        // §3.7: the name the bytes wore at the door rides as provenance —
+        // presentation metadata readers surface, never identity.
+        provenance: viaHttp(attachment.name),
+        parents: [],
+      })
+      admit(descriptor)
+      parts.push({ kind: "block", block: descriptor.id })
+      parents.push(descriptor.id)
+    }
+  }
+
+  if (parts.length === 0) {
+    throw fault("send_invalid", {
+      expected: "{ head?, text?, attachments? } | { head?, screen, event }",
+      mend: "a send carries text, attachments or both",
+    })
+  }
+  return { payload: { role: "user", parts }, blocks, blobs, parents }
+}
+
+export type SendIngress = Readonly<{
+  block: BlockId
+  /** The message landed; only the delivery failed — two facts, separated. */
+  delivery?: Fault
+}>
+
+/** §7.2: one external send — composed, scrubbed, committed with its
+ * graph, then enqueued through the one delivery path. */
+export const ingressSend = async (deps: IngressDeps, head: HeadName, body: JsonValue): Promise<SendIngress> => {
+  const composed = await composeSend(deps, body, head)
+  const block = Block.create({
+    type: MESSAGE_TYPE,
+    // §12.2/§18.2: scrubbed at the door — external input becomes an
+    // immutable block only after the composition redactor walked it.
+    payload: redactJson(deps.redact, composed.payload),
+    provenance: viaHttp(),
+    // §4.7: every exposed part id is a direct parent — descriptors and
+    // closure roots attach here, so the message commits with its graph.
+    parents: [...composed.parents],
+  })
+  // §5.9: blob bytes durable before the commit referencing them.
+  for (const entry of composed.blobs) await deps.blobs.put(entry.bytes)
+  await deps.records.commit({ blocks: [...composed.blocks, block], applyRefs: [], headChanges: [] })
+  try {
+    await deps.send(head, { block: block.id })
+  } catch (error) {
+    return { block: block.id, delivery: asFault(error, "delivery_refused") }
+  }
+  return { block: block.id }
+}

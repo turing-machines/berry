@@ -21,7 +21,7 @@ const rig = async () => {
   const root = msg({ role: "user", parts: [] })
   await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
   const state = async (): Promise<HeadState> => {
-    const head = await records.getHead(await records.snapshot(), main)
+    const head = (await records.snapshot()).head(main)
     assert.ok(head !== undefined)
     return head
   }

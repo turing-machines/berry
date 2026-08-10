@@ -74,7 +74,7 @@ test("§10.6 the channel streams deltas and the settlement carries only the comm
   assert.deepEqual(deltas, ["Hel", "lo"])
   const settled = notices.find((n) => n.kind === "settled")
   assert.ok(settled !== undefined && settled.kind === "settled")
-  const state = await records.getHead(await records.snapshot(), main)
+  const state = (await records.snapshot()).head(main)
   assert.equal(settled.tip, state?.tip)
   assert.deepEqual(collapse(states(notices).map((s) => s.phase)), ["generating", "reasoning", "generating", "idle"])
 })

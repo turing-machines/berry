@@ -32,11 +32,16 @@ export const useBerry = (serverUrl: string, head = "main") => {
   const [pending, setPending] = useState<readonly PendingInput[]>([])
   const [stopping, setStopping] = useState(false)
   const alive = useRef(true)
+  const refreshSeq = useRef(0)
 
   const refresh = useCallback(async () => {
+    // Only the newest refresh may land: two in-flight reads can resolve
+    // out of order and a stale page would regress the feed until the
+    // next notice.
+    const seq = (refreshSeq.current += 1)
     try {
       const [nextPage, nextActivity] = await Promise.all([api.record(head), api.activity(head)])
-      if (!alive.current) return
+      if (!alive.current || seq !== refreshSeq.current) return
       setPage(nextPage)
       setActivity(nextActivity)
       setTransient(nextActivity.text)
@@ -54,7 +59,7 @@ export const useBerry = (serverUrl: string, head = "main") => {
         return kept
       })
     } catch {
-      if (alive.current) setOnline(false)
+      if (alive.current && seq === refreshSeq.current) setOnline(false)
     }
   }, [api, head])
 

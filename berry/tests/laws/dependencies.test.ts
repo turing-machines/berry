@@ -9,6 +9,8 @@ import { join } from "node:path"
  * platform need is hashing. Dependencies are explicit; no service locators.
  */
 const CORE_DIR = new URL("../../core/", import.meta.url).pathname
+const MMI_DIR = new URL("../../mmi/", import.meta.url).pathname
+const PORTS_DIR = new URL("../../ports/", import.meta.url).pathname
 const ALLOWED_PLATFORM = new Set(["node:crypto"])
 
 const importSpecifiers = (source: string): readonly string[] =>
@@ -21,4 +23,32 @@ test("§20 core imports only core modules and hashing", () => {
       assert.ok(lawful, `${file} imports ${specifier}`)
     }
   }
+})
+
+test("§17.3 mmi never resolves into machine — MMI receives contract values and imports no dispatcher", () => {
+  for (const file of readdirSync(MMI_DIR).filter((f) => f.endsWith(".ts"))) {
+    for (const specifier of importSpecifiers(readFileSync(join(MMI_DIR, file), "utf8"))) {
+      assert.ok(!specifier.includes("/machine/"), `${file} imports ${specifier}`)
+    }
+  }
+})
+
+test("§20 ports never resolve into machine or adapters — a port states a boundary, never a wiring", () => {
+  for (const file of readdirSync(PORTS_DIR).filter((f) => f.endsWith(".ts"))) {
+    for (const specifier of importSpecifiers(readFileSync(join(PORTS_DIR, file), "utf8"))) {
+      assert.ok(!specifier.includes("/machine/") && !specifier.includes("/adapters/"), `${file} imports ${specifier}`)
+    }
+  }
+})
+
+test("§11.14 the HTTP surface is transport only — no store write crosses it", () => {
+  const source = readFileSync(new URL("../../server/http.ts", import.meta.url).pathname, "utf8")
+  assert.ok(!source.includes(".commit("), "no RecordStore commit at the door — machine/ingress.ts owns the landing")
+  assert.ok(!source.includes("blobs.put("), "no blob write at the door")
+  assert.ok(!source.includes("Block.create("), "no block minted at the door")
+})
+
+test("§17.2 the app↔server wire contract is self-contained — zero imports, so the app bundle stays core-free", () => {
+  const source = readFileSync(new URL("../../server/wire.ts", import.meta.url).pathname, "utf8")
+  assert.equal(importSpecifiers(source).length, 0)
 })

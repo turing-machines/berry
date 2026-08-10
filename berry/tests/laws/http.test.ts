@@ -227,7 +227,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
     parents: [],
   })
   await bRecords.commit({ blocks: [rootB], applyRefs: [], headChanges: [Head.create(main, rootB.id)] })
-  const before = await bRecords.getHead(await bRecords.snapshot(), main)
+  const before = (await bRecords.snapshot()).head(main)
   assert.ok(before !== undefined)
   const machineB = new Machine({ records: bRecords, blobs: bBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const doorB = await startHttp({ records: bRecords, blobs: bBlobs, machine: machineB, port: 0 })
@@ -252,7 +252,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
     const at = await bRecords.snapshot()
     assert.ok(at.block(tool.id) !== undefined)
     assert.equal(at.block(personal.id), undefined) // the sharer's private history never crossed
-    const headB = await bRecords.getHead(at, main)
+    const headB = at.head(main)
     assert.ok(headB !== undefined)
     assert.equal(headB.tip, before.tip) // no schedule, no input, no name
     assert.equal(headB.epoch, before.epoch)
@@ -312,9 +312,19 @@ test("§12.2/§18.2 external input is scrubbed at the door: a pasted secret beco
     parents: [],
   })
   await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const secret = "8d0c60222647abfe1d1d5b3ce7c84cc5e6ee8a30"
-  const http = await startHttp({ records, blobs, machine, port: 0, redact: buildRedactor({ PASTED_API_KEY: secret }) })
+  // §12.2: the door's scrub is Machine ingress state now — the HTTP
+  // surface is transport only and holds no redactor of its own.
+  const machine = new Machine({
+    records,
+    blobs,
+    model: new OnceModel(),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    redact: buildRedactor({ PASTED_API_KEY: secret }),
+  })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const sent = await fetch(`http://127.0.0.1:${http.port}/send`, {
       method: "POST",
@@ -670,7 +680,7 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     assert.ok(String(evidence["note"]).includes("trajectory-local"))
     assert.ok(String(evidence["note"]).includes("re-emit"))
     assert.ok(String(evidence["note"]).includes("target"))
-    const view = await records.getHead(at, main)
+    const view = at.head(main)
     assert.ok(view !== undefined) // and no binding took effect: the head never ran a bind
 
     // a repeat import brings nothing fresh — the listing names what THIS
@@ -687,6 +697,95 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     assert.ok(isJsonObject(repeatEvidence))
     assert.deepEqual(repeatEvidence["closure"], { blocks: 12, present: 12, roots: [boundary.result.id] })
     assert.equal(repeatEvidence["bindings"], undefined)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§18.3 close() resolves promptly while an SSE subscriber stays connected — shutdown never waits on the observation stream", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  let events: Response | undefined
+  try {
+    events = await fetch(`http://127.0.0.1:${http.port}/events`)
+    assert.equal(events.status, 200)
+    assert.ok((events.headers.get("content-type") ?? "").includes("text/event-stream"))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const hung = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("hung"), 2000)
+    })
+    const settled = await Promise.race([http.close().then(() => "closed"), hung])
+    clearTimeout(timer)
+    assert.equal(settled, "closed") // a hang here is the SIGKILL that tears the log
+  } finally {
+    await events?.body?.cancel().catch(() => undefined)
+    await http.close().catch(() => undefined)
+  }
+})
+
+test("§3.7 a non-Latin-1 attachment name serves as RFC 5987 filename* beside an ASCII fallback — the blob stays servable", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new Uint8Array([1, 2, 3])
+  const blob = await blobs.put(raw)
+  const name = "レポート.pdf" // a name no Latin-1 header can carry
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "application/pdf", size: raw.byteLength },
+    provenance: { kind: "adapter", data: { via: "http", name } },
+    parents: [],
+  })
+  await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [Head.create(main, descriptor.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`)
+    assert.equal(served.status, 200) // the name is immutable provenance — a throwing header would brick the blob forever
+    const disposition = served.headers.get("content-disposition") ?? ""
+    assert.ok(disposition.includes("filename*=UTF-8''%E3%83%AC%E3%83%9D%E3%83%BC%E3%83%88.pdf"))
+    assert.ok(disposition.includes('filename="____.pdf"')) // ASCII-only fallback, non-ASCII replaced
+    assert.deepEqual(new Uint8Array(await served.arrayBuffer()), raw)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§12.2 the caller's defect answers its own status: malformed JSON 400, an oversized body 413 naming the cap, an unknown head 404", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    // truncated JSON is the caller's defect — never a thrown 500
+    const malformed = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: '{"text": "hel' })
+    assert.equal(malformed.status, 400)
+    const parseFault = (await malformed.json()) as JsonValue
+    assert.ok(isJsonObject(parseFault) && isJsonObject(parseFault["fault"]) && parseFault["fault"]["code"] === "body_invalid")
+
+    // a JSON door buffers under a stated cap — an uncapped body is an OOM lever
+    const oversized = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text: "x".repeat(1100 * 1024) }),
+    })
+    assert.equal(oversized.status, 413)
+    const capFault = (await oversized.json()) as JsonValue
+    assert.ok(isJsonObject(capFault) && isJsonObject(capFault["fault"]) && capFault["fault"]["code"] === "body_too_large")
+    assert.ok(isJsonObject(capFault["fault"]["detail"]) && capFault["fault"]["detail"]["cap"] === 1024 * 1024) // the refusal names the cap
+
+    // an interrupt on an unknown head is the caller's defect too
+    const ghost = await fetch(`http://127.0.0.1:${http.port}/interrupt`, { method: "POST", body: JSON.stringify({ head: "ghost" }) })
+    assert.equal(ghost.status, 404)
+    const headFault = (await ghost.json()) as JsonValue
+    assert.ok(isJsonObject(headFault) && isJsonObject(headFault["fault"]) && headFault["fault"]["code"] === "head_unknown")
   } finally {
     await http.close()
   }
@@ -757,7 +856,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
 
     // the head answered the landing — arrival is on the trajectory now
-    const head = await records.getHead(at, main)
+    const head = at.head(main)
     assert.ok(head !== undefined)
     assert.notEqual(head.tip, root.id)
 

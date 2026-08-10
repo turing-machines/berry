@@ -22,27 +22,41 @@ export type BindingRecord = Readonly<{
   address?: BlockAddress
 }>
 
+/** The record's fault code, minted only in this module and the write
+ * door's shape check below — matchers import it. */
+export const BINDING_RECORD_INVALID = "binding_record_invalid"
+
+/** The §9.1 shape law, stated once: `value: null` clears alone (no
+ * address beside it); otherwise a value, an address, or both. The fold's
+ * reader below and the write door (machine admission) both run it, so
+ * the two can never restate the law apart. */
+export const checkBindingShape = (
+  value: JsonValue | undefined,
+  hasAddress: boolean,
+  observed: readonly string[],
+): void => {
+  if (value === null && hasAddress) {
+    throw fault(BINDING_RECORD_INVALID, { expected: "no address beside value: null", observed: [...observed] })
+  }
+  if (value === undefined && !hasAddress) {
+    throw fault(BINDING_RECORD_INVALID, { expected: "a value, an address, or value: null", observed: [...observed] })
+  }
+}
+
 export const decodeBindingRecord = (value: JsonValue): BindingRecord => {
   if (!isJsonObject(value)) {
-    throw fault("binding_record_invalid", { expected: "{ key, value?, address? }", observed: typeof value })
+    throw fault(BINDING_RECORD_INVALID, { expected: "{ key, value?, address? }", observed: typeof value })
   }
   const keys = Object.keys(value).sort()
   const lawfulKeys = keys.every((k) => k === "address" || k === "key" || k === "value")
   const key = bindingKeyFrom(typeof value["key"] === "string" ? value["key"] : "")
   if (!lawfulKeys) {
-    throw fault("binding_record_invalid", { expected: "keys within { key, value, address }", observed: keys })
+    throw fault(BINDING_RECORD_INVALID, { expected: "keys within { key, value, address }", observed: keys })
   }
   const hasValue = "value" in value && value["value"] !== undefined
   const hasAddress = "address" in value && value["address"] !== undefined
-  if (hasValue && value["value"] === null) {
-    if (hasAddress) {
-      throw fault("binding_record_invalid", { expected: "no address beside value: null", observed: keys })
-    }
-    return { key, value: null }
-  }
-  if (!hasValue && !hasAddress) {
-    throw fault("binding_record_invalid", { expected: "a value, an address, or value: null", observed: keys })
-  }
+  checkBindingShape(hasValue ? (value["value"] as JsonValue) : undefined, hasAddress, keys)
+  if (hasValue && value["value"] === null) return { key, value: null }
   const address = hasAddress ? decodeBlockAddress(value["address"] as JsonValue, "$.address") : undefined
   if (hasValue && hasAddress) return { key, value: value["value"] as BindingValue, address: address as BlockAddress }
   if (hasValue) return { key, value: value["value"] as BindingValue }

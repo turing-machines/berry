@@ -29,7 +29,7 @@ test("§8.4 the ref field holds the exact applied name and target; null clears",
   }
 })
 
-test("§9.1 binding semantics: null clears alone, value and at may stand together, empty is refused", () => {
+test("§9.1 binding semantics: null clears alone, value and address may stand together, empty is refused", () => {
   assert.deepEqual(decodeBindingRecord({ key: "prefix/task", value: null }), { key: "prefix/task", value: null })
   assert.deepEqual(decodeBindingRecord({ key: "tools/search", value: true, address: { block: someId } }), {
     key: "tools/search",
@@ -46,7 +46,7 @@ test("§9.1 binding semantics: null clears alone, value and at may stand togethe
   assert.throws(() => decodeBindingRecord({ key: "a" }), (e: unknown) => isFault(e) && e.fault.code === "binding_record_invalid")
 })
 
-test("§9.1 strings are never reparsed as JSON", () => {
+test("§9.1 a stored string value stays itself — the record codec never reparses JSON", () => {
   const stored = decodeBindingRecord({ key: "a", value: '{"looks":"like json"}' })
   assert.equal(stored.value, '{"looks":"like json"}')
 })

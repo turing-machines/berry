@@ -3,46 +3,50 @@ import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { asFault, isFault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
-import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
+import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { BLOB_TYPE, Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
-import { decodeBlobRecord } from "../core/blob.ts"
+import { BLOB_TYPE, Block as BlockClass, machineProvenance, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
 import type { HeadName } from "../core/names.ts"
 import { toolNameFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
-import type { HeadChange } from "../core/store-model.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
+import type { RecordSnapshot } from "../core/store-model.ts"
+import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { foldBindingView, WINDOW_AFTER_KEY, classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import { foldBindingView, WINDOW_AFTER_KEY, classifyKey } from "../core/binding-view.ts"
 import { foldWindow } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
-import type { RecordSnapshot, RecordStore } from "../ports/record-store.ts"
+import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { MediaPart, Model, ModelConfig, ModelContext, ModelEvent, WindowMessage } from "../ports/model.ts"
-import { bytesToBase64, mediaAccepted } from "../ports/model.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent, WindowMessage } from "../ports/model.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { redactJson, SILENT } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
-import { exposedMediaDescriptors, projectParts, renderResult } from "../mmi/result-render.ts"
+import { projectParts, renderResult } from "../mmi/result-render.ts"
+import type { DecodedPass } from "../mmi/decode.ts"
 import { foldPass } from "../mmi/decode.ts"
 import { StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { Carries } from "./carries.ts"
-import { admitSystoolCall, admitUserCall, readModelConfigValue } from "./admission.ts"
+import { admitSystoolCall, admitUserCall, hasAdmitter, readModelConfigValue } from "./admission.ts"
 import { pointedInputFault } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
+import { COMPUTER_CAPABILITY } from "./systool-table.ts"
 import type { SystoolTable } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
-import { machineProvenance, settledPayload } from "./systools.ts"
+import { settledPayload } from "./systools.ts"
 import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
-import { routeOf } from "./materialize.ts"
+import { routeOf } from "./projection.ts"
+import { DEFAULT_MEDIA_BUDGET_BYTES, loadPrefixBlobText, materializeLandings, materializeTrailing, mediaReader, trailingExchange } from "./media.ts"
+import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { Walls } from "./walls.ts"
 import { wallEvents } from "./walls.ts"
 
@@ -53,6 +57,10 @@ export type StepParts = Readonly<{
   config: ModelConfig
   table: SystoolTable
   handlers: Readonly<{ [tool: string]: SystoolHandler }>
+  /** §10.18: the composition-admitted provider names — `model/config`
+   * selects among their models; the write refuses a foreign provider.
+   * Absent means unfenced (embedded rigs). */
+  providers?: readonly string[]
   /** §10.8: the surface statements at composition time — a thunk,
    * because surfaces announce and vanish at runtime while the Step
    * stands. */
@@ -107,52 +115,22 @@ export type StepOutcome =
 export type StepObserver = (seen: Readonly<{ kind: "event"; event: ModelEvent }> | Readonly<{ kind: "phase"; phase: "tool" }>) => void
 
 /** One barrier's dispatch inputs, bundled so a foreign fence loss can
- * re-derive the settlement from the same admitted facts. */
+ * re-derive the settlement from the same admitted facts. `bindings` is a
+ * thunk over the live exec tip (§14.11): a barrier earlier in the same
+ * output may have bound `prefix/*` since composition, and the callee's
+ * clears must derive from what stands at dispatch, never a stale fold. */
 type DispatchContext = Readonly<{
   call: Block
   admitted: ReturnType<typeof admitSystoolCall>
   view: StepView
   headName: HeadName
   userTools: ReadonlyMap<string, Extract<ToolEntry, { kind: "user" }>>
-  bindings: ReturnType<typeof foldBindingView>
+  bindings: () => ReturnType<typeof foldBindingView>
   signal: AbortSignal
   observe?: StepObserver
 }>
 
 type DispatchedCall = SettledCall & Readonly<{ recompose: () => Promise<DispatchedCall> }>
-
-const modelProvenance = { kind: "model", data: null }
-
-const utf8Strict = new TextDecoder("utf-8", { fatal: true })
-
-/** §10.5: the default bound on one materialized media unit — roughly a
- * provider request ceiling; composition overrides via StepParts. */
-const DEFAULT_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024
-
-/** The trailing exchange (§10.3/§10.15): the contiguous calls and
- * results the window ends with — the pass the next generation is
- * continuing. Prepared landings ride behind it; anything older is
- * history. */
-const trailingExchange = (blocks: readonly Block[]): Readonly<{ firstCall: BlockId | undefined; results: readonly Block[] }> => {
-  let firstCall: BlockId | undefined
-  const results: Block[] = []
-  for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    const block = blocks[i]
-    if (block === undefined || block.type !== MESSAGE_TYPE) break
-    const role = decodeMessage(block.payload).role
-    if (role === "user" && firstCall === undefined && results.length === 0) continue
-    if (role === "tool_call") {
-      firstCall = block.id
-      continue
-    }
-    if (role === "tool_result") {
-      results.push(block)
-      continue
-    }
-    break
-  }
-  return { firstCall, results }
-}
 
 /**
  * The Step (§16): the settlement around exactly one Model pass over one
@@ -166,11 +144,16 @@ export class Step {
 
   constructor(parts: StepParts) {
     // §17.3/§14.3: a granted contract without its handler would project
-    // a tool that dispatches tool_ungranted — declaration and dispatch
-    // may never observe different grants, so composition refuses here.
+    // a tool that dispatches tool_ungranted; one without its admitter
+    // would project a tool whose every call settles tool_unknown —
+    // declaration and dispatch may never observe different grants, so
+    // composition refuses both here.
     for (const contract of parts.table.contracts()) {
       if (parts.handlers[contract.name as string] === undefined) {
         throw fault("systool_handler_missing", { tool: contract.name })
+      }
+      if (!hasAdmitter(contract.name)) {
+        throw fault("systool_admitter_missing", { tool: contract.name })
       }
     }
     this.parts = parts
@@ -179,9 +162,9 @@ export class Step {
   async run(headName: HeadName, runSignal?: AbortSignal, observe?: StepObserver): Promise<StepOutcome> {
     const { records } = this.parts
     const snapshot = await records.snapshot()
-    const state = await records.getHead(snapshot, headName)
-    if (state === undefined) throw fault("head_unknown", { head: headName })
-    if (state.status !== "open") throw fault("head_closed", { head: headName })
+    const state = snapshot.head(headName)
+    if (state === undefined) throw fault(HEAD_UNKNOWN, { head: headName })
+    if (state.status !== "open") throw fault(HEAD_CLOSED, { head: headName })
 
     // §10.13: a compose fault is deterministic for the StepView — it
     // returns as its class, never thrown into the wire rung where an
@@ -193,23 +176,37 @@ export class Step {
       if (isFault(error)) return { kind: "fault", phase: "compose", fault: error.fault }
       throw error
     }
-    const { view, landings, bindings, userTools, computerGranted, config, context } = composed
+    const { view, landings, userTools, computerGranted, config, context } = composed
     const prefix = state.inputQueue
     let chainTip = composed.chainTip
 
     const signal = runSignal ?? this.parts.signal ?? new AbortController().signal
-    const raw = this.parts.model.generate(config, context, signal)
-    const walled = this.parts.walls === undefined ? raw : wallEvents(raw, this.parts.walls)
-    const stream =
-      observe === undefined
-        ? walled
-        : (async function* () {
-            for await (const event of walled) {
-              observe({ kind: "event", event })
-              yield event
-            }
-          })()
-    const pass = await foldPass(stream)
+    // §10.11: the provider request runs under its own controller chained
+    // to the Step signal. A wall must be able to reject a wedged provider
+    // read — without its own abort, `model_timeout` could never escape a
+    // hung stream and the head would show "working" forever.
+    const modelAbort = new AbortController()
+    const abortModel = (): void => modelAbort.abort()
+    if (signal.aborted) modelAbort.abort()
+    else signal.addEventListener("abort", abortModel, { once: true })
+    let pass!: DecodedPass
+    try {
+      const raw = this.parts.model.generate(config, context, modelAbort.signal)
+      const walled = this.parts.walls === undefined ? raw : wallEvents(raw, this.parts.walls, abortModel)
+      const stream =
+        observe === undefined
+          ? walled
+          : (async function* () {
+              for await (const event of walled) {
+                observe({ kind: "event", event })
+                yield event
+              }
+            })()
+      pass = await foldPass(stream)
+    } finally {
+      signal.removeEventListener("abort", abortModel)
+      modelAbort.abort() // the pass ended either way; nothing may keep a provider read pending
+    }
 
     // §10.12: a quiescent pass without an assistant block is a fault;
     // nothing empty reaches the record (§16.3).
@@ -269,7 +266,9 @@ export class Step {
         const tool = toolNameFrom(decoded.tool)
         toolText = tool
         if (this.parts.table.contract(tool) !== undefined) {
-          admitted = admitSystoolCall(view, tool, decoded.input, assistant?.id)
+          admitted = admitSystoolCall(view, tool, decoded.input, assistant?.id, {
+            ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
+          })
         } else {
           const declared = userTools.get(tool)
           if (declared === undefined) {
@@ -314,6 +313,10 @@ export class Step {
         parents: [chainTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
       })
       view.addBlock(block)
+      // §14.7: predictions bind to the call that made them; an inert call
+      // predicts nothing and its speculative entries roll back.
+      if (admitted.targets === null) view.discardPredictions()
+      else view.attributePredictions(block.id)
       calls.push({ block, admitted })
       chainTip = block.id
     }
@@ -355,7 +358,7 @@ export class Step {
         headChanges: [new Head(state).advance(chainTip, prefix.length)],
       })
     } catch (error) {
-      if (isFault(error) && error.fault.code === "head_fence_lost") return { kind: "fence-lost" } // §16.2: a lost fence stops silently
+      if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) return { kind: "fence-lost" } // §16.2: a lost fence stops silently
       throw error
     }
     // §18.5: the record speaks here and nothing between re-derives it.
@@ -373,6 +376,10 @@ export class Step {
     if (calls.length > 0) observe?.({ kind: "phase", phase: "tool" })
     let execTip = chainTip
     let expected: HeadState = { name: headName, tip: chainTip, epoch: state.epoch + 1, status: "open", inputQueue: [] }
+    // §14.7: a failed barrier terminalizes its dependents without
+    // execution — settled non-ok outcomes, tracked per call id and
+    // consulted before any dispatch.
+    const failedBarriers = new Map<BlockId, string>()
     const isUserToolCall = (entry: { admitted: ReturnType<typeof admitSystoolCall> }): boolean =>
       entry.admitted.targets !== null && entry.admitted.targets["implementation"] !== undefined
     let index = 0
@@ -390,16 +397,43 @@ export class Step {
         for (let next = calls[index + width]; next !== undefined && isUserToolCall(next); next = calls[index + width]) width += 1
       }
       const batch = calls.slice(index, index + width)
+      // §14.11: the callee's clears derive from what stands at dispatch.
+      const dispatchTip = execTip
+      const liveBindings = (): ReturnType<typeof foldBindingView> => foldBindingView((id) => view.block(id), dispatchTip)
       const dispatchedBatch = await Promise.all(
-        batch.map(({ block: call, admitted }) =>
-          this.dispatchCall({ call, admitted, view, headName, userTools, bindings, signal, ...(observe === undefined ? {} : { observe }) }),
-        ),
+        batch.map(({ block: call, admitted }) => {
+          const barrier = admitted.targets !== null ? admitted.dependsOn?.find((id) => failedBarriers.has(id)) : undefined
+          if (barrier !== undefined) {
+            // §14.7/§8.2: the prediction this call resolved through never
+            // came true — it settles without any engine running.
+            const payload: JsonValue = {
+              role: "tool_result",
+              call: call.id,
+              status: "fault",
+              fault: {
+                code: "barrier_failed",
+                detail: {
+                  barrier,
+                  code: failedBarriers.get(barrier) as string,
+                  mend: "this call resolved a name through that earlier call's predicted effect; re-emit it after the barrier succeeds",
+                },
+              },
+            }
+            const fixed: DispatchedCall = { payload, extraBlocks: [], otherHeads: [], closeSelf: false, recompose: async () => fixed }
+            return Promise.resolve(fixed)
+          }
+          return this.dispatchCall({ call, admitted, view, headName, userTools, bindings: liveBindings, signal, ...(observe === undefined ? {} : { observe }) })
+        }),
       )
       for (const [offset, first] of dispatchedBatch.entries()) {
         const entry = batch[offset]
         if (entry === undefined) break
         const call = entry.block
         let dispatched = first
+        // §14.15: one recomposition as the call's own fault when the
+        // store refuses the settlement whole; a second refusal is a
+        // truly broken store.
+        let inertized = false
         for (let attempt = 0; ; attempt++) {
           const heads = dispatched.closeSelf ? await this.headsNow() : () => undefined
           const settlement = composeCallSettlement({
@@ -410,22 +444,37 @@ export class Step {
             provenance: machineProvenance("result"),
             settled: dispatched,
             remaining: calls.slice(index + offset + 1).map((c) => c.block),
-            closeCause: { code: "head_closed", detail: { head: headName } },
+            closeCause: { code: HEAD_CLOSED, detail: { head: headName } },
           })
           try {
             await records.commit(settlement.commit)
           } catch (error) {
-            if (!isFault(error) || error.fault.code !== "head_fence_lost") throw error
-            const detail = error.fault.detail
-            const lost = isJsonObject(detail) ? detail["head"] : undefined
-            if (lost === undefined || lost === (headName as string) || attempt >= 6) {
-              return { kind: "fence-lost" } // §16.2: our lost fence stops silently
+            if (!isFault(error)) throw error
+            if (error.fault.code === HEAD_FENCE_LOST) {
+              const detail = error.fault.detail
+              const lost = isJsonObject(detail) ? detail["head"] : undefined
+              if (lost === undefined || lost === (headName as string) || attempt >= FOREIGN_FENCE_RETRY_LIMIT) {
+                return { kind: "fence-lost" } // §16.2: our lost fence stops silently
+              }
+              // §7.5: a foreign fence is not ours — the target moved between
+              // the handler's read and this commit. Only the foreign truth
+              // recomposes; the own advance stands, so the message is never
+              // lost and the call never strands.
+              dispatched = await dispatched.recompose()
+              continue
             }
-            // §7.5: a foreign fence is not ours — the target moved between
-            // the handler's read and this commit. Only the foreign truth
-            // recomposes; the own advance stands, so the message is never
-            // lost and the call never strands.
-            dispatched = await dispatched.recompose()
+            // §14.15: the store refused the settlement whole — the
+            // operation must not half-apply, so the call settles as its
+            // own terminal fault with every side change dropped (the
+            // failed Head creation, the extra blocks); only the fence
+            // advance rides. A name race's loser settles
+            // `head_name_reused` here instead of wedging the head and
+            // bricking boot.
+            if (inertized) throw error
+            inertized = true
+            const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: error.fault as unknown as JsonValue }
+            const fixed: DispatchedCall = { payload, extraBlocks: [], otherHeads: [], closeSelf: false, recompose: async () => fixed }
+            dispatched = fixed
             continue
           }
           for (const block of settlement.commit.blocks) view.addBlock(block)
@@ -434,6 +483,10 @@ export class Step {
           }
           execTip = settlement.tip
           expected = { name: headName, tip: settlement.tip, epoch: expected.epoch + 1, status: "open", inputQueue: [] }
+          const settledResult = decodeMessage(settlement.result.payload)
+          if (settledResult.role === "tool_result" && settledResult.status !== "ok") {
+            failedBarriers.set(call.id, settledResult.fault.code) // §14.7: dependents terminalize without execution
+          }
           log.debug("call settled", () => {
             const decoded = decodeMessage(call.payload)
             const settled = decodeMessage(settlement.result.payload)
@@ -487,7 +540,20 @@ export class Step {
     const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
     const userImplementation = message.targets["implementation"]
     if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
-      if (routeOf((id) => view.block(id), userImplementation) === "computer") {
+      let route: "model" | "computer"
+      try {
+        route = routeOf((id) => view.block(id), userImplementation)
+      } catch (error) {
+        // §13.2: a broken fence faults as the call's own teaching — never
+        // guessed into a route, never a crash out of dispatch.
+        return still({
+          payload: { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_implementation_invalid") as unknown as JsonValue },
+          extraBlocks: [],
+          otherHeads: [],
+          closeSelf: false,
+        })
+      }
+      if (route === "computer") {
         // §14.4: dispatch consumes the pin and rechecks authority.
         const manager = this.parts.manager
         if (manager === undefined) {
@@ -542,7 +608,7 @@ export class Step {
       }
       // §14.12: whatever ends this call, the callee's closure recomposes
       // from its fresh state — never by re-running the tool.
-      const closeCause: Fault = { code: "head_closed", detail: { head: headName } }
+      const closeCause: Fault = { code: HEAD_CLOSED, detail: { head: headName } }
       const recomposeClose = (payload: JsonValue): (() => Promise<DispatchedCall>) => {
         const again = async (): Promise<DispatchedCall> => {
           const closure = await closeStrandedCallee(records, call.id, closeCause)
@@ -673,36 +739,15 @@ export class Step {
     const bindings = foldBindingView(reader, state.tip)
     // §9.5/§10.5: the config resolves before projection, and the
     // adapter states the selected model's input modalities — its own
-    // zoo knowledge; the §10.3 materialization consults that answer.
+    // zoo knowledge; the §10.3 media decision (machine/media.ts, a part
+    // beside the composer per §16.2) consults that answer.
     const config = this.resolveConfig(bindings)
     const modalities = this.parts.model.modalities === undefined ? undefined : await this.parts.model.modalities(config.model)
-    const mediaBudget = this.parts.mediaBudgetBytes ?? DEFAULT_MEDIA_BUDGET_BYTES
-    const mediaNotices: Fault[] = []
-    /** §10.3/§10.5: one materialization of accepted bytes — base64
-     * beside the compact reference; an over-budget skip states itself
-     * as a context notice instead of degrading silently. */
-    const materializeMedia = async (descriptor: Block, loaded?: Bytes): Promise<MediaPart | undefined> => {
-      const record = decodeBlobRecord(descriptor.payload)
-      if (!mediaAccepted(modalities, record.mediaType)) return undefined
-      if (record.size > mediaBudget) {
-        mediaNotices.push({
-          code: "media_over_budget",
-          detail: {
-            block: descriptor.id,
-            mediaType: record.mediaType,
-            size: record.size,
-            budget: mediaBudget,
-            mend: "the descriptor stays compact; a program can split or transform the bytes",
-          },
-        })
-        return undefined
-      }
-      const bytes = loaded ?? (await this.parts.blobs.get(record.blob))
-      if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
-      const data = descriptor.provenance.data
-      const name = isJsonObject(data) && typeof data["name"] === "string" ? data["name"] : undefined
-      return { kind: "media", mediaType: record.mediaType, data: bytesToBase64(bytes), ...(name === undefined ? {} : { name }) }
-    }
+    const media = mediaReader({
+      modalities,
+      budgetBytes: this.parts.mediaBudgetBytes ?? DEFAULT_MEDIA_BUDGET_BYTES,
+      blobBytes: (blob) => this.parts.blobs.get(blob),
+    })
 
     // §9.8: the window/after boundary with its establishing pair.
     const windowAfter = bindings.get(WINDOW_AFTER_KEY)
@@ -715,53 +760,15 @@ export class Step {
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
-    // is continuing. Its sys_read blob targets materialize — UTF-8 text
-    // as text, other accepted bytes as media riding beside the rendered
-    // result; its carry returns. Everything older stays compact and
-    // carries nothing.
+    // is continuing. Its sys_read blob targets materialize; its carry
+    // returns. Everything older stays compact and carries nothing.
     const trailing = trailingExchange(windowBlocks)
-    const materialized = new Map<BlobId, string>()
-    const trailingMedia = new Map<string, MediaPart[]>()
-    for (const result of trailing.results) {
-      const message = decodeMessage(result.payload)
-      if (message.role !== "tool_result" || message.status !== "ok") continue
-      const invoking = view.block(message.call)
-      if (invoking === undefined || invoking.type !== MESSAGE_TYPE) continue
-      const call = decodeMessage(invoking.payload)
-      if (call.role !== "tool_call" || (call.tool as string) !== "sys_read" || call.targets === null) continue
-      const pin = call.targets["address"]
-      if (pin === undefined) continue
-      const target = view.block(pin)
-      if (target === undefined || target.type !== BLOB_TYPE) continue
-      const record = decodeBlobRecord(target.payload)
-      const bytes = await this.parts.blobs.get(record.blob)
-      if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
-      try {
-        materialized.set(record.blob, utf8Strict.decode(bytes))
-      } catch {
-        // §10.3/§10.5: not text — accepted media materializes beside the
-        // rendered result; anything else stays the compact descriptor,
-        // never a guess.
-        const media = await materializeMedia(target, bytes)
-        if (media !== undefined) trailingMedia.set(result.id, [...(trailingMedia.get(result.id) ?? []), media])
-      }
-    }
+    const trailingUnits = await materializeTrailing(reader, trailing.results, media.materializeUnit)
     const trailingResultIds = new Set(trailing.results.map((b) => b.id))
 
-    // §10.3/§10.5: the prepared input materializes its accepted media —
-    // one message level deep, the attachment shape (§3.6): the pass
-    // answers these bytes, so these bytes are what it sees.
-    const landingMedia = new Map<string, readonly MediaPart[]>()
-    for (const landing of landings) {
-      const message = decodeMessage(landing.payload)
-      if (message.role === "tool_call" || message.role === "tool_result") continue
-      const parts: MediaPart[] = []
-      for (const descriptor of exposedMediaDescriptors(reader, message.parts)) {
-        const media = await materializeMedia(descriptor)
-        if (media !== undefined) parts.push(media)
-      }
-      if (parts.length > 0) landingMedia.set(landing.id, parts)
-    }
+    // §10.3/§10.5: the prepared-input region materializes its
+    // attachments (§3.6) — the media decision's second region.
+    const landingUnits = await materializeLandings(reader, landings, media.materializeUnit)
 
     const window: WindowMessage[] = windowBlocks.map((block) => {
       if (block.type !== MESSAGE_TYPE) throw fault("trajectory_invalid", { block: block.id, type: block.type })
@@ -771,31 +778,23 @@ export class Step {
       if (message.role === "tool_call") return { id: block.id, message }
       if (message.role === "tool_result") {
         const rendered = trailingResultIds.has(block.id)
-          ? renderResult(reader, message, (blob) => materialized.get(blob))
+          ? renderResult(reader, message, (blob) => trailingUnits.blobText.get(blob))
           : renderResult(reader, message)
-        const media = trailingMedia.get(block.id)
-        return { id: block.id, message, rendered, ...(media === undefined ? {} : { media }) }
+        const carried = trailingUnits.media.get(block.id)
+        return { id: block.id, message, rendered, ...(carried === undefined ? {} : { media: carried }) }
       }
       const projected = projectParts(reader, message.parts)
-      const media = landingMedia.get(block.id)
-      return { id: block.id, message, projected: media === undefined ? projected : [...projected, ...media] }
+      const units = landingUnits.get(block.id)
+      return { id: block.id, message, projected: units === undefined ? projected : [...projected, ...units] }
     })
 
     // §10.4: Machine loads selected bytes before composition.
-    const blobText = new Map<BlobId, string>()
-    for (const binding of inCanonicalKeyOrder(bindings)) {
-      if (classifyKey(binding.key).kind !== "prefix" || binding.address === undefined) continue
-      const block = view.block(view.resolveAddress(binding.address))
-      if (block === undefined || block.type !== BLOB_TYPE) continue
-      const record = decodeBlobRecord(block.payload)
-      const bytes = await this.parts.blobs.get(record.blob)
-      if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
-      try {
-        blobText.set(record.blob, utf8Strict.decode(bytes))
-      } catch {
-        // stays unset: projectPrefix faults it as prefix_blob_not_text (§9.6)
-      }
-    }
+    const blobText = await loadPrefixBlobText(
+      bindings,
+      (address) => view.resolveAddress(address),
+      reader,
+      (blob) => this.parts.blobs.get(blob),
+    )
 
     const prefixEntries = projectPrefix(bindings, {
       resolve: (address) => view.resolveAddress(address),
@@ -808,11 +807,11 @@ export class Step {
     const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
       projection.tools.flatMap((t) => (t.entry.kind === "user" ? [[t.tool as string, t.entry]] : [])),
     )
-    const computerGranted = this.parts.table.contract(toolNameFrom("sys_spawn")) !== undefined
+    const computerGranted = this.parts.table.grants(COMPUTER_CAPABILITY)
     // §14.4: projection omits an ungranted route — a computer-routed
     // declaration never projects on a machine without the capability;
     // the notice teaches instead of a dead tool.
-    const notices: Fault[] = [...projection.notices, ...mediaNotices]
+    const notices: Fault[] = [...projection.notices, ...media.notices()]
     const projectedTools = projection.tools.filter((t) => {
       if (t.entry.kind !== "user" || computerGranted) return true
       try {

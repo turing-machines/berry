@@ -73,7 +73,7 @@ const machineWith = (records: RecordStore, blobs: BlobStore, passes: ModelEvent[
   })
 
 const headState = async (records: RecordStore) => {
-  const state = await records.getHead(await records.snapshot(), main)
+  const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   return state
 }
@@ -117,12 +117,12 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
     assert.equal(headB.epoch, afterA.epoch)
 
     // §5.5: current refs rebuilt from applyRefs alone
-    const ref = await b.records.getRef(atB, refNameFrom("code/answer"))
+    const ref = atB.ref(refNameFrom("code/answer"))
     assert.ok(ref !== undefined)
     assert.equal(ref.block, descriptor.id)
 
     // §3.7: the descriptor claims, the bytes decide — after the carry
-    const carriedDescriptor = await b.records.getBlock(atB, descriptor.id)
+    const carriedDescriptor = atB.block(descriptor.id)
     assert.ok(carriedDescriptor !== undefined)
     const record = decodeBlobRecord(carriedDescriptor.payload)
     const bytes = await b.blobs.get(record.blob)
@@ -229,7 +229,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   await machineB.send(main, { block: mine.id })
   await machineB.quiesce()
   const before = await headState(bRecords)
-  const mineRef = await bRecords.getRef(await bRecords.snapshot(), refNameFrom("mine/thing"))
+  const mineRef = (await bRecords.snapshot()).ref(refNameFrom("mine/thing"))
   assert.ok(mineRef !== undefined)
 
   // -- import is one blocks-only commit: bytes first (§5.9), overlap idempotent (§5.3) --
@@ -243,10 +243,10 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   assert.equal(after.epoch, before.epoch)
   assert.deepEqual(after.inputQueue, [])
   let heads = 0
-  for await (const _ of bRecords.listHeads(atB)) heads += 1
+  for (const _ of atB.headsInNameOrder()) heads += 1
   assert.equal(heads, 1) // imported blocks alone created no Head
-  assert.deepEqual(await bRecords.getRef(atB, refNameFrom("mine/thing")), mineRef) // local refs untouched
-  assert.equal(await bRecords.getRef(atB, refNameFrom("tools/greeting")), undefined) // the import brought no names
+  assert.deepEqual(atB.ref(refNameFrom("mine/thing")), mineRef) // local refs untouched
+  assert.equal(atB.ref(refNameFrom("tools/greeting")), undefined) // the import brought no names
 
   // -- the owner's own gesture: name it, read it --
   const install = msg({ role: "user", parts: [{ kind: "text", text: "install the shared tool" }] })
@@ -254,7 +254,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   await machineB.send(main, { block: install.id })
   await machineB.quiesce()
   const atB2 = await bRecords.snapshot()
-  const named = await bRecords.getRef(atB2, refNameFrom("tools/greeting"))
+  const named = atB2.ref(refNameFrom("tools/greeting"))
   assert.ok(named !== undefined)
   assert.equal(named.block, tool.id)
   let usedImported = false

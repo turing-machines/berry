@@ -1,14 +1,18 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom, refNameFrom } from "../../core/names.ts"
+import { bindingKeyFrom, headNameFrom, refNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
+import type { SystoolContract } from "../../core/contracts.ts"
 import { foldWindow } from "../../core/window.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
+import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -62,7 +66,7 @@ const rig = async (...passes: ModelEvent[][]) => {
   const model = new FakeModel(scripted)
   const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const state = async (head = main) => {
-    const s = await records.getHead(await records.snapshot(), head)
+    const s = (await records.snapshot()).head(head)
     assert.ok(s !== undefined)
     return s
   }
@@ -73,7 +77,7 @@ const rig = async (...passes: ModelEvent[][]) => {
   }
   const trajectory = async (head = main) => {
     const at = await records.snapshot()
-    const s = await records.getHead(at, head)
+    const s = at.head(head)
     assert.ok(s !== undefined)
     const chain: Block[] = []
     let cursor: BlockId | undefined = s.tip
@@ -128,7 +132,7 @@ test("§8.4/§5.5 sys_ref end-to-end: the omitted at names this pass's words, an
     return m.role === "assistant"
   })
   assert.ok(assistant !== undefined)
-  const ref = await records.getRef(await records.snapshot(), refNameFrom("code/answer"))
+  const ref = (await records.snapshot()).ref(refNameFrom("code/answer"))
   assert.equal(ref?.block, assistant.id)
 })
 
@@ -260,7 +264,7 @@ test("§11.16 the composed context passes the redactor: a block a value leaked i
     handlers: SYSTOOL_HANDLERS,
     redact: buildRedactor({ SERPER_API_KEY: key }),
   })
-  const state = await records.getHead(await records.snapshot(), main)
+  const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   const input = msg({ role: "user", parts: [{ kind: "text", text: "check" }] })
   await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(state).enqueue([input.id])] })
@@ -361,5 +365,201 @@ test("§17.3 a granted contract without its handler refuses composition — neve
   assert.throws(
     () => new Step({ records, blobs, model: new FakeModel([]), config, table: SystoolTable.build(new Set()), handlers: partial }),
     (e: unknown) => isFault(e) && e.fault.code === "systool_handler_missing",
+  )
+})
+
+/** A hung SDK read: yields once, then a pending promise that rejects
+ * only on the request's own abort — the exact shape of a wedged
+ * provider stream. */
+class HangingModel implements Model {
+  generate(_config: ModelConfig, _context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {
+    return (async function* () {
+      yield { kind: "text", delta: "alive" } as ModelEvent
+      await new Promise<never>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("request aborted")), { once: true })
+      })
+    })()
+  }
+}
+
+test("§10.11 a fired wall escapes a wedged provider stream promptly — the model call's own abort unblocks cleanup", async () => {
+  const { records, blobs, enqueueUser } = await rig()
+  const step = new Step({
+    records,
+    blobs,
+    model: new HangingModel(),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    walls: { silenceMs: 40, progressMs: 10_000 },
+  })
+  await enqueueUser("hi")
+  const outcome = await Promise.race([
+    step.run(main).then(
+      (settled) => settled as unknown,
+      (error) => error as unknown,
+    ),
+    sleepMs(2_000).then(() => "wedged"),
+  ])
+  assert.notEqual(outcome, "wedged") // the fault surfaced instead of hanging behind the dead read
+  assert.ok(isFault(outcome) && outcome.fault.code === "model_timeout")
+})
+
+test("§10.11 an outer interrupt during the same hang reports interruption, never a stall", async () => {
+  const { records, blobs, enqueueUser } = await rig()
+  const step = new Step({
+    records,
+    blobs,
+    model: new HangingModel(),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    walls: { silenceMs: 10_000, progressMs: 10_000 },
+  })
+  await enqueueUser("hi")
+  const controller = new AbortController()
+  const running = step.run(main, controller.signal).then(
+    (settled) => settled as unknown,
+    (error) => error as unknown,
+  )
+  await sleepMs(30)
+  controller.abort()
+  const outcome = await Promise.race([running, sleepMs(2_000).then(() => "wedged")])
+  assert.notEqual(outcome, "wedged")
+  // §10.11: an outer abort is never reported as a stall — the caller
+  // reads its own signal, and no wall fault rode the abort out
+  assert.ok(!(isFault(outcome) && (outcome.fault.code === "model_timeout" || outcome.fault.code === "model_no_progress")))
+})
+
+test("§10.15 the carry keys to the newest batch: two consecutive call-only passes each return their own carry", async () => {
+  const { records, blobs, enqueueUser } = await rig()
+  const model = new SeeingModel([
+    [call(0, "sys_bind", { key: "memory/a", value: 1 }), { kind: "end", carry: { reasoning: "first plan" } } as ModelEvent],
+    [call(0, "sys_bind", { key: "memory/b", value: 2 }), { kind: "end", carry: { reasoning: "second plan" } } as ModelEvent],
+    [text("done"), end],
+  ])
+  const step = new Step({
+    records,
+    blobs,
+    model,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    carries: new Carries(),
+  })
+  await enqueueUser("go")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(main)).kind, "settled") // continues the first batch
+  assert.equal((await step.run(main)).kind, "settled") // continues the second
+  assert.deepEqual(model.contexts[1]?.carry, { reasoning: "first plan" })
+  // the trailing walk stops where a result answers the previous batch —
+  // the older pass's carry never returns for the newer pass
+  assert.deepEqual(model.contexts[2]?.carry, { reasoning: "second plan" })
+})
+
+test("§14.7/§8.2 a failed barrier terminalizes its dependents without execution", async () => {
+  const blobs = new MemoryBlobs()
+  const inner = new MemoryRecords(blobs)
+  let raced = false
+  const records: RecordStore = {
+    snapshot: () => inner.snapshot(),
+    commit: async (change) => {
+      // a competing instance wins the name between admission and settlement
+      if (!raced && change.headChanges.some((c) => (c.name as string) === "workers/w" && c.expect === null)) {
+        raced = true
+        const s = (await inner.snapshot()).head(main)
+        assert.ok(s !== undefined)
+        await inner.commit({ blocks: [], applyRefs: [], headChanges: [Head.create(headNameFrom("workers/w"), s.tip)] })
+      }
+      return inner.commit(change)
+    },
+  }
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const model = new FakeModel([
+    [call(0, "sys_run", { name: "workers/w", address: root.id }), call(1, "sys_send", { to: "workers/w", address: root.id }), end],
+  ])
+  const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "spawn and send" }] })
+  const before = (await records.snapshot()).head(main)
+  assert.ok(before !== undefined)
+  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(before).enqueue([input.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal(raced, true)
+
+  const at = await inner.snapshot()
+  const tip = at.head(main)
+  assert.ok(tip !== undefined)
+  const chain: Block[] = []
+  let cursor: BlockId | undefined = tip.tip
+  while (cursor !== undefined) {
+    const block = at.block(cursor)
+    assert.ok(block !== undefined)
+    chain.unshift(block)
+    cursor = block.parents[0]
+  }
+  const runCall = chain.find((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_call" && (m.tool as string) === "sys_run"
+  })
+  assert.ok(runCall !== undefined)
+  const results = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" ? [m] : []
+  })
+  // §14.15: the refused settlement settled as the barrier's own fault
+  const runResult = results.find((r) => r.call === runCall.id)
+  assert.ok(runResult !== undefined && runResult.status === "fault")
+  assert.equal(runResult.status === "fault" ? runResult.fault.code : "", "head_name_reused")
+  // §14.7: the dependent settled barrier_failed naming the barrier — its handler never ran
+  const sendResult = results.find((r) => r.call !== runCall.id)
+  assert.ok(sendResult !== undefined && sendResult.status === "fault")
+  assert.ok(sendResult.status === "fault")
+  assert.equal(sendResult.fault.code, "barrier_failed")
+  assert.ok(isJsonObject(sendResult.fault.detail))
+  assert.equal(sendResult.fault.detail["barrier"], runCall.id)
+  assert.equal(sendResult.fault.detail["code"], "head_name_reused")
+  const worker = at.head(headNameFrom("workers/w"))
+  assert.ok(worker !== undefined)
+  assert.deepEqual(worker.inputQueue, []) // no enqueue: the sys_send handler never executed
+})
+
+test("§10.3 a text attachment materializes for the pass answering it — a text-only model reads the file", async () => {
+  const { records, blobs } = await rig()
+  const bytes = new TextEncoder().encode("the attached file's own text")
+  const blob = await blobs.put(bytes)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: bytes.byteLength },
+    provenance: { kind: "adapter", data: { via: "http", name: "notes.txt" } },
+    parents: [],
+  })
+  const message = msg(
+    { role: "user", parts: [{ kind: "text", text: "summarize the file" }, { kind: "block", block: descriptor.id }] },
+    [descriptor.id],
+  )
+  await records.commit({ blocks: [descriptor, message], applyRefs: [], headChanges: [] })
+  const model = new SeeingModel([[text("read it"), end]]) // no modalities declared: a text-only model
+  const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const s = (await records.snapshot()).head(main)
+  assert.ok(s !== undefined)
+  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(s).enqueue([message.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  const composed = JSON.stringify(model.contexts[0])
+  assert.ok(composed.includes("the attached file's own text")) // §10.3: UTF-8 blob content is text, modalities notwithstanding
+  assert.ok(composed.includes("notes.txt")) // beside the compact reference, never replacing it
+})
+
+test("§17.3 a granted contract without its admitter refuses composition — never a tool whose every call settles tool_unknown", () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const phantom: SystoolContract = { name: toolNameFrom("sys_phantom"), description: "", input: {}, pins: [], success: "ok", requires: null }
+  const table = {
+    contracts: () => [...SystoolTable.build(new Set()).contracts(), phantom],
+  } as unknown as SystoolTable
+  const handlers = { ...SYSTOOL_HANDLERS, sys_phantom: SYSTOOL_HANDLERS["sys_read"]! }
+  assert.throws(
+    () => new Step({ records, blobs, model: new FakeModel([]), config, table, handlers }),
+    (e: unknown) => isFault(e) && e.fault.code === "systool_admitter_missing",
   )
 })

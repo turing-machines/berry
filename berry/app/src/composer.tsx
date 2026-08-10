@@ -193,9 +193,13 @@ export const Composer = ({
     setInputHeight(INPUT_MIN_HEIGHT)
     setStaged([])
     if (!(await onSend(text, attachments))) {
-      // a failed send returns the whole draft — text and attachments alike
-      setDraft(text)
-      setStaged(attachments)
+      // a failed send returns the whole draft — text and attachments
+      // alike — without stomping what the user typed or staged meanwhile
+      setDraft((current) => (current === "" ? text : current))
+      setStaged((current) => {
+        const held = new Set(current.map((item) => item.id))
+        return [...attachments.filter((item) => !held.has(item.id)), ...current]
+      })
     }
   }, [draft, onSend])
 

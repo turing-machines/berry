@@ -75,9 +75,12 @@ type JsonValue =
 2. Only the canonical codec mints IDs; parsing validates the encoding;
    store admission recomputes the hash from canonical bytes.
 3. One canonical JSON codec: finite numbers only, one number encoding,
-   one object-key order; host iteration never affects an ID. Its version
+   one object-key order — keys sort by Unicode code point, equivalently
+   UTF-8 byte order; host iteration never affects an ID. Its version
    bounds the maximum encoded block size and the maximum nesting depth —
-   larger payloads are blobs. There is no second serializer.
+   larger payloads are blobs. There is no second serializer. The hash
+   primitive — sha256 through the host crypto — is Core's sole
+   permitted host import.
 4. `Block.id` is computed by the one Block constructor — a verified
    derived value, never caller-supplied.
 5. All name types are opaque; conversion happens only in validating
@@ -116,16 +119,20 @@ type ToolTargets = Readonly<{ [field: string]: BlockId }>
 
 type ToolCall =
   | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue
-               targets: ToolTargets }>
+               targets: ToolTargets; repeated?: number }>
   | Readonly<{ role: "tool_call"; tool: string; input: JsonValue
-               targets: null; fault: Fault }>
+               targets: null; fault: Fault; repeated?: number }>
 
 type Fault = Readonly<{ code: string; detail?: JsonValue }>
 
 type ToolStatus = "ok" | "fault" | "cancelled" | "indeterminate"
 
-type OkResult = Readonly<{ role: "tool_result"; call: BlockId
-                           status: "ok" }>
+type OkResult = Readonly<{
+  role: "tool_result"
+  call: BlockId
+  status: "ok"
+  extension: Readonly<{ [key: string]: JsonValue }>
+}>
 
 type FailedResult = Readonly<{
   role: "tool_result"
@@ -143,7 +150,7 @@ type BlobRecord = Readonly<{ blob: BlobId; mediaType: string
 
 type ProcessRecord =
   | Readonly<{ process: ProcessId; event: "stdout" | "stderr"
-               part: MessagePart }>
+               part: MessagePart; path?: string }>
   | Readonly<{ process: ProcessId; event: "exit"
                code: number | null; signal: string | null }>
   | Readonly<{ process: ProcessId; event: "lost" }>
@@ -201,7 +208,7 @@ type ProcessRecord =
 6. Stored blocks and blobs are immutable.
 7. Every typed BlockId a known payload codec exposes —
    `MessagePart.block`, `ToolResult.call`, non-null `ToolCall.targets`
-   values, `RefRecord.block`, `BindingRecord.at.block` — is a direct
+   values, `RefRecord.block`, `BindingRecord.address.block` — is a direct
    parent unless that ID is already present.
 8. A merge is a Head advance whose block carries another trajectory's
    tip as an additional parent; that tip commits to its whole fragment
@@ -227,12 +234,16 @@ type RecordCommit = Readonly<{
   headChanges: readonly HeadChange[]
 }>
 
+interface RecordSnapshot {
+  block(id: BlockId): Block | undefined
+  blockIds(): Iterable<BlockId>
+  ref(name: RefName): RefState | undefined
+  head(name: HeadName): HeadState | undefined
+  headsInNameOrder(): readonly HeadState[]
+}
+
 interface RecordStore {
   snapshot(): Promise<RecordSnapshot>
-  getBlock(at: RecordSnapshot, id: BlockId): Promise<Block | undefined>
-  getRef(at: RecordSnapshot, name: RefName): Promise<RefState | undefined>
-  getHead(at: RecordSnapshot, name: HeadName): Promise<HeadState | undefined>
-  listHeads(at: RecordSnapshot): AsyncIterable<HeadState>
   commit(change: RecordCommit): Promise<void>
 }
 
@@ -340,8 +351,8 @@ interface BlobStore {
     material, never mutates records, and its read result is distinct
     from missing. Clearing a Binding, moving a Ref and closing a Head
     are not erasure, and no adapter may report them as erasure.
-12. `listHeads` yields captured HeadStates in canonical name order and
-    exists for boot and recovery; scheduling never rescans the store.
+12. A snapshot yields captured HeadStates in canonical name order for
+    boot and recovery; scheduling never rescans the store.
 
 First adapters: `FileRecords` and `FileBlobs`; their log, locking and
 atomic-replacement strategy are private. Any successor implements the
@@ -385,9 +396,12 @@ type HeadState = Readonly<{
    BlockId — no stored map.
 7. Close is one commit: epoch increments, status closes, and unfinished
    committed calls terminalize. A self-`sys_close` commits its own
-   success there and terminalizes only the others. A Head owning an
-   active persistent ProcessSession cannot close. Queued inputs stay
-   readable, never processed.
+   success there and terminalizes only the others. The
+   active-ProcessSession refusal is the `sys_close` gesture's alone; a
+   machine-driven close (§14.12) closes such a Head anyway — the
+   session's later records land as unattached evidence and the orphaned
+   process is asked to stop, only its recorded `exit` proving
+   termination (§11.13). Queued inputs stay readable, never processed.
 8. Every Head is a Model cursor. Computer execution never creates or
    advances one; persistent output only enters a FIFO.
 
@@ -470,6 +484,9 @@ type RefState = Readonly<{ name: RefName; block: BlockId
    resolver. The Model-facing carrier of an address is ONE scalar
    string field named `address` — a digest reads as `{ block }`, any
    other lawful name as `{ ref }`; the two spellings cannot collide.
+   `address` is the canonical carrier; a contract's secondary address
+   parameter may carry its role name (`sys_run`'s `input`) with the
+   same one scalar string shape and the same readings.
    Every contract schema declares exactly that scalar: a union type in
    a tool schema is a loaded gun — a provider's constrained decoding
    that cannot hold a union forces the argument into the object
@@ -525,9 +542,9 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
 
 1. `sys_bind` semantics: `value: null` clears (an `address` beside null
    is invalid); any other explicit value sets; `address` sets an
-   address; both
-   may stand together; neither is invalid; strings are never reparsed as
-   JSON; `""` and `{}` are valid values.
+   address; both may stand together; neither is invalid; a string on an
+   inert key is never reparsed as JSON — only reserved keys admit the
+   enumerated §17 Priors readings; `""` and `{}` are valid values.
 2. BindingView is derived, never stored: a pure fold along `parents[0]`
    of successful results whose calls satisfy the exact `sys_bind`
    contract. Later results shadow earlier; null removes; merge parents
@@ -582,7 +599,8 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    (§21 Compaction), never the core's.
 10. Window never splits a tool exchange: a size boundary that would
     show a result without its call moves back to the call; an explicit
-    boundary that splits the pair faults; one exchange that cannot fit
+    boundary that splits the pair faults; an exchange that cannot fit —
+    one call/result pair or a whole irreducible settlement batch —
     faults composition and demands compaction rather than emitting an
     invalid context.
 11. A binding affects the next Step; it cannot modify a running request.
@@ -776,9 +794,38 @@ are not one shared execution abstraction.
     ledger, mirror copy or repair layer: an account that can only
     agree is not a check; the evidence is the raw trace and the
     record.
-18. `model/config` selects only a composition-admitted model; it can mint
-    no credentials, provider access or spending authority. The adapter
-    owns authentication, wire format and quirks; they stop there.
+18. `model/config` selects among the composed provider's models — the
+    write refuses a foreign provider, naming the admitted ones; it can
+    mint no credentials, provider access or spending authority. The
+    adapter owns authentication, wire format and quirks; they stop there.
+
+### The HTTP door
+
+The composed HTTP surface is transport only: parse bytes, call Machine,
+map faults to statuses. The door list is law, not accretion.
+
+1. Read doors — §10.6 byte egress and the observation channel:
+   `GET /record` walks one Head's first-parent chain and resolves
+   message block references transitively, three levels deep, so a
+   landing's attachments render without a second trip; `GET /block`
+   serves one stored envelope; `GET /bytes` serves a blob descriptor's
+   bytes under its declared media type — immutable-cacheable,
+   Range-seekable, wearing the provenance name; `GET /closure` serves a
+   bundle (§5.6); `GET /heads` lists HeadStates; `GET /activity`
+   answers one Head's register; `GET /events` streams every notice as
+   SSE — each derived from a register write (§10.7), never a second
+   vocabulary.
+2. Write doors — all through Machine ingress (§11.14, §7.2):
+   `POST /send`, `/blob`, `/closure`, `/interrupt`, `/surface`. No
+   store commit and no block minting happens in the server.
+3. The server binds loopback only. A browser page speaks from a
+   loopback origin or one composition granted (`BERRY_ORIGINS`); every
+   other origin is refused whole — reads and writes alike.
+4. Every ingress body buffers under a stated cap; overflow answers 413
+   naming the cap and the mend; a malformed body or address is the
+   caller's 400; an unknown block or head is 404; a landing whose
+   delivery failed answers 409 carrying both facts separately (§5.6) —
+   the blanket 500 stays reserved for the machine's genuine defects.
 
 ## 11 Computer
 
@@ -1030,8 +1077,8 @@ type ToolEntry =
    is silent: a non-object input is shorthand the implementation
    reads, an undeclared extra field and an unknown type name never
    block.
-5. Tool projection accepts two stored shapes: `descriptor + at` for a
-   user tool, or `value: true | false` on a granted systool — the
+5. Tool projection accepts two stored shapes: `descriptor + address` for
+   a user tool, or `value: true | false` on a granted systool — the
    restated default and the hide. Anything else is omitted with a
    structured fault included as a deterministic context notice — one
    malformed optional projection never blocks Window or the remaining
@@ -1213,7 +1260,7 @@ needs it. The contract is fixed here so that day changes a grant, never
 a design.
 
 ```text
-sys_sign(at?: BlockAddress, key?: KeyName)
+sys_sign(address?: BlockAddress, key?: KeyName)
   -> exact success field `signature`
 ```
 
@@ -1311,11 +1358,14 @@ result render   tool_result fields -> provider-facing result
    admission, dispatch, `sys_spawn` and capability filtering consume the
    one projection; Machine applies authority; Core validates records and
    graph links and never parses executable presentation syntax.
-3. SystoolTable is Machine's immutable ToolName → contract-handler map —
-   dispatch, not discovery. MMI receives the capability-filtered
-   contract values and never imports Machine; declaration and dispatch
-   resolve the same entry, so no parallel table exists. MMI adds wording
-   but cannot change semantics or authority.
+3. SystoolTable is Machine's immutable ToolName → contract map —
+   dispatch, not discovery; the handlers live in one map beside it, and
+   Step construction refuses a granted contract lacking its handler or
+   admitter, so declaration and dispatch can never observe different
+   grants. MMI receives the capability-filtered contract values and
+   never imports Machine; declaration and dispatch resolve the same
+   entry, so no parallel table exists. MMI adds wording but cannot
+   change semantics or authority.
 4. Within one codec version a ToolName denotes one stable contract; an
    incompatible change requires a new name or version; recomposition may
    remove authority but never reinterprets a stored call. User-tool
@@ -1442,15 +1492,20 @@ no layer speaks.
 
 1. A store with no local Heads boots one root Head from a
    composition-supplied identity message; Machine has no default
-   identity. Imported blocks alone never suppress boot; reopening a
-   store with local Heads continues them and never replays boot.
+   identity. The root Head is named `main`, and an HTTP door addressed
+   without a head name defaults to it. Imported blocks alone never
+   suppress boot; reopening a store with local Heads continues them and
+   never replays boot.
 2. Boot binds through ordinary `sys_bind` call/result pairs with machine
    provenance under the same table and contracts — no privileged
    format, and no second mechanism for portable records or bindings
    exists. Genesis ends by establishing `window/after` past the whole
    setup — the §13.3 gesture — so boot plumbing never enters a composed
    window: the seed speaks through Prefix and the tool table, never as
-   replayed messages.
+   replayed messages. The boundary is genesis's alone: reopen
+   seed-reconciliation pairs (§19.4) are ordinary visible trajectory
+   acts — moving the boundary to hide them would erase the user history
+   beneath it.
 3. Composition supplies external adapters, secrets, authority and fixed
    operational limits; none is portable graph state.
 4. Seeds: a user tool is one immutable implementation message plus one
@@ -1491,6 +1546,8 @@ Machine         scheduling and Step coordination
 Head            transition validation over one captured HeadState
 ProcessManager  active ProcessId registry and process-record admission
 ProcessSession  one active process and its ordered event drain
+Observation     per-Head activity register and notice derivation (§10.7)
+Carries         continuation-carry register (§10.15)
 ```
 
 Everything else is immutable values and pure functions. Adapters hold
@@ -1514,9 +1571,12 @@ views — cacheable, never edited.
 | Tool declaration and address | `tools/*` Binding |
 | Admission pins | immutable `ToolCall.targets` |
 | Ref and Binding transition semantics | Core domain codecs |
-| Systool contract, visibility, handler | Machine SystoolTable entry |
+| Systool contract and visibility | Machine SystoolTable entry |
+| Systool handler | handler map beside the table, checked at Step construction (§17.3) |
 | Authority and secrets | composition |
 | Active Step and signal | Machine runtime, fenced by persisted epoch |
+| Activity register and notice derivation | Observation register (ephemeral) |
+| Continuation carry | Carries register (ephemeral, restart forgets) |
 | Active ProcessId lookup | ProcessManager session map (ephemeral) |
 | Process launch call and Head | canonical ProcessId encoding |
 | Process lifecycle and stdin | ProcessSession |

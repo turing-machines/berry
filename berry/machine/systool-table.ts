@@ -17,9 +17,20 @@ const address = ADDRESS_SCHEMA
  * needs; composition exposes only entries whose requirements it supplies. */
 export const COMPUTER_CAPABILITY = "computer"
 
+/** The Machine-owned systool names (§17.5): core owns SYS_REF/SYS_BIND;
+ * every other canonical ToolName mints here — tables, handlers and
+ * dispatch key on these, never a re-typed literal. */
+export const SYS_READ = toolNameFrom("sys_read")
+export const SYS_RUN = toolNameFrom("sys_run")
+export const SYS_SPAWN = toolNameFrom("sys_spawn")
+export const SYS_SEND = toolNameFrom("sys_send")
+export const SYS_STDIN = toolNameFrom("sys_stdin")
+export const SYS_CLOSE = toolNameFrom("sys_close")
+export const SYS_STOP = toolNameFrom("sys_stop")
+
 const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
-    name: toolNameFrom("sys_read"),
+    name: SYS_READ,
     description: "Read one block by its address.",
     input: { type: "object", properties: { address }, required: ["address"] },
     pins: ["address"],
@@ -27,7 +38,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: null,
   },
   {
-    name: toolNameFrom("sys_run"),
+    name: SYS_RUN,
     description: "Start a new head: the addressed block becomes its standing prompt; input optionally addresses its first message.",
     input: {
       type: "object",
@@ -43,7 +54,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: null,
   },
   {
-    name: toolNameFrom("sys_spawn"),
+    name: SYS_SPAWN,
     description:
       "Run the addressed program in the Computer. No shell: args become the program's own argv. Omit address to run the #! script you just wrote as your message. The result confirms only the launch — output and exit arrive later as new input.",
     input: {
@@ -58,7 +69,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: COMPUTER_CAPABILITY,
   },
   {
-    name: toolNameFrom("sys_send"),
+    name: SYS_SEND,
     description: "Send a block to another head. Omit address to send the message you just wrote.",
     input: {
       type: "object",
@@ -73,7 +84,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: null,
   },
   {
-    name: toolNameFrom("sys_stdin"),
+    name: SYS_STDIN,
     description:
       "Write bytes to a running process's stdin. Omit address to write the message you just wrote. Never closes the pipe — sys_stop does.",
     input: {
@@ -89,7 +100,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: COMPUTER_CAPABILITY,
   },
   {
-    name: toolNameFrom("sys_close"),
+    name: SYS_CLOSE,
     description: "Close a head permanently. Its name never returns; queued input stays readable.",
     input: { type: "object", properties: { head: { type: "string" } }, required: ["head"] },
     pins: [],
@@ -97,7 +108,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     requires: null,
   },
   {
-    name: toolNameFrom("sys_stop"),
+    name: SYS_STOP,
     description: "Stop a running process. Only the exit record proves termination.",
     input: { type: "object", properties: { process: { type: "string" } }, required: ["process"] },
     pins: [],
@@ -147,6 +158,16 @@ export class SystoolTable {
     return this.granted.get(tool)
   }
 
+  /** §19.6: does this table hold the capability — i.e. did composition
+   * grant a contract requiring it? The one capability fact; never
+   * derived from a single tool's presence. */
+  grants(capability: string): boolean {
+    for (const contract of this.granted.values()) {
+      if (contract.requires === capability) return true
+    }
+    return false
+  }
+
   /** The granted contracts, for construction-time coherence checks
    * (§17.3): declaration and dispatch can never observe different
    * grants. */
@@ -187,7 +208,7 @@ export class SystoolTable {
       if (projected !== undefined) users.push({ tool, entry: projected })
     }
     const tools: ProjectedTool[] = []
-    for (const [tool, contract] of [...this.granted.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    for (const [tool, contract] of [...this.granted.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (!hidden.has(tool)) tools.push({ tool, entry: { kind: "sys", contract } })
     }
     tools.push(...users)

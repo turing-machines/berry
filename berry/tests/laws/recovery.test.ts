@@ -65,13 +65,13 @@ const rig = async () => {
   const records = new MemoryRecords(blobs)
   const root = block({ role: "user", parts: [{ kind: "text", text: "identity" }] }, [])
   const state = async (name = main) => {
-    const s = await records.getHead(await records.snapshot(), name)
+    const s = (await records.snapshot()).head(name)
     assert.ok(s !== undefined)
     return s
   }
   const tipMessage = async (name = main) => {
     const at = await records.snapshot()
-    const s = await records.getHead(at, name)
+    const s = at.head(name)
     assert.ok(s !== undefined)
     const b = at.block(s.tip)
     assert.ok(b !== undefined)
@@ -300,4 +300,56 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
   assert.ok(message.role === "tool_result" && message.status === "cancelled" && message.call === call.id)
   assert.equal((await state(callee)).status, "closed")
   assert.equal(debt.continuation, true) // the caller re-decides on its continuation pass
+})
+
+test("§14.15 recovery recomposes a refused settlement as the call's fault — a name collision cannot brick boot", async () => {
+  const { records, root, state, tipMessage } = await rig()
+  const call = block(
+    { role: "tool_call", tool: "sys_run", input: { address: root.id, name: "workers/w" }, targets: { address: root.id } },
+    [root.id],
+    model,
+  )
+  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  // a competing instance won the name before this head's resume
+  await records.commit({ blocks: [], applyRefs: [], headChanges: [Head.create(headNameFrom("workers/w"), root.id)] })
+
+  const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main) // resolves BECAUSE the refusal recomposes, never rethrows
+  const { message } = await tipMessage()
+  assert.ok(message.role === "tool_result" && message.status === "fault" && message.call === call.id)
+  assert.equal(message.fault.code, "head_name_reused")
+  assert.equal((await state()).status, "open")
+  assert.equal(debt.continuation, true) // the caller reads the fault on its continuation pass
+})
+
+test("§16.5 the overflow record does not strand the continuation: the walk passes machine-minted inerts to the model call beneath", async () => {
+  const { blobs, records, root, tipMessage } = await rig()
+  // the live §16.1 batch shape: the settlement chains all calls first —
+  // the machine-minted overflow call last among them (§17 Priors 5) —
+  // and the results chain above the last call
+  const modelCall = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
+  const overflowFault = { code: "pass_output_overflow", detail: { limit: 1, dropped: 1 } }
+  const overflowCall = block(
+    { role: "tool_call", tool: "dropped_tool", input: {}, targets: null, fault: overflowFault },
+    [modelCall.id],
+    { kind: "machine", data: { op: "overflow" } },
+  )
+  const modelResult = block(
+    { role: "tool_result", call: modelCall.id, status: "ok", binding: { key: "memory/a", value: 1 } },
+    [overflowCall.id, modelCall.id],
+  )
+  await records.commit({ blocks: [root, modelCall, overflowCall, modelResult], applyRefs: [], headChanges: [Head.create(main, modelResult.id)] })
+
+  const machine = new Machine({
+    records,
+    blobs,
+    model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null }]]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    sleep: async () => {},
+  })
+  await machine.start() // settles the overflow inert AND schedules the head
+  await machine.quiesce()
+  const { message } = await tipMessage()
+  assert.ok(message.role === "assistant" && message.parts[0]?.kind === "text" && message.parts[0].text === "picked up")
 })

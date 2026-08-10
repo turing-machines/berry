@@ -70,7 +70,7 @@ const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
   })
   const trajectory = async () => {
     const at = await records.snapshot()
-    const state = await records.getHead(at, main)
+    const state = at.head(main)
     assert.ok(state !== undefined)
     const blocks: Block[] = []
     let cursor: BlockId | undefined = state.tip

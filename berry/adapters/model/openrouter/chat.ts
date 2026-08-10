@@ -27,6 +27,9 @@ const MARKER_BUILDING = /^<[^<>]{0,30}$/
  * verbatim. Exactly two transforms — nothing later is ever touched. */
 export const openRouterLead: LeadTransform = (lead) => {
   const stripped = lead.replace(/^\n+/, "")
+  // An all-newline lead keeps holding: opening the channel on "" would
+  // let a marker in the NEXT chunk through verbatim — the live leak.
+  if (stripped.length === 0) return undefined
   if (MARKER.test(stripped)) return stripped.replace(MARKER, "").replace(/^\n+/, "")
   if (MARKER_BUILDING.test(stripped)) return undefined
   return stripped
@@ -73,7 +76,9 @@ export class OpenRouterChat implements Model {
 
   private async fetchCatalog(): Promise<ReadonlyMap<string, readonly string[]>> {
     try {
-      const response = await fetch(`${this.baseURL}/models`)
+      // Awaited inside Step compose: a blackholed catalog must fail
+      // fast into the text-only degrade, never stall the pass.
+      const response = await fetch(`${this.baseURL}/models`, { signal: AbortSignal.timeout(10_000) })
       if (!response.ok) throw new Error(`/models -> ${response.status}`)
       const body = (await response.json()) as Readonly<{ data?: readonly Readonly<{ id?: string; architecture?: Readonly<{ input_modalities?: readonly string[] }> }>[] }>
       const map = new Map<string, readonly string[]>()

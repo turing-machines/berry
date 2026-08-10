@@ -1,8 +1,8 @@
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
-import type { MessagePart } from "../../core/message.ts"
 import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ProjectedPart } from "../../ports/model.ts"
+import { MODEL_MEDIA_UNSUPPORTED } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
 
 /**
@@ -20,7 +20,9 @@ const renderParts = (parts: readonly ProjectedPart[]): string =>
       if (part.kind === "media") return [] // media never degrade to prose — they ride as content parts or fault (§10.5)
       if (part.kind === "text") return [part.text]
       if (part.kind === "json") return [JSON.stringify(part.value)]
-      return [`[block ${part.block}]`]
+      // §10.2: a raw block part can only mean projection never ran — the
+      // dialect refuses instead of leaking an id the provider cannot read.
+      throw fault("part_unprojected", { block: part.block, expected: "projected parts only (§10.2)" })
     })
     .join("\n")
 
@@ -48,7 +50,7 @@ const wireMediaPart = (part: MediaPart): WireContentPart => {
   if (kind === "application/pdf") {
     return { type: "file", file: { filename: part.name ?? "attachment.pdf", file_data: `data:${kind};base64,${part.data}` } }
   }
-  throw fault("model_media_unsupported", {
+  throw fault(MODEL_MEDIA_UNSUPPORTED, {
     mediaType: part.mediaType,
     carried: ["image/*", "audio/*", "application/pdf"],
     mend: "this wire dialect has no shape for the type; narrow the config's modalities, or route the bytes through a program",
@@ -133,7 +135,14 @@ export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const message = messages[i] as WireMessage
       if (message.role === "assistant") {
-        messages[i] = { ...message, reasoning: context.carry } // the carry returns in the provider's own structure (§10.15)
+        // §10.15/§10.16: the carry returns EXACTLY as the provider
+        // streamed it — the fold already minted the provider-structured
+        // object ({ reasoning }), so it spreads flat onto the pass's own
+        // assistant message; a second wrapping (reasoning: { reasoning })
+        // was silently dropped by every provider.
+        messages[i] = isJsonObject(context.carry)
+          ? { ...message, ...(context.carry as object) }
+          : { ...message, reasoning: context.carry }
         break
       }
     }

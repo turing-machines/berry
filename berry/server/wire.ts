@@ -1,0 +1,108 @@
+/**
+ * The app↔server wire contract — ONE self-contained statement of the
+ * shapes server/http.ts emits and the request shapes it reads. Zero
+ * imports by design: the Expo app consumes the types via `import type`
+ * (erased at bundle time) and the const vocabulary at runtime, so no
+ * core module (node:crypto) can enter the app bundle. Identities travel
+ * as plain strings on the wire; machine/observation.ts stays the machine
+ * truth and http.ts's typing against these shapes is what ties the two —
+ * a drifted field fails tsc in http.ts.
+ */
+
+export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+
+export type Fault = Readonly<{ code: string; detail?: JsonValue }>
+
+/** §3.4: the known provenance kinds — restated for the app (core/block.ts
+ * mints them; the app must not import core at runtime). */
+export const PROVENANCE_MACHINE = "machine"
+export const PROVENANCE_MODEL = "model"
+export const PROVENANCE_PROCESS = "process"
+export const PROVENANCE_ADAPTER = "adapter"
+
+/** §3.1: the initial block types as they appear on the wire. */
+export const BLOCK_MESSAGE = "message"
+export const BLOCK_BLOB = "blob"
+export const BLOCK_PROCESS = "process"
+
+/** §3.5: the message part kinds. */
+export const PART_TEXT = "text"
+export const PART_JSON = "json"
+export const PART_BLOCK = "block"
+
+/** One committed block as GET /block and GET /record serve it. */
+export type BlockView = Readonly<{
+  id: string
+  type: string
+  payload: JsonValue
+  provenance: Readonly<{ kind: string; data: JsonValue }>
+}>
+
+/** GET /block — the full envelope, parents included. */
+export type BlockEnvelopeView = BlockView & Readonly<{ parents: readonly string[] }>
+
+/** GET /record — the head's first-parent chain plus every block the
+ * chain references (landings resolve through `referenced`). */
+export type RecordPage = Readonly<{
+  head: string
+  status: string
+  queued: number
+  record: readonly BlockView[]
+  referenced: Readonly<{ [id: string]: BlockView }>
+}>
+
+/** GET /heads. */
+export type HeadEntry = Readonly<{ name: string; tip: string; epoch: number; status: string; queued: number }>
+export type HeadsPage = Readonly<{ heads: readonly HeadEntry[] }>
+
+/** §10.7: the activity phases the register speaks. */
+export type ActivityPhase = "generating" | "reasoning" | "tool" | "retrying" | "idle"
+
+/** GET /activity — the machine's runtime activity register (§10.7): the
+ * SSOT the surface mirrors, never derived from event history alone. A
+ * `state` notice restates it whole, sans the streaming text — the
+ * reader replaces, never merges, so no field can go stale. */
+export type ActivityState = Readonly<{
+  busy: boolean
+  phase: ActivityPhase
+  reasoningVolume: number
+  callBytes: number
+  /** §10.13: the runtime fault still governing the head — what a
+   * retrying pass climbs from, or model_stalled on a rested head. */
+  fault: Fault | null
+  retryDelayMs: number | null
+}>
+
+export type Activity = ActivityState & Readonly<{ text: string }>
+
+/** GET /events — the observation channel notices (§10.6). */
+export type Notice =
+  | Readonly<{ kind: "state"; head: string; state: ActivityState }>
+  | Readonly<{ kind: "delta"; head: string; text: string }>
+  | Readonly<{ kind: "settled"; head: string; tip: string }>
+  | Readonly<{ kind: "fault"; head: string; fault: Fault }>
+
+/** POST /blob — what the machine now holds: the byte address, the
+ * declared type and the verified size; bytes that decode as a closure
+ * bundle carry that reading too (pure detection, nothing lands). */
+export type UploadAnswer = Readonly<{
+  blob: string
+  mediaType: string
+  size: number
+  closure?: Readonly<{ blocks: number; roots: readonly string[] }>
+}>
+
+/** One declared attachment on a send — every field comes from the
+ * upload's own answer, the name from the picked file. */
+export type SendAttachment = Readonly<{ blob: string; mediaType: string; size: number; name?: string }>
+
+export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAttachment[] }>
+
+/** POST /send 202. */
+export type SendAnswer = Readonly<{ block: string; head: string }>
+
+/** POST /closure 200. */
+export type ClosureAnswer = Readonly<{
+  roots: readonly string[]
+  delivered?: Readonly<{ head: string; block: string }>
+}>

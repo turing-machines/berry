@@ -5,6 +5,14 @@ import { CODEC } from "../../core/codec.ts"
 import { fault } from "../../core/fault.ts"
 import type { BlobStore } from "../../ports/blob-store.ts"
 
+/** §5.10: adapter failures surface as common storage faults whose detail
+ * is the errno code alone — a raw error string could carry paths and
+ * layout, which stay private adapter detail. */
+export const errnoCode = (error: unknown): string => {
+  const code = (error as Readonly<{ code?: unknown }> | null)?.code
+  return typeof code === "string" ? code : "unknown"
+}
+
 /**
  * FileBlobs (§5): content-addressed files, written whole to a temporary
  * name and renamed into place, so a reader never observes partial bytes;
@@ -34,6 +42,10 @@ export class FileBlobs implements BlobStore {
   async put(bytes: Bytes): Promise<BlobId> {
     const id = CODEC.blobId(bytes)
     const target = this.path(id)
+    // An existing path answers the id without comparing bytes — lawful
+    // because the name IS the content hash and get() re-derives it
+    // (§5.3: reads re-decide identity), so a corrupt file surfaces at
+    // the read, never as silently accepted divergent bytes.
     const existing = await stat(target).then(
       () => true,
       () => false,
@@ -53,11 +65,17 @@ export class FileBlobs implements BlobStore {
   }
 
   async get(id: BlobId): Promise<Bytes | undefined> {
-    const bytes = await readFile(this.path(id)).then(
-      (raw) => new Uint8Array(raw),
-      () => undefined,
-    )
-    if (bytes === undefined) return undefined
+    let raw: Buffer
+    try {
+      raw = await readFile(this.path(id))
+    } catch (error) {
+      // §5.10: only absence reads as missing — any other failure is the
+      // adapter's own and surfaces as a storage fault, never as content
+      // the store simply does not hold.
+      if (errnoCode(error) === "ENOENT") return undefined
+      throw fault("storage_failed", { cause: errnoCode(error), mend: "the blob read failed; check the blob directory's health" })
+    }
+    const bytes = new Uint8Array(raw)
     if (CODEC.blobId(bytes) !== id) throw fault("storage_corrupt", { blob: id })
     return bytes
   }

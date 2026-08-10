@@ -6,7 +6,7 @@ import type { HeadName } from "./names.ts"
  * transitions; RecordStore stays the durable truth. `inputQueue` is a
  * durable FIFO of BlockIds (§6.5).
  */
-export type HeadStatus = "open" | "closed"
+type HeadStatus = "open" | "closed"
 
 export type HeadState = Readonly<{
   name: HeadName
@@ -20,3 +20,8 @@ export type HeadState = Readonly<{
  * overflow (§6.2). */
 export const isLawfulEpoch = (epoch: number): boolean =>
   Number.isSafeInteger(epoch) && epoch >= 0
+
+/** The Head lifecycle fault codes, minted here and imported by every
+ * door and matcher — dispatch on a fault code never re-types it. */
+export const HEAD_CLOSED = "head_closed" // §6.6/§6.7: no advance, arrival or reopen past close
+export const HEAD_UNKNOWN = "head_unknown" // a name no store holds

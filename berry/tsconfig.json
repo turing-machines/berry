@@ -25,6 +25,7 @@
     "machine/**/*.ts",
     "adapters/**/*.ts",
     "composition/**/*.ts",
+    "server/**/*.ts",
     "tests/**/*.ts"
   ]
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isFault } from "../../core/fault.ts"
@@ -59,10 +59,16 @@ test("§5.10 one process owns a records directory: a live claim refuses, a dead 
   try {
     const blobs = await FileBlobs.open(join(dir, "blobs"))
     const records = await FileRecords.open(join(dir, "records"), blobs)
-    // a second open of the live directory refuses before it can interleave the log
+    // a second open of the live directory refuses before it can interleave
+    // the log; the refusal names the owner's pid alone — layout stays
+    // private, so no resolved path and no raw claim bytes leak (§5.10)
     await assert.rejects(
       () => FileRecords.open(join(dir, "records"), blobs),
-      (e: unknown) => isFault(e) && e.fault.code === "storage_locked",
+      (e: unknown) =>
+        isFault(e) &&
+        e.fault.code === "storage_locked" &&
+        (e.fault.detail as { pid?: number }).pid === process.pid &&
+        !JSON.stringify(e.fault.detail).includes(dir),
     )
     await records.close()
     // after a clean close the claim is gone
@@ -72,6 +78,67 @@ test("§5.10 one process owns a records directory: a live claim refuses, a dead 
     await writeFile(join(dir, "records", "lock"), JSON.stringify({ pid: 2 ** 30, dir: join(dir, "records") }))
     const after = await FileRecords.open(join(dir, "records"), blobs)
     await after.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§5.1 a torn log tail truncates at open: the next acked commit lands on a clean line, never merged onto the tear", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "berry-tear-"))
+  const message = (text: string) =>
+    Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "text", text }] },
+      provenance: { kind: "machine", data: null },
+      parents: [],
+    })
+  try {
+    const blobs = await FileBlobs.open(join(dir, "blobs"))
+    const records = await FileRecords.open(join(dir, "records"), blobs)
+    const first = message("first")
+    const torn = message("torn")
+    await records.commit({ blocks: [first], applyRefs: [], headChanges: [] })
+    await records.commit({ blocks: [torn], applyRefs: [], headChanges: [] })
+    await records.close()
+    // the crash window: the final line's tail never reached the disk
+    const logPath = join(dir, "records", "log.ndjson")
+    await truncate(logPath, (await stat(logPath)).size - 3)
+    // reopen replays the durable prefix — the torn commit never finished
+    const reopened = await FileRecords.open(join(dir, "records"), blobs)
+    const replayed = await reopened.snapshot()
+    assert.ok(replayed.block(first.id) !== undefined)
+    assert.equal(replayed.block(torn.id), undefined)
+    // the next acked commit must not merge onto the torn tail and brick the log
+    const second = message("second")
+    await reopened.commit({ blocks: [second], applyRefs: [], headChanges: [] })
+    await reopened.close()
+    const again = await FileRecords.open(join(dir, "records"), blobs)
+    const at = await again.snapshot()
+    assert.ok(at.block(first.id) !== undefined)
+    assert.ok(at.block(second.id) !== undefined)
+    await again.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§5.10 a blob read failure other than absence surfaces as storage_failed naming the errno — never as missing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "berry-blobs-"))
+  try {
+    const blobs = await FileBlobs.open(dir)
+    const id = await blobs.put(new TextEncoder().encode("bytes a directory will shadow"))
+    const stored = await readdir(dir)
+    assert.equal(stored.length, 1)
+    // replace the blob file with a directory: the read now fails, not-ENOENT
+    await rm(join(dir, stored[0]!))
+    await mkdir(join(dir, stored[0]!))
+    await assert.rejects(
+      () => blobs.get(id),
+      (e: unknown) =>
+        isFault(e) &&
+        e.fault.code === "storage_failed" &&
+        /^E[A-Z]+$/.test(String((e.fault.detail as { cause?: string }).cause)), // detail caps to the errno code alone
+    )
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

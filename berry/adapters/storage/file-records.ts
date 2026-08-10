@@ -1,30 +1,27 @@
-import { mkdir, open, readFile, realpath, unlink, writeFile } from "node:fs/promises"
+import { mkdir, open, readFile, realpath, truncate, unlink, writeFile } from "node:fs/promises"
 import type { FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import type { Fault } from "../../core/fault.ts"
 import { fault } from "../../core/fault.ts"
-import type { BlockId } from "../../core/codec.ts"
 import { blockIdFromText } from "../../core/codec.ts"
-import type { Block } from "../../core/block.ts"
-import { Block as BlockClass } from "../../core/block.ts"
-import type { HeadName, RefName } from "../../core/names.ts"
+import { Block as BlockClass, blockEnvelope } from "../../core/block.ts"
 import { headNameFrom } from "../../core/names.ts"
-import type { HeadState } from "../../core/head.ts"
-import type { RefState } from "../../core/ref.ts"
 import type { HeadChange, RecordCommit } from "../../core/store-model.ts"
 import { StoreModel } from "../../core/store-model.ts"
 import type { RecordSnapshot, RecordStore } from "../../ports/record-store.ts"
 import type { BlobStore } from "../../ports/blob-store.ts"
+import { errnoCode } from "./file-blobs.ts"
 import { gatherBlobSizes } from "./memory-records.ts"
 
 /**
  * FileRecords (§5): an append-only NDJSON log of commits; the StoreModel
  * fold replays it on open, so every derived index is rebuilt from the
  * canonical records and applied changes alone (§5.8). A torn final line is
- * an unfinished commit and is ignored; corruption earlier in the log is a
- * storage fault. Log format and locking are private adapter detail (§5.10):
+ * an unfinished commit: ignored at replay and truncated before the append
+ * handle opens, so the next acked commit can never merge onto the torn
+ * tail; corruption inside the durable prefix is a storage fault. Log format and locking are private adapter detail (§5.10):
  * one process owns a directory through an adapter-private lock file naming
  * this process and this resolved path — a byte-for-byte fork carries only
  * a stale foreign claim and takes ownership cleanly, while a second
@@ -53,9 +50,17 @@ export class FileRecords implements RecordStore {
     await mkdir(dir, { recursive: true })
     const lockPath = await acquireLock(dir)
     const path = join(dir, "log.ndjson")
-    const text = await readFile(path, "utf8").catch(() => "")
+    const raw = await readFile(path).catch(() => Buffer.alloc(0))
+    // JSON escapes every control character, so the only newline bytes in
+    // the log are the line terminators: the durable prefix ends at the
+    // last one, and everything after it is a commit that never finished —
+    // dropped from replay AND truncated off the file, because an append
+    // handle opened over a torn tail would merge the next acked commit
+    // into it and brick every later open.
+    const durable = raw.lastIndexOf(0x0a) + 1
+    if (durable < raw.length) await truncate(path, durable)
     let model = StoreModel.empty()
-    const lines = text.split("\n")
+    const lines = raw.subarray(0, durable).toString("utf8").split("\n")
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i] ?? ""
       if (line.length === 0) continue
@@ -63,7 +68,6 @@ export class FileRecords implements RecordStore {
       try {
         parsed = JSON.parse(line) as JsonValue
       } catch {
-        if (i === lines.length - 1) break // torn final line: the commit never finished
         throw fault("storage_corrupt", { line: i })
       }
       const commit = decodeCommitLine(parsed, i)
@@ -82,22 +86,6 @@ export class FileRecords implements RecordStore {
     return this.model
   }
 
-  async getBlock(at: RecordSnapshot, id: BlockId): Promise<Block | undefined> {
-    return at.block(id)
-  }
-
-  async getRef(at: RecordSnapshot, name: RefName): Promise<RefState | undefined> {
-    return at.ref(name)
-  }
-
-  async getHead(at: RecordSnapshot, name: HeadName): Promise<HeadState | undefined> {
-    return at.head(name)
-  }
-
-  async *listHeads(at: RecordSnapshot): AsyncIterable<HeadState> {
-    yield* at.headsInNameOrder()
-  }
-
   commit(change: RecordCommit): Promise<void> {
     const turn = this.queue.then(async () => {
       if (this.broken !== undefined) throw fault(this.broken.code, this.broken.detail)
@@ -111,7 +99,7 @@ export class FileRecords implements RecordStore {
         // the memory model can no longer vouch for the disk. Poisoned,
         // not retried: a reopen replays the one truth.
         this.broken = fault("storage_failed", {
-          cause: String(error),
+          cause: errnoCode(error),
           mend: "the log write failed; reopen the store — the replay is the truth",
         }).fault
         throw fault(this.broken.code, this.broken.detail)
@@ -141,16 +129,17 @@ const acquireLock = async (dir: string): Promise<string> => {
     } catch {
       const held = await readFile(path, "utf8").catch(() => "")
       if (!lockIsStale(held, resolved)) {
+        // §5.10: layout stays private — the refusal names the live
+        // owner's pid, never the resolved path or the raw claim bytes.
         throw fault("storage_locked", {
-          dir: resolved,
-          held: held.slice(0, 200),
+          pid: (JSON.parse(held) as { pid: number }).pid,
           mend: "another process owns this records directory; stop it, or copy the directory and open the copy",
         })
       }
       await unlink(path).catch(() => undefined)
     }
   }
-  throw fault("storage_locked", { dir: resolved })
+  throw fault("storage_locked", { mend: "another process keeps reclaiming this records directory; stop it, or copy the directory and open the copy" })
 }
 
 const lockIsStale = (held: string, resolved: string): boolean => {
@@ -166,7 +155,7 @@ const lockIsStale = (held: string, resolved: string): boolean => {
 
 const encodeCommitLine = (commit: RecordCommit): string =>
   JSON.stringify({
-    blocks: commit.blocks.map((b) => ({ id: b.id, type: b.type, payload: b.payload, provenance: b.provenance, parents: b.parents })),
+    blocks: commit.blocks.map(blockEnvelope),
     applyRefs: commit.applyRefs,
     headChanges: commit.headChanges,
   }) + "\n"

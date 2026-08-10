@@ -6,7 +6,7 @@ import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
 import type { HeadName, RefName } from "./names.ts"
 import { decodeProcessId } from "./names.ts"
 import type { HeadState } from "./head.ts"
-import { isLawfulEpoch } from "./head.ts"
+import { HEAD_CLOSED, isLawfulEpoch } from "./head.ts"
 import type { RefState } from "./ref.ts"
 import { decodeRefRecord } from "./ref.ts"
 import { SYS_REF } from "./contracts.ts"
@@ -43,6 +43,28 @@ export type RecordCommit = Readonly<{
  * the adapter before the pure fold runs (§5.9). */
 export type BlobSizes = ReadonlyMap<string, number>
 
+/** §6.3: the CAS fence fault, minted only by the fold below — the shape
+ * is cross-layer protocol: `detail.head` names the lost Head,
+ * `detail.expected`/`detail.observed` carry `{ tip, epoch } | null`.
+ * Every matcher imports the code from here. */
+export const HEAD_FENCE_LOST = "head_fence_lost"
+
+/**
+ * The read surface a snapshot exposes (§5.4/§5.10): one complete commit
+ * boundary, read-only — no `apply`, no paths, handles or transactions.
+ * Only storage adapters hold the StoreModel behind it.
+ */
+export interface RecordSnapshot {
+  block(id: BlockId): Block | undefined
+  /** Every known BlockId — the enumeration behind §17 Priors 3. */
+  blockIds(): Iterable<BlockId>
+  ref(name: RefName): RefState | undefined
+  head(name: HeadName): HeadState | undefined
+  /** Captured HeadStates in canonical name order (§5.12) — boot and
+   * recovery read here; scheduling never rescans the store. */
+  headsInNameOrder(): readonly HeadState[]
+}
+
 /**
  * StoreModel — the one reading of §5: an immutable fold of commits. Block
  * append, Ref applications and Head changes succeed or fail as one atomic
@@ -52,7 +74,7 @@ export type BlobSizes = ReadonlyMap<string, number>
  * create no Head and mutate no Ref — those move only through
  * `headChanges` and `applyRefs` (§5.6, §5.5). There is no delete (§5.11).
  */
-export class StoreModel {
+export class StoreModel implements RecordSnapshot {
   private readonly blocks: ReadonlyMap<string, Block>
   private readonly refs: ReadonlyMap<string, RefState>
   private readonly appliedResults: ReadonlySet<string>
@@ -273,24 +295,29 @@ export class StoreModel {
         throw fault("head_name_reused", { head: change.name }) // §6.6: never reused, even after close
       }
       if (change.dequeued !== 0) throw fault("head_dequeue_invalid", { head: change.name, dequeued: change.dequeued })
-      return { name: change.name, tip: change.tip, epoch: change.epoch, status: change.status, inputQueue: [...change.enqueued] }
+      // §6.1: the persisted value is immutable past construction —
+      // frozen, so record-side immutability is enforced, not convention.
+      return Object.freeze({ name: change.name, tip: change.tip, epoch: change.epoch, status: change.status, inputQueue: Object.freeze([...change.enqueued]) })
     }
     if (current === undefined || current.tip !== change.expect.tip || current.epoch !== change.expect.epoch) {
-      throw fault("head_fence_lost", {
+      throw fault(HEAD_FENCE_LOST, {
         head: change.name,
         expected: change.expect,
         observed: current === undefined ? null : { tip: current.tip, epoch: current.epoch },
       }) // §6.3: a mismatch applies nothing
     }
+    if (current.status === "closed") {
+      throw fault(HEAD_CLOSED, { head: change.name }) // §6.6/§6.7: no advance, arrival or reopen past close — the name never returns
+    }
     if (change.dequeued < 0 || change.dequeued > current.inputQueue.length) {
       throw fault("head_dequeue_invalid", { head: change.name, dequeued: change.dequeued })
     }
-    return {
+    return Object.freeze({
       name: change.name,
       tip: change.tip,
       epoch: change.epoch,
       status: change.status,
-      inputQueue: [...current.inputQueue.slice(change.dequeued), ...change.enqueued],
-    }
+      inputQueue: Object.freeze([...current.inputQueue.slice(change.dequeued), ...change.enqueued]),
+    })
   }
 }

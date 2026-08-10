@@ -48,14 +48,42 @@ export type Redactor = Readonly<{
   bytes(value: Uint8Array): Uint8Array
 }>
 
-/** §11.16: pure JSON scrubs through one canonical text round-trip — an
- * unchanged text keeps the composed value. Every JSON-carrying door
- * uses this one idiom, so no door can invent a partial walk. */
+/** §11.16: pure JSON scrubs structurally — string values through the
+ * text scrub, a number whose canonical decimal text carries a needle
+ * replaced whole by the scrub of that text; an untouched value keeps
+ * its composed identity. Every JSON-carrying door uses this one walk,
+ * so no door can invent a partial one — and none may serialize then
+ * reparse, which a numeric secret inside a longer JSON number turns
+ * into a SyntaxError on content that faults every retry. */
 export const redactJson = <T>(redact: Redactor | undefined, value: T): T => {
   if (redact === undefined || redact.empty) return value
-  const text = JSON.stringify(value)
-  const scrubbed = redact.text(text)
-  return scrubbed === text ? value : (JSON.parse(scrubbed) as T)
+  return redactValue(redact, value) as T
+}
+
+const redactValue = (redact: Redactor, value: unknown): unknown => {
+  if (typeof value === "string") return redact.text(value)
+  if (typeof value === "number") {
+    const text = String(value)
+    const scrubbed = redact.text(text)
+    return scrubbed === text ? value : scrubbed
+  }
+  if (Array.isArray(value)) {
+    let out: unknown[] | undefined
+    for (let i = 0; i < value.length; i += 1) {
+      const next = redactValue(redact, value[i])
+      if (next !== value[i]) (out ??= [...value])[i] = next
+    }
+    return out ?? value
+  }
+  if (typeof value === "object" && value !== null) {
+    let out: { [key: string]: unknown } | undefined
+    for (const [key, entry] of Object.entries(value)) {
+      const next = redactValue(redact, entry)
+      if (next !== entry) (out ??= { ...(value as { [key: string]: unknown }) })[key] = next
+    }
+    return out ?? value
+  }
+  return value
 }
 
 /** §18.2: a composition secret a log record can hold but never render —

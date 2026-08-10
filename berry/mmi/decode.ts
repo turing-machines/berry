@@ -15,8 +15,6 @@ export type DecodedCall = Readonly<{
   /** §17 Priors 5: identical consecutive calls collapse into the first
    * carrying the count. */
   repeated: number
-  /** Enumerated charitable readings applied while assembling (§17 Priors). */
-  readings: readonly string[]
 }>
 
 export type DecodedPass = Readonly<{
@@ -32,13 +30,13 @@ export type DecodedPass = Readonly<{
  * commits decodable, and admission refuses it with a fault that teaches
  * (§14.6, §17 Priors 3) instead of the whole pass dying.
  */
-const assembleInput = (fragments: readonly string[]): Readonly<{ input: JsonValue; readings: readonly string[] }> => {
+const assembleInput = (fragments: readonly string[]): JsonValue => {
   const text = fragments.join("")
-  if (text.trim().length === 0) return { input: {}, readings: [] }
+  if (text.trim().length === 0) return {}
   try {
-    return { input: JSON.parse(text) as JsonValue, readings: [] }
+    return JSON.parse(text) as JsonValue
   } catch {
-    return { input: text, readings: ["input_not_json"] }
+    return text
   }
 }
 
@@ -87,13 +85,13 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
   for (const index of order) {
     const fragment = fragments.get(index)
     if (fragment === undefined) continue
-    const { input, readings } = assembleInput(fragment.parts)
+    const input = assembleInput(fragment.parts)
     const last = calls[calls.length - 1]
     if (last !== undefined && last.tool === fragment.tool && canonicalOf(last.input) === canonicalOf(input)) {
       calls[calls.length - 1] = { ...last, repeated: last.repeated + 1 } // §17 Priors 5
       continue
     }
-    calls.push({ tool: fragment.tool, input, repeated: 1, readings })
+    calls.push({ tool: fragment.tool, input, repeated: 1 })
   }
 
   return { text, calls, media, carry }

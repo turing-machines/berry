@@ -125,3 +125,22 @@ test("§11.4 stop escalates: TERM first, and a process that ignores it still ter
     await close()
   }
 })
+
+test("§11.4 the lifetime signal ends the child: an abort TERMs promptly and no orphan survives shutdown", async () => {
+  const { computer, close } = await rig()
+  try {
+    const controller = new AbortController()
+    const program = utf8Encode.encode("#!/bin/sh\nexec sleep 30\n")
+    const child = await computer.spawn(id, program, [], controller.signal)
+    const drained = drain(child.events(signal()))
+    const started = Date.now()
+    controller.abort() // ProcessManager.shutdown() speaks through this signal
+    const seen = await drained
+    const last = seen.at(-1)
+    assert.ok(last !== undefined && last.kind === "exit")
+    assert.equal(last.signal, "SIGTERM")
+    assert.ok(Date.now() - started < 2_000) // heard promptly, not after a leaked grace timer
+  } finally {
+    await close()
+  }
+})

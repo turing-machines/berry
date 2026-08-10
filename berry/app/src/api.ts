@@ -1,70 +1,13 @@
 /**
- * Client for the berry server (server/http.ts). Types mirror the wire
- * shapes the server emits; the app never invents machine state.
+ * Client for the berry server (server/http.ts). The wire shapes come
+ * from the one contract module (server/wire.ts) — type-only, erased at
+ * bundle time; the app never invents machine state and holds no mirror.
  */
-export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+import type { Activity, JsonValue, Notice, RecordPage, SendInput, UploadAnswer } from "../../server/wire"
+export type { Activity, ActivityState, BlockView, Fault, JsonValue, Notice, RecordPage, SendAttachment, SendInput, UploadAnswer } from "../../server/wire"
 
 export const isObject = (value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } =>
   typeof value === "object" && value !== null && !Array.isArray(value)
-
-export type BlockView = Readonly<{
-  id: string
-  type: string
-  payload: JsonValue
-  provenance: Readonly<{ kind: string; data: JsonValue }>
-}>
-
-/** GET /record — the head's first-parent chain plus every block the
- * chain references (landings resolve through `referenced`). */
-export type RecordPage = Readonly<{
-  head: string
-  status: string
-  queued: number
-  record: readonly BlockView[]
-  referenced: Readonly<{ [id: string]: BlockView }>
-}>
-
-export type Fault = Readonly<{ code: string; detail?: JsonValue }>
-
-/** GET /activity — the machine's runtime activity register (§10.7): the
- * SSOT the surface mirrors, never derived from event history alone.
- * A `state` notice restates it whole, sans the streaming text — the
- * reader replaces, never merges, so no field can go stale. */
-export type ActivityState = Readonly<{
-  busy: boolean
-  phase: "generating" | "reasoning" | "tool" | "retrying" | "idle"
-  reasoningVolume: number
-  callBytes: number
-  /** §10.13: the runtime fault still governing the head — what a
-   * retrying pass climbs from, or model_stalled on a rested head. */
-  fault: Fault | null
-  retryDelayMs: number | null
-}>
-
-export type Activity = ActivityState & Readonly<{ text: string }>
-
-/** GET /events — the observation channel notices (§10.6). */
-export type Notice =
-  | Readonly<{ kind: "state"; head: string; state: ActivityState }>
-  | Readonly<{ kind: "delta"; head: string; text: string }>
-  | Readonly<{ kind: "settled"; head: string; tip: string }>
-  | Readonly<{ kind: "fault"; head: string; fault: Fault }>
-
-/** POST /blob — what the machine now holds: the byte address, the
- * declared type and the verified size; bytes that decode as a closure
- * bundle carry that reading too (pure detection, nothing lands). */
-export type UploadAnswer = Readonly<{
-  blob: string
-  mediaType: string
-  size: number
-  closure?: Readonly<{ blocks: number; roots: readonly string[] }>
-}>
-
-/** One declared attachment on a send — every field comes from the
- * upload's own answer, the name from the picked file. */
-export type SendAttachment = Readonly<{ blob: string; mediaType: string; size: number; name?: string }>
-
-export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAttachment[] }>
 
 /** §14.10: a refusal teaches — surface the fault's own code and mend,
  * never a bare status the user must go hunt. */
@@ -99,14 +42,6 @@ export class BerryApi {
     return this.json(`/activity?head=${encodeURIComponent(head)}`)
   }
 
-  heads(): Promise<Readonly<{ heads: readonly Readonly<{ name: string; status: string; queued: number }>[] }>> {
-    return this.json("/heads")
-  }
-
-  block(id: string): Promise<BlockView> {
-    return this.json(`/block?block=${encodeURIComponent(id)}`)
-  }
-
   /** One send: text, attachments or both — the door composes the message
    * and its descriptors; a refusal surfaces its own teaching. */
   async send(head: string, input: SendInput): Promise<Readonly<{ block: string }>> {
@@ -115,11 +50,6 @@ export class BerryApi {
     if (!response.ok) throw new Error(faultText(body, `/send -> ${response.status}`))
     if (body === null || !isObject(body) || typeof body["block"] !== "string") throw new Error("/send -> malformed answer")
     return { block: body["block"] }
-  }
-
-  /** §12.2: a user act — one JSON part naming the source block. */
-  act(head: string, screen: string, event: JsonValue): Promise<Readonly<{ block: string }>> {
-    return this.json("/send", { method: "POST", body: JSON.stringify({ head, screen, event }) })
   }
 
   interrupt(head: string): Promise<Readonly<{ head: string }>> {

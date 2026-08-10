@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { CODEC } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
 import { FileBlobs } from "../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../adapters/storage/file-records.ts"
 import { OpenAiChat } from "../adapters/model/openai/chat.ts"
@@ -24,7 +25,9 @@ import { startHttp } from "../server/http.ts"
  * is portable graph state.
  *
  * Environment: BERRY_DIR (seed/ and .berry/ live under it), BERRY_MODEL,
- * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT.
+ * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT,
+ * BERRY_ORIGINS (extra browser origins the HTTP door grants), LOG,
+ * LOG_FORMAT.
  */
 export const run = async (): Promise<void> => {
   const dir = process.env["BERRY_DIR"] ?? "."
@@ -58,6 +61,20 @@ export const run = async (): Promise<void> => {
   await boot(records, await loadSeedImage(join(dir, "seed")))
   berryLog.info("booted", { dir })
 
+  // §19.3: the fixed operational limits — every knob the machine runs
+  // under is named in this one block; in-machine fallbacks exist only
+  // for directly constructed test parts.
+  const limits = {
+    toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
+    passCallLimit: 16, // §17 Priors 5: overflow lands as one inert record
+    walls: { silenceMs: 60_000, progressMs: 180_000 }, // §10.11: two walls, two owners
+    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length }, // §9.9
+    mediaBudgetBytes: 20 * 1024 * 1024, // §10.5: one materialized media unit's ceiling
+    baseDelayMs: 1000, // §10.13: the failure ladder's base silent delay
+    graceMs: 2000, // §11.4: the stop sequence's grace before escalation
+  }
+  const { graceMs, ...machineLimits } = limits
+
   // §11.3: the host Computer operates inside a configured workspace;
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
   let machine: Machine
@@ -66,6 +83,7 @@ export const run = async (): Promise<void> => {
     blobs,
     computer: new HostComputer({ workspace: join(dir, ".berry", "workspace") }), // everything machine-lived stays under .berry
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
+    graceMs,
     wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block
@@ -78,14 +96,11 @@ export const run = async (): Promise<void> => {
         ? new OpenRouterChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openrouter") })
         : new OpenAiChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openai") }),
     config: { model: { provider, model } },
+    providers: [provider], // §10.18: model/config selects among this provider's models
     table,
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
     manager,
-    toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
-    passCallLimit: 16, // §17 Priors 5: overflow lands as one inert record
-    walls: { silenceMs: 60_000, progressMs: 180_000 },
-    budget: { max: 400_000, sizeOf: (block) => CODEC.text(block.payload).length },
-    baseDelayMs: 1000,
+    ...machineLimits,
     log: hub.channel("machine.step"),
     schedulerLog: hub.channel("machine.scheduler"),
     redact: redactor, // §11.16: no ModelContext carries a secret value
@@ -94,12 +109,14 @@ export const run = async (): Promise<void> => {
 
   const port = Number(process.env["PORT"] ?? 4400)
   const origins = process.env["BERRY_ORIGINS"]
+  // §12.2: the door's scrub rides with Machine's ingress (machine/ingress.ts)
+  // through the redactor the Machine already holds — the HTTP surface is
+  // transport only.
   const http = await startHttp({
     records,
     blobs,
     machine,
     port,
-    redact: redactor, // §12.2: scrubbed at the door
     ...(origins === undefined ? {} : { allowedOrigins: origins.split(",") }),
     log: hub.channel("server.http"),
   })

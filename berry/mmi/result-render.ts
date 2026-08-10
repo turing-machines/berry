@@ -3,6 +3,8 @@ import { isJsonObject } from "../core/json.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
+import { bindingKeyFrom, isSystoolName } from "../core/names.ts"
+import { classifyKey } from "../core/binding-view.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -103,6 +105,16 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
     return { type: "process", event: decodeProcessRecord(block.payload).event }
   }
   return { type: block.type }
+}
+
+/** A stored key that is no lawful BindingKey classifies as nothing —
+ * the enrichment simply stays silent, never throws over an ack. */
+const classifyOrInert = (key: string): ReturnType<typeof classifyKey> | undefined => {
+  try {
+    return classifyKey(bindingKeyFrom(key))
+  } catch {
+    return undefined
+  }
 }
 
 const compactReference = (read: BlockReader, id: BlockId): Readonly<{ [key: string]: JsonValue }> => {
@@ -273,18 +285,19 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     // bound its tool lawfully, then narrated "running it via tools/…"
     // while raw-launching the program: the echo never said the binding
     // became a callable tool. The reserved sys_* namespace never earns
-    // the claim (§14.1).
+    // the claim (§14.1). One predicate: the §9.5 key classifier.
     const key = value["key"]
+    const keyClass = typeof key === "string" ? classifyOrInert(key) : undefined
     if (
-      typeof key === "string" &&
-      key.startsWith("tools/") &&
-      !key.startsWith("tools/sys_") &&
+      keyClass !== undefined &&
+      keyClass.kind === "tool" &&
+      !isSystoolName(keyClass.tool) &&
       isJsonObject(value["value"]) &&
       address !== undefined
     ) {
       enriched = {
         ...enriched,
-        projects: `the callable tool ${key.slice("tools/".length)} from the next pass — a call's input JSON arrives on the program's stdin`,
+        projects: `the callable tool ${keyClass.tool} from the next pass — a call's input JSON arrives on the program's stdin`,
       }
     }
     return enriched
@@ -326,11 +339,12 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
       }
     }
     if (typeof enriched["process"] === "string") {
-      // §15.9: the launch ack states the delivery contract — the success
-      // is the launch alone. A live machine read a bare `process` ack,
-      // believed the output lived at that handle, and hunted it with
+      // §15.9/§11.12: the ack states the delivery contract AND the leash's
+      // ending gesture. A live machine read a bare `process` ack, believed
+      // the output lived at that handle, and hunted it with
       // `block://<process-id>` reads; the invisible state says itself now.
-      enriched["delivery"] = "the success is the launch alone; output and exit arrive on this head as queued input in later passes — nothing returns in this result"
+      enriched["delivery"] =
+        "the success is the launch alone; records keep landing on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result"
     }
     if (typeof enriched["written"] === "number" && decoded?.role === "tool_call" && decoded.targets !== null) {
       const source = decoded.targets["address"]

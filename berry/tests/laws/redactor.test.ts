@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { redactJson } from "../../ports/log.ts"
 import { buildRedactor } from "../../composition/redactor.ts"
 
 const utf8 = new TextEncoder()
@@ -39,6 +40,24 @@ test("§18.2 a short value is noise, not a secret; an empty environment skips ev
 test("§18.2 a value containing another scrubs whole — longer values first", () => {
   const redactor = buildRedactor({ SHORT_KEY: "abcdefgh", LONG_KEY: `xx-abcdefgh-yy` })
   assert.equal(redactor.text("xx-abcdefgh-yy"), "[LONG_KEY: 14 chars redacted]")
+})
+
+test("§11.16 redactJson walks the structure: a numeric secret inside a JSON number becomes the mark, the value never reparses broken", () => {
+  const redactor = buildRedactor({ NUMERIC_API_KEY: "271828182845" })
+  const value = {
+    exact: 271828182845, // the secret's digits as one JSON number
+    embedded: 99271828182845, // and inside a longer one — the serialize-then-reparse SyntaxError case
+    note: "key 271828182845 in text",
+    clean: [7, "plain"],
+  }
+  const scrubbed = redactJson(redactor, value)
+  assert.equal(scrubbed.exact, "[NUMERIC_API_KEY: 12 chars redacted]") // the whole number replaced by the mark
+  assert.equal(scrubbed.embedded, "99[NUMERIC_API_KEY: 12 chars redacted]")
+  assert.equal(scrubbed.note, "key [NUMERIC_API_KEY: 12 chars redacted] in text") // a string-embedded secret scrubs as before
+  assert.deepEqual(scrubbed.clean, [7, "plain"]) // structure preserved around the marks
+  // an untouched value keeps its composed identity — no walk invents a copy
+  const clear = { amount: 42, note: "nothing secret" }
+  assert.equal(redactJson(redactor, clear), clear)
 })
 
 test("§18.2/§11.16 a value with JSON-escaped characters scrubs inside JSON text — the doors carry JSON, not raw bytes", () => {

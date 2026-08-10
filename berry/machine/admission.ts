@@ -7,14 +7,17 @@ import type { BlockId } from "../core/codec.ts"
 import { readDigestText } from "../core/codec.ts"
 import type { ToolName } from "../core/names.ts"
 import { bindingKeyFrom, headNameFrom, isSystoolName, processIdFrom, refNameFrom } from "../core/names.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { BlockAddress } from "../core/address.ts"
 import type { BindingKey } from "../core/names.ts"
 import type { BindingValue } from "../core/binding.ts"
+import { BINDING_RECORD_INVALID, checkBindingShape } from "../core/binding.ts"
 import type { ToolTargets } from "../core/message.ts"
-import { classifyKey } from "../core/binding-view.ts"
+import { classifyKey, TOOLS_NAMESPACE } from "../core/binding-view.ts"
+import { SYS_BIND, SYS_REF } from "../core/contracts.ts"
 import type { ModelConfig } from "../ports/model.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
-import { SYSTOOL_CONTRACTS } from "./systool-table.ts"
+import { SYS_CLOSE, SYS_READ, SYS_RUN, SYS_SEND, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
 import type { StepView } from "./step-view.ts"
 
 /**
@@ -23,11 +26,16 @@ import type { StepView } from "./step-view.ts"
  * contract pinning nothing; partial targets are forbidden. A decodable
  * but inadmissible call commits with `targets: null` and its exact
  * admission fault, so this function never throws — it answers.
- * `readings` lists the enumerated charitable readings that applied
- * (§17 Priors 1: the ack states the canonical reading).
+ * §17 Priors 1 is satisfied by the ack echoing the canonical record.
  */
 export type AdmittedCall =
-  | Readonly<{ targets: ToolTargets; readings: readonly string[] }>
+  | Readonly<{
+      targets: ToolTargets
+      /** §14.7: the same-output barriers whose predictions this call's
+       * resolution consumed — a failed one terminalizes this call
+       * without execution. */
+      dependsOn?: readonly BlockId[]
+    }>
   | Readonly<{ targets: null; fault: Fault }>
 
 /**
@@ -37,25 +45,18 @@ export type AdmittedCall =
  * and the refusal teaches a mend computed from the observed shape
  * (§17 Priors 3). A hash pin never heals a typo (§17 Priors 4).
  */
-export const readAddressInput = (
-  value: JsonValue,
-  path: string,
-  unwrapped = false,
-): Readonly<{ address: BlockAddress; readings: readonly string[] }> => {
+export const readAddressInput = (value: JsonValue, path: string, unwrapped = false): BlockAddress => {
   if (typeof value === "string") {
     const digest = readDigestText(value)
     if (digest !== undefined) {
-      return {
-        address: { block: digest.text as BlockId },
-        readings: digest.restored ? ["digest_tag_restored"] : [],
-      }
+      return { block: digest.text as BlockId }
     }
     // §17 Priors 2: a bare name reads as { ref } — the two shapes cannot
     // collide (a digest is sha256-tagged or 64 hex; a path name is
     // neither), so the plain string is the simplest lawful address and
     // the object forms become the exception, not the requirement.
     try {
-      return { address: { ref: refNameFrom(value) }, readings: ["bare_name_read_as_ref"] }
+      return { ref: refNameFrom(value) }
     } catch {
       // §17 Priors 2 (this tape): a JSON-encoded address inside a string
       // husk IS the address — a live machine sent address: "{\"ref\":\"code/x\"}"
@@ -65,8 +66,7 @@ export const readAddressInput = (
       const husk = decodeJsonHusk(value)
       if (husk !== undefined) {
         try {
-          const inner = readAddressInput(husk, path, unwrapped)
-          return { address: inner.address, readings: ["json_husk_decoded", ...inner.readings] }
+          return readAddressInput(husk, path, unwrapped)
         } catch {
           // the decoded value names no address either — refuse the string
         }
@@ -81,21 +81,17 @@ export const readAddressInput = (
   if (isJsonObject(value)) {
     const keys = Object.keys(value)
     if (!unwrapped && keys.length === 1 && keys[0] === "address" && value["address"] !== undefined) {
-      const inner = readAddressInput(value["address"] as JsonValue, `${path}.address`, true)
-      return { address: inner.address, readings: ["husk_unwrapped", ...inner.readings] }
+      return readAddressInput(value["address"] as JsonValue, `${path}.address`, true)
     }
     if (keys.length === 1 && keys[0] === "block" && typeof value["block"] === "string") {
       const digest = readDigestText(value["block"])
       if (digest !== undefined) {
-        return {
-          address: { block: digest.text as BlockId },
-          readings: digest.restored ? ["digest_tag_restored"] : [],
-        }
+        return { block: digest.text as BlockId }
       }
       throw fault("address_invalid", { path: `${path}.block`, observed: value["block"].slice(0, 80), mend: "a block pin is sha256:<64 lowercase hex>; a hash pin never heals a typo" })
     }
     if (keys.length === 1 && keys[0] === "ref" && typeof value["ref"] === "string") {
-      return { address: { ref: refNameFrom(value["ref"]) }, readings: [] }
+      return { ref: refNameFrom(value["ref"]) }
     }
   }
   throw fault("address_invalid", {
@@ -131,8 +127,7 @@ const looksLikeAddress = (value: JsonValue): boolean => {
  */
 export const readBindingInput = (
   raw: Readonly<{ [key: string]: JsonValue }>,
-): Readonly<{ key: BindingKey; value?: BindingValue | null; address?: JsonValue; readings: readonly string[] }> => {
-  const readings: string[] = []
+): Readonly<{ key: BindingKey; value?: BindingValue | null; address?: JsonValue }> => {
   // §17 Priors 2: sibling fields folded into the `address` object unfold
   // to their canonical place, an outer copy winning — `address: { ref,
   // key, value }` reads as the sibling shape with `address` reduced to
@@ -147,7 +142,6 @@ export const readBindingInput = (
     if (raw["key"] === undefined && innerKey !== undefined) unfolded["key"] = innerKey
     if (raw["value"] === undefined && innerValue !== undefined) unfolded["value"] = innerValue
     input = unfolded
-    readings.push("address_siblings_unfolded")
   }
   const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
   let address = input["address"]
@@ -166,7 +160,6 @@ export const readBindingInput = (
         const parsed = JSON.parse(value) as JsonValue
         if (isJsonObject(parsed)) {
           value = parsed
-          readings.push("value_json_unhusked")
         }
       } catch {
         // not a husk — the string stays itself, refused by shape below
@@ -176,7 +169,6 @@ export const readBindingInput = (
   if (address === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
     address = value // §17 Priors 2: a value-embedded address on a reserved key lifts to address
     value = undefined
-    readings.push("value_lifted_to_address")
   }
   // §17 Priors 2 (this tape): a descriptor carrying its address INSIDE —
   // value: { description, input, address } — reads to the canonical
@@ -190,22 +182,18 @@ export const readBindingInput = (
       const { address: _dropped, ...rest } = value
       if (address === undefined) address = inner
       value = rest as BindingValue
-      readings.push("descriptor_address_lifted")
     }
   }
-  if (value === null && address !== undefined) {
-    throw fault("binding_record_invalid", { expected: "no address beside value: null", observed: Object.keys(input).sort() }) // §9.1
-  }
-  if (value === undefined && address === undefined) {
-    throw fault("binding_record_invalid", { expected: "a value, an address, or value: null", observed: Object.keys(input).sort() }) // §9.1
-  }
-  if (value === null) return { key, value: null, readings }
+  // §9.1: the shape law is the fold's own — one statement in core,
+  // consulted by the reader and this write door alike.
+  checkBindingShape(value, address !== undefined, Object.keys(input).sort())
+  if (value === null) return { key, value: null }
   if (value !== undefined) {
-    const canonical = canonicalToolValue(key, value as BindingValue, readings)
-    if (address !== undefined) return { key, value: canonical, address, readings }
-    return { key, value: canonical, readings }
+    const canonical = canonicalToolValue(key, value as BindingValue)
+    if (address !== undefined) return { key, value: canonical, address }
+    return { key, value: canonical }
   }
-  return { key, address: address as JsonValue, readings }
+  return { key, address: address as JsonValue }
 }
 
 /**
@@ -217,7 +205,7 @@ export const readBindingInput = (
  * and projection carried the garbage to the provider on every later
  * pass. Inert keys never reinterpret (§9.5).
  */
-const canonicalToolValue = (key: BindingKey, value: BindingValue, readings: string[]): BindingValue => {
+const canonicalToolValue = (key: BindingKey, value: BindingValue): BindingValue => {
   const keyClass = classifyKey(key)
   if (keyClass.kind !== "tool" || !isJsonObject(value)) return value
   // §17 Priors 2 at the write: a descriptor `name` equal to the derived
@@ -236,14 +224,12 @@ const canonicalToolValue = (key: BindingKey, value: BindingValue, readings: stri
     }
     const { name: _dropped, ...rest } = value
     canonical = rest
-    readings.push("descriptor_name_dropped")
   }
   if (canonical["input"] === undefined) return canonical as BindingValue
   const read = readToolInputSchema(canonical["input"] as JsonValue)
   if (read.defects.length > 0) {
     throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND })
   }
-  readings.push(...read.readings)
   return read.readings.length === 0 ? (canonical as BindingValue) : ({ ...canonical, input: read.schema } as BindingValue)
 }
 
@@ -277,9 +263,15 @@ export const readLawfulBinding = (
  * the mend. The rival — accept the write, fault at projection — acked
  * "ok" over a tool that runs nothing on one live tape, and over a
  * `prefix` that stalled every later pass on another. Inert keys never
- * validate (§9.5).
+ * validate (§9.5). `providers` carries the composition-admitted provider
+ * names (§10.18); absent means unfenced.
  */
-const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefined, address: JsonValue | undefined): void => {
+const admitBindingShape = (
+  key: BindingKey,
+  value: BindingValue | null | undefined,
+  address: JsonValue | undefined,
+  providers?: readonly string[],
+): void => {
   const keyClass = classifyKey(key)
   if (keyClass.kind === "tool-malformed") {
     throw fault("tool_binding_invalid", {
@@ -339,12 +331,25 @@ const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefin
         mend: "send the config object as value and drop address",
       })
     }
-    if (readModelConfigValue(value) === undefined) {
+    const read = readModelConfigValue(value)
+    if (read === undefined) {
       throw fault("model_config_invalid", {
         key,
         observed: isJsonObject(value) ? Object.keys(value).sort() : typeof value,
         expected: '{ model: { provider: string, model: string }, params?: object }',
         mend: "re-send with model.provider and model.model as strings",
+      })
+    }
+    // §10.18: the binding selects among the composed provider's models —
+    // any {provider, model} once reached the wired adapter with its
+    // credentials; a foreign provider refuses at the write, naming the
+    // admitted ones (§14.10).
+    if (providers !== undefined && !providers.includes(read.model.provider)) {
+      throw fault("model_provider_unadmitted", {
+        key,
+        observed: read.model.provider,
+        admitted: [...providers],
+        mend: `composition wired ${providers.join(", ")} — select one of its models, or recompose the machine with the provider you need`,
       })
     }
   }
@@ -424,11 +429,16 @@ const TOOL_BIND_EXAMPLE = {
   address: "code/<name>",
 }
 
+/** The Machine facts admission consults beyond the StepView (§10.18):
+ * the composition-admitted provider names; absent means unfenced. */
+export type AdmissionFacts = Readonly<{ providers?: readonly string[] }>
+
 type Admit = (
   view: StepView,
   input: Readonly<{ [key: string]: JsonValue }>,
   assistant: BlockId | undefined,
-) => Readonly<{ targets: ToolTargets; readings: readonly string[] }>
+  facts: AdmissionFacts,
+) => Readonly<{ targets: ToolTargets }>
 
 /** §15.2: the omitted-`address` default — the same-Step `assistant` block —
  * pins by one standing rule (`sys_ref`, `sys_send`, `sys_stdin`,
@@ -442,39 +452,30 @@ const defaultAssistant = (assistant: BlockId | undefined): BlockAddress => {
   return { block: assistant }
 }
 
-const resolveAddress = (
-  view: StepView,
-  value: JsonValue,
-  readings: string[],
-): BlockId => {
-  const read = readAddressInput(value, "$.address")
-  readings.push(...read.readings)
-  return view.resolveAddress(read.address)
-}
+const resolveAddress = (view: StepView, value: JsonValue, path = "$.address"): BlockId =>
+  view.resolveAddress(readAddressInput(value, path))
 
 const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
-  sys_read: (view, input) => {
+  [SYS_READ]: (view, input) => {
     if (input["address"] === undefined) throw fault("address_missing", { path: "$.address", expected: "sys_read reads exactly one block" })
-    const readings: string[] = []
-    return { targets: { address: resolveAddress(view, input["address"], readings) }, readings }
+    return { targets: { address: resolveAddress(view, input["address"]) } }
   },
 
-  sys_ref: (view, input, assistant) => {
+  [SYS_REF]: (view, input, assistant) => {
     const name = refNameFrom(typeof input["name"] === "string" ? input["name"] : "")
-    const readings: string[] = []
     if (input["address"] === null) {
       view.overlayRef(name, null) // §14.7: the overlay predicts the clear
-      return { targets: {}, readings }
+      return { targets: {} }
     }
     const target =
       input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAddress(view, input["address"], readings)
+        : resolveAddress(view, input["address"])
     view.overlayRef(name, target) // §14.7: later same-output calls resolve
-    return { targets: { address: target }, readings }
+    return { targets: { address: target } }
   },
 
-  sys_bind: (view, input) => {
+  [SYS_BIND]: (view, input, _assistant, facts) => {
     let read: ReturnType<typeof readBindingInput>
     try {
       read = readBindingInput(input)
@@ -483,7 +484,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       // generic §9.1 shape check fires first — a bare {key} taught
       // nothing on a live tape and the model went dark instead of
       // rebinding.
-      if (isFault(error) && error.fault.code === "binding_record_invalid" && typeof input["key"] === "string" && input["key"].startsWith("tools/")) {
+      if (isFault(error) && error.fault.code === BINDING_RECORD_INVALID && typeof input["key"] === "string" && input["key"].startsWith(TOOLS_NAMESPACE)) {
         if (input["value"] === null && input["address"] !== undefined) {
           throw fault("tool_binding_invalid", {
             key: input["key"],
@@ -496,20 +497,16 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       }
       throw error
     }
-    admitBindingShape(read.key, read.value, read.address)
-    const readings = [...read.readings]
-    if (read.address === undefined) return { targets: {}, readings }
-    return { targets: { address: resolveAddress(view, read.address, readings) }, readings }
+    admitBindingShape(read.key, read.value, read.address, facts.providers)
+    if (read.address === undefined) return { targets: {} }
+    return { targets: { address: resolveAddress(view, read.address) } }
   },
 
-  sys_run: (view, input) => {
+  [SYS_RUN]: (view, input) => {
     if (input["address"] === undefined) throw fault("address_missing", { path: "$.address", expected: "sys_run needs its entry block" })
-    const readings: string[] = []
-    const targets: { [field: string]: BlockId } = { address: resolveAddress(view, input["address"], readings) }
+    const targets: { [field: string]: BlockId } = { address: resolveAddress(view, input["address"]) }
     if (input["input"] !== undefined) {
-      const read = readAddressInput(input["input"], "$.input")
-      readings.push(...read.readings)
-      targets["input"] = view.resolveAddress(read.address)
+      targets["input"] = resolveAddress(view, input["input"], "$.input")
     }
     if (input["name"] !== undefined) {
       const name = headNameFrom(typeof input["name"] === "string" ? input["name"] : "")
@@ -518,63 +515,60 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       }
       view.reserveHead(name) // §14.7
     }
-    return { targets, readings }
+    return { targets }
   },
 
-  sys_spawn: (view, input, assistant) => {
+  [SYS_SPAWN]: (view, input, assistant) => {
     const args = input["args"]
     if (args !== undefined && (!Array.isArray(args) || args.some((a) => typeof a !== "string"))) {
       throw fault("spawn_args_invalid", { expected: "args: string[]", observed: typeof args })
     }
-    const readings: string[] = []
     // §15.2: the omitted-address default — a model that wants to run the
     // one-liner it just wrote reaches for a shell that does not exist;
     // its own #! message IS the program, pinned by the standing rule.
     const target =
       input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAddress(view, input["address"], readings)
-    return { targets: { address: target }, readings }
+        : resolveAddress(view, input["address"])
+    return { targets: { address: target } }
   },
 
-  sys_send: (view, input, assistant) => {
+  [SYS_SEND]: (view, input, assistant) => {
     const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
     const target = view.headFor(to)
-    if (target === undefined) throw fault("head_unknown", { head: to })
+    if (target === undefined) throw fault(HEAD_UNKNOWN, { head: to })
     if (target.kind === "committed" && target.state.status !== "open") {
-      throw fault("head_closed", { head: to }) // §7.1: input is never silently dropped
+      throw fault(HEAD_CLOSED, { head: to }) // §7.1: input is never silently dropped
     }
-    const readings: string[] = []
     const block =
       input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAddress(view, input["address"], readings)
-    return { targets: { address: block }, readings }
+        : resolveAddress(view, input["address"])
+    return { targets: { address: block } }
   },
 
-  sys_stdin: (view, input, assistant) => {
+  [SYS_STDIN]: (view, input, assistant) => {
     processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
-    const readings: string[] = []
     const block =
       input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAddress(view, input["address"], readings)
-    return { targets: { address: block }, readings }
+        : resolveAddress(view, input["address"])
+    return { targets: { address: block } }
   },
 
-  sys_close: (view, input) => {
+  [SYS_CLOSE]: (view, input) => {
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
     const target = view.headFor(head)
-    if (target === undefined) throw fault("head_unknown", { head })
+    if (target === undefined) throw fault(HEAD_UNKNOWN, { head })
     if (target.kind === "committed" && target.state.status !== "open") {
-      throw fault("head_closed", { head })
+      throw fault(HEAD_CLOSED, { head })
     }
-    return { targets: {}, readings: [] }
+    return { targets: {} }
   },
 
-  sys_stop: (_view, input) => {
+  [SYS_STOP]: (_view, input) => {
     processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
-    return { targets: {}, readings: [] }
+    return { targets: {} }
   },
 }
 
@@ -593,11 +587,13 @@ export const admitUserCall = (
   route: (implementation: BlockId) => "model" | "computer",
 ): AdmittedCall => {
   try {
+    view.beginAdmission()
     const implementation = view.resolveAddress(address)
     if (route(implementation) === "computer" && !computerGranted) {
       return { targets: null, fault: { code: "tool_route_ungranted", detail: { route: "computer" } } }
     }
-    return { targets: { implementation }, readings: [] }
+    const dependsOn = view.consumedBarriers()
+    return dependsOn.length === 0 ? { targets: { implementation } } : { targets: { implementation }, dependsOn }
   } catch (error) {
     return { targets: null, fault: asFault(error, "admission_failed") }
   }
@@ -610,11 +606,17 @@ const CONTRACT_PINS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   SYSTOOL_CONTRACTS.map((c) => [c.name as string, new Set(c.pins)]),
 )
 
+/** §17.3: the construction-time coherence fact — a granted contract
+ * without its admitter would project a tool whose every call settles
+ * `tool_unknown`; Step refuses composition on it. */
+export const hasAdmitter = (tool: ToolName): boolean => ADMITTERS[tool as string] !== undefined
+
 export const admitSystoolCall = (
   view: StepView,
   tool: ToolName,
   input: JsonValue,
   assistant: BlockId | undefined,
+  facts: AdmissionFacts = {},
 ): AdmittedCall => {
   const admit = ADMITTERS[tool]
   if (admit === undefined) {
@@ -624,7 +626,8 @@ export const admitSystoolCall = (
     return { targets: null, fault: { code: "tool_input_invalid", detail: { expected: "a JSON object", observed: typeof input } } }
   }
   try {
-    const admitted = admit(view, input, assistant)
+    view.beginAdmission()
+    const admitted = admit(view, input, assistant, facts)
     if (admitted.targets !== null) {
       const pins = CONTRACT_PINS.get(tool as string)
       for (const field of Object.keys(admitted.targets)) {
@@ -633,7 +636,8 @@ export const admitSystoolCall = (
         }
       }
     }
-    return admitted
+    const dependsOn = view.consumedBarriers()
+    return dependsOn.length === 0 ? admitted : { ...admitted, dependsOn } // §14.7
   } catch (error) {
     return { targets: null, fault: asFault(error, "admission_failed") } // §14.6: inadmissible commits with its exact fault
   }

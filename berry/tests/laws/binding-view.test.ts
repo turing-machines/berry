@@ -68,6 +68,42 @@ test("§9.5 recognized keys and the inert rest", () => {
   }
 })
 
+test("§9.2 fold equivalence: random interleavings of set, shadow and clear fold to the reference view; merge parents import nothing", () => {
+  // deterministic PRNG so the witness replays byte-identically
+  let seed = 0x5eed01
+  const rand = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return seed / 0x7fffffff
+  }
+  for (let round = 0; round < 25; round += 1) {
+    const { add, bind, reader } = rig()
+    const keys = ["memory/a", "memory/b", "prefix/c", "notes/d"]
+    // the reference fold: a plain map replayed in chain order
+    const reference = new Map<string, number>()
+    let tip = add({ role: "user", parts: [] }, []).id
+    // a side fragment merged in along the way must import nothing
+    const side = bind(add({ role: "user", parts: [] }, []).id, { key: "memory/foreign", value: "imported" })
+    for (let i = 0; i < 30; i += 1) {
+      const key = keys[Math.floor(rand() * keys.length)] as string
+      if (rand() < 0.25) {
+        tip = bind(tip, { key, value: null }).id
+        reference.delete(key)
+      } else {
+        const value = Math.floor(rand() * 100)
+        tip = bind(tip, { key, value }).id
+        reference.set(key, value)
+      }
+      if (rand() < 0.15) {
+        tip = add({ role: "assistant", parts: [] }, [tip, side.id]).id // a merge: parents[1] carries the foreign fragment
+      }
+    }
+    const view = foldBindingView(reader, tip)
+    assert.equal(view.get(bindingKeyFrom("memory/foreign")), undefined) // merge parents import nothing
+    const folded = new Map([...view].map(([key, binding]) => [key as string, binding.value]))
+    assert.deepEqual(folded, reference)
+  }
+})
+
 test("§9.7 canonical key byte order, never insertion order", () => {
   const { add, bind, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])

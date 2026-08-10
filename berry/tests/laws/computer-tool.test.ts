@@ -143,10 +143,6 @@ const rig = async (
   const commits: RecordCommit[] = []
   const records: RecordStore = {
     snapshot: () => inner.snapshot(),
-    getBlock: (at, id) => inner.getBlock(at, id),
-    getRef: (at, name) => inner.getRef(at, name),
-    getHead: (at, name) => inner.getHead(at, name),
-    listHeads: (at) => inner.listHeads(at),
     commit: (change) => {
       commits.push(change)
       return inner.commit(change)
@@ -164,7 +160,7 @@ const rig = async (
     { address: implementation.id },
     { key: "tools/run", value: descriptor, address: { block: implementation.id } },
   )
-  const state = await records.getHead(await records.snapshot(), main)
+  const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   await records.commit({ blocks: [pair.call, pair.result], applyRefs: [], headChanges: [new Head(state).advance(pair.tip, 0)] })
 
@@ -190,25 +186,25 @@ const rig = async (
   })
   const enqueueUser = async (t: string) => {
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
-    const s = await records.getHead(await records.snapshot(), main)
+    const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
     await records.commit({ blocks: [block], applyRefs: [], headChanges: [new Head(s).enqueue([block.id])] })
   }
   const lastResult = async () => {
     const at = await records.snapshot()
-    const s = await records.getHead(at, main)
+    const s = at.head(main)
     assert.ok(s !== undefined)
     const block = at.block(s.tip)
     assert.ok(block !== undefined)
     return { block, message: decodeMessage(block.payload) }
   }
   const queue = async (): Promise<readonly BlockId[]> => {
-    const s = await records.getHead(await records.snapshot(), main)
+    const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
     return s.inputQueue
   }
   const payloadOf = async (id: BlockId): Promise<JsonValue> => {
-    const block = await records.getBlock(await records.snapshot(), id)
+    const block = (await records.snapshot()).block(id)
     assert.ok(block !== undefined)
     return block.payload
   }

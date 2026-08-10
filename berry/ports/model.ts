@@ -16,17 +16,11 @@ export type ModelRef = Readonly<{ provider: string; model: string }>
 
 export type ModelConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
 
-/** §10.5: do the declared modalities accept these bytes as model input?
- * No modalities means a text-only model — nothing materializes. */
-export const mediaAccepted = (modalities: readonly string[] | undefined, mediaType: string): boolean => {
-  if (modalities === undefined) return false
-  const observed = mediaType.toLowerCase().split(";")[0]?.trim() ?? ""
-  return modalities.some((pattern) => {
-    const claim = pattern.toLowerCase().trim()
-    if (claim === observed) return true
-    return claim.endsWith("/*") && observed.startsWith(claim.slice(0, -1))
-  })
-}
+/** §10.5: the wire dialect's refusal of media it has no shape for —
+ * minted by adapters before any request, matched by Machine's ladder as
+ * a deterministic compose-class teaching (§10.13). The shared floor both
+ * may import. */
+export const MODEL_MEDIA_UNSUPPORTED = "model_media_unsupported"
 
 export type ModelEvent =
   | Readonly<{ kind: "text"; delta: string }>
@@ -45,29 +39,6 @@ export type ModelEvent =
 export type MediaPart = Readonly<{ kind: "media"; mediaType: string; data: string; name?: string }>
 
 export type ProjectedPart = MessagePart | MediaPart
-
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-/** The one byte→base64 encoding of a MediaPart's `data` — beside the
- * carrier it feeds, host-neutral so Machine stays free of platform byte
- * APIs; the host's native encoder serves when present. */
-export const bytesToBase64 = (bytes: Bytes): string => {
-  const host = (globalThis as { Buffer?: { from(source: Uint8Array): { toString(encoding: string): string } } }).Buffer
-  if (host !== undefined) return host.from(bytes).toString("base64")
-  const chunks: string[] = []
-  for (let at = 0; at < bytes.length; at += 3) {
-    const a = bytes[at] as number
-    const b = bytes[at + 1]
-    const c = bytes[at + 2]
-    chunks.push(
-      BASE64[a >> 2] as string,
-      BASE64[((a & 3) << 4) | ((b ?? 0) >> 4)] as string,
-      b === undefined ? "=" : (BASE64[((b & 15) << 2) | ((c ?? 0) >> 6)] as string),
-      c === undefined ? "=" : (BASE64[c & 63] as string),
-    )
-  }
-  return chunks.join("")
-}
 
 /**
  * One Window message with its BlockId — Berry ids supply wire

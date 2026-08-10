@@ -41,10 +41,22 @@ if [[ "${1:-}" == "--fresh" ]]; then
   echo "machine reset: removed ${BERRY_DIR}/.berry"
 fi
 
-# A previous run that died without cleanup may still hold the ports.
+# A previous run that died without cleanup may still hold the ports —
+# but only this repo's own processes are fair game: a stranger on the
+# port is named and the run refuses instead of killing it.
 # lsof exits nonzero on a free port; that is the good case, not an error.
+repo_dir="$(pwd)"
 for port in "$PORT" "$APP_PORT"; do
-  lsof -ti:"$port" -sTCP:LISTEN 2>/dev/null | xargs -r kill || true
+  for pid in $(lsof -ti:"$port" -sTCP:LISTEN 2>/dev/null || true); do
+    cmd="$(ps -o args= -p "$pid" 2>/dev/null || true)"
+    if [[ "$cmd" == *"$repo_dir"* || "$cmd" == *"composition/main.ts"* || "$cmd" == *"expo start"* ]]; then
+      kill "$pid" 2>/dev/null || true
+    else
+      echo "port ${port} is held by pid ${pid} (${cmd:-unknown command}), which is not this repo's dev stack." >&2
+      echo "Stop it yourself, or run with a different PORT/APP_PORT." >&2
+      exit 1
+    fi
+  done
 done
 
 if [[ ! -d app/node_modules ]]; then

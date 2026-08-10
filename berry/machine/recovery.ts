@@ -4,15 +4,19 @@ import { asFault, isFault } from "../core/fault.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
+import { machineProvenance, MESSAGE_TYPE, MODEL_KIND, PROCESS_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import { decodeProcessId, processIdFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
-import type { RecordSnapshot, RecordStore } from "../ports/record-store.ts"
+import { HEAD_CLOSED } from "../core/head.ts"
+import type { RecordSnapshot } from "../core/store-model.ts"
+import { HEAD_FENCE_LOST } from "../core/store-model.ts"
+import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
+import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { SystoolHandler } from "./systools.ts"
 import { settledPayload } from "./systools.ts"
 import type { SettledCall } from "./settlement.ts"
@@ -55,7 +59,7 @@ export type RecoveryMode = Readonly<{
   scanLost?: boolean
 }>
 
-const provenance = { kind: "machine", data: { op: "recovery" } }
+const provenance = machineProvenance("recovery")
 
 const restartCause: Fault = {
   code: "machine_restarted",
@@ -72,7 +76,7 @@ export const recoverHead = async (
   let foreignRetries = 0
   for (;;) {
     const at = await parts.records.snapshot()
-    const state = await parts.records.getHead(at, name)
+    const state = at.head(name)
     if (state === undefined || state.status !== "open") return { continuation: false }
     const read = (id: BlockId) => at.block(id)
     const heads = (n: HeadName) => at.head(n)
@@ -97,9 +101,9 @@ export const recoverHead = async (
         })
       }
     } catch (error) {
-      if (isFault(error) && error.fault.code === "head_fence_lost") {
+      if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) {
         const lost = isJsonObject(error.fault.detail) ? error.fault.detail["head"] : undefined
-        if (lost === undefined || lost === (name as string) || foreignRetries >= 8) return { continuation: false }
+        if (lost === undefined || lost === (name as string) || foreignRetries >= FOREIGN_FENCE_RETRY_LIMIT) return { continuation: false }
         foreignRetries += 1
         continue // §7.5: the foreign target moved; re-read and recompose
       }
@@ -160,9 +164,31 @@ const resume = async (
     provenance,
     settled,
     remaining,
-    closeCause: { code: "head_closed", detail: { head: state.name } },
+    closeCause: { code: HEAD_CLOSED, detail: { head: state.name } },
   })
-  await parts.records.commit(settlement.commit)
+  try {
+    await parts.records.commit(settlement.commit)
+  } catch (error) {
+    // §14.15: a settlement the store refuses whole recomposes as the
+    // call's own terminal fault — every side change drops, so the
+    // operation cannot half-apply and a name race's loser settles
+    // `head_name_reused` instead of rethrowing forever and bricking
+    // boot. A fence loss stays the outer loop's; a store refusing even
+    // the inert settlement is truly broken.
+    if (!isFault(error) || error.fault.code === HEAD_FENCE_LOST) throw error
+    const fallback = composeCallSettlement({
+      read: (id) => at.block(id),
+      heads: (n) => at.head(n),
+      state,
+      fromTip: state.tip,
+      provenance,
+      settled: inert({ role: "tool_result", call: call.id, status: "fault", fault: error.fault as unknown as JsonValue }),
+      remaining,
+      closeCause: { code: HEAD_CLOSED, detail: { head: state.name } },
+    })
+    await parts.records.commit(fallback.commit)
+    return false
+  }
   for (const change of settlement.commit.headChanges) {
     if (change.name !== state.name && change.status === "open") parts.wake?.(change.name) // §7.5
   }
@@ -216,13 +242,24 @@ const markLostSessions = async (parts: RecoveryParts, at: RecordSnapshot, state:
   }
 }
 
-/** §16.5: the Head owes a continuation when its tip answers an
- * Model-emitted call — machine-authored pairs schedule nothing (§13.3). */
+/** §16.5: the Head owes a continuation when its tip answers a
+ * Model-emitted call — machine-authored pairs schedule nothing (§13.3).
+ * The walk passes machine-minted answers of the same settled batch (the
+ * §17 Priors 5 overflow record lands last, above the real calls), so a
+ * model call's answer beneath them still schedules; it stops at the
+ * first block that is not a result, so a bare machine pair at the tip
+ * stays scheduling nothing. */
 const answersModelCall = (read: (id: BlockId) => Block | undefined, tip: BlockId): boolean => {
-  const block = read(tip)
-  if (block === undefined || block.type !== MESSAGE_TYPE) return false
-  const message = decodeMessage(block.payload)
-  if (message.role !== "tool_result") return false
-  const call = read(message.call)
-  return call !== undefined && call.provenance.kind === "model"
+  let cursor: BlockId | undefined = tip
+  while (cursor !== undefined) {
+    const block = read(cursor)
+    if (block === undefined || block.type !== MESSAGE_TYPE) return false
+    const message = decodeMessage(block.payload)
+    if (message.role !== "tool_result") return false
+    const call = read(message.call)
+    if (call === undefined) return false
+    if (call.provenance.kind === MODEL_KIND) return true
+    cursor = block.parents[0]
+  }
+  return false
 }

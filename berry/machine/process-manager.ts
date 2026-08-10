@@ -1,9 +1,11 @@
 import { fault, isFault } from "../core/fault.ts"
 import type { Bytes, BlockId } from "../core/codec.ts"
+import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, BLOB_TYPE, PROCESS_TYPE } from "../core/block.ts"
+import { Block as BlockClass, BLOB_TYPE, PROCESS_TYPE, processProvenance } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import { decodeProcessId, processIdFor } from "../core/names.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { JsonValue } from "../core/json.ts"
 import { Head } from "./head.ts"
 import { commitWithFenceRetry } from "./fence.ts"
@@ -15,7 +17,14 @@ import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { redactJson, SILENT } from "../ports/log.ts"
 
-const processProvenance = { kind: "process", data: null }
+const utf8 = new TextEncoder()
+
+/** §11.7: text and JSON stay inline only while the encoded part leaves
+ * the process record room under the codec's block bound — the headroom
+ * covers the record envelope around the part; a larger payload is
+ * oversized bytes and goes blob-first like any other. */
+const INLINE_FRAME_HEADROOM_BYTES = 8 * 1024
+const MAX_INLINE_FRAME_BYTES = CODEC.maxEncodedBlockBytes - INLINE_FRAME_HEADROOM_BYTES
 
 export type ProcessManagerParts = Readonly<{
   records: RecordStore
@@ -71,9 +80,16 @@ export type BoundedRun = Readonly<{
   closeStdin(): Promise<void>
   /** Resolves only after the terminal record is durable (§15.8). */
   terminal: Promise<BoundedExit>
-  detach(): void
+  /** §11.12: resolves only after any in-flight sink delivery settled —
+   * the flip serializes with the sink, so a frame is either in the
+   * collected snapshot or delivered, never neither. */
+  detach(): Promise<void>
   collected(): readonly BoundedUnit[]
 }>
+
+/** §11.1: an id no active session answers — minted here, matched by
+ * the stdin and stop systools. */
+export const PROCESS_UNKNOWN = "process_unknown"
 
 /**
  * ProcessManager — the active ProcessId registry and process-record
@@ -136,12 +152,13 @@ export class ProcessManager {
     const id = processIdFor(head, call)
     const process = await this.spawn(id, program, [])
     let detached = false
+    let inFlight: Promise<void> = Promise.resolve()
     const units: BoundedUnit[] = []
     let resolveTerminal!: (exit: BoundedExit) => void
     const terminal = new Promise<BoundedExit>((resolve) => {
       resolveTerminal = resolve
     })
-    const session = this.open(id, process, boundary?.framing === undefined ? "line" : "file", async (delivery) => {
+    const sink = async (delivery: SessionDelivery): Promise<void> => {
       if (detached) {
         await this.deliver(head, call, id, delivery)
         return
@@ -151,14 +168,23 @@ export class ProcessManager {
       units.push({ part: made.part, ...(made.path === undefined ? {} : { path: made.path }), parents: made.blocks.map((b) => b.id) })
       if (delivery.kind === "exit") resolveTerminal({ kind: "exit", code: delivery.code, signal: delivery.signal })
       if (delivery.kind === "lost") resolveTerminal({ kind: "lost" })
+    }
+    const session = this.open(id, process, boundary?.framing === undefined ? "line" : "file", (delivery) => {
+      const settled = sink(delivery)
+      inFlight = settled.catch(() => undefined)
+      return settled
     })
     return {
       id,
       write: (bytes, signal) => session.write(bytes, signal),
       closeStdin: () => session.closeStdin(),
       terminal,
-      detach: () => {
+      // §11.12: the flip serializes with the sink — a unit mid-commit at
+      // the budget wall finishes into the collected snapshot; every unit
+      // arriving after the flip takes the persistent delivery path.
+      detach: async () => {
         detached = true
+        await inFlight
         this.logPort().info("detach", { process: id })
       },
       collected: () => [...units],
@@ -167,7 +193,7 @@ export class ProcessManager {
 
   async write(id: ProcessId, bytes: Bytes, signal: AbortSignal): Promise<number> {
     const session = this.sessions.get(id)
-    if (session === undefined) throw fault("process_unknown", { process: id })
+    if (session === undefined) throw fault(PROCESS_UNKNOWN, { process: id })
     return session.write(bytes, signal)
   }
 
@@ -175,7 +201,7 @@ export class ProcessManager {
    * record and its delivery are durable — only `exit` proves termination. */
   async stop(id: ProcessId): Promise<SessionTerminal> {
     const session = this.sessions.get(id)
-    if (session === undefined) throw fault("process_unknown", { process: id })
+    if (session === undefined) throw fault(PROCESS_UNKNOWN, { process: id })
     return session.stop(this.parts.graceMs ?? 2000)
   }
 
@@ -209,9 +235,11 @@ export class ProcessManager {
   private async deliver(head: HeadName, call: BlockId, id: ProcessId, delivery: SessionDelivery): Promise<void> {
     const made = await this.recordFor(call, id, delivery)
     try {
-      await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks)
+      // §11.9: the fence retry is unbounded — an enqueue conflict is
+      // congestion, not uncertainty; the manager's lifetime signal cuts it.
+      await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks, this.lifetime.signal)
     } catch (error) {
-      if (isFault(error) && (error.fault.code === "head_closed" || error.fault.code === "head_unknown")) {
+      if (isFault(error) && (error.fault.code === HEAD_CLOSED || error.fault.code === HEAD_UNKNOWN)) {
         // §6.7/§14.12: the owner closed under the session — the record
         // still lands as unattached evidence parented to its call, and
         // the orphaned process is asked to stop; nothing is silently
@@ -281,12 +309,30 @@ export class ProcessManager {
     // never a block — text, JSON and bytes each pass the composition
     // redactor, and the evidence mark says exactly what flowed. A live
     // machine printed `env` and its search key became immutable.
-    if (frame.part.kind === "text") return { part: { kind: "text", text: this.redactText(frame.part.text) } }
-    if (frame.part.kind === "json") return { part: { kind: "json", value: redactJson(this.parts.redact, frame.part.value) } }
+    if (frame.part.kind === "text") {
+      const text = this.redactText(frame.part.text)
+      const part: JsonValue = { kind: "text", text }
+      // §11.7: oversized text is oversized bytes — blob-first, never a
+      // frame that dies at the block bound and marks a live session lost.
+      if (CODEC.bytes(part).byteLength <= MAX_INLINE_FRAME_BYTES) return { part }
+      return this.blobPart(utf8.encode(text), "text/plain")
+    }
+    if (frame.part.kind === "json") {
+      const value = redactJson(this.parts.redact, frame.part.value)
+      const part: JsonValue = { kind: "json", value }
+      if (CODEC.bytes(part).byteLength <= MAX_INLINE_FRAME_BYTES) return { part }
+      return this.blobPart(CODEC.bytes(value), "application/json")
+    }
     const bytes = this.parts.redact === undefined || this.parts.redact.empty ? frame.part.bytes : this.parts.redact.bytes(frame.part.bytes)
     const declared = boundary !== undefined && frame.stream === boundary.stream ? boundary.mediaType : undefined
     const mediaType = frame.part.kind === "file" ? frame.part.mediaType : (declared ?? "application/octet-stream") // §11.7: the sink never sniffs
-    const blob = await this.parts.blobs.put(bytes) // §5.9: durable before the referencing commit
+    return this.blobPart(bytes, mediaType)
+  }
+
+  /** §11.7/§5.9: the one blob-first path — bytes durable before the
+   * referencing commit, the descriptor immediately before its record. */
+  private async blobPart(bytes: Bytes, mediaType: string): Promise<Readonly<{ part: JsonValue; descriptor: Block }>> {
+    const blob = await this.parts.blobs.put(bytes)
     const descriptor = BlockClass.create({
       type: BLOB_TYPE,
       payload: { blob, mediaType, size: bytes.byteLength },

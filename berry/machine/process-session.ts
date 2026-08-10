@@ -3,6 +3,10 @@ import type { Bytes } from "../core/codec.ts"
 import type { ProcessId } from "../core/names.ts"
 import type { Process, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
 
+/** §11.4: writes after closure or exit — minted here, matched by the
+ * stdin systool. */
+export const STDIN_CLOSED = "stdin_closed"
+
 export type SessionDelivery =
   | Readonly<{ kind: "frame"; frame: ProcessFrame }>
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
@@ -69,9 +73,11 @@ export class ProcessSession {
         for (const frame of frames) await this.deliver({ kind: "frame", frame })
       }
       this.terminalSeen = true
+      await this.flushTail()
       await this.deliver({ kind: "lost" }) // §11.4: completion without exit is an adapter fault
     } catch {
       this.terminalSeen = true
+      await this.flushTail()
       await this.deliver({ kind: "lost" }).catch(() => undefined) // a dead drain records uncertainty, best effort
     } finally {
       this.resolveTerminal("lost")
@@ -79,9 +85,21 @@ export class ProcessSession {
     }
   }
 
+  /** §11.6: the bridge's buffered tail is evidence, not framing state to
+   * discard — flushed best-effort before a lost verdict; a broken bridge
+   * or a failing delivery must not mask the lost record. */
+  private async flushTail(): Promise<void> {
+    if (this.bridge === undefined) return
+    try {
+      for (const frame of this.bridge.finish()) await this.deliver({ kind: "frame", frame })
+    } catch {
+      // the lost record still lands
+    }
+  }
+
   async write(bytes: Bytes, signal: AbortSignal): Promise<number> {
     if (this.stdinClosed || this.terminalSeen) {
-      throw fault("stdin_closed", { process: this.id }) // §11.4
+      throw fault(STDIN_CLOSED, { process: this.id }) // §11.4
     }
     return this.process.writeStdin(bytes, signal)
   }
@@ -112,9 +130,12 @@ export class ProcessSession {
   }
 
   private terminalWithin(ms: number): Promise<boolean> {
-    return Promise.race([
-      this.terminalDurable.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
-    ])
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), ms)
+      void this.terminalDurable.then(() => {
+        clearTimeout(timer)
+        resolve(true)
+      })
+    })
   }
 }

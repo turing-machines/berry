@@ -1,5 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
-import { isJsonObject } from "../core/json.ts"
+import { isJsonObject, jsonTypeOf } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 
 /**
@@ -31,7 +31,7 @@ export const pointedInputFault = (tool: string, input: JsonValue, schema: JsonVa
     const types = typeNames(property["type"] as JsonValue)
     if (types.length === 0) continue
     if (!types.some((t) => matches(t, value as JsonValue))) {
-      mistyped[name] = `expected ${types.join("|")}, got ${jsonType(value as JsonValue)}`
+      mistyped[name] = `expected ${types.join("|")}, got ${jsonTypeOf(value as JsonValue)}`
     }
   }
   if (Object.keys(missing).length === 0 && Object.keys(mistyped).length === 0) return undefined
@@ -61,8 +61,6 @@ const typeNames = (type: JsonValue): readonly string[] => {
   if (Array.isArray(type)) return type.filter((t): t is string => typeof t === "string")
   return []
 }
-
-const jsonType = (value: JsonValue): string => (Array.isArray(value) ? "array" : value === null ? "null" : typeof value)
 
 const matches = (declaredType: string, value: JsonValue): boolean => {
   switch (declaredType) {

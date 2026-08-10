@@ -1,4 +1,5 @@
 import { isObject, type BlockView, type JsonValue, type RecordPage } from "./api"
+import { BLOCK_BLOB, BLOCK_MESSAGE, BLOCK_PROCESS, PROVENANCE_MODEL } from "../../server/wire"
 
 /**
  * The fold from the head's record to feed rows. The record is the truth;
@@ -23,7 +24,7 @@ const CLIP = 600
 
 export const clip = (text: string): string => (text.length > CLIP ? `${text.slice(0, CLIP)}…` : text)
 
-export const pretty = (value: JsonValue | undefined): string => {
+const pretty = (value: JsonValue | undefined): string => {
   if (value === undefined) return ""
   const text = JSON.stringify(value, null, 1) ?? ""
   return clip(text)
@@ -54,7 +55,7 @@ const blockPartOf = (payload: JsonValue): string | undefined => {
 }
 
 const roleOf = (block: BlockView): string =>
-  block.type === "message" && isObject(block.payload) && typeof block.payload["role"] === "string" ? block.payload["role"] : ""
+  block.type === BLOCK_MESSAGE && isObject(block.payload) && typeof block.payload["role"] === "string" ? block.payload["role"] : ""
 
 /** The one attachment reading (§3.6), the same for every role: a JSON
  * part carrying `closure` is a landed bundle (its roots resolve through
@@ -77,7 +78,7 @@ export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["refere
         roots: rootIds.map((id): ClosureRootView => {
           const target = referenced[id]
           if (target === undefined) return { id }
-          const text = target.type === "message" ? clip(textOf(target.payload)).slice(0, 80) : ""
+          const text = target.type === BLOCK_MESSAGE ? clip(textOf(target.payload)).slice(0, 80) : ""
           return { id, type: target.type, ...(roleOf(target) === "" ? {} : { role: roleOf(target) }), ...(text === "" ? {} : { text }) }
         }),
       })
@@ -85,7 +86,7 @@ export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["refere
     }
     if (part["kind"] !== "block" || typeof part["block"] !== "string" || closureRoots.has(part["block"])) continue
     const target = referenced[part["block"]]
-    if (target === undefined || target.type !== "blob" || !isObject(target.payload)) continue
+    if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
     const data = isObject(target.provenance.data) ? target.provenance.data : undefined
     const name = typeof data?.["name"] === "string" ? data["name"] : undefined
     views.push({
@@ -102,7 +103,7 @@ export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["refere
 /** One landed block, rendered by what it is — a message speaks, a
  * process record reports, everything else shows its structured view. */
 const landedItem = (id: string, target: BlockView, referenced: RecordPage["referenced"]): FeedItem => {
-  if (target.type === "message") {
+  if (target.type === BLOCK_MESSAGE) {
     const role = roleOf(target)
     const text = textOf(target.payload)
     const value = jsonPartOf(target.payload)
@@ -124,7 +125,7 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
     }
     return { kind: "card", id, title: role === "" ? target.type : role, body: pretty(target.payload), tone: "info" }
   }
-  if (target.type === "process" && isObject(target.payload)) {
+  if (target.type === BLOCK_PROCESS && isObject(target.payload)) {
     const event = String(target.payload["event"] ?? "")
     const path = typeof target.payload["path"] === "string" ? ` ${target.payload["path"]}` : ""
     if (event === "exit") {
@@ -135,7 +136,7 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
     const body = isObject(part) && typeof part["text"] === "string" ? clip(part["text"]) : pretty(part)
     return { kind: "card", id, title: `process ${event}${path}`, body, tone: "info" }
   }
-  if (target.type === "blob" && isObject(target.payload)) {
+  if (target.type === BLOCK_BLOB && isObject(target.payload)) {
     return { kind: "card", id, title: `blob ${String(target.payload["mediaType"] ?? "")}`, body: `${String(target.payload["size"] ?? "?")} bytes`, tone: "info" }
   }
   return { kind: "card", id, title: target.type, body: pretty(target.payload), tone: "info" }
@@ -164,7 +165,7 @@ const resultSummary = (
     for (const part of parts.slice(0, 4)) {
       if (!isObject(part) || typeof part["block"] !== "string") continue
       const target = referenced[part["block"]]
-      if (target === undefined || target.type !== "process" || !isObject(target.payload)) continue
+      if (target === undefined || target.type !== BLOCK_PROCESS || !isObject(target.payload)) continue
       const unit = target.payload["part"]
       if (isObject(unit) && typeof unit["text"] === "string") evidence.push(clip(unit["text"]))
     }
@@ -177,7 +178,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
   const cards = new Map<string, { item: FeedItem & { kind: "card" }; at: number; shown: boolean }>()
 
   for (const block of page.record) {
-    if (block.type !== "message" || !isObject(block.payload)) {
+    if (block.type !== BLOCK_MESSAGE || !isObject(block.payload)) {
       items.push({ kind: "card", id: block.id, title: block.type, body: pretty(block.payload), tone: "info" })
       continue
     }
@@ -211,7 +212,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     }
 
     if (role === "tool_call") {
-      const shown = block.provenance.kind === "model" // machine plumbing (seed, branch setup) stays out
+      const shown = block.provenance.kind === PROVENANCE_MODEL // machine plumbing (seed, branch setup) stays out
       const tool = String(block.payload["tool"] ?? "")
       const repeated = typeof block.payload["repeated"] === "number" ? ` ×${block.payload["repeated"]}` : ""
       const card = {

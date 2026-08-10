@@ -8,7 +8,7 @@ import type { Bytes, BlockId } from "../../core/codec.ts"
 import { blobIdFromText } from "../../core/codec.ts"
 import { headNameFrom, processIdFor } from "../../core/names.ts"
 import type { HeadName, ProcessId } from "../../core/names.ts"
-import { isFault } from "../../core/fault.ts"
+import { fault, isFault } from "../../core/fault.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
@@ -85,10 +85,6 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) =
   const commits: RecordCommit[] = []
   const records: RecordStore = {
     snapshot: () => inner.snapshot(),
-    getBlock: (at, id) => inner.getBlock(at, id),
-    getRef: (at, name) => inner.getRef(at, name),
-    getHead: (at, name) => inner.getHead(at, name),
-    listHeads: (at) => inner.listHeads(at),
     commit: (change) => {
       commits.push(change)
       return inner.commit(change)
@@ -114,7 +110,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) =
     wake: (head) => woken.push(head),
   })
   const queue = async (): Promise<readonly BlockId[]> => {
-    const state = await records.getHead(await records.snapshot(), main)
+    const state = (await records.snapshot()).head(main)
     assert.ok(state !== undefined)
     return state.inputQueue
   }
@@ -129,7 +125,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) =
 }
 
 const payloadOf = async (records: RecordStore, id: BlockId): Promise<JsonValue> => {
-  const block = await records.getBlock(await records.snapshot(), id)
+  const block = (await records.snapshot()).block(id)
   assert.ok(block !== undefined)
   return block.payload
 }
@@ -244,7 +240,7 @@ test("§6.7/§14.12 delivery to a closed head lands as unattached evidence and a
   const { records, commits, computer, manager, call, queue, until } = await rig({ bridge: true })
   await manager.launch(main, call.id, utf8.encode("#!/bin/fake"), [])
   // the owner closes under the live session
-  const state = await records.getHead(await records.snapshot(), main)
+  const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(state).advance(state.tip, 0, [], true)] })
   computer.process.emit({ kind: "stdout", bytes: utf8.encode("orphan frame\n") })
@@ -261,4 +257,118 @@ test("§6.7/§14.12 delivery to a closed head lands as unattached evidence and a
   await until(async () =>
     commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")),
   )
+})
+
+test("§11.7 an oversized text frame lands blob-first and the session stays healthy", async () => {
+  const { records, blobs, computer, manager, call, queue, until } = await rig({ bridge: true })
+  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  const big = "x".repeat(300_000) // past the codec's encoded-block bound
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode(`${big}\n`) })
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await until(async () => (await queue()).length === 2) // the frame AND the exit — the drain never died at the block bound
+  const landed = await queue()
+  const payload = await payloadOf(records, landed[0] as BlockId)
+  assert.ok(isJsonObject(payload) && isJsonObject(payload["part"]))
+  assert.equal(payload["part"]["kind"], "block") // §11.7: oversized bytes are blob-first
+  const descriptor = (await records.snapshot()).block(payload["part"]["block"] as BlockId)
+  assert.ok(descriptor !== undefined && isJsonObject(descriptor.payload))
+  assert.equal(descriptor.payload["mediaType"], "text/plain")
+  const bytes = await blobs.get(blobIdFromText(descriptor.payload["blob"] as string))
+  assert.ok(bytes !== undefined)
+  assert.equal(new TextDecoder().decode(bytes), big)
+})
+
+test("§11.12 the detach flip serializes with the sink: a unit mid-commit at the wall lands exactly once, never lost", async () => {
+  const blobs = new MemoryBlobs()
+  const inner = new MemoryRecords(blobs)
+  let gate: Promise<void> | undefined
+  const records: RecordStore = {
+    snapshot: () => inner.snapshot(),
+    commit: async (change) => {
+      if (gate !== undefined && change.headChanges.length === 0 && change.blocks.some((b) => b.type === PROCESS_TYPE)) {
+        const held = gate
+        gate = undefined
+        await held // the bounded sink's commit is in flight right now
+      }
+      return inner.commit(change)
+    },
+  }
+  const root = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "text", text: "id" }] }, provenance, parents: [] })
+  const call = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_call", tool: "sys_spawn", input: {}, targets: {} },
+    provenance,
+    parents: [root.id],
+  })
+  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const computer = new FakeComputer()
+  const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
+  const run = await manager.launchBounded(main, call.id, utf8.encode("#!x"))
+  let release!: () => void
+  gate = new Promise((resolve) => {
+    release = resolve
+  })
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("mid-commit\n") })
+  for (let i = 0; i < 200 && gate !== undefined; i += 1) await sleepMs(2) // the sink entered the held commit
+  assert.equal(gate, undefined)
+  const detaching = run.detach()
+  const raced = await Promise.race([detaching.then(() => "flipped"), sleepMs(30).then(() => "waiting")])
+  assert.equal(raced, "waiting") // §11.12: the flip waits for the in-flight unit
+  release()
+  await detaching
+  assert.equal(run.collected().length, 1) // the mid-commit unit landed in the snapshot…
+  // …and only the frames AFTER the flip take the persistent path
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("after\n") })
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  const queued = async () => {
+    const state = (await records.snapshot()).head(main)
+    assert.ok(state !== undefined)
+    return state.inputQueue
+  }
+  for (let i = 0; i < 200 && (await queued()).length < 2; i += 1) await sleepMs(2)
+  const landed = await Promise.all((await queued()).map((id) => payloadOf(records, id)))
+  assert.equal(landed.length, 2) // "after" and the exit — the mid-commit frame was never delivered twice
+  assert.ok(!landed.some((p) => JSON.stringify(p).includes("mid-commit")))
+})
+
+test("§11.9 fence congestion never marks a live session lost: the delivery retries past any fixed bound", async () => {
+  const blobs = new MemoryBlobs()
+  const inner = new MemoryRecords(blobs)
+  let losses = 0
+  const records: RecordStore = {
+    snapshot: () => inner.snapshot(),
+    commit: async (change) => {
+      // twelve losses — past the old bound of eight that once buried a
+      // healthy daemon as lost
+      if (losses < 12 && change.headChanges.some((c) => c.enqueued.length > 0)) {
+        losses += 1
+        throw fault("head_fence_lost", { head: main })
+      }
+      return inner.commit(change)
+    },
+  }
+  const root = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "text", text: "id" }] }, provenance, parents: [] })
+  const call = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_call", tool: "sys_spawn", input: {}, targets: {} },
+    provenance,
+    parents: [root.id],
+  })
+  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const computer = new FakeComputer()
+  const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
+  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("steady\n") })
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  const queued = async () => {
+    const state = (await records.snapshot()).head(main)
+    assert.ok(state !== undefined)
+    return state.inputQueue
+  }
+  for (let i = 0; i < 1000 && (await queued()).length < 2; i += 1) await sleepMs(5)
+  const landed = await Promise.all((await queued()).map((id) => payloadOf(records, id)))
+  assert.equal(landed.length, 2)
+  assert.ok(losses >= 12)
+  assert.ok(isJsonObject(landed[1]))
+  assert.equal(landed[1]["event"], "exit") // the session stayed healthy to its recorded exit — never lost
 })

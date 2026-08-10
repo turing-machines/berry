@@ -3,6 +3,7 @@ import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
+import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
@@ -63,9 +64,12 @@ export const projectPrefix = (view: BindingView, sources: PrefixSources): readon
   for (const binding of inCanonicalKeyOrder(view)) {
     if (classifyKey(binding.key).kind !== "prefix") continue
     if (binding.address === undefined) {
+      // §2.3: an inline value textualizes through the one canonical
+      // codec — the same text seed reconciliation compares, so equality
+      // and projection speak one encoding.
       entries.push({
         kind: "text",
-        text: typeof binding.value === "string" ? binding.value : JSON.stringify(binding.value ?? null),
+        text: typeof binding.value === "string" ? binding.value : CODEC.text(binding.value ?? null),
       })
       continue
     }

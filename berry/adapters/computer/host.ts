@@ -11,6 +11,10 @@ import type { Computer, Process, ProcessEvent } from "../../ports/computer.ts"
 
 const utf8 = new TextDecoder()
 
+/** §11.4: KILL follows TERM after this grace when the lifetime signal
+ * ends a child that ignores the polite ask. */
+const SHUTDOWN_GRACE_MS = 2000
+
 /** §11.8: a blob whose bytes are not a program — no `#!`, not ELF —
  * never spawns; the fault states the bytes' own nature and the mend. */
 const checkProgram = (program: Bytes): void => {
@@ -41,7 +45,7 @@ export class HostComputer implements Computer {
     this.workspace = resolve(config.workspace)
   }
 
-  async spawn(_id: ProcessId, program: Bytes, args: readonly string[], _signal: AbortSignal): Promise<Process> {
+  async spawn(_id: ProcessId, program: Bytes, args: readonly string[], signal: AbortSignal): Promise<Process> {
     checkProgram(program)
     const programs = join(this.workspace, ".programs")
     await mkdir(programs, { recursive: true })
@@ -63,6 +67,20 @@ export class HostComputer implements Computer {
         ),
       )
     })
+    // §18.3: the lifetime signal ends the child — TERM, then KILL after a
+    // short grace. Without a listener the shutdown abort was a signal
+    // nothing heard: the child outlived its machine as an orphan and a
+    // later boot marked it `lost` while it was alive.
+    const onAbort = (): void => {
+      child.kill("SIGTERM")
+      const escalate = setTimeout(() => child.kill("SIGKILL"), SHUTDOWN_GRACE_MS)
+      child.once("close", () => clearTimeout(escalate))
+    }
+    if (signal.aborted) onAbort()
+    else {
+      signal.addEventListener("abort", onAbort, { once: true })
+      child.once("close", () => signal.removeEventListener("abort", onAbort))
+    }
     return new HostProcess(child)
   }
 }

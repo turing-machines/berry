@@ -5,8 +5,9 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
+import { bindingKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
+import { isFault } from "../../core/fault.ts"
 import { foldBindingView } from "../../core/binding-view.ts"
 import { runUserTool } from "../../machine/user-tools.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
@@ -77,14 +78,14 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
     { key: "prefix/task", address: { block: task.id } },
   )
   bind({ key: "memory/mark", value: "kept" }, {}, { key: "memory/mark", value: "kept" })
-  const state = await records.getHead(await records.snapshot(), main)
+  const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   await records.commit({ blocks: setup, applyRefs: [], headChanges: [new Head(state).advance(tip, 0)] })
 
   const step = new Step({ records, blobs, model: new FakeModel(passes), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const enqueueUser = async (t: string) => {
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
-    const s = await records.getHead(await records.snapshot(), main)
+    const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
     await records.commit({ blocks: [block], applyRefs: [], headChanges: [new Head(s).enqueue([block.id])] })
   }
@@ -97,7 +98,7 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
   }
   const lastResult = async () => {
     const at = await records.snapshot()
-    const s = await records.getHead(at, main)
+    const s = at.head(main)
     assert.ok(s !== undefined)
     const block = at.block(s.tip)
     assert.ok(block !== undefined)
@@ -246,7 +247,7 @@ test("§7.10 an aborted caller signal stops the callee driver before any pass, a
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerBindings: new Map(),
+    callerBindings: () => new Map(),
     signal: controller.signal,
   })
   assert.equal(stepped, 0) // no pass runs past the abort — no provider spend
@@ -277,7 +278,7 @@ test("§14.4 a computer-routed declaration never projects without the capability
   const blobs = new MemoryBlobs()
   const model = new SeeingModel([[text("noted"), end]])
   const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
-  const s = await records.getHead(await records.snapshot(), main)
+  const s = (await records.snapshot()).head(main)
   assert.ok(s !== undefined)
   const input = msg({ role: "user", parts: [{ kind: "text", text: "go" }] })
   await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(s).enqueue([input.id])] })
@@ -329,7 +330,7 @@ test("§14.8 consecutive user tools fan out: the callees run concurrently, resul
   const model = new FanModel()
   const blobs = new MemoryBlobs()
   const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
-  const s = await records.getHead(await records.snapshot(), main)
+  const s = (await records.snapshot()).head(main)
   assert.ok(s !== undefined)
   const input = msg({ role: "user", parts: [{ kind: "text", text: "use echo twice" }] })
   await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(s).enqueue([input.id])] })
@@ -338,7 +339,7 @@ test("§14.8 consecutive user tools fan out: the callees run concurrently, resul
   assert.equal(model.overlapped, true) // the second callee began while the first still waited
   // results land in original call order, never completion order (§14.8)
   const at = await records.snapshot()
-  const after = await records.getHead(at, main)
+  const after = at.head(main)
   assert.ok(after !== undefined)
   const calls: string[] = []
   const results: string[] = []
@@ -355,4 +356,127 @@ test("§14.8 consecutive user tools fan out: the callees run concurrently, resul
     cursor = block.parents[0]
   }
   assert.deepEqual(results, calls)
+})
+
+test("§13.2 a broken fence in the implementation faults the call — never guessed into the Model route", async () => {
+  const broken = { role: "user", parts: [{ kind: "text", text: "prose\n```\n#!/bin/sh\necho hi" }] } // opened, never closed
+  const { step, enqueueUser, calleeHead, lastResult } = await rig(broken, [call(0, "echo", { word: "hi" }), end])
+  await enqueueUser("use echo")
+  const outcome = await step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const { message } = await lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "program_fence_unterminated")
+  assert.equal(await calleeHead(), undefined) // no callee branched — the route was never guessed
+})
+
+/** A model port whose scripted pass can be a wire blip instead of events. */
+class BlippingModel implements Model {
+  private readonly passes: (ModelEvent[] | "wire-error")[]
+
+  constructor(passes: (ModelEvent[] | "wire-error")[]) {
+    this.passes = passes
+  }
+
+  generate(): AsyncIterable<ModelEvent> {
+    const pass = this.passes.shift() ?? []
+    return (async function* () {
+      if (pass === "wire-error") throw new Error("connection reset")
+      yield* pass
+    })()
+  }
+}
+
+test("§10.13 one wire blip never fails a callee: the driver retries the pass on the wire class", async () => {
+  const { records, enqueueUser, lastResult } = await rig(prompt)
+  const model = new BlippingModel([
+    [call(0, "echo", { word: "hi" }), end], // the caller's pass
+    "wire-error", // the callee's first pass dies on the wire
+    [text("echo: hi"), end], // the retry succeeds
+  ])
+  const step = new Step({
+    records,
+    blobs: new MemoryBlobs(),
+    model,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+  })
+  await enqueueUser("use echo")
+  const outcome = await step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const { message } = await lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok") // the blip cost a retry, never the callee's work
+})
+
+test("§14.11 a prefix bound by an earlier barrier of the same output clears for the callee too", async () => {
+  const { records, step, enqueueUser, calleeHead } = await rig(
+    prompt,
+    [call(0, "sys_bind", { key: "prefix/x", value: "standing line" }), call(1, "echo", { word: "hi" }), end],
+    [text("echo: hi"), end],
+  )
+  await enqueueUser("bind then call")
+  assert.equal((await step.run(main)).kind, "settled")
+  const callee = await calleeHead()
+  assert.ok(callee !== undefined)
+  const at = await records.snapshot()
+  const bindings = foldBindingView((id) => at.block(id), callee.tip)
+  assert.equal(bindings.get(bindingKeyFrom("prefix/x")), undefined) // §14.11: the implementation is the complete standing prompt
+  // the clears derive from the LIVE view at dispatch: the branch setup
+  // carries an explicit null-clear for the key the same output just bound
+  let cleared = false
+  let cursor: BlockId | undefined = callee.tip
+  while (cursor !== undefined) {
+    const block = at.block(cursor)
+    assert.ok(block !== undefined)
+    const message = decodeMessage(block.payload)
+    if (
+      message.role === "tool_call" &&
+      (message.tool as string) === "sys_bind" &&
+      isJsonObject(message.input) &&
+      message.input["key"] === "prefix/x" &&
+      message.input["value"] === null
+    ) {
+      cleared = true
+    }
+    cursor = block.parents[0]
+  }
+  assert.equal(cleared, true)
+})
+
+test("§6.6 a CLOSED callee faults head_closed through the user-tools door — never head_unknown", async () => {
+  // the drift: the callee-close door once reported a closed head as
+  // unknown, sending the reader to hunt a name that stood in plain sight
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  const implementation = msg(prompt)
+  const callBlock = msg(
+    { role: "tool_call", tool: "echo", input: { word: "hi" }, targets: { implementation: implementation.id } },
+    [root.id, implementation.id],
+  )
+  await records.commit({ blocks: [root, implementation, callBlock], applyRefs: [], headChanges: [Head.create(main, callBlock.id)] })
+  const controller = new AbortController()
+  const calleeName = mintedHeadName("call", callBlock.id)
+  const outcome = runUserTool({
+    records,
+    // the callee's only pass completes with a bare assistant tip, but a
+    // competitor closed the callee head between the pass and the close
+    runStep: async () => {
+      const at = await records.snapshot()
+      const s = at.head(calleeName)
+      assert.ok(s !== undefined)
+      const answer = msg({ role: "assistant", parts: [{ kind: "text", text: "done" }] }, [s.tip])
+      await records.commit({ blocks: [answer], applyRefs: [], headChanges: [new Head(s).advance(answer.id, 1, [], true)] })
+      return { kind: "settled", tip: answer.id, calls: 0, continuation: false }
+    },
+    ownHead: main,
+    call: callBlock,
+    tool: toolNameFrom("echo"),
+    implementation: implementation.id,
+    input: { word: "hi" },
+    callerBindings: () => new Map(),
+    signal: controller.signal,
+  })
+  await assert.rejects(outcome, (e: unknown) => isFault(e) && e.fault.code === "head_closed")
 })

@@ -30,8 +30,10 @@ export type WindowBudget = Readonly<{
  * oldest first. An off-path or malformed boundary is a projection fault,
  * never a guessed one (§9.8). The size boundary lands only where §9.10
  * permits: a cut that would show a result without its call moves back to
- * the call; an explicit boundary that splits the pair faults; one
- * exchange that cannot fit faults composition and demands compaction.
+ * the call; an explicit boundary that splits the pair faults; an
+ * irreducible suffix that cannot fit — one exchange or a whole
+ * settlement batch — faults composition and demands compaction rather
+ * than emitting an invalid context.
  */
 export const foldWindow = (
   reader: BlockReader,
@@ -73,6 +75,28 @@ export const foldWindow = (
 
   if (budget === undefined) return oldestFirst
 
+  // §9.10: the irreducible suffix — the trailing blocks every lawful
+  // window is forced to hold, because the tip is always visible and a
+  // visible result forces its call with everything between them — must
+  // fit the budget. Past it no cut exists: one oversized exchange or a
+  // whole over-budget settlement batch faults composition and demands
+  // compaction, naming what could not fit, instead of emitting an
+  // invalid context.
+  const irreducible: Block[] = []
+  const stillNeeded = new Set<string>()
+  for (let i = oldestFirst.length - 1; i >= 0; i -= 1) {
+    if (irreducible.length > 0 && stillNeeded.size === 0) break
+    const block = oldestFirst[i] as Block
+    irreducible.push(block)
+    stillNeeded.delete(block.id)
+    const call = resultCallOf(block)
+    if (call !== undefined) stillNeeded.add(call)
+  }
+  const forced = irreducible.reduce((sum, block) => sum + budget.sizeOf(block), 0)
+  if (forced > budget.max) {
+    throw fault("window_exchange_oversized", { size: forced, max: budget.max, blocks: irreducible.map((b) => b.id).reverse() })
+  }
+
   // §9.9: the size boundary trims oldest-first at message granularity.
   let start = oldestFirst.length
   let used = 0
@@ -101,12 +125,7 @@ export const foldWindow = (
     }
   }
 
-  const window = oldestFirst.slice(start)
-  const total = window.reduce((sum, block) => sum + budget.sizeOf(block), 0)
-  if (total > budget.max && windowIsOneExchange(window)) {
-    throw fault("window_exchange_oversized", { size: total, max: budget.max }) // §9.10
-  }
-  return window
+  return oldestFirst.slice(start)
 }
 
 const establishingPair = (reader: BlockReader, result: BlockId): ReadonlySet<string> => {
@@ -123,13 +142,4 @@ const resultCallOf = (block: Block): BlockId | undefined => {
   if (block.type !== MESSAGE_TYPE) return undefined
   const message = decodeMessage(block.payload)
   return message.role === "tool_result" ? message.call : undefined
-}
-
-const windowIsOneExchange = (window: readonly Block[]): boolean => {
-  if (window.length === 0) return false
-  const first = window[0] as Block
-  if (first.type !== MESSAGE_TYPE) return false
-  if (decodeMessage(first.payload).role !== "tool_call") return false
-  const last = window[window.length - 1] as Block
-  return resultCallOf(last) === first.id
 }

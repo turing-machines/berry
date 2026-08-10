@@ -1,11 +1,14 @@
 import type { JsonValue } from "../core/json.ts"
 import { asFault, isFault } from "../core/fault.ts"
 import { processIdFrom } from "../core/names.ts"
+import type { RecordSnapshot } from "../core/store-model.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { RecordSnapshot } from "../ports/record-store.ts"
-import { materializePipe, projectProgramBytes } from "./materialize.ts"
-import type { MaterializeSource } from "./materialize.ts"
+import { materializePipe, projectProgramBytes } from "./projection.ts"
+import type { MaterializeSource } from "./projection.ts"
 import type { ProcessManager } from "./process-manager.ts"
+import { PROCESS_UNKNOWN } from "./process-manager.ts"
+import { STDIN_CLOSED } from "./process-session.ts"
+import { SYS_SPAWN, SYS_STDIN, SYS_STOP } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
 import { requirePin } from "./systools.ts"
 
@@ -28,7 +31,7 @@ export const computerSystools = (
   return {
     /** §13.1/§15.5: the pinned block projects into program bytes and the
      * launch mints the ProcessId from the launching Head and call. */
-    sys_spawn: async ({ call, message, ownHead, records }) => {
+    [SYS_SPAWN]: async ({ call, message, ownHead, records }) => {
       const program = await projectProgramBytes(sourceAt(await records.snapshot()), requirePin(message.targets, "address"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)
@@ -40,7 +43,7 @@ export const computerSystools = (
      * to the full materialized length; a fault before the pipe is plain —
      * bytes that may have crossed settle indeterminate, never partial
      * success. */
-    sys_stdin: async ({ message, records, signal }) => {
+    [SYS_STDIN]: async ({ message, records, signal }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
       const bytes = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "address"))
@@ -54,7 +57,7 @@ export const computerSystools = (
         }
         return { field: "written", value: written }
       } catch (error) {
-        if (isFault(error) && (error.fault.code === "process_unknown" || error.fault.code === "stdin_closed")) {
+        if (isFault(error) && (error.fault.code === PROCESS_UNKNOWN || error.fault.code === STDIN_CLOSED)) {
           throw error // nothing crossed the boundary
         }
         return { indeterminate: asFault(error, "stdin_uncertain") }
@@ -63,7 +66,7 @@ export const computerSystools = (
 
     /** §15.8: requires an active ProcessId; ok only from the durable exit;
      * a lost terminal records uncertainty and settles indeterminate. */
-    sys_stop: async ({ message }) => {
+    [SYS_STOP]: async ({ message }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
       const terminal = await manager.stop(process)

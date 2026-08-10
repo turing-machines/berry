@@ -25,6 +25,24 @@ const MAX_DEPTH = 128
 const utf8 = new TextEncoder()
 
 /**
+ * §2.3: canonical key order is Unicode code-point order — identical to
+ * UTF-8 byte order, so a non-JS reimplementation mints the same IDs.
+ * The host's default string sort compares UTF-16 code units, which
+ * disagrees above U+FFFF: an astral key's lead surrogate (0xD800-0xDBFF)
+ * sorts below U+E000-U+FFFF keys though its code point is higher.
+ */
+const compareCodePoints = (a: string, b: string): number => {
+  let i = 0
+  while (i < a.length && i < b.length) {
+    const ca = a.codePointAt(i) as number
+    const cb = b.codePointAt(i) as number
+    if (ca !== cb) return ca - cb
+    i += ca > 0xffff ? 2 : 1
+  }
+  return a.length - b.length
+}
+
+/**
  * The one canonical JSON codec (§2.3): finite numbers only, one number
  * encoding, one object-key order; host iteration never affects an ID. Its
  * version bounds the maximum encoded block size — larger payloads are blobs.
@@ -38,7 +56,8 @@ class CanonicalCodec {
   readonly version = 1
   readonly maxEncodedBlockBytes = 262_144
 
-  /** Canonical text: no whitespace, keys sorted by UTF-16 code units. */
+  /** Canonical text: no whitespace, keys sorted by Unicode code point
+   * (UTF-8 byte order). */
   text(value: JsonValue): string {
     return this.encode(value, 0, "$")
   }
@@ -97,7 +116,7 @@ class CanonicalCodec {
       return "[" + value.map((item, i) => this.encode(item, depth + 1, `${path}[${i}]`)).join(",") + "]"
     }
     const record = value as Readonly<{ [key: string]: JsonValue }>
-    const keys = Object.keys(record).sort()
+    const keys = Object.keys(record).sort(compareCodePoints)
     const members: string[] = []
     for (const key of keys) {
       const member = record[key]
@@ -117,7 +136,7 @@ export const CODEC = new CanonicalCodec()
 const DIGEST_TEXT = /^sha256:[0-9a-f]{64}$/
 const BARE_HEX = /^[0-9a-f]{64}$/
 
-export const DIGEST_SHAPE = "sha256:<64 lowercase hex>"
+const DIGEST_SHAPE = "sha256:<64 lowercase hex>"
 
 const parseDigest = (text: string, code: string): string => {
   if (typeof text !== "string" || !DIGEST_TEXT.test(text)) {

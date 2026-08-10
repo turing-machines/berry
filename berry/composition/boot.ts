@@ -3,12 +3,12 @@ import type { BlockId } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
 import { fault } from "../core/fault.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import { Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import type { BindingKey, HeadName } from "../core/names.ts"
-import { bindingKeyFrom, ROOT_HEAD } from "../core/names.ts"
+import { ROOT_HEAD } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { BindingRecord } from "../core/binding.ts"
-import { readSettledBinding } from "../core/binding-view.ts"
+import { PREFIX_NAMESPACE, readSettledBinding, TOOLS_NAMESPACE, WINDOW_AFTER_KEY } from "../core/binding-view.ts"
 import type { BlockReader } from "../core/binding-view.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "../machine/head.ts"
@@ -16,7 +16,7 @@ import { machineBindPair } from "../machine/systools.ts"
 import { readLawfulBinding } from "../machine/admission.ts"
 import type { SeedImage } from "./seed.ts"
 
-const seedProvenance = { kind: "machine", data: { op: "seed" } }
+const seedProvenance = machineProvenance("seed")
 
 const seedMessage = (text: string): Block =>
   BlockClass.create({
@@ -48,12 +48,12 @@ const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
   // §19.5: identity.md is standing content like every other seed file —
   // bound as `prefix/identity`, it speaks in every window's system
   // region instead of riding as a replayed trajectory message.
-  entries.push(admit("prefix/identity", undefined, seedMessage(seed.identity)))
+  entries.push(admit(`${PREFIX_NAMESPACE}identity`, undefined, seedMessage(seed.identity)))
   for (const instruction of seed.instructions) {
-    entries.push(admit(`prefix/${instruction.path}`, undefined, seedMessage(instruction.text)))
+    entries.push(admit(`${PREFIX_NAMESPACE}${instruction.path}`, undefined, seedMessage(instruction.text)))
   }
   for (const tool of seed.tools) {
-    entries.push(admit(`tools/${tool.name}`, tool.descriptor, seedMessage(tool.main)))
+    entries.push(admit(`${TOOLS_NAMESPACE}${tool.name}`, tool.descriptor, seedMessage(tool.main)))
   }
   return entries
 }
@@ -110,11 +110,7 @@ const sameAsSeed = (record: BindingRecord, entry: SeedEntry): boolean => {
  */
 export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName = ROOT_HEAD): Promise<void> => {
   const at = await records.snapshot()
-  let anyHead = false
-  for await (const _head of records.listHeads(at)) {
-    anyHead = true
-    break
-  }
+  const anyHead = at.headsInNameOrder().length > 0
 
   if (!anyHead) {
     const entries = seedEntries(seed)
@@ -134,23 +130,23 @@ export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName
     const boundary = machineBindPair(
       tip,
       "seed",
-      { key: "window/after", address: { block: tip } },
+      { key: WINDOW_AFTER_KEY, address: { block: tip } },
       { address: tip },
-      { key: "window/after", address: { block: tip } },
+      { key: WINDOW_AFTER_KEY, address: { block: tip } },
     )
     blocks.push(boundary.call, boundary.result)
     await records.commit({ blocks, applyRefs: [], headChanges: [Head.create(root, boundary.tip, [])] })
     return
   }
 
-  const state = await records.getHead(at, root)
+  const state = at.head(root)
   if (state === undefined || state.status !== "open") return
   const reader: BlockReader = (id) => at.block(id)
   const blocks: Block[] = []
   let tip = state.tip
   for (const entry of seedEntries(seed)) {
     const latest = latestBindingFor(reader, state.tip, entry.key)
-    if (latest !== undefined && latest.authoredBy !== "machine") continue // relinquished (§19.4)
+    if (latest !== undefined && latest.authoredBy !== MACHINE_KIND) continue // relinquished (§19.4)
     if (latest !== undefined && sameAsSeed(latest.record, entry)) continue
     const bound = bindEntry(tip, entry)
     blocks.push(...bound.blocks)

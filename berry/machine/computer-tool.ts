@@ -8,9 +8,9 @@ import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import { projectProgramBytes } from "./materialize.ts"
+import { projectProgramBytes } from "./projection.ts"
 import { mintTree } from "../core/tree.ts"
-import type { ProcessManager, BoundedExit, LaunchBoundary } from "./process-manager.ts"
+import type { ProcessManager, BoundedExit, BoundedUnit, LaunchBoundary } from "./process-manager.ts"
 
 export type ComputerToolDeps = Readonly<{
   manager: ProcessManager
@@ -114,14 +114,17 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
 
   const verdict = await raceVerdict(run.terminal, deps.budgetMs, deps.signal)
   void feed
-  const settled = run.collected()
-  const parts = settled.flatMap((unit) => (unit.part === undefined ? [] : [{ kind: "block", block: unit.part } as JsonValue]))
-  const parents = settled.flatMap((unit) => unit.parents)
-
   if (verdict.kind === "budget") {
-    run.detach() // §11.12: records keep landing on the launching Head; sys_stop ends it
+    // §11.12: the flip serializes with the sink — a unit mid-commit at
+    // the wall finishes into the snapshot below, every later unit takes
+    // the persistent delivery path; records keep landing on the
+    // launching Head, sys_stop ends the stream.
+    await run.detach()
+    const { parts, parents } = looseParts(run.collected())
     return { status: "ok", parts, parents, detached: { process: run.id } }
   }
+  const settled = run.collected()
+  const { parts, parents } = looseParts(settled)
   if (verdict.kind === "aborted") {
     // §7.10: cancelling a Computer-backed tool requests a stop while the
     // drain continues to its exit record; the call keeps the loose parts
@@ -180,6 +183,13 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
   }
 }
 
+/** §11.11: the ordered loose parts and the full ordered parent list one
+ * collected snapshot yields. */
+const looseParts = (settled: readonly BoundedUnit[]): Collected => ({
+  parts: settled.flatMap((unit) => (unit.part === undefined ? [] : [{ kind: "block", block: unit.part } as JsonValue])),
+  parents: settled.flatMap((unit) => unit.parents),
+})
+
 type Verdict =
   | Readonly<{ kind: "terminal"; exit: BoundedExit }>
   | Readonly<{ kind: "budget" }>
@@ -191,7 +201,7 @@ const raceVerdict = async (
   signal: AbortSignal,
 ): Promise<Verdict> => {
   if (signal.aborted) return { kind: "aborted" }
-  let timer: NodeJS.Timeout | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   let onAbort: (() => void) | undefined
   try {
     return await Promise.race<Verdict>([

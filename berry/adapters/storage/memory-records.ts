@@ -1,10 +1,6 @@
-import type { BlockId } from "../../core/codec.ts"
 import type { Block } from "../../core/block.ts"
 import { BLOB_TYPE } from "../../core/block.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
-import type { HeadName, RefName } from "../../core/names.ts"
-import type { HeadState } from "../../core/head.ts"
-import type { RefState } from "../../core/ref.ts"
 import type { BlobSizes, RecordCommit } from "../../core/store-model.ts"
 import { StoreModel } from "../../core/store-model.ts"
 import type { RecordSnapshot, RecordStore } from "../../ports/record-store.ts"
@@ -40,22 +36,6 @@ export class MemoryRecords implements RecordStore {
 
   async snapshot(): Promise<RecordSnapshot> {
     return this.model
-  }
-
-  async getBlock(at: RecordSnapshot, id: BlockId): Promise<Block | undefined> {
-    return at.block(id)
-  }
-
-  async getRef(at: RecordSnapshot, name: RefName): Promise<RefState | undefined> {
-    return at.ref(name)
-  }
-
-  async getHead(at: RecordSnapshot, name: HeadName): Promise<HeadState | undefined> {
-    return at.head(name)
-  }
-
-  async *listHeads(at: RecordSnapshot): AsyncIterable<HeadState> {
-    yield* at.headsInNameOrder()
   }
 
   commit(change: RecordCommit): Promise<void> {

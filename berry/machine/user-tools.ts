@@ -3,20 +3,28 @@ import type { Fault } from "../core/fault.ts"
 import { isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
+import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import { fault } from "../core/fault.ts"
 import type { HeadName, ToolName } from "../core/names.ts"
-import { bindingKeyFrom, mintedHeadName } from "../core/names.ts"
+import { mintedHeadName } from "../core/names.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { BindingView } from "../core/binding-view.ts"
-import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import { classifyKey, inCanonicalKeyOrder, toolBindingKey } from "../core/binding-view.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
-import { machineBindPair } from "./systools.ts"
+import { branchTail, machineBindPair } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
+import { isWireFault } from "./machine.ts"
+import { sleepUnlessAborted } from "./sleep.ts"
 import { BRANCH_OP, closeWithTerminals } from "./unfinished.ts"
 
+/** §10.13's wire rung mirrored for the callee (§14.11): one transport
+ * blip must not close a callee holding accumulated work — bounded,
+ * because the caller's own pass is waiting on this one. */
+const WIRE_RETRY_LIMIT = 3
+const WIRE_RETRY_BASE_MS = 200
 
 export type CalleeDeps = Readonly<{
   records: RecordStore
@@ -28,7 +36,11 @@ export type CalleeDeps = Readonly<{
   tool: ToolName
   implementation: BlockId
   input: JsonValue
-  callerBindings: BindingView
+  /** §14.11/§9.2: the caller's standing state as it stands AT DISPATCH —
+   * a thunk, because a barrier earlier in the same output may have bound
+   * `prefix/*` since composition, and the clears must match the live
+   * view. */
+  callerBindings: () => BindingView
   /** §7.10: the Step signal propagates to user tools — an interrupted
    * caller stops stepping its callee instead of burning passes. */
   signal: AbortSignal
@@ -52,13 +64,15 @@ export type UserToolOutcome =
  */
 export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> => {
   const name = mintedHeadName("call", deps.call.id) // §14.12/§6.6
-  const setup = branchSetup(deps, name)
+  const setup = branchSetup(deps)
   await deps.records.commit({
     blocks: [...setup.blocks, setup.input],
     applyRefs: [],
     headChanges: [Head.create(name, setup.tip, [setup.input.id])],
   })
 
+  let wireStrikes = 0
+  let wireDelayMs = WIRE_RETRY_BASE_MS
   for (;;) {
     // §7.10: an interrupted caller stops here — the caller's own commit
     // then loses its fence and recovery settles the batch (§7.9).
@@ -71,11 +85,22 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
     } catch (error) {
       // §6.7: a callee that closed itself mid-batch answers as its own
       // closure, never as a caller crash.
-      if (isFault(error) && (error.fault.code === "head_closed" || error.fault.code === "head_unknown")) {
+      if (isFault(error) && (error.fault.code === HEAD_CLOSED || error.fault.code === HEAD_UNKNOWN)) {
         return { ok: false, fault: { code: "callee_closed", detail: { tool: deps.tool } }, close: undefined }
+      }
+      // §10.13: the wire rung — one blip must not fail the call and close
+      // the callee with all its work; a doubling delay, cut by the signal.
+      const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
+      if (isWireFault(failure) && wireStrikes < WIRE_RETRY_LIMIT) {
+        wireStrikes += 1
+        await sleepUnlessAborted(wireDelayMs, deps.signal)
+        wireDelayMs *= 2
+        continue
       }
       throw error
     }
+    wireStrikes = 0
+    wireDelayMs = WIRE_RETRY_BASE_MS
     if (outcome.kind === "fence-lost") continue
     if (outcome.kind === "fault") {
       // the callee's deterministic fault is the caller's answer — the
@@ -121,16 +146,18 @@ export const closeStrandedCallee = async (
 }
 
 const closeChange = async (records: RecordStore, name: HeadName): Promise<HeadChange> => {
-  const state = await records.getHead(await records.snapshot(), name)
-  if (state === undefined || state.status !== "open") {
-    throw fault("head_unknown", { head: name })
-  }
+  const state = (await records.snapshot()).head(name)
+  if (state === undefined) throw fault(HEAD_UNKNOWN, { head: name })
+  // §6.6: a CLOSED callee is not an unknown one — every door
+  // distinguishes the two facts; a live door once reported closed as
+  // unknown and the reader hunted a name that stood in plain sight.
+  if (state.status !== "open") throw fault(HEAD_CLOSED, { head: name })
   // §14.11: a callee settles every call within its pass before the loop
   // returns, so nothing is unfinished here — the advance-close is whole.
   return new Head(state).advance(state.tip, 0, [], true)
 }
 
-const branchSetup = (deps: CalleeDeps, name: HeadName): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
+const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
   const blocks: Block[] = []
   let tip: BlockId = deps.call.id
   const bind = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, binding: JsonValue): void => {
@@ -138,27 +165,25 @@ const branchSetup = (deps: CalleeDeps, name: HeadName): Readonly<{ blocks: reado
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
-  // §14.11: clear inherited prefix/* and the invoked tools/<name>.
-  for (const inherited of inCanonicalKeyOrder(deps.callerBindings)) {
+  // §14.11: clear inherited prefix/* and the invoked tools/<name> — from
+  // the live view at dispatch, so a prefix bound by an earlier barrier of
+  // the same output clears too.
+  const callerBindings = deps.callerBindings()
+  for (const inherited of inCanonicalKeyOrder(callerBindings)) {
     if (classifyKey(inherited.key).kind !== "prefix") continue
     bind({ key: inherited.key, value: null }, {}, { key: inherited.key, value: null })
   }
-  const invoked = bindingKeyFrom(`tools/${deps.tool}`)
-  if (deps.callerBindings.has(invoked)) {
+  const invoked = toolBindingKey(deps.tool)
+  if (callerBindings.has(invoked)) {
     bind({ key: invoked, value: null }, {}, { key: invoked, value: null })
   }
-  bind(
-    { key: "prefix/entry", address: { block: deps.implementation } },
-    { address: deps.implementation },
-    { key: "prefix/entry", address: { block: deps.implementation } },
-  )
-  const boundary = tip
-  bind({ key: "window/after", address: { block: boundary } }, { address: boundary }, { key: "window/after", address: { block: boundary } })
+  const tail = branchTail(tip, deps.implementation)
+  blocks.push(...tail.blocks)
   const input = BlockClass.create({
     type: MESSAGE_TYPE,
     payload: { role: "user", parts: [{ kind: "json", value: deps.input }] },
-    provenance: { kind: "machine", data: { op: "call-input" } },
+    provenance: machineProvenance("call-input"),
     parents: [],
   })
-  return { blocks, input, tip }
+  return { blocks, input, tip: tail.tip }
 }

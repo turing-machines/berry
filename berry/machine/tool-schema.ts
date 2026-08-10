@@ -1,5 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
-import { isJsonObject } from "../core/json.ts"
+import { isJsonObject, jsonTypeOf } from "../core/json.ts"
 
 /**
  * §17 Priors 2 over a user tool descriptor's input schema: a live tape
@@ -26,14 +26,12 @@ export const readToolInputSchema = (schema: JsonValue, path = "$.value.input"): 
   return { schema: normalized, readings, defects }
 }
 
-const observedOf = (value: JsonValue): string => (Array.isArray(value) ? "array" : value === null ? "null" : typeof value)
-
 const isStringArray = (value: JsonValue): value is readonly string[] =>
   Array.isArray(value) && value.every((member) => typeof member === "string")
 
 const walkSchema = (node: JsonValue, path: string, readings: string[], defects: SchemaDefect[]): JsonValue => {
   if (!isJsonObject(node)) {
-    defects.push({ path, observed: observedOf(node) })
+    defects.push({ path, observed: jsonTypeOf(node) })
     return node
   }
   const out: { [key: string]: JsonValue } = { ...node }
@@ -57,7 +55,7 @@ const walkSchema = (node: JsonValue, path: string, readings: string[], defects: 
       }
       out["properties"] = walked
     } else {
-      defects.push({ path: `${path}.properties`, observed: observedOf(properties) })
+      defects.push({ path: `${path}.properties`, observed: jsonTypeOf(properties) })
     }
   }
   if (out["items"] !== undefined) {
@@ -71,7 +69,7 @@ const walkSchema = (node: JsonValue, path: string, readings: string[], defects: 
   if (out["type"] !== undefined) {
     const type = out["type"] as JsonValue
     if (typeof type !== "string" && !isStringArray(type)) {
-      defects.push({ path: `${path}.type`, observed: observedOf(type) })
+      defects.push({ path: `${path}.type`, observed: jsonTypeOf(type) })
     }
   }
   return out
@@ -93,7 +91,7 @@ const readRequired = (value: JsonValue, path: string, readings: string[], defect
       return values as JsonValue
     }
   }
-  defects.push({ path, observed: observedOf(value) })
+  defects.push({ path, observed: jsonTypeOf(value) })
   return value
 }
 
@@ -106,7 +104,7 @@ const readBooleanOrSchema = (value: JsonValue, path: string, readings: string[],
     return value === "true"
   }
   if (isJsonObject(value)) return walkSchema(value, path, readings, defects)
-  defects.push({ path, observed: observedOf(value) })
+  defects.push({ path, observed: jsonTypeOf(value) })
   return value
 }
 

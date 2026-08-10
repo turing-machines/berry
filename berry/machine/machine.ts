@@ -1,15 +1,18 @@
 import type { JsonValue } from "../core/json.ts"
 import { fault, isFault } from "../core/fault.ts"
 import type { Fault } from "../core/fault.ts"
-import type { BlockId } from "../core/codec.ts"
-import { Block, MESSAGE_TYPE } from "../core/block.ts"
+import type { BlockId, Bytes } from "../core/codec.ts"
+import { Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import type { decodeBundle } from "../core/bundle.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { BlockAddress } from "../core/address.ts"
-import type { RecordStore } from "../ports/record-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
+import { MODEL_MEDIA_UNSUPPORTED } from "../ports/model.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
+import { FAILED_PASS_ACT } from "../mmi/teachings.ts"
 import { Head } from "./head.ts"
 import { Step } from "./step.ts"
 import { unknownBlockFault } from "./step-view.ts"
@@ -17,6 +20,10 @@ import type { StepParts } from "./step.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
+import { MODEL_NO_PROGRESS } from "./walls.ts"
+import type { BlobIngress, ClosureIngress, IngressDeps, SendIngress } from "./ingress.ts"
+import { ingressBlob, ingressClosure, ingressSend } from "./ingress.ts"
+import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
 import { recoverHead } from "./recovery.ts"
 
@@ -25,8 +32,9 @@ export type MachineParts = Omit<StepParts, "signal"> &
     /** The failure ladder's base silent delay (§10.13); each silent rung
      * doubles it. */
     baseDelayMs?: number
-    /** Injectable for witnesses; real machines sleep. */
-    sleep?: (ms: number) => Promise<void>
+    /** Injectable for witnesses; real machines sleep — and the head's
+     * interrupt cuts the sleep (§7.7: a stop never waits out a backoff). */
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
     /** Injectable for witnesses; real machines read the clock. Paces
      * the observation heartbeat (§10.10), never a record. */
     now?: () => number
@@ -52,7 +60,16 @@ const SEVERED_CAUSE: Fault = {
   detail: { mend: "the settling step ended before this call settled; verify any external effect before repeating" },
 }
 
-const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+/** §10.13: the class of a thrown pass. Everything that is not a gone
+ * head or a deterministic teaching is the wire's — transport failure or
+ * `model_timeout` — retried with a doubling delay, because no act of the
+ * window changes a dead wire. One home: the scheduler's rung and the
+ * callee driver's mirror (§14.11) consult the same answer. */
+export const isWireFault = (failure: Fault): boolean =>
+  failure.code !== HEAD_CLOSED &&
+  failure.code !== HEAD_UNKNOWN &&
+  failure.code !== MODEL_NO_PROGRESS &&
+  failure.code !== MODEL_MEDIA_UNSUPPORTED
 
 /**
  * Machine — scheduling and Step coordination (§20). One instance runs at
@@ -66,7 +83,7 @@ const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTim
 export class Machine {
   private readonly parts: MachineParts
   private readonly step: Step
-  private readonly sleep: (ms: number) => Promise<void>
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly baseDelayMs: number
   private readonly log: Log
   private readonly running = new Map<HeadName, Promise<void>>()
@@ -91,7 +108,7 @@ export class Machine {
       surfaces: () => [...(parts.surfaces?.() ?? []), ...this.surfaceStatements()], // §10.8
       wake: (head) => this.wake(head), // §7.5: the Step wakes the foreign targets its commits made runnable
     })
-    this.sleep = parts.sleep ?? realSleep
+    this.sleep = parts.sleep ?? sleepUnlessAborted
     this.baseDelayMs = parts.baseDelayMs ?? 1000
     this.log = parts.schedulerLog ?? SILENT
   }
@@ -124,12 +141,12 @@ export class Machine {
    * debt wakes. Scheduling never rescans the store afterwards. */
   async start(): Promise<void> {
     const records = this.parts.records
-    for await (const head of records.listHeads(await records.snapshot())) {
+    for (const head of (await records.snapshot()).headsInNameOrder()) {
       if (head.status !== "open") continue
       const debt = await recoverHead(this.recoveryParts(false), head.name, { scanLost: true })
       if (debt.continuation) this.continuation.add(head.name)
     }
-    for await (const head of records.listHeads(await records.snapshot())) {
+    for (const head of (await records.snapshot()).headsInNameOrder()) {
       if (head.status !== "open") continue
       if (head.inputQueue.length > 0 || this.continuation.has(head.name)) this.wake(head.name)
     }
@@ -178,22 +195,22 @@ export class Machine {
       this.nudged.add(head)
       return
     }
-    const loop = this.loop(head).finally(() => {
-      this.running.delete(head)
-      this.signals.delete(head)
-      this.observation.idle(head)
-      if (this.nudged.delete(head)) this.wake(head)
-    })
-    // §16.4: a scheduler failure emits a structured runtime fault before
-    // the idle notification — never swallowed as apparent work.
-    this.running.set(
-      head,
-      loop.catch((error) => {
+    // §16.4: a scheduler failure emits a structured runtime fault BEFORE
+    // the idle notification — the catch chains ahead of the cleanup, so
+    // the order cannot invert.
+    const loop = this.loop(head)
+      .catch((error: unknown) => {
         const failure = isFault(error) ? error.fault : { code: "scheduler_failed", detail: String(error) }
         this.log.error("scheduler failed", { head, code: failure.code })
         this.observation.fault(head, failure)
-      }),
-    )
+      })
+      .finally(() => {
+        this.running.delete(head)
+        this.signals.delete(head)
+        this.observation.idle(head)
+        if (this.nudged.delete(head)) this.wake(head)
+      })
+    this.running.set(head, loop)
   }
 
   /** Resolves when every loop has gone quiet. */
@@ -204,8 +221,7 @@ export class Machine {
   }
 
   private async headState(name: HeadName): Promise<HeadState | undefined> {
-    const records = this.parts.records
-    return records.getHead(await records.snapshot(), name)
+    return (await this.parts.records.snapshot()).head(name)
   }
 
   private async loop(head: HeadName): Promise<void> {
@@ -241,6 +257,11 @@ export class Machine {
 
       const controller = new AbortController()
       this.signals.set(head, controller)
+      // §7.7: an interrupt that landed after the flag consumption above
+      // aborted a spent (or absent) controller — the flags are the
+      // authoritative catch, re-checked now that the live controller is
+      // registered, so the pass the user just cancelled can never start.
+      if (this.stopRequested.has(head) || this.interrupted.has(head)) continue
       const fingerprint = `${state.tip}:${state.epoch}:${state.inputQueue.length}`
       this.observation.begin(head)
       try {
@@ -272,28 +293,33 @@ export class Machine {
             continue
           }
           // output class: a rerun samples anew — one silent rung, then teach.
-          if ((await this.climb(head, "empty", outcome.fault, fingerprint)) === "rests") return
+          if ((await this.climb(head, "empty", outcome.fault, fingerprint, controller.signal)) === "rests") return
           continue
         }
         this.observation.fault(head, outcome.fault) // §16.4: before the idle notification
-        if ((await this.climb(head, "empty", outcome.fault, fingerprint)) === "rests") return // §10.12 quiescent pass
+        if ((await this.climb(head, "empty", outcome.fault, fingerprint, controller.signal)) === "rests") return // §10.12 quiescent pass
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
-        if (failure.code === "head_closed" || failure.code === "head_unknown") return // the head is gone; nothing owes an answer here
+        if (failure.code === HEAD_CLOSED || failure.code === HEAD_UNKNOWN) return // the head is gone; nothing owes an answer here
         this.log.warn("pass failed", { head, code: failure.code })
         this.observation.fault(head, failure) // §16.4
-        // §10.5/§10.13: model_media_unsupported is deterministic — the
-        // dialect refused before any request, so a silent wire retry
-        // would end identically forever; it teaches from the first
-        // strike, exactly like the window's own no-progress wall.
-        if (failure.code === "model_no_progress" || failure.code === "model_media_unsupported") {
+        // §10.5/§10.13: what is not the wire's is deterministic — the
+        // no-progress wall, or a dialect that refused before any request
+        // (model_media_unsupported) — so a silent wire retry would end
+        // identically forever; it teaches from the first strike.
+        if (!isWireFault(failure)) {
           if (this.rests(head, failure)) return // §10.13: the head rests, the debt stays
           await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
           this.ladder.delete(head)
           continue
         }
-        await this.climb(head, "wire", failure, fingerprint) // transport or model_timeout
+        await this.climb(head, "wire", failure, fingerprint, controller.signal) // transport or model_timeout
+      } finally {
+        // §7.7: the spent controller leaves the registry with its pass, so
+        // an interrupt in the gap between passes cannot abort a dead
+        // controller silently — the flag re-check above is the catch.
+        if (this.signals.get(head) === controller) this.signals.delete(head)
       }
     }
   }
@@ -319,7 +345,7 @@ export class Machine {
    * act of the window changes a dead wire. An empty pass costs one
    * silent doubling delay; a second over the same unchanged window
    * becomes ordinary input the next pass reads. */
-  private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string): Promise<"rests" | undefined> {
+  private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string, signal?: AbortSignal): Promise<"rests" | undefined> {
     const state = this.ladder.get(head) ?? { delayMs: this.baseDelayMs, strikes: 0, fingerprint }
     if (kind === "empty") {
       const strikes = state.fingerprint === fingerprint ? state.strikes + 1 : 1
@@ -332,13 +358,13 @@ export class Machine {
       this.ladder.set(head, { delayMs: Math.min(state.delayMs * 2, MAX_RETRY_DELAY_MS), strikes, fingerprint })
       this.log.info("retry", { head, kind, delayMs: state.delayMs })
       this.observation.retrying(head, failure, state.delayMs) // §10.13: silent toward the record, stated on the channel
-      await this.sleep(state.delayMs)
+      await this.sleep(state.delayMs, signal) // §7.7: an interrupt cuts the delay
       return
     }
     this.ladder.set(head, { delayMs: Math.min(state.delayMs * 2, MAX_RETRY_DELAY_MS), strikes: state.strikes, fingerprint })
     this.log.info("retry", { head, kind, delayMs: state.delayMs })
     this.observation.retrying(head, failure, state.delayMs) // §10.13: silent toward the record, stated on the channel
-    await this.sleep(state.delayMs)
+    await this.sleep(state.delayMs, signal) // §7.7: an interrupt cuts the delay
   }
 
   /** §10.13: the failure becomes ordinary input the next pass reads,
@@ -346,20 +372,36 @@ export class Machine {
   private async teach(head: HeadName, failure: Fault): Promise<void> {
     const payload: JsonValue = {
       role: "user",
-      parts: [
-        {
-          kind: "json",
-          value: {
-            fault: failure.code,
-            detail: failure.detail ?? null,
-            act: "this window produced nothing that settles; change something — answer in words, make a lawful call, or close",
-          },
-        },
-      ],
+      parts: [{ kind: "json", value: { fault: failure.code, detail: failure.detail ?? null, act: FAILED_PASS_ACT } }],
     }
-    const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: { kind: "machine", data: { op: "failure" } }, parents: [] })
+    const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: machineProvenance("failure"), parents: [] })
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([block.id]), [block])
     this.taught.set(head, (this.taught.get(head) ?? 0) + 1)
     this.log.info("failure landed as input", { head, code: failure.code })
+  }
+
+  private ingressDeps(): IngressDeps {
+    return {
+      records: this.parts.records,
+      blobs: this.parts.blobs,
+      ...(this.parts.redact === undefined ? {} : { redact: this.parts.redact }),
+      send: (to, address) => this.send(to, address),
+    }
+  }
+
+  /** §7.2/§11.14: external send ingress — composition, scrub, commit and
+   * delivery run here; a transport door only parses and answers. */
+  ingressSend(head: HeadName, body: JsonValue): Promise<SendIngress> {
+    return ingressSend(this.ingressDeps(), head, body)
+  }
+
+  /** §5.6: closure ingress — the landing with optional delivery. */
+  ingressClosure(bundle: ReturnType<typeof decodeBundle>, head?: HeadName): Promise<ClosureIngress> {
+    return ingressClosure(this.ingressDeps(), bundle, head)
+  }
+
+  /** §5.9/§11.14: blob-first byte ingress. */
+  ingressBlob(bytes: Bytes, mediaType: string): Promise<BlobIngress> {
+    return ingressBlob(this.ingressDeps(), bytes, mediaType)
   }
 }

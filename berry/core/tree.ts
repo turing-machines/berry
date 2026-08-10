@@ -3,7 +3,7 @@ import { isJsonObject } from "./json.ts"
 import { fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
-import { Block as BlockClass, MESSAGE_TYPE } from "./block.ts"
+import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "./block.ts"
 import { decodeMessage } from "./message.ts"
 
 /**
@@ -18,7 +18,7 @@ import { decodeMessage } from "./message.ts"
 
 export type TreeEntry = Readonly<{ path: string; block: BlockId }>
 
-const provenance = { kind: "machine", data: { op: "tree" } }
+const provenance = machineProvenance("tree")
 
 /** The one writer: entries in delivery order, each path unique — the
  * caller resolves rewrites before minting. The file blocks attach as

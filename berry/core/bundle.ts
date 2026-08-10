@@ -2,7 +2,7 @@ import type { JsonValue } from "./json.ts"
 import { fault } from "./fault.ts"
 import type { BlobId, BlockId, Bytes } from "./codec.ts"
 import { CODEC } from "./codec.ts"
-import { Block, BLOB_TYPE } from "./block.ts"
+import { Block, BLOB_TYPE, blockEnvelope } from "./block.ts"
 import { decodeBlobRecord } from "./blob.ts"
 import { closureOf } from "./graph.ts"
 
@@ -45,14 +45,7 @@ const blobPlan = (blocks: readonly Block[]): readonly Readonly<{ blob: BlobId; s
   return plan
 }
 
-const lineOf = (block: Block): string =>
-  CODEC.text({
-    id: block.id,
-    type: block.type,
-    payload: block.payload,
-    provenance: { kind: block.provenance.kind, data: block.provenance.data },
-    parents: [...block.parents],
-  })
+const lineOf = (block: Block): string => CODEC.text(blockEnvelope(block))
 
 export const encodeBundle = async (
   read: (id: BlockId) => Block | undefined,

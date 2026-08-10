@@ -35,6 +35,19 @@ export const MESSAGE_TYPE = blockTypeFrom("message")
 export const BLOB_TYPE = blockTypeFrom("blob")
 export const PROCESS_TYPE = blockTypeFrom("process")
 
+/** The known provenance kinds (§3.4), minted only through the
+ * constructors below — every writer and every dispatch names them from
+ * here, never as a free literal. Unknown kinds ride as metadata. */
+export const MACHINE_KIND = "machine"
+export const MODEL_KIND = "model"
+export const PROCESS_KIND = "process"
+export const ADAPTER_KIND = "adapter"
+
+export const machineProvenance = (op: string): Provenance => ({ kind: MACHINE_KIND, data: { op } })
+export const modelProvenance: Provenance = { kind: MODEL_KIND, data: null }
+export const processProvenance: Provenance = { kind: PROCESS_KIND, data: null }
+export const adapterProvenance = (data: JsonValue): Provenance => ({ kind: ADAPTER_KIND, data })
+
 export type BlockInput = Readonly<{
   type: BlockType
   payload: JsonValue
@@ -58,6 +71,10 @@ const deepFreeze = <T>(value: T): T => {
  * value computed by the one constructor, never caller-supplied (§2.4).
  */
 export class Block {
+  /** §2.4: the brand makes the type nominal — a hand-written
+   * block-shaped literal with an invented id can never pose as a Block;
+   * only `create` and `verify` mint instances. Erased at runtime. */
+  declare private readonly __block: undefined
   readonly id: BlockId
   readonly type: BlockType
   readonly payload: JsonValue
@@ -138,3 +155,14 @@ export class Block {
     }
   }
 }
+
+/** The one wire envelope of a block — `{ id, type, payload, provenance,
+ * parents }` — stated once for every writer: bundle lines, the commit
+ * log, byte egress. `verify` is its one reader. */
+export const blockEnvelope = (block: Block): JsonValue => ({
+  id: block.id,
+  type: block.type,
+  payload: block.payload,
+  provenance: { kind: block.provenance.kind, data: block.provenance.data },
+  parents: [...block.parents],
+})

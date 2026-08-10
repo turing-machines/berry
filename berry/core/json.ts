@@ -14,3 +14,8 @@ export type JsonObject = Readonly<{ [key: string]: JsonValue }>
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** The one observed-type name a teaching fault states — "array",
+ * "null" or the primitive typeof. */
+export const jsonTypeOf = (value: JsonValue): string =>
+  Array.isArray(value) ? "array" : value === null ? "null" : typeof value
