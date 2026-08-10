@@ -57,6 +57,11 @@ export default function App() {
   const showTransient = berry.transient !== ""
   const showProgress = berry.busy && !showTransient
 
+  // §10.7: the pill states which state the head is in — a resting head,
+  // a working one and a stalled one must never look alike.
+  const stalled = !berry.busy && berry.activity.fault !== null
+  const pill = !berry.online ? "offline" : stalled ? "stalled" : berry.busy ? "working" : "resting"
+
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="dark" />
@@ -74,8 +79,16 @@ export default function App() {
             </Pressable>
           )}
           <View style={styles.pill}>
-            <View style={[styles.dot, berry.online ? styles.dotOnline : styles.dotOffline]} />
-            <Text style={styles.pillText}>{berry.online ? "online" : "offline"}</Text>
+            <View
+              style={[
+                styles.dot,
+                pill === "offline" && styles.dotOffline,
+                pill === "stalled" && styles.dotStalled,
+                pill === "working" && styles.dotWorking,
+                pill === "resting" && styles.dotOnline,
+              ]}
+            />
+            <Text style={styles.pillText}>{pill}</Text>
           </View>
         </View>
       </View>
@@ -168,6 +181,8 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   dotOnline: { backgroundColor: "#2fa36b" },
   dotOffline: { backgroundColor: "#c94f3f" },
+  dotWorking: { backgroundColor: "#1d6ef2" },
+  dotStalled: { backgroundColor: "#d9822b" },
   pillText: { fontSize: 12, color: "#5b6270" },
   notice: { backgroundColor: "#fbeae7", borderBottomWidth: 1, borderBottomColor: "#eed4cf" },
   noticeText: {

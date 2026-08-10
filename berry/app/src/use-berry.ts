@@ -11,7 +11,7 @@ import { buildFeed, type FeedItem } from "./feed"
  * Without EventSource the seam degrades to polling; the truth source
  * never changes.
  */
-const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0 }
+const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0, fault: null, retryDelayMs: null }
 
 export type PendingInput = Readonly<{ id: string; text: string }>
 
@@ -52,20 +52,28 @@ export const useBerry = (serverUrl: string, head = "main") => {
       },
       notice: (event) => {
         if (!alive.current || event.head !== head) return
-        if (event.kind === "delta") setTransient((text) => text + event.text)
-        else if (event.kind === "settled") {
-          setTransient("")
-          void refresh()
-        } else if (event.kind === "status") {
-          setActivity((current) => ({ ...current, busy: event.phase !== "idle", phase: event.phase }))
-          if (event.phase === "idle") {
+        switch (event.kind) {
+          case "delta":
+            setTransient((text) => text + event.text)
+            return
+          case "settled":
             setTransient("")
             void refresh()
-          }
-        } else if (event.kind === "fault") {
-          setTransient("")
-          setNotice(`${event.fault.code}`)
-          void refresh()
+            return
+          case "state":
+            // §10.7: the notice restates the register whole — the glass
+            // replaces, never merges, so no sign of life can go stale.
+            setActivity((current) => ({ ...event.state, text: current.text }))
+            if (event.state.phase === "idle") {
+              setTransient("")
+              void refresh()
+            }
+            return
+          case "fault":
+            setTransient("")
+            setNotice(`${event.fault.code}`)
+            void refresh()
+            return
         }
       },
     })
@@ -105,19 +113,21 @@ export const useBerry = (serverUrl: string, head = "main") => {
     }
   }, [api, head])
 
-  // §5.6: an installed closure lands inert — the feed rightly shows
-  // nothing, so the door's answer is the one visible trace. A refusal
+  // §5.6/§7.1: installing through this surface aims at the head it
+  // fronts — the content lands inert and the arrival enqueues as a
+  // notice, so the feed shows the machine seeing it. A refusal
   // surfaces its fault code; the glass never swallows a refused claim.
   const install = useCallback(
     async (bytes: ArrayBuffer) => {
       try {
-        const { roots } = await api.installBundle(bytes)
-        setNotice(`bundle landed · ${roots.join(" ")}`)
+        const { roots, delivered } = await api.installBundle(bytes, head)
+        setNotice(`bundle landed${delivered ? ` · delivered to ${head}` : ""} · ${roots.join(" ")}`)
+        await refresh()
       } catch (cause) {
         setNotice(cause instanceof Error ? cause.message : String(cause))
       }
     },
-    [api],
+    [api, head, refresh],
   )
 
   const items: readonly FeedItem[] = useMemo(() => (page === undefined ? [] : buildFeed(page)), [page])

@@ -24,21 +24,31 @@ export type RecordPage = Readonly<{
   referenced: Readonly<{ [id: string]: BlockView }>
 }>
 
+export type Fault = Readonly<{ code: string; detail?: JsonValue }>
+
 /** GET /activity — the machine's runtime activity register (§10.7): the
- * SSOT the surface mirrors, never derived from event history alone. */
-export type Activity = Readonly<{
+ * SSOT the surface mirrors, never derived from event history alone.
+ * A `state` notice restates it whole, sans the streaming text — the
+ * reader replaces, never merges, so no field can go stale. */
+export type ActivityState = Readonly<{
   busy: boolean
-  phase: "generating" | "reasoning" | "tool" | "idle"
-  text: string
+  phase: "generating" | "reasoning" | "tool" | "retrying" | "idle"
   reasoningVolume: number
+  callBytes: number
+  /** §10.13: the runtime fault still governing the head — what a
+   * retrying pass climbs from, or model_stalled on a rested head. */
+  fault: Fault | null
+  retryDelayMs: number | null
 }>
+
+export type Activity = ActivityState & Readonly<{ text: string }>
 
 /** GET /events — the observation channel notices (§10.6). */
 export type Notice =
-  | Readonly<{ kind: "status"; head: string; phase: Activity["phase"] }>
+  | Readonly<{ kind: "state"; head: string; state: ActivityState }>
   | Readonly<{ kind: "delta"; head: string; text: string }>
   | Readonly<{ kind: "settled"; head: string; tip: string }>
-  | Readonly<{ kind: "fault"; head: string; fault: Readonly<{ code: string; detail?: JsonValue }> }>
+  | Readonly<{ kind: "fault"; head: string; fault: Fault }>
 
 export class BerryApi {
   constructor(private readonly serverUrl: string) {}
@@ -84,17 +94,20 @@ export class BerryApi {
     return `${this.serverUrl}/closure?root=${encodeURIComponent(root)}`
   }
 
-  /** §5.6: bundle ingress — a closure lands inert; the answer names its
-   * roots. A refusal surfaces its fault code, never a bare status. */
-  async installBundle(bytes: ArrayBuffer): Promise<Readonly<{ roots: readonly string[] }>> {
-    const response = await fetch(`${this.serverUrl}/closure`, { method: "POST", body: bytes })
+  /** §5.6/§7.1: bundle ingress aimed at the head this surface fronts —
+   * the content lands inert and the arrival lands as evidence: a
+   * notice naming the roots enqueues on the head, so the machine
+   * itself sees what arrived. A refusal surfaces its fault code,
+   * never a bare status. */
+  async installBundle(bytes: ArrayBuffer, head: string): Promise<Readonly<{ roots: readonly string[]; delivered: boolean }>> {
+    const response = await fetch(`${this.serverUrl}/closure?head=${encodeURIComponent(head)}`, { method: "POST", body: bytes })
     const body = (await response.json()) as JsonValue
     if (!response.ok) {
       const fault = isObject(body) && isObject(body["fault"]) ? body["fault"]["code"] : undefined
       throw new Error(typeof fault === "string" ? fault : `/closure -> ${response.status}`)
     }
     if (!isObject(body) || !Array.isArray(body["roots"])) throw new Error("/closure -> malformed answer")
-    return { roots: body["roots"].map((root) => String(root)) }
+    return { roots: body["roots"].map((root) => String(root)), delivered: isObject(body["delivered"]) }
   }
 }
 

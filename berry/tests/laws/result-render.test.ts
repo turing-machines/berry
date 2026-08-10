@@ -290,3 +290,76 @@ test("§15.9 a stdin ack names what actually flowed: the pinned source's nature 
   assert.ok(isJsonObject(source) && source["block"] === blobBlock.id)
   assert.ok(isJsonObject(source["nature"]) && source["nature"]["mediaType"] === "image/png") // a program piped its own source would show here
 })
+
+test("§15.9 a quoted act discriminates in its nature — an imported closure's interior no longer answers bare role", () => {
+  // the live tape: a machine imported the history closure of a foreign
+  // tool call, and every call and result inside answered `role` alone —
+  // the descriptor it needed sat unreadable in the very chain it held
+  const call = msg({
+    role: "tool_call",
+    tool: "search",
+    input: { q: "a question long enough to clip past the sixty-four character teaser" },
+    targets: { implementation: blobBlock.id },
+  })
+  const callNature = natureOf(read, call.id)
+  assert.ok(isJsonObject(callNature))
+  assert.equal(callNature["tool"], "search")
+  assert.equal(String(callNature["input"]).length, 64)
+  assert.equal(callNature["chars"], JSON.stringify({ q: "a question long enough to clip past the sixty-four character teaser" }).length)
+
+  const bound = msg(
+    { role: "tool_result", call: call.id, status: "ok", binding: { key: "tools/search", value: { description: "d" } } },
+    [call.id],
+  )
+  assert.deepEqual(natureOf(read, bound.id), { type: "message", role: "tool_result", status: "ok", field: "binding" })
+
+  const failed = msg(
+    { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_unknown", detail: {} } },
+    [call.id],
+  )
+  assert.deepEqual(natureOf(read, failed.id), { type: "message", role: "tool_result", status: "fault", code: "tool_unknown" })
+})
+
+test("§10.3 the live read opens a quoted act whole; history collapses it back to nature", () => {
+  const bindCall = msg({
+    role: "tool_call",
+    tool: "sys_bind",
+    input: { key: "tools/search", value: { description: "d" }, at: "code/search" },
+    targets: { at: blobBlock.id },
+  })
+  const bindResult = msg(
+    {
+      role: "tool_result",
+      call: bindCall.id,
+      status: "ok",
+      binding: { key: "tools/search", value: { description: "d", input: { type: "object" } }, at: { ref: "code/search" } },
+    },
+    [bindCall.id],
+  )
+
+  // the sys_read the next pass is continuing — the quote is the canonical
+  // descriptor, readable for re-enactment on this trajectory
+  const reading = okResult({ parts: [{ kind: "block", block: bindResult.id }] })
+  const live = renderResult(read, reading, () => undefined)
+  assert.ok(isJsonObject(live) && Array.isArray(live["parts"]) && isJsonObject(live["parts"][0]))
+  const quote = live["parts"][0]["quote"]
+  assert.ok(isJsonObject(quote) && isJsonObject(quote["binding"]))
+  assert.deepEqual(quote["binding"]["value"], { description: "d", input: { type: "object" } })
+
+  // a quoted call opens as tool, input and pinned targets
+  const readingCall = okResult({ parts: [{ kind: "block", block: bindCall.id }] })
+  const liveCall = renderResult(read, readingCall, () => undefined)
+  assert.ok(isJsonObject(liveCall) && Array.isArray(liveCall["parts"]) && isJsonObject(liveCall["parts"][0]))
+  const callQuote = liveCall["parts"][0]["quote"]
+  assert.ok(isJsonObject(callQuote))
+  assert.equal(callQuote["tool"], "sys_bind")
+  assert.deepEqual(callQuote["input"], { key: "tools/search", value: { description: "d" }, at: "code/search" })
+  assert.ok(isJsonObject(callQuote["targets"]) && isJsonObject(callQuote["targets"]["at"]))
+  assert.equal(callQuote["targets"]["at"]["block"], blobBlock.id)
+
+  // history moved on: the same stored record projects nature-only again
+  const historical = renderResult(read, reading)
+  assert.ok(isJsonObject(historical) && Array.isArray(historical["parts"]) && isJsonObject(historical["parts"][0]))
+  assert.equal(historical["parts"][0]["quote"], undefined)
+  assert.ok(isJsonObject(historical["parts"][0]["nature"]))
+})

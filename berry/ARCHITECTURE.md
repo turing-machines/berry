@@ -274,7 +274,14 @@ interface BlobStore {
    flip, a truncation or a trailing byte is undecodable rather than a
    smaller bundle; block order is validated as parent-closure — any
    accepted order is parent-closed and every ID re-verifies on the
-   destination floor.
+   destination floor. An import may additionally request delivery to a
+   named Head: the arrival becomes its own metadata block (§7.1) — the
+   roots ride as parts, the closure as parents — enqueued through the
+   one ingress path, so the trajectory holds evidence a closure exists
+   while the content stays inert; without the request the landing is
+   silent to every Head. The ingress commit carries only blocks the
+   store has not seen — §5.3 makes re-admission idempotent, so the
+   filter is log hygiene, not law.
 7. Known-payload admission validates immutable cross-record claims: a
    `tool_result.call` names a `tool_call` on its first-parent path with
    no earlier result there; a `process` block's first parent is the
@@ -556,10 +563,17 @@ are not one shared execution abstraction.
    providers never interpret BlockIds.
 3. Materialization is derived, with no mutable hydration flag: bytes
    load only for the prepared input, explicit Prefix entries, or the
-   direct blob target of the `sys_read` the next pass is continuing.
-   Historical Window references stay compact descriptors (ID, media
-   type, size); after the next `assistant` block settles, a read result
-   returns to descriptor form; nested blobs always require their own
+   direct target of the `sys_read` the next pass is continuing — a
+   blob materializes its text, a `tool_call` or `tool_result` opens as
+   its quoted act (the call's tool, input and pinned targets; the
+   result through the one result renderer), because a record is a
+   quote of an act and a quote the reader cannot open is a sealed room:
+   a live machine imported a closure whose every interior block
+   answered bare `role`, while the descriptor it needed sat unreadable
+   in the very chain it held. Historical Window references stay
+   compact (a blob's ID, media type and size; a call's or result's
+   nature); after the next `assistant` block settles, a read result
+   returns to compact form; nested blobs always require their own
    explicit read.
 4. Machine loads selected bytes before composition; a missing or
    mismatched blob faults before any provider call, so the adapter needs
@@ -570,8 +584,8 @@ are not one shared execution abstraction.
    never branches on model brand or modality.
 6. Observation is one channel and never a commit path: transient events
    for streaming; a settlement notification carrying only the committed
-   tip identity; runtime status (`generating`, `reasoning`, `tool`,
-   `idle`) and structured runtime faults. Only Machine settles blocks;
+   tip identity; runtime state (`generating`, `reasoning`, `tool`,
+   `retrying`, `idle`) and structured runtime faults. Only Machine settles blocks;
    an interrupted stream is withdrawn by the surface; reconnecting
    surfaces derive state from RecordStore. Reads pair with the channel:
    byte egress is Machine's one read-only outward door — addressed
@@ -579,10 +593,16 @@ are not one shared execution abstraction.
    composition components.
    It grants no writes and no authority, and a Computer program
    receives bytes only through its own pipes (§11.15).
-7. Machine mirrors the channel in a per-Head activity register — busy,
-   phase, and the accumulated text of the running pass — so a surface
-   that just connected reads the same truth a subscribed one
-   accumulated. Settlement clears it; restart resets it; it never
+7. The per-Head activity register is the channel's one truth: busy,
+   phase, the accumulated text of the running pass, the reasoning
+   volume and call bytes, and the runtime fault still governing the
+   head with its retry delay. Every notice derives from a register
+   write — a `state` notice restates the register sans text, text
+   rides deltas — never a second vocabulary, so a poller and a
+   subscriber can never hold different machines, and a reader replaces
+   instead of merging, so no sign of life can go stale. Settlement
+   clears the register; a governing fault survives quiescence until
+   ingress re-arms the head (§10.13); restart resets it; it never
    replaces tip, queue or status.
 8. A surface may state what it is and can render. A second runtime
    register keys those statements by surface name and composition
@@ -600,9 +620,13 @@ are not one shared execution abstraction.
 10. Progress: while producing, the channel reports the words and the
     bytes of a call being written — a model writing a file emits no
     text, and the count is the one sign of life. While reasoning, it
-    reports volume on a heartbeat, never per token. Reasoning stays
-    transient — never a block, never screen text; its volume is the one
-    fact that tells deep work from a dead connection.
+    reports volume on a heartbeat, never per token — and the heartbeat
+    is a channel notice, not only a register write: a live head
+    reasoned for minutes behind a glass frozen at zero, and its user
+    read deep work as death and prodded. Reasoning stays transient —
+    never a block, never screen text; its volume is the one fact that
+    tells deep work from a dead connection, so it must arrive where
+    the user looks.
 11. Two walls, two owners. The configured deadline measures silence —
     every arriving chunk refreshes it, so length never kills healthy
     work; only a stopped stream is `model_timeout`, the wire's fault.
@@ -618,18 +642,22 @@ are not one shared execution abstraction.
     memory of its cause; a failure with nothing owed is reported once
     and stays quiet, and the first settlement resets the ladder. The
     rung is the class's: a wire fault — transport failure or
-    `model_timeout` — retries silently with a doubling delay while
-    failures continue and never lands as input, because no act of the
-    window changes a dead wire; an empty pass (§10.12) costs one silent
-    doubling delay, and a second over the same unchanged window becomes
-    ordinary input the next pass reads, carrying the one act that can
-    change it; `model_no_progress` skips the silent rung — an unchanged
-    rerun ends identically by construction — and lands as input from
-    the first strike. The top rung is rest: after two landed teachings
-    with no settlement between, the head stops running — the loop ends
-    with a structured fault on the observation channel, the queued debt
-    stays readable, and user ingress re-arms the ladder. A teaching
-    that changed nothing is never repeated unboundedly.
+    `model_timeout` — retries with a doubling delay while failures
+    continue and never lands as input, because no act of the window
+    changes a dead wire; an empty pass (§10.12) costs one such delay,
+    and a second over the same unchanged window becomes ordinary input
+    the next pass reads, carrying the one act that can change it;
+    `model_no_progress` skips the silent rung — an unchanged rerun
+    ends identically by construction — and lands as input from the
+    first strike. Every silent rung is silent toward the record only:
+    the channel states each climb as a `retrying` state carrying the
+    fault and the delay (§10.7), because a ladder only the log can see
+    reads as a dead machine. The top rung is rest: after two landed
+    teachings with no settlement between, the head stops running — the
+    loop ends with a structured fault on the observation channel, the
+    register keeps `model_stalled` readable until user ingress re-arms
+    the ladder, and the queued debt stays readable. A teaching that
+    changed nothing is never repeated unboundedly.
 14. The turn brief closes every window: one transient tail `system`
     message stating which question this pass answers — input landed, or
     its own results returning — and what each ending performs: calls
@@ -1069,8 +1097,12 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    nothing: the lawful `#!`-message flow and a pinned narration are
    both `assistant`, and a live machine named its own "wiring it up
    now" prose as its tool's implementation under a blessing ack); for
-   a process its event, for a blob its descriptor — so a misread
-   wiring shows now, not at the next failed use. A message nature also
+   a `tool_call` its tool and clipped input, for a `tool_result` its
+   status and exact field — or its fault's code — (an imported
+   closure's interior answered bare `role` on a live record, a sealed
+   room at every hop); for a process its event, for a blob its
+   descriptor — so a misread wiring shows now, not at the next failed
+   use. A message nature also
    states the one program reader's verdict: `program` present carries
    the program's own first line and IS the fact that dispatch would
    run this block — leading text alone convicted a lawful fenced

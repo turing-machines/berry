@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
-import { decodeBundle } from "../../core/bundle.ts"
+import { decodeBundle, encodeBundle } from "../../core/bundle.ts"
 import { headNameFrom } from "../../core/names.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -342,6 +342,89 @@ test("a malformed head name answers 400 with the grammar's own fault, never a 50
     assert.equal(bad.status, 400)
     const body = (await bad.json()) as JsonValue
     assert.ok(isJsonObject(body) && isJsonObject(body["fault"]) && body["fault"]["code"] === "head_name_invalid")
+  } finally {
+    await http.close()
+  }
+})
+
+test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as evidence, the content stays inert", async () => {
+  // the live tape: a bundle landed, the roots went to the HTTP caller
+  // alone, and the machine listed its tools unaware a closure existed —
+  // delivery metadata is its own block (§7.1), enqueued on request
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new TextEncoder().encode("#!/bin/sh\necho searched")
+  const blob = await blobs.put(raw)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const tool = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "the shared tool" }, { kind: "block", block: descriptor.id }] },
+    provenance: { kind: "machine", data: null },
+    parents: [descriptor.id],
+  })
+  const bytes = await encodeBundle(
+    (id) => (id === descriptor.id ? descriptor : id === tool.id ? tool : undefined),
+    (id) => Promise.resolve(id === blob ? raw : undefined),
+    [tool.id],
+  )
+
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const delivered = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
+    assert.equal(delivered.status, 200)
+    const answer = (await delivered.json()) as JsonValue
+    assert.ok(isJsonObject(answer))
+    assert.deepEqual(answer["roots"], [tool.id])
+    assert.ok(isJsonObject(answer["delivered"]) && answer["delivered"]["head"] === "main")
+    const noticeId = answer["delivered"]["block"]
+    assert.ok(typeof noticeId === "string")
+    await machine.quiesce()
+
+    const at = await records.snapshot()
+    const notice = at.block(noticeId as never)
+    assert.ok(notice !== undefined)
+    assert.ok(isJsonObject(notice.payload) && notice.payload["role"] === "user")
+    const parts = notice.payload["parts"]
+    assert.ok(Array.isArray(parts) && isJsonObject(parts[0]) && isJsonObject(parts[1]))
+    assert.ok(String(parts[0]["text"]).includes("2 blocks (0 already present)")) // counts are evidence, not decoration
+    assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them natures
+    assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
+
+    // the head answered the landing — arrival is on the trajectory now
+    const head = await records.getHead(at, main)
+    assert.ok(head !== undefined)
+    assert.notEqual(head.tip, root.id)
+
+    // the content itself stayed inert: no ref, no binding moved
+    assert.ok(at.block(tool.id) !== undefined)
+
+    // a repeat import: known blocks stay out of the commit, a fresh notice still delivers
+    const again = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
+    assert.equal(again.status, 200)
+    const answer2 = (await again.json()) as JsonValue
+    assert.ok(isJsonObject(answer2) && isJsonObject(answer2["delivered"]))
+    await machine.quiesce()
+
+    // an unknown delivery target: the closure lands, the delivery refuses — two facts, separated
+    const ghost = await fetch(`http://127.0.0.1:${http.port}/closure?head=ghost`, { method: "POST", body: bytes })
+    assert.equal(ghost.status, 409)
+    const refused = (await ghost.json()) as JsonValue
+    assert.ok(isJsonObject(refused))
+    assert.deepEqual(refused["roots"], [tool.id])
+    assert.ok(isJsonObject(refused["fault"]))
   } finally {
     await http.close()
   }

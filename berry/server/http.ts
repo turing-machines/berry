@@ -261,8 +261,17 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   // commit, blob bytes durable first. Inert by law: no Head, no name,
   // no scheduled work. Undecodable or unlawful refuses whole — nothing
   // half-lands; the response names the closure's roots, a view the
-  // blocks themselves define.
+  // blocks themselves define. A `?head=` in the request asks for
+  // delivery on top of the landing (§5.6/§7.1): the door minted a
+  // silent arrival once — the roots went to the HTTP caller alone and
+  // the trajectory held no evidence a closure existed — so delivery
+  // metadata becomes its own block naming the roots as parts, enqueued
+  // through the one ingress path. Content stays inert; the notice is
+  // evidence, never an act.
   if (route === "POST /closure") {
+    const requested = url.searchParams.get("head")
+    const named = requested === null ? undefined : readHeadName(requested)
+    if (named !== undefined && "fault" in named) return json(res, 400, { fault: named.fault })
     const body = await readBytes(req)
     let bundle: ReturnType<typeof decodeBundle>
     try {
@@ -270,13 +279,45 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     } catch (error) {
       return json(res, 400, { fault: asFault(error, "bundle_undecodable") as unknown as JsonValue })
     }
+    const roots = rootsOf(bundle.blocks)
+    // Ingress hygiene, not law: re-admission is idempotent (§5.3), so
+    // the commit carries only blocks the store has not seen — repeated
+    // imports never grow the log by what it already holds.
+    const at = await deps.records.snapshot()
+    const fresh = bundle.blocks.filter((block) => at.block(block.id) === undefined)
+    const notice =
+      named === undefined
+        ? undefined
+        : Block.create({
+            type: MESSAGE_TYPE,
+            payload: {
+              role: "user",
+              parts: [
+                {
+                  kind: "text",
+                  text: `A closure bundle arrived through the byte door: ${bundle.blocks.length} blocks (${bundle.blocks.length - fresh.length} already present). It landed inert — no name, no binding, no head references it. Its roots follow as parts.`,
+                },
+                ...roots.map((root) => ({ kind: "block", block: root })),
+              ],
+            },
+            provenance: { kind: "adapter", data: { via: "http" } },
+            parents: [...roots],
+          })
     try {
       for (const entry of bundle.blobs) await deps.blobs.put(entry.bytes)
-      await deps.records.commit({ blocks: [...bundle.blocks], applyRefs: [], headChanges: [] })
+      await deps.records.commit({ blocks: notice === undefined ? fresh : [...fresh, notice], applyRefs: [], headChanges: [] })
     } catch (error) {
       return json(res, 400, { fault: asFault(error, "bundle_refused") as unknown as JsonValue })
     }
-    return json(res, 200, { roots: [...rootsOf(bundle.blocks)] })
+    if (notice === undefined || named === undefined || "fault" in named) return json(res, 200, { roots: [...roots] })
+    try {
+      await deps.machine.send(named.head, { block: notice.id })
+    } catch (error) {
+      // The closure landed; only the delivery failed — the response
+      // separates the two facts instead of undoing the first.
+      return json(res, 409, { roots: [...roots], fault: asFault(error, "delivery_refused") as unknown as JsonValue })
+    }
+    return json(res, 200, { roots: [...roots], delivered: { head: named.head as string, block: notice.id } })
   }
 
   // §10.8: a surface announces what it is and can render — a runtime

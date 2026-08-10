@@ -27,6 +27,9 @@ export type MachineParts = Omit<StepParts, "signal"> &
     baseDelayMs?: number
     /** Injectable for witnesses; real machines sleep. */
     sleep?: (ms: number) => Promise<void>
+    /** Injectable for witnesses; real machines read the clock. Paces
+     * the observation heartbeat (§10.10), never a record. */
+    now?: () => number
     /** §18.3: the `machine.scheduler` channel — input, wake, verdicts,
      * retries, interrupts; unwired says nothing. */
     schedulerLog?: Log
@@ -74,10 +77,11 @@ export class Machine {
   private readonly signals = new Map<HeadName, AbortController>()
   private readonly interrupted = new Set<HeadName>()
   private readonly surfaceRegister = new Map<string, string>()
-  readonly observation = new Observation()
+  readonly observation: Observation
 
   constructor(parts: MachineParts) {
     this.parts = parts
+    this.observation = new Observation(parts.now)
     this.step = new Step({
       ...parts,
       carries: parts.carries ?? new Carries(), // §10.15: runtime memory; restart forgets
@@ -307,11 +311,13 @@ export class Machine {
       }
       this.ladder.set(head, { delayMs: Math.min(state.delayMs * 2, MAX_RETRY_DELAY_MS), strikes, fingerprint })
       this.log.info("retry", { head, kind, delayMs: state.delayMs })
+      this.observation.retrying(head, failure, state.delayMs) // §10.13: silent toward the record, stated on the channel
       await this.sleep(state.delayMs)
       return
     }
     this.ladder.set(head, { delayMs: Math.min(state.delayMs * 2, MAX_RETRY_DELAY_MS), strikes: state.strikes, fingerprint })
     this.log.info("retry", { head, kind, delayMs: state.delayMs })
+    this.observation.retrying(head, failure, state.delayMs) // §10.13: silent toward the record, stated on the channel
     await this.sleep(state.delayMs)
   }
 

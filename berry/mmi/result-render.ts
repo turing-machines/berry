@@ -46,13 +46,40 @@ const programVerdict = (message: Message): Readonly<{ program?: string }> => {
  * pinned narration are both `assistant` — a live machine named its own
  * "wiring it up now" prose as its tool's implementation and the ack
  * blessed it; the leading text and the program verdict are the facts
- * that tell them apart. */
+ * that tell them apart. A quoted act discriminates the same way: an
+ * imported closure's root read as bare `role: "tool_call"` on a live
+ * record — a sealed room — so a call's nature states its tool and
+ * clipped input, a result's its status and exact field. */
 export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined => {
   const block = read(id)
   if (block === undefined) return undefined
   if (block.type === MESSAGE_TYPE) {
     const message = decodeMessage(block.payload)
-    const first = "parts" in message ? message.parts.find((part) => part.kind === "text") : undefined
+    if (message.role === "tool_call") {
+      const text = JSON.stringify(message.input)
+      const input = text.slice(0, 64)
+      return {
+        type: "message",
+        role: "tool_call",
+        tool: message.tool,
+        input,
+        ...(text.length > input.length ? { chars: text.length } : {}),
+        ...("fault" in message ? { code: message.fault.code } : {}),
+      }
+    }
+    if (message.role === "tool_result") {
+      if (message.status === "ok") {
+        const fields = Object.keys(message.extension).sort()
+        return {
+          type: "message",
+          role: "tool_result",
+          status: "ok",
+          ...(fields.length === 0 ? {} : { field: fields.length === 1 ? fields[0]! : fields }),
+        }
+      }
+      return { type: "message", role: "tool_result", status: message.status, code: message.fault.code }
+    }
+    const first = message.parts.find((part) => part.kind === "text")
     if (first === undefined || first.kind !== "text") return { type: "message", role: message.role }
     const text = first.text.slice(0, 64)
     return {
@@ -124,8 +151,14 @@ export const projectParts = (read: BlockReader, parts: readonly MessagePart[]): 
 /** §10.3: materialization is derived, never a flag — the composer hands
  * a text source only for the read the next pass is continuing, so the
  * same stored record projects bytes there and a compact descriptor
- * everywhere else. */
-const materializeBlob = (
+ * everywhere else. The same liveness opens a quoted act: the direct
+ * call/result target of the live read projects whole — a call as its
+ * tool, input and pinned targets, a result through the one result
+ * renderer — because a record is a quote of an act, and a quote the
+ * reader cannot read is a sealed room (a live machine imported a
+ * closure whose every interior block answered bare `role` — the
+ * descriptor it needed sat unreadable in the very chain it held). */
+const materializeTarget = (
   read: BlockReader,
   blobText: ((id: BlobId) => string | undefined) | undefined,
   id: BlockId,
@@ -133,16 +166,39 @@ const materializeBlob = (
 ): JsonValue => {
   if (blobText === undefined || !isJsonObject(projected)) return projected
   const block = read(id)
-  if (block === undefined || block.type !== BLOB_TYPE) return projected
-  const text = blobText(decodeBlobRecord(block.payload).blob)
-  return text === undefined ? projected : { ...projected, text }
+  if (block === undefined) return projected
+  if (block.type === BLOB_TYPE) {
+    const text = blobText(decodeBlobRecord(block.payload).blob)
+    return text === undefined ? projected : { ...projected, text }
+  }
+  if (block.type !== MESSAGE_TYPE) return projected
+  const message = decodeMessage(block.payload)
+  if (message.role === "tool_call") {
+    const targets =
+      message.targets === null
+        ? {}
+        : Object.fromEntries(Object.entries(message.targets).map(([field, pin]) => [field, compactReference(read, pin) as JsonValue]))
+    return {
+      ...projected,
+      quote: {
+        tool: message.tool,
+        input: message.input,
+        ...(Object.keys(targets).length === 0 ? {} : { targets }),
+        ...("fault" in message ? { fault: message.fault as unknown as JsonValue } : {}),
+      },
+    }
+  }
+  if (message.role === "tool_result") {
+    return { ...projected, quote: renderResult(read, message) }
+  }
+  return projected
 }
 
 const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?: (id: BlobId) => string | undefined): JsonValue => {
   if (field === "parts" && Array.isArray(value)) {
     return value.map((part) =>
       isJsonObject(part) && part["kind"] === "block" && typeof part["block"] === "string"
-        ? materializeBlob(read, blobText, part["block"] as BlockId, projectReference(read, part["block"] as BlockId))
+        ? materializeTarget(read, blobText, part["block"] as BlockId, projectReference(read, part["block"] as BlockId))
         : part,
     )
   }

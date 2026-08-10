@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
+import { useEffect, useState } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native"
 
 import type { Activity } from "./api"
@@ -40,19 +41,33 @@ export const TransientBubble = ({ text }: { text: string }) => (
   </View>
 )
 
+/** §10.7: the label names the machine's actual state — a resting head,
+ * a working one and a climbing ladder must never look alike. */
 export const activityLabel = (activity: Activity, sending: boolean): string => {
+  if (activity.phase === "retrying")
+    return `retrying · ${activity.fault?.code ?? "wire fault"} · next try in ${Math.max(1, Math.round((activity.retryDelayMs ?? 0) / 1000))}s`
   if (activity.phase === "reasoning") return `reasoning · ${activity.reasoningVolume}`
   if (activity.phase === "tool") return "running tools"
-  if (activity.phase === "generating") return "generating"
+  if (activity.phase === "generating") return activity.callBytes > 0 ? `writing a call · ${activity.callBytes} bytes` : "generating"
   return sending ? "sending" : "working"
 }
 
-export const ProgressLine = ({ label }: { label: string }) => (
-  <View style={styles.progress}>
-    <ActivityIndicator size="small" color="#1d6ef2" />
-    <Text style={styles.progressText}>{label}</Text>
-  </View>
-)
+/** The line counts its own visible age: a quick pass shows no clock, a
+ * long silent one states how long the user has been waiting. */
+export const ProgressLine = ({ label }: { label: string }) => {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const started = Date.now()
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <View style={styles.progress}>
+      <ActivityIndicator size="small" color="#1d6ef2" />
+      <Text style={styles.progressText}>{seconds >= 5 ? `${label} · ${seconds}s` : label}</Text>
+    </View>
+  )
+}
 
 const styles = StyleSheet.create({
   bubble: {

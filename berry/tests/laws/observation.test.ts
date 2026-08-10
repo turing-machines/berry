@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
+import { fault } from "../../core/fault.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
@@ -10,6 +11,7 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import type { Notice } from "../../machine/observation.ts"
+import { Observation } from "../../machine/observation.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 
@@ -21,21 +23,22 @@ const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 
 class ScriptedModel implements Model {
-  private readonly passes: ModelEvent[][]
+  private readonly passes: (ModelEvent[] | "throw-timeout")[]
 
-  constructor(passes: ModelEvent[][]) {
+  constructor(passes: (ModelEvent[] | "throw-timeout")[]) {
     this.passes = passes
   }
 
   generate(): AsyncIterable<ModelEvent> {
-    const events = this.passes.shift() ?? []
+    const pass = this.passes.shift() ?? []
     return (async function* () {
-      yield* events
+      if (pass === "throw-timeout") throw fault("model_timeout", { silenceMs: 60_000 })
+      yield* pass
     })()
   }
 }
 
-const rig = async (passes: ModelEvent[][]) => {
+const rig = async (passes: (ModelEvent[] | "throw-timeout")[], now?: () => number) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
@@ -49,6 +52,7 @@ const rig = async (passes: ModelEvent[][]) => {
     handlers: SYSTOOL_HANDLERS,
     baseDelayMs: 1,
     sleep: async () => undefined,
+    ...(now === undefined ? {} : { now }),
   })
   const notices: Notice[] = []
   machine.observation.subscribe((notice) => notices.push(notice))
@@ -56,6 +60,9 @@ const rig = async (passes: ModelEvent[][]) => {
   await records.commit({ blocks: [input], applyRefs: [], headChanges: [] })
   return { machine, records, notices, input }
 }
+
+const states = (notices: readonly Notice[]) => notices.flatMap((n) => (n.kind === "state" ? [n.state] : []))
+const collapse = <T,>(items: readonly T[]): T[] => items.filter((item, i) => i === 0 || item !== items[i - 1])
 
 test("§10.6 the channel streams deltas and the settlement carries only the committed tip identity", async () => {
   const { machine, records, notices, input } = await rig([
@@ -69,20 +76,20 @@ test("§10.6 the channel streams deltas and the settlement carries only the comm
   assert.ok(settled !== undefined && settled.kind === "settled")
   const state = await records.getHead(await records.snapshot(), main)
   assert.equal(settled.tip, state?.tip)
-  const phases = notices.filter((n) => n.kind === "status").map((n) => (n.kind === "status" ? n.phase : ""))
-  assert.deepEqual(phases, ["generating", "reasoning", "generating", "idle"])
+  assert.deepEqual(collapse(states(notices).map((s) => s.phase)), ["generating", "reasoning", "generating", "idle"])
 })
 
 test("§10.7 settlement clears the activity register — already at the settled notice, not only at idle", async () => {
   const { machine, notices, input } = await rig([[{ kind: "text", delta: "done" }, { kind: "end", carry: null }]])
+  const idle = { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0, fault: null, retryDelayMs: null }
   let atSettlement: ReturnType<typeof machine.observation.activityOf> | undefined
   machine.observation.subscribe((notice) => {
     if (notice.kind === "settled") atSettlement = machine.observation.activityOf(main)
   })
   await machine.send(main, { block: input.id })
   await machine.quiesce()
-  assert.deepEqual(atSettlement, { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0 })
-  assert.deepEqual(machine.observation.activityOf(main), { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0 })
+  assert.deepEqual(atSettlement, idle)
+  assert.deepEqual(machine.observation.activityOf(main), idle)
   assert.ok(notices.some((n) => n.kind === "settled"))
 })
 
@@ -91,7 +98,71 @@ test("§16.4 a scheduler failure emits its structured fault before the idle noti
   await machine.send(main, { block: input.id })
   await machine.quiesce()
   const faultIndex = notices.findIndex((n) => n.kind === "fault" && n.fault.code === "model_empty_pass")
-  const idleIndex = notices.findIndex((n) => n.kind === "status" && n.phase === "idle")
+  const idleIndex = notices.findIndex((n) => n.kind === "state" && n.state.phase === "idle")
   assert.ok(faultIndex >= 0)
   assert.ok(idleIndex > faultIndex)
+})
+
+test("§10.7 a notice is derived from the register, never a second vocabulary — replaying states reads the register's own truth", async () => {
+  let clock = 0
+  const observation = new Observation(() => (clock += 2000))
+  const seen: Notice[] = []
+  observation.subscribe((notice) => seen.push(notice))
+  observation.begin(main)
+  observation.event(main, { kind: "reasoning", volume: 5 })
+  observation.event(main, { kind: "reasoning", volume: 12 })
+  observation.event(main, { kind: "call", index: 0, tool: "sys_read", inputDelta: "{\"at\":" })
+  observation.event(main, { kind: "call", index: 0, tool: "sys_read", inputDelta: "\"x\"}" })
+  const last = states(seen).at(-1)
+  const { text: _text, ...registerSansText } = observation.activityOf(main)
+  assert.deepEqual(last, registerSansText)
+})
+
+test("§10.10 the heartbeat reaches the subscriber: reasoning volume and call bytes arrive as state, not only in the register", async () => {
+  let clock = 0
+  const { machine, notices, input } = await rig(
+    [
+      [
+        { kind: "reasoning", volume: 5 },
+        { kind: "reasoning", volume: 12 },
+        { kind: "text", delta: "deep work" },
+        { kind: "end", carry: null },
+      ],
+    ],
+    () => (clock += 2000),
+  )
+  await machine.send(main, { block: input.id })
+  await machine.quiesce()
+  const volumes = states(notices).filter((s) => s.phase === "reasoning").map((s) => s.reasoningVolume)
+  assert.deepEqual(volumes, [5, 12], "a live head reasoning for minutes must tick where the user looks, not freeze at zero")
+})
+
+test("§10.13 the wire rung is visible: a timed-out stream states retrying with its fault and delay, and the next attempt clears it", async () => {
+  const { machine, notices, input } = await rig(["throw-timeout", [{ kind: "text", delta: "alive" }, { kind: "end", carry: null }]])
+  await machine.send(main, { block: input.id })
+  await machine.quiesce()
+  const retrying = states(notices).find((s) => s.phase === "retrying")
+  assert.ok(retrying !== undefined, "the silent rung must be silent toward the record, never toward the surface")
+  assert.equal(retrying.fault?.code, "model_timeout")
+  assert.equal(retrying.retryDelayMs, 1)
+  assert.ok(notices.some((n) => n.kind === "settled"))
+  assert.deepEqual(machine.observation.activityOf(main).fault, null)
+})
+
+test("§10.13 a rested head keeps its stall readable in the register until ingress re-arms it", async () => {
+  const good: ModelEvent[] = [{ kind: "text", delta: "re-armed" }, { kind: "end", carry: null }]
+  const { machine, records, input } = await rig([[], [], [], [], [], [], good])
+  await machine.send(main, { block: input.id })
+  await machine.quiesce()
+  const rested = machine.observation.activityOf(main)
+  assert.equal(rested.busy, false)
+  assert.equal(rested.phase, "idle")
+  assert.equal(rested.fault?.code, "model_stalled", "a head resting behind dead glass is the class this witness pins")
+  const prod = msg({ role: "user", parts: [{ kind: "text", text: "are you there" }] })
+  await records.commit({ blocks: [prod], applyRefs: [], headChanges: [] })
+  await machine.send(main, { block: prod.id })
+  await machine.quiesce()
+  const rearmed = machine.observation.activityOf(main)
+  assert.equal(rearmed.fault, null)
+  assert.equal(rearmed.busy, false)
 })
