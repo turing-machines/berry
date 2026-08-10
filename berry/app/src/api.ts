@@ -103,8 +103,16 @@ export class BerryApi {
     const response = await fetch(`${this.serverUrl}/closure?head=${encodeURIComponent(head)}`, { method: "POST", body: bytes })
     const body = (await response.json()) as JsonValue
     if (!response.ok) {
-      const fault = isObject(body) && isObject(body["fault"]) ? body["fault"]["code"] : undefined
-      throw new Error(typeof fault === "string" ? fault : `/closure -> ${response.status}`)
+      // §14.6: a refusal teaches — the notice carries the fault's own
+      // attribution and mend, never a bare code the user must go hunt.
+      const fault = isObject(body) && isObject(body["fault"]) ? body["fault"] : undefined
+      const code = typeof fault?.["code"] === "string" ? fault["code"] : `/closure -> ${response.status}`
+      const detail = isObject(fault?.["detail"]) ? fault["detail"] : undefined
+      const bits = [
+        typeof detail?.["block"] === "string" ? `block ${detail["block"].slice(0, 20)}…` : undefined,
+        typeof detail?.["mend"] === "string" ? detail["mend"] : typeof detail?.["expected"] === "string" ? `expected ${detail["expected"]}` : undefined,
+      ].filter((bit): bit is string => bit !== undefined)
+      throw new Error([code, ...bits].join(" · "))
     }
     if (!isObject(body) || !Array.isArray(body["roots"])) throw new Error("/closure -> malformed answer")
     return { roots: body["roots"].map((root) => String(root)), delivered: isObject(body["delivered"]) }

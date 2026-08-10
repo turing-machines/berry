@@ -126,7 +126,7 @@ export class StepView {
     if (committed === undefined) {
       throw fault("ref_unresolved", {
         ref: address.ref,
-        mend: `nothing is named "${address.ref}" yet — sys_ref(name: "${address.ref}", at: "sha256:<digest>"; at omitted names this pass's assistant text) creates it; emitting that sys_ref before the dependent call in one output is enough (§8.3), then re-send this call`,
+        mend: `nothing is named "${address.ref}" yet — sys_ref(name: "${address.ref}", address: "sha256:<digest>"; address omitted names this pass's assistant text) creates it; emitting that sys_ref before the dependent call in one output is enough (§8.3), then re-send this call`,
       })
     }
     return committed.block

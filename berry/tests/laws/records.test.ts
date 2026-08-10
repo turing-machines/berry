@@ -31,16 +31,16 @@ test("§8.4 the ref field holds the exact applied name and target; null clears",
 
 test("§9.1 binding semantics: null clears alone, value and at may stand together, empty is refused", () => {
   assert.deepEqual(decodeBindingRecord({ key: "prefix/task", value: null }), { key: "prefix/task", value: null })
-  assert.deepEqual(decodeBindingRecord({ key: "tools/search", value: true, at: { block: someId } }), {
+  assert.deepEqual(decodeBindingRecord({ key: "tools/search", value: true, address: { block: someId } }), {
     key: "tools/search",
     value: true,
-    at: { block: someId },
+    address: { block: someId },
   })
   assert.deepEqual(decodeBindingRecord({ key: "a", value: "" }), { key: "a", value: "" })
   assert.deepEqual(decodeBindingRecord({ key: "a", value: {} }), { key: "a", value: {} })
-  assert.deepEqual(decodeBindingRecord({ key: "a", at: { ref: "code/x" } }), { key: "a", at: { ref: "code/x" } })
+  assert.deepEqual(decodeBindingRecord({ key: "a", address: { ref: "code/x" } }), { key: "a", address: { ref: "code/x" } })
   assert.throws(
-    () => decodeBindingRecord({ key: "a", value: null, at: { block: someId } }),
+    () => decodeBindingRecord({ key: "a", value: null, address: { block: someId } }),
     (e: unknown) => isFault(e) && e.fault.code === "binding_record_invalid",
   )
   assert.throws(() => decodeBindingRecord({ key: "a" }), (e: unknown) => isFault(e) && e.fault.code === "binding_record_invalid")

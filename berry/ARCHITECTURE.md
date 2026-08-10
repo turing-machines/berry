@@ -422,7 +422,16 @@ type RefState = Readonly<{ name: RefName; block: BlockId
 1. `{ block }` pins an exact block; `{ ref }` follows committed
    RefState; a head name is never a BlockAddress (§2.7). `resolveBlock`
    and `readHead` stay separate APIs; there is no universal string
-   resolver.
+   resolver. The Model-facing carrier of an address is ONE scalar
+   string field named `address` — a digest reads as `{ block }`, any
+   other lawful name as `{ ref }`; the two spellings cannot collide.
+   Every contract schema declares exactly that scalar: a union type in
+   a tool schema is a loaded gun — a provider's constrained decoding
+   that cannot hold a union forces the argument into the object
+   branch's empty husk, and a live model watched every digest it
+   emitted arrive as `{}` six calls in a row while correctly blaming
+   the harness. Object forms remain a charitable reading at admission,
+   never the taught shape.
 2. StepView is the captured RecordSnapshot plus this Step's settled
    facts, earlier blocks of the current commit, and the narrow
    predictions defined by call admission. Predictions — a `sys_ref`
@@ -432,15 +441,15 @@ type RefState = Readonly<{ name: RefName; block: BlockId
    enter the view.
 3. Each Step captures one snapshot; composition and emitted acts start
    from it, and calls settle in emission order extending only that view.
-   This is what makes `sys_ref(name)` then `sys_bind(..., at: {ref})`
+   This is what makes `sys_ref(name)` then `sys_bind(..., address)`
    — or `sys_run` then `sys_send` — well-defined in one output.
 4. A Ref moves by exactly two blocks on the calling trajectory: the
    `sys_ref` call and its successful result, whose exact `ref` field is
    applied through `applyRefs` in the same commit (§5.5). There is no
    third block and no other representation of the update.
-5. A non-null `ref.block` must equal the call's `at` pin; a field named
+5. A non-null `ref.block` must equal the call's `address` pin; a field named
    `ref` on any other record never moves a Ref.
-6. An address sets the Ref, `null` clears it, and an omitted `at`
+6. An address sets the Ref, `null` clears it, and an omitted `address`
    selects the `assistant` block emitted earlier in the same Step
    (fault if none) — content can be produced, named and used without a
    pre-commit hash. Clearing removes RefState, never a block.
@@ -456,21 +465,22 @@ type BindingValue = Exclude<JsonValue, null>
 type BindingRecord = Readonly<{
   key: BindingKey
   value?: BindingValue | null
-  at?: BlockAddress
+  address?: BlockAddress
 }>
 
 type Binding = Readonly<{
   key: BindingKey
   value?: BindingValue
-  at?: BlockAddress
+  address?: BlockAddress
   result: BlockId
 }>
 
 type BindingView = ReadonlyMap<BindingKey, Binding>
 ```
 
-1. `sys_bind` semantics: `value: null` clears (an `at` beside null is
-   invalid); any other explicit value sets; `at` sets an address; both
+1. `sys_bind` semantics: `value: null` clears (an `address` beside null
+   is invalid); any other explicit value sets; `address` sets an
+   address; both
    may stand together; neither is invalid; strings are never reparsed as
    JSON; `""` and `{}` are valid values.
 2. BindingView is derived, never stored: a pure fold along `parents[0]`
@@ -481,7 +491,8 @@ type BindingView = ReadonlyMap<BindingKey, Binding>
    canonical `binding`; non-success changes no view. `sys_bind` reaches
    no secrets, starts no work, schedules nothing, and stores
    caller-supplied values verbatim — so secrets must not be passed in.
-4. With `at`, the call carries the admitted pin in `targets.at`; the
+4. With `address`, the call carries the admitted pin in
+   `targets.address`; the
    record keeps the requested address with no second `resolved` field;
    projection resolves against the Step's captured Ref state; audits
    recover the pin from the linked call.
@@ -904,7 +915,7 @@ type SystoolContract = Readonly<{
 }>
 
 type ToolEntry =
-  | Readonly<{ kind: "user"; descriptor: JsonValue; at: BlockAddress }>
+  | Readonly<{ kind: "user"; descriptor: JsonValue; address: BlockAddress }>
   | Readonly<{ kind: "sys"; contract: SystoolContract }>
 ```
 
@@ -1050,13 +1061,13 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 
 | Systool | Operation | Exact field on success |
 |---|---|---|
-| `sys_read(at)` | Read one addressed block | `parts` |
-| `sys_ref(name, at?)` | Set or clear a durable block name | `ref` |
-| `sys_bind(key, value?, at?)` | Bind or clear one trajectory key | `binding` |
-| `sys_run(at, input?, name?)` | Start a Model entry on a new Head | `head` |
-| `sys_spawn(at, args?)` | Start a program in Computer | `process` |
-| `sys_send(to, at?)` | Enqueue a block on an open Head | `enqueued` |
-| `sys_stdin(process, at?)` | Write bytes to a process stdin | `written` |
+| `sys_read(address)` | Read one addressed block | `parts` |
+| `sys_ref(name, address?)` | Set or clear a durable block name | `ref` |
+| `sys_bind(key, value?, address?)` | Bind or clear one trajectory key | `binding` |
+| `sys_run(address, input?, name?)` | Start a Model entry on a new Head | `head` |
+| `sys_spawn(address?, args?)` | Start a program in Computer | `process` |
+| `sys_send(to, address?)` | Enqueue a block on an open Head | `enqueued` |
+| `sys_stdin(process, address?)` | Write bytes to a process stdin | `written` |
 | `sys_close(head)` | Close a Head | `closed` |
 | `sys_stop(process)` | Stop a Computer process | `stopped` |
 
@@ -1069,7 +1080,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    operation.
 2. Every accepted BlockAddress resolves during admission into `targets`;
    handlers and recovery consume the pins and never re-resolve. The
-   omitted-`at` default — the same-Step `assistant` block — pins by the
+   omitted-`address` default — the same-Step `assistant` block — pins by the
    same rule (`sys_ref`, `sys_send`, `sys_stdin`, `sys_spawn`): the
    one-shot script a model wants to run is the `#!` message it just
    wrote, so no shell and no fabricated address is ever needed.
@@ -1107,7 +1118,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    the program's own first line and IS the fact that dispatch would
    run this block — leading text alone convicted a lawful fenced
    implementation on a live tape, and the machine hunted a success it
-   already held for eight passes. A binding ack whose `at` names a
+   already held for eight passes. A binding ack whose `address` names a
    movable Ref additionally states `resolved` — the block the name
    held when admission pinned it, never a claim about the Ref's later
    position. The stored result stays the exact field; the nature
@@ -1140,7 +1151,8 @@ sys_sign(at?: BlockAddress, key?: KeyName)
    scheme — signs the materialized bytes of a pinned blob under that
    scheme; a non-blob target under such a key faults at admission,
    never coerced.
-3. `at` resolves at admission into `targets.at`; omitted, it selects
+3. `address` resolves at admission into `targets.address`; omitted, it
+   selects
    the same-Step `assistant` block by the standing default rule. What
    was signed is therefore pinned forever, and the signed block
    attaches as a parent of the result by graph law.
@@ -1256,16 +1268,16 @@ the environment, not defects to instruct away.
    normalization (§10.17) is the same law at the provider boundary.
 2. Each charitable reading is an enumerated law pinned by a transcript
    witness, never an ad-hoc guess: a value-embedded address on a
-   reserved binding key lifts to `at`; an `{at: …}` husk around a
+   reserved binding key lifts to `address`; an `{address: …}` husk around a
    BlockAddress unwraps; a bare 64-hex digest restores its `sha256:`
    tag; a bare name reads as `{ ref }` — a digest and a path name
    cannot collide, so the plain string is the simplest lawful address;
    a descriptor `name` equal to the derived ToolName drops (a
-   differing one refuses); sibling fields folded into an `at` object
+   differing one refuses); sibling fields folded into an `address` object
    unfold to their canonical place, an outer copy winning; a
-   descriptor carrying its address INSIDE (`value: { …, at }`) reads
-   to the canonical sibling shape — the field is literally named `at`
-   and a descriptor has no lawful `at` field, an outer copy winning;
+   descriptor carrying its address INSIDE (`value: { …, address }`)
+   reads to the canonical sibling shape — a descriptor has no lawful
+   `address` field, an outer copy winning;
    in a descriptor's input schema, a `required` that is not an array
    reads as the array of its string values (a bare string wraps) and a
    boolean position spelled `"true"`/`"false"` reads as the boolean —
@@ -1434,7 +1446,7 @@ views — cacheable, never edited.
 Constructions from the waist alone — proofs, not features.
 
 **Tool** — emit implementation; `sys_ref("code/search")`;
-`sys_bind("tools/search", descriptor, at: {ref})`. Rebind the Ref to
+`sys_bind("tools/search", descriptor, address)`. Rebind the Ref to
 update, replace the binding to redescribe, null to remove.
 
 **Prompt execution** — emit standing prompt; `sys_ref`;
@@ -1447,7 +1459,7 @@ launching Head; a program touches files and devices, but those locations
 never enter Berry's addressing model.
 
 **Prefix segment** — emit context; `sys_ref`; `sys_bind("prefix/task",
-at: {ref})`. The binding is the segment; no Segment class.
+address)`. The binding is the segment; no Segment class.
 
 **Compaction** — emit summary; `sys_ref`; bind `prefix/memory` at it and
 `window/after` at it. The boundary removes covered history; the summary

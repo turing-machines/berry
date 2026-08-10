@@ -75,7 +75,7 @@ test("§10.3 a blob reference stays a compact descriptor — media type and size
 
 test("§15.9 the nature's leading text tells a program from a narration — the live tape's exact miswire", () => {
   // a live machine emitted "wiring it up now" prose, called sys_ref with
-  // no at, and the default pinned the narration as its tool's
+  // no address, and the default pinned the narration as its tool's
   // implementation; role alone blessed it — the leading text convicts it
   const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Works. Wiring it up as a tool now." }] })
   const prose = renderResult(read, okResult({ ref: { name: "code/web_search", block: narration.id } }))
@@ -123,14 +123,14 @@ test("§15.9 a late-binding tool ack states what the name held when admission pi
   const call = msg({
     role: "tool_call",
     tool: "sys_bind",
-    input: { key: "tools/web_search", value: { description: "d" }, at: "code/web_search" },
-    targets: { at: implementation.id },
+    input: { key: "tools/web_search", value: { description: "d" }, address: "code/web_search" },
+    targets: { address: implementation.id },
   })
   const decoded = decodeMessage({
     role: "tool_result",
     call: call.id,
     status: "ok",
-    binding: { key: "tools/web_search", value: { description: "d" }, at: { ref: "code/web_search" } },
+    binding: { key: "tools/web_search", value: { description: "d" }, address: { ref: "code/web_search" } },
   })
   assert.ok(decoded.role === "tool_result")
   const rendered = renderResult(read, decoded)
@@ -147,7 +147,7 @@ test("§15.9 ref, binding and enqueued acks gain the pinned target's nature — 
   assert.ok(isJsonObject(ref) && isJsonObject(ref["ref"]))
   assert.deepEqual(ref["ref"]["nature"], { type: "message", role: "assistant", text: "the answer" })
 
-  const binding = renderResult(read, okResult({ binding: { key: "prefix/entry", at: { block: assistant.id } } }))
+  const binding = renderResult(read, okResult({ binding: { key: "prefix/entry", address: { block: assistant.id } } }))
   assert.ok(isJsonObject(binding) && isJsonObject(binding["binding"]))
   assert.deepEqual(binding["binding"]["nature"], { type: "message", role: "assistant", text: "the answer" })
 
@@ -265,7 +265,7 @@ test("§15.9 the launch ack states the delivery contract — the success is the 
 test("§15.9 a live tool binding's ack states the projection fact; the reserved namespace never earns it", () => {
   const bound = renderResult(
     read,
-    okResult({ binding: { key: "tools/serper_search", value: { description: "d" }, at: { block: blobBlock.id } } }),
+    okResult({ binding: { key: "tools/serper_search", value: { description: "d" }, address: { block: blobBlock.id } } }),
   )
   assert.ok(isJsonObject(bound) && isJsonObject(bound["binding"]))
   assert.ok(String(bound["binding"]["projects"]).includes("callable tool serper_search")) // bound means callable, said at the moment of naming
@@ -280,7 +280,7 @@ test("§15.9 a stdin ack names what actually flowed: the pinned source's nature 
     role: "tool_call",
     tool: "sys_stdin",
     input: { process: "p1:main:sha256:" + "a".repeat(64) },
-    targets: { at: blobBlock.id },
+    targets: { address: blobBlock.id },
   })
   const decoded = decodeMessage({ role: "tool_result", call: call.id, status: "ok", written: 3 })
   assert.ok(decoded.role === "tool_result")
@@ -324,15 +324,15 @@ test("§10.3 the live read opens a quoted act whole; history collapses it back t
   const bindCall = msg({
     role: "tool_call",
     tool: "sys_bind",
-    input: { key: "tools/search", value: { description: "d" }, at: "code/search" },
-    targets: { at: blobBlock.id },
+    input: { key: "tools/search", value: { description: "d" }, address: "code/search" },
+    targets: { address: blobBlock.id },
   })
   const bindResult = msg(
     {
       role: "tool_result",
       call: bindCall.id,
       status: "ok",
-      binding: { key: "tools/search", value: { description: "d", input: { type: "object" } }, at: { ref: "code/search" } },
+      binding: { key: "tools/search", value: { description: "d", input: { type: "object" } }, address: { ref: "code/search" } },
     },
     [bindCall.id],
   )
@@ -353,9 +353,9 @@ test("§10.3 the live read opens a quoted act whole; history collapses it back t
   const callQuote = liveCall["parts"][0]["quote"]
   assert.ok(isJsonObject(callQuote))
   assert.equal(callQuote["tool"], "sys_bind")
-  assert.deepEqual(callQuote["input"], { key: "tools/search", value: { description: "d" }, at: "code/search" })
-  assert.ok(isJsonObject(callQuote["targets"]) && isJsonObject(callQuote["targets"]["at"]))
-  assert.equal(callQuote["targets"]["at"]["block"], blobBlock.id)
+  assert.deepEqual(callQuote["input"], { key: "tools/search", value: { description: "d" }, address: "code/search" })
+  assert.ok(isJsonObject(callQuote["targets"]) && isJsonObject(callQuote["targets"]["address"]))
+  assert.equal(callQuote["targets"]["address"]["block"], blobBlock.id)
 
   // history moved on: the same stored record projects nature-only again
   const historical = renderResult(read, reading)

@@ -145,7 +145,7 @@ test("§14.6 an inadmissible call commits with its exact fault and settles with 
 })
 
 test("§14.6 an unlawful tool name settles inert with the observed name in the record — the record is the truth", async () => {
-  const { step, enqueueUser, trajectory } = await rig([call(0, "Sys_Read", { at: { block: "x" } }), end])
+  const { step, enqueueUser, trajectory } = await rig([call(0, "Sys_Read", { address: { block: "x" } }), end])
   await enqueueUser("read it")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
@@ -188,7 +188,7 @@ test("§6.7 a self-close commits its own success there", async () => {
 
 test("§13.3 sys_run branches a Head whose window is empty and whose entry stands bound", async () => {
   const { records, root, step, scripted, enqueueUser } = await rig()
-  scripted.push([call(0, "sys_run", { at: { block: root.id }, name: "workers/w1", input: { block: root.id } }), end])
+  scripted.push([call(0, "sys_run", { address: { block: root.id }, name: "workers/w1", input: { block: root.id } }), end])
   await enqueueUser("spawn a worker")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
@@ -201,8 +201,8 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   assert.ok(bindings.get(bindingKeyFrom("prefix/entry")) !== undefined)
   assert.ok(bindings.get(bindingKeyFrom("prefix/head")) !== undefined)
   const boundary = bindings.get(bindingKeyFrom("window/after"))
-  assert.ok(boundary?.at !== undefined && "block" in boundary.at)
-  const window = foldWindow(reader, worker.tip, { block: boundary.at.block, establishedBy: boundary.result }, undefined)
+  assert.ok(boundary?.address !== undefined && "block" in boundary.address)
+  const window = foldWindow(reader, worker.tip, { block: boundary.address.block, establishedBy: boundary.result }, undefined)
   assert.deepEqual(window, []) // the creation site never enters Window
 })
 
@@ -215,7 +215,7 @@ test("§14.4 a user-tool call missing a declared-required field settles inert wi
   // the first pass declares the tool through the real fold; the second
   // calls it with the required field forgotten
   scripted.push(
-    [call(0, "sys_bind", { key: "tools/lookup", value: descriptor, at: { block: root.id } }), end],
+    [call(0, "sys_bind", { key: "tools/lookup", value: descriptor, address: { block: root.id } }), end],
     [call(0, "lookup", { n: 3 }), end],
   )
   await enqueueUser("bind it")
@@ -338,7 +338,7 @@ test("§10.3 the blob target of the sys_read being continued materializes; histo
   })
   await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] })
   const model = new SeeingModel([
-    [call(0, "sys_read", { at: { block: descriptor.id } }), end],
+    [call(0, "sys_read", { address: { block: descriptor.id } }), end],
     [text("read it"), end],
     [text("later"), end],
   ])

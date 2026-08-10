@@ -67,14 +67,14 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
     tip = pair.tip
   }
   bind(
-    { key: "tools/echo", value: descriptor, at: { block: implementation.id } },
-    { at: implementation.id },
-    { key: "tools/echo", value: descriptor, at: { block: implementation.id } },
+    { key: "tools/echo", value: descriptor, address: { block: implementation.id } },
+    { address: implementation.id },
+    { key: "tools/echo", value: descriptor, address: { block: implementation.id } },
   )
   bind(
-    { key: "prefix/task", at: { block: task.id } },
-    { at: task.id },
-    { key: "prefix/task", at: { block: task.id } },
+    { key: "prefix/task", address: { block: task.id } },
+    { address: task.id },
+    { key: "prefix/task", address: { block: task.id } },
   )
   bind({ key: "memory/mark", value: "kept" }, {}, { key: "memory/mark", value: "kept" })
   const state = await records.getHead(await records.snapshot(), main)
@@ -142,7 +142,7 @@ test("§14.11 callee isolation: prefix/* and the invoked tool clear; non-Prefix 
   const at = await records.snapshot()
   const bindings = foldBindingView((id) => at.block(id), callee.tip)
   const entry = bindings.get(bindingKeyFrom("prefix/entry"))
-  assert.ok(entry?.at !== undefined && "block" in entry.at && entry.at.block === implementation.id)
+  assert.ok(entry?.address !== undefined && "block" in entry.address && entry.address.block === implementation.id)
   assert.equal(bindings.get(bindingKeyFrom("prefix/task")), undefined) // inherited prefix cleared
   assert.equal(bindings.get(bindingKeyFrom("tools/echo")), undefined) // the invoked tool cleared
   assert.equal(bindings.get(bindingKeyFrom("memory/mark"))?.value, "kept") // non-Prefix state remains

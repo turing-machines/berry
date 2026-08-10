@@ -87,7 +87,7 @@ const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
 
 test("§17.5 identical consecutive calls collapse into the first carrying the count, stored on the record", async () => {
   const { step, trajectory } = await rig([
-    [call(0, "sys_read", { at: { block: `sha256:${"9".repeat(64)}` } }), call(1, "sys_read", { at: { block: `sha256:${"9".repeat(64)}` } }), end],
+    [call(0, "sys_read", { address: { block: `sha256:${"9".repeat(64)}` } }), call(1, "sys_read", { address: { block: `sha256:${"9".repeat(64)}` } }), end],
   ])
   await step.run(main)
   const calls = (await trajectory()).map((b) => decodeMessage(b.payload)).filter((m) => m.role === "tool_call")
@@ -104,7 +104,7 @@ test("§17.5 the ack states the collapse — the count derives from the call at 
   })
   const invoking = Block.create({
     type: MESSAGE_TYPE,
-    payload: { role: "tool_call", tool: "sys_read", input: {}, targets: { at: target.id }, repeated: 3 },
+    payload: { role: "tool_call", tool: "sys_read", input: {}, targets: { address: target.id }, repeated: 3 },
     provenance,
     parents: [target.id],
   })

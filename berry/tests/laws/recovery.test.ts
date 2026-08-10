@@ -96,7 +96,7 @@ test("§14.15c an internal systool resumes: the effect and its result commit onc
 test("§14.15d a boundary systool terminalizes indeterminate — an uncertain effect is never replayed", async () => {
   const { records, root, tipMessage } = await rig()
   const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
-  const call = block({ role: "tool_call", tool: "sys_spawn", input: { at: program.id }, targets: { at: program.id } }, [root.id, program.id], model)
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { address: program.id }, targets: { address: program.id } }, [root.id, program.id], model)
   await records.commit({ blocks: [root, program, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
 
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
@@ -122,7 +122,7 @@ test("§14.6 an inert call recovers with its exact recorded admission fault", as
 
 test("§16.5 boot schedules the continuation a crash stranded; machine-authored results schedule nothing", async () => {
   const { blobs, records, root, tipMessage } = await rig()
-  const call = block({ role: "tool_call", tool: "sys_read", input: { at: root.id }, targets: { at: root.id } }, [root.id], model)
+  const call = block({ role: "tool_call", tool: "sys_read", input: { address: root.id }, targets: { address: root.id } }, [root.id], model)
   const result = block(
     { role: "tool_result", call: call.id, status: "ok", parts: [{ kind: "block", block: root.id }] },
     [call.id, root.id],
@@ -157,7 +157,7 @@ test("§13.3 a machine-authored result at the tip owes no continuation", async (
 test("§11.13 a session the record shows launched without a terminal receives one lost record, once", async () => {
   const { blobs, records, root, state } = await rig()
   const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\nsleep 999" }] }, [])
-  const call = block({ role: "tool_call", tool: "sys_spawn", input: { at: program.id }, targets: { at: program.id } }, [root.id, program.id], model)
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { address: program.id }, targets: { address: program.id } }, [root.id, program.id], model)
   const id: ProcessId = processIdFor(main, call.id)
   const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
   const frame = Block.create({
@@ -289,9 +289,9 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
   const pair = machineBindPair(
     call.id,
     BRANCH_OP,
-    { key: "prefix/entry", at: { block: prompt.id } },
-    { at: prompt.id },
-    { key: "prefix/entry", at: { block: prompt.id } },
+    { key: "prefix/entry", address: { block: prompt.id } },
+    { address: prompt.id },
+    { key: "prefix/entry", address: { block: prompt.id } },
   )
   await records.commit({ blocks: [pair.call, pair.result], applyRefs: [], headChanges: [Head.create(callee, pair.tip)] })
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { CODEC } from "../../core/codec.ts"
 import { bindingKeyFrom, toolNameFrom } from "../../core/names.ts"
 import type { Binding, BindingView } from "../../core/binding-view.ts"
-import { COMPUTER_CAPABILITY, SystoolTable } from "../../machine/systool-table.ts"
+import { COMPUTER_CAPABILITY, SYSTOOL_CONTRACTS, SystoolTable } from "../../machine/systool-table.ts"
 
 const someId = CODEC.blockId({ type: "message", payload: null, provenance: { kind: "machine", data: null }, parents: [] })
 
@@ -13,9 +13,9 @@ const view = (...bindings: readonly Omit<Binding, "result">[]): BindingView =>
 const bind = (
   key: string,
   value: NonNullable<Binding["value"]>,
-  at?: NonNullable<Binding["at"]>,
+  address?: NonNullable<Binding["address"]>,
 ): Omit<Binding, "result"> =>
-  at === undefined ? { key: bindingKeyFrom(key), value } : { key: bindingKeyFrom(key), value, at }
+  address === undefined ? { key: bindingKeyFrom(key), value } : { key: bindingKeyFrom(key), value, address }
 
 test("§19.6/§14.3 composition exposes only entries whose capability it supplies", () => {
   const bare = SystoolTable.build(new Set())
@@ -72,20 +72,20 @@ test("§14.5 a descriptor shape on a granted systool name is malformed — the s
 
 test("§14.5 a user descriptor projects with its address; §17 Priors 2 name handling", () => {
   const table = SystoolTable.build(new Set())
-  const at = { block: someId }
+  const address = { block: someId }
   const userOf = (projection: ReturnType<SystoolTable["project"]>) => projection.tools.find((t) => t.tool === toolNameFrom("search"))
-  const plain = userOf(table.project(view(bind("tools/search", { description: "find things" }, at))))
-  assert.deepEqual(plain?.entry, { kind: "user", descriptor: { description: "find things" }, at })
-  const equalName = userOf(table.project(view(bind("tools/search", { name: "search", description: "d" }, at))))
-  assert.deepEqual(equalName?.entry, { kind: "user", descriptor: { description: "d" }, at }) // an equal name drops
-  const conflict = table.project(view(bind("tools/search", { name: "other", description: "d" }, at)))
+  const plain = userOf(table.project(view(bind("tools/search", { description: "find things" }, address))))
+  assert.deepEqual(plain?.entry, { kind: "user", descriptor: { description: "find things" }, address })
+  const equalName = userOf(table.project(view(bind("tools/search", { name: "search", description: "d" }, address))))
+  assert.deepEqual(equalName?.entry, { kind: "user", descriptor: { description: "d" }, address }) // an equal name drops
+  const conflict = table.project(view(bind("tools/search", { name: "other", description: "d" }, address)))
   assert.equal(conflict.tools.find((t) => t.tool === toolNameFrom("search")), undefined) // a differing one refuses
   assert.equal(conflict.notices[0]?.code, "tool_name_conflict")
 })
 
 test("§17 Priors an already-written garbage schema heals at projection by reading alone — the live tape's exact bind", () => {
   const table = SystoolTable.build(new Set())
-  const at = { block: someId }
+  const address = { block: someId }
   const projection = table.project(
     view(
       bind(
@@ -94,7 +94,7 @@ test("§17 Priors an already-written garbage schema heals at projection by readi
           description: "Web search via Serper.dev",
           input: { type: "object", properties: { query: { type: "string" } }, required: { item: "query" }, additionalProperties: "false" },
         },
-        at,
+        address,
       ),
     ),
   )
@@ -108,8 +108,8 @@ test("§17 Priors an already-written garbage schema heals at projection by readi
 
 test("§14.5 a stored schema beyond reading projects nothing but its teaching notice", () => {
   const table = SystoolTable.build(new Set())
-  const at = { block: someId }
-  const projection = table.project(view(bind("tools/broken", { description: "d", input: { required: 42 } }, at)))
+  const address = { block: someId }
+  const projection = table.project(view(bind("tools/broken", { description: "d", input: { required: 42 } }, address)))
   assert.equal(projection.tools.find((t) => t.tool === toolNameFrom("broken")), undefined)
   assert.equal(projection.notices[0]?.code, "tool_schema_invalid")
   const detail = JSON.stringify(projection.notices[0]?.detail)
@@ -141,4 +141,23 @@ test("§14.1 an already-written sys_* user declaration projects nothing but its 
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_search"))) // never a projected tool wearing a hardware name
   assert.equal(projection.notices[0]?.code, "tool_name_reserved")
   assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("another name")) // the notice teaches the mend
+})
+
+test("§8.1 every contract input field declares one scalar shape and the at vocabulary is gone — a union type forced a live model's every digest into an empty husk", () => {
+  const walk = (value: unknown, path: string): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => walk(item, `${path}[${i}]`))
+      return
+    }
+    if (typeof value !== "object" || value === null) return
+    for (const [key, inner] of Object.entries(value)) {
+      assert.notEqual(key, "at", `${path}.${key}: the at vocabulary is dead — the field is address`)
+      if (key === "type") assert.equal(typeof inner, "string", `${path}.type: one scalar shape, never a union`)
+      walk(inner, `${path}.${key}`)
+    }
+  }
+  for (const contract of SYSTOOL_CONTRACTS) {
+    walk(contract.input, contract.name as string)
+    assert.ok(!contract.pins.includes("at"), `${contract.name}: pins speak address`)
+  }
 })

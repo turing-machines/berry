@@ -113,9 +113,9 @@ const runSetup = (
     tip = pair.tip
   }
   bindPair(
-    { key: "prefix/entry", at: { block: entry } },
-    { at: entry },
-    { key: "prefix/entry", at: { block: entry } },
+    { key: "prefix/entry", address: { block: entry } },
+    { address: entry },
+    { key: "prefix/entry", address: { block: entry } },
   )
   bindPair(
     { key: "prefix/head", value: { head: name, spawner, reply: { tool: "sys_send", to: spawner } } },
@@ -124,9 +124,9 @@ const runSetup = (
   )
   const boundary = tip
   bindPair(
-    { key: "window/after", at: { block: boundary } },
-    { at: boundary },
-    { key: "window/after", at: { block: boundary } },
+    { key: "window/after", address: { block: boundary } },
+    { address: boundary },
+    { key: "window/after", address: { block: boundary } },
   )
   return { blocks, tip }
 }
@@ -137,14 +137,14 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * never copied. */
   sys_read: async ({ message }) => ({
     field: "parts",
-    value: [{ kind: "block", block: requirePin(message.targets, "at") }],
+    value: [{ kind: "block", block: requirePin(message.targets, "address") }],
   }),
 
   /** §8.4: the exact ref field, applied through applyRefs in the same
    * commit — the Step adds this result's own id there. */
   sys_ref: async ({ message }) => {
     const name = refNameFrom(typeof message.input === "object" && message.input !== null && !Array.isArray(message.input) && typeof (message.input as { [k: string]: JsonValue })["name"] === "string" ? ((message.input as { [k: string]: JsonValue })["name"] as string) : "")
-    const pin = message.targets["at"]
+    const pin = message.targets["address"]
     return { field: "ref", value: { name, block: pin ?? null } }
   },
 
@@ -157,9 +157,9 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     const read = readBindingInput(message.input as { [k: string]: JsonValue })
     const binding: { [k: string]: JsonValue } = { key: read.key }
     if (read.value !== undefined) binding["value"] = read.value
-    if (read.at !== undefined) {
-      const requested = readAddressInput(read.at, "$.at")
-      binding["at"] = requested.address as unknown as JsonValue
+    if (read.address !== undefined) {
+      const requested = readAddressInput(read.address, "$.address")
+      binding["address"] = requested.address as unknown as JsonValue
     }
     return { field: "binding", value: binding }
   },
@@ -167,7 +167,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
   /** §13.3/§15.5: branch setup and result commit atomically; creation
    * alone schedules nothing — a Head steps only for a debt (§10.13). */
   sys_run: async ({ call, message, ownHead }) => {
-    const entry = requirePin(message.targets, "at")
+    const entry = requirePin(message.targets, "address")
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
       typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
@@ -182,7 +182,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
   sys_send: async ({ message, records }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
-    const block = requirePin(message.targets, "at")
+    const block = requirePin(message.targets, "address")
     const target = await freshHead(records, to)
     const enqueue = new Head(target).enqueue([block])
     return { field: "enqueued", value: { head: to, block }, headChanges: [enqueue] }

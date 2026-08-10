@@ -13,7 +13,7 @@ import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
 /**
  * The exposure law (§4.7): every typed BlockId a known payload codec
  * exposes — `MessagePart.block`, `ToolResult.call`, non-null
- * `ToolCall.targets` values, `RefRecord.block`, `BindingRecord.at.block` —
+ * `ToolCall.targets` values, `RefRecord.block`, `BindingRecord.address.block` —
  * is a direct parent unless that ID is already present. Unknown types are
  * inert (§3.1) and expose nothing.
  */
@@ -46,7 +46,7 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
           }
           if (binding !== undefined) {
             const record = decodeBindingRecord(binding)
-            if (record.at !== undefined && "block" in record.at) push(record.at.block)
+            if (record.address !== undefined && "block" in record.address) push(record.address.block)
           }
           if (Array.isArray(parts)) {
             pushParts(parts.map((p, i) => decodeMessagePart(p as JsonValue, `$.parts[${i}]`)))

@@ -15,7 +15,7 @@ import { decodeMessage } from "./message.ts"
 export type Binding = Readonly<{
   key: BindingKey
   value?: BindingValue
-  at?: BlockAddress
+  address?: BlockAddress
   result: BlockId
 }>
 
@@ -44,10 +44,10 @@ export const foldBindingView = (reader: BlockReader, tip: BlockId | undefined): 
       if (record.value !== null) {
         const settled: Binding =
           record.value !== undefined
-            ? record.at !== undefined
-              ? { key: record.key, value: record.value, at: record.at, result: block.id }
+            ? record.address !== undefined
+              ? { key: record.key, value: record.value, address: record.address, result: block.id }
               : { key: record.key, value: record.value, result: block.id }
-            : { key: record.key, at: record.at as BlockAddress, result: block.id }
+            : { key: record.key, address: record.address as BlockAddress, result: block.id }
         view.set(record.key, settled)
       }
     }

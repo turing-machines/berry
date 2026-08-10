@@ -14,7 +14,7 @@ const someProcess = processIdFor(headNameFrom("main"), idA)
 test("§4.7 message parts, call targets and result pins expose their BlockIds", () => {
   assert.deepEqual(exposedBlockIds(MESSAGE_TYPE, { role: "user", parts: [{ kind: "block", block: idA }] }), [idA])
   assert.deepEqual(
-    exposedBlockIds(MESSAGE_TYPE, { role: "tool_call", tool: "sys_read", input: {}, targets: { at: idA, entry: idB } }),
+    exposedBlockIds(MESSAGE_TYPE, { role: "tool_call", tool: "sys_read", input: {}, targets: { address: idA, entry: idB } }),
     [idA, idB],
   )
   assert.deepEqual(
@@ -38,14 +38,14 @@ test("§4.7 a binding at { ref } exposes nothing — a movable name is not a pin
     role: "tool_result",
     call: idA,
     status: "ok",
-    binding: { key: "prefix/task", at: { ref: "code/x" } },
+    binding: { key: "prefix/task", address: { ref: "code/x" } },
   })
   assert.deepEqual(viaRef, [idA])
   const viaBlock = exposedBlockIds(MESSAGE_TYPE, {
     role: "tool_result",
     call: idA,
     status: "ok",
-    binding: { key: "prefix/task", at: { block: idB } },
+    binding: { key: "prefix/task", address: { block: idB } },
   })
   assert.deepEqual(viaBlock, [idA, idB])
 })

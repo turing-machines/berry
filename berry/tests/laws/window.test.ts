@@ -34,7 +34,7 @@ test("§9.8 the boundary leaves with its predecessors and its establishing call/
   const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
   const bindCall = add({ role: "tool_call", tool: "sys_bind", input: {}, targets: {} }, [m1.id])
   const bindResult = add(
-    { role: "tool_result", call: bindCall.id, status: "ok", binding: { key: "window/after", at: { block: m1.id } } },
+    { role: "tool_result", call: bindCall.id, status: "ok", binding: { key: "window/after", address: { block: m1.id } } },
     [bindCall.id, m1.id],
   )
   const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [bindResult.id])

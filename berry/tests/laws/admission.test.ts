@@ -40,25 +40,25 @@ const refused = (call: ReturnType<typeof admitSystoolCall>) => {
 
 test("§14.6 targets carry the exact resolved shape; a missing or unknown pin refuses with its fault", () => {
   const { root, view } = rig()
-  const ok = admitted(admitSystoolCall(view, sys("sys_read"), { at: { block: root.id } }, undefined))
-  assert.deepEqual(ok.targets, { at: root.id })
+  const ok = admitted(admitSystoolCall(view, sys("sys_read"), { address: { block: root.id } }, undefined))
+  assert.deepEqual(ok.targets, { address: root.id })
   assert.equal(refused(admitSystoolCall(view, sys("sys_read"), {}, undefined)).fault.code, "address_missing")
   const ghost = msg({ role: "user", parts: [{ kind: "text", text: "ghost" }] })
-  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { at: { block: ghost.id } }, undefined)).fault.code, "block_unknown")
+  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { address: { block: ghost.id } }, undefined)).fault.code, "block_unknown")
 })
 
 test("§8.3 sys_ref then sys_bind at {ref} is well-defined in one output — the overlay resolves it", () => {
   const { root, view } = rig()
-  admitted(admitSystoolCall(view, sys("sys_ref"), { name: "code/x", at: { block: root.id } }, undefined))
-  const bind = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "prefix/task", at: { ref: "code/x" } }, undefined))
-  assert.deepEqual(bind.targets, { at: root.id })
+  admitted(admitSystoolCall(view, sys("sys_ref"), { name: "code/x", address: { block: root.id } }, undefined))
+  const bind = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "prefix/task", address: { ref: "code/x" } }, undefined))
+  assert.deepEqual(bind.targets, { address: root.id })
 })
 
 test("§14.7 a sys_ref clear predicts: the same-output {ref} no longer resolves", () => {
   const { view } = rig()
-  const clear = admitted(admitSystoolCall(view, sys("sys_ref"), { name: "code/x", at: null }, undefined))
+  const clear = admitted(admitSystoolCall(view, sys("sys_ref"), { name: "code/x", address: null }, undefined))
   assert.deepEqual(clear.targets, {})
-  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { at: { ref: "code/x" } }, undefined)).fault.code, "ref_unresolved")
+  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { address: { ref: "code/x" } }, undefined)).fault.code, "ref_unresolved")
 })
 
 test("§8.2 predictions hold identities only — the committed snapshot never moves", () => {
@@ -70,18 +70,18 @@ test("§8.2 predictions hold identities only — the committed snapshot never mo
 test("§15.2 the omitted-at default pins this pass's assistant block for sys_ref and sys_send; sys_read never defaults", () => {
   const { view, assistant } = rig()
   const send = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main" }, assistant.id))
-  assert.deepEqual(send.targets, { at: assistant.id })
+  assert.deepEqual(send.targets, { address: assistant.id })
   assert.equal(refused(admitSystoolCall(view, sys("sys_send"), { to: "main" }, undefined)).fault.code, "no_same_step_assistant")
   assert.equal(refused(admitSystoolCall(view, sys("sys_read"), {}, assistant.id)).fault.code, "address_missing")
 })
 
 test("§17 Priors 2: a bare digest restores its tag, a husk unwraps, and the readings are named", () => {
   const { root, view } = rig()
-  const bare = admitted(admitSystoolCall(view, sys("sys_read"), { at: root.id.slice("sha256:".length) }, undefined))
-  assert.deepEqual(bare.targets, { at: root.id })
+  const bare = admitted(admitSystoolCall(view, sys("sys_read"), { address: root.id.slice("sha256:".length) }, undefined))
+  assert.deepEqual(bare.targets, { address: root.id })
   assert.deepEqual(bare.readings, ["digest_tag_restored"])
-  const husk = admitted(admitSystoolCall(view, sys("sys_read"), { at: { at: { block: root.id } } }, undefined))
-  assert.deepEqual(husk.targets, { at: root.id })
+  const husk = admitted(admitSystoolCall(view, sys("sys_read"), { address: { address: { block: root.id } } }, undefined))
+  assert.deepEqual(husk.targets, { address: root.id })
   assert.deepEqual(husk.readings, ["husk_unwrapped"])
 })
 
@@ -89,8 +89,8 @@ test("§17 Priors 3: what no enumerated reading disambiguates is refused with a 
   const { view } = rig()
   // a lawful-looking bare name now reads as { ref } (Priors 2), so the
   // truthful refusal is ref_unresolved, not a shape complaint
-  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { at: "surely-a-name" }, undefined)).fault.code, "ref_unresolved")
-  const refusal = refused(admitSystoolCall(view, sys("sys_read"), { at: "Not A Name!!" }, undefined))
+  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { address: "surely-a-name" }, undefined)).fault.code, "ref_unresolved")
+  const refusal = refused(admitSystoolCall(view, sys("sys_read"), { address: "Not A Name!!" }, undefined))
   assert.equal(refusal.fault.code, "address_invalid")
   const detail = refusal.fault.detail
   assert.ok(isJsonObject(detail) && typeof detail["mend"] === "string")
@@ -99,8 +99,8 @@ test("§17 Priors 3: what no enumerated reading disambiguates is refused with a 
 test("§17 Priors 2: a value-embedded address on a reserved binding key lifts to at; an inert key keeps its value", () => {
   const { root, view } = rig()
   const lifted = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "prefix/task", value: { block: root.id } }, undefined))
-  assert.deepEqual(lifted.targets, { at: root.id })
-  assert.deepEqual(lifted.readings, ["value_lifted_to_at"])
+  assert.deepEqual(lifted.targets, { address: root.id })
+  assert.deepEqual(lifted.readings, ["value_lifted_to_address"])
   const inert = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "memory/x", value: { block: root.id } }, undefined))
   assert.deepEqual(inert.targets, {})
   assert.deepEqual(inert.readings, [])
@@ -109,7 +109,7 @@ test("§17 Priors 2: a value-embedded address on a reserved binding key lifts to
 test("§9.1 at admission: null clears alone and an empty bind refuses", () => {
   const { root, view } = rig()
   assert.equal(
-    refused(admitSystoolCall(view, sys("sys_bind"), { key: "a", value: null, at: { block: root.id } }, undefined)).fault.code,
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "a", value: null, address: { block: root.id } }, undefined)).fault.code,
     "binding_record_invalid",
   )
   assert.equal(refused(admitSystoolCall(view, sys("sys_bind"), { key: "a" }, undefined)).fault.code, "binding_record_invalid")
@@ -117,15 +117,15 @@ test("§9.1 at admission: null clears alone and an empty bind refuses", () => {
 
 test("§14.7 an admitted sys_run reserves its predicted Head so a later sys_send resolves", () => {
   const { root, view, assistant } = rig()
-  admitted(admitSystoolCall(view, sys("sys_run"), { at: { block: root.id }, name: "workers/one" }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_run"), { address: { block: root.id }, name: "workers/one" }, undefined))
   const send = admitted(admitSystoolCall(view, sys("sys_send"), { to: "workers/one" }, assistant.id))
-  assert.deepEqual(send.targets, { at: assistant.id })
+  assert.deepEqual(send.targets, { address: assistant.id })
 })
 
 test("§6.6 a taken head name refuses at admission; §7.1 a closed or unknown target refuses a send", () => {
   const { root, model, view, assistant } = rig()
   assert.equal(
-    refused(admitSystoolCall(view, sys("sys_run"), { at: { block: root.id }, name: "main" }, undefined)).fault.code,
+    refused(admitSystoolCall(view, sys("sys_run"), { address: { block: root.id }, name: "main" }, undefined)).fault.code,
     "head_name_taken",
   )
   assert.equal(refused(admitSystoolCall(view, sys("sys_send"), { to: "nowhere" }, assistant.id)).fault.code, "head_unknown")
@@ -148,15 +148,15 @@ test("§14.5/§17 Priors 3 a tools/* refusal is computed from the observed shape
   assert.equal(dead.fault.code, "tool_binding_invalid")
   const deadDetail = dead.fault.detail as { received: string[]; missing: string[] }
   assert.deepEqual(deadDetail.received, ["key", "value"]) // the machine states what arrived
-  assert.deepEqual(deadDetail.missing, ["at"]) // and names ONLY the forgotten field
+  assert.deepEqual(deadDetail.missing, ["address"]) // and names ONLY the forgotten field
   assert.ok(JSON.stringify(dead.fault.detail).includes("code/<name>")) // with its exact format
   assert.ok(JSON.stringify(dead.fault.detail).includes("BESIDE")) // and its lawful place
   assert.ok(!JSON.stringify(dead.fault.detail).includes('"example"')) // no wall of unrelated shapes
 
   // at without value: the mirror case names value alone
-  const atOnly = refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", at: { block: root.id } }, undefined))
+  const atOnly = refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", address: { block: root.id } }, undefined))
   const atOnlyDetail = atOnly.fault.detail as { received: string[]; missing: string[] }
-  assert.deepEqual(atOnlyDetail.received, ["key", "at"])
+  assert.deepEqual(atOnlyDetail.received, ["key", "address"])
   assert.deepEqual(atOnlyDetail.missing, ["value"])
 
   // a wrong-typed value states what was observed — "" and " " each
@@ -170,7 +170,7 @@ test("§14.5/§17 Priors 3 a tools/* refusal is computed from the observed shape
     "tool_binding_invalid", // a key whose suffix is no lawful ToolName can never project
   )
   // the lawful shapes stand: the declaration, the dial, the clear
-  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: { description: "d" }, at: { block: root.id } }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: { description: "d" }, address: { block: root.id } }, undefined))
   admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", value: false }, undefined))
   admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: null }, undefined))
   // a non-tool namespace keeps §9.1's generic shapes untouched
@@ -181,7 +181,7 @@ test("§14.5/§17 Priors 3 a tools/* refusal is computed from the observed shape
   assert.equal(bare.fault.code, "tool_binding_invalid")
   const bareDetail = bare.fault.detail as { received: string[]; missing: string[] }
   assert.deepEqual(bareDetail.received, ["key"])
-  assert.deepEqual(bareDetail.missing, ["value", "at"])
+  assert.deepEqual(bareDetail.missing, ["value", "address"])
   assert.ok(JSON.stringify(bare.fault.detail).includes('"example"'))
 })
 
@@ -197,29 +197,29 @@ test("§17 Priors 2 a descriptor carrying its address INSIDE reads to the siblin
         value: {
           description: "minimal",
           input: { type: "object", properties: { x: { type: "string" } }, required: ["x"], additionalProperties: false },
-          at: { block: root.id },
+          address: { block: root.id },
         },
       },
       undefined,
     ),
   )
-  assert.equal(call.targets["at"], root.id) // the inner at resolved as THE at
-  assert.ok(call.readings.includes("descriptor_at_lifted"))
+  assert.equal(call.targets["address"], root.id) // the inner at resolved as THE at
+  assert.ok(call.readings.includes("descriptor_address_lifted"))
   // the stored record is canonical: at beside, never inside the descriptor
   const stored = readBindingInput({
     key: "tools/web_search",
-    value: { description: "minimal", input: { type: "object", properties: {} }, at: "code/web_search" },
+    value: { description: "minimal", input: { type: "object", properties: {} }, address: "code/web_search" },
   })
-  assert.equal(stored.at, "code/web_search")
-  assert.equal((stored.value as { at?: unknown }).at, undefined)
+  assert.equal(stored.address, "code/web_search")
+  assert.equal((stored.value as { address?: unknown }).address, undefined)
   // an outer copy wins over the inner one (§17 Priors 2)
   const both = readBindingInput({
     key: "tools/web_search",
-    value: { description: "minimal", at: "code/old" },
-    at: "code/new",
+    value: { description: "minimal", address: "code/old" },
+    address: "code/new",
   })
-  assert.equal(both.at, "code/new")
-  assert.equal((both.value as { at?: unknown }).at, undefined)
+  assert.equal(both.address, "code/new")
+  assert.equal((both.value as { address?: unknown }).address, undefined)
 })
 
 test("§17 Priors 1-2 a tools/* schema reads charitably at the write; beyond reading refuses, naming each path", () => {
@@ -236,7 +236,7 @@ test("§17 Priors 1-2 a tools/* schema reads charitably at the write; beyond rea
           description: "Web search via Serper.dev",
           input: { type: "object", properties: { query: { type: "string" } }, required: { item: "query" }, additionalProperties: "false" },
         },
-        at: { block: root.id },
+        address: { block: root.id },
       },
       undefined,
     ),
@@ -245,7 +245,7 @@ test("§17 Priors 1-2 a tools/* schema reads charitably at the write; beyond rea
     admitSystoolCall(
       view,
       sys("sys_bind"),
-      { key: "tools/x", value: { description: "d", input: { type: "object", required: 42 } }, at: { block: root.id } },
+      { key: "tools/x", value: { description: "d", input: { type: "object", required: 42 } }, address: { block: root.id } },
       undefined,
     ),
   )
@@ -259,7 +259,7 @@ test("§17 Priors 1-2 a tools/* schema reads charitably at the write; beyond rea
   const stored = readBindingInput({
     key: "tools/serper_search",
     value: { description: "d", input: { required: { item: "query" }, additionalProperties: "false" } },
-    at: { block: root.id },
+    address: { block: root.id },
   })
   const input = (stored.value as { input: { [k: string]: JsonValue } }).input
   assert.deepEqual(input["required"], ["query"])
@@ -269,40 +269,40 @@ test("§17 Priors 1-2 a tools/* schema reads charitably at the write; beyond rea
 
 test("§17 Priors 2 a bare name reads as { ref }: the plain string is the simplest lawful address", () => {
   const { root, view } = rig()
-  admitted(admitSystoolCall(view, sys("sys_ref"), { name: "code/x", at: { block: root.id } }, undefined))
-  const read = admitted(admitSystoolCall(view, sys("sys_read"), { at: "code/x" }, undefined))
-  assert.deepEqual(read.targets, { at: root.id })
+  admitted(admitSystoolCall(view, sys("sys_ref"), { name: "code/x", address: { block: root.id } }, undefined))
+  const read = admitted(admitSystoolCall(view, sys("sys_read"), { address: "code/x" }, undefined))
+  assert.deepEqual(read.targets, { address: root.id })
   assert.ok(read.readings.includes("bare_name_read_as_ref")) // the ack states the canonical reading
   // the united bind form models keep reaching for now just works
-  const bind = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: { description: "d" }, at: "code/x" }, undefined))
-  assert.deepEqual(bind.targets, { at: root.id })
+  const bind = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/x", value: { description: "d" }, address: "code/x" }, undefined))
+  assert.deepEqual(bind.targets, { address: root.id })
   // what is neither a digest nor a lawful name still refuses, naming both forms
-  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { at: "not a name!!" }, undefined)).fault.code, "address_invalid")
+  assert.equal(refused(admitSystoolCall(view, sys("sys_read"), { address: "not a name!!" }, undefined)).fault.code, "address_invalid")
 })
 
 test("§15.2 sys_spawn joins the omitted-at default: the same-Step assistant message is the program", () => {
   const { view, assistant } = rig()
   const inline = admitted(admitSystoolCall(view, sys("sys_spawn"), {}, assistant.id))
-  assert.deepEqual(inline.targets, { at: assistant.id }) // the one-liner just written IS the program — no shell, no fabricated address
+  assert.deepEqual(inline.targets, { address: assistant.id }) // the one-liner just written IS the program — no shell, no fabricated address
   assert.equal(refused(admitSystoolCall(view, sys("sys_spawn"), {}, undefined)).fault.code, "no_same_step_assistant")
 })
 
 test("§14.1 the sys_* namespace is reserved at the write: a user declaration refuses; the dial and the clear stand", () => {
   const { root, view } = rig()
   const reserved = refused(
-    admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_search", value: { description: "d" }, at: { block: root.id } }, undefined),
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_search", value: { description: "d" }, address: { block: root.id } }, undefined),
   )
   assert.equal(reserved.fault.code, "tool_name_reserved")
   assert.ok(JSON.stringify(reserved.fault.detail).includes("another name")) // the mend names the act
   // an ungranted hardware name refuses the same way — meaning must not
   // change the day the capability is granted (§17.4)
   assert.equal(
-    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_spawn", value: { description: "d" }, at: { block: root.id } }, undefined)).fault.code,
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_spawn", value: { description: "d" }, address: { block: root.id } }, undefined)).fault.code,
     "tool_name_reserved",
   )
   // at-only on a sys_* key is the same dead wiring, refused as reserved
   assert.equal(
-    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", at: { block: root.id } }, undefined)).fault.code,
+    refused(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", address: { block: root.id } }, undefined)).fault.code,
     "tool_name_reserved",
   )
   admitted(admitSystoolCall(view, sys("sys_bind"), { key: "tools/sys_read", value: false }, undefined)) // the hide (§14.3)
@@ -312,13 +312,13 @@ test("§14.1 the sys_* namespace is reserved at the write: a user declaration re
 test("§14.1/§17 Priors 2 a descriptor name equal to the derived ToolName drops at the write; a differing one refuses", () => {
   const { root, view } = rig()
   const equal = admitted(
-    admitSystoolCall(view, sys("sys_bind"), { key: "tools/search", value: { name: "search", description: "d" }, at: { block: root.id } }, undefined),
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/search", value: { name: "search", description: "d" }, address: { block: root.id } }, undefined),
   )
   assert.ok(equal.readings.includes("descriptor_name_dropped"))
-  const stored = readBindingInput({ key: "tools/search", value: { name: "search", description: "d" }, at: { block: root.id } })
+  const stored = readBindingInput({ key: "tools/search", value: { name: "search", description: "d" }, address: { block: root.id } })
   assert.equal((stored.value as { name?: unknown }).name, undefined) // the stored record carries no second copy
   const conflict = refused(
-    admitSystoolCall(view, sys("sys_bind"), { key: "tools/search", value: { name: "other", description: "d" }, at: { block: root.id } }, undefined),
+    admitSystoolCall(view, sys("sys_bind"), { key: "tools/search", value: { name: "other", description: "d" }, address: { block: root.id } }, undefined),
   )
   assert.equal(conflict.fault.code, "tool_name_conflict")
   assert.ok(JSON.stringify(conflict.fault.detail).includes("tools/other")) // the mend is computed from the observed name
@@ -326,10 +326,10 @@ test("§14.1/§17 Priors 2 a descriptor name equal to the derived ToolName drops
 
 test("§9.5 window/after refuses content at the write: an address stands, a value refuses, an address-shaped value lifts", () => {
   const { root, view } = rig()
-  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", at: { block: root.id } }, undefined))
+  admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", address: { block: root.id } }, undefined))
   admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", value: null }, undefined)) // the clear
   const lifted = admitted(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", value: root.id }, undefined))
-  assert.deepEqual(lifted.targets, { at: root.id }) // §17 Priors 2: the embedded address lifts
+  assert.deepEqual(lifted.targets, { address: root.id }) // §17 Priors 2: the embedded address lifts
   const content = refused(admitSystoolCall(view, sys("sys_bind"), { key: "window/after", value: "some text" }, undefined))
   assert.equal(content.fault.code, "window_after_invalid")
   const detail = content.fault.detail as { received: string[] }
@@ -342,7 +342,7 @@ test("§9.5 model/config is one inline ModelConfig at the write: a lawful object
     admitSystoolCall(view, sys("sys_bind"), { key: "model/config", value: { model: { provider: "openrouter", model: "x/y" } } }, undefined),
   )
   admitted(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", value: null }, undefined)) // the clear
-  const addressed = refused(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", at: { block: root.id } }, undefined))
+  const addressed = refused(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", address: { block: root.id } }, undefined))
   assert.equal(addressed.fault.code, "model_config_invalid")
   assert.ok(JSON.stringify(addressed.fault.detail).includes("no address"))
   const wrong = refused(admitSystoolCall(view, sys("sys_bind"), { key: "model/config", value: { model: "gpt" } }, undefined))
@@ -353,35 +353,35 @@ test("§9.5 model/config is one inline ModelConfig at the write: a lawful object
 test("§17 Priors 2 sibling fields folded into the at object unfold to their canonical place, an outer copy winning", () => {
   const { root, view } = rig()
   const folded = admitted(
-    admitSystoolCall(view, sys("sys_bind"), { at: { block: root.id, key: "memory/spot", value: 7 } }, undefined),
+    admitSystoolCall(view, sys("sys_bind"), { address: { block: root.id, key: "memory/spot", value: 7 } }, undefined),
   )
-  assert.deepEqual(folded.targets, { at: root.id })
-  assert.ok(folded.readings.includes("at_siblings_unfolded"))
-  const stored = readBindingInput({ at: { block: root.id, key: "memory/spot", value: 7 } })
+  assert.deepEqual(folded.targets, { address: root.id })
+  assert.ok(folded.readings.includes("address_siblings_unfolded"))
+  const stored = readBindingInput({ address: { block: root.id, key: "memory/spot", value: 7 } })
   assert.equal(stored.key, "memory/spot")
   assert.equal(stored.value, 7) // the siblings landed in their canonical place
-  const outer = readBindingInput({ key: "memory/outer", at: { block: root.id, key: "memory/inner" } })
+  const outer = readBindingInput({ key: "memory/outer", address: { block: root.id, key: "memory/inner" } })
   assert.equal(outer.key, "memory/outer") // the outer copy wins
   // an at emptied by the unfold drops instead of standing as {}
-  const emptied = readBindingInput({ at: { key: "memory/bare", value: 1 } })
-  assert.equal(emptied.at, undefined)
+  const emptied = readBindingInput({ address: { key: "memory/bare", value: 1 } })
+  assert.equal(emptied.address, undefined)
   assert.equal(emptied.key, "memory/bare")
 })
 
 test("§17 Priors 2 a JSON-encoded address inside a string husk IS the address — the live tape's refused at", () => {
-  // a live machine sent at: "{\"ref\":\"code/web_search\"}" — the address
+  // a live machine sent address: "{\"ref\":\"code/web_search\"}" — the address
   // object JSON-encoded into a string — and the refusal cost it the pass
   const { view, assistant } = rig()
   const husk = admitted(
-    admitSystoolCall(view, sys("sys_ref"), { name: "code/x", at: `{"block":"${assistant.id}"}` }, assistant.id),
+    admitSystoolCall(view, sys("sys_ref"), { name: "code/x", address: `{"block":"${assistant.id}"}` }, assistant.id),
   )
-  assert.deepEqual(husk.targets, { at: assistant.id })
+  assert.deepEqual(husk.targets, { address: assistant.id })
   assert.ok(husk.readings.includes("json_husk_decoded"))
   // a doubly-encoded bare name unwraps the same way
-  const quoted = admitted(admitSystoolCall(view, sys("sys_read"), { at: `"${assistant.id}"` }, undefined))
-  assert.deepEqual(quoted.targets, { at: assistant.id })
+  const quoted = admitted(admitSystoolCall(view, sys("sys_read"), { address: `"${assistant.id}"` }, undefined))
+  assert.deepEqual(quoted.targets, { address: assistant.id })
   // a string no reading disambiguates still refuses with the mend
-  const garbage = refused(admitSystoolCall(view, sys("sys_read"), { at: "{not json" }, undefined))
+  const garbage = refused(admitSystoolCall(view, sys("sys_read"), { address: "{not json" }, undefined))
   assert.equal(garbage.fault.code, "address_invalid")
 })
 
@@ -392,7 +392,7 @@ test("§17 Priors 3/4 an unknown digest one character from a known block names i
   const { view, assistant } = rig()
   const last = assistant.id.slice(-1)
   const typo = assistant.id.slice(0, -1) + (last === "0" ? "1" : "0")
-  const miss = refused(admitSystoolCall(view, sys("sys_read"), { at: typo }, undefined))
+  const miss = refused(admitSystoolCall(view, sys("sys_read"), { address: typo }, undefined))
   assert.equal(miss.fault.code, "block_unknown")
   const detail = miss.fault.detail
   assert.ok(isJsonObject(detail))
@@ -402,17 +402,17 @@ test("§17 Priors 3/4 an unknown digest one character from a known block names i
   assert.equal(nearest["differs"], 1)
   assert.ok(isJsonObject(nearest["nature"])) // the named block's nature rides with the teaching
   // a digest far from every known block stays a bare refusal — no guess
-  const far = refused(admitSystoolCall(view, sys("sys_read"), { at: `sha256:${"f".repeat(64)}` }, undefined))
+  const far = refused(admitSystoolCall(view, sys("sys_read"), { address: `sha256:${"f".repeat(64)}` }, undefined))
   assert.equal(far.fault.code, "block_unknown")
   assert.ok(isJsonObject(far.fault.detail))
   assert.equal("nearest" in far.fault.detail, false)
 })
 
 test("§17 Priors 3 a dangling ref refusal teaches the naming act, not a bare name", () => {
-  // the live tape's first bind carried at: "code/web_search" before any
+  // the live tape's first bind carried address: "code/web_search" before any
   // sys_ref — the bare {ref} detail taught nothing about the mend
   const { view } = rig()
-  const dangling = refused(admitSystoolCall(view, sys("sys_read"), { at: "code/nope" }, undefined))
+  const dangling = refused(admitSystoolCall(view, sys("sys_read"), { address: "code/nope" }, undefined))
   assert.equal(dangling.fault.code, "ref_unresolved")
   const text = JSON.stringify(dangling.fault.detail)
   assert.ok(text.includes("sys_ref"), "the mend names the creating gesture")

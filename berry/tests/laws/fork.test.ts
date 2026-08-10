@@ -95,7 +95,7 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
     const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
     await a.records.commit({ blocks: [root, descriptor], applyRefs: [], headChanges: [Head.create(main, root.id)] })
     const machineA = machineWith(a.records, a.blobs, [
-      [text("noted"), call(0, "sys_ref", { name: "code/answer", at: { block: descriptor.id } }), end],
+      [text("noted"), call(0, "sys_ref", { name: "code/answer", address: { block: descriptor.id } }), end],
       [text("saved"), end],
     ])
     const input = msg({ role: "user", parts: [{ kind: "text", text: "keep this" }] })
@@ -219,9 +219,9 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   await bBlobs.put(program)
   await bRecords.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] }) // the dependency B already holds
   const machineB = machineWith(bRecords, bBlobs, [
-    [text("mine"), call(0, "sys_ref", { name: "mine/thing", at: { block: rootB.id } }), end],
+    [text("mine"), call(0, "sys_ref", { name: "mine/thing", address: { block: rootB.id } }), end],
     [text("named"), end],
-    [call(0, "sys_ref", { name: "tools/greeting", at: { block: tool.id } }), call(1, "sys_read", { at: { block: tool.id } }), end],
+    [call(0, "sys_ref", { name: "tools/greeting", address: { block: tool.id } }), call(1, "sys_read", { address: { block: tool.id } }), end],
     [text("installed"), end],
   ])
   const mine = msg({ role: "user", parts: [{ kind: "text", text: "name my root" }] })

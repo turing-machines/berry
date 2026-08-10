@@ -226,9 +226,9 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
   }
   if (field === "binding") {
     let enriched = value
-    const at = value["at"]
-    if (isJsonObject(at) && typeof at["block"] === "string") {
-      const nature = natureOf(read, at["block"] as BlockId)
+    const address = value["address"]
+    if (isJsonObject(address) && typeof address["block"] === "string") {
+      const nature = natureOf(read, address["block"] as BlockId)
       if (nature !== undefined) enriched = { ...enriched, nature }
     }
     // §15.9: the ack states what the system will see — a live machine
@@ -242,7 +242,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
       key.startsWith("tools/") &&
       !key.startsWith("tools/sys_") &&
       isJsonObject(value["value"]) &&
-      at !== undefined
+      address !== undefined
     ) {
       enriched = {
         ...enriched,
@@ -275,10 +275,10 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
     }
     const binding = enriched["binding"]
     if (isJsonObject(binding) && decoded?.role === "tool_call" && decoded.targets !== null) {
-      const pin = decoded.targets["at"]
-      const at = binding["at"]
-      if (pin !== undefined && isJsonObject(at) && typeof at["ref"] === "string") {
-        // §15.9 (this tape): a late-binding `at` names a movable Ref — the
+      const pin = decoded.targets["address"]
+      const address = binding["address"]
+      if (pin !== undefined && isJsonObject(address) && typeof address["ref"] === "string") {
+        // §15.9 (this tape): a late-binding address names a movable Ref — the
         // ack states what the name held when admission pinned it, so a
         // tool wired to narration convicts at the bind, not at the next
         // failed call. The pin is the fact; the Ref's later position is
@@ -295,7 +295,7 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
       enriched["delivery"] = "the success is the launch alone; output and exit arrive on this head as queued input in later passes — nothing returns in this result"
     }
     if (typeof enriched["written"] === "number" && decoded?.role === "tool_call" && decoded.targets !== null) {
-      const source = decoded.targets["at"]
+      const source = decoded.targets["address"]
       if (source !== undefined) {
         // §15.9: the ack names what actually flowed — a live machine
         // piped a program its own source twice, and the bare byte count

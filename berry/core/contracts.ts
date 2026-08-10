@@ -24,7 +24,7 @@ export type SystoolContract = Readonly<{
  * The shape is core's — MMI composes over it without importing Machine
  * (§17.3). */
 export type ToolEntry =
-  | Readonly<{ kind: "user"; descriptor: JsonValue; at: BlockAddress }>
+  | Readonly<{ kind: "user"; descriptor: JsonValue; address: BlockAddress }>
   | Readonly<{ kind: "sys"; contract: SystoolContract }>
 
 export type ProjectedTool = Readonly<{ tool: ToolName; entry: ToolEntry }>
@@ -36,10 +36,14 @@ export type ToolProjection = Readonly<{
   notices: readonly Fault[]
 }>
 
-/** The one address fragment every contract's schema speaks (§8.1). */
+/** The one address fragment every contract's schema speaks (§8.1): one
+ * scalar string. A union type here is a loaded gun — a provider's
+ * constrained decoding that cannot hold a union forces the argument
+ * into the object branch's empty husk, and a live model watched every
+ * digest it emitted arrive as `{}` six calls in a row. */
 export const ADDRESS_SCHEMA = {
-  description: 'an address: a ref name ("code/x") follows the name, a digest ("sha256:<hex>") pins exactly; { ref } / { block } objects read the same',
-  type: ["string", "object"],
+  description: 'a block address: a name like "code/search" or a digest like "sha256:<hex>"',
+  type: "string",
 } as const
 
 const address = ADDRESS_SCHEMA
@@ -54,35 +58,33 @@ export const SYS_BIND = toolNameFrom("sys_bind")
 
 export const SYS_REF_CONTRACT: SystoolContract = {
   name: SYS_REF,
-  description:
-    "Set or clear a durable movable name for a block. `at` omitted names this pass's assistant text; `at: null` clears the name.",
+  description: "Name a block durably. Omit address to name the message you just wrote; address: null clears the name.",
   input: {
     type: "object",
     properties: {
-      name: { type: "string", description: "slash-separated ref name, e.g. code/search" },
-      at: { ...address, description: address.description + "; null clears" },
+      name: { type: "string", description: 'the name, e.g. "code/search"' },
+      address: { ...address, description: address.description + "; null clears the name" },
     },
     required: ["name"],
   },
-  pins: ["at"],
+  pins: ["address"],
   success: "ref",
   requires: null,
 }
 
 export const SYS_BIND_CONTRACT: SystoolContract = {
   name: SYS_BIND,
-  description:
-    "Bind one trajectory-local key to a value and/or a block address. `value: null` clears the key. Later bindings shadow earlier ones on this trajectory.",
+  description: "Set one configuration key: a value, an implementation address, or both. value: null clears the key.",
   input: {
     type: "object",
     properties: {
-      key: { type: "string", description: "slash-separated binding key, e.g. prefix/task or tools/search" },
-      value: { description: "any JSON value; null clears" },
-      at: address,
+      key: { type: "string", description: 'the key, e.g. "prefix/task" or "tools/search"' },
+      value: { description: "any JSON value; null clears the key" },
+      address: address,
     },
     required: ["key"],
   },
-  pins: ["at"],
+  pins: ["address"],
   success: "binding",
   requires: null,
 }

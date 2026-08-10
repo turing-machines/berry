@@ -209,7 +209,7 @@ test("§13.1/§15.5 sys_spawn projects blob program bytes and settles the minted
   const { bytes, descriptor } = blobProgram("#!/bin/sh\necho hi")
   await r.blobs.put(bytes)
   await r.commitBlocks(descriptor)
-  await r.runPass([call(0, "sys_spawn", { at: { block: descriptor.id }, args: ["a", "b"] }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: descriptor.id }, args: ["a", "b"] }), end])
 
   const result = await r.lastResult()
   assert.equal(result.status, "ok")
@@ -228,7 +228,7 @@ test("§13.2 sys_spawn on a fenced message program runs the fence body", async (
     parts: [{ kind: "text", text: "plan\n```sh\n#!/bin/sh\necho fenced\n```\ndone" }],
   })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: program.id } }), end])
   assert.equal((await r.lastResult()).status, "ok")
   assert.deepEqual(r.computer.launches[0]?.program, utf8.encode("#!/bin/sh\necho fenced"))
 })
@@ -237,7 +237,7 @@ test("§13.1 sys_spawn on a block neither domain projects settles its exact faul
   const r = await rig()
   const stray = msg({ role: "tool_call", tool: "sys_read", input: {}, targets: {} })
   await r.commitBlocks(stray)
-  await r.runPass([call(0, "sys_spawn", { at: { block: stray.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: stray.id } }), end])
   const result = await r.lastResult()
   assert.equal(result.status, "fault")
   assert.ok(isJsonObject(result.fault))
@@ -249,7 +249,7 @@ test("§11.9/§15.6 launched output lands as process records; sys_stdin writes t
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
 
   const fake = r.computer.processes[0]
@@ -265,7 +265,7 @@ test("§11.9/§15.6 launched output lands as process records; sys_stdin writes t
   const value = { say: "hello" }
   const jsonInput = msg({ role: "user", parts: [{ kind: "json", value }] })
   await r.commitBlocks(jsonInput)
-  await r.runPass([call(0, "sys_stdin", { process: pid, at: { block: jsonInput.id } }), end])
+  await r.runPass([call(0, "sys_stdin", { process: pid, address: { block: jsonInput.id } }), end])
   const result = await r.lastResult()
   assert.equal(result.status, "ok")
   assert.equal(result.extension["written"], CODEC.bytes(value).byteLength) // §15.1: the full materialized length
@@ -277,7 +277,7 @@ test("§15.6 an unknown process faults plainly — nothing crossed the boundary"
   const ghost = processIdFor(main, msg({ role: "user", parts: [{ kind: "text", text: "x" }] }).id)
   const data = msg({ role: "user", parts: [{ kind: "text", text: "data" }] })
   await r.commitBlocks(data)
-  await r.runPass([call(0, "sys_stdin", { process: ghost, at: { block: data.id } }), end])
+  await r.runPass([call(0, "sys_stdin", { process: ghost, address: { block: data.id } }), end])
   const result = await r.lastResult()
   assert.equal(result.status, "fault")
   assert.ok(isJsonObject(result.fault))
@@ -289,12 +289,12 @@ test("§15.6 bytes that may have crossed settle indeterminate, never partial suc
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   const data = msg({ role: "user", parts: [{ kind: "text", text: "doomed" }] })
   await r.commitBlocks(program, data)
-  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
   const fake = r.computer.processes[0]
   assert.ok(fake !== undefined)
   fake.failWrites = true
-  await r.runPass([call(0, "sys_stdin", { process: pid, at: { block: data.id } }), end])
+  await r.runPass([call(0, "sys_stdin", { process: pid, address: { block: data.id } }), end])
   const result = await r.lastResult()
   assert.equal(result.status, "indeterminate")
   assert.ok(isJsonObject(result.fault))
@@ -305,7 +305,7 @@ test("§15.8 sys_stop settles ok only after the exit record and its delivery are
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
   const fake = r.computer.processes[0]
   assert.ok(fake !== undefined)
@@ -333,7 +333,7 @@ test("§15.8 a lost terminal yields indeterminate — lost never proves terminat
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
   await r.commitBlocks(program)
-  await r.runPass([call(0, "sys_spawn", { at: { block: program.id } }), end])
+  await r.runPass([call(0, "sys_spawn", { address: { block: program.id } }), end])
   const pid = (await r.lastResult()).extension["process"] as string
   const fake = r.computer.processes[0]
   assert.ok(fake !== undefined)

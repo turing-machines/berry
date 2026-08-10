@@ -20,79 +20,77 @@ export const COMPUTER_CAPABILITY = "computer"
 const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: toolNameFrom("sys_read"),
-    description: "Read one addressed block. Returns exactly the pinned block, never a trajectory walk.",
-    input: { type: "object", properties: { at: address }, required: ["at"] },
-    pins: ["at"],
+    description: "Read one block by its address.",
+    input: { type: "object", properties: { address }, required: ["address"] },
+    pins: ["address"],
     success: "parts",
     requires: null,
   },
   {
     name: toolNameFrom("sys_run"),
-    description:
-      "Start a Model entry on a new Head: the addressed block becomes its standing prompt, the optional input its first question.",
+    description: "Start a new head: the addressed block becomes its standing prompt; input optionally addresses its first message.",
     input: {
       type: "object",
       properties: {
-        at: address,
-        input: { ...address, description: "optional first input for the new Head" },
+        address,
+        input: { ...address, description: "optional: the block to send as the first input" },
         name: { type: "string", description: "optional durable head name" },
       },
-      required: ["at"],
+      required: ["address"],
     },
-    pins: ["at", "input"],
+    pins: ["address", "input"],
     success: "head",
     requires: null,
   },
   {
     name: toolNameFrom("sys_spawn"),
     description:
-      "Start the addressed program bytes in Computer. There is no shell: args become the program's own argv. `at` omitted executes this pass's assistant text — write one #! script as your message and call sys_spawn alone. The success is the launch alone — output and exit arrive on this Head as queued input in later passes, never in this result. sys_stdin feeds the running program; sys_stop ends it.",
+      "Run the addressed program in the Computer. No shell: args become the program's own argv. Omit address to run the #! script you just wrote as your message. The result confirms only the launch — output and exit arrive later as new input.",
     input: {
       type: "object",
       properties: {
-        at: address,
+        address,
         args: { type: "array", items: { type: "string" }, description: "program arguments" },
       },
-      required: ["at"],
     },
-    pins: ["at"],
+    pins: ["address"],
     success: "process",
     requires: COMPUTER_CAPABILITY,
   },
   {
     name: toolNameFrom("sys_send"),
-    description: "Enqueue one addressed block on an open Head. `at` omitted sends this pass's assistant text.",
+    description: "Send a block to another head. Omit address to send the message you just wrote.",
     input: {
       type: "object",
       properties: {
         to: { type: "string", description: "target head name" },
-        at: address,
+        address,
       },
       required: ["to"],
     },
-    pins: ["at"],
+    pins: ["address"],
     success: "enqueued",
     requires: null,
   },
   {
     name: toolNameFrom("sys_stdin"),
     description:
-      "Write the addressed bytes to a process stdin. `at` omitted writes this pass's assistant text — write the literal input as your message and call with process alone. Never signals EOF — sys_stop is the one shutdown.",
+      "Write bytes to a running process's stdin. Omit address to write the message you just wrote. Never closes the pipe — sys_stop does.",
     input: {
       type: "object",
       properties: {
         process: { type: "string", description: "the process id" },
-        at: address,
+        address,
       },
       required: ["process"],
     },
-    pins: ["at"],
+    pins: ["address"],
     success: "written",
     requires: COMPUTER_CAPABILITY,
   },
   {
     name: toolNameFrom("sys_close"),
-    description: "Close a Head. Its name never returns; queued inputs stay readable, never processed.",
+    description: "Close a head permanently. Its name never returns; queued input stays readable.",
     input: { type: "object", properties: { head: { type: "string" } }, required: ["head"] },
     pins: [],
     success: "closed",
@@ -100,7 +98,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
   {
     name: toolNameFrom("sys_stop"),
-    description: "Stop a Computer process: stdin closes, a grace period passes, then escalation; only the exit record proves termination.",
+    description: "Stop a running process. Only the exit record proves termination.",
     input: { type: "object", properties: { process: { type: "string" } }, required: ["process"] },
     pins: [],
     success: "stopped",
@@ -180,8 +178,8 @@ export class SystoolTable {
       if (keyClass.kind !== "tool") continue
       const tool = keyClass.tool
       if (this.granted.has(tool)) {
-        if (binding.at === undefined && binding.value === false) hidden.add(tool)
-        else if (binding.at === undefined && binding.value === true) continue // the restated default
+        if (binding.address === undefined && binding.value === false) hidden.add(tool)
+        else if (binding.address === undefined && binding.value === true) continue // the restated default
         else notices.push({ code: "tool_entry_malformed", detail: { key: binding.key, mend: TOOL_ENTRY_MEND } }) // §14.5
         continue
       }
@@ -197,7 +195,7 @@ export class SystoolTable {
   }
 
   private projectUser(tool: ToolName, binding: Binding, notices: Fault[]): ToolEntry | undefined {
-    if (binding.value === true && binding.at === undefined) {
+    if (binding.value === true && binding.address === undefined) {
       notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
       return undefined
     }
@@ -211,7 +209,7 @@ export class SystoolTable {
       })
       return undefined
     }
-    if (isJsonObject(binding.value) && binding.at !== undefined) {
+    if (isJsonObject(binding.value) && binding.address !== undefined) {
       const descriptor = binding.value
       const declared = descriptor["name"]
       if (declared !== undefined && declared !== (tool as string)) {
@@ -219,7 +217,7 @@ export class SystoolTable {
         return undefined
       }
       const { name: _dropped, ...rest } = descriptor // §17 Priors 2: an equal name drops
-      return projectSchema(binding.key, declared !== undefined ? rest : descriptor, binding.at, notices)
+      return projectSchema(binding.key, declared !== undefined ? rest : descriptor, binding.address, notices)
     }
     notices.push({ code: "tool_entry_malformed", detail: { key: binding.key, mend: TOOL_ENTRY_MEND } }) // §14.5
     return undefined
@@ -229,7 +227,7 @@ export class SystoolTable {
 /** §14.5: the notice teaches the lawful shape — a code alone left a live
  * machine ignoring it twice while its dead tool stayed invisible. */
 const TOOL_ENTRY_MEND =
-  'a user tool projects only as a descriptor object bound WITH at; rebind with at: "code/<name>" or at: "sha256:…"'
+  'a user tool projects only as a descriptor object bound WITH address; rebind with address: "code/<name>" or address: "sha256:…"'
 
 /**
  * §17 Priors at the projection door: an already-written descriptor's
@@ -243,15 +241,15 @@ const TOOL_ENTRY_MEND =
 const projectSchema = (
   key: Binding["key"],
   descriptor: Readonly<{ [k: string]: JsonValue }>,
-  at: BlockAddress,
+  address: BlockAddress,
   notices: Fault[],
 ): ToolEntry | undefined => {
-  if (descriptor["input"] === undefined) return { kind: "user", descriptor, at }
+  if (descriptor["input"] === undefined) return { kind: "user", descriptor, address }
   const read = readToolInputSchema(descriptor["input"] as JsonValue)
   if (read.defects.length > 0) {
     notices.push({ code: "tool_schema_invalid", detail: { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND } })
     return undefined
   }
-  if (read.readings.length === 0) return { kind: "user", descriptor, at }
-  return { kind: "user", descriptor: { ...descriptor, input: read.schema }, at }
+  if (read.readings.length === 0) return { kind: "user", descriptor, address }
+  return { kind: "user", descriptor: { ...descriptor, input: read.schema }, address }
 }

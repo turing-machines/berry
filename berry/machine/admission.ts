@@ -31,7 +31,7 @@ export type AdmittedCall =
   | Readonly<{ targets: null; fault: Fault }>
 
 /**
- * The enumerated address readings (§17 Priors 2): a `{ at: … }` husk
+ * The enumerated address readings (§17 Priors 2): an `{ address: … }` husk
  * around a BlockAddress unwraps; a bare 64-hex digest restores its
  * `sha256:` tag. What no enumerated reading disambiguates is refused,
  * and the refusal teaches a mend computed from the observed shape
@@ -58,7 +58,7 @@ export const readAddressInput = (
       return { address: { ref: refNameFrom(value) }, readings: ["bare_name_read_as_ref"] }
     } catch {
       // §17 Priors 2 (this tape): a JSON-encoded address inside a string
-      // husk IS the address — a live machine sent at: "{\"ref\":\"code/x\"}"
+      // husk IS the address — a live machine sent address: "{\"ref\":\"code/x\"}"
       // and was refused. A ref name can never begin a JSON document, so
       // the readings cannot collide; the husk decodes to exactly one
       // enumerated shape or the original refusal stands.
@@ -80,8 +80,8 @@ export const readAddressInput = (
   }
   if (isJsonObject(value)) {
     const keys = Object.keys(value)
-    if (!unwrapped && keys.length === 1 && keys[0] === "at" && value["at"] !== undefined) {
-      const inner = readAddressInput(value["at"] as JsonValue, `${path}.at`, true)
+    if (!unwrapped && keys.length === 1 && keys[0] === "address" && value["address"] !== undefined) {
+      const inner = readAddressInput(value["address"] as JsonValue, `${path}.address`, true)
       return { address: inner.address, readings: ["husk_unwrapped", ...inner.readings] }
     }
     if (keys.length === 1 && keys[0] === "block" && typeof value["block"] === "string") {
@@ -100,7 +100,7 @@ export const readAddressInput = (
   }
   throw fault("address_invalid", {
     path,
-    expected: 'a ref name ("code/x"), a digest ("sha256:<hex>"), or a { ref } / { block } object',
+    expected: 'an address string: a ref name ("code/x") or a digest ("sha256:<hex>")',
     observed: typeof value,
   })
 }
@@ -121,70 +121,70 @@ const looksLikeAddress = (value: JsonValue): boolean => {
   if (typeof value === "string") return readDigestText(value) !== undefined
   if (!isJsonObject(value)) return false
   const keys = Object.keys(value)
-  return keys.length === 1 && (keys[0] === "block" || keys[0] === "ref" || keys[0] === "at")
+  return keys.length === 1 && (keys[0] === "block" || keys[0] === "ref" || keys[0] === "address")
 }
 
 /**
  * The one reading of a sys_bind input (§9.1, §17 Priors 2) — shared by
  * admission and the handler, so the lift can never disagree with itself.
- * `at` stays the raw requested value; resolution is admission's.
+ * `address` stays the raw requested value; resolution is admission's.
  */
 export const readBindingInput = (
   raw: Readonly<{ [key: string]: JsonValue }>,
-): Readonly<{ key: BindingKey; value?: BindingValue | null; at?: JsonValue; readings: readonly string[] }> => {
+): Readonly<{ key: BindingKey; value?: BindingValue | null; address?: JsonValue; readings: readonly string[] }> => {
   const readings: string[] = []
-  // §17 Priors 2: sibling fields folded into the `at` object unfold to
-  // their canonical place, an outer copy winning — `at: { ref, key,
-  // value }` reads as the sibling shape with `at` reduced to its
-  // address; an `at` left empty by the unfold drops.
+  // §17 Priors 2: sibling fields folded into the `address` object unfold
+  // to their canonical place, an outer copy winning — `address: { ref,
+  // key, value }` reads as the sibling shape with `address` reduced to
+  // its address; an `address` left empty by the unfold drops.
   let input = raw
-  const rawAt = raw["at"]
-  if (isJsonObject(rawAt) && (rawAt["key"] !== undefined || rawAt["value"] !== undefined)) {
-    const { key: innerKey, value: innerValue, ...addressPart } = rawAt
+  const rawAddress = raw["address"]
+  if (isJsonObject(rawAddress) && (rawAddress["key"] !== undefined || rawAddress["value"] !== undefined)) {
+    const { key: innerKey, value: innerValue, ...addressPart } = rawAddress
     const unfolded: { [k: string]: JsonValue } = { ...raw }
-    if (Object.keys(addressPart).length > 0) unfolded["at"] = addressPart as JsonValue
-    else delete unfolded["at"]
+    if (Object.keys(addressPart).length > 0) unfolded["address"] = addressPart as JsonValue
+    else delete unfolded["address"]
     if (raw["key"] === undefined && innerKey !== undefined) unfolded["key"] = innerKey
     if (raw["value"] === undefined && innerValue !== undefined) unfolded["value"] = innerValue
     input = unfolded
-    readings.push("at_siblings_unfolded")
+    readings.push("address_siblings_unfolded")
   }
   const key = bindingKeyFrom(typeof input["key"] === "string" ? input["key"] : "")
-  let at = input["at"]
+  let address = input["address"]
   let value = input["value"]
-  if (at === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
-    at = value // §17 Priors 2: a value-embedded address on a reserved key lifts to at
+  if (address === undefined && value !== undefined && value !== null && classifyKey(key).kind !== "inert" && looksLikeAddress(value)) {
+    address = value // §17 Priors 2: a value-embedded address on a reserved key lifts to address
     value = undefined
-    readings.push("value_lifted_to_at")
+    readings.push("value_lifted_to_address")
   }
   // §17 Priors 2 (this tape): a descriptor carrying its address INSIDE —
-  // value: { description, input, at } — reads to the canonical sibling
-  // shape. The field is literally named `at` and a descriptor has no
-  // lawful `at` field, so the meaning is single; an outer copy wins and
-  // the inner one drops either way. A live machine put it there once and
-  // was refused eight passes in a row.
-  if (classifyKey(key).kind === "tool" && isJsonObject(value) && value["at"] !== undefined) {
-    const inner = value["at"] as JsonValue
+  // value: { description, input, address } — reads to the canonical
+  // sibling shape. A descriptor has no lawful `address` field, so the
+  // meaning is single; an outer copy wins and the inner one drops either
+  // way. A live machine put it there once and was refused eight passes
+  // in a row.
+  if (classifyKey(key).kind === "tool" && isJsonObject(value) && value["address"] !== undefined) {
+    const inner = value["address"] as JsonValue
     if (typeof inner === "string" || looksLikeAddress(inner)) {
-      const { at: _dropped, ...rest } = value
-      if (at === undefined) at = inner
+      const { address: _dropped, ...rest } = value
+      if (address === undefined) address = inner
       value = rest as BindingValue
-      readings.push("descriptor_at_lifted")
+      readings.push("descriptor_address_lifted")
     }
   }
-  if (value === null && at !== undefined) {
-    throw fault("binding_record_invalid", { expected: "no at beside value: null", observed: Object.keys(input).sort() }) // §9.1
+  if (value === null && address !== undefined) {
+    throw fault("binding_record_invalid", { expected: "no address beside value: null", observed: Object.keys(input).sort() }) // §9.1
   }
-  if (value === undefined && at === undefined) {
-    throw fault("binding_record_invalid", { expected: "a value, an at, or value: null", observed: Object.keys(input).sort() }) // §9.1
+  if (value === undefined && address === undefined) {
+    throw fault("binding_record_invalid", { expected: "a value, an address, or value: null", observed: Object.keys(input).sort() }) // §9.1
   }
   if (value === null) return { key, value: null, readings }
   if (value !== undefined) {
     const canonical = canonicalToolValue(key, value as BindingValue, readings)
-    if (at !== undefined) return { key, value: canonical, at, readings }
+    if (address !== undefined) return { key, value: canonical, address, readings }
     return { key, value: canonical, readings }
   }
-  return { key, at: at as JsonValue, readings }
+  return { key, address: address as JsonValue, readings }
 }
 
 /**
@@ -244,7 +244,7 @@ export const readLawfulBinding = (
   input: Readonly<{ [key: string]: JsonValue }>,
 ): ReturnType<typeof readBindingInput> => {
   const read = readBindingInput(input)
-  admitBindingShape(read.key, read.value, read.at)
+  admitBindingShape(read.key, read.value, read.address)
   return read
 }
 
@@ -256,7 +256,7 @@ export const readLawfulBinding = (
  * `prefix` that stalled every later pass on another. Inert keys never
  * validate (§9.5).
  */
-const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefined, at: JsonValue | undefined): void => {
+const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefined, address: JsonValue | undefined): void => {
   const keyClass = classifyKey(key)
   if (keyClass.kind === "tool-malformed") {
     throw fault("tool_binding_invalid", {
@@ -266,37 +266,37 @@ const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefin
   }
   if (keyClass.kind === "tool") {
     if (value === null) return // the clear (§14.5)
-    if (typeof value === "boolean" && at === undefined) return // the systool dial (§14.3)
+    if (typeof value === "boolean" && address === undefined) return // the systool dial (§14.3)
     // §14.1: the sys_* namespace is reserved — a user declaration wearing
     // a hardware name would change meaning the day the capability is
     // granted (§17.4: one ToolName, one stable contract).
-    if (isSystoolName(keyClass.tool) && (value !== undefined || at !== undefined)) {
+    if (isSystoolName(keyClass.tool) && (value !== undefined || address !== undefined)) {
       throw fault("tool_name_reserved", {
         key,
         expected: "the sys_* namespace names machine systools only; true|false dials a granted one, null clears",
-        mend: "declare the tool under another name: sys_bind(\"tools/<name>\", value: <descriptor>, at: ...)",
+        mend: "declare the tool under another name: sys_bind(\"tools/<name>\", value: <descriptor>, address: ...)",
       })
     }
-    if (isJsonObject(value) && at !== undefined) return // a user declaration: descriptor + at (§14.5)
-    throw toolBindingFault(key, value, at)
+    if (isJsonObject(value) && address !== undefined) return // a user declaration: descriptor + address (§14.5)
+    throw toolBindingFault(key, value, address)
   }
   if (keyClass.kind === "window-after") {
-    if (value === null || (value === undefined && at !== undefined)) return // the clear, or at-only; on-path stays projection's (§9.8)
+    if (value === null || (value === undefined && address !== undefined)) return // the clear, or address-only; on-path stays projection's (§9.8)
     throw fault("window_after_invalid", {
       key,
-      received: ["key", ...(value !== undefined ? ["value"] : []), ...(at !== undefined ? ["at"] : [])],
+      received: ["key", ...(value !== undefined ? ["value"] : []), ...(address !== undefined ? ["address"] : [])],
       expected: "an address only — the boundary carries no content (§9.5)",
-      mend: 'send sys_bind("window/after", at: "sha256:<digest>" | "<ref name>"); value: null clears the boundary',
+      mend: 'send sys_bind("window/after", address: "sha256:<digest>" | "<ref name>"); value: null clears the boundary',
     })
   }
   if (keyClass.kind === "model-config") {
     if (value === null) return // the clear
-    if (at !== undefined) {
+    if (address !== undefined) {
       throw fault("model_config_invalid", {
         key,
-        received: ["key", ...(value !== undefined ? ["value"] : []), "at"],
+        received: ["key", ...(value !== undefined ? ["value"] : []), "address"],
         expected: "one inline ModelConfig, no address — model and parameters change atomically (§9.5)",
-        mend: "send the config object as value and drop at",
+        mend: "send the config object as value and drop address",
       })
     }
     if (readModelConfigValue(value) === undefined) {
@@ -319,26 +319,26 @@ const admitBindingShape = (key: BindingKey, value: BindingValue | null | undefin
  * parser was dropping parameters and spiraled into empty strings,
  * null-byte probes and wrapper files.
  */
-const toolBindingFault = (key: string, value: BindingValue | null | undefined, at: JsonValue | undefined): FaultError => {
-  const received = ["key", ...(value !== undefined ? ["value"] : []), ...(at !== undefined ? ["at"] : [])]
-  if (value === undefined && at === undefined) {
+const toolBindingFault = (key: string, value: BindingValue | null | undefined, address: JsonValue | undefined): FaultError => {
+  const received = ["key", ...(value !== undefined ? ["value"] : []), ...(address !== undefined ? ["address"] : [])]
+  if (value === undefined && address === undefined) {
     return fault("tool_binding_invalid", {
       key,
       received,
-      missing: ["value", "at"],
+      missing: ["value", "address"],
       value: VALUE_FORMAT,
-      at: AT_FORMAT,
+      address: ADDRESS_FORMAT,
       example: TOOL_BIND_EXAMPLE,
-      mend: "send ONE sys_bind carrying key, value and at together",
+      mend: "send ONE sys_bind carrying key, value and address together",
     })
   }
-  if (isJsonObject(value) && at === undefined) {
+  if (isJsonObject(value) && address === undefined) {
     return fault("tool_binding_invalid", {
       key,
       received,
-      missing: ["at"],
-      at: AT_FORMAT,
-      mend: "value arrived and is a descriptor — re-send the SAME call with at added beside it",
+      missing: ["address"],
+      address: ADDRESS_FORMAT,
+      mend: "value arrived and is a descriptor — re-send the SAME call with address added beside it",
     })
   }
   if (value === undefined) {
@@ -347,16 +347,16 @@ const toolBindingFault = (key: string, value: BindingValue | null | undefined, a
       received,
       missing: ["value"],
       value: VALUE_FORMAT,
-      mend: "at arrived — re-send the SAME call with value added beside it",
+      mend: "address arrived — re-send the SAME call with value added beside it",
     })
   }
   if (typeof value === "boolean") {
     return fault("tool_binding_invalid", {
       key,
       received,
-      observed: `value: ${String(value)} WITH at`,
-      expected: "true|false alone dials a granted systool and takes no at; a user tool takes a descriptor object as value",
-      mend: "drop at to dial a systool, or replace value with the descriptor object",
+      observed: `value: ${String(value)} WITH address`,
+      expected: "true|false alone dials a granted systool and takes no address; a user tool takes a descriptor object as value",
+      mend: "drop address to dial a systool, or replace value with the descriptor object",
     })
   }
   return fault("tool_binding_invalid", {
@@ -365,12 +365,12 @@ const toolBindingFault = (key: string, value: BindingValue | null | undefined, a
     observed: `value: ${JSON.stringify(value).slice(0, 60)}`,
     value: VALUE_FORMAT,
     example: TOOL_BIND_EXAMPLE,
-    mend: "replace value with the descriptor object, keep at beside it; null clears, true|false dials a systool",
+    mend: "replace value with the descriptor object, keep address beside it; null clears, true|false dials a systool",
   })
 }
 
-const AT_FORMAT =
-  'the implementation address, BESIDE key and value: at: "code/<name>" (a ref name — a later re-ref upgrades the tool) or at: "sha256:<digest>" (pins these exact bytes)'
+const ADDRESS_FORMAT =
+  'the implementation address, BESIDE key and value: address: "code/<name>" (a ref name — a later re-ref upgrades the tool) or address: "sha256:<digest>" (pins these exact bytes)'
 
 const VALUE_FORMAT =
   "the descriptor object the caller sees: { description: what it does and what the input means, input: a JSON-Schema object }"
@@ -381,7 +381,7 @@ const VALUE_FORMAT =
 const TOOL_BIND_EXAMPLE = {
   key: "tools/<name>",
   value: { description: "what it does and what the input means", input: { type: "object", properties: {} } },
-  at: "code/<name>",
+  address: "code/<name>",
 }
 
 type Admit = (
@@ -390,48 +390,48 @@ type Admit = (
   assistant: BlockId | undefined,
 ) => Readonly<{ targets: ToolTargets; readings: readonly string[] }>
 
-/** §15.2: the omitted-`at` default — the same-Step `assistant` block —
+/** §15.2: the omitted-`address` default — the same-Step `assistant` block —
  * pins by one standing rule (`sys_ref`, `sys_send`, `sys_stdin`,
  * `sys_spawn`). */
 const defaultAssistant = (assistant: BlockId | undefined): BlockAddress => {
   if (assistant === undefined) {
     throw fault("no_same_step_assistant", {
-      mend: "write the content first, or pass at explicitly",
+      mend: "write the content first, or pass address explicitly",
     })
   }
   return { block: assistant }
 }
 
-const resolveAt = (
+const resolveAddress = (
   view: StepView,
   value: JsonValue,
   readings: string[],
 ): BlockId => {
-  const read = readAddressInput(value, "$.at")
+  const read = readAddressInput(value, "$.address")
   readings.push(...read.readings)
   return view.resolveAddress(read.address)
 }
 
 const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   sys_read: (view, input) => {
-    if (input["at"] === undefined) throw fault("address_missing", { path: "$.at", expected: "sys_read pins exactly one block" })
+    if (input["address"] === undefined) throw fault("address_missing", { path: "$.address", expected: "sys_read reads exactly one block" })
     const readings: string[] = []
-    return { targets: { at: resolveAt(view, input["at"], readings) }, readings }
+    return { targets: { address: resolveAddress(view, input["address"], readings) }, readings }
   },
 
   sys_ref: (view, input, assistant) => {
     const name = refNameFrom(typeof input["name"] === "string" ? input["name"] : "")
     const readings: string[] = []
-    if (input["at"] === null) {
+    if (input["address"] === null) {
       view.overlayRef(name, null) // §14.7: the overlay predicts the clear
       return { targets: {}, readings }
     }
     const target =
-      input["at"] === undefined
+      input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAt(view, input["at"], readings)
+        : resolveAddress(view, input["address"], readings)
     view.overlayRef(name, target) // §14.7: later same-output calls resolve
-    return { targets: { at: target }, readings }
+    return { targets: { address: target }, readings }
   },
 
   sys_bind: (view, input) => {
@@ -444,11 +444,11 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       // nothing on a live tape and the model went dark instead of
       // rebinding.
       if (isFault(error) && error.fault.code === "binding_record_invalid" && typeof input["key"] === "string" && input["key"].startsWith("tools/")) {
-        if (input["value"] === null && input["at"] !== undefined) {
+        if (input["value"] === null && input["address"] !== undefined) {
           throw fault("tool_binding_invalid", {
             key: input["key"],
-            received: ["key", "value", "at"],
-            expected: "value: null clears alone and takes no at",
+            received: ["key", "value", "address"],
+            expected: "value: null clears alone and takes no address",
             mend: "to clear, send key and value: null only; to declare, replace null with the descriptor object",
           })
         }
@@ -456,16 +456,16 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       }
       throw error
     }
-    admitBindingShape(read.key, read.value, read.at)
+    admitBindingShape(read.key, read.value, read.address)
     const readings = [...read.readings]
-    if (read.at === undefined) return { targets: {}, readings }
-    return { targets: { at: resolveAt(view, read.at, readings) }, readings }
+    if (read.address === undefined) return { targets: {}, readings }
+    return { targets: { address: resolveAddress(view, read.address, readings) }, readings }
   },
 
   sys_run: (view, input) => {
-    if (input["at"] === undefined) throw fault("address_missing", { path: "$.at", expected: "sys_run pins its entry block" })
+    if (input["address"] === undefined) throw fault("address_missing", { path: "$.address", expected: "sys_run needs its entry block" })
     const readings: string[] = []
-    const targets: { [field: string]: BlockId } = { at: resolveAt(view, input["at"], readings) }
+    const targets: { [field: string]: BlockId } = { address: resolveAddress(view, input["address"], readings) }
     if (input["input"] !== undefined) {
       const read = readAddressInput(input["input"], "$.input")
       readings.push(...read.readings)
@@ -487,14 +487,14 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       throw fault("spawn_args_invalid", { expected: "args: string[]", observed: typeof args })
     }
     const readings: string[] = []
-    // §15.2: the omitted-at default — a model that wants to run the
+    // §15.2: the omitted-address default — a model that wants to run the
     // one-liner it just wrote reaches for a shell that does not exist;
     // its own #! message IS the program, pinned by the standing rule.
     const target =
-      input["at"] === undefined
+      input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAt(view, input["at"], readings)
-    return { targets: { at: target }, readings }
+        : resolveAddress(view, input["address"], readings)
+    return { targets: { address: target }, readings }
   },
 
   sys_send: (view, input, assistant) => {
@@ -505,21 +505,21 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       throw fault("head_closed", { head: to }) // §7.1: input is never silently dropped
     }
     const readings: string[] = []
-    const at =
-      input["at"] === undefined
+    const block =
+      input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAt(view, input["at"], readings)
-    return { targets: { at }, readings }
+        : resolveAddress(view, input["address"], readings)
+    return { targets: { address: block }, readings }
   },
 
   sys_stdin: (view, input, assistant) => {
     processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
     const readings: string[] = []
-    const at =
-      input["at"] === undefined
+    const block =
+      input["address"] === undefined
         ? view.resolveAddress(defaultAssistant(assistant))
-        : resolveAt(view, input["at"], readings)
-    return { targets: { at }, readings }
+        : resolveAddress(view, input["address"], readings)
+    return { targets: { address: block }, readings }
   },
 
   sys_close: (view, input) => {
@@ -548,12 +548,12 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
  */
 export const admitUserCall = (
   view: StepView,
-  at: BlockAddress,
+  address: BlockAddress,
   computerGranted: boolean,
   route: (implementation: BlockId) => "model" | "computer",
 ): AdmittedCall => {
   try {
-    const implementation = view.resolveAddress(at)
+    const implementation = view.resolveAddress(address)
     if (route(implementation) === "computer" && !computerGranted) {
       return { targets: null, fault: { code: "tool_route_ungranted", detail: { route: "computer" } } }
     }

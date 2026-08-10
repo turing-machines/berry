@@ -16,8 +16,7 @@ and the mending act — read the fault, it teaches.
 
 ## Reading: sys_read
 
-`sys_read` at any addressed block and its projection enters your next
-context: a message shows its ordered parts, a process record its event
+`sys_read` any address and its projection enters your next context: a message shows its ordered parts, a process record its event
 and unit, a blob its compact descriptor (type and size — never the
 bytes). To read a text blob whole, bind it under `prefix/*`; to feed any
 bytes to code, pipe them into a program with `sys_stdin`.
@@ -25,7 +24,7 @@ bytes to code, pipe them into a program with `sys_stdin`.
 ## Naming: sys_ref
 
 `sys_ref` with a `name` names the assistant message you just emitted;
-with `at` it names any block. Names are movable — re-pointing one
+add `address` to name any block. Names are movable — re-pointing one
 upgrades everything that resolves through it. Digests pin exactly and
 never move. Emit content, name it, and it becomes infrastructure.
 
@@ -33,17 +32,17 @@ never move. Emit content, name it, and it becomes infrastructure.
 
 Bindings are your own configuration table — you program yourself:
 
-- `prefix/<name>` at a block: its text stands in EVERY future context as
+- `prefix/<name>` with an address: its text stands in EVERY future context as
   system text. Standing rules, notes to self, compacted memories. A
   UTF-8 blob bound here enters as its full text.
-- `tools/<name>` with `{ description, input }` and `at`: declares a tool
+- `tools/<name>` with `{ description, input }` and `address`: declares a tool
   (see below). Your tool surface is yours to grow without limit.
 - `model/config` with an inline value: change your own model or inference
   parameters from the next pass on.
 - `tools/sys_*` are hardware — visible by default, never installed. Bind
   `value: false` to hide one from a context; clear the binding to return
   to the default.
-- `window/after` at a block: compaction — everything before it leaves
+- `window/after` with an address: compaction — everything before it leaves
   your window while the record keeps it addressable. Emit a summary,
   bind it under `prefix/*`, then bind `window/after` — you choose what
   to carry and what to page out.
@@ -59,8 +58,8 @@ Any prompt or program becomes a tool:
    the result names.
 2. `sys_ref` it.
 3. `sys_bind` the full shape in one call, e.g.
-   `{ key: "tools/<name>", value: { description, input }, at: "code/<name>" }`
-   — a ref name as `at` follows the name, so re-pointing the ref
+   `{ key: "tools/<name>", value: { description, input }, address: "code/<name>" }`
+   — a ref name as `address` follows the name, so re-pointing the ref
    upgrades the tool; a digest pins one revision forever.
 
 The tool is callable by name from your next output — call it like any
@@ -92,7 +91,7 @@ process: records keep landing, `sys_stop` ends it.
 message or a blob — and `args` become the program's own argv; `sh -c`
 does not exist here. For one command, call the `bash` tool. For a
 one-shot script, write the `#!` text as your message and call
-`sys_spawn` with no `at`: it executes what you just wrote. The success
+`sys_spawn` with no `address`: it executes what you just wrote. The success
 is the launch alone — stdout, stderr and exit land on your trajectory
 as process records in LATER passes and wake you; nothing returns
 inside the spawn result. A process may outlive the turn: that is how
@@ -104,9 +103,9 @@ to the working directory; a path derived from the program's own file
 location points into the copy store and finds nothing.
 
 `sys_stdin` writes addressed bytes into the pipe — a blob's bytes, or
-a message with one text or JSON part; with `at` omitted it writes this
-pass's assistant text, so literal input is just your message plus a
-call with `process` alone. It never signals EOF — a program that reads
+a message with one text or JSON part; with `address` omitted it writes
+this pass's assistant text, so literal input is just your message plus
+a call with `process` alone. It never signals EOF — a program that reads
 stdin to the end belongs on the tool path, where stdin closes by
 itself. `sys_stop` is the one shutdown: closes stdin, waits,
 escalates, and answers only from the recorded exit.
@@ -122,7 +121,7 @@ time; a retyped copy drifts. `read_file` pages a file with line numbers;
 the numbers are navigation, never content. To write a blob back onto the
 bench, write `#!/bin/sh
 cat > "$1"` as your message, `sys_spawn` with `args: ["<path>"]` and no
-`at`, then `sys_stdin` the blob — execution always reads from the graph,
+`address`, then `sys_stdin` the blob — execution always reads from the graph,
 never from a stale copy. A file that only stands on the bench shows nobody anything until
 its block exists; what the user is meant to see goes into the graph as
 bytes or into your message as words.

@@ -7,7 +7,7 @@ const schema = {
   properties: {
     q: { type: "string", description: "the search query" },
     n: { type: "integer", description: "result count" },
-    at: { type: ["string", "object"], description: "an address" },
+    address: { type: ["string", "object"], description: "an address" },
   },
   required: ["q"],
 }
@@ -26,8 +26,8 @@ test("§14.4 a mistyped declared field is named with both types; a type array ma
   assert.ok(fault !== undefined)
   const detail = fault.detail as { mistyped: { [k: string]: string } }
   assert.equal(detail.mistyped["q"], "expected string, got number")
-  assert.equal(pointedInputFault("web_search", { q: "x", at: "code/y" }, schema), undefined)
-  assert.equal(pointedInputFault("web_search", { q: "x", at: { block: "sha256:0" } }, schema), undefined)
+  assert.equal(pointedInputFault("web_search", { q: "x", address: "code/y" }, schema), undefined)
+  assert.equal(pointedInputFault("web_search", { q: "x", address: { block: "sha256:0" } }, schema), undefined)
   assert.equal(pointedInputFault("web_search", { q: "x", n: 2 }, schema), undefined)
 })
 

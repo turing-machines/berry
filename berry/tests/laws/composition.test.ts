@@ -61,7 +61,7 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
     const instruction = bindings.get(bindingKeyFrom("prefix/instructions/style.md"))
-    assert.ok(instruction?.at !== undefined && "block" in instruction.at)
+    assert.ok(instruction?.address !== undefined && "block" in instruction.address)
     const echo = bindings.get(bindingKeyFrom("tools/echo"))
     assert.deepEqual(echo?.value, { description: "echo a word" })
   } finally {
@@ -123,11 +123,11 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
     assert.ok(after.bindings.get(bindingKeyFrom("tools/shout")) !== undefined) // added
     const instructionBefore = before.bindings.get(bindingKeyFrom("prefix/instructions/style.md"))
     const instructionAfter = after.bindings.get(bindingKeyFrom("prefix/instructions/style.md"))
-    assert.ok(instructionBefore?.at !== undefined && instructionAfter?.at !== undefined)
-    assert.notDeepEqual(instructionAfter.at, instructionBefore.at) // replaced at new content
+    assert.ok(instructionBefore?.address !== undefined && instructionAfter?.address !== undefined)
+    assert.notDeepEqual(instructionAfter.address, instructionBefore.address) // replaced at new content
     const echoBefore = before.bindings.get(bindingKeyFrom("tools/echo"))
     const echoAfter = after.bindings.get(bindingKeyFrom("tools/echo"))
-    assert.deepEqual(echoAfter?.at, echoBefore?.at) // unchanged content stays untouched
+    assert.deepEqual(echoAfter?.address, echoBefore?.address) // unchanged content stays untouched
   } finally {
     await cleanup()
   }
@@ -147,7 +147,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
     })
     const call = Block.create({
       type: MESSAGE_TYPE,
-      payload: { role: "tool_call", tool: "sys_bind", input: { key: "tools/echo" }, targets: { at: own.id } },
+      payload: { role: "tool_call", tool: "sys_bind", input: { key: "tools/echo" }, targets: { address: own.id } },
       provenance: { kind: "model", data: null },
       parents: [state.tip, own.id],
     })
@@ -157,7 +157,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
         role: "tool_result",
         call: call.id,
         status: "ok",
-        binding: { key: "tools/echo", value: { description: "mine" }, at: { block: own.id } },
+        binding: { key: "tools/echo", value: { description: "mine" }, address: { block: own.id } },
       },
       provenance: { kind: "machine", data: { op: "result" } },
       parents: [call.id, own.id],
@@ -167,7 +167,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
     const after = await view()
     const echo = after.bindings.get(bindingKeyFrom("tools/echo"))
     assert.deepEqual(echo?.value, { description: "mine" }) // the Model's change stands
-    assert.deepEqual(echo?.at, { block: own.id })
+    assert.deepEqual(echo?.address, { block: own.id })
   } finally {
     await cleanup()
   }

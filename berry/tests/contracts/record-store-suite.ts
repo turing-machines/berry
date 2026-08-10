@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
+import { isJsonObject } from "../../core/json.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom, processIdFor, refNameFrom, toolNameFrom } from "../../core/names.ts"
@@ -32,7 +33,7 @@ const refChain = (name: string, target: Block | null = null) => {
   const root = user(`root-${name}`)
   const pinned = target ?? root
   const call = msg(
-    { role: "tool_call", tool: "sys_ref", input: { name }, targets: { at: pinned.id } },
+    { role: "tool_call", tool: "sys_ref", input: { name }, targets: { address: pinned.id } },
     [root.id, pinned.id],
   )
   const result = msg(
@@ -73,6 +74,24 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       )
       const at = await records.snapshot()
       assert.equal(await records.getBlock(at, good.id), undefined)
+    }))
+
+  test(`${adapter}: §4.7/§22 an admission refusal names the block it refused — a retired-vocabulary binding convicts its record, not the whole closure`, () =>
+    withRig(async ({ records }) => {
+      const root = user("root")
+      const call = msg({ role: "tool_call", tool: "sys_bind", input: {}, targets: {} }, [root.id])
+      const result = msg(
+        { role: "tool_result", call: call.id, status: "ok", binding: { key: "tools/search", at: { block: root.id } } },
+        [call.id],
+      )
+      await assert.rejects(
+        records.commit({ blocks: [root, call, result], applyRefs: [], headChanges: [] }),
+        (e: unknown) =>
+          isFault(e) &&
+          e.fault.code === "binding_record_invalid" &&
+          isJsonObject(e.fault.detail as JsonValue) &&
+          (e.fault.detail as { block?: unknown })["block"] === result.id,
+      )
     }))
 
   test(`${adapter}: §5.3 re-admission is idempotent and creates no second occurrence`, () =>
@@ -129,7 +148,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
     withRig(async ({ records }) => {
       const root = user("pin-root")
       const other = user("pin-other")
-      const call = msg({ role: "tool_call", tool: "sys_ref", input: { name: "code/pin" }, targets: { at: root.id } }, [root.id])
+      const call = msg({ role: "tool_call", tool: "sys_ref", input: { name: "code/pin" }, targets: { address: root.id } }, [root.id])
       const result = msg(
         { role: "tool_result", call: call.id, status: "ok", ref: { name: "code/pin", block: other.id } },
         [call.id, other.id],
@@ -144,7 +163,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
     withRig(async ({ records }) => {
       const { root, call, result } = refChain("code/clear")
       await records.commit({ blocks: [root, call, result], applyRefs: [result.id], headChanges: [] })
-      const clearCall = msg({ role: "tool_call", tool: "sys_ref", input: { name: "code/clear", at: null }, targets: {} }, [result.id])
+      const clearCall = msg({ role: "tool_call", tool: "sys_ref", input: { name: "code/clear", address: null }, targets: {} }, [result.id])
       const clearResult = msg(
         { role: "tool_result", call: clearCall.id, status: "ok", ref: { name: "code/clear", block: null } },
         [clearCall.id],

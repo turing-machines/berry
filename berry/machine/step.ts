@@ -274,7 +274,7 @@ export class Step {
             admitted =
               hint !== undefined
                 ? { targets: null, fault: hint }
-                : admitUserCall(view, declared.at, computerGranted, (impl) => routeOf((id) => view.block(id), impl))
+                : admitUserCall(view, declared.address, computerGranted, (impl) => routeOf((id) => view.block(id), impl))
           }
         }
       } catch {
@@ -667,8 +667,8 @@ export class Step {
     const windowAfter = bindings.get(WINDOW_AFTER_KEY)
     let boundary
     if (windowAfter !== undefined) {
-      if (windowAfter.at === undefined) throw fault("window_after_invalid", { expected: "an address, no content" })
-      boundary = { block: view.resolveAddress(windowAfter.at), establishedBy: windowAfter.result }
+      if (windowAfter.address === undefined) throw fault("window_after_invalid", { expected: "an address, no content" })
+      boundary = { block: view.resolveAddress(windowAfter.address), establishedBy: windowAfter.result }
     }
 
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
@@ -685,7 +685,7 @@ export class Step {
       if (invoking === undefined || invoking.type !== MESSAGE_TYPE) continue
       const call = decodeMessage(invoking.payload)
       if (call.role !== "tool_call" || (call.tool as string) !== "sys_read" || call.targets === null) continue
-      const pin = call.targets["at"]
+      const pin = call.targets["address"]
       if (pin === undefined) continue
       const target = view.block(pin)
       if (target === undefined || target.type !== BLOB_TYPE) continue
@@ -719,8 +719,8 @@ export class Step {
     // §10.4: Machine loads selected bytes before composition.
     const blobText = new Map<BlobId, string>()
     for (const binding of inCanonicalKeyOrder(bindings)) {
-      if (classifyKey(binding.key).kind !== "prefix" || binding.at === undefined) continue
-      const block = view.block(view.resolveAddress(binding.at))
+      if (classifyKey(binding.key).kind !== "prefix" || binding.address === undefined) continue
+      const block = view.block(view.resolveAddress(binding.address))
       if (block === undefined || block.type !== BLOB_TYPE) continue
       const record = decodeBlobRecord(block.payload)
       const bytes = await this.parts.blobs.get(record.blob)
@@ -751,7 +751,7 @@ export class Step {
     const projectedTools = projection.tools.filter((t) => {
       if (t.entry.kind !== "user" || computerGranted) return true
       try {
-        if (routeOf(reader, view.resolveAddress(t.entry.at)) !== "computer") return true
+        if (routeOf(reader, view.resolveAddress(t.entry.address)) !== "computer") return true
       } catch {
         return true // an unresolvable pin projects; its call answers precisely
       }

@@ -90,13 +90,13 @@ test("§14.12 an unfinished Model-callee call cancels and its callee closes recu
   const prompt = g.add({ role: "system", parts: [{ kind: "text", text: "You echo." }] }, [])
   const call = g.add(callPayload("echo", { word: "hi" }, { implementation: prompt.id }), [root.id], model)
   const state = g.head(main, call.id)
-  const setupCall = g.add(callPayload("sys_bind", { key: "prefix/entry", at: { block: prompt.id } }, { at: prompt.id }), [call.id], branchProv)
+  const setupCall = g.add(callPayload("sys_bind", { key: "prefix/entry", address: { block: prompt.id } }, { address: prompt.id }), [call.id], branchProv)
   const setupResult = g.add(
-    { role: "tool_result", call: setupCall.id, status: "ok", binding: { key: "prefix/entry", at: { block: prompt.id } } },
+    { role: "tool_result", call: setupCall.id, status: "ok", binding: { key: "prefix/entry", address: { block: prompt.id } } },
     [setupCall.id, prompt.id],
     branchProv,
   )
-  const calleeCall = g.add(callPayload("sys_spawn", { at: prompt.id }, { at: prompt.id }), [setupResult.id], model)
+  const calleeCall = g.add(callPayload("sys_spawn", { address: prompt.id }, { address: prompt.id }), [setupResult.id], model)
   const callee = g.head(mintedHeadName("call", call.id), calleeCall.id)
 
   const closure = closeWithTerminals(g.read, g.heads, state, cause)
@@ -120,7 +120,7 @@ test("§11.13 the terminal table: a Computer-routed user call and a boundary sys
   const root = g.add(user("id"), [])
   const program = g.add({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
   const computerCall = g.add(callPayload("run", {}, { implementation: program.id }), [root.id], model)
-  const execCall = g.add(callPayload("sys_spawn", { at: program.id }, { at: program.id }), [computerCall.id], model)
+  const execCall = g.add(callPayload("sys_spawn", { address: program.id }, { address: program.id }), [computerCall.id], model)
 
   const t1 = terminalFor(g.read, g.heads, computerCall, cause)
   assert.ok(isJsonObject(t1.payload) && t1.payload["status"] === "indeterminate")
@@ -138,8 +138,8 @@ test("§14.15c only an internal systool resumes at restart", () => {
     return m
   }
   assert.equal(resumesAtRestart(toolCall(admitted("sys_bind", {}))), true)
-  assert.equal(resumesAtRestart(toolCall(admitted("sys_send", { at: prompt.id }))), true)
-  assert.equal(resumesAtRestart(toolCall(admitted("sys_spawn", { at: prompt.id }))), false) // §14.15d
+  assert.equal(resumesAtRestart(toolCall(admitted("sys_send", { address: prompt.id }))), true)
+  assert.equal(resumesAtRestart(toolCall(admitted("sys_spawn", { address: prompt.id }))), false) // §14.15d
   assert.equal(resumesAtRestart(toolCall(admitted("echo", { implementation: prompt.id }))), false) // §11.13/§14.12
   const inert = decodeMessage({
     role: "tool_call",

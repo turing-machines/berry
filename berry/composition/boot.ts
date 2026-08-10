@@ -40,7 +40,7 @@ type SeedEntry = Readonly<{ key: BindingKey; value?: JsonValue; content: Block }
 const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
   const entries: SeedEntry[] = []
   const admit = (key: string, value: JsonValue | undefined, content: Block): SeedEntry => {
-    const raw: { [k: string]: JsonValue } = { key, at: { block: content.id } }
+    const raw: { [k: string]: JsonValue } = { key, address: { block: content.id } }
     if (value !== undefined) raw["value"] = value
     const read = readLawfulBinding(raw)
     return { key: read.key, ...(read.value !== undefined && read.value !== null ? { value: read.value } : {}), content }
@@ -59,9 +59,9 @@ const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
 }
 
 const bindEntry = (tip: BlockId, entry: SeedEntry): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
-  const record: { [k: string]: JsonValue } = { key: entry.key, at: { block: entry.content.id } }
+  const record: { [k: string]: JsonValue } = { key: entry.key, address: { block: entry.content.id } }
   if (entry.value !== undefined) record["value"] = entry.value
-  const pair = machineBindPair(tip, "seed", record, { at: entry.content.id }, record)
+  const pair = machineBindPair(tip, "seed", record, { address: entry.content.id }, record)
   return { blocks: [entry.content, pair.call, pair.result], tip: pair.tip }
 }
 
@@ -88,7 +88,7 @@ const latestBindingFor = (
 }
 
 const sameAsSeed = (record: BindingRecord, entry: SeedEntry): boolean => {
-  if (record.at === undefined || !("block" in record.at) || record.at.block !== entry.content.id) return false
+  if (record.address === undefined || !("block" in record.address) || record.address.block !== entry.content.id) return false
   if (entry.value === undefined) return record.value === undefined
   try {
     return record.value !== undefined && record.value !== null && CODEC.text(record.value) === CODEC.text(entry.value)
@@ -134,9 +134,9 @@ export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName
     const boundary = machineBindPair(
       tip,
       "seed",
-      { key: "window/after", at: { block: tip } },
-      { at: tip },
-      { key: "window/after", at: { block: tip } },
+      { key: "window/after", address: { block: tip } },
+      { address: tip },
+      { key: "window/after", address: { block: tip } },
     )
     blocks.push(boundary.call, boundary.result)
     await records.commit({ blocks, applyRefs: [], headChanges: [Head.create(root, boundary.tip, [])] })

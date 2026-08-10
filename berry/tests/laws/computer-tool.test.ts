@@ -160,9 +160,9 @@ const rig = async (
   const pair = machineBindPair(
     root.id,
     "test-setup",
-    { key: "tools/run", value: descriptor, at: { block: implementation.id } },
-    { at: implementation.id },
-    { key: "tools/run", value: descriptor, at: { block: implementation.id } },
+    { key: "tools/run", value: descriptor, address: { block: implementation.id } },
+    { address: implementation.id },
+    { key: "tools/run", value: descriptor, address: { block: implementation.id } },
   )
   const state = await records.getHead(await records.snapshot(), main)
   assert.ok(state !== undefined)

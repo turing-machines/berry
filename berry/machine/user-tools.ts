@@ -148,12 +148,12 @@ const branchSetup = (deps: CalleeDeps, name: HeadName): Readonly<{ blocks: reado
     bind({ key: invoked, value: null }, {}, { key: invoked, value: null })
   }
   bind(
-    { key: "prefix/entry", at: { block: deps.implementation } },
-    { at: deps.implementation },
-    { key: "prefix/entry", at: { block: deps.implementation } },
+    { key: "prefix/entry", address: { block: deps.implementation } },
+    { address: deps.implementation },
+    { key: "prefix/entry", address: { block: deps.implementation } },
   )
   const boundary = tip
-  bind({ key: "window/after", at: { block: boundary } }, { at: boundary }, { key: "window/after", at: { block: boundary } })
+  bind({ key: "window/after", address: { block: boundary } }, { address: boundary }, { key: "window/after", address: { block: boundary } })
   const input = BlockClass.create({
     type: MESSAGE_TYPE,
     payload: { role: "user", parts: [{ kind: "json", value: deps.input }] },

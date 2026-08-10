@@ -1,4 +1,5 @@
-import { fault } from "./fault.ts"
+import { fault, isFault } from "./fault.ts"
+import { isJsonObject } from "./json.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
@@ -126,7 +127,25 @@ export class StoreModel {
     return new StoreModel(blocks, refs, appliedResults, heads)
   }
 
+  /** §4.7/§22: an admission refusal names the block it refused — a fault
+   * thrown N decoders deep is unattributable otherwise, and a live door
+   * answered a whole 42-block closure with one naked
+   * `binding_record_invalid`, leaving the reader to hunt the guilty
+   * record by hand. */
   private admitBlock(block: Block, pending: ReadonlyMap<string, Block>, blobSizes: BlobSizes): void {
+    try {
+      this.admitBlockBody(block, pending, blobSizes)
+    } catch (error) {
+      if (isFault(error)) {
+        const detail = error.fault.detail
+        if (detail === undefined) throw fault(error.fault.code, { block: block.id })
+        if (isJsonObject(detail) && detail["block"] === undefined) throw fault(error.fault.code, { block: block.id, ...detail })
+      }
+      throw error
+    }
+  }
+
+  private admitBlockBody(block: Block, pending: ReadonlyMap<string, Block>, blobSizes: BlobSizes): void {
     for (const parent of block.parents) {
       if (!pending.has(parent)) {
         throw fault("graph_parent_unknown", { block: block.id, parent }) // §4.4
@@ -221,8 +240,8 @@ export class StoreModel {
     if (call.role !== "tool_call" || (call.tool as string) !== (SYS_REF as string) || call.targets === null) {
       throw fault("ref_call_invalid", { call: message.call })
     }
-    if (record.block !== null && call.targets["at"] !== record.block) {
-      throw fault("ref_pin_mismatch", { expected: call.targets["at"] ?? null, observed: record.block }) // §8.5
+    if (record.block !== null && call.targets["address"] !== record.block) {
+      throw fault("ref_pin_mismatch", { expected: call.targets["address"] ?? null, observed: record.block }) // §8.5
     }
     if (namesThisCommit.has(record.name)) {
       throw fault("commit_ref_repeated", { name: record.name }) // §5.2

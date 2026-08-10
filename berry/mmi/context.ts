@@ -62,14 +62,14 @@ export const projectPrefix = (view: BindingView, sources: PrefixSources): readon
   const entries: MessagePart[] = []
   for (const binding of inCanonicalKeyOrder(view)) {
     if (classifyKey(binding.key).kind !== "prefix") continue
-    if (binding.at === undefined) {
+    if (binding.address === undefined) {
       entries.push({
         kind: "text",
         text: typeof binding.value === "string" ? binding.value : JSON.stringify(binding.value ?? null),
       })
       continue
     }
-    const id = sources.resolve(binding.at)
+    const id = sources.resolve(binding.address)
     const block = sources.block(id)
     if (block === undefined) throw fault("block_unknown", { block: id })
     if (block.type === MESSAGE_TYPE) {

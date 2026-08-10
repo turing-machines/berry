@@ -1,7 +1,7 @@
 # User tools: create, update, delete
 
 A tool is one binding plus one implementation. The binding key
-`tools/<name>` carries the caller-facing descriptor; `at` addresses the
+`tools/<name>` carries the caller-facing descriptor; `address` names the
 implementation — a program or a standing prompt already in the graph.
 Nothing else exists: no registry, no install step, no separate removal
 gesture. Whoever holds the binding holds the tool.
@@ -26,7 +26,7 @@ field of its own — the key is the one name.
       "additionalProperties": false
     }
   },
-  "at": "code/<name>"
+  "address": "code/<name>"
 }
 ```
 
@@ -46,9 +46,9 @@ machine instruction has the details.
 2. `sys_ref` it under `code/<name>` — the movable name.
 3. `sys_bind` the shape above, in the same output.
 
-Bind `at` by the ref name when the tool should follow future revisions;
-bind `at` by digest (`sha256:…`) to pin one revision forever. The name
-is almost always the right choice.
+Bind `address` by the ref name when the tool should follow future
+revisions; bind `address` by digest (`sha256:…`) to pin one revision
+forever. The name is almost always the right choice.
 
 ## Call it — that is the test
 
@@ -94,8 +94,8 @@ of them points at an older block, and the read shows which.
 
 ## Refusals teach
 
-- A descriptor without `at` refuses: a description that runs nothing is
-  a ghost — attach the implementation.
+- A descriptor without `address` refuses: a description that runs
+  nothing is a ghost — attach the implementation.
 - A schema no reading disambiguates refuses naming the exact defective
   path — fix that path, re-bind.
 - A descriptor `name` differing from the key suffix refuses; an equal
