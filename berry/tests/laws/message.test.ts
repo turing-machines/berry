@@ -30,12 +30,12 @@ test("§3.5 a part is inline text, inline JSON, or one pinned block reference �
 })
 
 test("§14.6 an inadmissible call is unrepresentable without its recorded fault", () => {
-  const admitted = decodeMessage({ role: "tool_call", tool: "sys_read", input: {}, targets: { address: someId } })
-  assert.equal(admitted.role === "tool_call" && admitted.targets !== null && admitted.targets["address"], someId)
-  const inert = decodeMessage({ role: "tool_call", tool: "sys_read", input: {}, targets: null, fault: { code: "address_invalid" } })
+  const admitted = decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: { block: someId } })
+  assert.equal(admitted.role === "tool_call" && admitted.targets !== null && admitted.targets["block"], someId)
+  const inert = decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: null, fault: { code: "address_invalid" } })
   assert.ok(inert.role === "tool_call" && inert.targets === null && inert.fault.code === "address_invalid")
   assert.throws(
-    () => decodeMessage({ role: "tool_call", tool: "sys_read", input: {}, targets: null }),
+    () => decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: null }),
     (e: unknown) => isFault(e) && e.fault.code === "tool_call_invalid",
   )
 })

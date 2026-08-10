@@ -8,9 +8,9 @@ import { isJsonObject } from "../../core/json.ts"
 import { isFault } from "../../core/fault.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
+import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
-import { foldBindingView } from "../../core/binding-view.ts"
+import { foldStoreView } from "../../core/store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -40,7 +40,7 @@ const rig = async () => {
     const at = await records.snapshot()
     const state = at.head(main)
     assert.ok(state !== undefined)
-    return { at, state, bindings: foldBindingView((id) => at.block(id), state.tip) }
+    return { at, state, bindings: foldStoreView((id) => at.block(id), state.tip) }
   }
   return { dir, records, view, cleanup: () => rm(dir, { recursive: true, force: true }) }
 }
@@ -60,9 +60,9 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
     }
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
-    const instruction = bindings.get(bindingKeyFrom("prefix/instructions/style.md"))
-    assert.ok(instruction?.address !== undefined && "block" in instruction.address)
-    const echo = bindings.get(bindingKeyFrom("tools/echo"))
+    const instruction = bindings.get(storeKeyFrom("prefix/instructions/style.md"))
+    assert.ok(instruction?.block !== undefined)
+    const echo = bindings.get(storeKeyFrom("tools/echo"))
     assert.deepEqual(echo?.value, { description: "echo a word" })
   } finally {
     await cleanup()
@@ -78,7 +78,7 @@ test("§19.1 imported blocks alone never suppress boot; reopening never replays 
       provenance: { kind: "adapter", data: null },
       parents: [],
     })
-    await records.commit({ blocks: [stray], applyRefs: [], headChanges: [] })
+    await records.commit({ blocks: [stray], headChanges: [] })
     const seed = await loadSeedImage(dir)
     await boot(records, seed)
     const first = await view()
@@ -96,7 +96,7 @@ test("§19.2 boot binds through ordinary machine-authored sys_bind pairs — no 
   try {
     await boot(records, await loadSeedImage(dir))
     const { at, bindings } = await view()
-    const echo = bindings.get(bindingKeyFrom("tools/echo"))
+    const echo = bindings.get(storeKeyFrom("tools/echo"))
     assert.ok(echo !== undefined)
     const result = at.block(echo.result)
     assert.ok(result !== undefined)
@@ -120,14 +120,14 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
     await writeFile(join(dir, "tools", "shout", "main"), "You shout the given word.")
     await boot(records, await loadSeedImage(dir))
     const after = await view()
-    assert.ok(after.bindings.get(bindingKeyFrom("tools/shout")) !== undefined) // added
-    const instructionBefore = before.bindings.get(bindingKeyFrom("prefix/instructions/style.md"))
-    const instructionAfter = after.bindings.get(bindingKeyFrom("prefix/instructions/style.md"))
-    assert.ok(instructionBefore?.address !== undefined && instructionAfter?.address !== undefined)
-    assert.notDeepEqual(instructionAfter.address, instructionBefore.address) // replaced at new content
-    const echoBefore = before.bindings.get(bindingKeyFrom("tools/echo"))
-    const echoAfter = after.bindings.get(bindingKeyFrom("tools/echo"))
-    assert.deepEqual(echoAfter?.address, echoBefore?.address) // unchanged content stays untouched
+    assert.ok(after.bindings.get(storeKeyFrom("tools/shout")) !== undefined) // added
+    const instructionBefore = before.bindings.get(storeKeyFrom("prefix/instructions/style.md"))
+    const instructionAfter = after.bindings.get(storeKeyFrom("prefix/instructions/style.md"))
+    assert.ok(instructionBefore?.block !== undefined && instructionAfter?.block !== undefined)
+    assert.notDeepEqual(instructionAfter.block, instructionBefore.block) // replaced at new content
+    const echoBefore = before.bindings.get(storeKeyFrom("tools/echo"))
+    const echoAfter = after.bindings.get(storeKeyFrom("tools/echo"))
+    assert.deepEqual(echoAfter?.block, echoBefore?.block) // unchanged content stays untouched
   } finally {
     await cleanup()
   }
@@ -147,7 +147,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
     })
     const call = Block.create({
       type: MESSAGE_TYPE,
-      payload: { role: "tool_call", tool: "sys_bind", input: { key: "tools/echo" }, targets: { address: own.id } },
+      payload: { role: "tool_call", tool: "sys_store", input: { key: "tools/echo" }, targets: { block: own.id } },
       provenance: { kind: "model", data: null },
       parents: [state.tip, own.id],
     })
@@ -157,17 +157,17 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
         role: "tool_result",
         call: call.id,
         status: "ok",
-        binding: { key: "tools/echo", value: { description: "mine" }, address: { block: own.id } },
+        store: { key: "tools/echo", value: { description: "mine" }, block: own.id },
       },
       provenance: { kind: "machine", data: { op: "result" } },
       parents: [call.id, own.id],
     })
-    await records.commit({ blocks: [own, call, result], applyRefs: [], headChanges: [new Head(state).advance(result.id, 0)] })
+    await records.commit({ blocks: [own, call, result], headChanges: [new Head(state).advance(result.id, 0)] })
     await boot(records, seed)
     const after = await view()
-    const echo = after.bindings.get(bindingKeyFrom("tools/echo"))
+    const echo = after.bindings.get(storeKeyFrom("tools/echo"))
     assert.deepEqual(echo?.value, { description: "mine" }) // the Model's change stands
-    assert.deepEqual(echo?.address, { block: own.id })
+    assert.deepEqual(echo?.block, own.id)
   } finally {
     await cleanup()
   }
@@ -195,7 +195,7 @@ test("§19.5 the seed door and the binding door cannot drift: a defective descri
     )
     await boot(records, await loadSeedImage(dir))
     const { bindings } = await view()
-    const bound = bindings.get(bindingKeyFrom("tools/echo"))
+    const bound = bindings.get(storeKeyFrom("tools/echo"))
     assert.ok(bound !== undefined && isJsonObject(bound.value))
     assert.equal(bound.value["name"], undefined) // the equal name dropped — no second copy
     const input = bound.value["input"]
@@ -206,7 +206,7 @@ test("§19.5 the seed door and the binding door cannot drift: a defective descri
   }
 })
 
-test("§19.2/§9.8 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through Prefix and the table", async () => {
+test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through Prefix and the table", async () => {
   const { dir, records, cleanup } = await rig()
   try {
     await boot(records, await loadSeedImage(dir))
@@ -217,7 +217,7 @@ test("§19.2/§9.8 genesis establishes the Window boundary: boot plumbing never 
         this.contexts.push(context)
         return (async function* () {
           yield { kind: "text", delta: "hello" } as ModelEvent
-          yield { kind: "end", carry: null } as ModelEvent
+          yield { kind: "end", carry: null, usage: null } as ModelEvent
         })()
       }
     }
@@ -238,12 +238,12 @@ test("§19.2/§9.8 genesis establishes the Window boundary: boot plumbing never 
       provenance: { kind: "adapter", data: { via: "test" } },
       parents: [],
     })
-    await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(state).enqueue([input.id])] })
+    await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
     assert.equal((await step.run(main)).kind, "settled")
     const context = model.contexts[0]
     assert.ok(context !== undefined)
     assert.equal(context.window.length, 1) // only the landing — no seed bind pair replays as a message
-    assert.ok(!JSON.stringify(context.window).includes("sys_bind"))
+    assert.ok(!JSON.stringify(context.window).includes("sys_store"))
     const system = JSON.stringify(context.system)
     assert.ok(system.includes("I am the seeded machine.")) // identity stands as prefix/identity (§19.5)
     assert.ok(system.includes("Answer tersely.")) // instructions too

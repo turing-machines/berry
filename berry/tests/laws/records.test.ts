@@ -1,8 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { decodeBlockAddress } from "../../core/address.ts"
-import { decodeRefRecord } from "../../core/ref.ts"
-import { decodeBindingRecord } from "../../core/binding.ts"
+import { decodeStoreRecord } from "../../core/store.ts"
 import { decodeBlobRecord, verifyBlobRecordSize } from "../../core/blob.ts"
 import { decodeProcessRecord } from "../../core/process.ts"
 import { CODEC } from "../../core/codec.ts"
@@ -13,41 +11,27 @@ const someId = CODEC.blockId({ type: "message", payload: null, provenance: { kin
 const someBlob = CODEC.blobId(new TextEncoder().encode("bytes"))
 const someProcess = processIdFor(headNameFrom("main"), someId)
 
-test("§8.1 a BlockAddress is exactly { block } or { ref }", () => {
-  assert.deepEqual(decodeBlockAddress({ block: someId }, "$"), { block: someId })
-  assert.deepEqual(decodeBlockAddress({ ref: "code/search" }, "$"), { ref: "code/search" })
-  for (const bad of [{ head: "main" }, { block: someId, ref: "a" }, someId as string, {}]) {
-    assert.throws(() => decodeBlockAddress(bad, "$"), (e: unknown) => isFault(e) && e.fault.code === "address_invalid")
-  }
-})
-
-test("§8.4 the ref field holds the exact applied name and target; null clears", () => {
-  assert.deepEqual(decodeRefRecord({ name: "code/search", block: someId }), { name: "code/search", block: someId })
-  assert.deepEqual(decodeRefRecord({ name: "code/search", block: null }), { name: "code/search", block: null })
-  for (const bad of [{ name: "code/search" }, { name: "x", block: "bare" }, { name: "x", block: someId, extra: 1 }]) {
-    assert.throws(() => decodeRefRecord(bad), isFault)
-  }
-})
-
-test("§9.1 binding semantics: null clears alone, value and address may stand together, empty is refused", () => {
-  assert.deepEqual(decodeBindingRecord({ key: "prefix/task", value: null }), { key: "prefix/task", value: null })
-  assert.deepEqual(decodeBindingRecord({ key: "tools/search", value: true, address: { block: someId } }), {
+test("§8.3 store semantics: null clears alone, value and block may stand together, empty is refused", () => {
+  assert.deepEqual(decodeStoreRecord({ key: "prefix/task", value: null }), { key: "prefix/task", value: null })
+  assert.deepEqual(decodeStoreRecord({ key: "tools/search", value: true, block: someId }), {
     key: "tools/search",
     value: true,
-    address: { block: someId },
+    block: someId,
   })
-  assert.deepEqual(decodeBindingRecord({ key: "a", value: "" }), { key: "a", value: "" })
-  assert.deepEqual(decodeBindingRecord({ key: "a", value: {} }), { key: "a", value: {} })
-  assert.deepEqual(decodeBindingRecord({ key: "a", address: { ref: "code/x" } }), { key: "a", address: { ref: "code/x" } })
+  assert.deepEqual(decodeStoreRecord({ key: "a", value: "" }), { key: "a", value: "" })
+  assert.deepEqual(decodeStoreRecord({ key: "a", value: {} }), { key: "a", value: {} })
+  assert.deepEqual(decodeStoreRecord({ key: "a", block: someId }), { key: "a", block: someId })
   assert.throws(
-    () => decodeBindingRecord({ key: "a", value: null, address: { block: someId } }),
-    (e: unknown) => isFault(e) && e.fault.code === "binding_record_invalid",
+    () => decodeStoreRecord({ key: "a", value: null, block: someId }),
+    (e: unknown) => isFault(e) && e.fault.code === "store_record_invalid",
   )
-  assert.throws(() => decodeBindingRecord({ key: "a" }), (e: unknown) => isFault(e) && e.fault.code === "binding_record_invalid")
+  assert.throws(() => decodeStoreRecord({ key: "a" }), (e: unknown) => isFault(e) && e.fault.code === "store_record_invalid")
+  assert.throws(() => decodeStoreRecord({ key: "a", block: "bare" }), isFault)
+  assert.throws(() => decodeStoreRecord({ key: "a", block: someId, extra: 1 }), isFault)
 })
 
-test("§9.1 a stored string value stays itself — the record codec never reparses JSON", () => {
-  const stored = decodeBindingRecord({ key: "a", value: '{"looks":"like json"}' })
+test("§8.3 a stored string value stays itself — the record codec never reparses JSON", () => {
+  const stored = decodeStoreRecord({ key: "a", value: '{"looks":"like json"}' })
   assert.equal(stored.value, '{"looks":"like json"}')
 })
 

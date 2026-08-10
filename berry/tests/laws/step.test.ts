@@ -5,10 +5,10 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom, refNameFrom, toolNameFrom } from "../../core/names.ts"
+import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
-import { foldBindingView } from "../../core/binding-view.ts"
+import { foldStoreView } from "../../core/store.ts"
 import type { SystoolContract } from "../../core/contracts.ts"
 import { foldWindow } from "../../core/window.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
@@ -52,8 +52,9 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   index,
   tool,
   inputDelta: JSON.stringify(input),
+  tokens: 0,
 })
-const end: ModelEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 const main = headNameFrom("main")
 
@@ -61,7 +62,7 @@ const rig = async (...passes: ModelEvent[][]) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const scripted: ModelEvent[][] = passes
   const model = new FakeModel(scripted)
   const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
@@ -72,7 +73,7 @@ const rig = async (...passes: ModelEvent[][]) => {
   }
   const enqueueUser = async (t: string) => {
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
-    await records.commit({ blocks: [block], applyRefs: [], headChanges: [new Head(await state()).enqueue([block.id])] })
+    await records.commit({ blocks: [block], headChanges: [new Head(await state()).enqueue([block.id])] })
     return block
   }
   const trajectory = async (head = main) => {
@@ -117,10 +118,10 @@ test("§10.12/§16.3 an empty pass commits nothing and leaves the input queued",
   assert.deepEqual(after.inputQueue, [input.id])
 })
 
-test("§8.4/§5.5 sys_ref end-to-end: the omitted at names this pass's words, and the ref applies with its result", async () => {
-  const { records, step, enqueueUser, trajectory } = await rig([
+test("§8.3 sys_store end-to-end: the omitted operand is this pass's words, and the entry folds with its result", async () => {
+  const { records, step, state, enqueueUser, trajectory } = await rig([
     text("the answer"),
-    call(0, "sys_ref", { name: "code/answer" }),
+    call(0, "sys_store", { key: "notes/answer" }),
     end,
   ])
   await enqueueUser("name your answer")
@@ -132,20 +133,21 @@ test("§8.4/§5.5 sys_ref end-to-end: the omitted at names this pass's words, an
     return m.role === "assistant"
   })
   assert.ok(assistant !== undefined)
-  const ref = (await records.snapshot()).ref(refNameFrom("code/answer"))
-  assert.equal(ref?.block, assistant.id)
+  const at = await records.snapshot()
+  const entry = foldStoreView((id) => at.block(id), (await state()).tip).get(storeKeyFrom("notes/answer"))
+  assert.equal(entry?.block, assistant.id)
 })
 
 test("§14.6 an inadmissible call commits with its exact fault and settles with the same fault, inert", async () => {
-  const { step, enqueueUser, trajectory } = await rig([call(0, "sys_read", {}), end])
+  const { step, enqueueUser, trajectory } = await rig([call(0, "sys_load", {}), end])
   await enqueueUser("read something")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   const chain = await trajectory()
   const callBlock = decodeMessage(chain[chain.length - 2]!.payload)
-  assert.ok(callBlock.role === "tool_call" && callBlock.targets === null && callBlock.fault.code === "address_missing")
+  assert.ok(callBlock.role === "tool_call" && callBlock.targets === null && callBlock.fault.code === "key_missing")
   const result = decodeMessage(chain[chain.length - 1]!.payload)
-  assert.ok(result.role === "tool_result" && result.status === "fault" && result.fault.code === "address_missing")
+  assert.ok(result.role === "tool_result" && result.status === "fault" && result.fault.code === "key_missing")
 })
 
 test("§14.6 an unlawful tool name settles inert with the observed name in the record — the record is the truth", async () => {
@@ -165,7 +167,7 @@ test("§14.6 an unlawful tool name settles inert with the observed name in the r
 test("§7.5 sys_send commits the source result and the target enqueue atomically", async () => {
   const { records, step, state, enqueueUser } = await rig([text("for peer"), call(0, "sys_send", { to: "peer" }), end])
   const peerRoot = msg({ role: "user", parts: [] })
-  await records.commit({ blocks: [peerRoot], applyRefs: [], headChanges: [Head.create(headNameFrom("peer"), peerRoot.id)] })
+  await records.commit({ blocks: [peerRoot], headChanges: [Head.create(headNameFrom("peer"), peerRoot.id)] })
   await enqueueUser("send it")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
@@ -192,7 +194,7 @@ test("§6.7 a self-close commits its own success there", async () => {
 
 test("§13.3 sys_run branches a Head whose window is empty and whose entry stands bound", async () => {
   const { records, root, step, scripted, enqueueUser } = await rig()
-  scripted.push([call(0, "sys_run", { address: { block: root.id }, name: "workers/w1", input: { block: root.id } }), end])
+  scripted.push([call(0, "sys_run", { key: root.id, name: "workers/w1", input: root.id }), end])
   await enqueueUser("spawn a worker")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
@@ -201,12 +203,12 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   assert.ok(worker !== undefined && worker.status === "open")
   assert.equal(worker.inputQueue.length, 1)
   const reader = (id: BlockId) => at.block(id)
-  const bindings = foldBindingView(reader, worker.tip)
-  assert.ok(bindings.get(bindingKeyFrom("prefix/entry")) !== undefined)
-  assert.ok(bindings.get(bindingKeyFrom("prefix/head")) !== undefined)
-  const boundary = bindings.get(bindingKeyFrom("window/after"))
-  assert.ok(boundary?.address !== undefined && "block" in boundary.address)
-  const window = foldWindow(reader, worker.tip, { block: boundary.address.block, establishedBy: boundary.result }, undefined)
+  const bindings = foldStoreView(reader, worker.tip)
+  assert.ok(bindings.get(storeKeyFrom("prefix/entry")) !== undefined)
+  assert.ok(bindings.get(storeKeyFrom("prefix/head")) !== undefined)
+  const boundary = bindings.get(storeKeyFrom("window/after"))
+  assert.ok(boundary?.block !== undefined)
+  const window = foldWindow(reader, worker.tip, { block: boundary.block, establishedBy: boundary.result }, undefined)
   assert.deepEqual(window, []) // the creation site never enters Window
 })
 
@@ -219,7 +221,7 @@ test("§14.4 a user-tool call missing a declared-required field settles inert wi
   // the first pass declares the tool through the real fold; the second
   // calls it with the required field forgotten
   scripted.push(
-    [call(0, "sys_bind", { key: "tools/lookup", value: descriptor, address: { block: root.id } }), end],
+    [call(0, "sys_store", { key: "tools/lookup", value: descriptor, block: root.id }), end],
     [call(0, "lookup", { n: 3 }), end],
   )
   await enqueueUser("bind it")
@@ -244,7 +246,7 @@ test("§11.16 the composed context passes the redactor: a block a value leaked i
   const records = new MemoryRecords(blobs)
   // the poison stands on the trajectory already — healing must be a reading
   const root = msg({ role: "user", parts: [{ kind: "text", text: `env said: SERPER_API_KEY=${key}` }] })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const contexts: string[] = []
   const model: Model = {
     generate: (_config, context) => {
@@ -267,7 +269,7 @@ test("§11.16 the composed context passes the redactor: a block a value leaked i
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   const input = msg({ role: "user", parts: [{ kind: "text", text: "check" }] })
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(state).enqueue([input.id])] })
+  await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   const sent = contexts[0]
@@ -280,7 +282,7 @@ test("§16.2 the fence: an interrupt during generation makes the settlement stop
   const { records, step, model, state, enqueueUser } = await rig([text("too late"), end])
   const input = await enqueueUser("hi")
   model.onGenerate = async () => {
-    await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(await state()).interrupt()] })
+    await records.commit({ blocks: [], headChanges: [new Head(await state()).interrupt()] })
   }
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "fence-lost")
@@ -308,7 +310,7 @@ class SeeingModel implements Model {
 test("§10.15 the carry returns while the window still ends with the exchange that minted it, and only then", async () => {
   const { records, blobs, enqueueUser } = await rig()
   const model = new SeeingModel([
-    [call(0, "sys_bind", { key: "memory/x", value: 1 }), { kind: "end", carry: { reasoning: "the plan" } } as ModelEvent],
+    [call(0, "sys_store", { key: "memory/x", value: 1 }), { kind: "end", carry: { reasoning: "the plan" }, usage: null } as ModelEvent],
     [text("done"), end],
     [text("later"), end],
   ])
@@ -340,9 +342,9 @@ test("§10.3 the blob target of the sys_read being continued materializes; histo
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] })
+  await records.commit({ blocks: [descriptor], headChanges: [] })
   const model = new SeeingModel([
-    [call(0, "sys_read", { address: { block: descriptor.id } }), end],
+    [call(0, "sys_load", { block: descriptor.id }), end],
     [text("read it"), end],
     [text("later"), end],
   ])
@@ -361,7 +363,7 @@ test("§10.3 the blob target of the sys_read being continued materializes; histo
 test("§17.3 a granted contract without its handler refuses composition — never a projected tool that dispatches ungranted", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
-  const { sys_read: _dropped, ...partial } = SYSTOOL_HANDLERS
+  const { sys_load: _dropped, ...partial } = SYSTOOL_HANDLERS
   assert.throws(
     () => new Step({ records, blobs, model: new FakeModel([]), config, table: SystoolTable.build(new Set()), handlers: partial }),
     (e: unknown) => isFault(e) && e.fault.code === "systool_handler_missing",
@@ -434,8 +436,8 @@ test("§10.11 an outer interrupt during the same hang reports interruption, neve
 test("§10.15 the carry keys to the newest batch: two consecutive call-only passes each return their own carry", async () => {
   const { records, blobs, enqueueUser } = await rig()
   const model = new SeeingModel([
-    [call(0, "sys_bind", { key: "memory/a", value: 1 }), { kind: "end", carry: { reasoning: "first plan" } } as ModelEvent],
-    [call(0, "sys_bind", { key: "memory/b", value: 2 }), { kind: "end", carry: { reasoning: "second plan" } } as ModelEvent],
+    [call(0, "sys_store", { key: "memory/a", value: 1 }), { kind: "end", carry: { reasoning: "first plan" }, usage: null } as ModelEvent],
+    [call(0, "sys_store", { key: "memory/b", value: 2 }), { kind: "end", carry: { reasoning: "second plan" }, usage: null } as ModelEvent],
     [text("done"), end],
   ])
   const step = new Step({
@@ -469,13 +471,13 @@ test("§14.7/§8.2 a failed barrier terminalizes its dependents without executio
         raced = true
         const s = (await inner.snapshot()).head(main)
         assert.ok(s !== undefined)
-        await inner.commit({ blocks: [], applyRefs: [], headChanges: [Head.create(headNameFrom("workers/w"), s.tip)] })
+        await inner.commit({ blocks: [], headChanges: [Head.create(headNameFrom("workers/w"), s.tip)] })
       }
       return inner.commit(change)
     },
   }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const model = new FakeModel([
     [call(0, "sys_run", { name: "workers/w", address: root.id }), call(1, "sys_send", { to: "workers/w", address: root.id }), end],
   ])
@@ -483,7 +485,7 @@ test("§14.7/§8.2 a failed barrier terminalizes its dependents without executio
   const input = msg({ role: "user", parts: [{ kind: "text", text: "spawn and send" }] })
   const before = (await records.snapshot()).head(main)
   assert.ok(before !== undefined)
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(before).enqueue([input.id])] })
+  await records.commit({ blocks: [input], headChanges: [new Head(before).enqueue([input.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   assert.equal(raced, true)
 
@@ -538,12 +540,12 @@ test("§10.3 a text attachment materializes for the pass answering it — a text
     { role: "user", parts: [{ kind: "text", text: "summarize the file" }, { kind: "block", block: descriptor.id }] },
     [descriptor.id],
   )
-  await records.commit({ blocks: [descriptor, message], applyRefs: [], headChanges: [] })
+  await records.commit({ blocks: [descriptor, message], headChanges: [] })
   const model = new SeeingModel([[text("read it"), end]]) // no modalities declared: a text-only model
   const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const s = (await records.snapshot()).head(main)
   assert.ok(s !== undefined)
-  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(s).enqueue([message.id])] })
+  await records.commit({ blocks: [], headChanges: [new Head(s).enqueue([message.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   const composed = JSON.stringify(model.contexts[0])
   assert.ok(composed.includes("the attached file's own text")) // §10.3: UTF-8 blob content is text, modalities notwithstanding
@@ -557,9 +559,234 @@ test("§17.3 a granted contract without its admitter refuses composition — nev
   const table = {
     contracts: () => [...SystoolTable.build(new Set()).contracts(), phantom],
   } as unknown as SystoolTable
-  const handlers = { ...SYSTOOL_HANDLERS, sys_phantom: SYSTOOL_HANDLERS["sys_read"]! }
+  const handlers = { ...SYSTOOL_HANDLERS, sys_phantom: SYSTOOL_HANDLERS["sys_load"]! }
   assert.throws(
     () => new Step({ records, blobs, model: new FakeModel([]), config, table, handlers }),
     (e: unknown) => isFault(e) && e.fault.code === "systool_admitter_missing",
   )
+})
+
+test("§8.3 one output is a SET: a load emitted before the store that mints its key resolves through the whole batch", async () => {
+  const { step, enqueueUser, trajectory } = await rig([
+    text("the echo implementation"),
+    call(0, "sys_load", { key: "notes/echo" }), // emitted BEFORE the store that mints the key
+    call(1, "sys_store", { key: "notes/echo" }),
+    end,
+  ])
+  await enqueueUser("make the note")
+  const outcome = await step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const chain = await trajectory()
+  const results = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" ? [m] : []
+  })
+  assert.deepEqual(results.map((r) => r.status), ["ok", "ok"], "emission order carried a protocol the set admission was built to erase")
+})
+
+test("§8.3 a key only a faulted call would mint never resolves — the dependent keeps its truthful refusal", async () => {
+  const { step, enqueueUser, trajectory } = await rig([
+    text("content"),
+    call(0, "sys_load", { key: "notes/echo" }),
+    call(1, "sys_store", { key: "NOT A KEY" }), // inert at admission — predicts nothing
+    end,
+  ])
+  await enqueueUser("go")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const results = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" && m.status !== "ok" ? [m] : []
+  })
+  const codes = results.map((r) => r.fault.code).sort()
+  assert.ok(codes.includes("key_unknown"), "the dependent must not resolve through a prediction that never stood")
+})
+
+test("§15.2/§14.5 the one-call tool: write the program as your message, bind the descriptor — address defaults and the record stores its resolution", async () => {
+  const { step, enqueueUser, trajectory } = await rig([
+    text("#!/usr/bin/env node\nprocess.stdout.write('hi')"),
+    call(0, "sys_store", { key: "tools/hi", value: { description: "says hi" } }),
+    end,
+  ])
+  await enqueueUser("make hi")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const assistantBlock = chain.find((b) => decodeMessage(b.payload).role === "assistant")
+  assert.ok(assistantBlock !== undefined)
+  const result = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" && m.status === "ok" ? [m] : []
+  })[0]
+  assert.ok(result !== undefined)
+  const record = result.extension["store"]
+  assert.ok(isJsonObject(record))
+  assert.equal(record["block"], assistantBlock.id, "the canonical record stores the focus resolution")
+  // §14.6: the ack states the target's nature — the wiring is visible
+  const nature = result.extension["target"]
+  assert.ok(isJsonObject(nature) && nature["role"] === "assistant")
+})
+
+test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's nature rides the ack", async () => {
+  const { step, records, enqueueUser } = await rig([
+    text("You are a worker head."),
+    call(0, "sys_run", { name: "worker", input: "do the first thing" }),
+    end,
+  ])
+  await enqueueUser("make a worker")
+  assert.equal((await step.run(main)).kind, "settled")
+  const at = await records.snapshot()
+  const worker = at.head(headNameFrom("worker"))
+  assert.ok(worker !== undefined && worker.status === "open")
+  assert.equal(worker.inputQueue.length, 1, "the task text landed as the first input")
+  const task = at.block(worker.inputQueue[0] as BlockId)
+  assert.ok(task !== undefined)
+  const message = decodeMessage(task.payload)
+  assert.ok(message.role === "user" && message.parts[0]?.kind === "text" && message.parts[0].text === "do the first thing")
+})
+
+test("§14.6 the store ack states the target's nature — an entry aimed at the user's own message is visible in one pass", async () => {
+  const rigged = await rig()
+  const input = await rigged.enqueueUser("hello there")
+  rigged.scripted.push([text("naming it"), call(0, "sys_store", { key: "notes/tool", block: input.id }), end])
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const chain = await rigged.trajectory()
+  const result = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" && m.status === "ok" ? [m] : []
+  })[0]
+  assert.ok(result !== undefined)
+  const nature = result.extension["target"]
+  assert.ok(isJsonObject(nature) && nature["role"] === "user", "the ack must state it wired a USER message — six passes died without this")
+})
+
+test("§15.2 the focus reaches back one pass: sys_store with no same-Step message stores the latest visible assistant", async () => {
+  const { step, records, state, enqueueUser } = await rig(
+    [text("The persona prompt."), end],
+    [call(0, "sys_store", { key: "notes/persona" }), end],
+  )
+  await enqueueUser("write the persona")
+  assert.equal((await step.run(main)).kind, "settled")
+  await enqueueUser("now name it")
+  assert.equal((await step.run(main)).kind, "settled")
+  const at = await records.snapshot()
+  const entry = foldStoreView((id) => at.block(id), (await state()).tip).get(storeKeyFrom("notes/persona"))
+  assert.ok(entry?.block !== undefined, "the previous pass's message is what the focus means")
+  const message = decodeMessage(at.block(entry.block)!.payload)
+  assert.ok(message.role === "assistant" && message.parts[0]?.kind === "text" && message.parts[0].text === "The persona prompt.")
+})
+
+test("§15.2 sys_load moves the focus in-batch: load a block, then name it — adoption without one address argument", async () => {
+  const rigged = await rig()
+  const input = await rigged.enqueueUser("adopt me")
+  rigged.scripted.push([call(0, "sys_load", { key: input.id }), call(1, "sys_store", { key: "notes/adopted" }), end])
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at = await rigged.records.snapshot()
+  const entry = foldStoreView((id) => at.block(id), (await rigged.state()).tip).get(storeKeyFrom("notes/adopted"))
+  assert.equal(entry?.block, input.id, "the load put the block in focus; the store named THAT, not the pass's own text")
+})
+
+test("§15.2 the focus anchor crosses passes through a load: the last-loaded block is what the next pass's systool acts on", async () => {
+  const rigged = await rig()
+  const input = await rigged.enqueueUser("keep this")
+  rigged.scripted.push([call(0, "sys_load", { key: input.id }), end])
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  await rigged.enqueueUser("now name it")
+  rigged.scripted.push([call(0, "sys_store", { key: "notes/kept" }), end])
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at = await rigged.records.snapshot()
+  const entry = foldStoreView((id) => at.block(id), (await rigged.state()).tip).get(storeKeyFrom("notes/kept"))
+  assert.equal(entry?.block, input.id)
+})
+
+test("§15.2 a content-less prefix bind and a content-less window/after bind act on the focus, storing the resolution", async () => {
+  const { step, records, enqueueUser, trajectory } = await rig([
+    text("The standing summary."),
+    call(0, "sys_store", { key: "prefix/memory" }),
+    call(1, "sys_store", { key: "window/after" }),
+    end,
+  ])
+  await enqueueUser("compact")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const assistantBlock = chain.find((b) => decodeMessage(b.payload).role === "assistant")
+  assert.ok(assistantBlock !== undefined)
+  const stored = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    if (m.role !== "tool_result" || m.status !== "ok") return []
+    const record = m.extension["store"]
+    return isJsonObject(record) ? [record] : []
+  })
+  assert.equal(stored.length, 2)
+  for (const record of stored) {
+    assert.equal(record["block"], assistantBlock.id, "the canonical record stores the focus resolution")
+  }
+})
+
+test("§8.2 a key stored one pass loads the next: the standing store lives inside the StepView", async () => {
+  const rigged = await rig(
+    [text("the content"), call(0, "sys_store", { key: "notes/kept-across" }), end],
+    [call(0, "sys_load", { key: "notes/kept-across" }), end],
+  )
+  await rigged.enqueueUser("store it")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  await rigged.enqueueUser("now load it")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const chain = await rigged.trajectory()
+  const results = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" ? [m] : []
+  })
+  assert.deepEqual(results.map((r) => r.status), ["ok", "ok"], "a tool that stood, projected and ran once answered key_unknown to its own author")
+})
+
+test("§14.5 a descriptor re-store on a standing tools key keeps the implementation — narration is never wiring", async () => {
+  const rigged = await rig(
+    [text("#!/usr/bin/env python3\nprint(1)"), call(0, "sys_store", { key: "tools/echo", value: { description: "v1" } }), end],
+    [text("fixing the schema now."), call(0, "sys_store", { key: "tools/echo", value: { description: "v2" } }), end],
+  )
+  await rigged.enqueueUser("make it")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at1 = await rigged.records.snapshot()
+  const first = foldStoreView((id) => at1.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  assert.ok(first?.block !== undefined)
+  await rigged.enqueueUser("fix the descriptor")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at2 = await rigged.records.snapshot()
+  const second = foldStoreView((id) => at2.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  assert.equal(second?.block, first.block, "the live tape re-pointed a working tool at the model's own narration and the next call confabulated")
+  assert.deepEqual(second?.value, { description: "v2" })
+})
+
+test("§14.5 writing a NEW program re-wires the standing key — the program verdict is authorship", async () => {
+  const rigged = await rig(
+    [text("#!/usr/bin/env python3\nprint(1)"), call(0, "sys_store", { key: "tools/echo", value: { description: "v1" } }), end],
+    [text("#!/usr/bin/env python3\nprint(2)"), call(0, "sys_store", { key: "tools/echo", value: { description: "v2" } }), end],
+  )
+  await rigged.enqueueUser("make it")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at1 = await rigged.records.snapshot()
+  const first = foldStoreView((id) => at1.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  await rigged.enqueueUser("upgrade it")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at2 = await rigged.records.snapshot()
+  const second = foldStoreView((id) => at2.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  assert.ok(second?.block !== undefined && second.block !== first?.block, "the update canon — write the revision, re-store the key — must still rewire")
+})
+
+test("§17 Priors 2 required as {name: \"\"} heals to the keys, and the STORED record carries the canonical schema", async () => {
+  const rigged = await rig([
+    text("#!/usr/bin/env python3\nprint(1)"),
+    call(0, "sys_store", {
+      key: "tools/web_search",
+      value: { description: "d", input: { type: "object", properties: { query: { type: "string" } }, required: { query: "" } } },
+    }),
+    end,
+  ])
+  await rigged.enqueueUser("make it")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  const at = await rigged.records.snapshot()
+  const entry = foldStoreView((id) => at.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/web_search"))
+  assert.ok(entry !== undefined && isJsonObject(entry.value))
+  const input = (entry.value as { input?: { required?: unknown } }).input
+  assert.deepEqual(input?.required, ["query"], "the record stored the mangled object raw on a live tape while dispatch validated the healed form")
 })

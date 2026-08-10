@@ -32,7 +32,7 @@ export const computerSystools = (
     /** §13.1/§15.5: the pinned block projects into program bytes and the
      * launch mints the ProcessId from the launching Head and call. */
     [SYS_SPAWN]: async ({ call, message, ownHead, records }) => {
-      const program = await projectProgramBytes(sourceAt(await records.snapshot()), requirePin(message.targets, "address"))
+      const program = await projectProgramBytes(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)
       const process = await manager.launch(ownHead, call.id, program, args)
@@ -46,7 +46,7 @@ export const computerSystools = (
     [SYS_STDIN]: async ({ message, records, signal }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
-      const bytes = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "address"))
+      const bytes = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
       try {
         const written = await manager.write(process, bytes, signal)
         if (written !== bytes.byteLength) {

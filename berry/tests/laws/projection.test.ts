@@ -106,7 +106,7 @@ test("§13.1 a blob or a content message projects into program bytes", async () 
 
 test("§13.1 a block neither domain can project faults instead of being coerced", async () => {
   const { source, add } = rig()
-  const call = add(msg({ role: "tool_call", tool: "sys_read", input: {}, targets: {} }))
+  const call = add(msg({ role: "tool_call", tool: "sys_load", input: {}, targets: {} }))
   await rejectsFault(projectProgramBytes(source, call.id), "program_invalid")
   const prose = add(msg({ role: "user", parts: [{ kind: "text", text: "no shebang here" }] }))
   await rejectsFault(projectProgramBytes(source, prose.id), "program_invalid")

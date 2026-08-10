@@ -3,8 +3,8 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, JsonValue, Notice, RecordPage, SendInput, UploadAnswer } from "../../server/wire"
-export type { Activity, ActivityState, BlockView, Fault, JsonValue, Notice, RecordPage, SendAttachment, SendInput, UploadAnswer } from "../../server/wire"
+import type { Activity, HeadsPage, JsonValue, Notice, RecordPage, SendInput, UploadAnswer } from "../../server/wire"
+export type { Activity, ActivityState, BlockView, Fault, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, UploadAnswer } from "../../server/wire"
 
 export const isObject = (value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -40,6 +40,11 @@ export class BerryApi {
 
   activity(head: string): Promise<Activity> {
     return this.json(`/activity?head=${encodeURIComponent(head)}`)
+  }
+
+  /** GET /heads — every head the machine holds, in canonical name order. */
+  heads(): Promise<HeadsPage> {
+    return this.json("/heads")
   }
 
   /** One send: text, attachments or both — the door composes the message

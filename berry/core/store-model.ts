@@ -3,13 +3,10 @@ import { isJsonObject } from "./json.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
-import type { HeadName, RefName } from "./names.ts"
+import type { HeadName } from "./names.ts"
 import { decodeProcessId } from "./names.ts"
 import type { HeadState } from "./head.ts"
 import { HEAD_CLOSED, isLawfulEpoch } from "./head.ts"
-import type { RefState } from "./ref.ts"
-import { decodeRefRecord } from "./ref.ts"
-import { SYS_REF } from "./contracts.ts"
 import type { Message, ToolResult } from "./message.ts"
 import { decodeMessage } from "./message.ts"
 import { decodeBlobRecord, verifyBlobRecordSize } from "./blob.ts"
@@ -35,7 +32,6 @@ export type HeadChange = Readonly<{
 
 export type RecordCommit = Readonly<{
   blocks: readonly Block[]
-  applyRefs: readonly BlockId[]
   headChanges: readonly HeadChange[]
 }>
 
@@ -58,7 +54,6 @@ export interface RecordSnapshot {
   block(id: BlockId): Block | undefined
   /** Every known BlockId — the enumeration behind §17 Priors 3. */
   blockIds(): Iterable<BlockId>
-  ref(name: RefName): RefState | undefined
   head(name: HeadName): HeadState | undefined
   /** Captured HeadStates in canonical name order (§5.12) — boot and
    * recovery read here; scheduling never rescans the store. */
@@ -67,34 +62,26 @@ export interface RecordSnapshot {
 
 /**
  * StoreModel — the one reading of §5: an immutable fold of commits. Block
- * append, Ref applications and Head changes succeed or fail as one atomic
- * commit (§5.1) because `apply` either returns the next model or throws,
- * and a thrown fold has no partial effect to leave. Derived state is
- * rebuildable from the commit log alone (§5.8). Imported blocks alone can
- * create no Head and mutate no Ref — those move only through
- * `headChanges` and `applyRefs` (§5.6, §5.5). There is no delete (§5.11).
+ * append and Head changes succeed or fail as one atomic commit (§5.1)
+ * because `apply` either returns the next model or throws, and a thrown
+ * fold has no partial effect to leave. Derived state is rebuildable from
+ * the commit log alone (§5.8). The trajectory store (§8) is a fold of
+ * the chain itself — the store level holds no name table. Imported
+ * blocks alone can create no Head — that moves only through
+ * `headChanges` (§5.6). There is no delete (§5.11).
  */
 export class StoreModel implements RecordSnapshot {
   private readonly blocks: ReadonlyMap<string, Block>
-  private readonly refs: ReadonlyMap<string, RefState>
-  private readonly appliedResults: ReadonlySet<string>
   private readonly heads: ReadonlyMap<string, HeadState>
 
-  private constructor(
-    blocks: ReadonlyMap<string, Block>,
-    refs: ReadonlyMap<string, RefState>,
-    appliedResults: ReadonlySet<string>,
-    heads: ReadonlyMap<string, HeadState>,
-  ) {
+  private constructor(blocks: ReadonlyMap<string, Block>, heads: ReadonlyMap<string, HeadState>) {
     this.blocks = blocks
-    this.refs = refs
-    this.appliedResults = appliedResults
     this.heads = heads
     Object.freeze(this)
   }
 
   static empty(): StoreModel {
-    return new StoreModel(new Map(), new Map(), new Set(), new Map())
+    return new StoreModel(new Map(), new Map())
   }
 
   block(id: BlockId): Block | undefined {
@@ -106,10 +93,6 @@ export class StoreModel implements RecordSnapshot {
    * here. Read-only; never a second index. */
   blockIds(): Iterable<BlockId> {
     return this.blocks.keys() as Iterable<BlockId>
-  }
-
-  ref(name: RefName): RefState | undefined {
-    return this.refs.get(name)
   }
 
   head(name: HeadName): HeadState | undefined {
@@ -129,13 +112,6 @@ export class StoreModel implements RecordSnapshot {
       blocks.set(block.id, block)
     }
 
-    const refs = new Map(this.refs)
-    const appliedResults = new Set(this.appliedResults)
-    const namesThisCommit = new Set<string>()
-    for (const resultId of commit.applyRefs) {
-      this.applyRef(resultId, blocks, refs, appliedResults, namesThisCommit)
-    }
-
     const heads = new Map(this.heads)
     const headsThisCommit = new Set<string>()
     for (const change of commit.headChanges) {
@@ -146,7 +122,7 @@ export class StoreModel implements RecordSnapshot {
       heads.set(change.name, this.applyHeadChange(change, blocks, heads))
     }
 
-    return new StoreModel(blocks, refs, appliedResults, heads)
+    return new StoreModel(blocks, heads)
   }
 
   /** §4.7/§22: an admission refusal names the block it refused — a fault
@@ -228,53 +204,6 @@ export class StoreModel implements RecordSnapshot {
       cursor = step.parents[0]
     }
     throw fault("tool_result_call_unreachable", { block: block.id, call: result.call })
-  }
-
-  /**
-   * §5.5: current Refs rebuild from the ordered applied result IDs alone.
-   * Each entry names a successful `tool_result` whose referenced call
-   * satisfies the `sys_ref` contract; its exact `ref` field is the sole
-   * source of the applied name and target and must match the call's pins;
-   * each result ID applies at most once.
-   */
-  private applyRef(
-    resultId: BlockId,
-    blocks: ReadonlyMap<string, Block>,
-    refs: Map<string, RefState>,
-    appliedResults: Set<string>,
-    namesThisCommit: Set<string>,
-  ): void {
-    if (appliedResults.has(resultId)) throw fault("ref_result_reapplied", { result: resultId })
-    const block = blocks.get(resultId)
-    if (block === undefined || block.type !== MESSAGE_TYPE) {
-      throw fault("ref_result_invalid", { result: resultId })
-    }
-    const message = decodeMessage(block.payload)
-    if (message.role !== "tool_result" || message.status !== "ok" || message.extension["ref"] === undefined) {
-      throw fault("ref_result_invalid", { result: resultId })
-    }
-    const record = decodeRefRecord(message.extension["ref"])
-    const callBlock = blocks.get(message.call)
-    if (callBlock === undefined || callBlock.type !== MESSAGE_TYPE) {
-      throw fault("ref_call_invalid", { call: message.call })
-    }
-    const call = decodeMessage(callBlock.payload)
-    if (call.role !== "tool_call" || (call.tool as string) !== (SYS_REF as string) || call.targets === null) {
-      throw fault("ref_call_invalid", { call: message.call })
-    }
-    if (record.block !== null && call.targets["address"] !== record.block) {
-      throw fault("ref_pin_mismatch", { expected: call.targets["address"] ?? null, observed: record.block }) // §8.5
-    }
-    if (namesThisCommit.has(record.name)) {
-      throw fault("commit_ref_repeated", { name: record.name }) // §5.2
-    }
-    namesThisCommit.add(record.name)
-    appliedResults.add(resultId)
-    if (record.block === null) {
-      refs.delete(record.name) // clearing removes RefState, never a block (§8.6)
-    } else {
-      refs.set(record.name, { name: record.name, block: record.block, result: resultId })
-    }
   }
 
   private applyHeadChange(

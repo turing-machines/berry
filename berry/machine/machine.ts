@@ -7,7 +7,6 @@ import type { decodeBundle } from "../core/bundle.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
-import type { BlockAddress } from "../core/address.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import { MODEL_MEDIA_UNSUPPORTED } from "../ports/model.ts"
@@ -152,21 +151,13 @@ export class Machine {
     }
   }
 
-  /** §7.1: send resolves its address once, enqueues the BlockId on the
+  /** §7.1: send verifies its block once, enqueues the BlockId on the
    * target and never copies the block; a closed target faults. */
-  async send(to: HeadName, address: BlockAddress): Promise<void> {
+  async send(to: HeadName, block: BlockId): Promise<void> {
     const records = this.parts.records
     const at = await records.snapshot()
-    let block: BlockId
-    if ("block" in address) {
-      if (at.block(address.block) === undefined) {
-        throw unknownBlockFault((id) => at.block(id), at.blockIds(), address.block) // §17 Priors 3: a pasted typo teaches, never a dead end
-      }
-      block = address.block
-    } else {
-      const state = at.ref(address.ref)
-      if (state === undefined) throw fault("ref_unresolved", { ref: address.ref })
-      block = state.block
+    if (at.block(block) === undefined) {
+      throw unknownBlockFault((id) => at.block(id), at.blockIds(), block) // §17 Priors 3: a pasted typo teaches, never a dead end
     }
     await commitWithFenceRetry(records, to, (state) => new Head(state).enqueue([block]))
     this.log.debug("input", { head: to, block })
@@ -385,7 +376,7 @@ export class Machine {
       records: this.parts.records,
       blobs: this.parts.blobs,
       ...(this.parts.redact === undefined ? {} : { redact: this.parts.redact }),
-      send: (to, address) => this.send(to, address),
+      send: (to, block) => this.send(to, block),
     }
   }
 

@@ -11,6 +11,8 @@ import { BLOB_TYPE, blockEnvelope, MESSAGE_TYPE } from "../core/block.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
+import { foldStoreView } from "../core/store.ts"
+import { foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log } from "../ports/log.ts"
@@ -423,13 +425,17 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
         }
       }
     }
-    let cursor = state.tip as string | undefined
-    while (cursor !== undefined) {
-      const block = at.block(cursor as BlockId)
-      if (block === undefined) break
-      chain.unshift({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
+    // §9.4: the page is the head's VISIBLE trajectory — the first-parent
+    // history back to its exclusive `window/after` boundary, the same
+    // one derivation and fold composition uses. A spawned head's chain
+    // runs through the spawner's whole past by construction (§13.3);
+    // a door that walked to the root served main's record as the
+    // child's own on a live glass.
+    const reader = (id: BlockId) => at.block(id)
+    const boundary = windowBoundaryOf(foldStoreView(reader, state.tip))
+    for (const block of foldWindow(reader, state.tip, boundary, undefined)) {
+      chain.push({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
       for (const parent of block.parents.slice(1)) addReference(parent, 1)
-      cursor = block.parents[0]
     }
     const page: RecordPage = { head: name, status: state.status, queued: state.inputQueue.length, record: chain, referenced }
     return json(res, 200, page as unknown as JsonValue)

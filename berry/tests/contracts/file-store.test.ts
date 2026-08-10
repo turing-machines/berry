@@ -97,8 +97,8 @@ test("§5.1 a torn log tail truncates at open: the next acked commit lands on a 
     const records = await FileRecords.open(join(dir, "records"), blobs)
     const first = message("first")
     const torn = message("torn")
-    await records.commit({ blocks: [first], applyRefs: [], headChanges: [] })
-    await records.commit({ blocks: [torn], applyRefs: [], headChanges: [] })
+    await records.commit({ blocks: [first], headChanges: [] })
+    await records.commit({ blocks: [torn], headChanges: [] })
     await records.close()
     // the crash window: the final line's tail never reached the disk
     const logPath = join(dir, "records", "log.ndjson")
@@ -110,7 +110,7 @@ test("§5.1 a torn log tail truncates at open: the next acked commit lands on a 
     assert.equal(replayed.block(torn.id), undefined)
     // the next acked commit must not merge onto the torn tail and brick the log
     const second = message("second")
-    await reopened.commit({ blocks: [second], applyRefs: [], headChanges: [] })
+    await reopened.commit({ blocks: [second], headChanges: [] })
     await reopened.close()
     const again = await FileRecords.open(join(dir, "records"), blobs)
     const at = await again.snapshot()
@@ -155,7 +155,7 @@ test("§5.1 a failed log write poisons the instance: no optimistic retry can dou
       provenance: { kind: "machine", data: null },
       parents: [],
     })
-    await records.commit({ blocks: [block], applyRefs: [], headChanges: [] })
+    await records.commit({ blocks: [block], headChanges: [] })
     // sever the handle beneath the store: the next write fails mid-flight
     await records.close()
     const second = Block.create({
@@ -165,12 +165,12 @@ test("§5.1 a failed log write poisons the instance: no optimistic retry can dou
       parents: [],
     })
     await assert.rejects(
-      () => records.commit({ blocks: [second], applyRefs: [], headChanges: [] }),
+      () => records.commit({ blocks: [second], headChanges: [] }),
       (e: unknown) => isFault(e) && e.fault.code === "storage_failed",
     )
     // poisoned: every later commit answers the same fault instead of appending
     await assert.rejects(
-      () => records.commit({ blocks: [second], applyRefs: [], headChanges: [] }),
+      () => records.commit({ blocks: [second], headChanges: [] }),
       (e: unknown) => isFault(e) && e.fault.code === "storage_failed",
     )
     // the reopen replay is the truth: the first commit stands, nothing doubled

@@ -68,7 +68,7 @@ export const run = async (): Promise<void> => {
     toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
     passCallLimit: 16, // §17 Priors 5: overflow lands as one inert record
     walls: { silenceMs: 60_000, progressMs: 180_000 }, // §10.11: two walls, two owners
-    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length }, // §9.9
+    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length }, // §9.5
     mediaBudgetBytes: 20 * 1024 * 1024, // §10.5: one materialized media unit's ceiling
     baseDelayMs: 1000, // §10.13: the failure ladder's base silent delay
     graceMs: 2000, // §11.4: the stop sequence's grace before escalation

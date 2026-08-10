@@ -11,7 +11,7 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
-import { machineBindPair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { machineStorePair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { startHttp } from "../../server/http.ts"
 import { buildRedactor } from "../../composition/redactor.ts"
 
@@ -22,7 +22,7 @@ class OnceModel implements Model {
   generate(): AsyncIterable<ModelEvent> {
     return (async function* () {
       yield { kind: "text", delta: "answered over http" } as ModelEvent
-      yield { kind: "end", carry: null } as ModelEvent
+      yield { kind: "end", carry: null, usage: null } as ModelEvent
     })()
   }
 }
@@ -36,7 +36,7 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -75,7 +75,7 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [Head.create(main, descriptor.id)] })
+  await records.commit({ blocks: [descriptor], headChanges: [Head.create(main, descriptor.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -112,7 +112,7 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
     provenance: { kind: "model", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [screen], applyRefs: [], headChanges: [Head.create(main, screen.id)] })
+  await records.commit({ blocks: [screen], headChanges: [Head.create(main, screen.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -164,7 +164,7 @@ test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [Head.create(main, personal.id)] })
+  await records.commit({ blocks: [descriptor, tool, personal], headChanges: [Head.create(main, personal.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -213,7 +213,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await aRecords.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [Head.create(main, personal.id)] })
+  await aRecords.commit({ blocks: [descriptor, tool, personal], headChanges: [Head.create(main, personal.id)] })
   const machineA = new Machine({ records: aRecords, blobs: aBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const doorA = await startHttp({ records: aRecords, blobs: aBlobs, machine: machineA, port: 0 })
 
@@ -226,7 +226,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await bRecords.commit({ blocks: [rootB], applyRefs: [], headChanges: [Head.create(main, rootB.id)] })
+  await bRecords.commit({ blocks: [rootB], headChanges: [Head.create(main, rootB.id)] })
   const before = (await bRecords.snapshot()).head(main)
   assert.ok(before !== undefined)
   const machineB = new Machine({ records: bRecords, blobs: bBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
@@ -276,7 +276,7 @@ test("§12/§18.1 the door refuses a foreign browser origin whole and reflects o
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0, allowedOrigins: ["https://glass.example"] })
   try {
@@ -311,7 +311,7 @@ test("§12.2/§18.2 external input is scrubbed at the door: a pasted secret beco
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const secret = "8d0c60222647abfe1d1d5b3ce7c84cc5e6ee8a30"
   // §12.2: the door's scrub is Machine ingress state now — the HTTP
   // surface is transport only and holds no redactor of its own.
@@ -353,7 +353,7 @@ test("§3.6/§3.7 attachments: bytes land blob-first through POST /blob and a se
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -465,7 +465,7 @@ test("§5.6 a bundle attachment is closure ingress: content lands inert and the 
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -541,7 +541,7 @@ test("a malformed head name answers 400 with the grammar's own fault, never a 50
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -586,30 +586,28 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  const echo = machineBindPair(
+  const echo = machineStorePair(
     base.id,
     "test",
-    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
-    { address: descriptor.id },
-    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
+    { key: "tools/echo", value: echoValue, block: descriptor.id },
+    { block: descriptor.id },
+    { key: "tools/echo", value: echoValue, block: descriptor.id },
   )
-  // bound by a movable name — the live tape's exact shape: the record
-  // carries {ref}, the call's targets pin what the name meant there
-  const searcher = machineBindPair(
+  const searcher = machineStorePair(
     echo.tip,
     "test",
-    { key: "tools/searcher", value: searcherValue, address: { ref: "code/searcher" } },
-    { address: descriptor.id },
-    { key: "tools/searcher", value: searcherValue, address: { ref: "code/searcher" } },
+    { key: "tools/searcher", value: searcherValue, block: descriptor.id },
+    { block: descriptor.id },
+    { key: "tools/searcher", value: searcherValue, block: descriptor.id },
   )
-  const gone = machineBindPair(searcher.tip, "test", { key: "tools/gone", value: goneValue }, {}, { key: "tools/gone", value: goneValue })
-  const cleared = machineBindPair(gone.tip, "test", { key: "tools/gone", value: null }, {}, { key: "tools/gone", value: null })
-  const boundary = machineBindPair(
+  const gone = machineStorePair(searcher.tip, "test", { key: "tools/gone", value: goneValue }, {}, { key: "tools/gone", value: goneValue })
+  const cleared = machineStorePair(gone.tip, "test", { key: "tools/gone", value: null }, {}, { key: "tools/gone", value: null })
+  const boundary = machineStorePair(
     cleared.tip,
     "test",
-    { key: "window/after", address: { block: base.id } },
-    { address: base.id },
-    { key: "window/after", address: { block: base.id } },
+    { key: "window/after", block: base.id },
+    { block: base.id },
+    { key: "window/after", block: base.id },
   )
   const closure = [
     descriptor,
@@ -639,16 +637,15 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  const local = machineBindPair(
+  const local = machineStorePair(
     root.id,
     "seed",
-    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
-    { address: descriptor.id },
-    { key: "tools/echo", value: echoValue, address: { block: descriptor.id } },
+    { key: "tools/echo", value: echoValue, block: descriptor.id },
+    { block: descriptor.id },
+    { key: "tools/echo", value: echoValue, block: descriptor.id },
   )
   await records.commit({
     blocks: [root, descriptor, local.call, local.result],
-    applyRefs: [],
     headChanges: [Head.create(main, local.tip)],
   })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
@@ -737,7 +734,7 @@ test("§3.7 a non-Latin-1 attachment name serves as RFC 5987 filename* beside an
     provenance: { kind: "adapter", data: { via: "http", name } },
     parents: [],
   })
-  await records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [Head.create(main, descriptor.id)] })
+  await records.commit({ blocks: [descriptor], headChanges: [Head.create(main, descriptor.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -761,7 +758,7 @@ test("§12.2 the caller's defect answers its own status: malformed JSON 400, an 
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -823,7 +820,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -877,6 +874,76 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.ok(isJsonObject(refused))
     assert.deepEqual(refused["roots"], [tool.id])
     assert.ok(isJsonObject(refused["fault"]))
+  } finally {
+    await http.close()
+  }
+})
+
+class ScriptModel implements Model {
+  private readonly passes: (readonly ModelEvent[])[]
+  constructor(passes: readonly (readonly ModelEvent[])[]) {
+    this.passes = [...passes]
+  }
+  generate(): AsyncIterable<ModelEvent> {
+    const events = this.passes.shift() ?? []
+    return (async function* () {
+      yield* events
+    })()
+  }
+}
+
+test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head never shows its spawner's past, and neither leaks into the other", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "spawner identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const model = new ScriptModel([
+    // main's pass: start the child head, its standing prompt the root block
+    [
+      { kind: "call", index: 0, tool: "sys_run", inputDelta: JSON.stringify({ address: root.id, name: "child" }), tokens: 0 },
+      { kind: "end", carry: null, usage: null },
+    ],
+    // main reads its settled results and rests
+    [
+      { kind: "text", delta: "worker started" },
+      { kind: "end", carry: null, usage: null },
+    ],
+    // the child's own pass once its first input lands
+    [
+      { kind: "text", delta: "child speaks" },
+      { kind: "end", carry: null, usage: null },
+    ],
+  ])
+  const machine = new Machine({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const sent = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ text: "spawn the worker" }) })
+    assert.equal(sent.status, 202)
+    await machine.quiesce()
+
+    // the child's page holds none of the spawner's history (§9.4: the
+    // branch boundary is the page's edge, exactly as composition sees it)
+    const childPage = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=child`)).json())
+    assert.ok(!childPage.includes("spawner identity"), "the spawner's seed leaked into the child's page")
+    assert.ok(!childPage.includes("spawn the worker"), "the spawner's input leaked into the child's page")
+
+    // the child answers its own input on its own page
+    const toChild = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ head: "child", text: "hello child" }) })
+    assert.equal(toChild.status, 202)
+    await machine.quiesce()
+    const childAfter = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=child`)).json())
+    assert.ok(childAfter.includes("child speaks"))
+    assert.ok(!childAfter.includes("spawn the worker"))
+
+    // and nothing of the child's rides the spawner's page
+    const mainPage = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json())
+    assert.ok(mainPage.includes("spawn the worker"))
+    assert.ok(!mainPage.includes("child speaks"), "the child's pass leaked into the spawner's page")
   } finally {
     await http.close()
   }

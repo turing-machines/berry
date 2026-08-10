@@ -3,10 +3,11 @@ import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
 import { MESSAGE_TYPE } from "./block.ts"
 import { decodeMessage } from "./message.ts"
-import type { BlockReader } from "./binding-view.ts"
+import type { BlockReader, StoreView } from "./store.ts"
+import { WINDOW_AFTER_KEY } from "./store.ts"
 
 /**
- * The exclusive Window boundary (§9.8): the addressed block with every
+ * The exclusive Window boundary (§9.4): the addressed block with every
  * predecessor leaves the Window, and so does the call/result pair that
  * established it — setting a boundary never becomes the only visible
  * content above it. `establishedBy` is the sys_bind result carrying the
@@ -17,7 +18,25 @@ export type WindowBoundary = Readonly<{
   establishedBy?: BlockId
 }>
 
-/** The composition-fixed size budget (§9.9): both the ceiling and the
+/**
+ * §9.4: the ONE derivation of the exclusive boundary from a standing
+ * `window/after` binding — Step's composition and every surface fold of
+ * "what this head sees" consume it, so no reader can disagree with the
+ * machine. A spawned head's first-parent history runs through the
+ * spawner's whole past by construction (§13.3); the boundary is what
+ * makes that past the spawner's alone — a door that ignored it served
+ * main's trajectory as the child's. Resolution is the caller's: Step
+ * resolves through its view (overlay included), a door through the
+ * snapshot.
+ */
+export const windowBoundaryOf = (store: StoreView): WindowBoundary | undefined => {
+  const standing = store.get(WINDOW_AFTER_KEY)
+  if (standing === undefined) return undefined
+  if (standing.block === undefined) throw fault("window_after_invalid", { expected: "a boundary block, no content" })
+  return { block: standing.block, establishedBy: standing.result }
+}
+
+/** The composition-fixed size budget (§9.5): both the ceiling and the
  * measure are composition's; Machine only bounds. */
 export type WindowBudget = Readonly<{
   max: number
@@ -25,10 +44,10 @@ export type WindowBudget = Readonly<{
 }>
 
 /**
- * The Window (§9.9): the first-parent history from the captured tip back
+ * The Window (§9.5): the first-parent history from the captured tip back
  * to the nearer of the `window/after` boundary and the size budget,
  * oldest first. An off-path or malformed boundary is a projection fault,
- * never a guessed one (§9.8). The size boundary lands only where §9.10
+ * never a guessed one (§9.4). The size boundary lands only where §9.6
  * permits: a cut that would show a result without its call moves back to
  * the call; an explicit boundary that splits the pair faults; an
  * irreducible suffix that cannot fit — one exchange or a whole
@@ -64,7 +83,7 @@ export const foldWindow = (
     oldestFirst = oldestFirst.filter((block) => !pair.has(block.id))
   }
 
-  // §9.10: an explicit boundary that splits a call/result pair faults.
+  // §9.6: an explicit boundary that splits a call/result pair faults.
   const visible = new Set<string>(oldestFirst.map((b) => b.id))
   for (const block of oldestFirst) {
     const call = resultCallOf(block)
@@ -75,7 +94,7 @@ export const foldWindow = (
 
   if (budget === undefined) return oldestFirst
 
-  // §9.10: the irreducible suffix — the trailing blocks every lawful
+  // §9.6: the irreducible suffix — the trailing blocks every lawful
   // window is forced to hold, because the tip is always visible and a
   // visible result forces its call with everything between them — must
   // fit the budget. Past it no cut exists: one oversized exchange or a
@@ -97,7 +116,7 @@ export const foldWindow = (
     throw fault("window_exchange_oversized", { size: forced, max: budget.max, blocks: irreducible.map((b) => b.id).reverse() })
   }
 
-  // §9.9: the size boundary trims oldest-first at message granularity.
+  // §9.5: the size boundary trims oldest-first at message granularity.
   let start = oldestFirst.length
   let used = 0
   while (start > 0) {
@@ -108,7 +127,7 @@ export const foldWindow = (
     start -= 1
   }
 
-  // §9.10: a cut that would show a result without its call moves back to
+  // §9.6: a cut that would show a result without its call moves back to
   // the call.
   let moved = true
   while (moved) {

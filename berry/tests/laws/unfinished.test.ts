@@ -42,12 +42,12 @@ const callPayload = (tool: string, input: JsonValue, targets: JsonValue): JsonVa
 test("§14.15 the reader collects the batch's unsettled tail in emission order and stops at the pass output", () => {
   const g = new Graph()
   const root = g.add(user("id"), [])
-  const older = g.add(callPayload("sys_bind", { key: "memory/old", value: 1 }, {}), [root.id], model)
-  const olderResult = g.add({ role: "tool_result", call: older.id, status: "ok", binding: { key: "memory/old", value: 1 } }, [older.id])
+  const older = g.add(callPayload("sys_store", { key: "memory/old", value: 1 }, {}), [root.id], model)
+  const olderResult = g.add({ role: "tool_result", call: older.id, status: "ok", store: { key: "memory/old", value: 1 } }, [older.id])
   const out = g.add(assistant("next pass"), [olderResult.id], model)
-  const call1 = g.add(callPayload("sys_bind", { key: "memory/a", value: 1 }, {}), [out.id], model)
-  const call2 = g.add(callPayload("sys_bind", { key: "memory/b", value: 2 }, {}), [call1.id], model)
-  const r1 = g.add({ role: "tool_result", call: call1.id, status: "ok", binding: { key: "memory/a", value: 1 } }, [call2.id, call1.id])
+  const call1 = g.add(callPayload("sys_store", { key: "memory/a", value: 1 }, {}), [out.id], model)
+  const call2 = g.add(callPayload("sys_store", { key: "memory/b", value: 2 }, {}), [call1.id], model)
+  const r1 = g.add({ role: "tool_result", call: call1.id, status: "ok", store: { key: "memory/a", value: 1 } }, [call2.id, call1.id])
 
   assert.deepEqual(unfinishedCalls(g.read, r1.id).map((b) => b.id), [call2.id])
   assert.deepEqual(unfinishedCalls(g.read, call2.id).map((b) => b.id), [call1.id, call2.id])
@@ -62,7 +62,7 @@ test("§6.7 close is one commit: terminal results chain from the tip, the status
     [root.id],
     model,
   )
-  const internal = g.add(callPayload("sys_bind", { key: "memory/a", value: 1 }, {}), [inert.id], model)
+  const internal = g.add(callPayload("sys_store", { key: "memory/a", value: 1 }, {}), [inert.id], model)
   const state = g.head(main, internal.id)
 
   const closure = closeWithTerminals(g.read, g.heads, state, cause)
@@ -90,13 +90,13 @@ test("§14.12 an unfinished Model-callee call cancels and its callee closes recu
   const prompt = g.add({ role: "system", parts: [{ kind: "text", text: "You echo." }] }, [])
   const call = g.add(callPayload("echo", { word: "hi" }, { implementation: prompt.id }), [root.id], model)
   const state = g.head(main, call.id)
-  const setupCall = g.add(callPayload("sys_bind", { key: "prefix/entry", address: { block: prompt.id } }, { address: prompt.id }), [call.id], branchProv)
+  const setupCall = g.add(callPayload("sys_store", { key: "prefix/entry", block: prompt.id }, { block: prompt.id }), [call.id], branchProv)
   const setupResult = g.add(
-    { role: "tool_result", call: setupCall.id, status: "ok", binding: { key: "prefix/entry", address: { block: prompt.id } } },
+    { role: "tool_result", call: setupCall.id, status: "ok", store: { key: "prefix/entry", block: prompt.id } },
     [setupCall.id, prompt.id],
     branchProv,
   )
-  const calleeCall = g.add(callPayload("sys_spawn", { address: prompt.id }, { address: prompt.id }), [setupResult.id], model)
+  const calleeCall = g.add(callPayload("sys_spawn", { block: prompt.id }, { block: prompt.id }), [setupResult.id], model)
   const callee = g.head(mintedHeadName("call", call.id), calleeCall.id)
 
   const closure = closeWithTerminals(g.read, g.heads, state, cause)
@@ -120,7 +120,7 @@ test("§11.13 the terminal table: a Computer-routed user call and a boundary sys
   const root = g.add(user("id"), [])
   const program = g.add({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
   const computerCall = g.add(callPayload("run", {}, { implementation: program.id }), [root.id], model)
-  const execCall = g.add(callPayload("sys_spawn", { address: program.id }, { address: program.id }), [computerCall.id], model)
+  const execCall = g.add(callPayload("sys_spawn", { block: program.id }, { block: program.id }), [computerCall.id], model)
 
   const t1 = terminalFor(g.read, g.heads, computerCall, cause)
   assert.ok(isJsonObject(t1.payload) && t1.payload["status"] === "indeterminate")
@@ -137,9 +137,9 @@ test("§14.15c only an internal systool resumes at restart", () => {
     assert.ok(m.role === "tool_call")
     return m
   }
-  assert.equal(resumesAtRestart(toolCall(admitted("sys_bind", {}))), true)
-  assert.equal(resumesAtRestart(toolCall(admitted("sys_send", { address: prompt.id }))), true)
-  assert.equal(resumesAtRestart(toolCall(admitted("sys_spawn", { address: prompt.id }))), false) // §14.15d
+  assert.equal(resumesAtRestart(toolCall(admitted("sys_store", {}))), true)
+  assert.equal(resumesAtRestart(toolCall(admitted("sys_send", { block: prompt.id }))), true)
+  assert.equal(resumesAtRestart(toolCall(admitted("sys_spawn", { block: prompt.id }))), false) // §14.15d
   assert.equal(resumesAtRestart(toolCall(admitted("echo", { implementation: prompt.id }))), false) // §11.13/§14.12
   const inert = decodeMessage({
     role: "tool_call",

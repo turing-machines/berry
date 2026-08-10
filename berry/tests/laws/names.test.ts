@@ -1,34 +1,31 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  bindingKeyFrom,
+  storeKeyFrom,
   blockTypeFrom,
   decodeProcessId,
   headNameFrom,
   isSystoolName,
-  keyNameFrom,
   processIdFor,
   processIdFrom,
-  refNameFrom,
   toolNameFrom,
 } from "../../core/names.ts"
 import { CODEC } from "../../core/codec.ts"
 import { isFault } from "../../core/fault.ts"
 
 test("§2.5 path names convert only through validating boundary constructors", () => {
-  assert.equal(refNameFrom("code/search"), "code/search")
+  assert.equal(storeKeyFrom("code/search"), "code/search")
   assert.equal(headNameFrom("agents/researcher-1"), "agents/researcher-1")
-  assert.equal(bindingKeyFrom("prefix/task"), "prefix/task")
-  assert.equal(keyNameFrom("identity"), "identity")
+  assert.equal(storeKeyFrom("prefix/task"), "prefix/task")
   for (const bad of ["", "/lead", "trail/", "a//b", "a b", "a:b"]) {
-    assert.throws(() => refNameFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "ref_name_invalid")
+    assert.throws(() => storeKeyFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "store_key_invalid")
   }
 })
 
 test("§14.1 tool names are flat and the sys_ namespace is recognizable", () => {
-  assert.equal(toolNameFrom("sys_read"), "sys_read")
+  assert.equal(toolNameFrom("sys_load"), "sys_load")
   assert.equal(toolNameFrom("search"), "search")
-  assert.ok(isSystoolName(toolNameFrom("sys_read")))
+  assert.ok(isSystoolName(toolNameFrom("sys_load")))
   assert.ok(!isSystoolName(toolNameFrom("search")))
   for (const bad of ["", "Search", "1tool", "a/b"]) {
     assert.throws(() => toolNameFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "tool_name_invalid")

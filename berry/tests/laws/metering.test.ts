@@ -40,8 +40,9 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   index,
   tool,
   inputDelta: JSON.stringify(input),
+  tokens: 0,
 })
-const end: ModelEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
   const blobs = new MemoryBlobs()
@@ -58,7 +59,7 @@ const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
     provenance,
     parents: [],
   })
-  await records.commit({ blocks: [root, input], applyRefs: [], headChanges: [Head.create(main, root.id, [input.id])] })
+  await records.commit({ blocks: [root, input], headChanges: [Head.create(main, root.id, [input.id])] })
   const step = new Step({
     records,
     blobs,
@@ -87,7 +88,7 @@ const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
 
 test("§17.5 identical consecutive calls collapse into the first carrying the count, stored on the record", async () => {
   const { step, trajectory } = await rig([
-    [call(0, "sys_read", { address: { block: `sha256:${"9".repeat(64)}` } }), call(1, "sys_read", { address: { block: `sha256:${"9".repeat(64)}` } }), end],
+    [call(0, "sys_load", { address: { block: `sha256:${"9".repeat(64)}` } }), call(1, "sys_load", { address: { block: `sha256:${"9".repeat(64)}` } }), end],
   ])
   await step.run(main)
   const calls = (await trajectory()).map((b) => decodeMessage(b.payload)).filter((m) => m.role === "tool_call")
@@ -104,7 +105,7 @@ test("§17.5 the ack states the collapse — the count derives from the call at 
   })
   const invoking = Block.create({
     type: MESSAGE_TYPE,
-    payload: { role: "tool_call", tool: "sys_read", input: {}, targets: { address: target.id }, repeated: 3 },
+    payload: { role: "tool_call", tool: "sys_load", input: {}, targets: { block: target.id }, repeated: 3 },
     provenance,
     parents: [target.id],
   })
@@ -117,7 +118,7 @@ test("§17.5 the ack states the collapse — the count derives from the call at 
 })
 
 test("§17.5 the codec keeps the count lawful: absent, or an integer of at least two", () => {
-  const base = { role: "tool_call", tool: "sys_read", input: {}, targets: {} }
+  const base = { role: "tool_call", tool: "sys_load", input: {}, targets: {} }
   assert.equal(decodeMessage({ ...base, repeated: 2 } as JsonValue).role, "tool_call")
   for (const bad of [1, 0, -2, 2.5, "2"]) {
     assert.throws(
@@ -131,9 +132,9 @@ test("§17.5 overflow lands as one inert record naming what it dropped, and its 
   const { step, trajectory } = await rig(
     [
       [
-        call(0, "sys_bind", { key: "memory/a", value: 1 }),
-        call(1, "sys_bind", { key: "memory/b", value: 2 }),
-        call(2, "sys_bind", { key: "memory/c", value: 3 }),
+        call(0, "sys_store", { key: "memory/a", value: 1 }),
+        call(1, "sys_store", { key: "memory/b", value: 2 }),
+        call(2, "sys_store", { key: "memory/c", value: 3 }),
         end,
       ],
     ],

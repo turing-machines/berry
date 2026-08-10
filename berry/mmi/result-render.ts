@@ -3,8 +3,8 @@ import { isJsonObject } from "../core/json.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
-import { bindingKeyFrom, isSystoolName } from "../core/names.ts"
-import { classifyKey } from "../core/binding-view.ts"
+import { isSystoolName, storeKeyFrom } from "../core/names.ts"
+import { classifyKey } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -111,7 +111,7 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
  * the enrichment simply stays silent, never throws over an ack. */
 const classifyOrInert = (key: string): ReturnType<typeof classifyKey> | undefined => {
   try {
-    return classifyKey(bindingKeyFrom(key))
+    return classifyKey(storeKeyFrom(key))
   } catch {
     return undefined
   }
@@ -266,7 +266,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     return value
   }
   if (!isJsonObject(value)) return value
-  if (field === "ref" || field === "enqueued") {
+  if (field === "enqueued") {
     const target = value["block"]
     if (typeof target === "string") {
       const nature = natureOf(read, target as BlockId)
@@ -274,18 +274,18 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     }
     return value
   }
-  if (field === "binding") {
+  if (field === "store") {
     let enriched = value
-    const address = value["address"]
-    if (isJsonObject(address) && typeof address["block"] === "string") {
-      const nature = natureOf(read, address["block"] as BlockId)
+    const block = value["block"]
+    if (typeof block === "string") {
+      const nature = natureOf(read, block as BlockId)
       if (nature !== undefined) enriched = { ...enriched, nature }
     }
     // §15.9: the ack states what the system will see — a live machine
-    // bound its tool lawfully, then narrated "running it via tools/…"
-    // while raw-launching the program: the echo never said the binding
+    // stored its tool lawfully, then narrated "running it via tools/…"
+    // while raw-launching the program: the echo never said the entry
     // became a callable tool. The reserved sys_* namespace never earns
-    // the claim (§14.1). One predicate: the §9.5 key classifier.
+    // the claim (§14.1). One predicate: the §8.5 key classifier.
     const key = value["key"]
     const keyClass = typeof key === "string" ? classifyOrInert(key) : undefined
     if (
@@ -293,7 +293,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
       keyClass.kind === "tool" &&
       !isSystoolName(keyClass.tool) &&
       isJsonObject(value["value"]) &&
-      address !== undefined
+      block !== undefined
     ) {
       enriched = {
         ...enriched,
@@ -324,20 +324,6 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
     for (const [field, value] of Object.entries(message.extension)) {
       enriched[field] = enrichAck(read, field, value as JsonValue, blobText)
     }
-    const binding = enriched["binding"]
-    if (isJsonObject(binding) && decoded?.role === "tool_call" && decoded.targets !== null) {
-      const pin = decoded.targets["address"]
-      const address = binding["address"]
-      if (pin !== undefined && isJsonObject(address) && typeof address["ref"] === "string") {
-        // §15.9 (this tape): a late-binding address names a movable Ref — the
-        // ack states what the name held when admission pinned it, so a
-        // tool wired to narration convicts at the bind, not at the next
-        // failed call. The pin is the fact; the Ref's later position is
-        // never claimed.
-        const nature = natureOf(read, pin)
-        enriched["binding"] = { ...binding, resolved: { block: pin, ...(nature === undefined ? {} : { nature }) } }
-      }
-    }
     if (typeof enriched["process"] === "string") {
       // §15.9/§11.12: the ack states the delivery contract AND the leash's
       // ending gesture. A live machine read a bare `process` ack, believed
@@ -347,7 +333,7 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
         "the success is the launch alone; records keep landing on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result"
     }
     if (typeof enriched["written"] === "number" && decoded?.role === "tool_call" && decoded.targets !== null) {
-      const source = decoded.targets["address"]
+      const source = decoded.targets["block"]
       if (source !== undefined) {
         // §15.9: the ack names what actually flowed — a live machine
         // piped a program its own source twice, and the bare byte count

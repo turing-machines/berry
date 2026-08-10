@@ -23,7 +23,7 @@ import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { ProcessManager } from "../../machine/process-manager.ts"
 import { COMPUTER_CAPABILITY, SystoolTable } from "../../machine/systool-table.ts"
-import { SYSTOOL_HANDLERS, machineBindPair } from "../../machine/systools.ts"
+import { SYSTOOL_HANDLERS, machineStorePair } from "../../machine/systools.ts"
 import { computerSystools } from "../../machine/computer-systools.ts"
 
 const utf8 = new TextEncoder()
@@ -54,8 +54,9 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   index,
   tool,
   inputDelta: JSON.stringify(input),
+  tokens: 0,
 })
-const end: ModelEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 class FakeProcess implements Process {
   readonly writes: Bytes[] = []
@@ -150,19 +151,19 @@ const rig = async (
   }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   const implementation = msg({ role: "user", parts: [{ kind: "text", text: "#!/bin/fake\nbody" }] })
-  await records.commit({ blocks: [root, implementation], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root, implementation], headChanges: [Head.create(main, root.id)] })
 
   const descriptor = { description: "run the fake program", input: { type: "object" }, ...(options.descriptor ?? {}) }
-  const pair = machineBindPair(
+  const pair = machineStorePair(
     root.id,
     "test-setup",
-    { key: "tools/run", value: descriptor, address: { block: implementation.id } },
-    { address: implementation.id },
-    { key: "tools/run", value: descriptor, address: { block: implementation.id } },
+    { key: "tools/run", value: descriptor, block: implementation.id },
+    { block: implementation.id },
+    { key: "tools/run", value: descriptor, block: implementation.id },
   )
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
-  await records.commit({ blocks: [pair.call, pair.result], applyRefs: [], headChanges: [new Head(state).advance(pair.tip, 0)] })
+  await records.commit({ blocks: [pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
 
   const computer = new FakeComputer()
   const woken: HeadName[] = []
@@ -188,7 +189,7 @@ const rig = async (
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
     const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
-    await records.commit({ blocks: [block], applyRefs: [], headChanges: [new Head(s).enqueue([block.id])] })
+    await records.commit({ blocks: [block], headChanges: [new Head(s).enqueue([block.id])] })
   }
   const lastResult = async () => {
     const at = await records.snapshot()

@@ -54,10 +54,10 @@ class ScriptedModel implements Model {
       if (pass.delayMs !== undefined) await sleepMs(pass.delayMs)
       if (signal.aborted) throw new Error("aborted")
       if (pass.forever === "reasoning") {
-        for (let volume = 1; ; volume += 1) {
+        for (let tokens = 1; ; tokens += 1) {
           await sleepMs(5)
           if (signal.aborted) throw new Error("aborted")
-          yield { kind: "reasoning", volume } as ModelEvent
+          yield { kind: "reasoning", tokens } as ModelEvent
         }
       }
       yield* pass.events ?? []
@@ -71,8 +71,9 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   index,
   tool,
   inputDelta: JSON.stringify(input),
+  tokens: 0,
 })
-const end: ModelEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 type RigOpts = Readonly<{
   handlers?: Readonly<{ [tool: string]: SystoolHandler }>
@@ -101,7 +102,6 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({
     blocks: [root],
-    applyRefs: [],
     headChanges: [Head.create(main, root.id), ...(opts?.worker === true ? [Head.create(worker, root.id)] : [])],
   })
   const sleeps: number[] = []
@@ -144,8 +144,8 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
   }
   const sendUser = async (t: string) => {
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
-    await records.commit({ blocks: [block], applyRefs: [], headChanges: [] })
-    await machine.send(main, { block: block.id })
+    await records.commit({ blocks: [block], headChanges: [] })
+    await machine.send(main, block.id)
     return block
   }
   return { records, blobs, machine, model, sleeps, state, sendUser, landedInputs }
@@ -229,7 +229,7 @@ test("§7.7 interrupt fires the running Step's signal and its cause lands throug
   await sendUser("start")
   await sleepMs(30) // the first pass is mid-generation
   const cause = msg({ role: "user", parts: [{ kind: "text", text: "changed my mind" }] })
-  await records.commit({ blocks: [cause], applyRefs: [], headChanges: [] })
+  await records.commit({ blocks: [cause], headChanges: [] })
   await machine.interrupt(main, cause.id)
   await machine.quiesce()
   const landed = await landedInputs()
@@ -245,11 +245,11 @@ test("§10.13 a compose fault is deterministic: no silent rung, teaching from th
   // shape today, but the record plane may carry it (import, old tape)
   const before = await state()
   const call = msg(
-    { role: "tool_call", tool: "sys_bind", input: { key: "window/after", value: "content" }, targets: {} },
+    { role: "tool_call", tool: "sys_store", input: { key: "window/after", value: "content" }, targets: {} },
     [before.tip],
   )
-  const result = msg({ role: "tool_result", call: call.id, status: "ok", binding: { key: "window/after", value: "content" } }, [call.id])
-  await records.commit({ blocks: [call, result], applyRefs: [], headChanges: [new Head(before).advance(result.id, 0)] })
+  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "window/after", value: "content" } }, [call.id])
+  await records.commit({ blocks: [call, result], headChanges: [new Head(before).advance(result.id, 0)] })
   const faults: string[] = []
   machine.observation.subscribe((notice) => {
     if (notice.kind === "fault") faults.push(notice.fault.code)
@@ -293,18 +293,18 @@ const payloads = async (records: MemoryRecords, head = main): Promise<readonly J
   return chain
 }
 
-test("§9.8 the write refuses an off-path window boundary — the projection wedge is unconstructible", async () => {
+test("§9.4 the write refuses an off-path window boundary — the projection wedge is unconstructible", async () => {
   // an arrival listing once handed a foreign trajectory's window/after
   // to a machine taught to re-emit what it reads; bound, every later
   // pass would fault BEFORE generation with no gesture left to mend it
   const stray = msg({ role: "user", parts: [{ kind: "text", text: "foreign" }] })
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] }) // the rig's own genesis block
   const { records, machine, sendUser } = await rig([
-    { events: [text("bounding"), call(0, "sys_bind", { key: "window/after", address: stray.id }), end] },
-    { events: [text("mending"), call(0, "sys_bind", { key: "window/after", address: root.id }), end] },
+    { events: [text("bounding"), call(0, "sys_store", { key: "window/after", address: stray.id }), end] },
+    { events: [text("mending"), call(0, "sys_store", { key: "window/after", address: root.id }), end] },
     { events: [text("rested"), end] },
   ])
-  await records.commit({ blocks: [stray], applyRefs: [], headChanges: [] })
+  await records.commit({ blocks: [stray], headChanges: [] })
   await sendUser("bound the window")
   await machine.quiesce()
   const chain = await payloads(records)
@@ -314,9 +314,9 @@ test("§9.8 the write refuses an off-path window boundary — the projection wed
   assert.ok(refused !== undefined && isJsonObject(refused["fault"]))
   assert.equal(refused["fault"]["code"], "window_after_off_path")
   // it never settled — the same bind to the head's own history lands
-  const settled = results.find((r) => r["status"] === "ok" && isJsonObject(r["binding"]) && r["binding"]["key"] === "window/after")
+  const settled = results.find((r) => r["status"] === "ok" && isJsonObject(r["store"]) && r["store"]["key"] === "window/after")
   assert.ok(settled !== undefined)
-  assert.deepEqual(settled["binding"], { key: "window/after", address: { block: root.id } })
+  assert.deepEqual(settled["store"], { key: "window/after", block: root.id })
 })
 
 const mediaPartsOf = (context: unknown): readonly JsonValue[] => {
@@ -335,8 +335,8 @@ test("§10.3/§10.5 the prepared input materializes media the adapter's model re
       parents: [],
     })
     const message = msg({ role: "user", parts: [{ kind: "text", text: "what is this?" }, { kind: "block", block: descriptor.id }] }, [descriptor.id])
-    await rigged.records.commit({ blocks: [descriptor, message], applyRefs: [], headChanges: [] })
-    await rigged.machine.send(main, { block: message.id })
+    await rigged.records.commit({ blocks: [descriptor, message], headChanges: [] })
+    await rigged.machine.send(main, message.id)
     await rigged.machine.quiesce()
   }
 
@@ -369,14 +369,14 @@ test("§10.3/§10.5 the continued sys_read of accepted binary bytes rides as med
   })
   const rigged = await rig(
     [
-      { events: [text("reading"), call(0, "sys_read", { address: descriptor.id }), end] },
+      { events: [text("reading"), call(0, "sys_load", { block: descriptor.id }), end] },
       { events: [text("looked at it"), end] },
     ],
     undefined,
     { modalities: ["image/*"] },
   )
   await rigged.blobs.put(bytes)
-  await rigged.records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] })
+  await rigged.records.commit({ blocks: [descriptor], headChanges: [] })
   await rigged.sendUser("look at the photo")
   await rigged.machine.quiesce()
   const continuation = rigged.model.contexts[1] as { window: readonly ({ media?: readonly JsonValue[] } & JsonValue)[] }
@@ -419,7 +419,7 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
   const running = new Promise<void>((resolve) => {
     entered = resolve
   })
-  const inner = SYSTOOL_HANDLERS["sys_bind"]
+  const inner = SYSTOOL_HANDLERS["sys_store"]
   assert.ok(inner !== undefined)
   const slow: SystoolHandler = async (ctx) => {
     entered()
@@ -431,15 +431,15 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
       {
         events: [
           text("two binds"),
-          call(0, "sys_bind", { key: "memory/a", value: 1 }),
-          call(1, "sys_bind", { key: "memory/b", value: 2 }),
+          call(0, "sys_store", { key: "memory/a", value: 1 }),
+          call(1, "sys_store", { key: "memory/b", value: 2 }),
           end,
         ],
       },
       { events: [text("acknowledged"), end] },
     ],
     undefined,
-    { handlers: { ...SYSTOOL_HANDLERS, sys_bind: slow } },
+    { handlers: { ...SYSTOOL_HANDLERS, sys_store: slow } },
   )
   await sendUser("go")
   await running // the settlement committed; the first barrier is executing
@@ -515,7 +515,7 @@ test("§7.5 a target that advanced between the handler's read and the commit los
           const s = (await base.snapshot()).head(worker)
           assert.ok(s !== undefined)
           const moved = msg({ role: "assistant", parts: [{ kind: "text", text: "worker moved" }] }, [s.tip])
-          await base.commit({ blocks: [moved], applyRefs: [], headChanges: [new Head(s).advance(moved.id, 0)] })
+          await base.commit({ blocks: [moved], headChanges: [new Head(s).advance(moved.id, 0)] })
         }
         await base.commit(change)
       },
@@ -574,7 +574,7 @@ test("§14.15 a settlement the store refuses settles as the call's own fault —
           raced = true
           const s = (await base.snapshot()).head(main)
           assert.ok(s !== undefined)
-          await base.commit({ blocks: [], applyRefs: [], headChanges: [Head.create(headNameFrom("workers/w"), s.tip)] })
+          await base.commit({ blocks: [], headChanges: [Head.create(headNameFrom("workers/w"), s.tip)] })
         }
         await base.commit(change)
       },
@@ -647,7 +647,7 @@ test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out 
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({
     records,
     blobs,
@@ -658,9 +658,9 @@ test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out 
     baseDelayMs: 60_000, // the real sleep: only the interrupt can end this test in time
   })
   const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [] })
+  await records.commit({ blocks: [input], headChanges: [] })
   const started = Date.now()
-  await machine.send(main, { block: input.id })
+  await machine.send(main, input.id)
   for (let i = 0; i < 500 && machine.observation.activityOf(main).phase !== "retrying"; i += 1) await sleepMs(2)
   assert.equal(machine.observation.activityOf(main).phase, "retrying") // the wire rung began its 60s delay
   await machine.interrupt(main)
@@ -683,7 +683,7 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
     commit: (change) => records.commit(change),
   }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({
     records: door,
     blobs,
@@ -696,8 +696,8 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   const notices: string[] = []
   machine.observation.subscribe((notice) => notices.push(notice.kind))
   const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [] })
-  await machine.send(main, { block: input.id })
+  await records.commit({ blocks: [input], headChanges: [] })
+  await machine.send(main, input.id)
   explode = true // the loop's next snapshot read rejects the whole loop
   await machine.quiesce()
   assert.ok(notices.includes("fault"))

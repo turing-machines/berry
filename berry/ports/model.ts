@@ -5,16 +5,26 @@ import type { ContentMessage, MessagePart, ToolCall, ToolResult } from "../core/
 /**
  * The Model port (§10). The port streams because text, audio, tool
  * fragments and media share no one response shape (§10.1), and `ModelEvent`
- * is the whole alphabet: text deltas, cumulative reasoning volume, call
- * fragments correlated by index, complete media units, and one terminal
- * `end` bearing the continuation carry or null. Faults are thrown, never
- * events. Adapters translate only between this shape and wire formats;
- * quirks stop there (§17.1), and the wire-to-record path transforms only
- * in the adapter's own declared absorber set (§10.17).
+ * is the whole alphabet: text deltas, cumulative reasoning and call-input
+ * token counts, call fragments correlated by index, complete media units,
+ * and one terminal `end` bearing the continuation carry and the
+ * provider-stated usage. Faults are thrown, never events. Adapters
+ * translate only between this shape and wire formats; quirks stop there
+ * (§17.1), and the wire-to-record path transforms only in the adapter's
+ * own declared absorber set (§10.17).
  */
 export type ModelRef = Readonly<{ provider: string; model: string }>
 
 export type ModelConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
+
+/**
+ * §10.10: the provider's own accounting of a pass — prompt tokens in,
+ * completion tokens out, the reasoning share when the provider details
+ * it. The one exact token truth this wire speaks; it arrives with the
+ * stream's final chunk, so every live count is the adapter's estimate
+ * and only `usage` is the provider's word.
+ */
+export type ModelUsage = Readonly<{ input: number; output: number; reasoning: number | null }>
 
 /** §10.5: the wire dialect's refusal of media it has no shape for —
  * minted by adapters before any request, matched by Machine's ladder as
@@ -22,12 +32,16 @@ export type ModelConfig = Readonly<{ model: ModelRef; params?: JsonValue }>
  * may import. */
 export const MODEL_MEDIA_UNSUPPORTED = "model_media_unsupported"
 
+/** `tokens` on `reasoning` and `call` is the pass-cumulative stream-side
+ * estimate, minted by the one estimator in the wire dialect — the chat
+ * wire streams no live counts (§10.10). Decode ignores it; the register
+ * mirrors it. */
 export type ModelEvent =
   | Readonly<{ kind: "text"; delta: string }>
-  | Readonly<{ kind: "reasoning"; volume: number }>
-  | Readonly<{ kind: "call"; index: number; tool: string; inputDelta: string }>
+  | Readonly<{ kind: "reasoning"; tokens: number }>
+  | Readonly<{ kind: "call"; index: number; tool: string; inputDelta: string; tokens: number }>
   | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
-  | Readonly<{ kind: "end"; carry: JsonValue | null }>
+  | Readonly<{ kind: "end"; carry: JsonValue | null; usage: ModelUsage | null }>
 
 /**
  * §10.3/§10.5: one materialized media unit — transient, never stored,

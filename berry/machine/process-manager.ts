@@ -164,7 +164,7 @@ export class ProcessManager {
         return
       }
       const made = await this.recordFor(call, id, delivery, boundary)
-      await this.parts.records.commit({ blocks: made.blocks, applyRefs: [], headChanges: [] })
+      await this.parts.records.commit({ blocks: made.blocks, headChanges: [] })
       units.push({ part: made.part, ...(made.path === undefined ? {} : { path: made.path }), parents: made.blocks.map((b) => b.id) })
       if (delivery.kind === "exit") resolveTerminal({ kind: "exit", code: delivery.code, signal: delivery.signal })
       if (delivery.kind === "lost") resolveTerminal({ kind: "lost" })
@@ -244,7 +244,7 @@ export class ProcessManager {
         // still lands as unattached evidence parented to its call, and
         // the orphaned process is asked to stop; nothing is silently
         // dropped and nothing delivers to a closed queue.
-        await this.parts.records.commit({ blocks: made.blocks, applyRefs: [], headChanges: [] })
+        await this.parts.records.commit({ blocks: made.blocks, headChanges: [] })
         this.logPort().warn("delivery to closed head", { process: id, head })
         if (delivery.kind === "frame") void this.sessions.get(id)?.stop(this.parts.graceMs ?? 2000)
         return

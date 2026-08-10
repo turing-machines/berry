@@ -82,13 +82,13 @@ const rig = async () => {
 
 test("§14.15c an internal systool resumes: the effect and its result commit once, never alone", async () => {
   const { records, root, state, tipMessage } = await rig()
-  const call = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
-  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  const call = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
+  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, call.id)] })
 
   const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   const { message } = await tipMessage()
   assert.ok(message.role === "tool_result" && message.status === "ok" && message.call === call.id)
-  assert.deepEqual(message.extension["binding"], { key: "memory/a", value: 1 })
+  assert.deepEqual(message.extension["store"], { key: "memory/a", value: 1 })
   assert.equal((await state()).status, "open")
   assert.equal(debt.continuation, true) // §16.5: the tip answers a Model-emitted call
 })
@@ -96,8 +96,8 @@ test("§14.15c an internal systool resumes: the effect and its result commit onc
 test("§14.15d a boundary systool terminalizes indeterminate — an uncertain effect is never replayed", async () => {
   const { records, root, tipMessage } = await rig()
   const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
-  const call = block({ role: "tool_call", tool: "sys_spawn", input: { address: program.id }, targets: { address: program.id } }, [root.id, program.id], model)
-  await records.commit({ blocks: [root, program, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { block: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
+  await records.commit({ blocks: [root, program, call], headChanges: [Head.create(main, call.id)] })
 
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   const { message } = await tipMessage()
@@ -112,7 +112,7 @@ test("§14.6 an inert call recovers with its exact recorded admission fault", as
     [root.id],
     model,
   )
-  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, call.id)] })
 
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   const { message } = await tipMessage()
@@ -122,17 +122,17 @@ test("§14.6 an inert call recovers with its exact recorded admission fault", as
 
 test("§16.5 boot schedules the continuation a crash stranded; machine-authored results schedule nothing", async () => {
   const { blobs, records, root, tipMessage } = await rig()
-  const call = block({ role: "tool_call", tool: "sys_read", input: { address: root.id }, targets: { address: root.id } }, [root.id], model)
+  const call = block({ role: "tool_call", tool: "sys_load", input: { block: root.id }, targets: { block: root.id } }, [root.id], model)
   const result = block(
     { role: "tool_result", call: call.id, status: "ok", parts: [{ kind: "block", block: root.id }] },
     [call.id, root.id],
   )
-  await records.commit({ blocks: [root, call, result], applyRefs: [], headChanges: [Head.create(main, result.id)] })
+  await records.commit({ blocks: [root, call, result], headChanges: [Head.create(main, result.id)] })
 
   const machine = new Machine({
     records,
     blobs,
-    model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null }]]),
+    model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null, usage: null }]]),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
@@ -146,9 +146,9 @@ test("§16.5 boot schedules the continuation a crash stranded; machine-authored 
 
 test("§13.3 a machine-authored result at the tip owes no continuation", async () => {
   const { records, root } = await rig()
-  const call = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id])
-  const result = block({ role: "tool_result", call: call.id, status: "ok", binding: { key: "memory/a", value: 1 } }, [call.id])
-  await records.commit({ blocks: [root, call, result], applyRefs: [], headChanges: [Head.create(main, result.id)] })
+  const call = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id])
+  const result = block({ role: "tool_result", call: call.id, status: "ok", store: { key: "memory/a", value: 1 } }, [call.id])
+  await records.commit({ blocks: [root, call, result], headChanges: [Head.create(main, result.id)] })
 
   const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   assert.equal(debt.continuation, false)
@@ -157,7 +157,7 @@ test("§13.3 a machine-authored result at the tip owes no continuation", async (
 test("§11.13 a session the record shows launched without a terminal receives one lost record, once", async () => {
   const { blobs, records, root, state } = await rig()
   const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\nsleep 999" }] }, [])
-  const call = block({ role: "tool_call", tool: "sys_spawn", input: { address: program.id }, targets: { address: program.id } }, [root.id, program.id], model)
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { block: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
   const id: ProcessId = processIdFor(main, call.id)
   const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
   const frame = Block.create({
@@ -166,8 +166,8 @@ test("§11.13 a session the record shows launched without a terminal receives on
     provenance: { kind: "process", data: null },
     parents: [call.id],
   })
-  await records.commit({ blocks: [root, program, call, result], applyRefs: [], headChanges: [Head.create(main, result.id)] })
-  await records.commit({ blocks: [frame], applyRefs: [], headChanges: [new Head(await state()).enqueue([frame.id])] })
+  await records.commit({ blocks: [root, program, call, result], headChanges: [Head.create(main, result.id)] })
+  await records.commit({ blocks: [frame], headChanges: [new Head(await state()).enqueue([frame.id])] })
 
   const woken: string[] = []
   const manager = new ProcessManager({ records, blobs, computer: new DeadComputer(), wake: (h) => woken.push(h) })
@@ -189,8 +189,8 @@ test("§11.13 a session the record shows launched without a terminal receives on
 test("§6.7 sys_close of another Head terminalizes its unfinished calls in the one closing commit", async () => {
   const { records, root, state } = await rig()
   const worker = headNameFrom("worker")
-  const workerCall = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/w", value: 1 }, targets: {} }, [root.id], model)
-  await records.commit({ blocks: [root, workerCall], applyRefs: [], headChanges: [Head.create(worker, workerCall.id)] })
+  const workerCall = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/w", value: 1 }, targets: {} }, [root.id], model)
+  await records.commit({ blocks: [root, workerCall], headChanges: [Head.create(worker, workerCall.id)] })
 
   const handler = SYSTOOL_HANDLERS["sys_close"]
   assert.ok(handler !== undefined)
@@ -201,11 +201,13 @@ test("§6.7 sys_close of another Head terminalizes its unfinished calls in the o
     message,
     ownHead: main,
     records,
+    block: () => undefined,
+    store: () => new Map(),
     signal: new AbortController().signal,
     hasActiveProcess: () => false,
   })
   assert.ok(!("indeterminate" in outcome))
-  await records.commit({ blocks: [...(outcome.extraBlocks ?? [])], applyRefs: [], headChanges: [...(outcome.headChanges ?? [])] })
+  await records.commit({ blocks: [...(outcome.extraBlocks ?? [])], headChanges: [...(outcome.headChanges ?? [])] })
 
   const closed = await state(worker)
   assert.equal(closed.status, "closed")
@@ -220,7 +222,7 @@ test("§6.7 sys_close of another Head terminalizes its unfinished calls in the o
 test("§6.7 a Head owning an active persistent ProcessSession cannot close", async () => {
   const { records, root } = await rig()
   const worker = headNameFrom("worker")
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(worker, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(worker, root.id)] })
   const handler = SYSTOOL_HANDLERS["sys_close"]
   assert.ok(handler !== undefined)
   const closeCall = block({ role: "tool_call", tool: "sys_close", input: { head: worker }, targets: {} }, [root.id], model)
@@ -231,6 +233,8 @@ test("§6.7 a Head owning an active persistent ProcessSession cannot close", asy
       message,
       ownHead: main,
       records,
+      block: () => undefined,
+      store: () => new Map(),
       signal: new AbortController().signal,
       hasActiveProcess: (head) => head === worker,
     }),
@@ -240,9 +244,9 @@ test("§6.7 a Head owning an active persistent ProcessSession cannot close", asy
 
 test("§6.7 a self-close commits its own success there and terminalizes only the batch's later calls", async () => {
   const { blobs, records, root, state } = await rig()
-  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const input = block({ role: "user", parts: [{ kind: "text", text: "wrap up" }] }, [])
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(await state()).enqueue([input.id])] })
+  await records.commit({ blocks: [input], headChanges: [new Head(await state()).enqueue([input.id])] })
 
   const { Step } = await import("../../machine/step.ts")
   const step = new Step({
@@ -250,9 +254,9 @@ test("§6.7 a self-close commits its own success there and terminalizes only the
     blobs,
     model: new FakeModel([
       [
-        { kind: "call", index: 0, tool: "sys_close", inputDelta: JSON.stringify({ head: main }) },
-        { kind: "call", index: 1, tool: "sys_bind", inputDelta: JSON.stringify({ key: "memory/late", value: 1 }) },
-        { kind: "end", carry: null },
+        { kind: "call", index: 0, tool: "sys_close", inputDelta: JSON.stringify({ head: main }), tokens: 0 },
+        { kind: "call", index: 1, tool: "sys_store", inputDelta: JSON.stringify({ key: "memory/late", value: 1 }), tokens: 0 },
+        { kind: "end", carry: null, usage: null },
       ],
     ]),
     config,
@@ -280,20 +284,20 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
   const { records, root, state, tipMessage } = await rig()
   const prompt = block({ role: "system", parts: [{ kind: "text", text: "You echo." }] }, [])
   const call = block({ role: "tool_call", tool: toolNameFrom("echo"), input: { word: "hi" }, targets: { implementation: prompt.id } }, [root.id, prompt.id], model)
-  await records.commit({ blocks: [root, prompt, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  await records.commit({ blocks: [root, prompt, call], headChanges: [Head.create(main, call.id)] })
   // the callee branched before the crash: its branch-setup pair is its base (§14.11)
   const { mintedHeadName } = await import("../../core/names.ts")
-  const { machineBindPair } = await import("../../machine/systools.ts")
+  const { machineStorePair } = await import("../../machine/systools.ts")
   const { BRANCH_OP } = await import("../../machine/unfinished.ts")
   const callee = mintedHeadName("call", call.id)
-  const pair = machineBindPair(
+  const pair = machineStorePair(
     call.id,
     BRANCH_OP,
-    { key: "prefix/entry", address: { block: prompt.id } },
-    { address: prompt.id },
-    { key: "prefix/entry", address: { block: prompt.id } },
+    { key: "prefix/entry", block: prompt.id },
+    { block: prompt.id },
+    { key: "prefix/entry", block: prompt.id },
   )
-  await records.commit({ blocks: [pair.call, pair.result], applyRefs: [], headChanges: [Head.create(callee, pair.tip)] })
+  await records.commit({ blocks: [pair.call, pair.result], headChanges: [Head.create(callee, pair.tip)] })
 
   const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   const { message } = await tipMessage()
@@ -305,13 +309,13 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
 test("§14.15 recovery recomposes a refused settlement as the call's fault — a name collision cannot brick boot", async () => {
   const { records, root, state, tipMessage } = await rig()
   const call = block(
-    { role: "tool_call", tool: "sys_run", input: { address: root.id, name: "workers/w" }, targets: { address: root.id } },
+    { role: "tool_call", tool: "sys_run", input: { address: root.id, name: "workers/w" }, targets: { block: root.id } },
     [root.id],
     model,
   )
-  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, call.id)] })
+  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, call.id)] })
   // a competing instance won the name before this head's resume
-  await records.commit({ blocks: [], applyRefs: [], headChanges: [Head.create(headNameFrom("workers/w"), root.id)] })
+  await records.commit({ blocks: [], headChanges: [Head.create(headNameFrom("workers/w"), root.id)] })
 
   const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main) // resolves BECAUSE the refusal recomposes, never rethrows
   const { message } = await tipMessage()
@@ -326,7 +330,7 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
   // the live §16.1 batch shape: the settlement chains all calls first —
   // the machine-minted overflow call last among them (§17 Priors 5) —
   // and the results chain above the last call
-  const modelCall = block({ role: "tool_call", tool: "sys_bind", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
+  const modelCall = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
   const overflowFault = { code: "pass_output_overflow", detail: { limit: 1, dropped: 1 } }
   const overflowCall = block(
     { role: "tool_call", tool: "dropped_tool", input: {}, targets: null, fault: overflowFault },
@@ -334,15 +338,15 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
     { kind: "machine", data: { op: "overflow" } },
   )
   const modelResult = block(
-    { role: "tool_result", call: modelCall.id, status: "ok", binding: { key: "memory/a", value: 1 } },
+    { role: "tool_result", call: modelCall.id, status: "ok", store: { key: "memory/a", value: 1 } },
     [overflowCall.id, modelCall.id],
   )
-  await records.commit({ blocks: [root, modelCall, overflowCall, modelResult], applyRefs: [], headChanges: [Head.create(main, modelResult.id)] })
+  await records.commit({ blocks: [root, modelCall, overflowCall, modelResult], headChanges: [Head.create(main, modelResult.id)] })
 
   const machine = new Machine({
     records,
     blobs,
-    model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null }]]),
+    model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null, usage: null }]]),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,

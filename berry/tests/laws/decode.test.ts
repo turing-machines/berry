@@ -8,48 +8,48 @@ const stream = (...events: readonly ModelEvent[]): AsyncIterable<ModelEvent> =>
     yield* events
   })()
 
-test("§17 decode is a fold: text accumulates, the carry surfaces, reasoning volume is monotone", async () => {
+test("§17 decode is a fold: text accumulates, the carry surfaces, the reasoning tick stays transient", async () => {
   const pass = await foldPass(
     stream(
-      { kind: "reasoning", volume: 10 },
+      { kind: "reasoning", tokens: 10 },
       { kind: "text", delta: "Hel" },
-      { kind: "reasoning", volume: 40 },
+      { kind: "reasoning", tokens: 40 },
       { kind: "text", delta: "lo" },
-      { kind: "end", carry: { plan: "opaque" } },
+      { kind: "end", carry: { plan: "opaque" }, usage: null },
     ),
   )
   assert.equal(pass.text, "Hello")
-  // reasoning stays transient (§10.10): the decoded pass carries no volume
+  // reasoning stays transient (§10.10): the decoded pass carries no token tick
   assert.deepEqual(pass.carry, { plan: "opaque" })
 })
 
 test("§17 call fragments assemble by index in first-seen order", async () => {
   const pass = await foldPass(
     stream(
-      { kind: "call", index: 0, tool: "sys_read", inputDelta: '{"address":' },
-      { kind: "call", index: 1, tool: "search", inputDelta: '{"q":"x"}' },
-      { kind: "call", index: 0, tool: "sys_read", inputDelta: '{"ref":"a"}}' },
-      { kind: "end", carry: null },
+      { kind: "call", index: 0, tool: "sys_load", inputDelta: '{"address":', tokens: 0 },
+      { kind: "call", index: 1, tool: "search", inputDelta: '{"q":"x"}', tokens: 0 },
+      { kind: "call", index: 0, tool: "sys_load", inputDelta: '{"ref":"a"}}', tokens: 0 },
+      { kind: "end", carry: null, usage: null },
     ),
   )
-  assert.deepEqual(pass.calls.map((c) => c.tool), ["sys_read", "search"])
+  assert.deepEqual(pass.calls.map((c) => c.tool), ["sys_load", "search"])
   assert.deepEqual(pass.calls[0]?.input, { address: { ref: "a" } })
   assert.deepEqual(pass.calls[1]?.input, { q: "x" })
 })
 
 test("§14.6 input that never parses stays the raw string — the pass survives", async () => {
-  const pass = await foldPass(stream({ kind: "call", index: 0, tool: "search", inputDelta: "not json {" }, { kind: "end", carry: null }))
+  const pass = await foldPass(stream({ kind: "call", index: 0, tool: "search", inputDelta: "not json {", tokens: 0 }, { kind: "end", carry: null, usage: null }))
   assert.equal(pass.calls[0]?.input, "not json {")
 })
 
 test("§17 Priors 5: identical consecutive calls collapse into the first carrying the count", async () => {
   const pass = await foldPass(
     stream(
-      { kind: "call", index: 0, tool: "search", inputDelta: '{"q":"same"}' },
-      { kind: "call", index: 1, tool: "search", inputDelta: '{"q":"same"}' },
-      { kind: "call", index: 2, tool: "search", inputDelta: '{"q":"same"}' },
-      { kind: "call", index: 3, tool: "search", inputDelta: '{"q":"other"}' },
-      { kind: "end", carry: null },
+      { kind: "call", index: 0, tool: "search", inputDelta: '{"q":"same"}', tokens: 0 },
+      { kind: "call", index: 1, tool: "search", inputDelta: '{"q":"same"}', tokens: 0 },
+      { kind: "call", index: 2, tool: "search", inputDelta: '{"q":"same"}', tokens: 0 },
+      { kind: "call", index: 3, tool: "search", inputDelta: '{"q":"other"}', tokens: 0 },
+      { kind: "end", carry: null, usage: null },
     ),
   )
   assert.deepEqual(pass.calls.map((c) => ({ tool: c.tool, repeated: c.repeated })), [
@@ -61,7 +61,7 @@ test("§17 Priors 5: identical consecutive calls collapse into the first carryin
 test("media units ride whole; an empty input reads as {}", async () => {
   const bytes = new TextEncoder().encode("png-ish")
   const pass = await foldPass(
-    stream({ kind: "media", mediaType: "image/png", bytes }, { kind: "call", index: 0, tool: "sys_close", inputDelta: "" }, { kind: "end", carry: null }),
+    stream({ kind: "media", mediaType: "image/png", bytes }, { kind: "call", index: 0, tool: "sys_close", inputDelta: "", tokens: 0 }, { kind: "end", carry: null, usage: null }),
   )
   assert.deepEqual(pass.media, [{ mediaType: "image/png", bytes }])
   assert.deepEqual(pass.calls[0]?.input, {})

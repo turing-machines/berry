@@ -1,175 +1,63 @@
 import { StatusBar } from "expo-status-bar"
-import { useCallback, useMemo, useRef, useState } from "react"
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Linking,
-  Platform,
-  Pressable,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from "react-native"
+import { Ionicons } from "@expo/vector-icons"
+import { useCallback, useMemo, useState } from "react"
+import { KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import { serverUrl } from "./src/server-url"
-import { useBerry } from "./src/use-berry"
-import { Composer } from "./src/composer"
-import { activityLabel, BubbleView, CardView, ProgressLine, TransientBubble } from "./src/rows"
-import { AttachmentViewer, entriesOfStaged, entriesOfViews, type GalleryEntry } from "./src/attachments"
+import { HeadSurface } from "./src/head-surface"
+import { SplitView, type PanelSide } from "./src/panel"
+import { Dock } from "./src/dock"
 
 /**
- * THE COMPOSITION, and nothing else: the header, the notice, the feed,
- * the composer, the one attachment viewer. What a row is lives in
- * feed.ts, how it draws in rows.tsx and attachments.tsx, what is true in
- * use-berry.ts. The one law kept HERE is the scroll's: only new content
- * chases the tail with animation.
+ * THE SHELL, and nothing else: the brand header, the root head's
+ * surface, and the side panel. Everything a head is on the glass lives
+ * in head-surface.tsx — one component for every head, `main` merely the
+ * instance the shell mounts. The panel (panel.tsx) is a generic dock,
+ * open on the right by default; its resident content (dock.tsx) is
+ * heads today, screens and other information tomorrow. The one piece of
+ * shared state the shell owns is WHICH head is docked — a chip tap
+ * anywhere toggles it; everything else lives inside each surface's own
+ * instance, so no head's send, stop or stream can touch another's.
  */
-export default function App() {
-  const berry = useBerry(serverUrl)
-  const scroll = useRef<ScrollView>(null)
-  const followsTail = useRef(true)
-  const [viewer, setViewer] = useState<Readonly<{ entries: readonly GalleryEntry[]; index: number }>>()
+const NO_OPEN_HEADS: ReadonlySet<string> = new Set()
 
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-    followsTail.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80
+export default function App() {
+  const [panelOpen, setPanelOpen] = useState(true)
+  const [side, setSide] = useState<PanelSide>("right")
+  const [docked, setDocked] = useState<string>()
+
+  const toggleHead = useCallback((head: string) => {
+    setDocked((current) => (current === head ? undefined : head))
+    setPanelOpen(true)
   }, [])
 
-  const openViewer = useCallback((entries: readonly GalleryEntry[], index: number) => setViewer({ entries, index }), [])
-
-  // The gallery entries derive from the feed once per page — the same one
-  // reading for user and assistant bubbles (SSOT lives in attachments.tsx).
-  const bytesUrl = berry.bytesUrl
-  const closureUrl = berry.closureUrl
-  const galleries = useMemo(() => {
-    const map = new Map<string, readonly GalleryEntry[]>()
-    for (const item of berry.items) {
-      if (item.kind === "bubble" && item.attachments !== undefined) {
-        map.set(item.id, entriesOfViews(item.attachments, bytesUrl, closureUrl))
-      }
-    }
-    return map
-  }, [berry.items, bytesUrl, closureUrl])
-
-  const showTransient = berry.transient !== ""
-  const showProgress = berry.busy && !showTransient
-
-  // §10.7: the pill states which state the head is in — a resting head,
-  // a working one and a stalled one must never look alike.
-  const stalled = !berry.busy && berry.activity.fault !== null
-  const pill = !berry.online ? "offline" : stalled ? "stalled" : berry.busy ? "working" : "resting"
+  const openHeads = useMemo(() => (docked === undefined ? NO_OPEN_HEADS : new Set([docked])), [docked])
 
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="dark" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
-          <View style={styles.titleBlock}>
-            <Text style={styles.titleBrand}>Berry</Text>
-            <Text style={styles.titleSub} numberOfLines={1}>
-              {berry.page === undefined ? "connecting" : `${berry.head} · ${berry.page.status}${berry.page.queued > 0 ? ` · ${berry.page.queued} queued` : ""}`}
-            </Text>
-          </View>
-          <View style={styles.pill}>
-            <View
-              style={[
-                styles.dot,
-                pill === "offline" && styles.dotOffline,
-                pill === "stalled" && styles.dotStalled,
-                pill === "working" && styles.dotWorking,
-                pill === "resting" && styles.dotOnline,
-              ]}
-            />
-            <Text style={styles.pillText}>{pill}</Text>
-          </View>
+          <Text style={styles.titleBrand}>Berry</Text>
+          {!panelOpen && (
+            <Pressable accessibilityLabel="open panel" onPress={() => setPanelOpen(true)} hitSlop={8}>
+              <Ionicons name="albums-outline" size={18} color="#5b6270" />
+            </Pressable>
+          )}
         </View>
       </View>
-
-      {berry.notice !== undefined && (
-        <Pressable style={styles.notice} onPress={berry.dismissNotice}>
-          <Text style={styles.noticeText} numberOfLines={2}>
-            {berry.notice}
-          </Text>
-        </Pressable>
-      )}
-
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView
-          ref={scroll}
-          style={styles.feed}
-          contentContainerStyle={styles.feedContent}
-          onScroll={onScroll}
-          scrollEventThrottle={64}
-          onContentSizeChange={() => {
-            if (followsTail.current) scroll.current?.scrollToEnd({ animated: true })
-          }}
+        <SplitView
+          side={side}
+          onSide={setSide}
+          open={panelOpen}
+          onClose={() => setPanelOpen(false)}
+          title={docked ?? "heads"}
+          panel={<Dock serverUrl={serverUrl} active={docked} onToggleHead={toggleHead} openHeads={openHeads} />}
         >
-          {berry.page === undefined ? (
-            <View style={styles.empty}>
-              <ActivityIndicator color="#1d6ef2" />
-              <Text style={styles.emptyText}>{berry.online ? "Loading the record" : "Connecting to berry"}</Text>
-            </View>
-          ) : berry.items.length === 0 && berry.pending.length === 0 && !showTransient && !showProgress ? (
-            <View style={styles.empty}>
-              <Text style={styles.emptyText}>No messages yet — say hello.</Text>
-            </View>
-          ) : (
-            <>
-              {berry.items.map((item) => {
-                if (item.kind === "bubble") {
-                  const entries = galleries.get(item.id)
-                  return (
-                    <BubbleView
-                      key={item.id}
-                      item={item}
-                      attachments={entries}
-                      onOpenAttachment={entries === undefined ? undefined : (index) => openViewer(entries, index)}
-                    />
-                  )
-                }
-                return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(berry.closureUrl([item.id]))} />
-              })}
-              {berry.pending.map((input) => {
-                const entries = input.attachments.length === 0 ? undefined : entriesOfStaged(input.attachments)
-                return (
-                  <BubbleView
-                    key={input.id}
-                    item={{ kind: "bubble", id: input.id, side: "user", text: input.text }}
-                    isPending
-                    attachments={entries}
-                    onOpenAttachment={entries === undefined ? undefined : (index) => openViewer(entries, index)}
-                  />
-                )
-              })}
-            </>
-          )}
-          {showTransient && <TransientBubble text={berry.transient} />}
-          {showProgress && <ProgressLine label={activityLabel(berry.activity, berry.pending.length > 0)} />}
-        </ScrollView>
-
-        <Composer
-          ready={berry.online}
-          closed={berry.closed}
-          busy={berry.busy}
-          stopping={berry.stopping}
-          onSend={berry.send}
-          onStop={() => void berry.stop()}
-          upload={berry.upload}
-        />
+          <HeadSurface serverUrl={serverUrl} head="main" onToggleHead={toggleHead} openHeads={openHeads} />
+        </SplitView>
       </KeyboardAvoidingView>
-
-      {viewer !== undefined && (
-        <AttachmentViewer
-          entries={viewer.entries}
-          index={viewer.index}
-          onClose={() => setViewer(undefined)}
-          onIndex={(index) => setViewer({ entries: viewer.entries, index })}
-        />
-      )}
     </SafeAreaView>
   )
 }
@@ -179,45 +67,14 @@ const styles = StyleSheet.create({
   header: { backgroundColor: "#ffffff", borderBottomWidth: 1, borderBottomColor: "#e3e7ee" },
   headerInner: {
     width: "100%",
-    maxWidth: 760,
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
-  titleBlock: { flex: 1, gap: 1 },
   titleBrand: { fontSize: 16, fontWeight: "700", color: "#1d6ef2" },
-  titleSub: { fontSize: 12, color: "#8a8f99" },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "#eef1f5",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  dotOnline: { backgroundColor: "#2fa36b" },
-  dotOffline: { backgroundColor: "#c94f3f" },
-  dotWorking: { backgroundColor: "#1d6ef2" },
-  dotStalled: { backgroundColor: "#d9822b" },
-  pillText: { fontSize: 12, color: "#5b6270" },
-  notice: { backgroundColor: "#fbeae7", borderBottomWidth: 1, borderBottomColor: "#eed4cf" },
-  noticeText: {
-    width: "100%",
-    maxWidth: 760,
-    alignSelf: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    color: "#a13a2c",
-    fontSize: 13,
-  },
   body: { flex: 1 },
-  feed: { flex: 1 },
-  feedContent: { width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 },
-  empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
-  emptyText: { color: "#8a8f99", fontSize: 14 },
 })

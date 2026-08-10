@@ -52,3 +52,13 @@ test("§17.2 the app↔server wire contract is self-contained — zero imports, 
   const source = readFileSync(new URL("../../server/wire.ts", import.meta.url).pathname, "utf8")
   assert.equal(importSpecifiers(source).length, 0)
 })
+
+test("§17.2 wire's mirrored vocabulary matches its minting homes — zero-import means drift is caught here", async () => {
+  const wire = await import("../../server/wire.ts")
+  const block = await import("../../core/block.ts")
+  const table = await import("../../machine/systool-table.ts")
+  assert.equal(wire.BLOCK_MESSAGE, block.MESSAGE_TYPE)
+  assert.equal(wire.BLOCK_BLOB, block.BLOB_TYPE)
+  assert.equal(wire.BLOCK_PROCESS, block.PROCESS_TYPE)
+  assert.equal(wire.SYSTOOL_RUN, table.SYS_RUN)
+})

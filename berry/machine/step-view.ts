@@ -2,11 +2,15 @@ import { fault } from "../core/fault.ts"
 import type { FaultError } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import type { HeadName, RefName } from "../core/names.ts"
+import type { HeadName, StoreKey } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
-import type { BlockAddress } from "../core/address.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
+import type { StoreEntry, StoreView } from "../core/store.ts"
 import { natureOf } from "../mmi/result-render.ts"
+
+/** §8.3: the one code a set round may retry — a key can be stored by
+ * another call of the same output; nothing else resolves by waiting. */
+export const KEY_UNKNOWN = "key_unknown"
 
 /** §17 Priors 3/4: an unknown digest within two hex characters of
  * exactly one known block is a copy typo, answerable from the machine's
@@ -51,34 +55,50 @@ export type HeadInView =
   | Readonly<{ kind: "reserved" }>
 
 /**
- * StepView (§8.2): the captured RecordSnapshot plus this Step's settled
- * facts, earlier blocks of the current commit, and the narrow predictions
- * defined by call admission — a `sys_ref` overlay and `sys_run` reserved
+ * StepView (§8.2): the captured RecordSnapshot with the head's folded
+ * StoreView, plus this Step's settled facts, earlier blocks of the
+ * current commit, and the narrow predictions defined by call admission
+ * — a `sys_store` overlay and `sys_run` reserved
  * Heads. Predictions hold identities only and are replaced only by their
  * matching committed effects; unrelated commits never enter the view.
  * Each Step captures one snapshot, and calls settle in emission order
  * extending only that view (§8.3) — the object is an ephemeral composer
  * companion, discarded with its Step.
  */
+/** A predicted or settled key entry as admission sees it — the block
+ * pin and/or the inline value; null predicts a clear. */
+export type KeyPrediction = Readonly<{ block?: BlockId; value?: unknown }> | null
+
 export class StepView {
   private readonly snapshot: RecordSnapshot
+  private readonly store: StoreView
   private readonly pending = new Map<string, Block>()
-  private readonly refOverlay = new Map<RefName, BlockId | null>()
+  private readonly keyOverlay = new Map<StoreKey, KeyPrediction>()
   private readonly reservedHeads = new Set<HeadName>()
-  /** §8.2/§14.7: which admitted call made each standing prediction. */
-  private readonly refPredictor = new Map<RefName, BlockId>()
-  private readonly headPredictor = new Map<HeadName, BlockId>()
-  /** Predictions of the call currently under admission — bound to its
-   * BlockId once it mints, rolled back if it ends inert. */
-  private unattributed: (
-    | Readonly<{ kind: "ref"; name: RefName; prior: BlockId | null | undefined }>
-    | Readonly<{ kind: "head"; name: HeadName }>
-  )[] = []
-  /** The predictors the current admission resolved through. */
-  private readonly consumed = new Set<BlockId>()
+  /** §8.2/§14.7: which admission made each standing prediction — keyed by
+   * the call's EMISSION INDEX, the machine's own positional identity,
+   * because §8.3 set admission resolves before any call block mints and
+   * a BlockId therefore cannot exist yet. Settlement maps an index back
+   * to the minted block when it names a barrier. */
+  private readonly keyPredictor = new Map<StoreKey, number>()
+  private readonly headPredictor = new Map<HeadName, number>()
+  /** What each admission installed, for the exact undo when it ends
+   * inert or re-admits (§8.3): overlay priors restore, predictor and
+   * reservation entries it owns delete. */
+  private readonly installed = new Map<
+    number,
+    (
+      | Readonly<{ kind: "key"; key: StoreKey; prior: KeyPrediction | undefined; priorBy: number | undefined }>
+      | Readonly<{ kind: "head"; name: HeadName }>
+    )[]
+  >()
+  /** The admission currently open, and the predictors it resolved through. */
+  private at = 0
+  private readonly consumed = new Set<number>()
 
-  constructor(snapshot: RecordSnapshot) {
+  constructor(snapshot: RecordSnapshot, store: StoreView = new Map()) {
     this.snapshot = snapshot
+    this.store = store
   }
 
   block(id: BlockId): Block | undefined {
@@ -90,54 +110,59 @@ export class StepView {
     this.pending.set(block.id, block)
   }
 
-  /** §14.7: a valid `sys_ref` extends the speculative overlay so later
-   * same-output calls resolve; null predicts a clear. */
-  overlayRef(name: RefName, block: BlockId | null): void {
-    this.unattributed.push({ kind: "ref", name, prior: this.refOverlay.get(name) })
-    this.refOverlay.set(name, block)
+  /** §14.7: a valid `sys_store` extends the speculative overlay so other
+   * same-output calls resolve; null predicts a clear. The prediction
+   * attributes to the open admission's index at once. */
+  overlayKey(key: StoreKey, prediction: KeyPrediction): void {
+    this.log({ kind: "key", key, prior: this.keyOverlay.get(key), priorBy: this.keyPredictor.get(key) })
+    this.keyOverlay.set(key, prediction)
+    this.keyPredictor.set(key, this.at)
   }
 
-  /** §14.7: an admitted `sys_run` reserves its predicted Head. */
+  /** §14.7: an admitted `sys_run` reserves its predicted Head, attributed
+   * to the open admission's index. */
   reserveHead(name: HeadName): void {
-    this.unattributed.push({ kind: "head", name })
+    this.log({ kind: "head", name })
     this.reservedHeads.add(name)
+    this.headPredictor.set(name, this.at)
   }
 
-  /** §14.7: the just-minted call owns the predictions its admission made,
-   * so a later same-output resolution can name its barrier. */
-  attributePredictions(call: BlockId): void {
-    for (const prediction of this.unattributed) {
-      if (prediction.kind === "ref") this.refPredictor.set(prediction.name, call)
-      else this.headPredictor.set(prediction.name, call)
-    }
-    this.unattributed = []
-  }
-
-  /** §14.7/§8.2: an inert call predicts nothing — its speculative entries
-   * roll back, so no dependent can resolve through a barrier that will
-   * never run. */
-  discardPredictions(): void {
-    for (const prediction of this.unattributed) {
-      if (prediction.kind === "ref") {
-        if (prediction.prior === undefined) this.refOverlay.delete(prediction.name)
-        else this.refOverlay.set(prediction.name, prediction.prior)
+  /** §14.7/§8.2/§8.3: an inert or re-admitting call predicts nothing —
+   * exactly what its admission installed rolls back, so no dependent can
+   * resolve through a barrier that will never run. */
+  discardAdmission(at: number): void {
+    for (const prediction of this.installed.get(at) ?? []) {
+      if (prediction.kind === "key") {
+        if (prediction.prior === undefined) this.keyOverlay.delete(prediction.key)
+        else this.keyOverlay.set(prediction.key, prediction.prior)
+        if (prediction.priorBy === undefined) this.keyPredictor.delete(prediction.key)
+        else this.keyPredictor.set(prediction.key, prediction.priorBy)
       } else {
         this.reservedHeads.delete(prediction.name)
         this.headPredictor.delete(prediction.name)
       }
     }
-    this.unattributed = []
+    this.installed.delete(at)
   }
 
-  /** One admission's dependency scope opens here and reads below. */
-  beginAdmission(): void {
+  /** One admission's scope: its emission index for attribution, and a
+   * fresh dependency read. */
+  beginAdmission(at: number): void {
+    this.at = at
     this.consumed.clear()
   }
 
-  /** §14.7: the same-output barriers this admission resolved through — a
-   * failed one terminalizes the dependent without execution. */
-  consumedBarriers(): readonly BlockId[] {
+  /** §14.7: the same-output barriers this admission resolved through, as
+   * emission indexes — a failed one terminalizes the dependent without
+   * execution. */
+  consumedBarriers(): readonly number[] {
     return [...this.consumed]
+  }
+
+  private log(entry: NonNullable<ReturnType<StepView["installed"]["get"]>>[number]): void {
+    const entries = this.installed.get(this.at)
+    if (entries === undefined) this.installed.set(this.at, [entry])
+    else entries.push(entry)
   }
 
   headFor(name: HeadName): HeadInView | undefined {
@@ -149,38 +174,40 @@ export class StepView {
     return { kind: "reserved" }
   }
 
-  /** Resolve one address in this view (§8.1-2): a pin must exist, a ref
-   * follows the overlay first and committed RefState beneath it. Both
-   * refusals teach the mending act (§17 Priors 3): a near-miss digest
-   * names the nearest known block, a dangling name names the gesture
-   * that creates it. */
-  resolveAddress(address: BlockAddress): BlockId {
-    if ("block" in address) {
-      if (this.block(address.block) === undefined) {
-        throw unknownBlockFault((id) => this.block(id), this.knownIds(), address.block)
-      }
-      return address.block
+  /** A pinned block must exist in the view; the near-miss teaching
+   * (§17 Priors 3/4) answers a copy typo from the machine's own
+   * knowledge. */
+  resolveBlock(id: BlockId): BlockId {
+    if (this.block(id) === undefined) {
+      throw unknownBlockFault((read) => this.block(read), this.knownIds(), id)
     }
-    const overlaid = this.refOverlay.get(address.ref)
+    return id
+  }
+
+  /** Resolve one key in this view (§8.1-2): the overlay first, the
+   * head's folded store beneath it. Both refusals teach the mending act
+   * (§17 Priors 3): a dangling key names the gesture that stores it. */
+  resolveKey(key: StoreKey): Readonly<{ block?: BlockId; value?: unknown }> {
+    const overlaid = this.keyOverlay.get(key)
     if (overlaid !== undefined) {
       if (overlaid === null) {
-        throw fault("ref_unresolved", {
-          ref: address.ref,
-          mend: "this output cleared the name earlier — re-ref it or address the block by digest",
+        throw fault(KEY_UNKNOWN, {
+          key,
+          mend: "this output cleared the key — store it again, or load another",
         }) // predicted clear
       }
-      const by = this.refPredictor.get(address.ref)
+      const by = this.keyPredictor.get(key)
       if (by !== undefined) this.consumed.add(by) // §14.7: the resolution rode a prediction
       return overlaid
     }
-    const committed = this.snapshot.ref(address.ref)
+    const committed: StoreEntry | undefined = this.store.get(key)
     if (committed === undefined) {
-      throw fault("ref_unresolved", {
-        ref: address.ref,
-        mend: `nothing is named "${address.ref}" yet — sys_ref(name: "${address.ref}", address: "sha256:<digest>"; address omitted names this pass's assistant text) creates it; emitting that sys_ref before the dependent call in one output is enough (§8.3), then re-send this call`,
+      throw fault(KEY_UNKNOWN, {
+        key,
+        mend: `nothing is stored under "${key}" — write or load the content, then sys_store(key: "${key}"); a sys_store anywhere in the same output is enough (§8.3), else re-send this call after it`,
       })
     }
-    return committed.block
+    return { ...(committed.block === undefined ? {} : { block: committed.block }), ...(committed.value === undefined ? {} : { value: committed.value }) }
   }
 
   private *knownIds(): Generator<BlockId> {

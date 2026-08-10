@@ -97,7 +97,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) =
     provenance,
     parents: [root.id],
   })
-  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
   const woken: HeadName[] = []
   const computer = new FakeComputer()
   const manager = new ProcessManager({
@@ -242,7 +242,7 @@ test("§6.7/§14.12 delivery to a closed head lands as unattached evidence and a
   // the owner closes under the live session
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
-  await records.commit({ blocks: [], applyRefs: [], headChanges: [new Head(state).advance(state.tip, 0, [], true)] })
+  await records.commit({ blocks: [], headChanges: [new Head(state).advance(state.tip, 0, [], true)] })
   computer.process.emit({ kind: "stdout", bytes: utf8.encode("orphan frame\n") })
   // the frame's record still commits — evidence parented to its call, no enqueue
   await until(async () =>
@@ -300,7 +300,7 @@ test("§11.12 the detach flip serializes with the sink: a unit mid-commit at the
     provenance,
     parents: [root.id],
   })
-  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
   const computer = new FakeComputer()
   const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
   const run = await manager.launchBounded(main, call.id, utf8.encode("#!x"))
@@ -354,7 +354,7 @@ test("§11.9 fence congestion never marks a live session lost: the delivery retr
     provenance,
     parents: [root.id],
   })
-  await records.commit({ blocks: [root, call], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
   const computer = new FakeComputer()
   const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
   await manager.launch(main, call.id, utf8.encode("#!x"), [])

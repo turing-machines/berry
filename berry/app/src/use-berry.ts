@@ -12,7 +12,7 @@ import type { StagedAttachment } from "./attachments"
  * Without EventSource the seam degrades to polling; the truth source
  * never changes.
  */
-const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0, fault: null, retryDelayMs: null }
+const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningTokens: 0, callTokens: 0, usage: null, fault: null, retryDelayMs: null }
 
 export type PendingInput = Readonly<{ id: string; text: string; attachments: readonly StagedAttachment[] }>
 

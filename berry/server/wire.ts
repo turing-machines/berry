@@ -25,6 +25,11 @@ export const BLOCK_MESSAGE = "message"
 export const BLOCK_BLOB = "blob"
 export const BLOCK_PROCESS = "process"
 
+/** §13.3: the one head-minting gesture — a settled `sys_run` call is the
+ * record's own evidence a head exists, and the glass folds it into the
+ * spawned head's chip. */
+export const SYSTOOL_RUN = "sys_run"
+
 /** §3.5: the message part kinds. */
 export const PART_TEXT = "text"
 export const PART_JSON = "json"
@@ -41,8 +46,11 @@ export type BlockView = Readonly<{
 /** GET /block — the full envelope, parents included. */
 export type BlockEnvelopeView = BlockView & Readonly<{ parents: readonly string[] }>
 
-/** GET /record — the head's first-parent chain plus every block the
- * chain references (landings resolve through `referenced`). */
+/** GET /record — the head's VISIBLE trajectory: its first-parent
+ * history back to the exclusive `window/after` boundary (§9.4, the same
+ * derivation composition uses — a spawned head never shows its
+ * spawner's past as its own), plus every block the visible chain
+ * references (landings resolve through `referenced`). */
 export type RecordPage = Readonly<{
   head: string
   status: string
@@ -58,6 +66,10 @@ export type HeadsPage = Readonly<{ heads: readonly HeadEntry[] }>
 /** §10.7: the activity phases the register speaks. */
 export type ActivityPhase = "generating" | "reasoning" | "tool" | "retrying" | "idle"
 
+/** §10.10: the provider's stated token usage for a pass — prompt tokens
+ * in, completion tokens out, the reasoning share when detailed. */
+export type Usage = Readonly<{ input: number; output: number; reasoning: number | null }>
+
 /** GET /activity — the machine's runtime activity register (§10.7): the
  * SSOT the surface mirrors, never derived from event history alone. A
  * `state` notice restates it whole, sans the streaming text — the
@@ -65,8 +77,11 @@ export type ActivityPhase = "generating" | "reasoning" | "tool" | "retrying" | "
 export type ActivityState = Readonly<{
   busy: boolean
   phase: ActivityPhase
-  reasoningVolume: number
-  callBytes: number
+  /** §10.10: live progress in tokens — the stream-side estimate; `usage`
+   * below is the provider's own word once the pass ends. */
+  reasoningTokens: number
+  callTokens: number
+  usage: Usage | null
   /** §10.13: the runtime fault still governing the head — what a
    * retrying pass climbs from, or model_stalled on a rested head. */
   fault: Fault | null

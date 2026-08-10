@@ -115,14 +115,14 @@ test("§18.3/§18.5 the record speaks once at machine.step — a settlement rend
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [root, input], applyRefs: [], headChanges: [Head.create(main, root.id, [input.id])] })
+  await records.commit({ blocks: [root, input], headChanges: [Head.create(main, root.id, [input.id])] })
 
   const { hub, lines } = capture({ levels: "debug", format: "json" })
   const model: Model = {
     generate(): AsyncIterable<ModelEvent> {
       return (async function* () {
         yield { kind: "text", delta: "hi" } as ModelEvent
-        yield { kind: "end", carry: null } as ModelEvent
+        yield { kind: "end", carry: null, usage: null } as ModelEvent
       })()
     },
   }

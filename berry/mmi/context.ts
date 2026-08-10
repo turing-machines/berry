@@ -9,9 +9,8 @@ import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { MessagePart } from "../core/message.ts"
-import type { BlockAddress } from "../core/address.ts"
-import type { BindingView } from "../core/binding-view.ts"
-import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import type { StoreView } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder, PREFIX_ENTRY_KEY } from "../core/store.ts"
 import type { ProjectedTool } from "../core/contracts.ts"
 import { projectParts } from "./result-render.ts"
 import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/model.ts"
@@ -41,7 +40,6 @@ export const composeBrief = (question: "input" | "results"): string => {
 }
 
 export type PrefixSources = Readonly<{
-  resolve: (address: BlockAddress) => BlockId
   block: (id: BlockId) => Block | undefined
   /** Machine loads selected bytes before composition (§10.4); a missing
    * or mismatched blob faults before any provider call. */
@@ -49,7 +47,7 @@ export type PrefixSources = Readonly<{
 }>
 
 /**
- * Prefix projection (§9.6): accepts addressed `system`, `user` or
+ * Prefix projection (§9.2): accepts addressed `system`, `user` or
  * `assistant` messages — ordered parts as system entries — a blob
  * whose bytes decode as UTF-8 text as one system entry, and an inline
  * bound value as one system entry (a string verbatim, other JSON as its
@@ -57,29 +55,37 @@ export type PrefixSources = Readonly<{
  * binding standing text inline means exactly that; any other blob
  * faults; `tool_call` and `tool_result` never project. The projection is
  * a consequence of the binding, never a rewrite of the source block.
- * Order is canonical key byte order (§9.7).
+ * Order is canonical key byte order (§9.3).
  */
-export const projectPrefix = (view: BindingView, sources: PrefixSources): readonly MessagePart[] => {
+export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly MessagePart[] => {
   const entries: MessagePart[] = []
-  for (const binding of inCanonicalKeyOrder(view)) {
-    if (classifyKey(binding.key).kind !== "prefix") continue
-    if (binding.address === undefined) {
+  // §9.3/§10.9: canonical key order, with the head's OWN entry standing
+  // LAST — closest to the conversation. The entry is the head's standing
+  // prompt (§13.3); alphabetical order buried a spawned head's persona
+  // under fifteen thousand characters of inherited machine law on a
+  // live trajectory, and the head answered as the manual instead of as
+  // itself. Order within each group stays canonical byte order.
+  const ordered = [...inCanonicalKeyOrder(view)].sort(
+    (a, b) => Number(a.key === PREFIX_ENTRY_KEY) - Number(b.key === PREFIX_ENTRY_KEY),
+  )
+  for (const entry of ordered) {
+    if (classifyKey(entry.key).kind !== "prefix") continue
+    if (entry.block === undefined) {
       // §2.3: an inline value textualizes through the one canonical
       // codec — the same text seed reconciliation compares, so equality
       // and projection speak one encoding.
       entries.push({
         kind: "text",
-        text: typeof binding.value === "string" ? binding.value : CODEC.text(binding.value ?? null),
+        text: typeof entry.value === "string" ? entry.value : CODEC.text(entry.value ?? null),
       })
       continue
     }
-    const id = sources.resolve(binding.address)
-    const block = sources.block(id)
-    if (block === undefined) throw fault("block_unknown", { block: id })
+    const block = sources.block(entry.block)
+    if (block === undefined) throw fault("block_unknown", { block: entry.block })
     if (block.type === MESSAGE_TYPE) {
       const message = decodeMessage(block.payload)
       if (message.role === "tool_call" || message.role === "tool_result") {
-        throw fault("prefix_entry_invalid", { key: binding.key, observed: message.role, expected: "system|user|assistant" })
+        throw fault("prefix_entry_invalid", { key: entry.key, observed: message.role, expected: "system|user|assistant" })
       }
       // §10.2: stored parts carry pins only — a block part projects as
       // its canonical structured view, never a bare bracketed id on the
@@ -91,15 +97,18 @@ export const projectPrefix = (view: BindingView, sources: PrefixSources): readon
       const record = decodeBlobRecord(block.payload)
       const text = sources.blobText(record.blob)
       if (text === undefined) {
-        throw fault("prefix_blob_not_text", { key: binding.key, blob: record.blob, mediaType: record.mediaType })
+        throw fault("prefix_blob_not_text", { key: entry.key, blob: record.blob, mediaType: record.mediaType })
       }
       entries.push({ kind: "text", text })
       continue
     }
-    throw fault("prefix_entry_invalid", { key: binding.key, observed: block.type, expected: "message or blob" })
+    throw fault("prefix_entry_invalid", { key: entry.key, observed: block.type, expected: "message or blob" })
   }
   return entries
 }
+
+/** §10.9: one line of the STORE region — a free key and its nature. */
+export type StoreListing = Readonly<{ key: string; nature: JsonValue }>
 
 /** A surface's own statement of what it is and can render (§10.8) —
  * scrubbed and capped by Machine, asserted on nobody's behalf. */
@@ -119,6 +128,11 @@ const renderTool = (projected: ProjectedTool): ToolDeclaration => {
 
 export type ContextInputs = Readonly<{
   prefix: readonly MessagePart[]
+  /** §10.9: the STORE region — every standing free key with its nature,
+   * canonical order. The head's own memory index is invisible state and
+   * invisible state must be stated where the model looks: without it a
+   * model burns calls re-discovering what it already holds. */
+  store?: readonly StoreListing[]
   surfaces: readonly SurfaceStatement[]
   window: readonly WindowMessage[]
   brief: string
@@ -138,6 +152,10 @@ export type ContextInputs = Readonly<{
  */
 export const composeContext = (inputs: ContextInputs): ModelContext => {
   const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.prefix]
+  if (inputs.store !== undefined && inputs.store.length > 0) {
+    const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.nature)}`).join("\n")
+    system.push({ kind: "text", text: `STORE\n${region}` })
+  }
   if (inputs.surfaces.length > 0) {
     const region = inputs.surfaces.map((s) => `${s.surface}: ${s.statement}`).join("\n")
     system.push({ kind: "text", text: `SURFACES\n${region}` })

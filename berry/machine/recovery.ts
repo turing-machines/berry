@@ -13,6 +13,7 @@ import { decodeProcessId, processIdFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
+import { foldStoreView } from "../core/store.ts"
 import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
@@ -96,7 +97,6 @@ export const recoverHead = async (
         const chain = terminalChain(read, heads, mode.terminalize === true ? unfinished : [first], state.tip, cause)
         await parts.records.commit({
           blocks: chain.blocks,
-          applyRefs: [],
           headChanges: [new Head(state).advance(chain.tip, 0), ...chain.changes],
         })
       }
@@ -139,6 +139,8 @@ const resume = async (
         message,
         ownHead: state.name,
         records: parts.records,
+        block: (id) => at.block(id), // a resumed call's batch is committed — the snapshot holds it
+        store: () => foldStoreView((id) => at.block(id), state.tip),
         signal,
         hasActiveProcess: (h) => parts.manager?.hasActiveFor(h) ?? false,
       })

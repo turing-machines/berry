@@ -20,7 +20,7 @@ const rig = () => {
 
 const one = { max: Number.MAX_SAFE_INTEGER, sizeOf: () => 1 }
 
-test("§9.9 without boundary or budget the Window is the whole first-parent history, oldest first", () => {
+test("§9.5 without boundary or budget the Window is the whole first-parent history, oldest first", () => {
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
   const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
@@ -28,13 +28,13 @@ test("§9.9 without boundary or budget the Window is the whole first-parent hist
   assert.deepEqual(foldWindow(reader, m2.id, undefined, undefined).map((b) => b.id), [m0.id, m1.id, m2.id])
 })
 
-test("§9.8 the boundary leaves with its predecessors and its establishing call/result pair", () => {
+test("§9.4 the boundary leaves with its predecessors and its establishing call/result pair", () => {
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
   const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
-  const bindCall = add({ role: "tool_call", tool: "sys_bind", input: {}, targets: {} }, [m1.id])
+  const bindCall = add({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [m1.id])
   const bindResult = add(
-    { role: "tool_result", call: bindCall.id, status: "ok", binding: { key: "window/after", address: { block: m1.id } } },
+    { role: "tool_result", call: bindCall.id, status: "ok", store: { key: "window/after", block: m1.id } },
     [bindCall.id, m1.id],
   )
   const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [bindResult.id])
@@ -42,7 +42,7 @@ test("§9.8 the boundary leaves with its predecessors and its establishing call/
   assert.deepEqual(window.map((b) => b.id), [m2.id])
 })
 
-test("§9.8 an off-path boundary is a projection fault, never a guessed one", () => {
+test("§9.4 an off-path boundary is a projection fault, never a guessed one", () => {
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [] }, [])
   const stray = add({ role: "user", parts: [{ kind: "text", text: "stray" }] }, [])
@@ -53,7 +53,7 @@ test("§9.8 an off-path boundary is a projection fault, never a guessed one", ()
   )
 })
 
-test("§9.10 an explicit boundary that splits a call/result pair faults", () => {
+test("§9.6 an explicit boundary that splits a call/result pair faults", () => {
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [] }, [])
   const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [m0.id])
@@ -64,7 +64,7 @@ test("§9.10 an explicit boundary that splits a call/result pair faults", () => 
   )
 })
 
-test("§9.9 the size boundary trims oldest-first at message granularity", () => {
+test("§9.5 the size boundary trims oldest-first at message granularity", () => {
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
   const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
@@ -74,7 +74,7 @@ test("§9.9 the size boundary trims oldest-first at message granularity", () => 
   assert.deepEqual(window.map((b) => b.id), [m2.id, m3.id])
 })
 
-test("§9.10 a size cut that would show a result without its call moves back to the call", () => {
+test("§9.6 a size cut that would show a result without its call moves back to the call", () => {
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
   const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [m0.id])
@@ -84,7 +84,7 @@ test("§9.10 a size cut that would show a result without its call moves back to 
   assert.deepEqual(window.map((b) => b.id), [call.id, result.id, m3.id])
 })
 
-test("§9.10 one exchange that cannot fit faults composition and demands compaction", () => {
+test("§9.6 one exchange that cannot fit faults composition and demands compaction", () => {
   const { add, reader } = rig()
   const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [])
   const result = add({ role: "tool_result", call: call.id, status: "ok" }, [call.id])
@@ -94,7 +94,7 @@ test("§9.10 one exchange that cannot fit faults composition and demands compact
   )
 })
 
-test("§9.10 an irreducible multi-call settlement batch over budget faults instead of emitting an invalid context", () => {
+test("§9.6 an irreducible multi-call settlement batch over budget faults instead of emitting an invalid context", () => {
   const { add, reader } = rig()
   // two calls, then their results — the move-back rule cannot cut inside
   // the batch, so the suffix is irreducible and over budget
@@ -110,5 +110,21 @@ test("§9.10 an irreducible multi-call settlement batch over budget faults inste
       const detail = e.fault.detail as { blocks?: readonly string[] }
       return Array.isArray(detail.blocks) && detail.blocks.length === 4
     },
+  )
+})
+
+test("§9.4 one boundary derivation: the standing entry's block is the boundary; a content-only entry faults; absent is none", async () => {
+  const { windowBoundaryOf } = await import("../../core/window.ts")
+  const { WINDOW_AFTER_KEY } = await import("../../core/store.ts")
+  const { add } = rig()
+  const target = add({ role: "user", parts: [{ kind: "text", text: "boundary" }] }, [])
+  const carrier = add({ role: "tool_result", call: target.id, status: "ok" }, [target.id])
+  const standing = new Map([[WINDOW_AFTER_KEY, { key: WINDOW_AFTER_KEY, block: target.id, result: carrier.id }]])
+  assert.deepEqual(windowBoundaryOf(standing), { block: target.id, establishedBy: carrier.id })
+  assert.equal(windowBoundaryOf(new Map()), undefined)
+  const contentOnly = new Map([[WINDOW_AFTER_KEY, { key: WINDOW_AFTER_KEY, value: "not a boundary", result: carrier.id }]])
+  assert.throws(
+    () => windowBoundaryOf(contentOnly),
+    (error: unknown) => isFault(error) && error.fault.code === "window_after_invalid",
   )
 })

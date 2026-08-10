@@ -156,16 +156,14 @@ const lockIsStale = (held: string, resolved: string): boolean => {
 const encodeCommitLine = (commit: RecordCommit): string =>
   JSON.stringify({
     blocks: commit.blocks.map(blockEnvelope),
-    applyRefs: commit.applyRefs,
     headChanges: commit.headChanges,
   }) + "\n"
 
 const decodeCommitLine = (value: JsonValue, line: number): RecordCommit => {
-  if (!isJsonObject(value) || !Array.isArray(value["blocks"]) || !Array.isArray(value["applyRefs"]) || !Array.isArray(value["headChanges"])) {
+  if (!isJsonObject(value) || !Array.isArray(value["blocks"]) || !Array.isArray(value["headChanges"])) {
     throw fault("storage_corrupt", { line })
   }
   const blocks = value["blocks"].map((b) => BlockClass.verify(b as JsonValue))
-  const applyRefs = value["applyRefs"].map((id) => blockIdFromText(typeof id === "string" ? id : ""))
   const headChanges = value["headChanges"].map((raw): HeadChange => {
     if (!isJsonObject(raw)) throw fault("storage_corrupt", { line })
     const expect = raw["expect"]
@@ -197,5 +195,5 @@ const decodeCommitLine = (value: JsonValue, line: number): RecordCommit => {
       enqueued: raw["enqueued"].map((id) => blockIdFromText(typeof id === "string" ? id : "")),
     }
   })
-  return { blocks, applyRefs, headChanges }
+  return { blocks, headChanges }
 }

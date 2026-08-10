@@ -36,25 +36,58 @@ export const BubbleView = ({
   )
 }
 
-export const CardView = ({ item, onExport }: { item: Extract<FeedItem, { kind: "card" }>; onExport?: () => void }) => (
-  <View style={styles.card}>
-    <View style={styles.cardHead}>
-      <Text style={styles.cardTitle} numberOfLines={1}>
-        {item.title}
-      </Text>
-      {onExport !== undefined && (
-        <Pressable accessibilityLabel="Export" onPress={onExport} hitSlop={8}>
-          <Ionicons name="share-outline" size={15} color="#8a8f99" />
+/** Collapsed, a card is its compact preview — built by value in
+ * feed.ts, never a slice through a JSON token; the full record is one
+ * tap away, the same toggle mechanic as every expandable row. */
+export const CardView = ({ item, onExport }: { item: Extract<FeedItem, { kind: "card" }>; onExport?: () => void }) => {
+  const [expanded, setExpanded] = useState(false)
+  const expandable = item.body !== item.preview
+  const toggle = expandable ? () => setExpanded((now) => !now) : undefined
+  return (
+    <View style={styles.card}>
+      <Pressable style={styles.cardHead} onPress={toggle} accessibilityLabel={expandable ? (expanded ? "collapse" : "expand") : undefined}>
+        {expandable && <Ionicons name={expanded ? "chevron-down" : "chevron-forward"} size={12} color="#8a8f99" />}
+        <Text style={styles.cardTitle} numberOfLines={1}>
+          {item.title}
+        </Text>
+        {onExport !== undefined && (
+          <Pressable accessibilityLabel="Export" onPress={onExport} hitSlop={8}>
+            <Ionicons name="share-outline" size={15} color="#8a8f99" />
+          </Pressable>
+        )}
+        <Text
+          style={[styles.cardStatus, item.tone === "ok" && styles.statusOk, item.tone === "bad" && styles.statusBad, item.tone === "pending" && styles.statusPending]}
+        >
+          {item.tone === "pending" ? "…" : item.tone}
+        </Text>
+      </Pressable>
+      {expanded && item.body !== "" && (
+        <Pressable onPress={toggle}>
+          <Text style={styles.mono}>{item.body}</Text>
         </Pressable>
       )}
-      <Text
-        style={[styles.cardStatus, item.tone === "ok" && styles.statusOk, item.tone === "bad" && styles.statusBad, item.tone === "pending" && styles.statusPending]}
-      >
-        {item.tone === "pending" ? "…" : item.tone}
-      </Text>
+      {!expanded && item.preview !== "" && (
+        <Pressable onPress={toggle} disabled={!expandable}>
+          <Text style={styles.mono} numberOfLines={4}>
+            {item.preview}
+          </Text>
+        </Pressable>
+      )}
     </View>
-    {item.body !== "" && <Text style={styles.mono}>{item.body}</Text>}
-  </View>
+  )
+}
+
+/** §13.3: the spawned head's chip — the same toggle mechanic as any
+ * expandable row: tap opens the head's own surface in place, tap again
+ * closes. The chip only names the head; everything it shows lives in
+ * the surface component the tap mounts. */
+export const HeadChipView = ({ item, open, onToggle }: { item: Extract<FeedItem, { kind: "head" }>; open: boolean; onToggle: () => void }) => (
+  <Pressable accessibilityLabel={`head ${item.head}`} onPress={onToggle} style={[styles.headChip, open && styles.headChipOpen]}>
+    <Ionicons name={open ? "chevron-down" : "chevron-forward"} size={13} color="#5b6270" />
+    <Ionicons name="git-branch-outline" size={14} color="#1d6ef2" />
+    <Text style={styles.headChipName}>{item.head}</Text>
+    <Text style={styles.headChipTag}>head</Text>
+  </Pressable>
 )
 
 export const TransientBubble = ({ text }: { text: string }) => (
@@ -65,14 +98,19 @@ export const TransientBubble = ({ text }: { text: string }) => (
   </View>
 )
 
+/** §10.10: progress speaks tokens — the live tick is the stream-side
+ * estimate and wears the `~`; the in/out pair is the provider's word. */
+const tok = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`)
+
 /** §10.7: the label names the machine's actual state — a resting head,
  * a working one and a climbing ladder must never look alike. */
 export const activityLabel = (activity: Activity, sending: boolean): string => {
   if (activity.phase === "retrying")
     return `retrying · ${activity.fault?.code ?? "wire fault"} · next try in ${Math.max(1, Math.round((activity.retryDelayMs ?? 0) / 1000))}s`
-  if (activity.phase === "reasoning") return `reasoning · ${activity.reasoningVolume}`
-  if (activity.phase === "tool") return "running tools"
-  if (activity.phase === "generating") return activity.callBytes > 0 ? `writing a call · ${activity.callBytes} bytes` : "generating"
+  if (activity.phase === "reasoning") return `reasoning · ~${tok(activity.reasoningTokens)} tok`
+  if (activity.phase === "tool")
+    return activity.usage === null ? "running tools" : `running tools · ${tok(activity.usage.input)} in · ${tok(activity.usage.output)} out`
+  if (activity.phase === "generating") return activity.callTokens > 0 ? `writing a call · ~${tok(activity.callTokens)} tok` : "generating"
   return sending ? "sending" : "working"
 }
 
@@ -121,8 +159,23 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 4,
   },
-  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  cardTitle: { fontFamily: MONO, fontSize: 13, color: "#1c1f26", fontWeight: "600", flexShrink: 1 },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  headChip: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#eef1f5",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#e3e7ee",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  headChipOpen: { backgroundColor: "#e7eefc", borderColor: "#c9d9f7" },
+  headChipName: { fontFamily: MONO, fontSize: 13, color: "#1c1f26", fontWeight: "600" },
+  headChipTag: { fontFamily: MONO, fontSize: 11, color: "#8a8f99" },
+  cardTitle: { flex: 1, fontFamily: MONO, fontSize: 13, color: "#1c1f26", fontWeight: "600" },
   cardStatus: { fontFamily: MONO, fontSize: 12, color: "#8a8f99" },
   statusOk: { color: "#1d7a4f" },
   statusBad: { color: "#b3382e" },

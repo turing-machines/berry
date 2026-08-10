@@ -41,7 +41,7 @@ export const commitWithFenceRetry = async (
     const state = (await records.snapshot()).head(head)
     if (state === undefined) throw fault(HEAD_UNKNOWN, { head })
     try {
-      await records.commit({ blocks, applyRefs: [], headChanges: [change(state)] })
+      await records.commit({ blocks, headChanges: [change(state)] })
       return
     } catch (error) {
       if (!isFault(error) || error.fault.code !== HEAD_FENCE_LOST) throw error

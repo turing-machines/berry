@@ -8,13 +8,13 @@ import { fault } from "./fault.ts"
  * are forbidden (§2.5). No operation guesses a target domain from a string
  * (§2.7).
  */
-export type RefName = Opaque<string, "RefName">
 export type HeadName = Opaque<string, "HeadName">
 export type ToolName = Opaque<string, "ToolName">
-export type BindingKey = Opaque<string, "BindingKey">
+/** The one name a model mints and speaks (§8): the trajectory store's
+ * verbal key. Digests are not names — they are the layer below. */
+export type StoreKey = Opaque<string, "StoreKey">
 export type BlockType = Opaque<string, "BlockType">
 export type ProcessId = Opaque<string, "ProcessId">
-export type KeyName = Opaque<string, "KeyName">
 
 /** Slash-separated path names: no empty, leading or trailing segment. */
 const PATH_NAME = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
@@ -45,16 +45,12 @@ const parseFlatName = (text: string, code: string): string => {
   return text
 }
 
-export const refNameFrom = (text: string): RefName => parsePathName(text, "ref_name_invalid") as RefName
-
 export const headNameFrom = (text: string): HeadName => parsePathName(text, "head_name_invalid") as HeadName
 
 /** §19.1: the root Head a bare machine boots and a bare door addresses. */
 export const ROOT_HEAD: HeadName = "main" as HeadName
 
-export const bindingKeyFrom = (text: string): BindingKey => parsePathName(text, "binding_key_invalid") as BindingKey
-
-export const keyNameFrom = (text: string): KeyName => parsePathName(text, "key_name_invalid") as KeyName
+export const storeKeyFrom = (text: string): StoreKey => parsePathName(text, "store_key_invalid") as StoreKey
 
 export const toolNameFrom = (text: string): ToolName => parseFlatName(text, "tool_name_invalid") as ToolName
 

@@ -7,7 +7,8 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
-import { headNameFrom, refNameFrom } from "../../core/names.ts"
+import { headNameFrom, storeKeyFrom } from "../../core/names.ts"
+import { foldStoreView } from "../../core/store.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { encodeBundle, decodeBundle } from "../../core/bundle.ts"
@@ -51,8 +52,9 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   index,
   tool,
   inputDelta: JSON.stringify(input),
+  tokens: 0,
 })
-const end: ModelEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 const openStores = async (dir: string) => {
   const blobs = await FileBlobs.open(join(dir, "blobs"))
@@ -93,14 +95,14 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
       parents: [],
     })
     const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-    await a.records.commit({ blocks: [root, descriptor], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+    await a.records.commit({ blocks: [root, descriptor], headChanges: [Head.create(main, root.id)] })
     const machineA = machineWith(a.records, a.blobs, [
-      [text("noted"), call(0, "sys_ref", { name: "code/answer", address: { block: descriptor.id } }), end],
+      [text("noted"), call(0, "sys_store", { key: "code/answer", block: descriptor.id }), end],
       [text("saved"), end],
     ])
     const input = msg({ role: "user", parts: [{ kind: "text", text: "keep this" }] })
-    await a.records.commit({ blocks: [input], applyRefs: [], headChanges: [] })
-    await machineA.send(main, { block: input.id })
+    await a.records.commit({ blocks: [input], headChanges: [] })
+    await machineA.send(main, input.id)
     await machineA.quiesce()
     const afterA = await headState(a.records)
     assert.ok(afterA.epoch >= 1)
@@ -116,10 +118,10 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
     assert.equal(headB.tip, afterA.tip)
     assert.equal(headB.epoch, afterA.epoch)
 
-    // §5.5: current refs rebuilt from applyRefs alone
-    const ref = atB.ref(refNameFrom("code/answer"))
-    assert.ok(ref !== undefined)
-    assert.equal(ref.block, descriptor.id)
+    // §8.2: the store is a fold of the chain itself — the copy carries it whole
+    const entry = foldStoreView((id) => atB.block(id), headB.tip).get(storeKeyFrom("code/answer"))
+    assert.ok(entry !== undefined)
+    assert.equal(entry.block, descriptor.id)
 
     // §3.7: the descriptor claims, the bytes decide — after the carry
     const carriedDescriptor = atB.block(descriptor.id)
@@ -151,8 +153,8 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
     const machineB = machineWith(b.records, b.blobs, [[text("continued"), end]])
     await machineB.start()
     const go = msg({ role: "user", parts: [{ kind: "text", text: "go on" }] })
-    await b.records.commit({ blocks: [go], applyRefs: [], headChanges: [] })
-    await machineB.send(main, { block: go.id })
+    await b.records.commit({ blocks: [go], headChanges: [] })
+    await machineB.send(main, go.id)
     await machineB.quiesce()
     const afterB = await headState(b.records)
     assert.notEqual(afterB.tip, afterA.tip)
@@ -196,7 +198,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
     [descriptor.id],
   )
   const personal = msg({ role: "user", parts: [{ kind: "text", text: "private note" }] })
-  await aRecords.commit({ blocks: [descriptor, tool, personal], applyRefs: [], headChanges: [] })
+  await aRecords.commit({ blocks: [descriptor, tool, personal], headChanges: [] })
 
   // -- export: the closure of the chosen root as bytes, and only it --
   const atA = await aRecords.snapshot()
@@ -215,26 +217,27 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   const bBlobs = new MemoryBlobs()
   const bRecords = new MemoryRecords(bBlobs)
   const rootB = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
-  await bRecords.commit({ blocks: [rootB], applyRefs: [], headChanges: [Head.create(main, rootB.id)] })
+  await bRecords.commit({ blocks: [rootB], headChanges: [Head.create(main, rootB.id)] })
   await bBlobs.put(program)
-  await bRecords.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] }) // the dependency B already holds
+  await bRecords.commit({ blocks: [descriptor], headChanges: [] }) // the dependency B already holds
   const machineB = machineWith(bRecords, bBlobs, [
-    [text("mine"), call(0, "sys_ref", { name: "mine/thing", address: { block: rootB.id } }), end],
+    [text("mine"), call(0, "sys_store", { key: "mine/thing", block: rootB.id }), end],
     [text("named"), end],
-    [call(0, "sys_ref", { name: "tools/greeting", address: { block: tool.id } }), call(1, "sys_read", { address: { block: tool.id } }), end],
+    [call(0, "sys_store", { key: "notes/greeting", block: tool.id }), call(1, "sys_load", { key: tool.id }), end],
     [text("installed"), end],
   ])
   const mine = msg({ role: "user", parts: [{ kind: "text", text: "name my root" }] })
-  await bRecords.commit({ blocks: [mine], applyRefs: [], headChanges: [] })
-  await machineB.send(main, { block: mine.id })
+  await bRecords.commit({ blocks: [mine], headChanges: [] })
+  await machineB.send(main, mine.id)
   await machineB.quiesce()
   const before = await headState(bRecords)
-  const mineRef = (await bRecords.snapshot()).ref(refNameFrom("mine/thing"))
-  assert.ok(mineRef !== undefined)
+  const atB0 = await bRecords.snapshot()
+  const mineEntry = foldStoreView((id) => atB0.block(id), before.tip).get(storeKeyFrom("mine/thing"))
+  assert.ok(mineEntry !== undefined)
 
   // -- import is one blocks-only commit: bytes first (§5.9), overlap idempotent (§5.3) --
   for (const entry of bundle.blobs) await bBlobs.put(entry.bytes)
-  await bRecords.commit({ blocks: [...bundle.blocks], applyRefs: [], headChanges: [] })
+  await bRecords.commit({ blocks: [...bundle.blocks], headChanges: [] })
 
   // -- §5.5/§5.6: the import moved nothing local --
   const atB = await bRecords.snapshot()
@@ -245,16 +248,17 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   let heads = 0
   for (const _ of atB.headsInNameOrder()) heads += 1
   assert.equal(heads, 1) // imported blocks alone created no Head
-  assert.deepEqual(atB.ref(refNameFrom("mine/thing")), mineRef) // local refs untouched
-  assert.equal(atB.ref(refNameFrom("tools/greeting")), undefined) // the import brought no names
+  const foldedAfter = foldStoreView((id) => atB.block(id), after.tip)
+  assert.deepEqual(foldedAfter.get(storeKeyFrom("mine/thing")), mineEntry) // the local store untouched
+  assert.equal(foldedAfter.get(storeKeyFrom("notes/greeting")), undefined) // the import brought no names (§5.6)
 
   // -- the owner's own gesture: name it, read it --
   const install = msg({ role: "user", parts: [{ kind: "text", text: "install the shared tool" }] })
-  await bRecords.commit({ blocks: [install], applyRefs: [], headChanges: [] })
-  await machineB.send(main, { block: install.id })
+  await bRecords.commit({ blocks: [install], headChanges: [] })
+  await machineB.send(main, install.id)
   await machineB.quiesce()
   const atB2 = await bRecords.snapshot()
-  const named = atB2.ref(refNameFrom("tools/greeting"))
+  const named = foldStoreView((id) => atB2.block(id), (await headState(bRecords)).tip).get(storeKeyFrom("notes/greeting"))
   assert.ok(named !== undefined)
   assert.equal(named.block, tool.id)
   let usedImported = false
@@ -268,7 +272,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
         const callBlock = atB2.block(message.call)
         assert.ok(callBlock !== undefined)
         const callMessage = decodeMessage(callBlock.payload)
-        if (callMessage.role === "tool_call" && callMessage.tool === "sys_read") usedImported = true
+        if (callMessage.role === "tool_call" && callMessage.tool === "sys_load") usedImported = true
       }
     }
     cursor = block.parents[0]

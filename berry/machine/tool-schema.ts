@@ -85,8 +85,17 @@ const readRequired = (value: JsonValue, path: string, readings: string[], defect
     return [value]
   }
   if (isJsonObject(value)) {
-    const values = Object.values(value)
-    if (values.length > 0 && values.every((member) => typeof member === "string")) {
+    const entries = Object.entries(value)
+    const values = entries.map(([, v]) => v)
+    // §17 Priors 2 (a live tape): required arrived as {"query": ""} — the
+    // NAMES in the keys, the values empty husks. Keys-as-names reads
+    // when every value is empty; values-as-names reads when every value
+    // is a non-empty string ({"item": "query"}).
+    if (entries.length > 0 && values.every((member) => member === "")) {
+      readings.push("schema_required_keys_read")
+      return entries.map(([name]) => name) as JsonValue
+    }
+    if (values.length > 0 && values.every((member) => typeof member === "string" && member.length > 0)) {
       readings.push("schema_required_values_read")
       return values as JsonValue
     }

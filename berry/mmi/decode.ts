@@ -5,9 +5,10 @@ import type { ModelEvent } from "../ports/model.ts"
 
 /**
  * Output decoding (§17): the ordered ModelEvent stream folds into one
- * pass — text, assembled calls, media units, reasoning volume and the
- * continuation carry. After the adapter the fold is a fold (§10.17): no
- * transform happens here.
+ * pass — text, assembled calls, media units and the continuation carry.
+ * The token ticks and the terminal usage are observation's, transient
+ * (§10.10). After the adapter the fold is a fold (§10.17): no transform
+ * happens here.
  */
 export type DecodedCall = Readonly<{
   tool: string
@@ -61,7 +62,7 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
         text += event.delta
         break
       case "reasoning":
-        break // §10.10: volume is observation's, transient — never part of the decoded pass
+        break // §10.10: the token tick is observation's, transient — never part of the decoded pass
       case "call": {
         const existing = fragments.get(event.index)
         if (existing === undefined) {
@@ -76,7 +77,7 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
         media.push({ mediaType: event.mediaType, bytes: event.bytes })
         break
       case "end":
-        carry = event.carry
+        carry = event.carry // §10.10: the usage beside it is observation's, never the pass's
         break
     }
   }

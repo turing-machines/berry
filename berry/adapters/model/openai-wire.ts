@@ -1,7 +1,7 @@
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
-import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ProjectedPart } from "../../ports/model.ts"
+import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ModelUsage, ProjectedPart } from "../../ports/model.ts"
 import { MODEL_MEDIA_UNSUPPORTED } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
 
@@ -163,9 +163,10 @@ export const wireTools = (
 /** §10.18: the wire facts the machine owns — a `model/config` params
  * value tunes sampling and routing, never the request's aim: the model
  * is the admitted ref's, the messages are the composed context, the
- * tools are the projected table, and the stream is how the fold exists
- * at all. A params key naming one of these is dropped, never spread. */
-const MACHINE_OWNED = new Set(["model", "messages", "tools", "stream"])
+ * tools are the projected table, and the stream — with its usage
+ * accounting (§10.10) — is how the fold exists at all. A params key
+ * naming one of these is dropped, never spread. */
+const MACHINE_OWNED = new Set(["model", "messages", "tools", "stream", "stream_options"])
 
 export type WireRequest = Readonly<{
   body: Readonly<{ [key: string]: unknown }>
@@ -189,6 +190,9 @@ export const wireRequest = (config: ModelConfig, context: ModelContext): WireReq
       messages,
       ...(tools.length > 0 ? { tools } : {}),
       stream: true,
+      // §10.10: the provider's usage is the one exact token truth —
+      // requested on every stream, delivered with the final chunk.
+      stream_options: { include_usage: true },
     },
   }
 }
@@ -207,7 +211,9 @@ export async function* foldStream(chunks: AsyncIterable<WireChunk>, fold: DeltaF
 }
 
 /** The minimal chunk shape this dialect reads — kept local so the fold is
- * testable without the vendor SDK. */
+ * testable without the vendor SDK. `usage` rides the final chunk when
+ * §10.10 accounting was requested; a provider that states it earlier is
+ * read the same way, last word wins. */
 export type WireChunk = Readonly<{
   choices?: readonly Readonly<{
     delta?: Readonly<{
@@ -216,6 +222,11 @@ export type WireChunk = Readonly<{
       tool_calls?: readonly Readonly<{ index: number; function?: Readonly<{ name?: string; arguments?: string }> }>[]
     }>
   }>[]
+  usage?: Readonly<{
+    prompt_tokens?: number
+    completion_tokens?: number
+    completion_tokens_details?: Readonly<{ reasoning_tokens?: number | null }> | null
+  }> | null
 }>
 
 /**
@@ -226,6 +237,13 @@ export type WireChunk = Readonly<{
  * state; the provider owns only the decision.
  */
 export type LeadTransform = (lead: string) => string | undefined
+
+/** §10.10: the chat wire streams no live token counts — chunks carry
+ * text, the exact usage arrives only with the final chunk. The live tick
+ * is this one estimate over the accumulated characters, always computed
+ * on the cumulative count (never summed per delta), and the terminal
+ * usage is the provider's word that corrects it. */
+const approxTokens = (chars: number): number => Math.ceil(chars / 4)
 
 /**
  * The stream fold. Without a LeadTransform the content channel opens
@@ -241,7 +259,9 @@ export class DeltaFold {
   private reasoningChars = 0
   private reasoningText = ""
   private textChars = 0
+  private callChars = 0
   private calls = 0
+  private usage: ModelUsage | null = null
 
   constructor(transform?: LeadTransform) {
     this.transform = transform
@@ -249,12 +269,23 @@ export class DeltaFold {
 
   chunk(chunk: WireChunk): readonly ModelEvent[] {
     const events: ModelEvent[] = []
+    // §10.10: the provider's accounting — read from any chunk that
+    // carries it (the usage-only final chunk has no delta), last wins.
+    const usage = chunk.usage
+    if (usage != null && typeof usage.prompt_tokens === "number" && typeof usage.completion_tokens === "number") {
+      const reasoning = usage.completion_tokens_details?.reasoning_tokens
+      this.usage = {
+        input: usage.prompt_tokens,
+        output: usage.completion_tokens,
+        reasoning: typeof reasoning === "number" ? reasoning : null,
+      }
+    }
     const delta = chunk.choices?.[0]?.delta
     if (delta === undefined) return events
     if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
       this.reasoningText += delta.reasoning
       this.reasoningChars += delta.reasoning.length
-      events.push({ kind: "reasoning", volume: this.reasoningChars })
+      events.push({ kind: "reasoning", tokens: approxTokens(this.reasoningChars) })
     }
     if (typeof delta.content === "string" && delta.content.length > 0) {
       const text = this.open(delta.content)
@@ -265,11 +296,13 @@ export class DeltaFold {
     }
     for (const call of delta.tool_calls ?? []) {
       this.calls += 1
+      this.callChars += (call.function?.arguments ?? "").length
       events.push({
         kind: "call",
         index: call.index,
         tool: call.function?.name ?? "",
         inputDelta: call.function?.arguments ?? "",
+        tokens: approxTokens(this.callChars),
       })
     }
     return events
@@ -283,14 +316,15 @@ export class DeltaFold {
       events.push({ kind: "text", delta: this.lead })
       this.lead = ""
     }
-    events.push({ kind: "end", carry: this.reasoningText.length > 0 ? { reasoning: this.reasoningText } : null })
+    events.push({ kind: "end", carry: this.reasoningText.length > 0 ? { reasoning: this.reasoningText } : null, usage: this.usage })
     return events
   }
 
   /** What the stream actually carried — the empty pass stops being
-   * invisible: a stall's log names the shape it kept receiving. */
-  shape(): Readonly<{ textChars: number; reasoningChars: number; calls: number }> {
-    return { textChars: this.textChars, reasoningChars: this.reasoningChars, calls: this.calls }
+   * invisible: a stall's log names the shape it kept receiving, and the
+   * provider's stated usage rides beside it. */
+  shape(): Readonly<{ textChars: number; reasoningChars: number; calls: number; usage: ModelUsage | null }> {
+    return { textChars: this.textChars, reasoningChars: this.reasoningChars, calls: this.calls, usage: this.usage }
   }
 
   private open(delta: string): string {

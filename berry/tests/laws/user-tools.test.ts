@@ -5,10 +5,10 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { bindingKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../core/names.ts"
+import { storeKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
-import { foldBindingView } from "../../core/binding-view.ts"
+import { foldStoreView } from "../../core/store.ts"
 import { runUserTool } from "../../machine/user-tools.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -16,7 +16,7 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
-import { SYSTOOL_HANDLERS, machineBindPair } from "../../machine/systools.ts"
+import { SYSTOOL_HANDLERS, machineStorePair } from "../../machine/systools.ts"
 
 const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
@@ -46,8 +46,9 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
   index,
   tool,
   inputDelta: JSON.stringify(input),
+  tokens: 0,
 })
-const end: ModelEvent = { kind: "end", carry: null }
+const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 /** Boot a machine whose main head declares tools/echo at `implementation`
  * and carries prefix/task plus memory/mark for the isolation witness. */
@@ -57,37 +58,37 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   const implementation = msg(implementationPayload)
   const task = msg({ role: "system", parts: [{ kind: "text", text: "the caller's standing task" }] })
-  await records.commit({ blocks: [root, implementation, task], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  await records.commit({ blocks: [root, implementation, task], headChanges: [Head.create(main, root.id)] })
 
   const descriptor = { description: "echo the given word", input: { type: "object" } }
   let tip: BlockId = root.id
   const setup: Block[] = []
   const bind = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, binding: JsonValue) => {
-    const pair = machineBindPair(tip, "test-setup", input, targets, binding)
+    const pair = machineStorePair(tip, "test-setup", input, targets, binding)
     setup.push(pair.call, pair.result)
     tip = pair.tip
   }
   bind(
-    { key: "tools/echo", value: descriptor, address: { block: implementation.id } },
-    { address: implementation.id },
-    { key: "tools/echo", value: descriptor, address: { block: implementation.id } },
+    { key: "tools/echo", value: descriptor, block: implementation.id },
+    { block: implementation.id },
+    { key: "tools/echo", value: descriptor, block: implementation.id },
   )
   bind(
-    { key: "prefix/task", address: { block: task.id } },
-    { address: task.id },
-    { key: "prefix/task", address: { block: task.id } },
+    { key: "prefix/task", block: task.id },
+    { block: task.id },
+    { key: "prefix/task", block: task.id },
   )
   bind({ key: "memory/mark", value: "kept" }, {}, { key: "memory/mark", value: "kept" })
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
-  await records.commit({ blocks: setup, applyRefs: [], headChanges: [new Head(state).advance(tip, 0)] })
+  await records.commit({ blocks: setup, headChanges: [new Head(state).advance(tip, 0)] })
 
   const step = new Step({ records, blobs, model: new FakeModel(passes), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const enqueueUser = async (t: string) => {
     const block = msg({ role: "user", parts: [{ kind: "text", text: t }] })
     const s = (await records.snapshot()).head(main)
     assert.ok(s !== undefined)
-    await records.commit({ blocks: [block], applyRefs: [], headChanges: [new Head(s).enqueue([block.id])] })
+    await records.commit({ blocks: [block], headChanges: [new Head(s).enqueue([block.id])] })
   }
   const calleeHead = async () => {
     const at = await records.snapshot()
@@ -141,12 +142,12 @@ test("§14.11 callee isolation: prefix/* and the invoked tool clear; non-Prefix 
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const bindings = foldBindingView((id) => at.block(id), callee.tip)
-  const entry = bindings.get(bindingKeyFrom("prefix/entry"))
-  assert.ok(entry?.address !== undefined && "block" in entry.address && entry.address.block === implementation.id)
-  assert.equal(bindings.get(bindingKeyFrom("prefix/task")), undefined) // inherited prefix cleared
-  assert.equal(bindings.get(bindingKeyFrom("tools/echo")), undefined) // the invoked tool cleared
-  assert.equal(bindings.get(bindingKeyFrom("memory/mark"))?.value, "kept") // non-Prefix state remains
+  const bindings = foldStoreView((id) => at.block(id), callee.tip)
+  const entry = bindings.get(storeKeyFrom("prefix/entry"))
+  assert.ok(entry?.block === implementation.id)
+  assert.equal(bindings.get(storeKeyFrom("prefix/task")), undefined) // inherited prefix cleared
+  assert.equal(bindings.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
+  assert.equal(bindings.get(storeKeyFrom("memory/mark"))?.value, "kept") // non-Prefix state remains
 })
 
 test("§14.11 the input lands as one user message with one JSON part", async () => {
@@ -183,7 +184,7 @@ test("§14.11 a callee may call systools across passes before completing", async
   const { step, enqueueUser, lastResult } = await rig(
     prompt,
     [call(0, "echo", { word: "hi" }), end],
-    [call(0, "sys_bind", { key: "memory/note", value: 1 }), end],
+    [call(0, "sys_store", { key: "memory/note", value: 1 }), end],
     [text("noted and echoed"), end],
   )
   await enqueueUser("use echo")
@@ -232,7 +233,7 @@ test("§7.10 an aborted caller signal stops the callee driver before any pass, a
     { role: "tool_call", tool: "echo", input: { word: "hi" }, targets: { implementation: implementation.id } },
     [root.id, implementation.id],
   )
-  await records.commit({ blocks: [root, implementation, callBlock], applyRefs: [], headChanges: [Head.create(main, callBlock.id)] })
+  await records.commit({ blocks: [root, implementation, callBlock], headChanges: [Head.create(main, callBlock.id)] })
   const controller = new AbortController()
   controller.abort()
   let stepped = 0
@@ -247,7 +248,7 @@ test("§7.10 an aborted caller signal stops the callee driver before any pass, a
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerBindings: () => new Map(),
+    callerStore: () => new Map(),
     signal: controller.signal,
   })
   assert.equal(stepped, 0) // no pass runs past the abort — no provider spend
@@ -281,7 +282,7 @@ test("§14.4 a computer-routed declaration never projects without the capability
   const s = (await records.snapshot()).head(main)
   assert.ok(s !== undefined)
   const input = msg({ role: "user", parts: [{ kind: "text", text: "go" }] })
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(s).enqueue([input.id])] })
+  await records.commit({ blocks: [input], headChanges: [new Head(s).enqueue([input.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   const context = model.contexts[0] as { tools: readonly { name: string }[]; system: readonly unknown[] }
   assert.ok(!context.tools.some((t) => t.name === "echo")) // the ungranted route is omitted (§14.4)
@@ -333,7 +334,7 @@ test("§14.8 consecutive user tools fan out: the callees run concurrently, resul
   const s = (await records.snapshot()).head(main)
   assert.ok(s !== undefined)
   const input = msg({ role: "user", parts: [{ kind: "text", text: "use echo twice" }] })
-  await records.commit({ blocks: [input], applyRefs: [], headChanges: [new Head(s).enqueue([input.id])] })
+  await records.commit({ blocks: [input], headChanges: [new Head(s).enqueue([input.id])] })
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   assert.equal(model.overlapped, true) // the second callee began while the first still waited
@@ -412,7 +413,7 @@ test("§10.13 one wire blip never fails a callee: the driver retries the pass on
 test("§14.11 a prefix bound by an earlier barrier of the same output clears for the callee too", async () => {
   const { records, step, enqueueUser, calleeHead } = await rig(
     prompt,
-    [call(0, "sys_bind", { key: "prefix/x", value: "standing line" }), call(1, "echo", { word: "hi" }), end],
+    [call(0, "sys_store", { key: "prefix/x", value: "standing line" }), call(1, "echo", { word: "hi" }), end],
     [text("echo: hi"), end],
   )
   await enqueueUser("bind then call")
@@ -420,8 +421,8 @@ test("§14.11 a prefix bound by an earlier barrier of the same output clears for
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const bindings = foldBindingView((id) => at.block(id), callee.tip)
-  assert.equal(bindings.get(bindingKeyFrom("prefix/x")), undefined) // §14.11: the implementation is the complete standing prompt
+  const bindings = foldStoreView((id) => at.block(id), callee.tip)
+  assert.equal(bindings.get(storeKeyFrom("prefix/x")), undefined) // §14.11: the implementation is the complete standing prompt
   // the clears derive from the LIVE view at dispatch: the branch setup
   // carries an explicit null-clear for the key the same output just bound
   let cleared = false
@@ -432,7 +433,7 @@ test("§14.11 a prefix bound by an earlier barrier of the same output clears for
     const message = decodeMessage(block.payload)
     if (
       message.role === "tool_call" &&
-      (message.tool as string) === "sys_bind" &&
+      (message.tool as string) === "sys_store" &&
       isJsonObject(message.input) &&
       message.input["key"] === "prefix/x" &&
       message.input["value"] === null
@@ -455,7 +456,7 @@ test("§6.6 a CLOSED callee faults head_closed through the user-tools door — n
     { role: "tool_call", tool: "echo", input: { word: "hi" }, targets: { implementation: implementation.id } },
     [root.id, implementation.id],
   )
-  await records.commit({ blocks: [root, implementation, callBlock], applyRefs: [], headChanges: [Head.create(main, callBlock.id)] })
+  await records.commit({ blocks: [root, implementation, callBlock], headChanges: [Head.create(main, callBlock.id)] })
   const controller = new AbortController()
   const calleeName = mintedHeadName("call", callBlock.id)
   const outcome = runUserTool({
@@ -467,7 +468,7 @@ test("§6.6 a CLOSED callee faults head_closed through the user-tools door — n
       const s = at.head(calleeName)
       assert.ok(s !== undefined)
       const answer = msg({ role: "assistant", parts: [{ kind: "text", text: "done" }] }, [s.tip])
-      await records.commit({ blocks: [answer], applyRefs: [], headChanges: [new Head(s).advance(answer.id, 1, [], true)] })
+      await records.commit({ blocks: [answer], headChanges: [new Head(s).advance(answer.id, 1, [], true)] })
       return { kind: "settled", tip: answer.id, calls: 0, continuation: false }
     },
     ownHead: main,
@@ -475,7 +476,7 @@ test("§6.6 a CLOSED callee faults head_closed through the user-tools door — n
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerBindings: () => new Map(),
+    callerStore: () => new Map(),
     signal: controller.signal,
   })
   await assert.rejects(outcome, (e: unknown) => isFault(e) && e.fault.code === "head_closed")

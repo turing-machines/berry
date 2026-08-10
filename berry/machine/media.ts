@@ -6,12 +6,10 @@ import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { BlockAddress } from "../core/address.ts"
-import type { BindingView } from "../core/binding-view.ts"
-import { classifyKey, inCanonicalKeyOrder } from "../core/binding-view.ts"
+import type { StoreView } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder, SYS_LOAD } from "../core/store.ts"
 import type { MediaPart, ProjectedPart } from "../ports/model.ts"
 import { exposedMediaDescriptors, projectReference } from "../mmi/result-render.ts"
-import { SYS_READ } from "./systool-table.ts"
 
 /**
  * The §10.3/§10.5 media decision — which bytes load, in which window
@@ -147,8 +145,8 @@ export const materializeTrailing = async (
     const invoking = read(message.call)
     if (invoking === undefined || invoking.type !== MESSAGE_TYPE) continue
     const call = decodeMessage(invoking.payload)
-    if (call.role !== "tool_call" || (call.tool as string) !== (SYS_READ as string) || call.targets === null) continue
-    const pin = call.targets["address"]
+    if (call.role !== "tool_call" || (call.tool as string) !== (SYS_LOAD as string) || call.targets === null) continue
+    const pin = call.targets["block"]
     if (pin === undefined) continue
     const target = read(pin)
     if (target === undefined || target.type !== BLOB_TYPE) continue
@@ -199,17 +197,16 @@ export const materializeLandings = async (
 
 /** §10.4: Machine loads Prefix-addressed blob bytes before composition —
  * UTF-8 text only; what stays undecodable stays unset, and projectPrefix
- * faults it as `prefix_blob_not_text` (§9.6). */
+ * faults it as `prefix_blob_not_text` (§9.2). */
 export const loadPrefixBlobText = async (
-  bindings: BindingView,
-  resolve: (address: BlockAddress) => BlockId,
+  store: StoreView,
   read: (id: BlockId) => Block | undefined,
   blobBytes: (blob: BlobId) => Promise<Bytes | undefined>,
 ): Promise<ReadonlyMap<BlobId, string>> => {
   const blobText = new Map<BlobId, string>()
-  for (const binding of inCanonicalKeyOrder(bindings)) {
-    if (classifyKey(binding.key).kind !== "prefix" || binding.address === undefined) continue
-    const block = read(resolve(binding.address))
+  for (const entry of inCanonicalKeyOrder(store)) {
+    if (classifyKey(entry.key).kind !== "prefix" || entry.block === undefined) continue
+    const block = read(entry.block)
     if (block === undefined || block.type !== BLOB_TYPE) continue
     const record = decodeBlobRecord(block.payload)
     const bytes = await blobBytes(record.blob)
@@ -217,7 +214,7 @@ export const loadPrefixBlobText = async (
     try {
       blobText.set(record.blob, utf8Strict.decode(bytes))
     } catch {
-      // stays unset: projectPrefix faults it as prefix_blob_not_text (§9.6)
+      // stays unset: projectPrefix faults it as prefix_blob_not_text (§9.2)
     }
   }
   return blobText

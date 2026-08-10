@@ -8,10 +8,9 @@ import { MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { adapterProvenance, BLOB_TYPE, Block, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { BindingView } from "../core/binding-view.ts"
-import { classifyKey, foldBindingView, readSettledBinding } from "../core/binding-view.ts"
-import type { BindingKey, HeadName } from "../core/names.ts"
-import type { BlockAddress } from "../core/address.ts"
+import type { StoreView } from "../core/store.ts"
+import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
+import type { HeadName, StoreKey } from "../core/names.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
@@ -34,7 +33,7 @@ export type IngressDeps = Readonly<{
    * it becomes an immutable block; unwired, input lands as sent. */
   redact?: Redactor
   /** §7.1: the one delivery path — Machine's own send. */
-  send: (to: HeadName, address: BlockAddress) => Promise<void>
+  send: (to: HeadName, block: BlockId) => Promise<void>
 }>
 
 /** §12.2: the door's scrub — a page report larger than this refuses
@@ -77,23 +76,23 @@ export const closureArrivalParts = (
   all: readonly Block[],
   fresh: readonly Block[],
   roots: readonly BlockId[],
-  standing: BindingView | undefined,
+  standing: StoreView | undefined,
 ): JsonValue[] => {
-  // §9.2 semantics over the arrival's own blocks: the one settled-record
+  // §8.5 semantics over the arrival's own blocks: the one settled-record
   // reader, folded in closure order — later shadows earlier, null
   // removes — over the blocks the store had not seen. A binding is
   // trajectory-local and never takes effect from an import; the listing
   // names the evidence, never applies it. It lists ADOPTABLE wiring the
   // delivery head does not already hold: `window/after` never enters (a
   // position on its own trajectory, not wiring — re-emitting a foreign
-  // boundary is refused at the write, §9.8), and a record whose wiring
+  // boundary is refused at the write, §9.4), and a record whose wiring
   // already stands identically on the head is a no-op the note must not
   // invite — a re-imported twin of the local seed listed five standing
   // tools on a live tape.
   const byId = new Map<string, Block>(all.map((block) => [block.id as string, block]))
-  const decided = new Map<string, Readonly<{ key: BindingKey; wiring: string; block: string; target?: string }>>()
+  const decided = new Map<string, Readonly<{ key: StoreKey; wiring: string; block: string; target?: string }>>()
   for (const block of fresh) {
-    const record = readSettledBinding(block, (id) => byId.get(id))
+    const record = readSettledStore(block, (id) => byId.get(id))
     if (record === undefined) continue
     if (record.value === null) decided.delete(record.key as string)
     else {
@@ -107,11 +106,11 @@ export const closureArrivalParts = (
       const callMessage = callBlock !== undefined && callBlock.type === MESSAGE_TYPE ? decodeMessage(callBlock.payload) : undefined
       const target =
         callMessage !== undefined && callMessage.role === "tool_call" && callMessage.targets !== null
-          ? callMessage.targets["address"]
+          ? callMessage.targets["block"]
           : undefined
       decided.set(record.key as string, {
         key: record.key,
-        wiring: wiringText(record.value as JsonValue | undefined, record.address as unknown as JsonValue | undefined),
+        wiring: wiringText(record.value as JsonValue | undefined, record.block as unknown as JsonValue | undefined),
         block: block.id as string,
         ...(target === undefined ? {} : { target: target as string }),
       })
@@ -121,7 +120,7 @@ export const closureArrivalParts = (
   for (const entry of [...decided.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
     if (classifyKey(entry.key).kind === "window-after") continue
     const held = standing?.get(entry.key)
-    if (held !== undefined && wiringText(held.value as JsonValue | undefined, held.address as unknown as JsonValue | undefined) === entry.wiring) continue
+    if (held !== undefined && wiringText(held.value as JsonValue | undefined, held.block as unknown as JsonValue | undefined) === entry.wiring) continue
     bindings.push({ key: entry.key as string, record: entry.block, ...(entry.target === undefined ? {} : { target: entry.target }) })
   }
   return [
@@ -140,9 +139,9 @@ export const closureArrivalParts = (
 /** §5.6: the delivery head's standing view — folded once, only when a
  * closure actually arrives. An unknown head filters nothing; delivery
  * answers that separately. */
-const standingViewOf = (at: RecordSnapshot, head: HeadName): BindingView | undefined => {
+const standingViewOf = (at: RecordSnapshot, head: HeadName): StoreView | undefined => {
   const state = at.head(head)
-  return state === undefined ? undefined : foldBindingView((id) => at.block(id), state.tip)
+  return state === undefined ? undefined : foldStoreView((id) => at.block(id), state.tip)
 }
 
 export type BlobIngress = Readonly<{
@@ -204,10 +203,10 @@ export const ingressClosure = async (
     })
   }
   for (const entry of bundle.blobs) await deps.blobs.put(entry.bytes) // §5.9
-  await deps.records.commit({ blocks: notice === undefined ? fresh : [...fresh, notice], applyRefs: [], headChanges: [] })
+  await deps.records.commit({ blocks: notice === undefined ? fresh : [...fresh, notice], headChanges: [] })
   if (notice === undefined || head === undefined) return { roots: [...roots] }
   try {
-    await deps.send(head, { block: notice.id })
+    await deps.send(head, notice.id)
   } catch (error) {
     return { roots: [...roots], delivery: asFault(error, "delivery_refused") }
   }
@@ -316,9 +315,9 @@ const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): 
       composed.add(block.id)
       blocks.push(block)
     }
-    let standing: BindingView | undefined
+    let standing: StoreView | undefined
     let standingFolded = false
-    const standingView = (): BindingView | undefined => {
+    const standingView = (): StoreView | undefined => {
       if (!standingFolded) {
         standingFolded = true
         standing = standingViewOf(at, head)
@@ -397,9 +396,9 @@ export const ingressSend = async (deps: IngressDeps, head: HeadName, body: JsonV
   })
   // §5.9: blob bytes durable before the commit referencing them.
   for (const entry of composed.blobs) await deps.blobs.put(entry.bytes)
-  await deps.records.commit({ blocks: [...composed.blocks, block], applyRefs: [], headChanges: [] })
+  await deps.records.commit({ blocks: [...composed.blocks, block], headChanges: [] })
   try {
-    await deps.send(head, { block: block.id })
+    await deps.send(head, block.id)
   } catch (error) {
     return { block: block.id, delivery: asFault(error, "delivery_refused") }
   }

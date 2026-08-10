@@ -15,8 +15,8 @@ import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { foldBindingView, WINDOW_AFTER_KEY, classifyKey } from "../core/binding-view.ts"
-import { foldWindow } from "../core/window.ts"
+import { classifyKey, foldStoreView, inCanonicalKeyOrder, SYS_LOAD } from "../core/store.ts"
+import { foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
@@ -25,13 +25,14 @@ import type { Log, Redactor } from "../ports/log.ts"
 import { redactJson, SILENT } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
-import { projectParts, renderResult } from "../mmi/result-render.ts"
+import { natureOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { DecodedPass } from "../mmi/decode.ts"
 import { foldPass } from "../mmi/decode.ts"
 import { StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { Carries } from "./carries.ts"
 import { admitSystoolCall, admitUserCall, hasAdmitter, readModelConfigValue } from "./admission.ts"
+import { KEY_UNKNOWN } from "./step-view.ts"
 import { pointedInputFault } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
@@ -125,7 +126,7 @@ type DispatchContext = Readonly<{
   view: StepView
   headName: HeadName
   userTools: ReadonlyMap<string, Extract<ToolEntry, { kind: "user" }>>
-  bindings: () => ReturnType<typeof foldBindingView>
+  store: () => ReturnType<typeof foldStoreView>
   signal: AbortSignal
   observe?: StepObserver
 }>
@@ -257,49 +258,106 @@ export class Step {
     const bounded = limit === undefined ? pass.calls : pass.calls.slice(0, limit)
     const droppedCalls = pass.calls.slice(bounded.length)
 
-    // §16.1: resolve targets in emission order; §14.6: an inadmissible
-    // call commits with targets: null and its exact fault.
-    for (const decoded of bounded) {
-      let admitted: ReturnType<typeof admitSystoolCall>
-      let toolText: string
+    // §16.1/§8.3: one output admits as a SET — targets resolve against
+    // the whole batch, never the emission prefix, so order inside one
+    // output carries no protocol. Every call first admits in emission
+    // order; then calls refused only for a name another call of this
+    // output mints re-admit until nothing more resolves. An admitted
+    // call keeps its emission-order reading — the set round widens
+    // resolution, it never re-reads what already admitted. Settlement
+    // still executes in emission order (§14.8); a forward resolution
+    // rides §14.7 as its barrier's dependent.
+    const preparedCalls: { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }[] = []
+    // §15.2: the focus runs through the batch in emission order — a
+    // sys_read admitted earlier in this output moves it to its target
+    // for every later call; else this pass's own message; else the
+    // trajectory anchor. Deterministic per round: it reads only
+    // earlier indexes.
+    // §14.5: "authored this pass" — the same-Step message carries the
+    // one program reader's verdict, so writing code and re-storing the
+    // key rewires, while narration never does.
+    const assistantNature = assistant === undefined ? undefined : natureOf((id) => view.block(id), assistant.id)
+    const assistantAuthored = isJsonObject(assistantNature) && assistantNature["program"] !== undefined
+    const focusAt = (at: number): Readonly<{ block: BlockId; authored: boolean }> | undefined => {
+      for (let i = Math.min(at, preparedCalls.length) - 1; i >= 0; i -= 1) {
+        const earlier = preparedCalls[i]
+        if (earlier === undefined || earlier.admitted.targets === null) continue
+        if (earlier.toolText !== (SYS_LOAD as string)) continue
+        const pin = earlier.admitted.targets["block"]
+        if (pin !== undefined) return { block: pin, authored: true } // an explicit load IS authorship (§15.2)
+      }
+      if (assistant !== undefined) return { block: assistant.id, authored: assistantAuthored }
+      return composed.priorFocus === undefined ? undefined : { block: composed.priorFocus, authored: false }
+    }
+    const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; admitted: ReturnType<typeof admitSystoolCall> } => {
+      const focus = focusAt(at)
+      const facts = {
+        ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
+        ...(focus === undefined ? {} : { focus: focus.block, focusAuthored: focus.authored }),
+      }
       try {
         const tool = toolNameFrom(decoded.tool)
-        toolText = tool
         if (this.parts.table.contract(tool) !== undefined) {
-          admitted = admitSystoolCall(view, tool, decoded.input, assistant?.id, {
-            ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
-          })
-        } else {
-          const declared = userTools.get(tool)
-          if (declared === undefined) {
-            admitted = { targets: null, fault: { code: "tool_ungranted", detail: { tool } } }
-          } else {
-            // §14.4: the declared schema answers a defective input
-            // pointedly before any engine runs — the machine already
-            // holds the descriptor.
-            const schema = isJsonObject(declared.descriptor) ? (declared.descriptor["input"] as JsonValue) ?? null : null
-            const hint = pointedInputFault(tool, decoded.input, schema)
-            admitted =
-              hint !== undefined
-                ? { targets: null, fault: hint }
-                : admitUserCall(view, declared.address, computerGranted, (impl) => routeOf((id) => view.block(id), impl))
-          }
+          return { toolText: tool, admitted: admitSystoolCall(view, tool, decoded.input, assistant?.id, facts, at) }
+        }
+        const declared = userTools.get(tool)
+        if (declared === undefined) {
+          return { toolText: tool, admitted: { targets: null, fault: { code: "tool_ungranted", detail: { tool } } } }
+        }
+        // §14.4: the declared schema answers a defective input pointedly
+        // before any engine runs — the machine already holds the descriptor.
+        const schema = isJsonObject(declared.descriptor) ? (declared.descriptor["input"] as JsonValue) ?? null : null
+        const hint = pointedInputFault(tool, decoded.input, schema)
+        return {
+          toolText: tool,
+          admitted:
+            hint !== undefined
+              ? { targets: null, fault: hint }
+              : admitUserCall(view, declared.block, computerGranted, (impl) => routeOf((id) => view.block(id), impl), at),
         }
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
         // capped, never interpreted; the fault teaches the mend.
-        toolText = scrubObservedToolText(decoded.tool)
-        admitted = {
-          targets: null,
-          fault: {
-            code: "tool_name_invalid",
-            detail: {
-              expected: "lowercase [a-z0-9_-], starting with a letter",
-              mend: "call a declared tool by its exact name",
+        return {
+          toolText: scrubObservedToolText(decoded.tool),
+          admitted: {
+            targets: null,
+            fault: {
+              code: "tool_name_invalid",
+              detail: {
+                expected: "lowercase [a-z0-9_-], starting with a letter",
+                mend: "call a declared tool by its exact name",
+              },
             },
           },
         }
       }
+    }
+    for (const [at, decoded] of bounded.entries()) {
+      const entry = admitOne(decoded, at)
+      if (entry.admitted.targets === null) view.discardAdmission(at) // §14.7: an inert call predicts nothing
+      preparedCalls.push(entry)
+    }
+    for (let rounds = bounded.length; rounds > 0; rounds -= 1) {
+      let progress = false
+      for (const [at, decoded] of bounded.entries()) {
+        const entry = preparedCalls[at]
+        if (entry === undefined || entry.admitted.targets !== null) continue
+        if (entry.admitted.fault.code !== KEY_UNKNOWN) continue
+        view.discardAdmission(at)
+        const again = admitOne(decoded, at)
+        if (again.admitted.targets === null) view.discardAdmission(at)
+        else progress = true
+        preparedCalls[at] = again
+      }
+      if (!progress) break
+    }
+
+    // Minting stays emission order (§14.8): the record chain is the
+    // output as spoken; §14.6: an inadmissible call commits with
+    // targets: null and its exact fault.
+    for (const [at, decoded] of bounded.entries()) {
+      const { toolText, admitted } = preparedCalls[at] as { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }
       // §17 Priors 5: the first call carries the collapse count.
       const counted = decoded.repeated > 1 ? { repeated: decoded.repeated } : {}
       const payload: JsonValue =
@@ -313,10 +371,6 @@ export class Step {
         parents: [chainTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
       })
       view.addBlock(block)
-      // §14.7: predictions bind to the call that made them; an inert call
-      // predicts nothing and its speculative entries roll back.
-      if (admitted.targets === null) view.discardPredictions()
-      else view.attributePredictions(block.id)
       calls.push({ block, admitted })
       chainTip = block.id
     }
@@ -354,7 +408,6 @@ export class Step {
     try {
       await records.commit({
         blocks: [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...calls.map((c) => c.block)],
-        applyRefs: [],
         headChanges: [new Head(state).advance(chainTip, prefix.length)],
       })
     } catch (error) {
@@ -377,9 +430,12 @@ export class Step {
     let execTip = chainTip
     let expected: HeadState = { name: headName, tip: chainTip, epoch: state.epoch + 1, status: "open", inputQueue: [] }
     // §14.7: a failed barrier terminalizes its dependents without
-    // execution — settled non-ok outcomes, tracked per call id and
-    // consulted before any dispatch.
-    const failedBarriers = new Map<BlockId, string>()
+    // execution — settled non-ok outcomes, tracked per emission index
+    // (§8.3: dependencies are positional) and consulted before any
+    // dispatch. A forward dependency — a call earlier in emission that
+    // resolved through a later barrier's prediction — executes first by
+    // §14.8; its pin is a real admitted resolution either way.
+    const failedBarriers = new Map<number, string>()
     const isUserToolCall = (entry: { admitted: ReturnType<typeof admitSystoolCall> }): boolean =>
       entry.admitted.targets !== null && entry.admitted.targets["implementation"] !== undefined
     let index = 0
@@ -399,10 +455,10 @@ export class Step {
       const batch = calls.slice(index, index + width)
       // §14.11: the callee's clears derive from what stands at dispatch.
       const dispatchTip = execTip
-      const liveBindings = (): ReturnType<typeof foldBindingView> => foldBindingView((id) => view.block(id), dispatchTip)
+      const liveStore = (): ReturnType<typeof foldStoreView> => foldStoreView((id) => view.block(id), dispatchTip)
       const dispatchedBatch = await Promise.all(
         batch.map(({ block: call, admitted }) => {
-          const barrier = admitted.targets !== null ? admitted.dependsOn?.find((id) => failedBarriers.has(id)) : undefined
+          const barrier = admitted.targets !== null ? admitted.dependsOn?.find((at) => failedBarriers.has(at)) : undefined
           if (barrier !== undefined) {
             // §14.7/§8.2: the prediction this call resolved through never
             // came true — it settles without any engine running.
@@ -413,16 +469,16 @@ export class Step {
               fault: {
                 code: "barrier_failed",
                 detail: {
-                  barrier,
+                  barrier: calls[barrier]?.block.id ?? null,
                   code: failedBarriers.get(barrier) as string,
-                  mend: "this call resolved a name through that earlier call's predicted effect; re-emit it after the barrier succeeds",
+                  mend: "this call resolved a name through that call's predicted effect; re-emit it after the barrier succeeds",
                 },
               },
             }
             const fixed: DispatchedCall = { payload, extraBlocks: [], otherHeads: [], closeSelf: false, recompose: async () => fixed }
             return Promise.resolve(fixed)
           }
-          return this.dispatchCall({ call, admitted, view, headName, userTools, bindings: liveBindings, signal, ...(observe === undefined ? {} : { observe }) })
+          return this.dispatchCall({ call, admitted, view, headName, userTools, store: liveStore, signal, ...(observe === undefined ? {} : { observe }) })
         }),
       )
       for (const [offset, first] of dispatchedBatch.entries()) {
@@ -485,7 +541,7 @@ export class Step {
           expected = { name: headName, tip: settlement.tip, epoch: expected.epoch + 1, status: "open", inputQueue: [] }
           const settledResult = decodeMessage(settlement.result.payload)
           if (settledResult.role === "tool_result" && settledResult.status !== "ok") {
-            failedBarriers.set(call.id, settledResult.fault.code) // §14.7: dependents terminalize without execution
+            failedBarriers.set(index + offset, settledResult.fault.code) // §14.7: dependents terminalize without execution
           }
           log.debug("call settled", () => {
             const decoded = decodeMessage(call.payload)
@@ -626,7 +682,7 @@ export class Step {
           tool: message.tool,
           implementation: userImplementation,
           input: message.input,
-          callerBindings: ctx.bindings,
+          callerStore: ctx.store,
           signal: ctx.signal, // §7.10
         })
       } catch (error) {
@@ -667,6 +723,8 @@ export class Step {
         message,
         ownHead: headName,
         records,
+        block: (id) => view.block(id),
+        store: ctx.store,
         signal: ctx.signal,
         hasActiveProcess: (h) => this.parts.manager?.hasActiveFor(h) ?? false,
       })
@@ -715,7 +773,13 @@ export class Step {
    * Deterministic for the StepView (§16.7); every fault it throws is
    * the `compose` class of §10.13. */
   private async compose(state: HeadState, snapshot: RecordSnapshot) {
-    const view = new StepView(snapshot)
+    // §8.2: the head's standing store folds ONCE from the captured tip
+    // and lives inside the StepView — admission's resolveKey and
+    // composition read the same table. A view built before the fold
+    // answered key_unknown for a tool that stood, projected and ran on
+    // a live trajectory, and the model lost its read-back loop.
+    const standingStore = foldStoreView((id) => snapshot.block(id), state.tip)
+    const view = new StepView(snapshot, standingStore)
 
     // §7.3: the captured queue prefix becomes chained first-parent user
     // blocks, prepared before the provider call and committed only with
@@ -734,10 +798,10 @@ export class Step {
       chainTip = landing.id
     }
 
-    // §16.1: fold BindingView from the captured tip.
+    // §16.1: the one standing fold, shared with admission.
     const reader = (id: BlockId) => view.block(id)
-    const bindings = foldBindingView(reader, state.tip)
-    // §9.5/§10.5: the config resolves before projection, and the
+    const bindings = standingStore
+    // §9.1/§10.5: the config resolves before projection, and the
     // adapter states the selected model's input modalities — its own
     // zoo knowledge; the §10.3 media decision (machine/media.ts, a part
     // beside the composer per §16.2) consults that answer.
@@ -749,15 +813,31 @@ export class Step {
       blobBytes: (blob) => this.parts.blobs.get(blob),
     })
 
-    // §9.8: the window/after boundary with its establishing pair.
-    const windowAfter = bindings.get(WINDOW_AFTER_KEY)
-    let boundary
-    if (windowAfter !== undefined) {
-      if (windowAfter.address === undefined) throw fault("window_after_invalid", { expected: "an address, no content" })
-      boundary = { block: view.resolveAddress(windowAfter.address), establishedBy: windowAfter.result }
-    }
+    // §9.4: the window/after boundary with its establishing pair — the
+    // one shared derivation from the head's own store.
+    const boundary = windowBoundaryOf(bindings)
 
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
+
+    // §15.2: the FOCUS anchor — the newest block this head wrote or
+    // read, as far as it can SEE (the visible window, never past its
+    // own boundary): what "this" means when the coming pass writes
+    // nothing before its calls. A settled sys_read moves the focus to
+    // its target exactly as writing moves it to the message.
+    let priorFocus: BlockId | undefined
+    for (let i = windowBlocks.length - 1; i >= 0 && priorFocus === undefined; i -= 1) {
+      const candidate = windowBlocks[i] as Block
+      if (candidate.type !== MESSAGE_TYPE) continue
+      const message = decodeMessage(candidate.payload)
+      if (message.role === "assistant") priorFocus = candidate.id
+      if (message.role === "tool_result" && message.status === "ok") {
+        const invoking = reader(message.call)
+        if (invoking === undefined || invoking.type !== MESSAGE_TYPE) continue
+        const invokingCall = decodeMessage(invoking.payload)
+        if (invokingCall.role !== "tool_call" || (invokingCall.tool as string) !== (SYS_LOAD as string) || invokingCall.targets === null) continue
+        priorFocus = invokingCall.targets["block"]
+      }
+    }
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
     // is continuing. Its sys_read blob targets materialize; its carry
@@ -789,18 +869,26 @@ export class Step {
     })
 
     // §10.4: Machine loads selected bytes before composition.
-    const blobText = await loadPrefixBlobText(
-      bindings,
-      (address) => view.resolveAddress(address),
-      reader,
-      (blob) => this.parts.blobs.get(blob),
-    )
+    const blobText = await loadPrefixBlobText(bindings, reader, (blob) => this.parts.blobs.get(blob))
 
     const prefixEntries = projectPrefix(bindings, {
-      resolve: (address) => view.resolveAddress(address),
       block: reader,
       blobText: (id) => blobText.get(id),
     })
+
+    // §10.9: the STORE region — every standing free key with its
+    // nature, canonical order: the head's own memory index, stated
+    // where the model looks so no call is ever burned re-discovering
+    // what it already holds.
+    const storeListing = inCanonicalKeyOrder(bindings)
+      .filter((entry) => classifyKey(entry.key).kind === "free")
+      .map((entry) => ({
+        key: entry.key as string,
+        nature:
+          entry.block !== undefined
+            ? natureOf(reader, entry.block) ?? "block"
+            : { value: JSON.stringify(entry.value).slice(0, 64) },
+      }))
     const projection = this.parts.table.project(bindings)
     // Dispatch keeps the whole declared map, so a call against an
     // omitted route still answers with its precise fault (§14.4).
@@ -815,7 +903,7 @@ export class Step {
     const projectedTools = projection.tools.filter((t) => {
       if (t.entry.kind !== "user" || computerGranted) return true
       try {
-        if (routeOf(reader, view.resolveAddress(t.entry.address)) !== "computer") return true
+        if (routeOf(reader, t.entry.block) !== "computer") return true
       } catch {
         return true // an unresolvable pin projects; its call answers precisely
       }
@@ -842,13 +930,13 @@ export class Step {
       }),
     )
 
-    return { view, landings, chainTip, bindings, userTools, computerGranted, config, context }
+    return { view, landings, chainTip, bindings, userTools, computerGranted, config, context, priorFocus }
   }
 
-  /** §9.5/§10.18: `model/config` is one inline ModelConfig read by the
+  /** §9.1/§10.18: `model/config` is one inline ModelConfig read by the
    * same reader the write door refused with; it selects only a
    * composition-admitted model and can mint nothing. */
-  private resolveConfig(bindings: ReturnType<typeof foldBindingView>): ModelConfig {
+  private resolveConfig(bindings: ReturnType<typeof foldStoreView>): ModelConfig {
     for (const binding of bindings.values()) {
       if (classifyKey(binding.key).kind !== "model-config") continue
       const read = readModelConfigValue(binding.value)

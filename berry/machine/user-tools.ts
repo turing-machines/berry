@@ -9,12 +9,12 @@ import type { HeadName, ToolName } from "../core/names.ts"
 import { mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { BindingView } from "../core/binding-view.ts"
-import { classifyKey, inCanonicalKeyOrder, toolBindingKey } from "../core/binding-view.ts"
+import type { StoreView } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder, toolStoreKey } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
-import { branchTail, machineBindPair } from "./systools.ts"
+import { branchTail, machineStorePair } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
 import { isWireFault } from "./machine.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
@@ -36,11 +36,11 @@ export type CalleeDeps = Readonly<{
   tool: ToolName
   implementation: BlockId
   input: JsonValue
-  /** §14.11/§9.2: the caller's standing state as it stands AT DISPATCH —
+  /** §14.11/§8.5: the caller's standing state as it stands AT DISPATCH —
    * a thunk, because a barrier earlier in the same output may have bound
    * `prefix/*` since composition, and the clears must match the live
    * view. */
-  callerBindings: () => BindingView
+  callerStore: () => StoreView
   /** §7.10: the Step signal propagates to user tools — an interrupted
    * caller stops stepping its callee instead of burning passes. */
   signal: AbortSignal
@@ -67,7 +67,6 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
   const setup = branchSetup(deps)
   await deps.records.commit({
     blocks: [...setup.blocks, setup.input],
-    applyRefs: [],
     headChanges: [Head.create(name, setup.tip, [setup.input.id])],
   })
 
@@ -160,22 +159,22 @@ const closeChange = async (records: RecordStore, name: HeadName): Promise<HeadCh
 const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
   const blocks: Block[] = []
   let tip: BlockId = deps.call.id
-  const bind = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, binding: JsonValue): void => {
-    const pair = machineBindPair(tip, BRANCH_OP, input, targets, binding)
+  const store = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, record: JsonValue): void => {
+    const pair = machineStorePair(tip, BRANCH_OP, input, targets, record)
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
   // §14.11: clear inherited prefix/* and the invoked tools/<name> — from
-  // the live view at dispatch, so a prefix bound by an earlier barrier of
-  // the same output clears too.
-  const callerBindings = deps.callerBindings()
-  for (const inherited of inCanonicalKeyOrder(callerBindings)) {
+  // the live view at dispatch, so a prefix stored by an earlier barrier
+  // of the same output clears too.
+  const callerStore = deps.callerStore()
+  for (const inherited of inCanonicalKeyOrder(callerStore)) {
     if (classifyKey(inherited.key).kind !== "prefix") continue
-    bind({ key: inherited.key, value: null }, {}, { key: inherited.key, value: null })
+    store({ key: inherited.key, value: null }, {}, { key: inherited.key, value: null })
   }
-  const invoked = toolBindingKey(deps.tool)
-  if (callerBindings.has(invoked)) {
-    bind({ key: invoked, value: null }, {}, { key: invoked, value: null })
+  const invoked = toolStoreKey(deps.tool)
+  if (callerStore.has(invoked)) {
+    store({ key: invoked, value: null }, {}, { key: invoked, value: null })
   }
   const tail = branchTail(tip, deps.implementation)
   blocks.push(...tail.blocks)

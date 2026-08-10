@@ -72,12 +72,6 @@ export const composeCallSettlement = (
     provenance: args.provenance,
     parents: [args.fromTip, ...(settled.resultParents ?? exposedBlockIds(MESSAGE_TYPE, settled.payload))],
   })
-  const decoded = decodeMessage(result.payload)
-  const applyRefs =
-    decoded.role === "tool_result" && decoded.status === "ok" && decoded.extension["ref"] !== undefined
-      ? [result.id] // §8.4: applied through applyRefs in the same commit
-      : []
-
   const selfArrivals: BlockId[] = []
   const foreign: HeadChange[] = []
   for (const change of settled.otherHeads) {
@@ -101,7 +95,6 @@ export const composeCallSettlement = (
     tip,
     commit: {
       blocks: [...settled.extraBlocks, result, ...terminalBlocks],
-      applyRefs,
       headChanges: [new Head(args.state).advance(tip, 0, selfArrivals, settled.closeSelf), ...foreign],
     },
   }

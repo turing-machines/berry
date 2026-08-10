@@ -1,7 +1,7 @@
 import type { Fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
-import type { ModelEvent } from "../ports/model.ts"
+import type { ModelEvent, ModelUsage } from "../ports/model.ts"
 
 /**
  * Observation is one channel and never a commit path (§10.6): transient
@@ -23,10 +23,17 @@ export type Phase = "generating" | "reasoning" | "tool" | "retrying" | "idle"
 export type ActivityState = Readonly<{
   busy: boolean
   phase: Phase
-  reasoningVolume: number
-  /** §10.10: the bytes of a call being written — a model writing a file
+  /** §10.10: progress speaks tokens, the model's own unit — the
+   * pass-cumulative stream-side estimate the events carry. */
+  reasoningTokens: number
+  /** §10.10: the tokens of a call being written — a model writing a file
    * emits no text, and the count is the one sign of life. */
-  callBytes: number
+  callTokens: number
+  /** §10.10: the provider's stated usage for the pass just ended —
+   * prompt tokens in, completion tokens out, the reasoning share when
+   * detailed. Lands with the terminal event, survives the tool phase,
+   * clears with settlement or the next pass. */
+  usage: ModelUsage | null
   /** §10.13: the runtime fault still governing this head — the wire
    * fault a retrying pass climbs from, or `model_stalled` on a rested
    * head until ingress re-arms it. Runtime truth, never a record. */
@@ -43,9 +50,9 @@ export type Notice =
   | Readonly<{ kind: "settled"; head: HeadName; tip: BlockId }>
   | Readonly<{ kind: "fault"; head: HeadName; fault: Fault }>
 
-const IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0, fault: null, retryDelayMs: null }
+const IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningTokens: 0, callTokens: 0, usage: null, fault: null, retryDelayMs: null }
 
-/** §10.10: volume and call bytes report on a heartbeat, never per token. */
+/** §10.10: token counts report on a heartbeat, never per delta. */
 const HEARTBEAT_MS = 1000
 
 export class Observation {
@@ -71,8 +78,9 @@ export class Observation {
     this.write(head, { ...IDLE, busy: true, phase: "generating" })
   }
 
-  /** Progress (§10.10): words as they stream; call bytes and reasoning
-   * volume on a heartbeat. Reasoning stays transient, never a block. */
+  /** Progress (§10.10): words as they stream; token counts on a
+   * heartbeat — the register mirrors the events' own arithmetic, it
+   * never counts. Reasoning stays transient, never a block. */
   event(head: HeadName, event: ModelEvent): void {
     const current = this.activity.get(head) ?? IDLE
     if (event.kind === "text") {
@@ -83,15 +91,21 @@ export class Observation {
       return
     }
     if (event.kind === "reasoning") {
-      const next: Activity = { ...current, busy: true, phase: "reasoning", reasoningVolume: event.volume }
+      const next: Activity = { ...current, busy: true, phase: "reasoning", reasoningTokens: event.tokens }
       this.activity.set(head, next)
       this.beat(head, next, current.phase !== "reasoning")
       return
     }
     if (event.kind === "call") {
-      const next: Activity = { ...current, busy: true, phase: "generating", callBytes: current.callBytes + event.inputDelta.length }
+      const next: Activity = { ...current, busy: true, phase: "generating", callTokens: event.tokens }
       this.activity.set(head, next)
       this.beat(head, next, current.phase !== "generating")
+      return
+    }
+    if (event.kind === "end" && event.usage !== null) {
+      // §10.10: the provider's word lands as a structural write — it
+      // states itself at once and stays readable through the tool phase.
+      this.write(head, { ...current, usage: event.usage })
       return
     }
   }

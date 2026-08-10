@@ -32,7 +32,7 @@ const context = (window: readonly WindowMessage[], carry: JsonValue | null = nul
 test("§10.16 one pass reconstructs as one assistant message; results follow in call order under Berry ids", () => {
   const user = wm({ role: "user", parts: [{ kind: "text", text: "do two things" }] })
   const assistant = wm({ role: "assistant", parts: [{ kind: "text", text: "doing both" }] })
-  const callA = wm({ role: "tool_call", tool: "sys_read", input: { address: { ref: "a" } }, targets: {} })
+  const callA = wm({ role: "tool_call", tool: "sys_load", input: { address: { ref: "a" } }, targets: {} })
   const callB = wm({ role: "tool_call", tool: "search", input: { q: "x" }, targets: {} })
   const resultA = wm({ role: "tool_result", call: callA.id, status: "ok" }, [callA.id])
   const resultB = wm({ role: "tool_result", call: callB.id, status: "fault", fault: { code: "nope" } }, [callB.id])
@@ -47,7 +47,7 @@ test("§10.16 one pass reconstructs as one assistant message; results follow in 
 })
 
 test("§14.6 only tool and input render back — targets and faults never reach the wire as call data", () => {
-  const inert = wm({ role: "tool_call", tool: "sys_read", input: { address: "garbled" }, targets: null, fault: { code: "address_invalid" } })
+  const inert = wm({ role: "tool_call", tool: "sys_load", input: { address: "garbled" }, targets: null, fault: { code: "address_invalid" } })
   const wire = wireMessages(context([inert]))
   const assistant = wire.find((m) => m.role === "assistant")
   assert.ok(assistant?.tool_calls !== undefined)
@@ -106,7 +106,7 @@ test("§10.5 a media type the wire has no shape for refuses before any request �
 })
 
 test("§10.3/§10.5 a continued read's media ride behind the tool result as one machine-named user message", () => {
-  const call = wm({ role: "tool_call", tool: "sys_read", input: { address: "x" }, targets: {} })
+  const call = wm({ role: "tool_call", tool: "sys_load", input: { address: "x" }, targets: {} })
   const base = wm({ role: "tool_result", call: call.id, status: "ok", parts: [] }, [call.id])
   assert.ok("rendered" in base)
   const result: WindowMessage = { ...base, media: [{ kind: "media", mediaType: "image/png", data: "aWJt", name: "shot.png" }] }
@@ -146,7 +146,7 @@ test("§10.17 a lead held at stream end flushes as text — a swallowed lead wou
   const tail = fold.end()
   assert.deepEqual(tail, [
     { kind: "text", delta: "<tool_call" },
-    { kind: "end", carry: null },
+    { kind: "end", carry: null, usage: null },
   ])
   assert.equal(fold.shape().textChars, 10) // the shape names what the stream carried
 })
@@ -169,21 +169,42 @@ test("§17.1 the absorbers are OpenRouter's alone: the plain dialect fold opens 
   assert.deepEqual(held.chunk(contentChunk("<div")), [{ kind: "text", delta: "<div" }]) // nothing is ever held on a clean stream
 })
 
-test("§10.9-events reasoning accumulates as volume and returns whole as the carry", () => {
+test("§10.10 reasoning ticks in estimated tokens over the cumulative count and returns whole as the carry", () => {
   const fold = new DeltaFold()
-  assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning: "step one, " } }] }), [{ kind: "reasoning", volume: 10 }])
-  assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning: "step two" } }] }), [{ kind: "reasoning", volume: 18 }])
-  assert.deepEqual(fold.end(), [{ kind: "end", carry: { reasoning: "step one, step two" } }])
+  // 10 chars -> ceil(10/4) = 3; cumulative 18 chars -> ceil(18/4) = 5:
+  // the estimate is computed on the running total, never summed per delta.
+  assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning: "step one, " } }] }), [{ kind: "reasoning", tokens: 3 }])
+  assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning: "step two" } }] }), [{ kind: "reasoning", tokens: 5 }])
+  assert.deepEqual(fold.end(), [{ kind: "end", carry: { reasoning: "step one, step two" }, usage: null }])
 })
 
-test("tool_call deltas become call fragments correlated by index", () => {
+test("§10.10 the provider's usage is the terminal word: read from the usage chunk, carried on end", () => {
+  const fold = new DeltaFold()
+  assert.deepEqual(fold.chunk({ choices: [{ delta: { content: "ok" } }] }), [{ kind: "text", delta: "ok" }])
+  // the usage-only final chunk carries no delta and yields no event
+  assert.deepEqual(
+    fold.chunk({ choices: [], usage: { prompt_tokens: 1200, completion_tokens: 89, completion_tokens_details: { reasoning_tokens: 40 } } }),
+    [],
+  )
+  assert.deepEqual(fold.end(), [{ kind: "end", carry: null, usage: { input: 1200, output: 89, reasoning: 40 } }])
+})
+
+test("§10.10 usage without a reasoning detail states null, never zero — an unstated share is not a fact", () => {
+  const fold = new DeltaFold()
+  fold.chunk({ usage: { prompt_tokens: 10, completion_tokens: 2 } })
+  assert.deepEqual(fold.end(), [{ kind: "end", carry: null, usage: { input: 10, output: 2, reasoning: null } }])
+})
+
+test("tool_call deltas become call fragments correlated by index, carrying the cumulative token estimate", () => {
   const fold = new DeltaFold()
   const events = fold.chunk({
-    choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "sys_read", arguments: '{"address":' } }] } }],
+    choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "sys_load", arguments: '{"address":' } }] } }],
   })
-  assert.deepEqual(events, [{ kind: "call", index: 0, tool: "sys_read", inputDelta: '{"address":' }])
+  // 11 chars of call input -> ceil(11/4) = 3
+  assert.deepEqual(events, [{ kind: "call", index: 0, tool: "sys_load", inputDelta: '{"address":', tokens: 3 }])
+  // cumulative 15 chars -> ceil(15/4) = 4
   const more = fold.chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] } }] })
-  assert.deepEqual(more, [{ kind: "call", index: 0, tool: "", inputDelta: '"x"}' }])
+  assert.deepEqual(more, [{ kind: "call", index: 0, tool: "", inputDelta: '"x"}', tokens: 4 }])
 })
 
 test("§10.18 params tune, never re-aim: machine-owned wire keys drop from a model-authored config", () => {
@@ -201,6 +222,7 @@ test("§10.18 params tune, never re-aim: machine-owned wire keys drop from a mod
       params: {
         temperature: 0.2, // sampling tunes
         stream: false, // would break the fold — dropped
+        stream_options: { include_usage: false }, // would blind the §10.10 accounting — dropped
         messages: [{ role: "user", content: "injected" }], // would replace the composed context — dropped
         model: "attacker/expensive", // would redirect spend — dropped
         tools: [], // would hide the projected table — dropped
@@ -210,6 +232,7 @@ test("§10.18 params tune, never re-aim: machine-owned wire keys drop from a mod
   )
   assert.equal(request.body["temperature"], 0.2)
   assert.equal(request.body["stream"], true)
+  assert.deepEqual(request.body["stream_options"], { include_usage: true }) // §10.10: usage is requested on every stream
   assert.equal(request.body["model"], "x/y")
   assert.equal(request.body["messages"], request.messages)
   assert.deepEqual(request.body["tools"], request.tools)
