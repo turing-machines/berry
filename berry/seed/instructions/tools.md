@@ -39,12 +39,31 @@ machine instruction has the details.
 
 ## Create
 
+For an implementation that already stands in the graph, skip to Adopt.
+
 1. Produce the implementation. A program: `write_file` it into the
    workspace — the result's `files` field already names the block its
    bytes stand at — or emit one `#!` text as your message. A prompt:
    emit the standing text as your message.
 2. `sys_ref` it under `code/<name>` — the movable name.
 3. `sys_bind` the shape above, in the same output.
+
+## Adopt
+
+When the implementation already stands in the graph — an imported
+closure, an earlier revision, another head's output — there is nothing
+to produce. Never retype what stands: a byte-identical copy collapses
+into the same block and buys nothing, and a near-copy drifts. Adopt by
+addressing:
+
+1. `sys_ref` the existing block under `code/<name>`.
+2. `sys_bind` the shape above, in the same output.
+
+A closure arrival lists the binding records it brought under
+`bindings`. A binding is trajectory-local and never takes effect from
+an import: `sys_read` the record for the descriptor and the
+implementation address, then re-emit that shape as your own
+`sys_bind`.
 
 Bind `address` by the ref name when the tool should follow future
 revisions; bind `address` by digest (`sha256:…`) to pin one revision
@@ -83,6 +102,17 @@ it; wrapping the program in `bash` exercises the program, not the tool.
   one, in one output.
 - Hardware (`tools/sys_*`) is never created or deleted, only dialed:
   `value: false` hides one, clearing the binding returns the default.
+
+## Share
+
+A closure travels whole — a root block and all its transitive parents
+— so the root chosen at export decides the unit. The implementation
+block alone is the file: its closure carries the program bytes and
+nothing else, and the receiver adopts it with one `sys_bind`. Any
+block from the bind ack onward carries the wiring too — the closure
+includes the binding record, and the receiving door lists it on
+arrival — at the price of the whole trajectory before it. State the
+address of the block you mean; export happens from it.
 
 ## Read back what stands
 

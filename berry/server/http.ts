@@ -8,6 +8,7 @@ import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
 import { decodeBlobRecord, MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, encodeBundle, rootsOf } from "../core/bundle.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
+import { readSettledBinding } from "../core/binding-view.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -124,27 +125,54 @@ const readHeadName = (text: string): Readonly<{ head: HeadName }> | Readonly<{ f
 /**
  * §5.6/§7.1: the one composer of closure arrival evidence — whichever
  * door lands a closure with delivery composes the same parts: one JSON
- * part carrying the counts, the roots and the adoption teaching, then
- * the roots as block parts (projection gives them natures). The note
- * teaches the adoption gesture beside the inertness — told just "no
- * binding", a live machine rebuilt from scratch a tool whose working
- * implementation sat addressable inside the closure it had just
- * received.
+ * part carrying the counts, the roots, the wiring the arrival brought
+ * and the adoption teaching, then the roots as block parts (projection
+ * gives them natures). The note teaches the adoption gesture beside the
+ * inertness — told just "no binding", a live machine rebuilt from
+ * scratch a tool whose working implementation sat addressable inside
+ * the closure it had just received. The wiring listing exists for the
+ * sequel: a machine taught adoption in the abstract still reran its
+ * standing create ritual and retyped a script it had read three times —
+ * the record must cost one read, not a hunt through the chain.
  */
-const closureArrivalParts = (blocks: number, present: number, roots: readonly BlockId[]): JsonValue[] => [
-  {
-    kind: "json",
-    value: {
-      closure: { blocks, present, roots: [...roots] },
-      note:
-        "A closure bundle landed inert — no name, no binding, no head references it — " +
-        "but every block inside is addressable: sys_read a root to open its chain, and " +
-        "adopt content by addressing it (sys_ref names a block, sys_bind wires a tool), " +
-        "never by rebuilding what the closure already carries. The roots follow as parts.",
+const closureArrivalParts = (all: readonly Block[], fresh: readonly Block[], roots: readonly BlockId[]): JsonValue[] => {
+  // §9.2 semantics over the arrival's own blocks: the one settled-record
+  // reader, folded in closure order — later shadows earlier, null
+  // removes — over the blocks the store had not seen. A binding is
+  // trajectory-local and never takes effect from an import; the listing
+  // names the evidence, never applies it.
+  const byId = new Map<string, Block>(all.map((block) => [block.id as string, block]))
+  const decided = new Map<string, string>()
+  for (const block of fresh) {
+    const record = readSettledBinding(block, (id) => byId.get(id))
+    if (record === undefined) continue
+    if (record.value === null) decided.delete(record.key as string)
+    else decided.set(record.key as string, block.id as string)
+  }
+  const bindings = [...decided.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1)) // canonical key order (§9.7)
+    .map(([key, record]) => ({ key, record }) as JsonValue)
+  return [
+    {
+      kind: "json",
+      value: {
+        closure: { blocks: all.length, present: all.length - fresh.length, roots: [...roots] },
+        ...(bindings.length === 0 ? {} : { bindings }),
+        note:
+          "A closure bundle landed inert — no name, no binding, no head references it — " +
+          "but every block inside is addressable: sys_read a root to open its chain, and " +
+          "adopt content by addressing it (sys_ref names a block, sys_bind wires a tool), " +
+          "never by rebuilding what the closure already carries. The roots follow as parts." +
+          (bindings.length === 0
+            ? ""
+            : " Binding records rode inside, listed under bindings. A binding is trajectory-local " +
+              "and never takes effect from an import: sys_read a record and re-emit its shape " +
+              "as your own sys_bind to adopt the wiring."),
+      },
     },
-  },
-  ...roots.map((root) => ({ kind: "block", block: root }) as JsonValue),
-]
+    ...roots.map((root) => ({ kind: "block", block: root }) as JsonValue),
+  ]
+}
 
 /** What one send composes beyond its message: attachment descriptors and
  * fresh closure blocks to commit first, inner bundle blob bytes to make
@@ -269,7 +297,7 @@ const composeSend = async (
         for (const block of fresh) admit(block)
         blobs.push(...bundle.blobs)
         const roots = rootsOf(bundle.blocks)
-        parts.push(...closureArrivalParts(bundle.blocks.length, bundle.blocks.length - fresh.length, roots))
+        parts.push(...closureArrivalParts(bundle.blocks, fresh, roots))
         parents.push(...roots)
         continue
       }
@@ -533,7 +561,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
             // shape for the same fact.
             payload: {
               role: "user",
-              parts: closureArrivalParts(bundle.blocks.length, bundle.blocks.length - fresh.length, roots),
+              parts: closureArrivalParts(bundle.blocks, fresh, roots),
             },
             provenance: { kind: "adapter", data: { via: "http" } },
             parents: [...roots],

@@ -287,7 +287,18 @@ interface BlobStore {
    addressing it, never by rebuilding it — because a live machine told
    only "no binding" reimplemented from scratch a tool whose working
    implementation sat addressable inside the closure it had just
-   received, and the copy it typed drifted from the original. Whichever
+   received, and the copy it typed drifted from the original. The
+   notice also names the wiring the arrival brought: the settled
+   binding records among the blocks the store had not seen, read by the
+   one §9.2 reader and folded in closure order — later shadows earlier,
+   null removes — listed as key and record block in canonical key
+   order. A binding is trajectory-local (§9) and never takes effect
+   from an import, so the listing is evidence beside a re-emission
+   teaching — read the record, re-emit its shape as your own sys_bind —
+   because a live machine taught adoption in the abstract still reran
+   its standing create ritual and retyped, byte for byte, a script it
+   had already read three times; the wiring must cost one read, not a
+   hunt through the chain. Whichever
    door lands the closure composes the same arrival evidence — a chat
    send carrying a bundle attachment lands the same closure with its
    own message as the delivery block; one mechanism, never two. The

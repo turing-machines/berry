@@ -11,7 +11,7 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
-import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { machineBindPair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { startHttp } from "../../server/http.ts"
 import { buildRedactor } from "../../composition/redactor.ts"
 
@@ -539,6 +539,99 @@ test("a malformed head name answers 400 with the grammar's own fault, never a 50
     assert.equal(bad.status, 400)
     const body = (await bad.json()) as JsonValue
     assert.ok(isJsonObject(body) && isJsonObject(body["fault"]) && body["fault"]["code"] === "head_name_invalid")
+  } finally {
+    await http.close()
+  }
+})
+
+test("§5.6 the arrival evidence names the wiring it brought: settled binding records folded — later shadows earlier, null removes", async () => {
+  // the live tape: a machine taught adoption in the abstract still reran
+  // its standing create ritual and retyped a script it had read three
+  // times — the wiring must cost one read, not a hunt through the chain
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new TextEncoder().encode("#!/bin/sh\necho searched")
+  const blob = await new MemoryBlobs().put(raw)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const base = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "a session that built a tool" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const searcherValue = {
+    description: "web search",
+    input: { type: "object", properties: { q: { type: "string", description: "query" } }, required: ["q"], additionalProperties: false },
+  }
+  const searcher = machineBindPair(
+    base.id,
+    "test",
+    { key: "tools/searcher", value: searcherValue, address: { block: descriptor.id } },
+    { address: descriptor.id },
+    { key: "tools/searcher", value: searcherValue, address: { block: descriptor.id } },
+  )
+  const goneValue = { description: "temporary", input: { type: "object", properties: {}, additionalProperties: false } }
+  const gone = machineBindPair(searcher.tip, "test", { key: "tools/gone", value: goneValue }, {}, { key: "tools/gone", value: goneValue })
+  const cleared = machineBindPair(gone.tip, "test", { key: "tools/gone", value: null }, {}, { key: "tools/gone", value: null })
+  const closure = [descriptor, base, searcher.call, searcher.result, gone.call, gone.result, cleared.call, cleared.result]
+  const bytes = await encodeBundle(
+    (id) => closure.find((block) => block.id === id),
+    (id) => Promise.resolve(id === blob ? raw : undefined),
+    [cleared.result.id],
+  )
+
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const delivered = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
+    assert.equal(delivered.status, 200)
+    const answer = (await delivered.json()) as JsonValue
+    assert.ok(isJsonObject(answer) && isJsonObject(answer["delivered"]))
+    await machine.quiesce()
+
+    const at = await records.snapshot()
+    const notice = at.block(answer["delivered"]["block"] as never)
+    assert.ok(notice !== undefined && isJsonObject(notice.payload) && Array.isArray(notice.payload["parts"]))
+    const parts = notice.payload["parts"]
+    assert.ok(isJsonObject(parts[0]))
+    const evidence = parts[0]["value"]
+    assert.ok(isJsonObject(evidence))
+    assert.deepEqual(evidence["closure"], { blocks: 8, present: 0, roots: [cleared.result.id] })
+    // one settled record survives the fold: tools/gone was set then
+    // cleared inside the same closure — null removed it from the listing
+    assert.deepEqual(evidence["bindings"], [{ key: "tools/searcher", record: searcher.result.id }])
+    // the listing is evidence beside a re-emission teaching, never an act
+    assert.ok(String(evidence["note"]).includes("trajectory-local"))
+    assert.ok(String(evidence["note"]).includes("re-emit"))
+    const view = await records.getHead(at, main)
+    assert.ok(view !== undefined) // and no binding took effect: the head never ran a bind
+
+    // a repeat import brings nothing fresh — the listing names what THIS
+    // arrival brought, so the evidence carries no bindings at all
+    const again = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
+    assert.equal(again.status, 200)
+    const answer2 = (await again.json()) as JsonValue
+    assert.ok(isJsonObject(answer2) && isJsonObject(answer2["delivered"]))
+    await machine.quiesce()
+    const repeat = (await records.snapshot()).block(answer2["delivered"]["block"] as never)
+    assert.ok(repeat !== undefined && isJsonObject(repeat.payload) && Array.isArray(repeat.payload["parts"]))
+    assert.ok(isJsonObject(repeat.payload["parts"][0]))
+    const repeatEvidence = repeat.payload["parts"][0]["value"]
+    assert.ok(isJsonObject(repeatEvidence))
+    assert.deepEqual(repeatEvidence["closure"], { blocks: 8, present: 8, roots: [cleared.result.id] })
+    assert.equal(repeatEvidence["bindings"], undefined)
   } finally {
     await http.close()
   }
