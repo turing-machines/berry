@@ -73,6 +73,18 @@ test("§10.3 a blob reference stays a compact descriptor — media type and size
   })
 })
 
+test("§3.7 the name the bytes wore at their door rides as descriptor provenance — the nature surfaces it, never resolves it", () => {
+  const named = put(
+    Block.create({
+      type: BLOB_TYPE,
+      payload: { blob: blobIdFromText(`sha256:${"c".repeat(64)}`), mediaType: "image/png", size: 3 },
+      provenance: { kind: "adapter", data: { via: "http", name: "shot.png" } },
+      parents: [],
+    }),
+  )
+  assert.deepEqual(natureOf(read, named.id), { type: "blob", mediaType: "image/png", size: 3, name: "shot.png" })
+})
+
 test("§15.9 the nature's leading text tells a program from a narration — the live tape's exact miswire", () => {
   // a live machine emitted "wiring it up now" prose, called sys_ref with
   // no address, and the default pinned the narration as its tool's
@@ -210,6 +222,7 @@ test("§15.9 the adapter serializes the derived projection — the wire result i
   const wire = wireMessages(context)
   const tool = wire.find((m) => m.role === "tool")
   assert.ok(tool !== undefined)
+  assert.ok(typeof tool.content === "string") // a result without media stays one string
   assert.ok(tool.content.includes('"nature"') && tool.content.includes("the answer"))
 })
 

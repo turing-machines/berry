@@ -3,7 +3,7 @@ import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { asFault, isFault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
-import type { BlobId, BlockId } from "../core/codec.ts"
+import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, Block as BlockClass, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
@@ -19,12 +19,13 @@ import { foldWindow } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordSnapshot, RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Model, ModelConfig, ModelContext, ModelEvent, WindowMessage } from "../ports/model.ts"
+import type { MediaPart, Model, ModelConfig, ModelContext, ModelEvent, WindowMessage } from "../ports/model.ts"
+import { bytesToBase64, mediaAccepted } from "../ports/model.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { redactJson, SILENT } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
-import { projectParts, renderResult } from "../mmi/result-render.ts"
+import { exposedMediaDescriptors, projectParts, renderResult } from "../mmi/result-render.ts"
 import { foldPass } from "../mmi/decode.ts"
 import { StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
@@ -71,6 +72,10 @@ export type StepParts = Readonly<{
    * lands as one inert record naming what it dropped; absent means
    * unbounded. */
   passCallLimit?: number
+  /** §10.5: the composition bound on one materialized media unit —
+   * larger accepted bytes stay compact and the skip is stated as a
+   * context notice; absent, the default holds. */
+  mediaBudgetBytes?: number
   /** §18.3: the `machine.step` channel — what settled, each call's
    * dispatch and outcome; unwired says nothing. */
   log?: Log
@@ -119,6 +124,10 @@ type DispatchedCall = SettledCall & Readonly<{ recompose: () => Promise<Dispatch
 const modelProvenance = { kind: "model", data: null }
 
 const utf8Strict = new TextDecoder("utf-8", { fatal: true })
+
+/** §10.5: the default bound on one materialized media unit — roughly a
+ * provider request ceiling; composition overrides via StepParts. */
+const DEFAULT_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024
 
 /** The trailing exchange (§10.3/§10.15): the contiguous calls and
  * results the window ends with — the pass the next generation is
@@ -662,6 +671,38 @@ export class Step {
     // §16.1: fold BindingView from the captured tip.
     const reader = (id: BlockId) => view.block(id)
     const bindings = foldBindingView(reader, state.tip)
+    // §9.5/§10.5: the config resolves before projection, and the
+    // adapter states the selected model's input modalities — its own
+    // zoo knowledge; the §10.3 materialization consults that answer.
+    const config = this.resolveConfig(bindings)
+    const modalities = this.parts.model.modalities === undefined ? undefined : await this.parts.model.modalities(config.model)
+    const mediaBudget = this.parts.mediaBudgetBytes ?? DEFAULT_MEDIA_BUDGET_BYTES
+    const mediaNotices: Fault[] = []
+    /** §10.3/§10.5: one materialization of accepted bytes — base64
+     * beside the compact reference; an over-budget skip states itself
+     * as a context notice instead of degrading silently. */
+    const materializeMedia = async (descriptor: Block, loaded?: Bytes): Promise<MediaPart | undefined> => {
+      const record = decodeBlobRecord(descriptor.payload)
+      if (!mediaAccepted(modalities, record.mediaType)) return undefined
+      if (record.size > mediaBudget) {
+        mediaNotices.push({
+          code: "media_over_budget",
+          detail: {
+            block: descriptor.id,
+            mediaType: record.mediaType,
+            size: record.size,
+            budget: mediaBudget,
+            mend: "the descriptor stays compact; a program can split or transform the bytes",
+          },
+        })
+        return undefined
+      }
+      const bytes = loaded ?? (await this.parts.blobs.get(record.blob))
+      if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
+      const data = descriptor.provenance.data
+      const name = isJsonObject(data) && typeof data["name"] === "string" ? data["name"] : undefined
+      return { kind: "media", mediaType: record.mediaType, data: bytesToBase64(bytes), ...(name === undefined ? {} : { name }) }
+    }
 
     // §9.8: the window/after boundary with its establishing pair.
     const windowAfter = bindings.get(WINDOW_AFTER_KEY)
@@ -674,10 +715,13 @@ export class Step {
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
-    // is continuing. Its sys_read blob targets materialize; its carry
-    // returns. Everything older stays compact and carries nothing.
+    // is continuing. Its sys_read blob targets materialize — UTF-8 text
+    // as text, other accepted bytes as media riding beside the rendered
+    // result; its carry returns. Everything older stays compact and
+    // carries nothing.
     const trailing = trailingExchange(windowBlocks)
     const materialized = new Map<BlobId, string>()
+    const trailingMedia = new Map<string, MediaPart[]>()
     for (const result of trailing.results) {
       const message = decodeMessage(result.payload)
       if (message.role !== "tool_result" || message.status !== "ok") continue
@@ -695,11 +739,29 @@ export class Step {
       try {
         materialized.set(record.blob, utf8Strict.decode(bytes))
       } catch {
-        // §10.5: not text — the descriptor stands; media materialization
-        // is a provider capability, never a guess
+        // §10.3/§10.5: not text — accepted media materializes beside the
+        // rendered result; anything else stays the compact descriptor,
+        // never a guess.
+        const media = await materializeMedia(target, bytes)
+        if (media !== undefined) trailingMedia.set(result.id, [...(trailingMedia.get(result.id) ?? []), media])
       }
     }
     const trailingResultIds = new Set(trailing.results.map((b) => b.id))
+
+    // §10.3/§10.5: the prepared input materializes its accepted media —
+    // one message level deep, the attachment shape (§3.6): the pass
+    // answers these bytes, so these bytes are what it sees.
+    const landingMedia = new Map<string, readonly MediaPart[]>()
+    for (const landing of landings) {
+      const message = decodeMessage(landing.payload)
+      if (message.role === "tool_call" || message.role === "tool_result") continue
+      const parts: MediaPart[] = []
+      for (const descriptor of exposedMediaDescriptors(reader, message.parts)) {
+        const media = await materializeMedia(descriptor)
+        if (media !== undefined) parts.push(media)
+      }
+      if (parts.length > 0) landingMedia.set(landing.id, parts)
+    }
 
     const window: WindowMessage[] = windowBlocks.map((block) => {
       if (block.type !== MESSAGE_TYPE) throw fault("trajectory_invalid", { block: block.id, type: block.type })
@@ -711,9 +773,12 @@ export class Step {
         const rendered = trailingResultIds.has(block.id)
           ? renderResult(reader, message, (blob) => materialized.get(blob))
           : renderResult(reader, message)
-        return { id: block.id, message, rendered }
+        const media = trailingMedia.get(block.id)
+        return { id: block.id, message, rendered, ...(media === undefined ? {} : { media }) }
       }
-      return { id: block.id, message, projected: projectParts(reader, message.parts) }
+      const projected = projectParts(reader, message.parts)
+      const media = landingMedia.get(block.id)
+      return { id: block.id, message, projected: media === undefined ? projected : [...projected, ...media] }
     })
 
     // §10.4: Machine loads selected bytes before composition.
@@ -747,7 +812,7 @@ export class Step {
     // §14.4: projection omits an ungranted route — a computer-routed
     // declaration never projects on a machine without the capability;
     // the notice teaches instead of a dead tool.
-    const notices: Fault[] = [...projection.notices]
+    const notices: Fault[] = [...projection.notices, ...mediaNotices]
     const projectedTools = projection.tools.filter((t) => {
       if (t.entry.kind !== "user" || computerGranted) return true
       try {
@@ -761,7 +826,6 @@ export class Step {
       })
       return false
     })
-    const config = this.resolveConfig(bindings)
 
     // §11.16 at the provider door: the whole composed context — pure
     // JSON by its types — passes the composition redactor through one

@@ -40,13 +40,56 @@ export type OpenRouterConfig = Readonly<{
   log?: Log
 }>
 
+/** §10.5: the catalog's modality names, narrowed to what this chat
+ * dialect can carry end-to-end — the zoo also lists "video", but the
+ * wire has no shape for it, so a video-capable model still reads
+ * text-only here and the descriptor stays compact. */
+const CATALOG_MODALITIES: Readonly<{ [name: string]: string }> = {
+  image: "image/*",
+  audio: "audio/*",
+  file: "application/pdf",
+}
+
 export class OpenRouterChat implements Model {
   private readonly client: OpenAI
   private readonly log: Log
+  private readonly baseURL: string
+  private catalog: Promise<ReadonlyMap<string, readonly string[]>> | undefined
 
   constructor(config: OpenRouterConfig) {
-    this.client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL ?? "https://openrouter.ai/api/v1" })
+    this.baseURL = config.baseURL ?? "https://openrouter.ai/api/v1"
+    this.client = new OpenAI({ apiKey: config.apiKey, baseURL: this.baseURL })
     this.log = config.log ?? SILENT
+  }
+
+  /** §10.5: the zoo states its own modalities — the provider catalog's
+   * `input_modalities` for the selected model, fetched once and cached
+   * for the adapter's lifetime; an unreachable catalog degrades to
+   * text-only, is logged, and re-asks on the next pass. */
+  async modalities(ref: Readonly<{ provider: string; model: string }>): Promise<readonly string[]> {
+    this.catalog ??= this.fetchCatalog()
+    return (await this.catalog).get(ref.model) ?? []
+  }
+
+  private async fetchCatalog(): Promise<ReadonlyMap<string, readonly string[]>> {
+    try {
+      const response = await fetch(`${this.baseURL}/models`)
+      if (!response.ok) throw new Error(`/models -> ${response.status}`)
+      const body = (await response.json()) as Readonly<{ data?: readonly Readonly<{ id?: string; architecture?: Readonly<{ input_modalities?: readonly string[] }> }>[] }>
+      const map = new Map<string, readonly string[]>()
+      for (const entry of body.data ?? []) {
+        if (typeof entry.id !== "string") continue
+        const names = entry.architecture?.input_modalities ?? []
+        const modalities = names.flatMap((name) => (CATALOG_MODALITIES[name] === undefined ? [] : [CATALOG_MODALITIES[name] as string]))
+        if (modalities.length > 0) map.set(entry.id, modalities)
+      }
+      this.log.info("model catalog", { models: map.size })
+      return map
+    } catch (cause) {
+      this.log.warn("model catalog unreachable — modalities degrade to text-only", { cause: cause instanceof Error ? cause.message : String(cause) })
+      this.catalog = undefined // the next ask retries; a dead catalog is never cached
+      return new Map()
+    }
   }
 
   generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {
@@ -57,7 +100,7 @@ export class OpenRouterChat implements Model {
       log.info("request", () => ({
         model: config.model.model,
         messages: messages.length,
-        chars: messages.reduce((n, m) => n + m.content.length, 0),
+        chars: messages.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length), 0),
         tools: tools.length,
       }))
       const stream = await client.chat.completions.create(body as never, { signal })

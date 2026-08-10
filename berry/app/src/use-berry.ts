@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { BerryApi, subscribeNotices, type Activity, type RecordPage } from "./api"
+import { BerryApi, subscribeNotices, type Activity, type RecordPage, type SendAttachment, type UploadAnswer } from "./api"
 import { buildFeed, type FeedItem } from "./feed"
+import type { StagedAttachment } from "./attachments"
 
 /**
  * The one stateful seam between the machine and the view. The machine is
@@ -13,7 +14,13 @@ import { buildFeed, type FeedItem } from "./feed"
  */
 const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningVolume: 0, callBytes: 0, fault: null, retryDelayMs: null }
 
-export type PendingInput = Readonly<{ id: string; text: string }>
+export type PendingInput = Readonly<{ id: string; text: string; attachments: readonly StagedAttachment[] }>
+
+const revokePreview = (url: string | undefined): void => {
+  if (url === undefined) return
+  const scope = globalThis as { URL?: { revokeObjectURL?: (url: string) => void } }
+  if (typeof scope.URL?.revokeObjectURL === "function") scope.URL.revokeObjectURL(url)
+}
 
 export const useBerry = (serverUrl: string, head = "main") => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
@@ -34,8 +41,18 @@ export const useBerry = (serverUrl: string, head = "main") => {
       setActivity(nextActivity)
       setTransient(nextActivity.text)
       setOnline(true)
-      // a pending input retires once its block landed on the record
-      setPending((prior) => prior.filter(({ id }) => nextPage.referenced[id] === undefined))
+      // a pending input retires once its block landed on the record — its
+      // local previews retire with it, the record serves the bytes now
+      setPending((prior) => {
+        const kept = prior.filter(({ id }) => nextPage.referenced[id] === undefined)
+        if (kept.length !== prior.length) {
+          for (const dropped of prior) {
+            if (nextPage.referenced[dropped.id] === undefined) continue
+            for (const attachment of dropped.attachments) revokePreview(attachment.previewUrl)
+          }
+        }
+        return kept
+      })
     } catch {
       if (alive.current) setOnline(false)
     }
@@ -86,12 +103,22 @@ export const useBerry = (serverUrl: string, head = "main") => {
   }, [serverUrl, head, refresh])
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, attachments: readonly StagedAttachment[] = []): Promise<boolean> => {
       const trimmed = text.trim()
-      if (trimmed === "") return false
+      const staged = attachments.filter((item) => item.status === "ready" && item.blob !== undefined)
+      if (trimmed === "" && staged.length === 0) return false
+      const wire: readonly SendAttachment[] = staged.map((item) => ({
+        blob: item.blob as string,
+        mediaType: item.mediaType,
+        size: item.size,
+        ...(item.name === "" ? {} : { name: item.name }),
+      }))
       try {
-        const { block } = await api.send(head, trimmed)
-        setPending((prior) => [...prior, { id: block, text: trimmed }])
+        const { block } = await api.send(head, {
+          ...(trimmed === "" ? {} : { text: trimmed }),
+          ...(wire.length === 0 ? {} : { attachments: wire }),
+        })
+        setPending((prior) => [...prior, { id: block, text: trimmed, attachments: staged }])
         void refresh()
         return true
       } catch (cause) {
@@ -108,27 +135,22 @@ export const useBerry = (serverUrl: string, head = "main") => {
       await api.interrupt(head)
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause))
-    } finally {
       setStopping(false)
     }
   }, [api, head])
 
-  // §5.6/§7.1: installing through this surface aims at the head it
-  // fronts — the content lands inert and the arrival enqueues as a
-  // notice, so the feed shows the machine seeing it. A refusal
-  // surfaces its fault code; the glass never swallows a refused claim.
-  const install = useCallback(
-    async (bytes: ArrayBuffer) => {
-      try {
-        const { roots, delivered } = await api.installBundle(bytes, head)
-        setNotice(`bundle landed${delivered ? ` · delivered to ${head}` : ""} · ${roots.join(" ")}`)
-        await refresh()
-      } catch (cause) {
-        setNotice(cause instanceof Error ? cause.message : String(cause))
-      }
-    },
-    [api, head, refresh],
-  )
+  // The stop is done when the machine says so (§10.7): the button keeps
+  // its stopping state until the register reports the head no longer
+  // busy — a spinner that resets on the request's ack claims a stop the
+  // machine has not yet performed.
+  const busy = activity.busy
+  useEffect(() => {
+    if (!busy) setStopping(false)
+  }, [busy])
+
+  // §5.9: attachment bytes land blob-first and stay unreferenced until a
+  // send references them — the upload is idempotent and safe to retry.
+  const upload = useCallback((bytes: ArrayBuffer, mediaType: string): Promise<UploadAnswer> => api.uploadBlob(bytes, mediaType), [api])
 
   const items: readonly FeedItem[] = useMemo(() => (page === undefined ? [] : buildFeed(page)), [page])
 
@@ -147,7 +169,8 @@ export const useBerry = (serverUrl: string, head = "main") => {
     send,
     stop,
     stopping,
-    install,
-    closureUrl: useCallback((root: string) => api.closureUrl(root), [api]),
+    upload,
+    bytesUrl: useCallback((block: string) => api.bytesUrl(block), [api]),
+    closureUrl: useCallback((roots: readonly string[]) => api.closureUrl(roots), [api]),
   }
 }

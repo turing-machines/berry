@@ -228,7 +228,9 @@ const canonicalToolValue = (key: BindingKey, value: BindingValue, readings: stri
 
 /** §9.5/§10.18: the one reader of a `model/config` binding value — the
  * write door refuses what it cannot read, and composition's resolve
- * consumes the same reading, so the two can never disagree. */
+ * consumes the same reading, so the two can never disagree. Modalities
+ * never ride here (§10.5): the adapter answers them for the selected
+ * ModelRef, so switching the model switches them by construction. */
 export const readModelConfigValue = (value: JsonValue | undefined): ModelConfig | undefined => {
   if (!isJsonObject(value)) return undefined
   const model = value["model"]

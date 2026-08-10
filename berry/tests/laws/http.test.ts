@@ -82,7 +82,16 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`)
     assert.equal(served.status, 200)
     assert.equal(served.headers.get("content-type"), "text/html") // §11.7: the declared type, never sniffed
+    assert.ok((served.headers.get("cache-control") ?? "").includes("immutable")) // the address is the content hash
     assert.deepEqual(new Uint8Array(await served.arrayBuffer()), raw)
+
+    // a Range request answers the slice — media surfaces seek without refetching
+    const sliced = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`, { headers: { range: "bytes=1-2" } })
+    assert.equal(sliced.status, 206)
+    assert.equal(sliced.headers.get("content-range"), `bytes 1-2/${raw.byteLength}`)
+    assert.deepEqual(new Uint8Array(await sliced.arrayBuffer()), raw.subarray(1, 3))
+    const beyond = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`, { headers: { range: "bytes=99-" } })
+    assert.equal(beyond.status, 416) // an unsatisfiable range is named, never clamped silently
 
     const block = (await (await fetch(`http://127.0.0.1:${http.port}/block?block=${descriptor.id}`)).json()) as JsonValue
     assert.ok(isJsonObject(block) && block["type"] === "blob")
@@ -325,6 +334,194 @@ test("§12.2/§18.2 external input is scrubbed at the door: a pasted secret beco
   }
 })
 
+test("§3.6/§3.7 attachments: bytes land blob-first through POST /blob and a send pins them as descriptors wearing the door name", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const uploaded = await fetch(`http://127.0.0.1:${http.port}/blob`, {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: raw,
+    })
+    assert.equal(uploaded.status, 200)
+    const answer = (await uploaded.json()) as JsonValue
+    assert.ok(isJsonObject(answer) && typeof answer["blob"] === "string")
+    assert.equal(answer["mediaType"], "image/png")
+    assert.equal(answer["size"], raw.byteLength)
+    assert.equal(answer["closure"], undefined) // ordinary bytes carry no closure reading
+
+    // idempotent by content: the same bytes answer the same address
+    const again = (await (await fetch(`http://127.0.0.1:${http.port}/blob`, { method: "POST", headers: { "content-type": "image/png" }, body: raw })).json()) as JsonValue
+    assert.ok(isJsonObject(again) && again["blob"] === answer["blob"])
+
+    // a send referencing unknown bytes refuses whole — nothing enters the queue
+    const unknown = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ attachments: [{ blob: `sha256:${"9".repeat(64)}`, mediaType: "image/png", size: 7 }] }),
+    })
+    assert.equal(unknown.status, 400)
+    const refused = (await unknown.json()) as JsonValue
+    assert.ok(isJsonObject(refused) && isJsonObject(refused["fault"]) && refused["fault"]["code"] === "attachment_unknown")
+
+    // §3.7: the descriptor claims, the bytes decide
+    const mismatched = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ attachments: [{ blob: answer["blob"], mediaType: "image/png", size: raw.byteLength + 1 }] }),
+    })
+    assert.equal(mismatched.status, 400)
+    const sizeFault = (await mismatched.json()) as JsonValue
+    assert.ok(isJsonObject(sizeFault) && isJsonObject(sizeFault["fault"]) && sizeFault["fault"]["code"] === "blob_size_mismatch")
+
+    // an empty send is refused with the whole expected shape
+    const empty = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({}) })
+    assert.equal(empty.status, 400)
+
+    const sent = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text: "look at this", attachments: [{ blob: answer["blob"], mediaType: "image/png", size: raw.byteLength, name: "shot.png" }] }),
+    })
+    assert.equal(sent.status, 202)
+    const sentAnswer = (await sent.json()) as JsonValue
+    assert.ok(isJsonObject(sentAnswer) && typeof sentAnswer["block"] === "string")
+    await machine.quiesce()
+
+    // the message pins the descriptor as part and parent (§4.7)
+    const message = (await (await fetch(`http://127.0.0.1:${http.port}/block?block=${sentAnswer["block"]}`)).json()) as JsonValue
+    assert.ok(isJsonObject(message) && isJsonObject(message["payload"]))
+    const parts = message["payload"]["parts"]
+    assert.ok(Array.isArray(parts) && isJsonObject(parts[0]) && isJsonObject(parts[1]))
+    assert.deepEqual(parts[0], { kind: "text", text: "look at this" })
+    const descriptorId = parts[1]["block"]
+    assert.ok(typeof descriptorId === "string")
+    assert.deepEqual(message["parents"], [descriptorId])
+
+    // §3.7: the name the bytes wore at the door rides as descriptor provenance
+    const descriptor = (await (await fetch(`http://127.0.0.1:${http.port}/block?block=${descriptorId}`)).json()) as JsonValue
+    assert.ok(isJsonObject(descriptor) && descriptor["type"] === "blob")
+    assert.ok(isJsonObject(descriptor["provenance"]) && isJsonObject(descriptor["provenance"]["data"]))
+    assert.equal(descriptor["provenance"]["data"]["name"], "shot.png")
+
+    // the record resolves the reference transitively: landing → message → descriptor
+    const record = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(record) && isJsonObject(record["referenced"]))
+    assert.ok(isJsonObject(record["referenced"][descriptorId]))
+
+    // byte egress keeps the name — a download wears it (§3.7)
+    const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptorId}`)
+    assert.equal(served.status, 200)
+    assert.equal(served.headers.get("content-type"), "image/png")
+    assert.ok((served.headers.get("content-disposition") ?? "").includes('filename="shot.png"'))
+    assert.deepEqual(new Uint8Array(await served.arrayBuffer()), raw)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§5.6 a bundle attachment is closure ingress: content lands inert and the send message is the arrival evidence", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new TextEncoder().encode("#!/bin/sh\necho searched")
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await new MemoryBlobs().put(raw), mediaType: "text/plain", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const tool = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "the shared tool" }, { kind: "block", block: descriptor.id }] },
+    provenance: { kind: "machine", data: null },
+    parents: [descriptor.id],
+  })
+  const bundleBytes = await encodeBundle(
+    (id) => (id === descriptor.id ? descriptor : id === tool.id ? tool : undefined),
+    () => Promise.resolve(raw),
+    [tool.id],
+  )
+
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], applyRefs: [], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    // the upload detects the closure reading — pure detection, nothing lands
+    const uploaded = (await (
+      await fetch(`http://127.0.0.1:${http.port}/blob`, { method: "POST", body: bundleBytes })
+    ).json()) as JsonValue
+    assert.ok(isJsonObject(uploaded) && typeof uploaded["blob"] === "string")
+    assert.ok(isJsonObject(uploaded["closure"]))
+    assert.equal(uploaded["closure"]["blocks"], 2)
+    assert.deepEqual(uploaded["closure"]["roots"], [tool.id])
+    assert.equal((await records.snapshot()).block(tool.id), undefined) // inert until the send
+
+    const sent = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({
+        text: "install this",
+        attachments: [{ blob: uploaded["blob"], mediaType: "application/octet-stream", size: bundleBytes.byteLength, name: "tool.bundle" }],
+      }),
+    })
+    assert.equal(sent.status, 202)
+    const answer = (await sent.json()) as JsonValue
+    assert.ok(isJsonObject(answer) && typeof answer["block"] === "string")
+    await machine.quiesce()
+
+    // the closure landed whole and its inner bytes are durable (§5.9)
+    const at = await records.snapshot()
+    assert.ok(at.block(tool.id) !== undefined)
+    assert.ok(at.block(descriptor.id) !== undefined)
+
+    // the send message is the arrival evidence — the same one shape POST /closure lands
+    const message = at.block(answer["block"] as never)
+    assert.ok(message !== undefined && isJsonObject(message.payload))
+    const parts = message.payload["parts"]
+    assert.ok(Array.isArray(parts) && isJsonObject(parts[0]) && isJsonObject(parts[1]) && isJsonObject(parts[2]))
+    assert.deepEqual(parts[0], { kind: "text", text: "install this" })
+    const evidence = parts[1]["value"]
+    assert.ok(isJsonObject(evidence))
+    assert.deepEqual(evidence["closure"], { blocks: 2, present: 0, roots: [tool.id] })
+    assert.ok(String(evidence["note"]).includes("adopt content by addressing it"))
+    assert.deepEqual(parts[2], { kind: "block", block: tool.id })
+    assert.deepEqual([...message.parents], [tool.id]) // the root attaches as parent (§4.7)
+
+    // a repeat send: known blocks stay out of the commit, the evidence counts them present
+    const repeat = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({
+        attachments: [{ blob: uploaded["blob"], mediaType: "application/octet-stream", size: bundleBytes.byteLength }],
+      }),
+    })
+    assert.equal(repeat.status, 202)
+    const repeatAnswer = (await repeat.json()) as JsonValue
+    await machine.quiesce()
+    assert.ok(isJsonObject(repeatAnswer) && typeof repeatAnswer["block"] === "string")
+    const repeated = (await records.snapshot()).block(repeatAnswer["block"] as never)
+    assert.ok(repeated !== undefined && isJsonObject(repeated.payload))
+    const repeatParts = repeated.payload["parts"]
+    assert.ok(Array.isArray(repeatParts) && isJsonObject(repeatParts[0]))
+    const repeatEvidence = repeatParts[0]["value"]
+    assert.ok(isJsonObject(repeatEvidence))
+    assert.deepEqual(repeatEvidence["closure"], { blocks: 2, present: 2, roots: [tool.id] })
+  } finally {
+    await http.close()
+  }
+})
+
 test("a malformed head name answers 400 with the grammar's own fault, never a 500", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
@@ -399,7 +596,15 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.ok(isJsonObject(notice.payload) && notice.payload["role"] === "user")
     const parts = notice.payload["parts"]
     assert.ok(Array.isArray(parts) && isJsonObject(parts[0]) && isJsonObject(parts[1]))
-    assert.ok(String(parts[0]["text"]).includes("2 blocks (0 already present)")) // counts are evidence, not decoration
+    const evidence = parts[0]["value"]
+    assert.ok(isJsonObject(evidence))
+    // counts are evidence, not decoration — one structured shape every door lands
+    assert.deepEqual(evidence["closure"], { blocks: 2, present: 0, roots: [tool.id] })
+    // §7.1: the notice teaches adoption, not only inertness — told just
+    // "no binding", a live machine rebuilt from scratch a tool whose
+    // working implementation sat addressable inside the closure
+    assert.ok(String(evidence["note"]).includes("adopt content by addressing it"))
+    assert.ok(String(evidence["note"]).includes("never by rebuilding"))
     assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them natures
     assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
 

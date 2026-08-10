@@ -20,6 +20,16 @@ export type OpenAiConfig = Readonly<{
   log?: Log
 }>
 
+/** §10.5: the adapter's own knowledge of its zoo — what each model
+ * family reads as input, already narrowed to what the chat dialect can
+ * carry (image, audio, PDF). First match wins, so the audio families
+ * stand before the vision ones; an unknown model is text-only, a
+ * visible degradation the compact descriptor states. */
+const ZOO: readonly (readonly [RegExp, readonly string[]])[] = [
+  [/-audio/, ["audio/*"]],
+  [/^(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|chatgpt-4o|o1(-|$)|o3(-|$)|o4(-|$))/, ["image/*", "application/pdf"]],
+]
+
 export class OpenAiChat implements Model {
   private readonly client: OpenAI
   private readonly log: Log
@@ -27,6 +37,14 @@ export class OpenAiChat implements Model {
   constructor(config: OpenAiConfig) {
     this.client = new OpenAI(config.baseURL === undefined ? { apiKey: config.apiKey } : { apiKey: config.apiKey, baseURL: config.baseURL })
     this.log = config.log ?? SILENT
+  }
+
+  async modalities(ref: Readonly<{ provider: string; model: string }>): Promise<readonly string[]> {
+    const id = ref.model.toLowerCase()
+    for (const [family, modalities] of ZOO) {
+      if (family.test(id)) return modalities
+    }
+    return []
   }
 
   generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {
@@ -37,7 +55,7 @@ export class OpenAiChat implements Model {
       log.info("request", () => ({
         model: config.model.model,
         messages: messages.length,
-        chars: messages.reduce((n, m) => n + m.content.length, 0),
+        chars: messages.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length), 0),
         tools: tools.length,
       }))
       const stream = await client.chat.completions.create(body as never, { signal })

@@ -4,15 +4,37 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "
 
 import type { Activity } from "./api"
 import type { FeedItem } from "./feed"
+import { AttachmentGallery, type GalleryEntry } from "./attachments"
 
 /** How a row draws, and nothing else — what a row IS lives in feed.ts. */
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, Menlo, monospace" })
 
-export const BubbleView = ({ item, isPending }: { item: Extract<FeedItem, { kind: "bubble" }>; isPending?: boolean }) => (
-  <View style={[styles.bubble, item.side === "user" ? styles.bubbleUser : styles.bubbleAssistant, isPending === true && styles.pending]}>
-    <Text style={item.side === "user" ? styles.bubbleUserText : styles.bubbleText}>{item.text}</Text>
-  </View>
-)
+/** One bubble for every role and the pending echo: the gallery rides
+ * above the text, and an attachments-only message stands as its gallery
+ * alone — no empty bubble chrome around it. */
+export const BubbleView = ({
+  item,
+  isPending,
+  attachments,
+  onOpenAttachment,
+}: {
+  item: Extract<FeedItem, { kind: "bubble" }>
+  isPending?: boolean
+  attachments?: readonly GalleryEntry[]
+  onOpenAttachment?: (index: number) => void
+}) => {
+  const gallery = attachments !== undefined && attachments.length > 0
+  return (
+    <View style={[styles.stack, item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
+      {gallery && <AttachmentGallery entries={attachments} onOpen={onOpenAttachment} />}
+      {item.text !== "" && (
+        <View style={[styles.bubble, item.side === "user" ? styles.bubbleUser : styles.bubbleAssistant]}>
+          <Text style={item.side === "user" ? styles.bubbleUserText : styles.bubbleText}>{item.text}</Text>
+        </View>
+      )}
+    </View>
+  )
+}
 
 export const CardView = ({ item, onExport }: { item: Extract<FeedItem, { kind: "card" }>; onExport?: () => void }) => (
   <View style={styles.card}>
@@ -36,8 +58,10 @@ export const CardView = ({ item, onExport }: { item: Extract<FeedItem, { kind: "
 )
 
 export const TransientBubble = ({ text }: { text: string }) => (
-  <View style={[styles.bubble, styles.bubbleAssistant]}>
-    <Text style={styles.bubbleText}>{text}</Text>
+  <View style={[styles.stack, styles.stackAssistant]}>
+    <View style={[styles.bubble, styles.bubbleAssistant]}>
+      <Text style={styles.bubbleText}>{text}</Text>
+    </View>
   </View>
 )
 
@@ -70,8 +94,10 @@ export const ProgressLine = ({ label }: { label: string }) => {
 }
 
 const styles = StyleSheet.create({
+  stack: { maxWidth: "86%", gap: 6 },
+  stackUser: { alignSelf: "flex-end", alignItems: "flex-end" },
+  stackAssistant: { alignSelf: "flex-start", alignItems: "flex-start" },
   bubble: {
-    maxWidth: "86%",
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,

@@ -50,6 +50,38 @@ export type Notice =
   | Readonly<{ kind: "settled"; head: string; tip: string }>
   | Readonly<{ kind: "fault"; head: string; fault: Fault }>
 
+/** POST /blob — what the machine now holds: the byte address, the
+ * declared type and the verified size; bytes that decode as a closure
+ * bundle carry that reading too (pure detection, nothing lands). */
+export type UploadAnswer = Readonly<{
+  blob: string
+  mediaType: string
+  size: number
+  closure?: Readonly<{ blocks: number; roots: readonly string[] }>
+}>
+
+/** One declared attachment on a send — every field comes from the
+ * upload's own answer, the name from the picked file. */
+export type SendAttachment = Readonly<{ blob: string; mediaType: string; size: number; name?: string }>
+
+export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAttachment[] }>
+
+/** §14.10: a refusal teaches — surface the fault's own code and mend,
+ * never a bare status the user must go hunt. */
+const faultText = (body: JsonValue | null, fallback: string): string => {
+  const fault = body !== null && isObject(body) && isObject(body["fault"]) ? body["fault"] : undefined
+  if (fault === undefined) return fallback
+  const code = typeof fault["code"] === "string" ? fault["code"] : fallback
+  const detail = isObject(fault["detail"]) ? fault["detail"] : undefined
+  const mend =
+    typeof detail?.["mend"] === "string" ? detail["mend"] : typeof detail?.["expected"] === "string" ? `expected ${String(detail["expected"])}` : undefined
+  return mend === undefined ? code : `${code} · ${mend}`
+}
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+const UPLOAD_ATTEMPTS = 3
+
 export class BerryApi {
   constructor(private readonly serverUrl: string) {}
 
@@ -71,8 +103,18 @@ export class BerryApi {
     return this.json("/heads")
   }
 
-  send(head: string, text: string): Promise<Readonly<{ block: string }>> {
-    return this.json("/send", { method: "POST", body: JSON.stringify({ head, text }) })
+  block(id: string): Promise<BlockView> {
+    return this.json(`/block?block=${encodeURIComponent(id)}`)
+  }
+
+  /** One send: text, attachments or both — the door composes the message
+   * and its descriptors; a refusal surfaces its own teaching. */
+  async send(head: string, input: SendInput): Promise<Readonly<{ block: string }>> {
+    const response = await fetch(`${this.serverUrl}/send`, { method: "POST", body: JSON.stringify({ head, ...input }) })
+    const body = (await response.json().catch(() => null)) as JsonValue | null
+    if (!response.ok) throw new Error(faultText(body, `/send -> ${response.status}`))
+    if (body === null || !isObject(body) || typeof body["block"] !== "string") throw new Error("/send -> malformed answer")
+    return { block: body["block"] }
   }
 
   /** §12.2: a user act — one JSON part naming the source block. */
@@ -84,38 +126,42 @@ export class BerryApi {
     return this.json("/interrupt", { method: "POST", body: JSON.stringify({ head }) })
   }
 
+  /**
+   * §5.9/§11.14: attachment bytes land blob-first, unreferenced until a
+   * send references them — so the upload is safe to retry: the same
+   * bytes answer the same address. A wire failure retries with backoff;
+   * a door refusal teaches immediately, because no retry mends it.
+   */
+  async uploadBlob(bytes: ArrayBuffer, mediaType: string): Promise<UploadAnswer> {
+    let lastFailure: Error = new Error("/blob -> unreachable")
+    for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) await delay(600 * 2 ** (attempt - 1))
+      let response: Response
+      try {
+        response = await fetch(`${this.serverUrl}/blob`, { method: "POST", headers: { "content-type": mediaType }, body: bytes })
+      } catch (cause) {
+        lastFailure = cause instanceof Error ? cause : new Error(String(cause))
+        continue
+      }
+      const body = (await response.json().catch(() => null)) as JsonValue | null
+      if (response.ok && body !== null && isObject(body) && typeof body["blob"] === "string") {
+        return body as unknown as UploadAnswer
+      }
+      const message = faultText(body, `/blob -> ${response.status}`)
+      if (response.status < 500) throw new Error(message)
+      lastFailure = new Error(message)
+    }
+    throw lastFailure
+  }
+
   /** §10.6: byte egress — a blob descriptor's bytes under its own type. */
   bytesUrl(block: string): string {
     return `${this.serverUrl}/bytes?block=${encodeURIComponent(block)}`
   }
 
-  /** §10.6/§5.6: byte egress — a closure bundle addressed by its root. */
-  closureUrl(root: string): string {
-    return `${this.serverUrl}/closure?root=${encodeURIComponent(root)}`
-  }
-
-  /** §5.6/§7.1: bundle ingress aimed at the head this surface fronts —
-   * the content lands inert and the arrival lands as evidence: a
-   * notice naming the roots enqueues on the head, so the machine
-   * itself sees what arrived. A refusal surfaces its fault code,
-   * never a bare status. */
-  async installBundle(bytes: ArrayBuffer, head: string): Promise<Readonly<{ roots: readonly string[]; delivered: boolean }>> {
-    const response = await fetch(`${this.serverUrl}/closure?head=${encodeURIComponent(head)}`, { method: "POST", body: bytes })
-    const body = (await response.json()) as JsonValue
-    if (!response.ok) {
-      // §14.6: a refusal teaches — the notice carries the fault's own
-      // attribution and mend, never a bare code the user must go hunt.
-      const fault = isObject(body) && isObject(body["fault"]) ? body["fault"] : undefined
-      const code = typeof fault?.["code"] === "string" ? fault["code"] : `/closure -> ${response.status}`
-      const detail = isObject(fault?.["detail"]) ? fault["detail"] : undefined
-      const bits = [
-        typeof detail?.["block"] === "string" ? `block ${detail["block"].slice(0, 20)}…` : undefined,
-        typeof detail?.["mend"] === "string" ? detail["mend"] : typeof detail?.["expected"] === "string" ? `expected ${detail["expected"]}` : undefined,
-      ].filter((bit): bit is string => bit !== undefined)
-      throw new Error([code, ...bits].join(" · "))
-    }
-    if (!isObject(body) || !Array.isArray(body["roots"])) throw new Error("/closure -> malformed answer")
-    return { roots: body["roots"].map((root) => String(root)), delivered: isObject(body["delivered"]) }
+  /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */
+  closureUrl(roots: readonly string[]): string {
+    return `${this.serverUrl}/closure?${roots.map((root) => `root=${encodeURIComponent(root)}`).join("&")}`
   }
 }
 

@@ -76,6 +76,9 @@ export class Machine {
   private readonly taught = new Map<HeadName, number>()
   private readonly signals = new Map<HeadName, AbortController>()
   private readonly interrupted = new Set<HeadName>()
+  /** §7.7: a bare interrupt cancels without scheduling — the flag makes
+   * the terminalization wake rest instead of re-running the pass. */
+  private readonly stopRequested = new Set<HeadName>()
   private readonly surfaceRegister = new Map<string, string>()
   readonly observation: Observation
 
@@ -151,6 +154,7 @@ export class Machine {
     await commitWithFenceRetry(records, to, (state) => new Head(state).enqueue([block]))
     this.log.debug("input", { head: to, block })
     this.taught.delete(to) // §10.13: user ingress re-arms a rested head
+    this.stopRequested.delete(to) // §7.7: new input supersedes an unconsumed stop — the sender wants an answer
     this.wake(to) // §7.5: an idle target becomes runnable
   }
 
@@ -161,10 +165,11 @@ export class Machine {
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).interrupt(cause))
     this.log.info("interrupt", { head, cause: cause ?? null })
     this.interrupted.add(head) // §7.9: the next look terminalizes what the fence stranded
+    if (cause === undefined) this.stopRequested.add(head) // §7.7: a bare interrupt cancels without scheduling
     this.taught.delete(head) // §10.13: user ingress re-arms a rested head
     this.ladder.delete(head)
     this.signals.get(head)?.abort()
-    this.wake(head) // no cause cancels without scheduling
+    this.wake(head) // the wake is the §7.9 terminalization duty; whether a pass follows is §7.7's call
   }
 
   wake(head: HeadName): void {
@@ -212,12 +217,23 @@ export class Machine {
       // §7.9 table; any other severed step resumes what is internal and
       // terminalizes the rest, exactly as boot does.
       const interrupted = this.interrupted.delete(head)
+      const stopped = this.stopRequested.delete(head)
       const recovered = await recoverHead(
         this.recoveryParts(true),
         head,
         interrupted ? { cause: INTERRUPT_CAUSE, terminalize: true } : { cause: SEVERED_CAUSE },
       )
       if (recovered.continuation) this.continuation.add(head)
+      // §7.7/§16.3: a bare interrupt cancels without scheduling — the
+      // strand terminalized above, the queued debt stays readable, and
+      // the head idles until new ingress re-arms it. A stop must stop:
+      // a live glass watched its stop button restart the very
+      // generation it had just cancelled, because the aborted pass left
+      // its input queued and the loop read that debt as work.
+      if (stopped) {
+        this.log.info("stopped", { head })
+        return
+      }
       const state = await this.headState(head)
       if (state === undefined || state.status !== "open") return
       const debt = state.inputQueue.length > 0 || this.continuation.has(head)
@@ -267,7 +283,11 @@ export class Machine {
         if (failure.code === "head_closed" || failure.code === "head_unknown") return // the head is gone; nothing owes an answer here
         this.log.warn("pass failed", { head, code: failure.code })
         this.observation.fault(head, failure) // §16.4
-        if (failure.code === "model_no_progress") {
+        // §10.5/§10.13: model_media_unsupported is deterministic — the
+        // dialect refused before any request, so a silent wire retry
+        // would end identically forever; it teaches from the first
+        // strike, exactly like the window's own no-progress wall.
+        if (failure.code === "model_no_progress" || failure.code === "model_media_unsupported") {
           if (this.rests(head, failure)) return // §10.13: the head rests, the debt stays
           await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
           this.ladder.delete(head)

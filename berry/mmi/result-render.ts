@@ -92,7 +92,12 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
   }
   if (block.type === BLOB_TYPE) {
     const record = decodeBlobRecord(block.payload)
-    return { type: "blob", mediaType: record.mediaType, size: record.size }
+    // §3.7: the name the bytes wore at their door rides as descriptor
+    // provenance — the nature surfaces it as presentation metadata,
+    // never identity.
+    const data = block.provenance.data
+    const name = isJsonObject(data) && typeof data["name"] === "string" ? data["name"] : undefined
+    return { type: "blob", mediaType: record.mediaType, size: record.size, ...(name === undefined ? {} : { name }) }
   }
   if (block.type === PROCESS_TYPE) {
     return { type: "process", event: decodeProcessRecord(block.payload).event }
@@ -147,6 +152,39 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
  * part; text and JSON parts pass verbatim. */
 export const projectParts = (read: BlockReader, parts: readonly MessagePart[]): readonly MessagePart[] =>
   parts.map((part) => (part.kind === "block" ? { kind: "json", value: projectReference(read, part.block) } : part))
+
+/**
+ * §10.3/§10.5: the blob descriptors a prepared input exposes — its own
+ * block parts, and one message level deep through them (the landing
+ * wraps the sent message, whose parts pin the attachment descriptors,
+ * §3.6). Exactly the depth the projection renders, so what the Machine
+ * loads and what the context shows cannot drift. Order is part order;
+ * each descriptor appears once.
+ */
+export const exposedMediaDescriptors = (read: BlockReader, parts: readonly MessagePart[]): readonly Block[] => {
+  const found: Block[] = []
+  const seen = new Set<string>()
+  const admit = (id: BlockId, depth: number): void => {
+    const block = read(id)
+    if (block === undefined) return
+    if (block.type === BLOB_TYPE) {
+      if (seen.has(block.id)) return
+      seen.add(block.id)
+      found.push(block)
+      return
+    }
+    if (depth === 0 || block.type !== MESSAGE_TYPE) return
+    const message = decodeMessage(block.payload)
+    if (message.role === "tool_call" || message.role === "tool_result") return
+    for (const part of message.parts) {
+      if (part.kind === "block") admit(part.block, depth - 1)
+    }
+  }
+  for (const part of parts) {
+    if (part.kind === "block") admit(part.block, 1)
+  }
+  return found
+}
 
 /** §10.3: materialization is derived, never a flag — the composer hands
  * a text source only for the read the next pass is continuing, so the

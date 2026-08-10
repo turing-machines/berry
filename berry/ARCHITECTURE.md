@@ -175,7 +175,10 @@ type ProcessRecord =
 7. `BlobId` identifies bytes only. Media type lives in the descriptor
    block; two descriptors may describe one BlobId differently; `size` is
    a verified projection of the bytes and admission rejects a mismatch.
-   MMI uses the selected descriptor, never a BlobId-global table.
+   MMI uses the selected descriptor, never a BlobId-global table. A
+   descriptor's provenance may carry `name` — the name the bytes wore
+   at their door; projections and surfaces read it as presentation
+   metadata, never identity, and nothing resolves it.
 8. A process record has no message role; Machine wraps one in a `user`
    message only when it lands on a trajectory (§7.3).
 
@@ -279,7 +282,16 @@ interface BlobStore {
    roots ride as parts, the closure as parents — enqueued through the
    one ingress path, so the trajectory holds evidence a closure exists
    while the content stays inert; without the request the landing is
-   silent to every Head. The ingress commit carries only blocks the
+   silent to every Head. The arrival notice teaches the adoption
+   gesture beside the inertness — read a root, adopt content by
+   addressing it, never by rebuilding it — because a live machine told
+   only "no binding" reimplemented from scratch a tool whose working
+   implementation sat addressable inside the closure it had just
+   received, and the copy it typed drifted from the original. Whichever
+   door lands the closure composes the same arrival evidence — a chat
+   send carrying a bundle attachment lands the same closure with its
+   own message as the delivery block; one mechanism, never two. The
+   ingress commit carries only blocks the
    store has not seen — §5.3 makes re-admission idempotent, so the
    filter is log hygiene, not law.
 7. Known-payload admission validates immutable cross-record claims: a
@@ -387,11 +399,17 @@ interrupt(head: HeadName, cause?: BlockId)
    silently abandoned while the machine reports itself idle.
 7. `interrupt` is Machine ingress, not a systool: epoch increments, the
    active Step's AbortSignal fires, an optional cause enqueues —
-   atomically with the fence when the cause block already exists. No
-   cause cancels without scheduling; a cause enters the next Step
-   through the landing path. Every source — user cancel, new message,
-   voice barge-in, external adapter — uses this one operation; voice
-   onset may preempt before its transcript block exists.
+   atomically with the fence when the cause block already exists. A
+   bare interrupt cancels without scheduling: stranded calls still
+   terminalize (§7.9), the queued debt stays readable, and the head
+   idles until new ingress re-arms it — a stop must stop, and a live
+   glass watched its stop button restart the very generation it had
+   just cancelled because the loop read the still-queued input as
+   fresh work. A cause enters the next Step through the landing path,
+   so a caused interrupt schedules the pass that reads it. Every
+   source — user cancel, new message, voice barge-in, external
+   adapter — uses this one operation; voice onset may preempt before
+   its transcript block exists.
 8. Repeated interrupts safely fence older work; queue order stays
    stable; every non-null cause is a distinct delivery and deduplication
    belongs to the source.
@@ -546,6 +564,7 @@ type ModelEvent =
 interface Model {
   generate(config: ModelConfig, context: ModelContext,
            signal: AbortSignal): AsyncIterable<ModelEvent>
+  modalities?(ref: ModelRef): Promise<readonly string[]>
 }
 ```
 
@@ -575,13 +594,19 @@ are not one shared execution abstraction.
 3. Materialization is derived, with no mutable hydration flag: bytes
    load only for the prepared input, explicit Prefix entries, or the
    direct target of the `sys_read` the next pass is continuing — a
-   blob materializes its text, a `tool_call` or `tool_result` opens as
+   blob materializes its content (UTF-8 text as text; other bytes
+   whose media type the resolved config accepts as one transient
+   base64 media part riding beside the compact reference, never
+   replacing it), a `tool_call` or `tool_result` opens as
    its quoted act (the call's tool, input and pinned targets; the
    result through the one result renderer), because a record is a
    quote of an act and a quote the reader cannot open is a sealed room:
    a live machine imported a closure whose every interior block
    answered bare `role`, while the descriptor it needed sat unreadable
-   in the very chain it held. Historical Window references stay
+   in the very chain it held. The prepared input materializes one
+   message level deep — the landing's referenced message exposes its
+   own attachment descriptors (§3.6), and those bytes are what the
+   pass answers. Historical Window references stay
    compact (a blob's ID, media type and size; a call's or result's
    nature); after the next `assistant` block settles, a read result
    returns to compact form; nested blobs always require their own
@@ -590,9 +615,22 @@ are not one shared execution abstraction.
    mismatched blob faults before any provider call, so the adapter needs
    no storage dependency. Prefix entries arrive already projected as
    `system`; Window messages keep their canonical roles.
-5. Media support is a provider capability: the adapter validates and
-   returns a common fault before sending an unsupported request; Core
-   never branches on model brand or modality.
+5. Media support is a provider capability the adapter itself declares,
+   per model: `modalities(ref)` answers the selected model's input
+   modalities as media-type patterns ("image/*", "application/pdf") —
+   the adapter's own zoo knowledge, a family table or the provider's
+   catalog, already narrowed to what its wire can carry end-to-end —
+   so the answer follows the ModelRef by construction and switching
+   `model/config` switches modalities with it; an absent method, an
+   unknown model or an unreachable catalog reads text-only. Machine
+   materializes only matching bytes, only in the §10.3 regions, under
+   a composition-fixed size budget whose skip is stated as a context
+   notice; unmatched media stay compact descriptors — visible
+   degradation, never a guess, and never a Core branch on model brand
+   or modality. The wire dialect encodes materialized media it can
+   carry and refuses what it cannot with `model_media_unsupported`
+   before any request — a deterministic compose-class teaching
+   (§10.13), never a silent wire retry.
 6. Observation is one channel and never a commit path: transient events
    for streaming; a settlement notification carrying only the committed
    tip identity; runtime state (`generating`, `reasoning`, `tool`,

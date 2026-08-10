@@ -16,7 +16,7 @@ export type BlobRecord = Readonly<{
   size: number
 }>
 
-const MAX_MEDIA_TYPE = 200
+export const MAX_MEDIA_TYPE = 200
 
 export const decodeBlobRecord = (payload: JsonValue): BlobRecord => {
   if (isJsonObject(payload)) {

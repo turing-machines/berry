@@ -2,10 +2,10 @@ import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
-import { asFault } from "../core/fault.ts"
-import type { BlockId } from "../core/codec.ts"
-import { blockIdFromText } from "../core/codec.ts"
-import { decodeBlobRecord } from "../core/blob.ts"
+import { asFault, fault } from "../core/fault.ts"
+import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
+import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
+import { decodeBlobRecord, MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, encodeBundle, rootsOf } from "../core/bundle.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import type { HeadName } from "../core/names.ts"
@@ -18,10 +18,13 @@ import type { Machine } from "../machine/machine.ts"
 
 /**
  * The HTTP surface: external ingress enqueues through Machine and
- * synthesizes no call (§7.2); reads serve committed records and the
- * observation channel; byte egress is Machine's one read-only outward
- * door (§10.6) — addressed blocks, blob bytes and closure bundles
- * (§5.6), no writes, no authority.
+ * synthesizes no call (§7.2); attachment bytes land blob-first through
+ * POST /blob and a send references them as pinned descriptors — an
+ * attachment that decodes as a closure bundle is closure ingress with
+ * the message as its arrival evidence (§5.6), one mechanism for every
+ * door; reads serve committed records and the observation channel; byte
+ * egress is Machine's one read-only outward door (§10.6) — addressed
+ * blocks, blob bytes and closure bundles, no writes, no authority.
  */
 export type HttpDeps = Readonly<{
   records: RecordStore
@@ -58,14 +61,39 @@ const originAllowed = (origin: string | undefined, granted: readonly string[]): 
  * rather than half-lands. */
 const EVENT_CAP = 64 * 1024
 
+/** §5.9/§11.14: attachment byte ingress refuses an upload larger than
+ * this rather than half-holds it — the cap is stated in the refusal. */
+const BLOB_CAP = 128 * 1024 * 1024
+
+/** One send carries at most this many attachments — a gallery, not a
+ * transfer protocol; a closure moves any number of blocks as one. */
+const ATTACHMENT_CAP = 16
+
+const MAX_ATTACHMENT_NAME = 160
+
+/** The one scrub of an attachment's declared name: control characters
+ * drop, length caps — presentation metadata, never identity (§3.7). */
+const scrubAttachmentName = (text: string): string =>
+  [...text]
+    .filter((c) => (c.codePointAt(0) ?? 0) >= 0x20)
+    .join("")
+    .slice(0, MAX_ATTACHMENT_NAME)
+
 const json = (res: ServerResponse, status: number, body: JsonValue): void => {
   res.writeHead(status, { "content-type": "application/json" })
   res.end(JSON.stringify(body))
 }
 
-const readBytes = async (req: IncomingMessage): Promise<Uint8Array> => {
+const readBytes = async (req: IncomingMessage, cap?: number): Promise<Uint8Array> => {
   const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(chunk as Buffer)
+  let total = 0
+  for await (const chunk of req) {
+    total += (chunk as Buffer).byteLength
+    if (cap !== undefined && total > cap) {
+      throw fault("blob_too_large", { cap, mend: "split the content, or move it as a closure of smaller blobs" })
+    }
+    chunks.push(chunk as Buffer)
+  }
   return new Uint8Array(Buffer.concat(chunks))
 }
 
@@ -94,20 +122,92 @@ const readHeadName = (text: string): Readonly<{ head: HeadName }> | Readonly<{ f
 }
 
 /**
- * The one reading of a send body: `text` lands as one text part; a
- * screen act (§12.2) lands as one `user` message with one JSON part —
- * `screen` naming the source block, `event` carrying the page's report —
- * scrubbed at the door and refused rather than half-landed: an unknown
- * source block or an oversized report never enters the queue.
+ * §5.6/§7.1: the one composer of closure arrival evidence — whichever
+ * door lands a closure with delivery composes the same parts: one JSON
+ * part carrying the counts, the roots and the adoption teaching, then
+ * the roots as block parts (projection gives them natures). The note
+ * teaches the adoption gesture beside the inertness — told just "no
+ * binding", a live machine rebuilt from scratch a tool whose working
+ * implementation sat addressable inside the closure it had just
+ * received.
  */
-const sendPayload = async (
+const closureArrivalParts = (blocks: number, present: number, roots: readonly BlockId[]): JsonValue[] => [
+  {
+    kind: "json",
+    value: {
+      closure: { blocks, present, roots: [...roots] },
+      note:
+        "A closure bundle landed inert — no name, no binding, no head references it — " +
+        "but every block inside is addressable: sys_read a root to open its chain, and " +
+        "adopt content by addressing it (sys_ref names a block, sys_bind wires a tool), " +
+        "never by rebuilding what the closure already carries. The roots follow as parts.",
+    },
+  },
+  ...roots.map((root) => ({ kind: "block", block: root }) as JsonValue),
+]
+
+/** What one send composes beyond its message: attachment descriptors and
+ * fresh closure blocks to commit first, inner bundle blob bytes to make
+ * durable first (§5.9), and the exposed part ids that become parents
+ * (§4.7). */
+type SendComposition = Readonly<{
+  payload: JsonValue
+  blocks: readonly Block[]
+  blobs: readonly Readonly<{ blob: BlobId; bytes: Bytes }>[]
+  parents: readonly BlockId[]
+}>
+
+/** One declared attachment, read charitably but refused pointedly: the
+ * upload's own answer supplies every field, so a defect is the caller's
+ * drift and the refusal names the exact index and mend. */
+const readAttachment = (
+  entry: JsonValue,
+  at: number,
+): Readonly<{ blob: BlobId; mediaType: string; name?: string; size: number }> => {
+  if (!isJsonObject(entry)) {
+    throw fault("attachment_invalid", { at, expected: "{ blob, mediaType, size, name? }", observed: typeof entry })
+  }
+  const mediaType = entry["mediaType"]
+  const size = entry["size"]
+  const name = entry["name"]
+  if (typeof mediaType !== "string" || mediaType.length === 0 || mediaType.length > MAX_MEDIA_TYPE) {
+    throw fault("attachment_invalid", { at, expected: `mediaType: 1..${MAX_MEDIA_TYPE} chars`, observed: typeof mediaType })
+  }
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
+    throw fault("attachment_invalid", { at, expected: "size: non-negative integer", observed: typeof size })
+  }
+  if (name !== undefined && typeof name !== "string") {
+    throw fault("attachment_invalid", { at, expected: "name: string, or absent", observed: typeof name })
+  }
+  const scrubbed = name === undefined ? undefined : scrubAttachmentName(name)
+  return {
+    blob: blobIdFromText(typeof entry["blob"] === "string" ? entry["blob"] : ""),
+    mediaType,
+    size,
+    ...(scrubbed === undefined || scrubbed.length === 0 ? {} : { name: scrubbed }),
+  }
+}
+
+/**
+ * The one reading of a send body (§7.2): `text` lands as one text part;
+ * `attachments` land as pinned blob descriptors minted at the door —
+ * bytes uploaded through POST /blob first, the declared name riding as
+ * descriptor provenance (§3.7); an attachment whose bytes decode as a
+ * closure bundle is closure ingress (§5.6) and the message itself is
+ * the arrival evidence — the same one mechanism as POST /closure, never
+ * a second; a screen act (§12.2) lands as one `user` message with one
+ * JSON part. Everything refuses whole rather than half-lands: unknown
+ * bytes, a size the bytes contradict, an oversized report — none enters
+ * the queue.
+ */
+const composeSend = async (
   deps: HttpDeps,
   body: JsonValue,
-): Promise<Readonly<{ value: JsonValue }> | Readonly<{ fault: JsonValue }>> => {
-  if (isJsonObject(body) && typeof body["text"] === "string") {
-    return { value: { role: "user", parts: [{ kind: "text", text: body["text"] }] } }
+): Promise<Readonly<{ value: SendComposition }> | Readonly<{ fault: JsonValue }>> => {
+  if (!isJsonObject(body)) {
+    return { fault: { code: "send_invalid", detail: { expected: "{ head?, text?, attachments? } | { head?, screen, event }" } } }
   }
-  if (isJsonObject(body) && body["screen"] !== undefined) {
+  if (body["screen"] !== undefined) {
     const screen = typeof body["screen"] === "string" ? readBlockId(body["screen"]) : undefined
     const event = body["event"]
     if (screen === undefined || event === undefined) {
@@ -120,9 +220,77 @@ const sendPayload = async (
     if (JSON.stringify(event).length > EVENT_CAP) {
       return { fault: { code: "screen_act_invalid", detail: { cap: EVENT_CAP, mend: "the page's report exceeds the door's cap" } } }
     }
-    return { value: { role: "user", parts: [{ kind: "json", value: { screen, event } }] } }
+    return { value: { payload: { role: "user", parts: [{ kind: "json", value: { screen, event } }] }, blocks: [], blobs: [], parents: [] } }
   }
-  return { fault: { code: "send_invalid", detail: { expected: "{ head?, text } | { head?, screen, event }" } } }
+
+  const text = typeof body["text"] === "string" ? body["text"] : ""
+  const declared = body["attachments"]
+  const parts: JsonValue[] = text.length === 0 ? [] : [{ kind: "text", text }]
+  const blocks: Block[] = []
+  const blobs: Readonly<{ blob: BlobId; bytes: Bytes }>[] = []
+  const parents: BlockId[] = []
+
+  if (declared !== undefined) {
+    if (!Array.isArray(declared) || declared.length === 0 || declared.length > ATTACHMENT_CAP) {
+      return { fault: { code: "attachment_invalid", detail: { expected: `1..${ATTACHMENT_CAP} attachments`, observed: Array.isArray(declared) ? declared.length : typeof declared } } }
+    }
+    const at = await deps.records.snapshot()
+    const composed = new Set<string>()
+    const admit = (block: Block): void => {
+      if (composed.has(block.id)) return
+      composed.add(block.id)
+      blocks.push(block)
+    }
+    for (const [index, entry] of declared.entries()) {
+      let attachment: ReturnType<typeof readAttachment>
+      try {
+        attachment = readAttachment(entry as JsonValue, index)
+      } catch (error) {
+        return { fault: asFault(error, "attachment_invalid") as unknown as JsonValue }
+      }
+      const bytes = await deps.blobs.get(attachment.blob)
+      if (bytes === undefined) {
+        return { fault: { code: "attachment_unknown", detail: { at: index, blob: attachment.blob, mend: "upload the bytes through POST /blob first" } } }
+      }
+      if (bytes.byteLength !== attachment.size) {
+        // §3.7: the descriptor claims, the bytes decide.
+        return { fault: { code: "blob_size_mismatch", detail: { at: index, blob: attachment.blob, expected: bytes.byteLength, observed: attachment.size } } }
+      }
+      let bundle: ReturnType<typeof decodeBundle> | undefined
+      try {
+        bundle = decodeBundle(bytes)
+      } catch {
+        bundle = undefined // not a closure — ordinary media; the bytes decide, never a flag
+      }
+      if (bundle !== undefined) {
+        // §5.6: closure ingress through the send door — content lands
+        // inert, the message is the arrival evidence, one mechanism.
+        const fresh = bundle.blocks.filter((block) => at.block(block.id) === undefined)
+        for (const block of fresh) admit(block)
+        blobs.push(...bundle.blobs)
+        const roots = rootsOf(bundle.blocks)
+        parts.push(...closureArrivalParts(bundle.blocks.length, bundle.blocks.length - fresh.length, roots))
+        parents.push(...roots)
+        continue
+      }
+      const descriptor = Block.create({
+        type: BLOB_TYPE,
+        payload: { blob: attachment.blob, mediaType: attachment.mediaType, size: attachment.size },
+        // §3.7: the name the bytes wore at the door rides as provenance —
+        // presentation metadata readers surface, never identity.
+        provenance: { kind: "adapter", data: { via: "http", ...(attachment.name === undefined ? {} : { name: attachment.name }) } },
+        parents: [],
+      })
+      admit(descriptor)
+      parts.push({ kind: "block", block: descriptor.id })
+      parents.push(descriptor.id)
+    }
+  }
+
+  if (parts.length === 0) {
+    return { fault: { code: "send_invalid", detail: { expected: "{ head?, text?, attachments? } | { head?, screen, event }", mend: "a send carries text, attachments or both" } } }
+  }
+  return { value: { payload: { role: "user", parts }, blocks, blobs, parents } }
 }
 
 export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number; close: () => Promise<void> }>> => {
@@ -175,19 +343,61 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const body = await readBody(req)
     const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : (ROOT_HEAD as string))
     if ("fault" in named) return json(res, 400, { fault: named.fault })
-    const payload = await sendPayload(deps, body)
-    if ("fault" in payload) return json(res, 400, { fault: payload.fault })
+    const composed = await composeSend(deps, body)
+    if ("fault" in composed) return json(res, 400, { fault: composed.fault })
     const block = Block.create({
       type: MESSAGE_TYPE,
       // §12.2/§18.2: scrubbed at the door — external input becomes an
       // immutable block only after the composition redactor walked it.
-      payload: redactJson(deps.redact, payload.value),
+      payload: redactJson(deps.redact, composed.value.payload),
       provenance: { kind: "adapter", data: { via: "http" } },
-      parents: [],
+      // §4.7: every exposed part id is a direct parent — descriptors and
+      // closure roots attach here, so the message commits with its graph.
+      parents: [...composed.value.parents],
     })
-    await deps.records.commit({ blocks: [block], applyRefs: [], headChanges: [] })
-    await deps.machine.send(named.head, { block: block.id })
+    try {
+      // §5.9: blob bytes durable before the commit referencing them.
+      for (const entry of composed.value.blobs) await deps.blobs.put(entry.bytes)
+      await deps.records.commit({ blocks: [...composed.value.blocks, block], applyRefs: [], headChanges: [] })
+    } catch (error) {
+      return json(res, 400, { fault: asFault(error, "send_refused") as unknown as JsonValue })
+    }
+    try {
+      await deps.machine.send(named.head, { block: block.id })
+    } catch (error) {
+      // The message and its content landed; only the delivery failed —
+      // the answer separates the two facts instead of undoing the first.
+      return json(res, 409, { block: block.id, head: named.head, fault: asFault(error, "delivery_refused") as unknown as JsonValue })
+    }
     return json(res, 202, { block: block.id, head: named.head })
+  }
+
+  // §5.9/§11.14: attachment byte ingress — bytes land blob-first and stay
+  // unreferenced until a send references them, so an abandoned upload
+  // leaves at worst an unreferenced blob. The answer states what the
+  // machine now holds; bytes that decode as a closure bundle carry that
+  // reading too — pure detection, nothing lands until the send.
+  if (route === "POST /blob") {
+    let bytes: Uint8Array
+    try {
+      bytes = await readBytes(req, BLOB_CAP)
+    } catch (error) {
+      return json(res, 413, { fault: asFault(error, "blob_too_large") as unknown as JsonValue })
+    }
+    const declared = (req.headers["content-type"] ?? "").split(";")[0]?.trim() ?? ""
+    const mediaType = declared.length === 0 ? "application/octet-stream" : declared
+    if (mediaType.length > MAX_MEDIA_TYPE) {
+      return json(res, 400, { fault: { code: "media_type_invalid", detail: { cap: MAX_MEDIA_TYPE, observed: mediaType.length } } })
+    }
+    const blob = await deps.blobs.put(bytes)
+    const answer: { [key: string]: JsonValue } = { blob, mediaType, size: bytes.byteLength }
+    try {
+      const bundle = decodeBundle(bytes)
+      answer["closure"] = { blocks: bundle.blocks.length, roots: [...rootsOf(bundle.blocks)] }
+    } catch {
+      // not a closure — ordinary bytes
+    }
+    return json(res, 200, answer)
   }
 
   // §10.6: byte egress — one addressed block as its stored value.
@@ -214,7 +424,35 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const record = decodeBlobRecord(block.payload)
     const bytes = await deps.blobs.get(record.blob)
     if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
-    res.writeHead(200, { "content-type": record.mediaType, "content-length": bytes.byteLength })
+    // §3.7: the name the bytes wore at their door rides as descriptor
+    // provenance — a download keeps it, presentation only.
+    const data = block.provenance.data
+    const name = isJsonObject(data) && typeof data["name"] === "string" ? data["name"].replace(/["\\\r\n]/g, "") : undefined
+    // The address is the content hash, so the bytes are immutable and
+    // cacheable forever; Range answers the slice so media surfaces can
+    // seek without refetching the whole blob.
+    const headers = {
+      "content-type": record.mediaType,
+      "cache-control": "public, max-age=31536000, immutable",
+      "accept-ranges": "bytes",
+      ...(name === undefined || name.length === 0 ? {} : { "content-disposition": `inline; filename="${name}"` }),
+    }
+    const range = typeof req.headers.range === "string" ? /^bytes=(\d*)-(\d*)$/.exec(req.headers.range) : null
+    if (range !== null && (range[1] !== "" || range[2] !== "")) {
+      const total = bytes.byteLength
+      const start = range[1] === "" ? Math.max(0, total - Number(range[2])) : Number(range[1])
+      const end = range[1] !== "" && range[2] !== "" ? Math.min(Number(range[2]), total - 1) : total - 1
+      if (start > end || start >= total) {
+        res.writeHead(416, { "content-range": `bytes */${total}` })
+        res.end()
+        return
+      }
+      const slice = bytes.subarray(start, end + 1)
+      res.writeHead(206, { ...headers, "content-length": slice.byteLength, "content-range": `bytes ${start}-${end}/${total}` })
+      res.end(Buffer.from(slice))
+      return
+    }
+    res.writeHead(200, { ...headers, "content-length": bytes.byteLength })
     res.end(Buffer.from(bytes))
     return
   }
@@ -290,15 +528,12 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
         ? undefined
         : Block.create({
             type: MESSAGE_TYPE,
+            // §5.6/§7.1: the one arrival-evidence composer — the same parts
+            // a send carrying a bundle attachment lands, never a second
+            // shape for the same fact.
             payload: {
               role: "user",
-              parts: [
-                {
-                  kind: "text",
-                  text: `A closure bundle arrived through the byte door: ${bundle.blocks.length} blocks (${bundle.blocks.length - fresh.length} already present). It landed inert — no name, no binding, no head references it. Its roots follow as parts.`,
-                },
-                ...roots.map((root) => ({ kind: "block", block: root })),
-              ],
+              parts: closureArrivalParts(bundle.blocks.length, bundle.blocks.length - fresh.length, roots),
             },
             provenance: { kind: "adapter", data: { via: "http" } },
             parents: [...roots],
@@ -360,17 +595,31 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if (state === undefined) return json(res, 404, { fault: { code: "head_unknown", detail: { head: name } } })
     const chain: JsonValue[] = []
     const referenced: { [id: string]: JsonValue } = {}
+    // References resolve transitively through message block parts, depth
+    // bounded: a landing wraps the sent message, whose parts pin the
+    // attachment descriptors and closure roots — the surface renders the
+    // whole reference without a second round trip.
+    const REFERENCE_DEPTH = 3
+    const addReference = (id: string, depth: number): void => {
+      if (depth > REFERENCE_DEPTH || referenced[id] !== undefined) return
+      const linked = at.block(id as never)
+      if (linked === undefined) return
+      referenced[id] = { id: linked.id, type: linked.type, payload: linked.payload, provenance: linked.provenance }
+      if (linked.type !== MESSAGE_TYPE || !isJsonObject(linked.payload)) return
+      const parts = linked.payload["parts"]
+      if (!Array.isArray(parts)) return
+      for (const part of parts) {
+        if (isJsonObject(part) && part["kind"] === "block" && typeof part["block"] === "string") {
+          addReference(part["block"], depth + 1)
+        }
+      }
+    }
     let cursor = state.tip as string | undefined
     while (cursor !== undefined) {
       const block = at.block(cursor as never)
       if (block === undefined) break
       chain.unshift({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
-      for (const parent of block.parents.slice(1)) {
-        const linked = at.block(parent)
-        if (linked !== undefined && referenced[parent] === undefined) {
-          referenced[parent] = { id: linked.id, type: linked.type, payload: linked.payload, provenance: linked.provenance }
-        }
-      }
+      for (const parent of block.parents.slice(1)) addReference(parent, 1)
       cursor = block.parents[0]
     }
     return json(res, 200, { head: name, status: state.status, queued: state.inputQueue.length, record: chain, referenced })

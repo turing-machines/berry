@@ -5,9 +5,18 @@ import { isObject, type BlockView, type JsonValue, type RecordPage } from "./api
  * this derives a view and invents nothing: user landings resolve through
  * `referenced`, a Model call and its result share one card, machine
  * plumbing (seed and branch-setup bind pairs) stays out of the chat.
+ * Attachments are one reading for every role (§3.6): a block part whose
+ * target is a blob descriptor is media; a JSON part carrying `closure`
+ * is a landed bundle with its roots.
  */
+export type ClosureRootView = Readonly<{ id: string; type?: string; role?: string; text?: string }>
+
+export type AttachmentView =
+  | Readonly<{ kind: "media"; block: string; mediaType: string; size: number; name?: string }>
+  | Readonly<{ kind: "closure"; blocks: number; present: number; roots: readonly ClosureRootView[] }>
+
 export type FeedItem =
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string }>
+  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; attachments?: readonly AttachmentView[] }>
   | Readonly<{ kind: "card"; id: string; title: string; body: string; tone: "ok" | "bad" | "pending" | "info" }>
 
 const CLIP = 600
@@ -47,9 +56,52 @@ const blockPartOf = (payload: JsonValue): string | undefined => {
 const roleOf = (block: BlockView): string =>
   block.type === "message" && isObject(block.payload) && typeof block.payload["role"] === "string" ? block.payload["role"] : ""
 
+/** The one attachment reading (§3.6), the same for every role: a JSON
+ * part carrying `closure` is a landed bundle (its roots resolve through
+ * `referenced` into compact natures); a block part whose target is a
+ * blob descriptor is media, its display name riding as descriptor
+ * provenance (§3.7). Closure roots never double as media tiles. */
+export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["referenced"]): readonly AttachmentView[] => {
+  const views: AttachmentView[] = []
+  const closureRoots = new Set<string>()
+  for (const part of partsOf(payload)) {
+    if (!isObject(part)) continue
+    if (part["kind"] === "json" && isObject(part["value"]) && isObject(part["value"]["closure"])) {
+      const closure = part["value"]["closure"]
+      const rootIds = Array.isArray(closure["roots"]) ? closure["roots"].filter((id): id is string => typeof id === "string") : []
+      for (const id of rootIds) closureRoots.add(id)
+      views.push({
+        kind: "closure",
+        blocks: typeof closure["blocks"] === "number" ? closure["blocks"] : rootIds.length,
+        present: typeof closure["present"] === "number" ? closure["present"] : 0,
+        roots: rootIds.map((id): ClosureRootView => {
+          const target = referenced[id]
+          if (target === undefined) return { id }
+          const text = target.type === "message" ? clip(textOf(target.payload)).slice(0, 80) : ""
+          return { id, type: target.type, ...(roleOf(target) === "" ? {} : { role: roleOf(target) }), ...(text === "" ? {} : { text }) }
+        }),
+      })
+      continue
+    }
+    if (part["kind"] !== "block" || typeof part["block"] !== "string" || closureRoots.has(part["block"])) continue
+    const target = referenced[part["block"]]
+    if (target === undefined || target.type !== "blob" || !isObject(target.payload)) continue
+    const data = isObject(target.provenance.data) ? target.provenance.data : undefined
+    const name = typeof data?.["name"] === "string" ? data["name"] : undefined
+    views.push({
+      kind: "media",
+      block: part["block"],
+      mediaType: typeof target.payload["mediaType"] === "string" ? target.payload["mediaType"] : "application/octet-stream",
+      size: typeof target.payload["size"] === "number" ? target.payload["size"] : 0,
+      ...(name === undefined ? {} : { name }),
+    })
+  }
+  return views
+}
+
 /** One landed block, rendered by what it is — a message speaks, a
  * process record reports, everything else shows its structured view. */
-const landedItem = (id: string, target: BlockView): FeedItem => {
+const landedItem = (id: string, target: BlockView, referenced: RecordPage["referenced"]): FeedItem => {
   if (target.type === "message") {
     const role = roleOf(target)
     const text = textOf(target.payload)
@@ -60,7 +112,16 @@ const landedItem = (id: string, target: BlockView): FeedItem => {
     if (isObject(value) && typeof value["screen"] === "string") {
       return { kind: "card", id, title: "screen act", body: pretty(value["event"] ?? null), tone: "info" }
     }
-    if (text !== "") return { kind: "bubble", id, side: role === "assistant" ? "assistant" : "user", text }
+    const attachments = attachmentsOf(target.payload, referenced)
+    if (text !== "" || attachments.length > 0) {
+      return {
+        kind: "bubble",
+        id,
+        side: role === "assistant" ? "assistant" : "user",
+        text,
+        ...(attachments.length === 0 ? {} : { attachments }),
+      }
+    }
     return { kind: "card", id, title: role === "" ? target.type : role, body: pretty(target.payload), tone: "info" }
   }
   if (target.type === "process" && isObject(target.payload)) {
@@ -126,7 +187,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
       const wrapped = blockPartOf(block.payload)
       if (wrapped !== undefined) {
         const target = page.referenced[wrapped]
-        items.push(target === undefined ? { kind: "card", id: block.id, title: "block", body: wrapped, tone: "info" } : landedItem(block.id, target))
+        items.push(target === undefined ? { kind: "card", id: block.id, title: "block", body: wrapped, tone: "info" } : landedItem(block.id, target, page.referenced))
         continue
       }
       const text = textOf(block.payload)
@@ -134,13 +195,18 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
         items.push({ kind: "bubble", id: block.id, side: "user", text })
         continue
       }
-      items.push(landedItem(block.id, block))
+      items.push(landedItem(block.id, block, page.referenced))
       continue
     }
 
     if (role === "assistant") {
       const text = textOf(block.payload)
-      if (text !== "") items.push({ kind: "bubble", id: block.id, side: "assistant", text })
+      // §3.6: an assistant pass that produced media references its own
+      // descriptors — the same one attachment reading as user landings.
+      const attachments = attachmentsOf(block.payload, page.referenced)
+      if (text !== "" || attachments.length > 0) {
+        items.push({ kind: "bubble", id: block.id, side: "assistant", text, ...(attachments.length === 0 ? {} : { attachments }) })
+      }
       continue
     }
 

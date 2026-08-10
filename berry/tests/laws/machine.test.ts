@@ -3,11 +3,12 @@ import assert from "node:assert/strict"
 import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import { BLOB_TYPE, Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
+import { bytesToBase64 } from "../../ports/model.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -31,10 +32,18 @@ type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; delayMs?:
 
 class ScriptedModel implements Model {
   private readonly passes: Pass[]
+  private readonly zoo: readonly string[]
   readonly contexts: unknown[] = []
 
-  constructor(passes: Pass[]) {
+  constructor(passes: Pass[], zoo: readonly string[] = []) {
     this.passes = passes
+    this.zoo = zoo
+  }
+
+  /** §10.5: the adapter's own zoo knowledge — the rig's scripted model
+   * reads whatever the witness declares; default is text-only. */
+  modalities(): Promise<readonly string[]> {
+    return Promise.resolve(this.zoo)
   }
 
   generate(_config: ModelConfig, context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
@@ -72,6 +81,8 @@ type RigOpts = Readonly<{
   wrapCommit?: (base: MemoryRecords) => (change: RecordCommit) => Promise<void>
   /** A second open head beside main. */
   worker?: boolean
+  /** §10.5: what the scripted model reads as input. */
+  modalities?: readonly string[]
 }>
 
 const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
@@ -95,7 +106,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     headChanges: [Head.create(main, root.id), ...(opts?.worker === true ? [Head.create(worker, root.id)] : [])],
   })
   const sleeps: number[] = []
-  const model = new ScriptedModel(passes)
+  const model = new ScriptedModel(passes, opts?.modalities ?? [])
   const machine = new Machine({
     records: door,
     blobs,
@@ -138,7 +149,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     await machine.send(main, { block: block.id })
     return block
   }
-  return { records, machine, model, sleeps, state, sendUser, landedInputs }
+  return { records, blobs, machine, model, sleeps, state, sendUser, landedInputs }
 }
 
 const isTeaching = (payload: JsonValue, code: string): boolean => {
@@ -283,7 +294,98 @@ const payloads = async (records: MemoryRecords, head = main): Promise<readonly J
   return chain
 }
 
-test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result never lands, the strand settles cancelled, the head continues", async () => {
+const mediaPartsOf = (context: unknown): readonly JsonValue[] => {
+  const window = (context as { window: readonly ({ projected?: readonly { kind: string }[] } & JsonValue)[] }).window
+  return window.flatMap((entry) => (entry.projected ?? []).filter((part) => part.kind === "media")) as JsonValue[]
+}
+
+test("§10.3/§10.5 the prepared input materializes media the adapter's model reads; a text-only model keeps the compact descriptor", async () => {
+  const bytes = new Uint8Array([1, 2, 3])
+  const attach = async (rigged: Awaited<ReturnType<typeof rig>>) => {
+    const blob = await rigged.blobs.put(bytes)
+    const descriptor = Block.create({
+      type: BLOB_TYPE,
+      payload: { blob, mediaType: "image/png", size: bytes.byteLength },
+      provenance: { kind: "adapter", data: { via: "http", name: "shot.png" } },
+      parents: [],
+    })
+    const message = msg({ role: "user", parts: [{ kind: "text", text: "what is this?" }, { kind: "block", block: descriptor.id }] }, [descriptor.id])
+    await rigged.records.commit({ blocks: [descriptor, message], applyRefs: [], headChanges: [] })
+    await rigged.machine.send(main, { block: message.id })
+    await rigged.machine.quiesce()
+  }
+
+  // the adapter declares image input for its model — the pass sees the pixels
+  const seeing = await rig([{ events: [text("a red square"), end] }, { events: [text("still here"), end] }], undefined, { modalities: ["image/*"] })
+  await attach(seeing)
+  const media = mediaPartsOf(seeing.model.contexts[0])
+  assert.deepEqual(media, [{ kind: "media", mediaType: "image/png", data: bytesToBase64(bytes), name: "shot.png" }])
+  // §10.3: history returns to the compact descriptor — the next pass carries no bytes
+  await seeing.sendUser("and now?")
+  await seeing.machine.quiesce()
+  assert.deepEqual(mediaPartsOf(seeing.model.contexts[1]), [])
+  assert.ok(JSON.stringify(seeing.model.contexts[1]).includes('"type":"blob"')) // the address and nature remain
+
+  // a text-only model materializes nothing — visible degradation, never a guess
+  const blind = await rig([{ events: [text("I hold a descriptor"), end] }])
+  await attach(blind)
+  assert.deepEqual(mediaPartsOf(blind.model.contexts[0]), [])
+  assert.ok(JSON.stringify(blind.model.contexts[0]).includes('"mediaType":"image/png"'))
+})
+
+test("§10.3/§10.5 the continued sys_read of accepted binary bytes rides as media beside the rendered result", async () => {
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) // not UTF-8 — text materialization cannot hold it
+  const blob = await new MemoryBlobs().put(bytes) // ids are pure of any store
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "image/jpeg", size: bytes.byteLength },
+    provenance: { kind: "adapter", data: { via: "http", name: "photo.jpg" } },
+    parents: [],
+  })
+  const rigged = await rig(
+    [
+      { events: [text("reading"), call(0, "sys_read", { address: descriptor.id }), end] },
+      { events: [text("looked at it"), end] },
+    ],
+    undefined,
+    { modalities: ["image/*"] },
+  )
+  await rigged.blobs.put(bytes)
+  await rigged.records.commit({ blocks: [descriptor], applyRefs: [], headChanges: [] })
+  await rigged.sendUser("look at the photo")
+  await rigged.machine.quiesce()
+  const continuation = rigged.model.contexts[1] as { window: readonly ({ media?: readonly JsonValue[] } & JsonValue)[] }
+  const carried = continuation.window.flatMap((entry) => entry.media ?? [])
+  assert.deepEqual(carried, [{ kind: "media", mediaType: "image/jpeg", data: bytesToBase64(bytes), name: "photo.jpg" }])
+})
+
+test("§7.7/§16.3 a bare interrupt cancels without scheduling: nothing restarts, the debt stays queued, ingress re-arms", async () => {
+  // the live glass: the stop button aborted the pass, the loop read the
+  // still-queued input as fresh work and restarted the very generation
+  // the user had just cancelled — busy never dropped, the button never
+  // changed
+  const { machine, model, state, sendUser, landedInputs } = await rig([
+    { delayMs: 150, events: [text("too late"), end] },
+    { events: [text("answered at last"), end] },
+  ])
+  await sendUser("start")
+  await sleepMs(30) // the first pass is mid-generation
+  await machine.interrupt(main) // the stop button: no cause
+  await machine.quiesce() // resolves BECAUSE the head idles instead of re-running the pass
+  const rested = await state()
+  assert.equal(rested.inputQueue.length, 1) // §7.4: interruption leaves the input queued and readable
+  assert.equal(model.contexts.length, 1) // the cancelled generation was not restarted
+  await sendUser("continue")
+  await machine.quiesce()
+  const landed = await landedInputs()
+  const texts = landed
+    .filter(isJsonObject)
+    .map((p) => (Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) ? p["parts"][0]["text"] : undefined))
+  assert.ok(texts.includes("start") && texts.includes("continue")) // input is never silently dropped (§7.1)
+  assert.deepEqual((await state()).inputQueue, []) // the re-armed pass consumed the whole debt
+})
+
+test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result never lands, the strand settles cancelled, the head rests", async () => {
   let release: () => void = () => {}
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -318,7 +420,7 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
   await running // the settlement committed; the first barrier is executing
   await machine.interrupt(main) // the epoch bump is the fence (§7.7)
   release()
-  await machine.quiesce()
+  await machine.quiesce() // resolves BECAUSE the bare interrupt rests the head after terminalizing (§7.7)
   const chain = await payloads(records)
   const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
   // the ok result composed under the stale fence never landed — both
@@ -326,8 +428,14 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
   assert.equal(results.filter((r) => r["status"] === "cancelled").length, 2)
   assert.ok(results.every((r) => r["status"] !== "ok"))
   assert.ok(results.every((r) => isJsonObject(r["fault"]) && r["fault"]["code"] === "call_interrupted"))
-  // and the head kept living: the continuation pass read the cancellations
-  assert.ok(chain.some((p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "acknowledged"))
+  // a stop must stop: the continuation is a debt the next ingress pays,
+  // never a pass the cancelled head runs on its own
+  assert.ok(!chain.some((p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "acknowledged"))
+  await sendUser("go on")
+  await machine.quiesce()
+  const after = await payloads(records)
+  // the re-armed pass read the cancellations and the new input together
+  assert.ok(after.some((p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "acknowledged"))
 })
 
 test("§7.5 a send to the sending head itself is one advance carrying its own arrival — settled ok, landed next pass", async () => {

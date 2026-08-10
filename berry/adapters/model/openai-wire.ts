@@ -1,7 +1,8 @@
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
+import { fault } from "../../core/fault.ts"
 import type { MessagePart } from "../../core/message.ts"
-import type { ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
+import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ProjectedPart } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
 
 /**
@@ -13,18 +14,59 @@ import type { Log } from "../../ports/log.ts"
  * variance seam, the content channel's LeadTransform.
  */
 
-const renderParts = (parts: readonly MessagePart[]): string =>
+const renderParts = (parts: readonly ProjectedPart[]): string =>
   parts
-    .map((part) => {
-      if (part.kind === "text") return part.text
-      if (part.kind === "json") return JSON.stringify(part.value)
-      return `[block ${part.block}]`
+    .flatMap((part) => {
+      if (part.kind === "media") return [] // media never degrade to prose — they ride as content parts or fault (§10.5)
+      if (part.kind === "text") return [part.text]
+      if (part.kind === "json") return [JSON.stringify(part.value)]
+      return [`[block ${part.block}]`]
     })
     .join("\n")
 
+/** The chat-completions content part alphabet this dialect can carry. */
+export type WireContentPart =
+  | Readonly<{ type: "text"; text: string }>
+  | Readonly<{ type: "image_url"; image_url: Readonly<{ url: string }> }>
+  | Readonly<{ type: "input_audio"; input_audio: Readonly<{ data: string; format: string }> }>
+  | Readonly<{ type: "file"; file: Readonly<{ filename: string; file_data: string }> }>
+
+/** §10.5: what this wire dialect can carry, and nothing more — an
+ * accepted type the dialect has no shape for refuses before any request,
+ * a deterministic teaching: composition claimed a modality this wire
+ * cannot encode. */
+const wireMediaPart = (part: MediaPart): WireContentPart => {
+  const kind = part.mediaType.toLowerCase().split(";")[0]?.trim() ?? ""
+  if (kind.startsWith("image/")) {
+    return { type: "image_url", image_url: { url: `data:${kind};base64,${part.data}` } }
+  }
+  if (kind.startsWith("audio/")) {
+    const subtype = kind.slice("audio/".length)
+    const format = subtype === "mpeg" || subtype === "mp3" ? "mp3" : subtype === "wav" || subtype === "wave" || subtype === "x-wav" ? "wav" : subtype
+    return { type: "input_audio", input_audio: { data: part.data, format } }
+  }
+  if (kind === "application/pdf") {
+    return { type: "file", file: { filename: part.name ?? "attachment.pdf", file_data: `data:${kind};base64,${part.data}` } }
+  }
+  throw fault("model_media_unsupported", {
+    mediaType: part.mediaType,
+    carried: ["image/*", "audio/*", "application/pdf"],
+    mend: "this wire dialect has no shape for the type; narrow the config's modalities, or route the bytes through a program",
+  })
+}
+
+/** Content renders as one string until media ride along — then the
+ * message becomes the content-part array the dialect defines. */
+const renderContent = (parts: readonly ProjectedPart[]): string | readonly WireContentPart[] => {
+  const media = parts.filter((part): part is MediaPart => part.kind === "media")
+  const text = renderParts(parts)
+  if (media.length === 0) return text
+  return [...(text.length === 0 ? [] : [{ type: "text", text } as const]), ...media.map(wireMediaPart)]
+}
+
 export type WireMessage = Readonly<{
   role: "system" | "user" | "assistant" | "tool"
-  content: string
+  content: string | readonly WireContentPart[]
   tool_calls?: readonly Readonly<{ id: string; type: "function"; function: Readonly<{ name: string; arguments: string }> }>[]
   tool_call_id?: string
   reasoning?: JsonValue
@@ -61,13 +103,25 @@ export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
       if (entry.message.role === "assistant") {
         pending = { content: renderParts(entry.projected), calls: [] }
       } else {
-        messages.push({ role: entry.message.role, content: renderParts(entry.projected) })
+        messages.push({ role: entry.message.role, content: renderContent(entry.projected) })
       }
     } else if ("rendered" in entry) {
       flush()
       // §15.9/§17.6: the enriched projection derived at context build is
       // the one provider-facing result — the adapter only serializes it.
       messages.push({ role: "tool", tool_call_id: entry.message.call, content: JSON.stringify(entry.rendered) })
+      if (entry.media !== undefined && entry.media.length > 0) {
+        // §10.3/§10.5: the continued read's media — this dialect's tool
+        // role carries only text, so the bytes ride as one user message
+        // right behind the result, named as the machine's own delivery.
+        messages.push({
+          role: "user",
+          content: [
+            { type: "text", text: `[machine] media of the sys_read result above (${entry.media.map((m) => m.name ?? m.mediaType).join(", ")}):` },
+            ...entry.media.map(wireMediaPart),
+          ],
+        })
+      }
     } else {
       if (pending === undefined) pending = { content: "", calls: [] }
       pending.calls.push({ id: entry.id, name: entry.message.tool as string, args: JSON.stringify(entry.message.input) })

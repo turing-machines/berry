@@ -4,7 +4,9 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { decodeMessage } from "../../core/message.ts"
+import { isFault } from "../../core/fault.ts"
 import type { WindowMessage } from "../../ports/model.ts"
+import { mediaAccepted } from "../../ports/model.ts"
 import { renderResult } from "../../mmi/result-render.ts"
 import { DeltaFold, wireMessages, wireRequest } from "../../adapters/model/openai-wire.ts"
 import type { WireChunk } from "../../adapters/model/openai-wire.ts"
@@ -59,6 +61,59 @@ test("§10.15/§10.16 the carry returns on the pass's own assistant message", ()
   const wire = wireMessages(context([assistant, call], { reasoning: "the plan" }))
   const pass = wire.find((m) => m.role === "assistant")
   assert.deepEqual(pass?.reasoning, { reasoning: "the plan" })
+})
+
+test("§10.5 mediaAccepted: exact and one-level wildcard patterns, case-blind, parameters stripped; no modalities means text-only", () => {
+  assert.ok(mediaAccepted(["image/*"], "image/png"))
+  assert.ok(mediaAccepted(["image/*"], "IMAGE/JPEG"))
+  assert.ok(mediaAccepted(["application/pdf"], "application/pdf; name=a"))
+  assert.ok(!mediaAccepted(["application/pdf"], "application/json"))
+  assert.ok(!mediaAccepted(["image/*"], "video/mp4"))
+  assert.ok(!mediaAccepted(undefined, "image/png"))
+  assert.ok(!mediaAccepted([], "image/png"))
+})
+
+test("§10.5 materialized media render as the dialect's content parts — image, audio and PDF, text riding beside", () => {
+  const withMedia: WindowMessage = {
+    ...(wm({ role: "user", parts: [{ kind: "text", text: "look" }] }) as Extract<WindowMessage, { projected: unknown }>),
+    projected: [
+      { kind: "text", text: "look" },
+      { kind: "media", mediaType: "image/png", data: "aWJt", name: "shot.png" },
+      { kind: "media", mediaType: "audio/mpeg", data: "c25k" },
+      { kind: "media", mediaType: "application/pdf", data: "cGRm", name: "paper.pdf" },
+    ],
+  }
+  const wire = wireMessages(context([withMedia]))
+  const user = wire.find((m) => m.role === "user")
+  assert.ok(user !== undefined && Array.isArray(user.content))
+  assert.deepEqual(user.content[0], { type: "text", text: "look" })
+  assert.deepEqual(user.content[1], { type: "image_url", image_url: { url: "data:image/png;base64,aWJt" } })
+  assert.deepEqual(user.content[2], { type: "input_audio", input_audio: { data: "c25k", format: "mp3" } }) // audio/mpeg names the mp3 wire format
+  assert.deepEqual(user.content[3], { type: "file", file: { filename: "paper.pdf", file_data: "data:application/pdf;base64,cGRm" } })
+})
+
+test("§10.5 a media type the wire has no shape for refuses before any request — a deterministic teaching, never a silent retry", () => {
+  const withVideo: WindowMessage = {
+    ...(wm({ role: "user", parts: [{ kind: "text", text: "watch" }] }) as Extract<WindowMessage, { projected: unknown }>),
+    projected: [{ kind: "media", mediaType: "video/mp4", data: "dmlk" }],
+  }
+  assert.throws(
+    () => wireMessages(context([withVideo])),
+    (error: unknown) => isFault(error) && error.fault.code === "model_media_unsupported",
+  )
+})
+
+test("§10.3/§10.5 a continued read's media ride behind the tool result as one machine-named user message", () => {
+  const call = wm({ role: "tool_call", tool: "sys_read", input: { address: "x" }, targets: {} })
+  const base = wm({ role: "tool_result", call: call.id, status: "ok", parts: [] }, [call.id])
+  assert.ok("rendered" in base)
+  const result: WindowMessage = { ...base, media: [{ kind: "media", mediaType: "image/png", data: "aWJt", name: "shot.png" }] }
+  const wire = wireMessages(context([call, result]))
+  const toolAt = wire.findIndex((m) => m.role === "tool")
+  const follow = wire[toolAt + 1]
+  assert.ok(follow !== undefined && follow.role === "user" && Array.isArray(follow.content))
+  assert.deepEqual(follow.content[1], { type: "image_url", image_url: { url: "data:image/png;base64,aWJt" } })
+  assert.ok(follow.content[0] !== undefined && "text" in (follow.content[0] as { text?: string }))
 })
 
 const contentChunk = (content: string): WireChunk => ({ choices: [{ delta: { content } }] })
