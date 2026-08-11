@@ -1,5 +1,5 @@
 {
-  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file. The result's files field names the block the written bytes stand at: use that sha256 id as a value — store it, run it, pipe it — instead of ever retyping; a retyped copy drifts.",
+  "description": "Create or completely rewrite one file in the Computer workspace — text or binary — creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file. The result's files field names the block the written bytes stand at: use that sha256 id as a value — store it, run it, pipe it — instead of ever retyping; a retyped copy drifts.",
   "input": {
     "type": "object",
     "properties": {
@@ -9,11 +9,12 @@
       },
       "content": {
         "type": "string",
-        "description": "Complete file content, with no omission placeholders — or a graph:sha256:… / graph:<key> pointer: the machine writes the content it names, the call keeps the address, and nothing is retyped. Content that already stands in the graph is ALWAYS written by pointer, never pasted."
+        "description": "Complete file content, with no omission placeholders — or a pointer (a bare sha256:… block id, or graph:<id-or-key>): the machine hands the program the raw bytes it names, TEXT OR BINARY alike — an image writes by pointer in this one call; the call keeps the address, nothing is retyped. Content that already stands in the graph is ALWAYS written by pointer, never pasted."
       }
     },
     "required": ["file", "content"],
     "additionalProperties": false
   },
+  "stdin": "content",
   "files": true
 }

@@ -9,7 +9,7 @@ const seed = new URL("../../seed/tools/", import.meta.url).pathname
 
 /** Runs a seed program the way the machine does: JSON on stdin, cwd is
  * the workspace; returns the exit evidence. */
-const call = (tool: string, input: unknown, cwd: string): Promise<Readonly<{ code: number; stdout: string; stderr: string }>> =>
+const call = (tool: string, input: unknown, cwd: string, payload?: Uint8Array): Promise<Readonly<{ code: number; stdout: string; stderr: string }>> =>
   new Promise((resolve) => {
     const child = spawn(process.execPath, [join(seed, tool, "main")], { cwd, stdio: ["pipe", "pipe", "pipe"] })
     let stdout = ""
@@ -21,7 +21,13 @@ const call = (tool: string, input: unknown, cwd: string): Promise<Readonly<{ cod
       stderr += data.toString("utf8")
     })
     child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }))
-    child.stdin.end(JSON.stringify(input))
+    if (payload === undefined) {
+      child.stdin.end(JSON.stringify(input))
+      return
+    }
+    // §14.13 payload framing: the input document line, then raw bytes
+    child.stdin.write(`${JSON.stringify(input)}\n`)
+    child.stdin.end(payload)
   })
 
 const rig = async () => {
@@ -31,32 +37,25 @@ const rig = async () => {
 
 const BARE_ID = `sha256:${"a".repeat(64)}`
 
-test("§14.13 write_file refuses a bare block id as content — the mend teaches the graph: pointer", async () => {
-  // The live class, twice on one tape: a model named an image's block id
-  // as content and the bench received 71 bytes of text.
+test("§14.13 write_file reads the payload frame — text and binary land as the exact bytes", async () => {
   const { dir, close } = await rig()
   try {
-    const refused = await call("write_file", { file: "bg.png", content: BARE_ID }, dir)
-    assert.equal(refused.code, 1)
-    assert.ok(refused.stderr.includes("graph:<id>"), "the refusal names the pointer road")
-    // the literal escape stands: a trailing newline writes the id text
-    const literal = await call("write_file", { file: "id.txt", content: `${BARE_ID}\n` }, dir)
-    assert.equal(literal.code, 0)
-    assert.equal(await readFile(join(dir, "id.txt"), "utf8"), `${BARE_ID}\n`)
-  } finally {
-    await close()
-  }
-})
-
-test("§14.13 edit_file refuses a bare block id as new — same class, same mend", async () => {
-  const { dir, close } = await rig()
-  try {
-    const seeded = await call("write_file", { file: "page.html", content: "<body>OLD</body>\n" }, dir)
-    assert.equal(seeded.code, 0)
-    const refused = await call("edit_file", { file: "page.html", edits: [{ old: "OLD", new: BARE_ID }] }, dir)
-    assert.equal(refused.code, 1)
-    assert.ok(refused.stderr.includes("graph:<id>"), "the refusal names the pointer road")
-    assert.equal(await readFile(join(dir, "page.html"), "utf8"), "<body>OLD</body>\n") // atomic: untouched
+    const utf8 = new TextEncoder()
+    const text = await call("write_file", { file: "notes.txt" }, dir, utf8.encode("plain words\n"))
+    assert.equal(text.code, 0)
+    assert.equal(await readFile(join(dir, "notes.txt"), "utf8"), "plain words\n")
+    assert.ok(text.stdout.includes('"text"'), "a text file rides a text envelope")
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff])
+    const binary = await call("write_file", { file: "img/bg.png" }, dir, bytes)
+    assert.equal(binary.code, 0)
+    assert.deepEqual(new Uint8Array(await readFile(join(dir, "img/bg.png"))), bytes)
+    assert.ok(binary.stdout.includes('"base64"'), "a binary file rides a base64 envelope")
+    assert.ok(binary.stdout.includes("image/png"), "the extension names the type")
+    // the program plane never reads addresses: a bare id as PAYLOAD is
+    // literal bytes — the pointer reading is the machine's, before the pipe
+    const verbatim = await call("write_file", { file: "id.txt" }, dir, utf8.encode(BARE_ID))
+    assert.equal(verbatim.code, 0)
+    assert.equal(await readFile(join(dir, "id.txt"), "utf8"), BARE_ID)
   } finally {
     await close()
   }

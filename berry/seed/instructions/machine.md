@@ -99,18 +99,18 @@ holds. Name the block id the `files` field pinned, or store it under a
 key and name the key.
 
 `read_file` pages a file with line numbers; the numbers are
-navigation, never content. To put graph TEXT onto the bench, point at
-it: a tool input field that is exactly `graph:sha256:…` or
-`graph:<standing key>` is materialized by the machine into that
-content before the program reads it — `write_file` with
-`content: "graph:<address>"` writes the content itself, and the call
-keeps the address. The same pointer works in every parameter: in a
-systool `value` it links, in a program input it inserts; a pointer
-that reaches YOU in a message names content — `sys_load` it, you read
-addresses natively. BYTES do not ride a JSON field: `sys_spawn` with
-`value: "#!/bin/sh\ncat > \"$1\""` and `args: ["<path>"]`, then
-`sys_stdin` the blob's id with `end: true` — the end lets cat finish;
-execution always reads from the graph, never from a stale copy. A file that only stands
+navigation, never content. To put graph content onto the bench, point
+at it: a tool input field that is exactly a bare `sha256:…` id,
+`graph:sha256:…` or `graph:<standing key>` is materialized by the
+machine into that content before the program reads it — `write_file`
+with `content: "<id>"` writes the content itself, TEXT OR BINARY
+alike: an image lands in that one call, and the call keeps the
+address. The same pointer works in every parameter: in a systool
+`value` it links, in a program input it inserts; a pointer that
+reaches YOU in a message names content — `sys_load` it, you read
+addresses natively. To feed bytes into a LIVE process, `sys_stdin`
+the id with `end: true` on the last write; execution always reads
+from the graph, never from a stale copy. A file that only stands
 on the bench shows nobody anything until its block exists: what the
 user is meant to see goes into the graph as bytes or into your message
 as words.

@@ -128,13 +128,19 @@ export class ProcessManager {
     return this.sessions.get(id)
   }
 
+  /** §10.9: a head's live processes are invisible state, so the ONE
+   * lookup feeds both laws — the §6.7 close refusal and the PROCESSES
+   * context region (a live model spawned a second server onto its first
+   * one's port and mended EADDRINUSE with a bash kill -9, because
+   * nothing showed it its own server was still alive). */
+  liveFor(head: HeadName): readonly ProcessId[] {
+    return [...this.sessions.keys()].filter((id) => decodeProcessId(id).head === head)
+  }
+
   /** §6.7: a Head owning an active persistent ProcessSession cannot
    * close — the ephemeral registry is the one lookup (§20). */
   hasActiveFor(head: HeadName): boolean {
-    for (const id of this.sessions.keys()) {
-      if (decodeProcessId(id).head === head) return true
-    }
-    return false
+    return this.liveFor(head).length > 0
   }
 
   /** §11.13: restart performs no reattachment — an unrecoverable active

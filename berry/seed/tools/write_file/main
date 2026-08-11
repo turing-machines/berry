@@ -2,14 +2,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-const input = await readInput()
-if (typeof input.content !== 'string') fail('content is required and must be the complete file text')
-if (input.content.toLowerCase().includes('... existing code')) fail('content contains an omission placeholder; use edit_file for a targeted change')
-// A live model named an image's block id as content and the bench
-// received 71 bytes of text: a bare id in a program input is literal,
-// so the refusal teaches the pointer at the exact point of failure.
-if (/^sha256:[0-9a-f]{64}$/.test(input.content)) fail('content is a bare block id, which would write the id STRING, not the content it names; write content by pointer instead: content: "graph:<id>" — the machine inserts the content it names; to write this literal id text, add a trailing newline')
-const file = pathOf(input.file)
+// §14.13 payload framing: the first stdin line is the input document,
+// the raw payload bytes — the file content, text or binary — follow.
+const { params, payload } = await readFramed()
+const file = pathOf(params.file)
+const text = textOf(payload)
+if (text !== undefined && text.toLowerCase().includes('... existing code')) fail('content contains an omission placeholder; use edit_file for a targeted change')
 // The workspace is one namespace for files and directories; a parent that
 // exists as a FILE cannot become a directory, and a raw stack teaches
 // nothing — the fault names the conflict and the mending act.
@@ -17,7 +15,7 @@ try {
   await fs.mkdir(path.dirname(file), { recursive: true })
 } catch (error) {
   if (error?.code === 'EEXIST' || error?.code === 'ENOTDIR') {
-    fail(`a file already stands on the parent path of ${input.file}; a path segment cannot be both a file and a directory — pick another path or remove the file`)
+    fail(`a file already stands on the parent path of ${params.file}; a path segment cannot be both a file and a directory — pick another path or remove the file`)
   }
   fail(String(error?.message ?? error))
 }
@@ -29,37 +27,55 @@ try {
   replaced = { bytes: prior.byteLength, ...(prior.subarray(0, 8192).includes(0) ? {} : { lines: countLines(prior.toString('utf8')) }) }
 } catch { replaced = null }
 try {
-  await fs.writeFile(file, input.content, 'utf8')
+  await fs.writeFile(file, payload)
 } catch (error) {
   fail(String(error?.message ?? error))
 }
 process.stdout.write(JSON.stringify({
-  file: input.file,
+  file: params.file,
   action: replaced === null ? 'created' : 'rewritten',
-  lines: countLines(input.content),
-  bytes: Buffer.byteLength(input.content),
+  ...(text !== undefined ? { lines: countLines(text) } : {}),
+  bytes: payload.byteLength,
   ...(replaced === null ? {} : { replaced }),
 }) + '\n')
-emitFile(input.file, input.content)
+emitFile(params.file, payload, text)
 
 // The files framing: one JSON line names the file unit with its own path
 // and type — the written bytes enter the graph AT THE WRITE, and the
 // result pairs this path with its block, so nothing is ever retyped.
-function emitFile(rel, text) {
-  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
+// Text rides a text envelope; binary rides base64 (the envelope is a
+// JSON line, where base64 is the lawful spelling of bytes).
+function emitFile(rel, bytes, decoded) {
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', pdf: 'application/pdf' }
   const dot = rel.lastIndexOf('.')
-  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? 'text/plain'
-  process.stdout.write(JSON.stringify({ path: rel, mediaType, text }) + '\n')
+  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? (decoded !== undefined ? 'text/plain' : 'application/octet-stream')
+  if (decoded !== undefined) {
+    process.stdout.write(JSON.stringify({ path: rel, mediaType, text: decoded }) + '\n')
+  } else {
+    process.stdout.write(JSON.stringify({ path: rel, mediaType, base64: Buffer.from(bytes).toString('base64') }) + '\n')
+  }
+}
+
+function textOf(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return undefined }
 }
 
 function countLines(text) {
   return text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
 }
 
-async function readInput() {
+async function readFramed() {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { fail('input must be one JSON object') }
+  const all = Buffer.concat(chunks)
+  const newline = all.indexOf(0x0a)
+  const head = newline === -1 ? all : all.subarray(0, newline)
+  const payload = newline === -1 ? Buffer.alloc(0) : all.subarray(newline + 1)
+  try {
+    return { params: JSON.parse(head.toString('utf8')), payload }
+  } catch {
+    fail('the first stdin line must be one JSON object')
+  }
 }
 
 function pathOf(file) {

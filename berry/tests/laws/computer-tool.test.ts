@@ -523,3 +523,71 @@ test("§14.13 binary bytes cannot ride a JSON string — the fault names the byt
   assert.ok(JSON.stringify(message.fault.detail).includes("sys_stdin"))
   assert.equal(r.computer.launches.length, 0)
 })
+
+test("§14.13 a bare strict digest is a pointer by prior — it inserts; whitespace un-collides the literal", async () => {
+  // Three fresh lines in a row wrote a bare id as write_file content:
+  // the machine's own acks and files fields teach exactly that spelling,
+  // so refusing it was strictness against the prior the machine minted.
+  const content = msg({ role: "assistant", parts: [{ kind: "text", text: "the pointed content" }] })
+  const r = await rig({
+    passes: [[call(0, "run", { word: content.id, escaped: `${content.id}\n`, hex: "a".repeat(64) }), end]],
+  })
+  await r.records.commit({ blocks: [content], headChanges: [] })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const written = JSON.parse(new TextDecoder().decode(r.computer.process.writes[0])) as { [key: string]: unknown }
+  assert.equal(written["word"], "the pointed content") // the bare digest inserted
+  assert.equal(written["escaped"], `${content.id}\n`) // whitespace keeps the literal id text
+  assert.equal(written["hex"], "a".repeat(64)) // bare hex without sha256: stays literal here
+  // the committed call still holds the digest, never the content
+  const { block } = await r.lastResult()
+  const first = block.parents[0]
+  assert.ok(first !== undefined)
+  const callPayload = await r.payloadOf(first)
+  assert.ok(isJsonObject(callPayload) && isJsonObject(callPayload["input"]))
+  assert.equal(callPayload["input"]["word"], content.id)
+})
+
+test("§14.13 a declared payload field rides RAW after the input line — binary writes by pointer in one call", async () => {
+  // The last teaching fault of the image scenario dies here: base64
+  // died unminted, and the cat ritual died for files.
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff])
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: CODEC.blobId(bytes) as string, mediaType: "image/png", size: bytes.byteLength },
+    provenance,
+    parents: [],
+  })
+  const r = await rig({
+    passes: [[call(0, "run", { file: "bg.png", content: descriptor.id }), end]],
+    descriptor: { stdin: "content" },
+  })
+  await r.blobs.put(bytes)
+  await r.records.commit({ blocks: [descriptor], headChanges: [] })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const written = r.computer.process.writes[0]
+  assert.ok(written !== undefined)
+  const newline = written.indexOf(0x0a)
+  assert.ok(newline > 0)
+  const doc = JSON.parse(new TextDecoder().decode(written.subarray(0, newline))) as { [key: string]: unknown }
+  assert.equal(doc["file"], "bg.png")
+  assert.equal(doc["content"], undefined) // the payload field is stripped from the document
+  assert.deepEqual(new Uint8Array(written.subarray(newline + 1)), bytes) // raw bytes, no encoding
+  // a literal payload rides the same frame as its UTF-8
+  const literal = await rig({
+    passes: [[call(0, "run", { file: "a.txt", content: "plain words\nwith a newline" }), end]],
+    descriptor: { stdin: "content" },
+  })
+  literal.computer.process.exitOnClose = { code: 0, signal: null }
+  await literal.enqueueUser("use run")
+  await literal.step.run(main)
+  const framed = literal.computer.process.writes[0]
+  assert.ok(framed !== undefined)
+  const cut = framed.indexOf(0x0a)
+  assert.equal(new TextDecoder().decode(framed.subarray(cut + 1)), "plain words\nwith a newline")
+})

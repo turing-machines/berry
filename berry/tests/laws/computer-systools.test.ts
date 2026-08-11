@@ -10,7 +10,7 @@ import { headNameFrom, processIdFor } from "../../core/names.ts"
 import type { ProcessId } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
-import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
 import type { Process, ProcessEvent, Computer, Program } from "../../ports/computer.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -46,13 +46,15 @@ const blobProgram = (text: string) => {
 }
 
 class FakeModel implements Model {
+  readonly contexts: ModelContext[] = []
   private readonly passes: ModelEvent[][]
 
   constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<ModelEvent> {
+  generate(_config: ModelConfig, context: ModelContext): AsyncIterable<ModelEvent> {
+    this.contexts.push(context)
     const events = this.passes.shift() ?? []
     return (async function* () {
       yield* events
@@ -150,13 +152,15 @@ const rig = async () => {
   const computer = new FakeComputer()
   const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
   const scripted: ModelEvent[][] = []
+  const model = new FakeModel(scripted)
   const step = new Step({
     records,
     blobs,
-    model: new FakeModel(scripted),
+    model,
     config,
     table: SystoolTable.build(new Set([COMPUTER_CAPABILITY])),
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
+    manager, // §10.9: the PROCESSES region reads the same registry the handlers use
   })
   const state = async () => {
     const s = (await records.snapshot()).head(main)
@@ -202,7 +206,7 @@ const rig = async () => {
     }
     assert.fail("condition never held")
   }
-  return { records, blobs, commits, computer, step, state, trajectory, lastResult, commitBlocks, runPass, until }
+  return { records, blobs, commits, computer, model, step, state, trajectory, lastResult, commitBlocks, runPass, until }
 }
 
 test("§13.1/§15.5 sys_spawn projects blob program bytes and settles the minted ProcessId", async () => {
@@ -370,4 +374,29 @@ test("§15.8 a lost terminal yields indeterminate — lost never proves terminat
   assert.equal(result.status, "indeterminate")
   assert.ok(isJsonObject(result.fault))
   assert.equal(result.fault["code"], "process_lost")
+})
+
+test("§10.9 a live process stands in the PROCESSES region and leaves with its exit", async () => {
+  const r = await rig()
+  const nudge = async (text: string) => {
+    const block = msg({ role: "user", parts: [{ kind: "text", text }] })
+    const s = await r.state()
+    await r.records.commit({ blocks: [block], headChanges: [new Head(s).enqueue([block.id])] })
+  }
+  const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
+  await r.commitBlocks(program)
+  await r.runPass([call(0, "sys_spawn", { value: program.id }), end])
+  const pid = (await r.lastResult()).extension["process"] as string
+  await nudge("still running?")
+  await r.runPass([{ kind: "text", delta: "watching" }, end])
+  const during = JSON.stringify(r.model.contexts.at(-1)?.system ?? [])
+  assert.ok(during.includes("PROCESSES") && during.includes(`${pid} — LIVE`), "the live process is stated where the model looks")
+  r.computer.processes[0]?.emit({ kind: "exit", code: 0, signal: null })
+  await r.until(async () =>
+    r.commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")),
+  )
+  await nudge("and now?")
+  await r.runPass([{ kind: "text", delta: "checked" }, end])
+  const after = JSON.stringify(r.model.contexts.at(-1)?.system ?? [])
+  assert.ok(!after.includes("PROCESSES"), "an ended process leaves the region")
 })

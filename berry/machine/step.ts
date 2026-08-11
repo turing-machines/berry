@@ -941,6 +941,9 @@ export class Step {
       composeContext({
         prefix: prefixEntries,
         store: storeListing,
+        // §10.9: the head's own LIVE processes — invisible state stated
+        // where the model looks, like STORE.
+        processes: (this.parts.manager?.liveFor(state.name) ?? []) as readonly string[],
         surfaces: this.parts.surfaces?.() ?? [],
         window,
         brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results"),

@@ -53,8 +53,8 @@ the string `"false"`.
 One call: `sys_store` the shape above with the implementation in
 `body`. That is the whole gesture.
 
-A program built as workspace files with `write_file`/`edit_file` is
-already in the graph — the result's `files` field names its block: put
+A program built as workspace files is already in the graph — a file
+write's result pairs the path with its block in the `files` field: put
 that `sha256:…` id in `body`, never a path and never a retyped copy.
 
 ## Adopt
@@ -76,15 +76,18 @@ what you are adopting.
 ## Call it — that is the test
 
 The tool is callable by name from your NEXT output, like any other
-tool. Testing a tool IS calling it; wrapping the program in `bash`
+tool. Testing a tool IS calling it; running its program any other way
 exercises the program, not the tool.
 
 Program tools read input as literal JSON, with one insertion door: a
-string field that is EXACTLY `graph:sha256:…` or `graph:<standing
-key>` is materialized by the machine into that content before the
-program sees it — the call keeps the address, so nothing is retyped.
-Text only (binary faults toward the byte road); any other string,
-including an unprefixed id passed as data, stays literal.
+string field that is EXACTLY a bare `sha256:…` id, `graph:sha256:…`
+or `graph:<standing key>` is materialized by the machine into that
+content before the program sees it — the call keeps the address, so
+nothing is retyped. Inline fields carry text only; a descriptor may
+declare ONE payload field (`stdin: "<field>"`) whose bytes — literal
+text or a pointer, text or binary — follow the input line RAW on
+stdin. Any other string stays literal — to pass an id AS text, add
+whitespace around it.
 
 A PROGRAM implementation (`#!` text, or a typed file block) runs in
 the Computer: the call's input

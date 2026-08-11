@@ -536,8 +536,8 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    otherwise; two calls minting one literal collapse into one block),
    and commits it with the call, so no pin dangles. Content travels in
    the parameter — the model's native channel; linking never copies; a
-   literal that would collide with a standing key un-collides by
-   whitespace or wrapping. Handlers and recovery consume the pins and
+   literal that would collide with a standing key or with the digest
+   shape un-collides by whitespace or wrapping. Handlers and recovery consume the pins and
    never re-resolve or re-mint. ONE pointer vocabulary everywhere: in
    a value position the pointer LINKS because the consumer is
    graph-sighted; at a program's input the same pointer INSERTS
@@ -766,12 +766,16 @@ are not one shared execution abstraction.
    as the manual), then the STORE region — every standing free key
    with its nature, canonical order: the head's own memory index is
    invisible state, and invisible state is stated where the model
-   looks (§9.1) — then the SURFACES region
-   (§10.8), then the NOTICES region (§14.5), then Window messages oldest
-   to newest ending with the prepared landings, then the turn brief
-   (§10.14). Nothing else enters the composed messages; tools ride
-   beside them as the filtered table (§17.3); no adapter reorders any
-   of it.
+   looks (§9.1) — then the PROCESSES region — the head's own LIVE
+   processes, the same invisible-state law: a live model spawned a
+   second server onto its first one's port and mended EADDRINUSE with
+   a bash kill -9, because nothing showed it its own server was still
+   alive while sys_stop stood one gesture away — then the SURFACES
+   region (§10.8), then the NOTICES region (§14.5), then Window
+   messages oldest to newest ending with the prepared landings, then
+   the turn brief (§10.14). Nothing else enters the composed messages;
+   tools ride beside them as the filtered table (§17.3); no adapter
+   reorders any of it.
 10. Progress speaks tokens, the model's own unit — never characters.
     While producing, the channel reports the words and the token count
     of a call being written — a model writing a file emits no text, and
@@ -1336,20 +1340,32 @@ type ToolEntry =
     JSON and stdin closes; only `code: 0, signal: null` succeeds; parts
     preserve output order (§11.11); every other exit faults with the
     same projection; referenced output attaches as parents — no merge.
+    A descriptor may declare ONE payload field (`stdin: "<field>"`):
+    the input document — payload stripped — rides the FIRST stdin line
+    (canonical JSON is one line), and the payload's bytes follow RAW —
+    a literal string as UTF-8, a pointer as the §11.15 materialization,
+    text or binary alike. The JSON-string constraint stops at the
+    line, so bytes need no encoding: base64 died unminted, and the
+    `cat > "$1"` ritual died for files — an image writes by pointer in
+    one write_file call.
     A program is graph-blind, so the machine's address vocabulary ends
     at its input document — the ONE insertion seam: an input string
-    field that is exactly `graph:sha256:…` or `graph:<standing key>`
-    materializes through the §11.15 pipe reading into the text the
-    program receives, resolved on the call's own view by the link-only
-    half of THE VALUE READER (§8.2) — one reader, no second resolver.
-    The committed call keeps the pointer (nothing is retyped into the
-    record); the prefix declares intent, so dangling faults and a
+    field that is exactly a bare `sha256:<64 hex>` digest,
+    `graph:sha256:…` or `graph:<standing key>` materializes through
+    the §11.15 pipe reading into the text the program receives,
+    resolved on the call's own view by the link-only half of THE VALUE
+    READER (§8.2) — one reader, no second resolver. The bare strict
+    digest is a pointer BY PRIOR: the machine's own acks and files
+    fields teach it, and three fresh lines in a row wrote a bare id as
+    content — refusing it was strictness against the very prior the
+    machine minted (§17 Priors). The committed call keeps the pointer
+    (nothing is retyped into the record); dangling faults, a
     not-standing key faults — never a silent literal; binary bytes
-    fault toward the bytes road instead of minting mojibake; every
-    other string — a foreign digest, prose, an unprefixed address
-    passed as data — is literal forever. A live model named an image's
-    canonical descriptor id as write_file content and the bench
-    received 71 bytes of text; this seam is where that class died.
+    fault toward the bytes road instead of minting mojibake; bare hex
+    without `sha256:`, prose, and whitespace-escaped digests stay
+    literal (§8.2 un-collide). A live model named an image's canonical
+    descriptor id as write_file content and the bench received 71
+    bytes of text; this seam is where that class died.
 14. A program that must outlive one invocation is `sys_spawn`, not a user
     tool; a tool that overruns detaches (§11.12).
 15. Recovery: a `tool_call` is a durable request with at most one

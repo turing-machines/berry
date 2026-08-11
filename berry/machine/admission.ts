@@ -201,7 +201,20 @@ export const GRAPH_POINTER_PREFIX = "graph:"
  * and the bench received 71 bytes of text: the machine's address
  * vocabulary used to die at exactly this seam. */
 export const readGraphPointer = (view: StepView, text: string): BlockId | undefined => {
-  if (!text.startsWith(GRAPH_POINTER_PREFIX)) return undefined
+  if (!text.startsWith(GRAPH_POINTER_PREFIX)) {
+    // §14.13/§17 Priors: the bare STRICT digest is a pointer spelling
+    // too — the machine's own acks and files fields teach it, and three
+    // fresh lines in a row wrote a bare id as content and were refused
+    // against the very prior the machine minted. Only the exact
+    // sha256:<64 hex> spelling reads as a pointer; bare hex stays
+    // literal here (a checksum file is real content) while value
+    // positions keep their §8.2 charitable hex restoration; a dangling
+    // digest faults, exactly as it does in a value position — the
+    // digest-shaped literal un-collides by whitespace (§8.2).
+    const digest = readDigestText(text)
+    if (digest !== undefined && !digest.restored) return view.resolveBlock(digest.text as BlockId)
+    return undefined
+  }
   const rest = text.slice(GRAPH_POINTER_PREFIX.length)
   const digest = readDigestText(rest)
   if (digest !== undefined) return view.resolveBlock(digest.text as BlockId)

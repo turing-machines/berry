@@ -2,7 +2,7 @@ import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { asFault, fault } from "../core/fault.ts"
-import type { BlockId } from "../core/codec.ts"
+import type { BlockId, Bytes } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
@@ -79,6 +79,7 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
 }
 
 const utf8Strict = new TextDecoder("utf-8", { fatal: true })
+const utf8 = new TextEncoder()
 
 /**
  * §14.13: the ONE insertion seam. A program is graph-blind, so the
@@ -106,7 +107,7 @@ const materializeInput = async (
       throw fault("graph_pointer_not_text", {
         pointer: input,
         bytes: bytes.byteLength,
-        mend: 'binary bytes cannot ride a JSON string field; write them to the bench instead: sys_spawn value: "#!/bin/sh\\ncat > \\"$1\\"" with args: ["<path>"], then sys_stdin this address with end: true — the end closes the pipe and the program finishes on its own',
+        mend: "binary bytes cannot ride a JSON string field; write bytes to the bench with write_file — its content field carries text AND bytes by pointer; to feed bytes into a live process, sys_stdin this address with end: true",
       })
     }
   }
@@ -119,6 +120,53 @@ const materializeInput = async (
     return out
   }
   return input
+}
+
+/**
+ * §14.13: the stdin frame. Without a payload declaration the input IS
+ * one canonical JSON document. A descriptor may declare ONE payload
+ * field (`stdin: "<field>"`): the document — payload field stripped —
+ * rides the FIRST LINE (canonical JSON is one line), and the payload's
+ * bytes follow RAW: a literal string as UTF-8, a pointer as the §11.15
+ * materialization, text or binary alike. The JSON-string constraint
+ * stops at the line, so bytes need no encoding — base64 died unminted,
+ * and the cat > "$1" ritual died for files.
+ */
+const composeStdin = async (
+  input: JsonValue,
+  descriptor: JsonValue,
+  pointer: (text: string) => BlockId | undefined,
+  source: MaterializeSource,
+): Promise<Bytes> => {
+  const payloadField = isJsonObject(descriptor) && typeof descriptor["stdin"] === "string" ? descriptor["stdin"] : undefined
+  if (payloadField === undefined || !isJsonObject(input)) {
+    return CODEC.bytes(await materializeInput(input, pointer, source))
+  }
+  const { [payloadField]: payload, ...rest } = input as { [key: string]: JsonValue }
+  const doc = CODEC.bytes(await materializeInput(rest, pointer, source))
+  const bytes = await payloadBytes(payload, pointer, source)
+  const framed = new Uint8Array(doc.byteLength + 1 + bytes.byteLength)
+  framed.set(doc, 0)
+  framed[doc.byteLength] = 0x0a
+  framed.set(bytes, doc.byteLength + 1)
+  return framed
+}
+
+/** The payload reading is TOTAL: absent — empty bytes; a pointer — the
+ * §11.15 materialization (binary welcome); any other string — its
+ * UTF-8; any other JSON — its canonical bytes. */
+const payloadBytes = async (
+  payload: JsonValue | undefined,
+  pointer: (text: string) => BlockId | undefined,
+  source: MaterializeSource,
+): Promise<Bytes> => {
+  if (payload === undefined) return new Uint8Array(0)
+  if (typeof payload === "string") {
+    const block = pointer(payload)
+    if (block !== undefined) return materializePipe(source, block)
+    return utf8.encode(payload)
+  }
+  return CODEC.bytes(payload)
 }
 
 /**
@@ -137,14 +185,14 @@ const materializeInput = async (
 export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerToolOutcome> => {
   const boundary = readBoundary(deps.descriptor, deps.input)
   let run
-  let input: JsonValue
+  let stdinBytes: Bytes
   try {
     const at = await deps.records.snapshot()
     const source: MaterializeSource = { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) }
     const program = await projectProgram(source, deps.implementation)
     // §14.13: pointers materialize BEFORE the launch — a bad address
     // faults the call with no process ever spawned.
-    input = await materializeInput(deps.input, deps.pointer, source)
+    stdinBytes = await composeStdin(deps.input, deps.descriptor, deps.pointer, source)
     run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, boundary)
   } catch (error) {
     return { status: "fault", parts: [], parents: [], fault: asFault(error, "exec_failed") }
@@ -156,7 +204,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
   // program that never reads its stdin can detach or cancel, never
   // wedge the Step (§7.10).
   const feed = run
-    .write(CODEC.bytes(input), deps.signal)
+    .write(stdinBytes, deps.signal)
     .then(
       () => run.closeStdin(),
       () => run.closeStdin(),

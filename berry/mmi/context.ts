@@ -127,6 +127,12 @@ export type ContextInputs = Readonly<{
    * invisible state must be stated where the model looks: without it a
    * model burns calls re-discovering what it already holds. */
   store?: readonly StoreListing[]
+  /** §10.9: the PROCESSES region — the head's own LIVE processes, the
+   * same invisible-state law as STORE: a live model spawned a second
+   * server onto its first one's port and mended EADDRINUSE with a bash
+   * kill -9, because nothing showed it its own server was still alive —
+   * sys_stop stood one gesture away. */
+  processes?: readonly string[]
   surfaces: readonly SurfaceStatement[]
   window: readonly WindowMessage[]
   brief: string
@@ -149,6 +155,10 @@ export const composeContext = (inputs: ContextInputs): ModelContext => {
   if (inputs.store !== undefined && inputs.store.length > 0) {
     const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.nature)}`).join("\n")
     system.push({ kind: "text", text: `STORE\n${region}` })
+  }
+  if (inputs.processes !== undefined && inputs.processes.length > 0) {
+    const region = inputs.processes.map((id) => `${id} — LIVE`).join("\n")
+    system.push({ kind: "text", text: `PROCESSES\n${region}\nsys_stdin feeds one, sys_stop ends one; a port a LIVE server holds stays held until you stop it.` })
   }
   if (inputs.surfaces.length > 0) {
     const region = inputs.surfaces.map((s) => `${s.surface}: ${s.statement}`).join("\n")

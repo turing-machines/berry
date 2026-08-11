@@ -20,7 +20,7 @@
             },
             "new": {
               "type": "string",
-              "description": "Replacement text; an empty string deletes. A whole-field graph:sha256:… / graph:<key> pointer inserts the content it names instead of a retyped copy."
+              "description": "Replacement text; an empty string deletes. A whole-field pointer — a bare sha256:… id or graph:<id-or-key> — inserts the content it names instead of a retyped copy."
             },
             "all": {
               "type": "boolean",
