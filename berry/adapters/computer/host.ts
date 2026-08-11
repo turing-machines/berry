@@ -67,6 +67,13 @@ const seal = async (dir: string): Promise<void> => {
  */
 export class HostComputer implements Computer {
   private readonly workspace: string
+  /** §11.3: the seal covers the environment — every child receives
+   * exactly the composed env, never this process's own: a live model
+   * wrote the canonical `process.env.PORT || 3000`, inherited the
+   * machine's own PORT=4400 and died EADDRINUSE against the machine's
+   * door twice, because a fallback mend can never beat an inherited
+   * override it cannot see. */
+  private readonly env: NodeJS.ProcessEnv
   /** §11.3: a bench copy lives exactly as long as a process runs it —
    * plumbing with a lifetime, so the bench never accumulates dead
    * `.run-*` droppings (and a workspace zip or git init never ships
@@ -77,12 +84,13 @@ export class HostComputer implements Computer {
   /** §11.8: uniquifies the atomic materialization's temporary sibling. */
   private spawnSeq = 0
 
-  constructor(config: Readonly<{ workspace: string }>) {
+  constructor(config: Readonly<{ workspace: string; env: NodeJS.ProcessEnv }>) {
     // Resolved once, here: `spawn` resolves a relative command against
     // the child's own cwd, so a relative workspace would make the machine
     // look for the program inside itself — a live machine hit exactly
     // that as a mute ENOENT.
     this.workspace = resolve(config.workspace)
+    this.env = config.env
   }
 
   async spawn(_id: ProcessId, program: Program, args: readonly string[], signal: AbortSignal, home: ProgramHome): Promise<Process> {
@@ -117,7 +125,7 @@ export class HostComputer implements Computer {
       await writeFile(tmp, program.bytes)
       await chmod(tmp, 0o755)
       await rename(tmp, path)
-      child = spawn(argv[0] as string, [...argv.slice(1), ...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"] })
+      child = spawn(argv[0] as string, [...argv.slice(1), ...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"], env: this.env })
       // §11.5: "started" is a fact, not a hope — a launch that fails is a
       // fault naming its cause, never a fabricated exit. The same live
       // machine watched seven mute `exit null/null` records teach nothing.

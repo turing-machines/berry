@@ -69,6 +69,12 @@ export type HeadsPage = Readonly<{ heads: readonly HeadEntry[] }>
 export type StoreEntryView = Readonly<{ key: string; block: string }>
 export type StorePage = Readonly<{ head: string; entries: readonly StoreEntryView[] }>
 
+/** GET /processes — the head's LIVE processes (§10.9): the same one
+ * registry lookup that feeds the PROCESSES region, so a page drawing
+ * the machine sees what the model sees. Identities only; the launch
+ * facts live in the record. */
+export type ProcessesPage = Readonly<{ head: string; processes: readonly string[] }>
+
 /** §10.7: the activity phases the register speaks. */
 export type ActivityPhase = "generating" | "reasoning" | "tool" | "retrying" | "idle"
 

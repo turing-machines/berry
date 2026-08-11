@@ -42,13 +42,26 @@ const reportOf = (data: JsonValue): ScreenReport => {
 
 const WebFrame = ({ uri, title, onReport }: { uri: string; title: string; onReport?: (report: ScreenReport) => void }) => {
   const frame = useRef<HTMLIFrameElement | null>(null)
+  // §7.8: deduplication belongs to the source, and the FRAME is the
+  // source — one guard covering every road (feed, dock, viewer). A
+  // polling page that dies each cycle re-posts one identical fault
+  // per cycle; the first sighting teaches, the echoes stop here — a
+  // dock frame without this guard once bought seven identical fault
+  // landings and six passes of narration. An event never dedupes.
+  const reportedFaults = useRef<Set<string>>(new Set())
   useEffect(() => {
     if (onReport === undefined) return
     const scope = globalThis as unknown as Window
     if (typeof scope.addEventListener !== "function") return
     const onMessage = (event: MessageEvent): void => {
       if (frame.current === null || event.source !== frame.current.contentWindow) return
-      onReport(reportOf(event.data as JsonValue))
+      const report = reportOf(event.data as JsonValue)
+      if ("fault" in report) {
+        const key = JSON.stringify(report.fault) ?? ""
+        if (reportedFaults.current.has(key)) return
+        reportedFaults.current.add(key)
+      }
+      onReport(report)
     }
     scope.addEventListener("message", onMessage)
     return () => scope.removeEventListener("message", onMessage)

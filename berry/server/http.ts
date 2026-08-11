@@ -19,7 +19,7 @@ import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
-import type { Activity, BlockView, ClosureAnswer, HeadEntry, HeadsPage, Notice, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
+import type { Activity, BlockView, ClosureAnswer, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
 
 /**
  * The HTTP surface — transport only (§11.14): parse bytes and JSON, call
@@ -131,6 +131,15 @@ const readBlockId = (text: string | null): BlockId | undefined => {
 
 /** A malformed head name is the caller's defect, answered 400 with the
  * name grammar's own fault — never a thrown 500. */
+/** §17 Priors at the door: an absent OR EMPTY `head` parameter reads
+ * as the root head — the web's own prior spells "unset" as an empty
+ * value, and a live page templated `?head=` from the taught
+ * `?head=<name>` shape and watched every section die 400. */
+const readHeadParam = (url: URL): Readonly<{ head: HeadName }> | Readonly<{ fault: JsonValue }> => {
+  const raw = url.searchParams.get("head")
+  return readHeadName(raw === null || raw === "" ? (ROOT_HEAD as string) : raw)
+}
+
 const readHeadName = (text: string): Readonly<{ head: HeadName }> | Readonly<{ fault: JsonValue }> => {
   try {
     return { head: headNameFrom(text) }
@@ -227,7 +236,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
 
   if (route === "POST /send") {
     const body = await readBody(req)
-    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : (ROOT_HEAD as string))
+    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" && body["head"] !== "" ? body["head"] : (ROOT_HEAD as string))
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     let landed
     try {
@@ -300,6 +309,8 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // seek without refetching the whole blob.
     const headers = {
       "content-type": record.mediaType,
+      // §11.7 at the browser boundary: the declared type, never sniffed.
+      "x-content-type-options": "nosniff",
       "cache-control": "public, max-age=31536000, immutable",
       "accept-ranges": "bytes",
       ...(name === undefined || name.length === 0 ? {} : { "content-disposition": contentDisposition(name) }),
@@ -344,7 +355,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const bytes = await deps.blobs.get(record.blob)
     if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
     const page = injectPrelude(Buffer.from(bytes).toString("utf8"))
-    res.writeHead(200, { "content-type": record.mediaType, "cache-control": "no-cache" })
+    res.writeHead(200, { "content-type": record.mediaType, "x-content-type-options": "nosniff", "cache-control": "no-cache" })
     res.end(page)
     return
   }
@@ -358,8 +369,16 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   if (req.method === "GET" && url.pathname.startsWith("/tree/")) {
     const rest = url.pathname.slice("/tree/".length)
     const cut = rest.indexOf("/")
-    const id = readBlockId(decodeURIComponent(cut === -1 ? rest : rest.slice(0, cut)))
-    const path = cut === -1 ? "" : decodeURIComponent(rest.slice(cut + 1))
+    let id: ReturnType<typeof readBlockId>
+    let path: string
+    try {
+      // decodeURIComponent throws on malformed escapes — the caller's
+      // 400, never the machine's 500.
+      id = readBlockId(decodeURIComponent(cut === -1 ? rest : rest.slice(0, cut)))
+      path = cut === -1 ? "" : decodeURIComponent(rest.slice(cut + 1))
+    } catch {
+      return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "/tree/<manifest id>/<path>" } } })
+    }
     if (id === undefined || path.length === 0) {
       return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "/tree/<manifest id>/<path>" } } })
     }
@@ -385,20 +404,38 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const bytes = await deps.blobs.get(record.blob)
     if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
     if (record.mediaType === "text/html" || record.mediaType.startsWith("text/html;")) {
-      res.writeHead(200, { "content-type": record.mediaType, "cache-control": "no-cache" })
+      res.writeHead(200, { "content-type": record.mediaType, "x-content-type-options": "nosniff", "cache-control": "no-cache" })
       res.end(injectPrelude(Buffer.from(bytes).toString("utf8")))
       return
     }
-    res.writeHead(200, { "content-type": record.mediaType, "cache-control": "public, max-age=31536000, immutable", "content-length": bytes.byteLength })
+    res.writeHead(200, {
+      "content-type": record.mediaType,
+      "x-content-type-options": "nosniff",
+      "cache-control": "public, max-age=31536000, immutable",
+      "content-length": bytes.byteLength,
+    })
     res.end(Buffer.from(bytes))
     return
+  }
+
+  // §10.9/§10.6: the head's LIVE processes — the registry's one lookup
+  // served read-only, because a live page drawing the machine hunted
+  // the HOST's process table when this door did not exist: the host's
+  // processes are not the machine's.
+  if (route === "GET /processes") {
+    const named = readHeadParam(url)
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    const at = await deps.records.snapshot()
+    if (at.head(named.head) === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
+    const page: ProcessesPage = { head: named.head, processes: deps.machine.liveProcesses(named.head) }
+    return json(res, 200, page as unknown as JsonValue)
   }
 
   // §8.4/§10.6: the head's folded StoreView served whole — identities
   // only, the machine's ONE fold, so no surface ever re-folds the
   // chain and two folds can never disagree.
   if (route === "GET /store") {
-    const named = readHeadName(url.searchParams.get("head") ?? (ROOT_HEAD as string))
+    const named = readHeadParam(url)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     const at = await deps.records.snapshot()
     const state = at.head(named.head)
@@ -452,7 +489,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   // its own evidence block through the one ingress path (§7.1).
   if (route === "POST /closure") {
     const requested = url.searchParams.get("head")
-    const named = requested === null ? undefined : readHeadName(requested)
+    const named = requested === null ? undefined : readHeadParam(url)
     if (named !== undefined && "fault" in named) return json(res, 400, { fault: named.fault })
     let body: Uint8Array
     try {
@@ -513,7 +550,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   }
 
   if (route === "GET /record") {
-    const named = readHeadName(url.searchParams.get("head") ?? (ROOT_HEAD as string))
+    const named = readHeadParam(url)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     const name = named.head
     const at = await deps.records.snapshot()
@@ -557,7 +594,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   }
 
   if (route === "GET /activity") {
-    const named = readHeadName(url.searchParams.get("head") ?? (ROOT_HEAD as string))
+    const named = readHeadParam(url)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     const activity: Activity = deps.machine.observation.activityOf(named.head)
     return json(res, 200, activity as unknown as JsonValue)

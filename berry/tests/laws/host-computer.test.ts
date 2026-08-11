@@ -13,10 +13,14 @@ const utf8Decode = new TextDecoder()
 const id = processIdFrom(`p1:main:sha256:${"b".repeat(64)}`)
 const signal = () => new AbortController().signal
 
+// §11.3: the composed child environment — host plumbing only; the
+// constructor demands it, so "inherit everything" is unrepresentable.
+const hostEnv = () => ({ PATH: process.env["PATH"] ?? "" })
+
 const rig = async () => {
   const dir = await mkdtemp(join(tmpdir(), "berry-computer-"))
   return {
-    computer: new HostComputer({ workspace: dir }),
+    computer: new HostComputer({ workspace: dir, env: hostEnv() }),
     dir,
     close: () => rm(dir, { recursive: true, force: true }),
   }
@@ -41,7 +45,7 @@ test("§11.3 a relative workspace still executes — the adapter resolves it bef
   try {
     const relative = relativePath(process.cwd(), dir)
     assert.ok(!relative.startsWith("..")) // the trap only arms for an inward path
-    const computer = new HostComputer({ workspace: relative })
+    const computer = new HostComputer({ workspace: relative, env: hostEnv() })
     const proc = await computer.spawn(id, { bytes: utf8Encode.encode("#!/bin/sh\necho resolved") }, [], signal(), "bench")
     await proc.closeStdin()
     const seen = await drain(proc.events(signal()))
@@ -90,7 +94,7 @@ test("§11.3 the bench is sealed: the host repository's module configuration nev
   const dir = await mkdtemp(join(tmpdir(), "berry-host-repo-"))
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}\n')
-    const computer = new HostComputer({ workspace: join(dir, "ws") })
+    const computer = new HostComputer({ workspace: join(dir, "ws"), env: hostEnv() })
     const program = utf8Encode.encode('#!/usr/bin/env node\nconst http = require("node:http");\nconsole.log("cjs", typeof http.createServer)\n')
     const process = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
     await process.closeStdin()
@@ -99,6 +103,34 @@ test("§11.3 the bench is sealed: the host repository's module configuration nev
     assert.equal(textOf(seen, "stdout").trim(), "cjs function")
     assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
   } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§11.3 the seal covers the environment — a program sees exactly the composed env, never the machine's own", async () => {
+  // The live shape exactly: the machine's process held PORT=4400 (its
+  // own door), the child inherited it, and a lawful hello-world server
+  // written to the canonical `process.env.PORT || 3000` died
+  // EADDRINUSE against the machine itself — twice, because rewriting
+  // the fallback can never beat an override the model cannot see.
+  const dir = await mkdtemp(join(tmpdir(), "berry-computer-"))
+  const hadPort = process.env["PORT"]
+  process.env["PORT"] = "4400"
+  try {
+    const computer = new HostComputer({ workspace: dir, env: { ...hostEnv(), USER_API_KEY: "user-cred" } })
+    const program = utf8Encode.encode(
+      '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ port: process.env.PORT ?? null, cred: process.env.USER_API_KEY ?? null }))\n',
+    )
+    const child = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
+    await child.closeStdin()
+    const seen = await drain(child.events(signal()))
+    assert.equal(textOf(seen, "stderr"), "")
+    // the machine's PORT never crossed; the composed credential did
+    assert.deepEqual(JSON.parse(textOf(seen, "stdout")), { port: null, cred: "user-cred" })
+    assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
+  } finally {
+    if (hadPort === undefined) delete process.env["PORT"]
+    else process.env["PORT"] = hadPort
     await rm(dir, { recursive: true, force: true })
   }
 })

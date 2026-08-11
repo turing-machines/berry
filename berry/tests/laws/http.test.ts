@@ -258,6 +258,34 @@ test("§11.10 GET /tree serves a manifest as one origin — html rides the prelu
   }
 })
 
+test("§10.9 GET /processes serves the head's live registry — what the model's PROCESSES region sees, a page sees", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const page = (await (await fetch(`http://127.0.0.1:${http.port}/processes?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(page) && Array.isArray(page["processes"]))
+    assert.equal((page["processes"] as readonly JsonValue[]).length, 0) // no manager composed — an honest empty registry, never a guess
+    // §17 Priors: an EMPTY head parameter is the unset spelling — it
+    // reads as the root head, exactly like an absent one.
+    const empty = await fetch(`http://127.0.0.1:${http.port}/processes?head=`)
+    assert.equal(empty.status, 200)
+    assert.ok(JSON.stringify(await empty.json()).includes('"main"'))
+    const unknown = await fetch(`http://127.0.0.1:${http.port}/processes?head=ghost`)
+    assert.equal(unknown.status, 404)
+  } finally {
+    await http.close()
+  }
+})
+
 test("§8.4 GET /store serves the head's folded view — identities in canonical key order, the machine's one fold", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)

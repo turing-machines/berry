@@ -149,8 +149,25 @@ export const HeadSurface = ({
               // §12.4: showing is landing — the frame stands where the
               // result settled; its reports return to this head (§12.2).
               // A tree screen loads from its manifest origin (§11.10).
+              // Only the LATEST landing of a name runs live; superseded
+              // revisions stand as rows, their bytes one tap away.
               if (item.kind === "screen") {
                 const uri = item.tree === true ? berry.treeUrl(item.block, item.name) : screenUrl(item.block)
+                if (item.superseded === true) {
+                  const entry: GalleryEntry = { kind: "screen", key: item.id, name: item.name, meta: "superseded revision", uri, block: item.block }
+                  return (
+                    <Pressable
+                      key={item.id}
+                      accessibilityLabel={`Open superseded revision of ${item.name}`}
+                      style={styles.superseded}
+                      onPress={() => openViewer([entry], 0)}
+                    >
+                      <Text style={styles.supersededText} numberOfLines={1}>
+                        {item.name} — superseded revision, tap to open
+                      </Text>
+                    </Pressable>
+                  )
+                }
                 return <ScreenFrame key={item.id} uri={uri} title={item.name} onReport={(report) => void berry.act(item.block, report)} />
               }
               return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(closureUrl([item.id]))} />
@@ -240,6 +257,8 @@ const styles = StyleSheet.create({
   },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 },
+  superseded: { backgroundColor: "#eef1f5", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  supersededText: { color: "#5b6270", fontSize: 12 },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
   emptyText: { color: "#8a8f99", fontSize: 14 },
 })

@@ -112,6 +112,13 @@ export class Machine {
     return [...this.surfaceRegister.entries()].map(([surface, statement]) => ({ surface, statement }))
   }
 
+  /** §10.9/§10.6: the head's LIVE processes — the same one registry
+   * lookup that feeds the PROCESSES region, exposed for the read door:
+   * a page drawing the machine must see what the model sees. */
+  liveProcesses(head: HeadName): readonly string[] {
+    return (this.parts.manager?.liveFor(head) ?? []) as readonly string[]
+  }
+
   private recoveryParts(wake: boolean): RecoveryParts {
     return {
       records: this.parts.records,

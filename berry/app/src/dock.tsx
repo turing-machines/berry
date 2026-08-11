@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useMemo, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
-import { BerryApi, type HeadEntry, type StoreEntryView } from "./api"
+import { BerryApi, isObject, type HeadEntry, type StoreEntryView } from "./api"
 import { HeadSurface } from "./head-surface"
 import { ScreenFrame } from "./screen"
 
@@ -96,7 +96,10 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   const [named, setNamed] = useState<readonly StoreEntryView[]>([])
   const [openKey, setOpenKey] = useState<string>()
-  const [frame, setFrame] = useState<Readonly<{ block: string; uri: string }>>()
+  const [frame, setFrame] = useState<Readonly<{ block: string; uri?: string; undrawn?: string }>>()
+  // A refused act is stated, never swallowed (§14.10: the refusal
+  // carries its own teaching — losing it silently hides the mend).
+  const [actNote, setActNote] = useState<string>()
 
   useEffect(() => {
     let alive = true
@@ -119,8 +122,11 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
   const current = openKey === undefined ? undefined : named.find((entry) => entry.key === openKey)
   const currentBlock = current?.block
 
-  // The name's target decides the frame road: a blob descriptor loads
-  // through the frame door, a §11.10 manifest from its tree origin.
+  // The name's target decides the frame road — DECIDED, never guessed
+  // (§10.8): a blob descriptor loads through the frame door, a §11.10
+  // manifest shape (json map first, block parts after) from its tree
+  // origin, and anything else is stated as undrawable — a guessed tree
+  // road once showed a raw manifest fault where a note belonged.
   useEffect(() => {
     if (currentBlock === undefined) {
       setFrame(undefined)
@@ -131,7 +137,17 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
       try {
         const envelope = await api.block(currentBlock)
         if (!alive) return
-        setFrame({ block: currentBlock, uri: envelope.type === "blob" ? api.screenUrl(currentBlock) : api.treeUrl(currentBlock, "index.html") })
+        if (envelope.type === "blob") {
+          setFrame({ block: currentBlock, uri: api.screenUrl(currentBlock) })
+          return
+        }
+        const parts = isObject(envelope.payload) && Array.isArray(envelope.payload["parts"]) ? envelope.payload["parts"] : undefined
+        const first = parts?.[0]
+        if (parts !== undefined && parts.length > 1 && isObject(first) && first["kind"] === "json") {
+          setFrame({ block: currentBlock, uri: api.treeUrl(currentBlock, "index.html") })
+          return
+        }
+        setFrame({ block: currentBlock, undrawn: `this name's target is a ${envelope.type} block, not a page — the glass draws html blobs and tree manifests` })
       } catch {
         if (alive) setFrame(undefined)
       }
@@ -154,8 +170,21 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
             </Text>
             <Ionicons name={openKey === entry.key ? "chevron-up-outline" : "chevron-down-outline"} size={14} color="#8a8f99" />
           </Pressable>
-          {openKey === entry.key && frame !== undefined && frame.block === entry.block && (
-            <ScreenFrame uri={frame.uri} title={entry.key} onReport={(report) => void api.act("main", entry.block, report).catch(() => {})} />
+          {openKey === entry.key && frame !== undefined && frame.block === entry.block && frame.uri !== undefined && (
+            <ScreenFrame
+              uri={frame.uri}
+              title={entry.key}
+              onReport={(report) =>
+                void api
+                  .act("main", entry.block, report)
+                  .then(() => setActNote(undefined))
+                  .catch((cause: unknown) => setActNote(cause instanceof Error ? cause.message : String(cause)))
+              }
+            />
+          )}
+          {openKey === entry.key && actNote !== undefined && <Text style={styles.undrawn}>{actNote}</Text>}
+          {openKey === entry.key && frame !== undefined && frame.block === entry.block && frame.undrawn !== undefined && (
+            <Text style={styles.undrawn}>{frame.undrawn}</Text>
           )}
         </View>
       ))}
@@ -180,6 +209,7 @@ const styles = StyleSheet.create({
   hint: { color: "#8a8f99", fontSize: 13, textAlign: "center", paddingVertical: 24 },
   screens: { gap: 6, paddingTop: 10 },
   screensTitle: { fontSize: 11, fontWeight: "600", color: "#7d8595", letterSpacing: 1, paddingHorizontal: 2 },
+  undrawn: { color: "#a13a2c", fontSize: 12, backgroundColor: "#fbeae7", borderRadius: 8, padding: 10 },
   headRow: {
     flexDirection: "row",
     alignItems: "center",

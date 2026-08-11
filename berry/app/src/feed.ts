@@ -30,7 +30,7 @@ export type FeedItem =
    * renders live at its place; `block` is what the frame loads and acts
    * against (a blob descriptor, or a §11.10 manifest when `tree`),
    * `name` the path the bytes wore. */
-  | Readonly<{ kind: "screen"; id: string; block: string; name: string; tree?: true }>
+  | Readonly<{ kind: "screen"; id: string; block: string; name: string; tree?: true; superseded?: true }>
 
 const CLIP = 600
 /** The record is the truth: a card carries its FULL text and the view
@@ -367,5 +367,16 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     items.push(text === "" ? card(block.id, role === "" ? "message" : role, block.payload, "info") : textCard(block.id, role === "" ? "message" : role, text, "info"))
   }
 
-  return items
+  // §12.4: history stands at its places, but only the LATEST landing of
+  // a name runs LIVE — a superseded revision once kept executing in the
+  // feed forever, polling the doors and re-posting its dead page's
+  // faults; the older landings stay one tap away, never running. A
+  // tree's name is its manifest: two unrelated trees both rooted at
+  // index.html are not revisions of each other, so trees never
+  // supersede by path — their revisions arrive with the mint road.
+  const latest = new Map<string, string>()
+  for (const item of items) if (item.kind === "screen" && item.tree !== true) latest.set(item.name, item.id)
+  return items.map((item) =>
+    item.kind === "screen" && item.tree !== true && latest.get(item.name) !== item.id ? { ...item, superseded: true as const } : item,
+  )
 }

@@ -901,7 +901,10 @@ map faults to statuses. The door list is law, not accretion.
    so no surface ever re-folds the chain and two folds can never
    disagree; `GET /closure` serves a
    bundle (§5.6); `GET /heads` lists HeadStates; `GET /activity`
-   answers one Head's register; `GET /events` streams every notice as
+   answers one Head's register; `GET /processes` answers one Head's
+   live registry — the same §10.9 lookup the PROCESSES region reads,
+   because a live page drawing the machine hunted the HOST's process
+   table when this door did not exist; `GET /events` streams every notice as
    SSE — each derived from a register write (§10.7), never a second
    vocabulary.
 2. Write doors — all through Machine ingress (§11.14, §7.2):
@@ -978,7 +981,19 @@ interface ProcessBridge {
    died "require is not defined in ES module scope" because Node
    walked up into this repo's `type: module`); under the seal the
    runtime reads the module format from the program's own bytes, and a
-   manifest the bench already holds rules unrevised. The copy's home
+   manifest the bench already holds rules unrevised. The seal covers
+   the environment: the adapter passes every child exactly the
+   environment composition composes — the host's environment minus
+   every knob composition itself consumes — and holds none of its own,
+   so the machine's own configuration (its door port, its provider
+   credentials, its logging dials) never reaches a program while the
+   user's exported credentials still do (a credential in the
+   environment plus a program is a lawful external interface, and the
+   §18.2 redactor guards the record door behind it). A live model
+   wrote the canonical `process.env.PORT || 3000`, inherited the
+   machine's own PORT=4400 and died EADDRINUSE against the machine's
+   own door — twice, because a fallback mend can never beat an
+   inherited override it cannot see. The copy's home
    follows its owner (`ProgramHome`): a spawned program is the model's
    program on the model's bench — its content-addressed copy lands
    hidden at the workspace root, so the program's own location IS the

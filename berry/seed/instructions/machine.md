@@ -133,21 +133,45 @@ A screen the user should KEEP: store its block under a
 `screen/<name>` key — the glass holds that name's current face
 standing beside the chat, and a re-store of the same key swaps the
 face in place; clearing the key takes it down. The feed shows history
-at its places; a NAME shows its present.
+at its places; a NAME shows its present. The id is born in the
+RESULT: write the file, read the id its `files` field answers, then
+store THAT id — the write and the naming cannot share one output,
+and a path stored instead stands as one line of literal text under
+the name (a path is the bench's name, never the machine's).
 
 The page reaches the world like any program: external scripts,
 styles and data load normally. Graph content addresses by absolute
-path — an image as `/bytes?block=<its descriptor id>` — and the live
-doors read the same way. A page that needs its own live backend is a
-program's site (`sys_spawn` a server), not a screen.
+path — an image as `/bytes?block=<its descriptor id>`. The machine's
+own state serves at read doors the page fetches same-origin:
+`/heads` (every head), `/record?head=<name>` (a head's visible
+trajectory), `/activity?head=<name>` (the live activity register),
+`/processes?head=<name>` (the head's live processes),
+`/store?head=<name>` (the folded store), `/events` (every notice as
+SSE — an EventSource keeps a page live), `/bytes?block=<id>` (any
+blob's bytes). A dashboard OF the machine is a page reading these
+doors — never a filesystem hunt: the record is not a directory, and
+the host's processes are not the machine's. Unsure of a door's
+answer shape? Read it once (`bash` can curl it) and build on the
+truth — a shape guessed into a page dies at runtime. A page that needs its
+own live backend is a program's site (`sys_spawn` a server), not a
+screen.
 
 The page reports with `parent.postMessage(event)`: the report lands
 on your head as a user message whose JSON names the `screen` block
 and carries the `event`. The frame also reports what kills a page — a
 script error, a failed resource — as the same message with `fault` in
-place of `event`: read it and mend the page. Script controls that
+place of `event`: a fault act asks for the MEND, not a description —
+revise the page, then say what changed; narrating the fault back
+leaves the page dead. Script controls that
 only change the page in the page itself; let only a declared report
-travel — every act is a message you will read and answer.
+travel — every act is a message you will read and answer. A report is
+a promise to act: send one for what you must answer, and when a
+revision moves an interaction's handling into the page, take its
+report out with the same revision — an event the page already
+answered leaves you nothing to do but echo it. Do not swallow a
+door's failure into a silent error label: report it as a fault or
+let it throw (the frame reports what you leave unhandled) — a
+section that only says "error" teaches its author nothing.
 
 ## Other heads: sys_run / sys_send / sys_close
 

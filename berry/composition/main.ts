@@ -29,6 +29,22 @@ import { startHttp } from "../server/http.ts"
  * BERRY_ORIGINS (extra browser origins the HTTP door grants), LOG,
  * LOG_FORMAT.
  */
+
+/** §11.3: the seal covers the environment — a spawned program receives
+ * the host's environment minus every knob this file consumes, so the
+ * machine's own configuration never reaches a program: a live model
+ * wrote the canonical `process.env.PORT || 3000`, inherited the
+ * machine's own PORT=4400 and died EADDRINUSE against the machine's
+ * door — twice, because a fallback mend can never beat an inherited
+ * override it cannot see. The user's exported credentials still pass:
+ * a credential in the environment plus a program is a lawful external
+ * interface, and §18.2's redactor already guards the record door
+ * behind it. */
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY"]
+
+export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
+
 export const run = async (): Promise<void> => {
   const dir = process.env["BERRY_DIR"] ?? "."
   const model = process.env["BERRY_MODEL"]
@@ -87,7 +103,7 @@ export const run = async (): Promise<void> => {
     // .berry, so the machine's own record store is never one hop from a
     // spawned program's cwd (the industry floor: orchestrator state never
     // lives next to the bench).
-    computer: new HostComputer({ workspace: join(dir, "workspace") }),
+    computer: new HostComputer({ workspace: join(dir, "workspace"), env: programEnv(process.env) }),
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs,
     launchWindowMs,
