@@ -63,22 +63,22 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
   const descriptor = { description: "echo the given word", input: { type: "object" } }
   let tip: BlockId = root.id
   const setup: Block[] = []
-  const bind = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, binding: JsonValue) => {
-    const pair = machineStorePair(tip, "test-setup", input, targets, binding)
+  const put = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, record: JsonValue) => {
+    const pair = machineStorePair(tip, "test-setup", input, targets, record)
     setup.push(pair.call, pair.result)
     tip = pair.tip
   }
-  bind(
+  put(
     { key: "tools/echo", value: descriptor, block: implementation.id },
     { block: implementation.id },
     { key: "tools/echo", value: descriptor, block: implementation.id },
   )
-  bind(
+  put(
     { key: "prefix/task", block: task.id },
     { block: task.id },
     { key: "prefix/task", block: task.id },
   )
-  bind({ key: "memory/mark", value: "kept" }, {}, { key: "memory/mark", value: "kept" })
+  put({ key: "memory/mark", value: "kept" }, {}, { key: "memory/mark", value: "kept" })
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   await records.commit({ blocks: setup, headChanges: [new Head(state).advance(tip, 0)] })
@@ -142,12 +142,12 @@ test("§14.11 callee isolation: prefix/* and the invoked tool clear; non-Prefix 
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const bindings = foldStoreView((id) => at.block(id), callee.tip)
-  const entry = bindings.get(storeKeyFrom("prefix/entry"))
+  const store = foldStoreView((id) => at.block(id), callee.tip)
+  const entry = store.get(storeKeyFrom("prefix/entry"))
   assert.ok(entry?.block === implementation.id)
-  assert.equal(bindings.get(storeKeyFrom("prefix/task")), undefined) // inherited prefix cleared
-  assert.equal(bindings.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
-  assert.equal(bindings.get(storeKeyFrom("memory/mark"))?.value, "kept") // non-Prefix state remains
+  assert.equal(store.get(storeKeyFrom("prefix/task")), undefined) // inherited prefix cleared
+  assert.equal(store.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
+  assert.equal(store.get(storeKeyFrom("memory/mark"))?.value, "kept") // non-Prefix state remains
 })
 
 test("§14.11 the input lands as one user message with one JSON part", async () => {
@@ -416,13 +416,13 @@ test("§14.11 a prefix bound by an earlier barrier of the same output clears for
     [call(0, "sys_store", { key: "prefix/x", value: "standing line" }), call(1, "echo", { word: "hi" }), end],
     [text("echo: hi"), end],
   )
-  await enqueueUser("bind then call")
+  await enqueueUser("store then call")
   assert.equal((await step.run(main)).kind, "settled")
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const bindings = foldStoreView((id) => at.block(id), callee.tip)
-  assert.equal(bindings.get(storeKeyFrom("prefix/x")), undefined) // §14.11: the implementation is the complete standing prompt
+  const store = foldStoreView((id) => at.block(id), callee.tip)
+  assert.equal(store.get(storeKeyFrom("prefix/x")), undefined) // §14.11: the implementation is the complete standing prompt
   // the clears derive from the LIVE view at dispatch: the branch setup
   // carries an explicit null-clear for the key the same output just bound
   let cleared = false

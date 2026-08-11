@@ -128,7 +128,7 @@ export class StoreModel implements RecordSnapshot {
   /** §4.7/§22: an admission refusal names the block it refused — a fault
    * thrown N decoders deep is unattributable otherwise, and a live door
    * answered a whole 42-block closure with one naked
-   * `binding_record_invalid`, leaving the reader to hunt the guilty
+   * `store_record_invalid`, leaving the reader to hunt the guilty
    * record by hand. */
   private admitBlock(block: Block, pending: ReadonlyMap<string, Block>, blobSizes: BlobSizes): void {
     try {

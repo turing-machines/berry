@@ -7,6 +7,7 @@ import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
+import { renderResult } from "../../mmi/result-render.ts"
 import { isFault } from "../../core/fault.ts"
 import { foldStoreView } from "../../core/store.ts"
 import type { SystoolContract } from "../../core/contracts.ts"
@@ -151,14 +152,14 @@ test("§14.6 an inadmissible call commits with its exact fault and settles with 
 })
 
 test("§14.6 an unlawful tool name settles inert with the observed name in the record — the record is the truth", async () => {
-  const { step, enqueueUser, trajectory } = await rig([call(0, "Sys_Read", { address: { block: "x" } }), end])
+  const { step, enqueueUser, trajectory } = await rig([call(0, "Sys_Load", { key: "x" }), end])
   await enqueueUser("read it")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   const chain = await trajectory()
   const callBlock = decodeMessage(chain[chain.length - 2]!.payload)
   assert.ok(callBlock.role === "tool_call" && callBlock.targets === null)
-  assert.equal(callBlock.tool, "Sys_Read")
+  assert.equal(callBlock.tool, "Sys_Load")
   assert.equal(callBlock.fault.code, "tool_name_invalid")
   const result = decodeMessage(chain[chain.length - 1]!.payload)
   assert.ok(result.role === "tool_result" && result.status === "fault" && result.fault.code === "tool_name_invalid")
@@ -203,10 +204,10 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   assert.ok(worker !== undefined && worker.status === "open")
   assert.equal(worker.inputQueue.length, 1)
   const reader = (id: BlockId) => at.block(id)
-  const bindings = foldStoreView(reader, worker.tip)
-  assert.ok(bindings.get(storeKeyFrom("prefix/entry")) !== undefined)
-  assert.ok(bindings.get(storeKeyFrom("prefix/head")) !== undefined)
-  const boundary = bindings.get(storeKeyFrom("window/after"))
+  const store = foldStoreView(reader, worker.tip)
+  assert.ok(store.get(storeKeyFrom("prefix/entry")) !== undefined)
+  assert.ok(store.get(storeKeyFrom("prefix/head")) !== undefined)
+  const boundary = store.get(storeKeyFrom("window/after"))
   assert.ok(boundary?.block !== undefined)
   const window = foldWindow(reader, worker.tip, { block: boundary.block, establishedBy: boundary.result }, undefined)
   assert.deepEqual(window, []) // the creation site never enters Window
@@ -224,7 +225,7 @@ test("§14.4 a user-tool call missing a declared-required field settles inert wi
     [call(0, "sys_store", { key: "tools/lookup", value: descriptor, block: root.id }), end],
     [call(0, "lookup", { n: 3 }), end],
   )
-  await enqueueUser("bind it")
+  await enqueueUser("store it")
   assert.equal((await step.run(main)).kind, "settled")
   await enqueueUser("go")
   assert.equal((await step.run(main)).kind, "settled")
@@ -332,7 +333,7 @@ test("§10.15 the carry returns while the window still ends with the exchange th
   assert.equal(model.contexts[2]?.carry, null) // the assistant settled; the window no longer ends with that exchange
 })
 
-test("§10.3 the blob target of the sys_read being continued materializes; history returns to the descriptor", async () => {
+test("§10.3 the blob target of the sys_load being continued materializes; history returns to the descriptor", async () => {
   const { records, blobs, enqueueUser } = await rig()
   const bytes = new TextEncoder().encode("the file's own text")
   const blob = await blobs.put(bytes)
@@ -479,7 +480,7 @@ test("§14.7/§8.2 a failed barrier terminalizes its dependents without executio
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const model = new FakeModel([
-    [call(0, "sys_run", { name: "workers/w", address: root.id }), call(1, "sys_send", { to: "workers/w", address: root.id }), end],
+    [call(0, "sys_run", { name: "workers/w", key: root.id }), call(1, "sys_send", { to: "workers/w", key: root.id }), end],
   ])
   const step = new Step({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const input = msg({ role: "user", parts: [{ kind: "text", text: "spawn and send" }] })
@@ -602,7 +603,7 @@ test("§8.3 a key only a faulted call would mint never resolves — the dependen
   assert.ok(codes.includes("key_unknown"), "the dependent must not resolve through a prediction that never stood")
 })
 
-test("§15.2/§14.5 the one-call tool: write the program as your message, bind the descriptor — address defaults and the record stores its resolution", async () => {
+test("§15.2/§14.5 the one-call tool: write the program as your message, store the descriptor — the focus defaults and the record stores its resolution", async () => {
   const { step, enqueueUser, trajectory } = await rig([
     text("#!/usr/bin/env node\nprocess.stdout.write('hi')"),
     call(0, "sys_store", { key: "tools/hi", value: { description: "says hi" } }),
@@ -621,8 +622,12 @@ test("§15.2/§14.5 the one-call tool: write the program as your message, bind t
   const record = result.extension["store"]
   assert.ok(isJsonObject(record))
   assert.equal(record["block"], assistantBlock.id, "the canonical record stores the focus resolution")
-  // §14.6: the ack states the target's nature — the wiring is visible
-  const nature = result.extension["target"]
+  // §14.6/§17.6: the stored result is the exact field; the nature the
+  // ack must state derives at projection, never as a stored copy
+  assert.equal(result.extension["target"], undefined)
+  const ack = renderResult((id) => chain.find((b) => b.id === id), result)
+  assert.ok(isJsonObject(ack) && isJsonObject(ack["store"]))
+  const nature = ack["store"]["nature"]
   assert.ok(isJsonObject(nature) && nature["role"] === "assistant")
 })
 
@@ -655,7 +660,11 @@ test("§14.6 the store ack states the target's nature — an entry aimed at the 
     return m.role === "tool_result" && m.status === "ok" ? [m] : []
   })[0]
   assert.ok(result !== undefined)
-  const nature = result.extension["target"]
+  assert.equal(result.extension["target"], undefined) // §14.6/§17.6: no stored copy of a derivable fact
+  const at = await rigged.records.snapshot()
+  const ack = renderResult((id) => at.block(id), result)
+  assert.ok(isJsonObject(ack) && isJsonObject(ack["store"]))
+  const nature = ack["store"]["nature"]
   assert.ok(isJsonObject(nature) && nature["role"] === "user", "the ack must state it wired a USER message — six passes died without this")
 })
 
@@ -698,7 +707,7 @@ test("§15.2 the focus anchor crosses passes through a load: the last-loaded blo
   assert.equal(entry?.block, input.id)
 })
 
-test("§15.2 a content-less prefix bind and a content-less window/after bind act on the focus, storing the resolution", async () => {
+test("§15.2 a content-less prefix store and a content-less window/after store act on the focus, storing the resolution", async () => {
   const { step, records, enqueueUser, trajectory } = await rig([
     text("The standing summary."),
     call(0, "sys_store", { key: "prefix/memory" }),

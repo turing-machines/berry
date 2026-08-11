@@ -16,7 +16,7 @@ import { toolNameFrom } from "./names.ts"
 /**
  * A MessagePart is inline text, inline JSON, or one pinned block reference
  * (§3.5). It never repeats the target's type, and a stored part can hold
- * neither a movable Ref nor an unresolved address — `block` is a strict
+ * neither a key nor an unresolved reference — `block` is a strict
  * digest, so those states are unrepresentable.
  */
 export type MessagePart =

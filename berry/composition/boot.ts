@@ -31,8 +31,8 @@ type SeedEntry = Readonly<{ key: StoreKey; value?: JsonValue; content: Block }>
  * store entry (§19.4): content addressing makes "unchanged" a hash equality.
  * Systools never appear here — hardware projects by default (§14.3), so
  * the seed carries only user content. §19.5: each entry passes the one
- * write reading sys_bind admission uses — canonicalized the same way,
- * refused the same way — so the seed door and the binding door cannot
+ * write reading sys_store admission uses — canonicalized the same way,
+ * refused the same way — so the seed door and the store door cannot
  * drift and a defective seed descriptor refuses at boot, never booting
  * an invisible tool.
  */
@@ -64,7 +64,7 @@ const storeEntry = (tip: BlockId, entry: SeedEntry): Readonly<{ blocks: readonly
   return { blocks: [entry.content, pair.call, pair.result], tip: pair.tip }
 }
 
-/** The latest settled binding for one key, with its call's provenance
+/** The latest settled record for one key, with its call's provenance
  * kind — walked with the same one reader the fold consumes (§8.5). */
 const latestEntryFor = (
   reader: BlockReader,
@@ -104,7 +104,7 @@ const sameAsSeed = (record: StoreRecord, entry: SeedEntry): boolean => {
  * ordinary sys_store call/result pairs with machine provenance under the
  * same table and contracts — no privileged format. On reopening,
  * composition adds a missing seed entry or replaces one whose latest
- * valid binding call is still Machine-authored; a Model-authored change
+ * valid store call is still Machine-authored; a Model-authored change
  * or clear relinquishes ownership and is never silently reinstalled.
  */
 export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName = ROOT_HEAD): Promise<void> => {

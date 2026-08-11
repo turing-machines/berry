@@ -40,7 +40,7 @@ const rig = async () => {
     const at = await records.snapshot()
     const state = at.head(main)
     assert.ok(state !== undefined)
-    return { at, state, bindings: foldStoreView((id) => at.block(id), state.tip) }
+    return { at, state, store: foldStoreView((id) => at.block(id), state.tip) }
   }
   return { dir, records, view, cleanup: () => rm(dir, { recursive: true, force: true }) }
 }
@@ -49,7 +49,7 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
   const { dir, records, view, cleanup } = await rig()
   try {
     await boot(records, await loadSeedImage(dir))
-    const { at, state, bindings } = await view()
+    const { at, state, store } = await view()
     assert.equal(state.status, "open")
     let cursor: BlockId | undefined = state.tip
     let root: Block | undefined
@@ -60,9 +60,9 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
     }
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
-    const instruction = bindings.get(storeKeyFrom("prefix/instructions/style.md"))
+    const instruction = store.get(storeKeyFrom("prefix/instructions/style.md"))
     assert.ok(instruction?.block !== undefined)
-    const echo = bindings.get(storeKeyFrom("tools/echo"))
+    const echo = store.get(storeKeyFrom("tools/echo"))
     assert.deepEqual(echo?.value, { description: "echo a word" })
   } finally {
     await cleanup()
@@ -91,12 +91,12 @@ test("§19.1 imported blocks alone never suppress boot; reopening never replays 
   }
 })
 
-test("§19.2 boot binds through ordinary machine-authored sys_bind pairs — no privileged format", async () => {
+test("§19.2 boot stores through ordinary machine-authored sys_store pairs — no privileged format", async () => {
   const { dir, records, view, cleanup } = await rig()
   try {
     await boot(records, await loadSeedImage(dir))
-    const { at, bindings } = await view()
-    const echo = bindings.get(storeKeyFrom("tools/echo"))
+    const { at, store } = await view()
+    const echo = store.get(storeKeyFrom("tools/echo"))
     assert.ok(echo !== undefined)
     const result = at.block(echo.result)
     assert.ok(result !== undefined)
@@ -120,13 +120,13 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
     await writeFile(join(dir, "tools", "shout", "main"), "You shout the given word.")
     await boot(records, await loadSeedImage(dir))
     const after = await view()
-    assert.ok(after.bindings.get(storeKeyFrom("tools/shout")) !== undefined) // added
-    const instructionBefore = before.bindings.get(storeKeyFrom("prefix/instructions/style.md"))
-    const instructionAfter = after.bindings.get(storeKeyFrom("prefix/instructions/style.md"))
+    assert.ok(after.store.get(storeKeyFrom("tools/shout")) !== undefined) // added
+    const instructionBefore = before.store.get(storeKeyFrom("prefix/instructions/style.md"))
+    const instructionAfter = after.store.get(storeKeyFrom("prefix/instructions/style.md"))
     assert.ok(instructionBefore?.block !== undefined && instructionAfter?.block !== undefined)
     assert.notDeepEqual(instructionAfter.block, instructionBefore.block) // replaced at new content
-    const echoBefore = before.bindings.get(storeKeyFrom("tools/echo"))
-    const echoAfter = after.bindings.get(storeKeyFrom("tools/echo"))
+    const echoBefore = before.store.get(storeKeyFrom("tools/echo"))
+    const echoAfter = after.store.get(storeKeyFrom("tools/echo"))
     assert.deepEqual(echoAfter?.block, echoBefore?.block) // unchanged content stays untouched
   } finally {
     await cleanup()
@@ -165,7 +165,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
     await records.commit({ blocks: [own, call, result], headChanges: [new Head(state).advance(result.id, 0)] })
     await boot(records, seed)
     const after = await view()
-    const echo = after.bindings.get(storeKeyFrom("tools/echo"))
+    const echo = after.store.get(storeKeyFrom("tools/echo"))
     assert.deepEqual(echo?.value, { description: "mine" }) // the Model's change stands
     assert.deepEqual(echo?.block, own.id)
   } finally {
@@ -174,7 +174,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
 })
 
 
-test("§19.5 the seed door and the binding door cannot drift: a defective descriptor refuses at boot, a readable one stores canonically", async () => {
+test("§19.5 the seed door and the store door cannot drift: a defective descriptor refuses at boot, a readable one stores canonically", async () => {
   const { dir, records, view, cleanup } = await rig()
   try {
     // a descriptor whose schema no reading disambiguates refuses at boot
@@ -194,8 +194,8 @@ test("§19.5 the seed door and the binding door cannot drift: a defective descri
       JSON.stringify({ name: "echo", description: "echo", input: { type: "object", additionalProperties: "false" } }),
     )
     await boot(records, await loadSeedImage(dir))
-    const { bindings } = await view()
-    const bound = bindings.get(storeKeyFrom("tools/echo"))
+    const { store } = await view()
+    const bound = store.get(storeKeyFrom("tools/echo"))
     assert.ok(bound !== undefined && isJsonObject(bound.value))
     assert.equal(bound.value["name"], undefined) // the equal name dropped — no second copy
     const input = bound.value["input"]
@@ -242,7 +242,7 @@ test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never 
     assert.equal((await step.run(main)).kind, "settled")
     const context = model.contexts[0]
     assert.ok(context !== undefined)
-    assert.equal(context.window.length, 1) // only the landing — no seed bind pair replays as a message
+    assert.equal(context.window.length, 1) // only the landing — no seed store pair replays as a message
     assert.ok(!JSON.stringify(context.window).includes("sys_store"))
     const system = JSON.stringify(context.system)
     assert.ok(system.includes("I am the seeded machine.")) // identity stands as prefix/identity (§19.5)

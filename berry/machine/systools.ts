@@ -10,7 +10,6 @@ import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
 import { classifyKey, PREFIX_ENTRY_KEY, PREFIX_HEAD_KEY, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
-import { natureOf } from "../mmi/result-render.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
@@ -50,11 +49,6 @@ export type HandlerOutcome =
   | Readonly<{
       field: string
       value: JsonValue
-      /** §14.6: the ack states what the system will see — evidence
-       * fields riding beside the success field, never inside the
-       * canonical record: a target's nature is what let a live model
-       * catch its own wrong wiring in one pass instead of six. */
-      evidence?: Readonly<{ [key: string]: JsonValue }>
       extraBlocks?: readonly Block[]
       headChanges?: readonly HeadChange[]
       /** A sys_close of the executing Head commits its own success there (§6.7). */
@@ -68,12 +62,13 @@ export type SystoolHandler = (ctx: HandlerContext) => Promise<HandlerOutcome>
 
 /** The one rendering of a HandlerOutcome as a result payload (§14.9) —
  * dispatch and recovery share it, so a resumed call and a fresh one can
- * never settle in different shapes. Evidence rides beside the success
- * field; the field itself stays the contract's canonical record. */
+ * never settle in different shapes. The stored result is the exact
+ * success field and nothing else (§14.6): every ack nature derives at
+ * projection from the pins, never as a stored copy (§17.6). */
 export const settledPayload = (call: BlockId, outcome: HandlerOutcome): JsonValue =>
   "indeterminate" in outcome
     ? { role: "tool_result", call, status: "indeterminate", fault: outcome.indeterminate as unknown as JsonValue }
-    : { role: "tool_result", call, status: "ok", [outcome.field]: outcome.value, ...(outcome.evidence ?? {}) }
+    : { role: "tool_result", call, status: "ok", [outcome.field]: outcome.value }
 
 export const requirePin = (targets: ToolTargets, field: string): BlockId => {
   const pin = targets[field]
@@ -159,15 +154,10 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * block part, the ID preserved and the payload never copied; a
    * value-only entry answers its standing value at dispatch (§14.11).
    * What is loaded becomes the focus (§15.2). */
-  [SYS_LOAD]: async ({ message, store, block: read }) => {
+  [SYS_LOAD]: async ({ message, store }) => {
     const pin = message.targets["block"]
     if (pin !== undefined) {
-      const nature = natureOf(read, pin)
-      return {
-        field: "parts",
-        value: [{ kind: "block", block: pin }],
-        ...(nature === undefined ? {} : { evidence: { target: nature } }),
-      }
+      return { field: "parts", value: [{ kind: "block", block: pin }] }
     }
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const key = typeof input["key"] === "string" ? input["key"] : ""
@@ -180,10 +170,9 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
 
   /** §8.3: the successful result stores the one canonical record — key,
    * canonical value, resolved block — and the fold reads exactly this.
-   * §14.6: the ack states the stored target's nature — a live model
-   * named the user's own message as its program and a bare ok let the
-   * wrong wiring stand for six passes. */
-  [SYS_STORE]: async ({ call, message, records, block }) => {
+   * The target's nature the ack must state (§14.6) derives at
+   * projection from the stored pin, never as a stored copy (§17.6). */
+  [SYS_STORE]: async ({ call, message, records }) => {
     if (typeof message.input !== "object" || message.input === null || Array.isArray(message.input)) {
       throw fault("tool_input_invalid", { expected: "a JSON object" })
     }
@@ -214,15 +203,14 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
       }
       record["block"] = pin
     }
-    const nature = pin === undefined ? undefined : natureOf(block, pin)
-    return { field: "store", value: record, ...(nature === undefined ? {} : { evidence: { target: nature } }) }
+    return { field: "store", value: record }
   },
 
   /** §13.3/§15.5: branch setup and result commit atomically; creation
    * alone schedules nothing — a Head steps only for a debt (§10.13).
-   * §14.6: the ack states the entry's nature — what the new head will
-   * actually stand on. */
-  [SYS_RUN]: async ({ call, message, ownHead, block }) => {
+   * The entry's nature the ack must state (§14.6) derives at
+   * projection from the call's pin (§17.6). */
+  [SYS_RUN]: async ({ call, message, ownHead }) => {
     const entry = requirePin(message.targets, "block")
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
@@ -245,30 +233,26 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
       firstInput = task.id
     }
     const create = Head.create(name, setup.tip, firstInput === undefined ? [] : [firstInput])
-    const nature = natureOf(block, entry)
     return {
       field: "head",
       value: name,
-      ...(nature === undefined ? {} : { evidence: { entry: nature } }),
       extraBlocks: extra,
       headChanges: [create],
     }
   },
 
   /** §7.5: a successful send commits its source result and the target
-   * enqueue atomically; an idle target becomes runnable. §14.6: the ack
-   * states the nature of what was sent. */
-  [SYS_SEND]: async ({ message, records, block: read }) => {
+   * enqueue atomically; an idle target becomes runnable. The sent
+   * block's nature derives at projection (§14.6, §17.6). */
+  [SYS_SEND]: async ({ message, records }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
     const block = requirePin(message.targets, "block")
     const target = await freshHead(records, to)
     const enqueue = new Head(target).enqueue([block])
-    const nature = natureOf(read, block)
     return {
       field: "enqueued",
       value: { head: to, block },
-      ...(nature === undefined ? {} : { evidence: { sent: nature } }),
       headChanges: [enqueue],
     }
   },

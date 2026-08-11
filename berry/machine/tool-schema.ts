@@ -119,4 +119,4 @@ const readBooleanOrSchema = (value: JsonValue, path: string, readings: string[],
 
 /** §14.5: the mend every schema refusal and notice carries. */
 export const SCHEMA_MEND =
-  "the descriptor's input is a JSON-Schema object: required is an array of property names, additionalProperties is a boolean or a schema; fix the named paths and re-bind"
+  "the descriptor's input is a JSON-Schema object: required is an array of property names, additionalProperties is a boolean or a schema; fix the named paths and re-store"

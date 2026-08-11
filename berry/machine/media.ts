@@ -127,7 +127,7 @@ export const mediaReader = (
 }
 
 /**
- * §10.3/§10.15: the trailing exchange region — the sys_read blob targets
+ * §10.3/§10.15: the trailing exchange region — the sys_load blob targets
  * of the continued pass materialize: UTF-8 text keyed by blob for the
  * result renderer, other accepted bytes as media keyed by result block.
  * Everything older stays compact and carries nothing.

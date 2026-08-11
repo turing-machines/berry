@@ -67,7 +67,7 @@ export const readKeyInput = (value: JsonValue, path: string, unwrapped = false):
   }
   if (isJsonObject(value) && !unwrapped) {
     const keys = Object.keys(value)
-    if (keys.length === 1 && (keys[0] === "key" || keys[0] === "block" || keys[0] === "address") && value[keys[0] as string] !== undefined) {
+    if (keys.length === 1 && (keys[0] === "key" || keys[0] === "block") && value[keys[0] as string] !== undefined) {
       return readKeyInput(value[keys[0] as string] as JsonValue, `${path}.${keys[0]}`, true)
     }
   }
@@ -102,10 +102,10 @@ export const readStoreInput = (
 ): Readonly<{ key: StoreKey; value?: StoreValue | null; block?: BlockId }> => {
   const key = storeKeyFrom(typeof raw["key"] === "string" ? raw["key"] : "")
   let value = raw["value"]
-  // §17 Priors 2: a pasted identity is read, never taught — `block` or
-  // `address` beside the key, as a digest string or one-field husk.
+  // §17 Priors 2: a pasted identity is read, never taught — `block`
+  // beside the key, as a digest string or one-field husk.
   let block: BlockId | undefined
-  const pasted = raw["block"] ?? raw["address"]
+  const pasted = raw["block"]
   if (pasted !== undefined) {
     const read = readKeyInput(pasted, "$.block")
     if ("block" in read) block = read.block
@@ -141,9 +141,9 @@ export const readStoreInput = (
   // value: { description, input, block } — reads to the canonical
   // sibling shape; an outer copy wins.
   if (classifyKey(key).kind === "tool" && isJsonObject(value)) {
-    const inner = value["block"] ?? value["address"]
+    const inner = value["block"]
     if (typeof inner === "string" && readDigestText(inner) !== undefined) {
-      const { block: _b, address: _a, ...rest } = value
+      const { block: _b, ...rest } = value
       if (block === undefined) block = readDigestText(inner)?.text as BlockId
       value = rest as JsonValue
     }
@@ -448,7 +448,7 @@ const contentOperand = (
   facts: AdmissionFacts,
   role: string,
 ): BlockId => {
-  const raw = input["key"] ?? input["address"] ?? input["block"]
+  const raw = input["key"] ?? input["block"]
   if (raw === undefined) return view.resolveBlock(focusedBlock(assistant, facts.focus))
   const target = readKeyInput(raw, "$.key")
   if ("block" in target) return view.resolveBlock(target.block)
@@ -465,7 +465,7 @@ const contentOperand = (
 
 const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   [SYS_LOAD]: (view, input) => {
-    const raw = input["key"] ?? input["address"] ?? input["block"]
+    const raw = input["key"] ?? input["block"]
     if (raw === undefined) throw fault("key_missing", { path: "$.key", expected: "sys_load loads exactly one key" })
     const target = readKeyInput(raw, "$.key")
     if ("block" in target) return { targets: { block: view.resolveBlock(target.block) } } // §17 Priors 2: forensic digest, read not taught

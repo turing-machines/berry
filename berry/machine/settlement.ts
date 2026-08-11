@@ -44,8 +44,8 @@ const isEnqueueShape = (change: HeadChange): boolean =>
 /**
  * The one composer of a call's settlement commit (§14.15c): dispatch and
  * recovery share it, so a resumed call and a fresh one can never differ
- * in shape. It renders the result block chained at `fromTip`, derives
- * `applyRefs` for a successful `ref` extension (§8.4), terminalizes the
+ * in shape. It renders the result block chained at `fromTip`,
+ * terminalizes the
  * batch's later calls on a self-close (§6.7), and folds an enqueue the
  * settling Head addressed to itself into its own advance — a commit
  * carries one change per Head (§5.2), so a self-send is the advance

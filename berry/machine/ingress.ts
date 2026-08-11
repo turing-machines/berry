@@ -58,12 +58,12 @@ const scrubAttachmentName = (text: string): string =>
 const viaHttp = (name?: string): ReturnType<typeof adapterProvenance> =>
   adapterProvenance({ via: "http", ...(name === undefined ? {} : { name }) })
 
-/** Wiring identity (§5.6): two binding records mean the same wiring when
- * their value and address encode identically under the one canonical
+/** Wiring identity (§5.6): two store records mean the same wiring when
+ * their value and block encode identically under the one canonical
  * codec — never when their record blocks coincide, because a divergent
  * twin of the local seed re-records identical wiring under fresh IDs. */
-const wiringText = (value: JsonValue | undefined, address: JsonValue | undefined): string =>
-  CODEC.text({ value: value ?? null, address: address ?? null })
+const wiringText = (value: JsonValue | undefined, block: JsonValue | undefined): string =>
+  CODEC.text({ value: value ?? null, block: block ?? null })
 
 /**
  * §5.6/§7.1: the one composer of closure arrival evidence — whichever
@@ -80,7 +80,7 @@ export const closureArrivalParts = (
 ): JsonValue[] => {
   // §8.5 semantics over the arrival's own blocks: the one settled-record
   // reader, folded in closure order — later shadows earlier, null
-  // removes — over the blocks the store had not seen. A binding is
+  // removes — over the blocks the store had not seen. An entry is
   // trajectory-local and never takes effect from an import; the listing
   // names the evidence, never applies it. It lists ADOPTABLE wiring the
   // delivery head does not already hold: `window/after` never enters (a
@@ -97,9 +97,9 @@ export const closureArrivalParts = (
     if (record.value === null) decided.delete(record.key as string)
     else {
       // §8: the record's call pinned its resolution in targets — the one
-      // truth of what the source wiring ran. A movable name inside the
-      // record does not travel (refs never apply from imports), and a
-      // live machine handed only the name hunted the filesystem and
+      // truth of what the source wiring ran. A key inside an imported
+      // record does not travel (an entry never applies from an import),
+      // and a live machine handed only a name hunted the filesystem and
       // rewrote a program the closure carried; the entry states the pin.
       const message = decodeMessage(block.payload)
       const callBlock = message.role === "tool_result" ? byId.get(message.call as string) : undefined
@@ -116,20 +116,20 @@ export const closureArrivalParts = (
       })
     }
   }
-  const bindings: JsonValue[] = []
+  const entries: JsonValue[] = []
   for (const entry of [...decided.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
     if (classifyKey(entry.key).kind === "window-after") continue
     const held = standing?.get(entry.key)
     if (held !== undefined && wiringText(held.value as JsonValue | undefined, held.block as unknown as JsonValue | undefined) === entry.wiring) continue
-    bindings.push({ key: entry.key as string, record: entry.block, ...(entry.target === undefined ? {} : { target: entry.target }) })
+    entries.push({ key: entry.key as string, record: entry.block, ...(entry.target === undefined ? {} : { target: entry.target }) })
   }
   return [
     {
       kind: "json",
       value: {
         closure: { blocks: all.length, present: all.length - fresh.length, roots: [...roots] },
-        ...(bindings.length === 0 ? {} : { bindings }),
-        note: closureArrivalNote(bindings.length > 0),
+        ...(entries.length === 0 ? {} : { store: entries }),
+        note: closureArrivalNote(entries.length > 0),
       },
     },
     ...roots.map((root) => ({ kind: "block", block: root }) as JsonValue),

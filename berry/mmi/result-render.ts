@@ -107,7 +107,7 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
   return { type: block.type }
 }
 
-/** A stored key that is no lawful BindingKey classifies as nothing —
+/** A stored key that is no lawful StoreKey classifies as nothing —
  * the enrichment simply stays silent, never throws over an ack. */
 const classifyOrInert = (key: string): ReturnType<typeof classifyKey> | undefined => {
   try {
@@ -310,8 +310,8 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
  * verbatim with every named block enriched: ack fields gain the target's
  * compact nature, result parts carry the pinned target's historical
  * projection, and non-success diagnostics parts project the same way so
- * evidence reads without another call. Never a claim about a later
- * movable Ref — every nature derives from the pinned block.
+ * evidence reads without another call. Never a claim beyond the pinned
+ * block — every nature derives from it.
  */
 export const renderResult = (read: BlockReader, message: ToolResult, blobText?: (id: BlobId) => string | undefined): JsonValue => {
   // §17 Priors 5: the ack states the collapse — the count derives from
@@ -332,13 +332,18 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
       enriched["delivery"] =
         "the success is the launch alone; records keep landing on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result"
     }
-    if (typeof enriched["written"] === "number" && decoded?.role === "tool_call" && decoded.targets !== null) {
-      const source = decoded.targets["block"]
-      if (source !== undefined) {
-        // §15.9: the ack names what actually flowed — a live machine
-        // piped a program its own source twice, and the bare byte count
-        // never told it; the source's nature does.
-        enriched["source"] = compactReference(read, source)
+    // §14.6/§17.6: the ONE road for an ack nature the success value
+    // itself cannot carry — derived from the invoking call's pin at
+    // projection, never a stored copy. sys_stdin's ack names what
+    // actually flowed (a live machine piped a program its own source
+    // twice, and the bare byte count never told it); sys_run's names
+    // what the new head stands on (a live model wired the user's own
+    // message and a bare ok blessed it).
+    if (decoded?.role === "tool_call" && decoded.targets !== null) {
+      const pin = decoded.targets["block"]
+      if (pin !== undefined) {
+        if (typeof enriched["written"] === "number") enriched["source"] = compactReference(read, pin)
+        if (typeof enriched["head"] === "string") enriched["entry"] = compactReference(read, pin)
       }
     }
     return { status: "ok", ...enriched, ...counted }

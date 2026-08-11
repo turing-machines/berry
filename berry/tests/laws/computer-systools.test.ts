@@ -206,7 +206,7 @@ test("§13.1/§15.5 sys_spawn projects blob program bytes and settles the minted
   const { bytes, descriptor } = blobProgram("#!/bin/sh\necho hi")
   await r.blobs.put(bytes)
   await r.commitBlocks(descriptor)
-  await r.runPass([call(0, "sys_spawn", { address: { block: descriptor.id }, args: ["a", "b"] }), end])
+  await r.runPass([call(0, "sys_spawn", { block: descriptor.id, args: ["a", "b"] }), end])
 
   const result = await r.lastResult()
   assert.equal(result.status, "ok")

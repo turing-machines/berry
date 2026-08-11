@@ -32,13 +32,13 @@ test("§9.4 the boundary leaves with its predecessors and its establishing call/
   const { add, reader } = rig()
   const m0 = add({ role: "user", parts: [{ kind: "text", text: "0" }] }, [])
   const m1 = add({ role: "assistant", parts: [{ kind: "text", text: "1" }] }, [m0.id])
-  const bindCall = add({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [m1.id])
-  const bindResult = add(
-    { role: "tool_result", call: bindCall.id, status: "ok", store: { key: "window/after", block: m1.id } },
-    [bindCall.id, m1.id],
+  const storeCall = add({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [m1.id])
+  const storeResult = add(
+    { role: "tool_result", call: storeCall.id, status: "ok", store: { key: "window/after", block: m1.id } },
+    [storeCall.id, m1.id],
   )
-  const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [bindResult.id])
-  const window = foldWindow(reader, m2.id, { block: m1.id, establishedBy: bindResult.id }, undefined)
+  const m2 = add({ role: "user", parts: [{ kind: "text", text: "2" }] }, [storeResult.id])
+  const window = foldWindow(reader, m2.id, { block: m1.id, establishedBy: storeResult.id }, undefined)
   assert.deepEqual(window.map((b) => b.id), [m2.id])
 })
 

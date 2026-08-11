@@ -22,8 +22,8 @@ import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/mode
  */
 export const IDENTITY =
   "You operate one head of a record machine: every settled block is immutable, " +
-  "and your tool calls are the structural control channel. Content you address " +
-  "can become tools, standing context, programs or new heads."
+  "and your tool calls are the structural control channel. Content you write, " +
+  "load or store can become tools, standing context, programs or new heads."
 
 /** §10.14: the turn brief closes every window — which question this pass
  * answers, and what each ending performs. Nothing of it settles. */
@@ -50,11 +50,11 @@ export type PrefixSources = Readonly<{
  * Prefix projection (§9.2): accepts addressed `system`, `user` or
  * `assistant` messages — ordered parts as system entries — a blob
  * whose bytes decode as UTF-8 text as one system entry, and an inline
- * bound value as one system entry (a string verbatim, other JSON as its
+ * stored value as one system entry (a string verbatim, other JSON as its
  * text) — the machine's own `prefix/head` note is a value, and a model
- * binding standing text inline means exactly that; any other blob
+ * storing standing text inline means exactly that; any other blob
  * faults; `tool_call` and `tool_result` never project. The projection is
- * a consequence of the binding, never a rewrite of the source block.
+ * a consequence of the entry, never a rewrite of the source block.
  * Order is canonical key byte order (§9.3).
  */
 export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly MessagePart[] => {

@@ -83,8 +83,12 @@ test("§17 Priors 2: a bare digest restores its tag and a one-field husk unwraps
   assert.deepEqual(bare.targets, { block: root.id })
   const husk = admitted(admitSystoolCall(view, sys("sys_load"), { key: { block: root.id } }, undefined))
   assert.deepEqual(husk.targets, { block: root.id })
-  const pasted = admitted(admitSystoolCall(view, sys("sys_load"), { address: root.id }, undefined))
+  const pasted = admitted(admitSystoolCall(view, sys("sys_load"), { block: root.id }, undefined))
   assert.deepEqual(pasted.targets, { block: root.id })
+  // the retired vocabulary is not an alias: `address` reads as nothing,
+  // so the call refuses with the taught path instead of resolving
+  const retired = refused(admitSystoolCall(view, sys("sys_load"), { address: root.id }, undefined))
+  assert.equal(retired.fault.code, "key_missing")
 })
 
 test("§17 Priors 3: a lawful-looking name is a dangling key; garbage is refused with a mend", () => {

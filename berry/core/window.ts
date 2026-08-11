@@ -10,8 +10,8 @@ import { WINDOW_AFTER_KEY } from "./store.ts"
  * The exclusive Window boundary (§9.4): the addressed block with every
  * predecessor leaves the Window, and so does the call/result pair that
  * established it — setting a boundary never becomes the only visible
- * content above it. `establishedBy` is the sys_bind result carrying the
- * current `window/after` binding.
+ * content above it. `establishedBy` is the sys_store result carrying the
+ * current `window/after` entry.
  */
 export type WindowBoundary = Readonly<{
   block: BlockId
@@ -20,7 +20,7 @@ export type WindowBoundary = Readonly<{
 
 /**
  * §9.4: the ONE derivation of the exclusive boundary from a standing
- * `window/after` binding — Step's composition and every surface fold of
+ * `window/after` entry — Step's composition and every surface fold of
  * "what this head sees" consume it, so no reader can disagree with the
  * machine. A spawned head's first-parent history runs through the
  * spawner's whole past by construction (§13.3); the boundary is what

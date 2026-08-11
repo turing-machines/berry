@@ -65,7 +65,7 @@ same output is fine; the load puts the block in focus and the store
 wires it.
 
 A closure arrival lists the store records it brought under
-`bindings`. A store entry is trajectory-local and never takes effect from
+`store`. A store entry is trajectory-local and never takes effect from
 an import: `sys_load` the record for the descriptor, and take the
 implementation from the entry's `target` — it names the block the
 source wiring actually ran; `sys_load` that target, then store.
@@ -109,7 +109,7 @@ nothing else, and the receiver adopts it with one load and one store.
 Any block from the store ack onward carries the wiring too — the
 closure includes the store record, and the receiving door lists it on
 arrival — at the price of the whole trajectory before it. State the
-address of the block you mean; export happens from it.
+block id you mean; export happens from it.
 
 ## Read back what stands
 

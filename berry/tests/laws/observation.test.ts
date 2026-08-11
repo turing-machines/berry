@@ -111,7 +111,7 @@ test("ยง10.7 a notice is derived from the register, never a second vocabulary โ€
   observation.begin(main)
   observation.event(main, { kind: "reasoning", tokens: 5 })
   observation.event(main, { kind: "reasoning", tokens: 12 })
-  observation.event(main, { kind: "call", index: 0, tool: "sys_load", inputDelta: "{\"address\":", tokens: 3 })
+  observation.event(main, { kind: "call", index: 0, tool: "sys_load", inputDelta: "{\"key\":", tokens: 3 })
   observation.event(main, { kind: "call", index: 0, tool: "sys_load", inputDelta: "\"x\"}", tokens: 4 })
   const last = states(seen).at(-1)
   const { text: _text, ...registerSansText } = observation.activityOf(main)

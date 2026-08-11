@@ -88,7 +88,7 @@ const rig = async (passes: ModelEvent[][], passCallLimit?: number) => {
 
 test("§17.5 identical consecutive calls collapse into the first carrying the count, stored on the record", async () => {
   const { step, trajectory } = await rig([
-    [call(0, "sys_load", { address: { block: `sha256:${"9".repeat(64)}` } }), call(1, "sys_load", { address: { block: `sha256:${"9".repeat(64)}` } }), end],
+    [call(0, "sys_load", { key: `sha256:${"9".repeat(64)}` }), call(1, "sys_load", { key: `sha256:${"9".repeat(64)}` }), end],
   ])
   await step.run(main)
   const calls = (await trajectory()).map((b) => decodeMessage(b.payload)).filter((m) => m.role === "tool_call")

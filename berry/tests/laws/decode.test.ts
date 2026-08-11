@@ -26,14 +26,14 @@ test("§17 decode is a fold: text accumulates, the carry surfaces, the reasoning
 test("§17 call fragments assemble by index in first-seen order", async () => {
   const pass = await foldPass(
     stream(
-      { kind: "call", index: 0, tool: "sys_load", inputDelta: '{"address":', tokens: 0 },
+      { kind: "call", index: 0, tool: "sys_load", inputDelta: '{"key":', tokens: 0 },
       { kind: "call", index: 1, tool: "search", inputDelta: '{"q":"x"}', tokens: 0 },
       { kind: "call", index: 0, tool: "sys_load", inputDelta: '{"ref":"a"}}', tokens: 0 },
       { kind: "end", carry: null, usage: null },
     ),
   )
   assert.deepEqual(pass.calls.map((c) => c.tool), ["sys_load", "search"])
-  assert.deepEqual(pass.calls[0]?.input, { address: { ref: "a" } })
+  assert.deepEqual(pass.calls[0]?.input, { key: { ref: "a" } })
   assert.deepEqual(pass.calls[1]?.input, { q: "x" })
 })
 

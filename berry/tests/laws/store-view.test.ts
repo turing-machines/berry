@@ -15,43 +15,43 @@ const rig = () => {
     blocks.set(block.id, block)
     return block
   }
-  const bind = (tip: BlockId, record: JsonValue, tool = "sys_store"): Block => {
+  const put = (tip: BlockId, record: JsonValue, tool = "sys_store"): Block => {
     const call = add({ role: "tool_call", tool, input: {}, targets: {} }, [tip])
     return add({ role: "tool_result", call: call.id, status: "ok", store: record }, [call.id])
   }
-  return { add, bind, reader: (id: BlockId) => blocks.get(id) }
+  return { add, put, reader: (id: BlockId) => blocks.get(id) }
 }
 
 test("§8.5 a pure fold along parents[0]: later results shadow earlier, null removes", () => {
-  const { add, bind, reader } = rig()
+  const { add, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const first = bind(root.id, { key: "memory/x", value: 1 })
-  const second = bind(first.id, { key: "memory/x", value: 2 })
+  const first = put(root.id, { key: "memory/x", value: 1 })
+  const second = put(first.id, { key: "memory/x", value: 2 })
   assert.equal(foldStoreView(reader, second.id).get(storeKeyFrom("memory/x"))?.value, 2)
-  const cleared = bind(second.id, { key: "memory/x", value: null })
+  const cleared = put(second.id, { key: "memory/x", value: null })
   assert.equal(foldStoreView(reader, cleared.id).get(storeKeyFrom("memory/x")), undefined)
 })
 
 test("§8.5 merge parents import nothing — the walk never leaves the first-parent path", () => {
-  const { add, bind, reader } = rig()
+  const { add, put, reader } = rig()
   const rootA = add({ role: "user", parts: [] }, [])
   const rootB = add({ role: "user", parts: ["other"].map((t) => ({ kind: "text", text: t })) }, [])
-  const boundB = bind(rootB.id, { key: "memory/b", value: true })
+  const boundB = put(rootB.id, { key: "memory/b", value: true })
   const merge = add({ role: "assistant", parts: [] }, [rootA.id, boundB.id])
   assert.equal(foldStoreView(reader, merge.id).get(storeKeyFrom("memory/b")), undefined)
 })
 
-test("§8.5 a field named binding on any other result is inert", () => {
-  const { add, bind, reader } = rig()
+test("§8.5 a field named store on any other result is inert", () => {
+  const { add, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const stray = bind(root.id, { key: "memory/stray", value: 1 }, "search")
+  const stray = put(root.id, { key: "memory/stray", value: 1 }, "search")
   assert.equal(foldStoreView(reader, stray.id).get(storeKeyFrom("memory/stray")), undefined)
 })
 
 test("§8.6 non-success changes no view", () => {
-  const { add, bind, reader } = rig()
+  const { add, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const settled = bind(root.id, { key: "memory/kept", value: "v" })
+  const settled = put(root.id, { key: "memory/kept", value: "v" })
   const call = add({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [settled.id])
   const failed = add({ role: "tool_result", call: call.id, status: "cancelled", fault: { code: "interrupted" } }, [call.id])
   assert.equal(foldStoreView(reader, failed.id).get(storeKeyFrom("memory/kept"))?.value, "v")
@@ -76,21 +76,21 @@ test("§8.5 fold equivalence: random interleavings of set, shadow and clear fold
     return seed / 0x7fffffff
   }
   for (let round = 0; round < 25; round += 1) {
-    const { add, bind, reader } = rig()
+    const { add, put, reader } = rig()
     const keys = ["memory/a", "memory/b", "prefix/c", "notes/d"]
     // the reference fold: a plain map replayed in chain order
     const reference = new Map<string, number>()
     let tip = add({ role: "user", parts: [] }, []).id
     // a side fragment merged in along the way must import nothing
-    const side = bind(add({ role: "user", parts: [] }, []).id, { key: "memory/foreign", value: "imported" })
+    const side = put(add({ role: "user", parts: [] }, []).id, { key: "memory/foreign", value: "imported" })
     for (let i = 0; i < 30; i += 1) {
       const key = keys[Math.floor(rand() * keys.length)] as string
       if (rand() < 0.25) {
-        tip = bind(tip, { key, value: null }).id
+        tip = put(tip, { key, value: null }).id
         reference.delete(key)
       } else {
         const value = Math.floor(rand() * 100)
-        tip = bind(tip, { key, value }).id
+        tip = put(tip, { key, value }).id
         reference.set(key, value)
       }
       if (rand() < 0.15) {
@@ -99,16 +99,16 @@ test("§8.5 fold equivalence: random interleavings of set, shadow and clear fold
     }
     const view = foldStoreView(reader, tip)
     assert.equal(view.get(storeKeyFrom("memory/foreign")), undefined) // merge parents import nothing
-    const folded = new Map([...view].map(([key, binding]) => [key as string, binding.value]))
+    const folded = new Map([...view].map(([key, entry]) => [key as string, entry.value]))
     assert.deepEqual(folded, reference)
   }
 })
 
 test("§9.3 canonical key byte order, never insertion order", () => {
-  const { add, bind, reader } = rig()
+  const { add, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const z = bind(root.id, { key: "prefix/zulu", value: "z" })
-  const a = bind(z.id, { key: "prefix/alpha", value: "a" })
+  const z = put(root.id, { key: "prefix/zulu", value: "z" })
+  const a = put(z.id, { key: "prefix/alpha", value: "a" })
   const keys = inCanonicalKeyOrder(foldStoreView(reader, a.id)).map((b) => b.key)
   assert.deepEqual(keys, ["prefix/alpha", "prefix/zulu"])
 })

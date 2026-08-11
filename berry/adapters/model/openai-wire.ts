@@ -119,7 +119,7 @@ export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
         messages.push({
           role: "user",
           content: [
-            { type: "text", text: `[machine] media of the sys_read result above (${entry.media.map((m) => m.name ?? m.mediaType).join(", ")}):` },
+            { type: "text", text: `[machine] media of the sys_load result above (${entry.media.map((m) => m.name ?? m.mediaType).join(", ")}):` },
             ...entry.media.map(wireMediaPart),
           ],
         })

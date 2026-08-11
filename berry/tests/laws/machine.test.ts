@@ -300,8 +300,8 @@ test("§9.4 the write refuses an off-path window boundary — the projection wed
   const stray = msg({ role: "user", parts: [{ kind: "text", text: "foreign" }] })
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] }) // the rig's own genesis block
   const { records, machine, sendUser } = await rig([
-    { events: [text("bounding"), call(0, "sys_store", { key: "window/after", address: stray.id }), end] },
-    { events: [text("mending"), call(0, "sys_store", { key: "window/after", address: root.id }), end] },
+    { events: [text("bounding"), call(0, "sys_store", { key: "window/after", block: stray.id }), end] },
+    { events: [text("mending"), call(0, "sys_store", { key: "window/after", block: root.id }), end] },
     { events: [text("rested"), end] },
   ])
   await records.commit({ blocks: [stray], headChanges: [] })
@@ -313,7 +313,7 @@ test("§9.4 the write refuses an off-path window boundary — the projection wed
   const refused = results.find((r) => r["status"] === "fault")
   assert.ok(refused !== undefined && isJsonObject(refused["fault"]))
   assert.equal(refused["fault"]["code"], "window_after_off_path")
-  // it never settled — the same bind to the head's own history lands
+  // it never settled — the same store to the head's own history lands
   const settled = results.find((r) => r["status"] === "ok" && isJsonObject(r["store"]) && r["store"]["key"] === "window/after")
   assert.ok(settled !== undefined)
   assert.deepEqual(settled["store"], { key: "window/after", block: root.id })
@@ -358,7 +358,7 @@ test("§10.3/§10.5 the prepared input materializes media the adapter's model re
   assert.ok(JSON.stringify(blind.model.contexts[0]).includes('"mediaType":"image/png"'))
 })
 
-test("§10.3/§10.5 the continued sys_read of accepted binary bytes rides as media beside the rendered result", async () => {
+test("§10.3/§10.5 the continued sys_load of accepted binary bytes rides as media beside the rendered result", async () => {
   const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) // not UTF-8 — text materialization cannot hold it
   const blob = await new MemoryBlobs().put(bytes) // ids are pure of any store
   const descriptor = Block.create({
@@ -430,7 +430,7 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
     [
       {
         events: [
-          text("two binds"),
+          text("two stores"),
           call(0, "sys_store", { key: "memory/a", value: 1 }),
           call(1, "sys_store", { key: "memory/b", value: 2 }),
           end,
@@ -564,7 +564,7 @@ test("§14.15 a settlement the store refuses settles as the call's own fault —
   let raced = false
   const { records, blobs, machine, sendUser } = await rig(
     [
-      { events: [text("spawning"), call(0, "sys_run", { name: "workers/w", address: input.id }), end] },
+      { events: [text("spawning"), call(0, "sys_run", { name: "workers/w", key: input.id }), end] },
       { events: [text("noted"), end] },
     ],
     undefined,
@@ -622,7 +622,7 @@ test("§7.7 an interrupt landing between loop entry and Step start prevents the 
       wrapSnapshot: (base) => async () => {
         const result = await base.snapshot()
         reads += 1
-        // reads 1-2 are the send's own (address resolve, fence retry);
+        // reads 1-2 are the send's own (target resolve, fence retry);
         // read 3 is the scheduler's recovery read: after the flag
         // consumption, before the Step — the interrupt lands inside the
         // window

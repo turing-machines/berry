@@ -272,7 +272,7 @@ test("§6.7 a self-close commits its own success there and terminalizes only the
   const terminal = at.block(closed.tip)
   assert.ok(terminal !== undefined)
   const m = decodeMessage(terminal.payload)
-  assert.ok(m.role === "tool_result" && m.status === "cancelled") // the later sys_bind never executed
+  assert.ok(m.role === "tool_result" && m.status === "cancelled") // the later sys_store never executed
   assert.equal(m.status === "cancelled" ? m.fault.code : "", "head_closed")
   const closeResult = at.block(terminal.parents[0] as BlockId)
   assert.ok(closeResult !== undefined)
@@ -309,7 +309,7 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
 test("§14.15 recovery recomposes a refused settlement as the call's fault — a name collision cannot brick boot", async () => {
   const { records, root, state, tipMessage } = await rig()
   const call = block(
-    { role: "tool_call", tool: "sys_run", input: { address: root.id, name: "workers/w" }, targets: { block: root.id } },
+    { role: "tool_call", tool: "sys_run", input: { key: root.id, name: "workers/w" }, targets: { block: root.id } },
     [root.id],
     model,
   )

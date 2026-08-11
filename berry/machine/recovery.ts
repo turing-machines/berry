@@ -113,8 +113,8 @@ export const recoverHead = async (
 }
 
 /** §14.15c: the resume is dispatch's own systool settlement — the one
- * settlement composer renders the same payload shape, the same applyRefs
- * law, the same §6.7 self-close terminalization of the batch's later
+ * settlement composer renders the same payload shape, the same §6.7
+ * self-close terminalization of the batch's later
  * calls and the same self-arrival fold, so a resumed call and a fresh
  * one can never differ. */
 const resume = async (

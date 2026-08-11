@@ -27,7 +27,7 @@ property, never a mutable object.
 The machine holds no concept of what is built on it, as hardware holds
 no concept of programs: there is no core type for agent, tool
 implementation, memory, compaction, task, workflow, planner, skill or
-UI. Each is an arrangement of the five primitives, and §21 proves it.
+UI. Each is an arrangement of the four primitives, and §21 proves it.
 
 1. Append-only: a settlement advances a Head; a branch creates a new
    Head at an existing block; a merge advances one Head with another
@@ -286,8 +286,8 @@ interface BlobStore {
    one ingress path, so the trajectory holds evidence a closure exists
    while the content stays inert; without the request the landing is
    silent to every Head. The arrival notice teaches the adoption
-   gesture beside the inertness — read a root, adopt content by
-   addressing it, never by rebuilding it — because a live machine told
+   gesture beside the inertness — load a root, adopt content by
+   storing what stands, never by rebuilding it — because a live machine told
    only "no entry" reimplemented from scratch a tool whose working
    implementation sat addressable inside the closure it had just
    received, and the copy it typed drifted from the original. The
@@ -398,11 +398,11 @@ type HeadState = Readonly<{
 ## 7 Input
 
 ```text
-send(to: HeadName, address: BlockAddress)
+send(to: HeadName, block: BlockId)
 interrupt(head: HeadName, cause?: BlockId)
 ```
 
-1. `send` resolves its address once, enqueues the BlockId on the target
+1. `send` resolves its target once, enqueues the BlockId on the target
    and never copies the block. Two sends are two entries. A closed
    target faults — input is never silently dropped; exhaustion is a
    storage fault, not a hidden capacity policy.
@@ -1140,7 +1140,7 @@ type ToolEntry =
     value had been seen, hunted a parameter-dropping parser. A fault
     never includes a composition secret.
 11. Model callee: a temporary Head branches at the call block; the input
-    lands as one `user` message with one JSON part. Internal pairs bind
+    lands as one `user` message with one JSON part. Internal pairs store
     the pinned implementation as `prefix/entry`, clear inherited
     `prefix/*` and the invoked `tools/<name>`, and set `window/after`
     past the setup — the implementation is the callee's complete
@@ -1165,7 +1165,7 @@ type ToolEntry =
     contract-valid terminal result on its invoking first-parent path —
     the store rejects a second (§5.7). An operation starts only after
     its canonical call commits; recovery consumes the pins, never
-    current Refs; internal store changes commit with their exact
+    a re-resolved key; internal store changes commit with their exact
     result, so neither repeats alone; imported alternative results stay
     inert.
     Computer effects cannot couple to the commit: a crash between effect
@@ -1221,7 +1221,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    write-or-read visible in the Window, never past the head's own
    boundary). One rule for every content operand: `sys_store`,
    `sys_send`, `sys_stdin`, `sys_spawn`, `sys_run`, a `tools/*`
-   declaration, a content-less `prefix/*` or `window/after` bind.
+   declaration, a content-less `prefix/*` or `window/after` store.
    Wiring blind is thereby unrepresentable: what a systool acts on was
    either written or read, so it stands in the Window where the model
    sees it — and the ack states its nature (§17 Priors 1). A model
@@ -1279,11 +1279,11 @@ needs it. The contract is fixed here so that day changes a grant, never
 a design.
 
 ```text
-sys_sign(address?: BlockAddress, key?: KeyName)
+sys_sign(key?: string, signer?: string)
   -> exact success field `signature`
 ```
 
-1. `key` names a composition-granted signing capability; omitted, it
+1. `signer` names a composition-granted signing capability; omitted, it
    names the machine's identity key. The key material is a composition
    secret — used, never seen: no result, fault or log carries anything
    beyond the public part.
@@ -1295,9 +1295,9 @@ sys_sign(address?: BlockAddress, key?: KeyName)
    scheme — signs the materialized bytes of a pinned blob under that
    scheme; a non-blob target under such a key faults at admission,
    never coerced.
-3. `address` resolves at admission into `targets.address`; omitted, it
-   selects
-   the same-Step `assistant` block by the standing default rule. What
+3. The signed content follows the one content-operand rule (§15.2): the
+   block under `key`, else the focus — resolved at admission into
+   `targets.block`. What
    was signed is therefore pinned forever, and the signed block
    attaches as a parent of the result by graph law.
 4. The success field is the one canonical signature value
@@ -1394,7 +1394,7 @@ result render   tool_result fields -> provider-facing result
    including their canonical ToolNames. Machine owns every other
    contract, all visibility, capability checks and handlers.
 6. Result rendering derives acks (§15.9) and the pinned target's
-   historical projection — never a claim about a later movable Ref,
+   historical projection — never a claim beyond the pinned block,
    never a second stored postcondition. Instructional prose stays out of
    state-transition methods.
 7. Role mapping may adapt representation but cannot erase the
@@ -1533,8 +1533,8 @@ no layer speaks.
 3. Composition supplies external adapters, secrets, authority and fixed
    operational limits; none is portable graph state.
 4. Seeds: a user tool is one immutable implementation message plus one
-   ordinary `tools/*` binding. On reopening, composition adds a missing
-   seed or replaces one whose latest valid binding call is still
+   ordinary `tools/*` store record. On reopening, composition adds a missing
+   seed or replaces one whose latest valid store call is still
    Machine-authored; a Model-authored change or clear relinquishes
    ownership and is never silently reinstalled.
 5. The seed image is plain files, loaded in canonical path order:
@@ -1547,13 +1547,13 @@ no layer speaks.
      tools/<name>/main
    ```
 
-   Paths deterministically derive binding and tool names — files repeat
-   neither. `identity.md` is the boot identity message (§19.1), bound as
+   Paths deterministically derive store keys and tool names — files repeat
+   neither. `identity.md` is the boot identity message (§19.1), stored as
    `prefix/identity` so it stands in every window's system region;
    instructions map to `prefix/<path>`.
    `schema.json` is exactly the stored descriptor, read by the same one
-   reader as a live binding, so the seed door and the binding door
-   cannot drift; `main` becomes the addressed implementation. Traversal
+   reader as a live record, so the seed door and the store door
+   cannot drift; `main` becomes the stored implementation. Traversal
    and validation belong to composition; admitted records retain no
    paths; a different seed changes composition, never the waist.
 6. Systools never load from the seed: contracts and handlers are
@@ -1687,7 +1687,7 @@ currency, account, contract or identity type.
 
 Before anything enters the core:
 
-1. Can blocks, blobs, refs, bindings, heads or Computer already express
+1. Can blocks, blobs, the store, heads or Computer already express
    it?
 2. If yes, why is it not content composed from those primitives?
 3. Which impossible effect requires a new systool?

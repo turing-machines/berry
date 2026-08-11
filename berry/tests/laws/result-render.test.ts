@@ -86,8 +86,8 @@ test("§3.7 the name the bytes wore at their door rides as descriptor provenance
 })
 
 test("§15.9 the nature's leading text tells a program from a narration — the live tape's exact miswire", () => {
-  // a live machine emitted "wiring it up now" prose, called sys_ref with
-  // no address, and the default pinned the narration as its tool's
+  // a live machine emitted "wiring it up now" prose, stored with
+  // nothing named, and the focus default pinned the narration as its tool's
   // implementation; role alone blessed it — the leading text convicts it
   const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Works. Wiring it up as a tool now." }] })
   const prose = renderResult(read, okResult({ store: { key: "notes/wiring", block: narration.id } }))
@@ -111,7 +111,7 @@ test("§15.9 the nature states the program reader's verdict — prose around one
   // the one reader dispatch runs
   const wired = msg({
     role: "assistant",
-    parts: [{ kind: "text", text: "Doing it now — the script only, then ref and bind.\n\n```\n#!/usr/bin/env python3\nprint(1)\n```" }],
+    parts: [{ kind: "text", text: "Doing it now — the script only, then store.\n\n```\n#!/usr/bin/env python3\nprint(1)\n```" }],
   })
   const rendered = renderResult(read, okResult({ store: { key: "notes/web_search", block: wired.id } }))
   assert.ok(isJsonObject(rendered) && isJsonObject(rendered["store"]) && isJsonObject(rendered["store"]["nature"]))
@@ -243,7 +243,7 @@ test("§15.9 the launch ack states the delivery contract — the success is the 
   assert.ok(isJsonObject(written) && written["delivery"] === undefined) // only the launch carries it
 })
 
-test("§15.9 a live tool binding's ack states the projection fact; the reserved namespace never earns it", () => {
+test("§15.9 a live tool store's ack states the projection fact; the reserved namespace never earns it", () => {
   const bound = renderResult(
     read,
     okResult({ store: { key: "tools/serper_search", value: { description: "d" }, block: blobBlock.id } }),
@@ -302,25 +302,25 @@ test("§15.9 a quoted act discriminates in its nature — an imported closure's 
 })
 
 test("§10.3 the live read opens a quoted act whole; history collapses it back to nature", () => {
-  const bindCall = msg({
+  const storeCall = msg({
     role: "tool_call",
     tool: "sys_store",
     input: { key: "tools/search", value: { description: "d" } },
     targets: { block: blobBlock.id },
   })
-  const bindResult = msg(
+  const storeResult = msg(
     {
       role: "tool_result",
-      call: bindCall.id,
+      call: storeCall.id,
       status: "ok",
       store: { key: "tools/search", value: { description: "d", input: { type: "object" } }, block: blobBlock.id },
     },
-    [bindCall.id],
+    [storeCall.id],
   )
 
-  // the sys_read the next pass is continuing — the quote is the canonical
+  // the sys_load the next pass is continuing — the quote is the canonical
   // descriptor, readable for re-enactment on this trajectory
-  const reading = okResult({ parts: [{ kind: "block", block: bindResult.id }] })
+  const reading = okResult({ parts: [{ kind: "block", block: storeResult.id }] })
   const live = renderResult(read, reading, () => undefined)
   assert.ok(isJsonObject(live) && Array.isArray(live["parts"]) && isJsonObject(live["parts"][0]))
   const quote = live["parts"][0]["quote"]
@@ -328,7 +328,7 @@ test("§10.3 the live read opens a quoted act whole; history collapses it back t
   assert.deepEqual(quote["store"]["value"], { description: "d", input: { type: "object" } })
 
   // a quoted call opens as tool, input and pinned targets
-  const readingCall = okResult({ parts: [{ kind: "block", block: bindCall.id }] })
+  const readingCall = okResult({ parts: [{ kind: "block", block: storeCall.id }] })
   const liveCall = renderResult(read, readingCall, () => undefined)
   assert.ok(isJsonObject(liveCall) && Array.isArray(liveCall["parts"]) && isJsonObject(liveCall["parts"][0]))
   const callQuote = liveCall["parts"][0]["quote"]
@@ -343,4 +343,19 @@ test("§10.3 the live read opens a quoted act whole; history collapses it back t
   assert.ok(isJsonObject(historical) && Array.isArray(historical["parts"]) && isJsonObject(historical["parts"][0]))
   assert.equal(historical["parts"][0]["quote"], undefined)
   assert.ok(isJsonObject(historical["parts"][0]["nature"]))
+})
+
+test("§14.6/§17.6 a head ack derives the entry's nature from the call's own pin — the stored result carries no copy", () => {
+  const entry = msg({ role: "assistant", parts: [{ kind: "text", text: "You are a worker head." }] })
+  const runCall = msg({ role: "tool_call", tool: "sys_run", input: { name: "worker" }, targets: { block: entry.id } }, [entry.id])
+  const runResult = msg({ role: "tool_result", call: runCall.id, status: "ok", head: "worker" }, [runCall.id])
+  const decoded = decodeMessage(runResult.payload)
+  assert.ok(decoded.role === "tool_result" && decoded.status === "ok")
+  assert.equal(decoded.extension["entry"], undefined) // the record is the exact field
+  const ack = renderResult(read, decoded)
+  assert.ok(isJsonObject(ack))
+  assert.equal(ack["head"], "worker")
+  const entryRef = ack["entry"]
+  assert.ok(isJsonObject(entryRef) && entryRef["block"] === entry.id)
+  assert.ok(isJsonObject(entryRef["nature"]) && entryRef["nature"]["role"] === "assistant")
 })

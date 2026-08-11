@@ -32,7 +32,7 @@ const context = (window: readonly WindowMessage[], carry: JsonValue | null = nul
 test("§10.16 one pass reconstructs as one assistant message; results follow in call order under Berry ids", () => {
   const user = wm({ role: "user", parts: [{ kind: "text", text: "do two things" }] })
   const assistant = wm({ role: "assistant", parts: [{ kind: "text", text: "doing both" }] })
-  const callA = wm({ role: "tool_call", tool: "sys_load", input: { address: { ref: "a" } }, targets: {} })
+  const callA = wm({ role: "tool_call", tool: "sys_load", input: { key: { ref: "a" } }, targets: {} })
   const callB = wm({ role: "tool_call", tool: "search", input: { q: "x" }, targets: {} })
   const resultA = wm({ role: "tool_result", call: callA.id, status: "ok" }, [callA.id])
   const resultB = wm({ role: "tool_result", call: callB.id, status: "fault", fault: { code: "nope" } }, [callB.id])
@@ -47,11 +47,11 @@ test("§10.16 one pass reconstructs as one assistant message; results follow in 
 })
 
 test("§14.6 only tool and input render back — targets and faults never reach the wire as call data", () => {
-  const inert = wm({ role: "tool_call", tool: "sys_load", input: { address: "garbled" }, targets: null, fault: { code: "address_invalid" } })
+  const inert = wm({ role: "tool_call", tool: "sys_load", input: { key: "garbled" }, targets: null, fault: { code: "key_invalid" } })
   const wire = wireMessages(context([inert]))
   const assistant = wire.find((m) => m.role === "assistant")
   assert.ok(assistant?.tool_calls !== undefined)
-  assert.equal(assistant.tool_calls[0]?.function.arguments, JSON.stringify({ address: "garbled" }))
+  assert.equal(assistant.tool_calls[0]?.function.arguments, JSON.stringify({ key: "garbled" }))
   assert.ok(!JSON.stringify(assistant).includes("targets"))
 })
 
@@ -106,7 +106,7 @@ test("§10.5 a media type the wire has no shape for refuses before any request �
 })
 
 test("§10.3/§10.5 a continued read's media ride behind the tool result as one machine-named user message", () => {
-  const call = wm({ role: "tool_call", tool: "sys_load", input: { address: "x" }, targets: {} })
+  const call = wm({ role: "tool_call", tool: "sys_load", input: { key: "x" }, targets: {} })
   const base = wm({ role: "tool_result", call: call.id, status: "ok", parts: [] }, [call.id])
   assert.ok("rendered" in base)
   const result: WindowMessage = { ...base, media: [{ kind: "media", mediaType: "image/png", data: "aWJt", name: "shot.png" }] }
@@ -198,13 +198,13 @@ test("§10.10 usage without a reasoning detail states null, never zero — an un
 test("tool_call deltas become call fragments correlated by index, carrying the cumulative token estimate", () => {
   const fold = new DeltaFold()
   const events = fold.chunk({
-    choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "sys_load", arguments: '{"address":' } }] } }],
+    choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "sys_load", arguments: '{"key":' } }] } }],
   })
-  // 11 chars of call input -> ceil(11/4) = 3
-  assert.deepEqual(events, [{ kind: "call", index: 0, tool: "sys_load", inputDelta: '{"address":', tokens: 3 }])
-  // cumulative 15 chars -> ceil(15/4) = 4
+  // 7 chars of call input -> ceil(7/4) = 2
+  assert.deepEqual(events, [{ kind: "call", index: 0, tool: "sys_load", inputDelta: '{"key":', tokens: 2 }])
+  // cumulative 11 chars -> ceil(11/4) = 3
   const more = fold.chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] } }] })
-  assert.deepEqual(more, [{ kind: "call", index: 0, tool: "", inputDelta: '"x"}', tokens: 4 }])
+  assert.deepEqual(more, [{ kind: "call", index: 0, tool: "", inputDelta: '"x"}', tokens: 3 }])
 })
 
 test("§10.18 params tune, never re-aim: machine-owned wire keys drop from a model-authored config", () => {

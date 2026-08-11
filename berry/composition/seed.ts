@@ -8,7 +8,7 @@ import { toolNameFrom } from "../core/names.ts"
 
 /**
  * The seed image (§19.5): plain files, loaded in canonical path order.
- * Paths deterministically derive binding and tool names — files repeat
+ * Paths deterministically derive store keys and tool names — files repeat
  * neither. Traversal and validation belong to composition; admitted
  * records retain no paths; a different seed changes composition, never
  * the waist.
@@ -28,7 +28,7 @@ export type SeedImage = Readonly<{
    * key suffix. */
   instructions: readonly Readonly<{ path: string; text: string }>[]
   /** `schema.json` is exactly the stored descriptor, read by the same one
-   * reader as a live binding; `main` becomes the addressed
+   * reader as a live record; `main` becomes the stored
    * implementation. */
   tools: readonly Readonly<{ name: ToolName; descriptor: JsonValue; main: string }>[]
 }>

@@ -32,8 +32,8 @@ test("§3.5 a part is inline text, inline JSON, or one pinned block reference �
 test("§14.6 an inadmissible call is unrepresentable without its recorded fault", () => {
   const admitted = decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: { block: someId } })
   assert.equal(admitted.role === "tool_call" && admitted.targets !== null && admitted.targets["block"], someId)
-  const inert = decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: null, fault: { code: "address_invalid" } })
-  assert.ok(inert.role === "tool_call" && inert.targets === null && inert.fault.code === "address_invalid")
+  const inert = decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: null, fault: { code: "key_invalid" } })
+  assert.ok(inert.role === "tool_call" && inert.targets === null && inert.fault.code === "key_invalid")
   assert.throws(
     () => decodeMessage({ role: "tool_call", tool: "sys_load", input: {}, targets: null }),
     (e: unknown) => isFault(e) && e.fault.code === "tool_call_invalid",
@@ -43,14 +43,14 @@ test("§14.6 an inadmissible call is unrepresentable without its recorded fault"
 test("§14.6 the inert variant keeps the observed name verbatim; the admitted variant demands the canon", () => {
   const inert = decodeMessage({
     role: "tool_call",
-    tool: "Sys_Read!!",
+    tool: "Sys_Load!!",
     input: {},
     targets: null,
     fault: { code: "tool_name_invalid" },
   })
-  assert.ok(inert.role === "tool_call" && inert.targets === null && inert.tool === "Sys_Read!!")
+  assert.ok(inert.role === "tool_call" && inert.targets === null && inert.tool === "Sys_Load!!")
   assert.throws(
-    () => decodeMessage({ role: "tool_call", tool: "Sys_Read", input: {}, targets: {} }),
+    () => decodeMessage({ role: "tool_call", tool: "Sys_Load", input: {}, targets: {} }),
     (e: unknown) => isFault(e) && e.fault.code === "tool_name_invalid",
   )
   assert.throws(

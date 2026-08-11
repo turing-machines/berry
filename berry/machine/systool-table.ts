@@ -166,12 +166,12 @@ export class SystoolTable {
 
   /**
    * §14.3: hardware first — every granted systool projects BY DEFAULT,
-   * with no record plumbing; a binding on its name can only hide it
+   * with no record plumbing; an entry on its name can only hide it
    * (`value: false`) or restate the default (`value: true`), and the
-   * clear returns to the default. The rival — bind-to-show, which left a
+   * clear returns to the default. The rival — store-to-show, which left a
    * booted machine unable to see its own processor until boot landed a
-   * bind pair per systool — died here. User descriptors project with
-   * their address; anything else is omitted with a structured fault as a
+   * store pair per systool — died here. User descriptors project with
+   * their block; anything else is omitted with a structured fault as a
    * deterministic context notice (§14.5). Granted systools project in
    * name order, then user tools in canonical key byte order (§9.3).
    */
@@ -242,7 +242,7 @@ const TOOL_ENTRY_MEND =
 /**
  * §17 Priors at the projection door: an already-written descriptor's
  * input schema reads through the same enumerated coercions the write
- * door stores canonically — the live tape whose stored bind carried
+ * door stores canonically — the live tape whose stored descriptor carried
  * `required: {"item": "query"}` and `additionalProperties: "false"`
  * heals by reading alone, zero migration. What stays beyond reading
  * projects nothing but its teaching notice (§14.5): the provider must

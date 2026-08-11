@@ -1,5 +1,5 @@
 {
-  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file. The result's files field names the block the written bytes stand at: address that block (sys_read it, bind it, pipe it with sys_stdin) instead of ever retyping — a retyped copy drifts.",
+  "description": "Create or completely rewrite one UTF-8 file in the Computer workspace, creating parent directories. Content must be the complete file. Rewriting an existing file reports what it destroyed (replaced lines and bytes) — check that against what you meant to replace. Use edit_file for a targeted change instead of rewriting an existing file. The result's files field names the block the written bytes stand at: sys_load that block (it enters focus — store it, run it, pipe it with sys_stdin) instead of ever retyping — a retyped copy drifts.",
   "input": {
     "type": "object",
     "properties": {

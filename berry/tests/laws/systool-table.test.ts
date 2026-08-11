@@ -10,7 +10,7 @@ const someId = CODEC.blockId({ type: "message", payload: null, provenance: { kin
 const view = (...entries: readonly Omit<StoreEntry, "result">[]): StoreView =>
   new Map(entries.map((b) => [b.key, { ...b, result: someId }]))
 
-const bind = (
+const put = (
   key: string,
   value: NonNullable<StoreEntry["value"]>,
   block?: NonNullable<StoreEntry["block"]>,
@@ -38,26 +38,26 @@ test("§14.3 hardware projects by default: an empty view already shows every gra
   assert.ok(full.project(view()).tools.map((t) => t.tool).includes(toolNameFrom("sys_spawn")))
 })
 
-test("§14.3 a binding on a granted systool can only hide it or restate the default", () => {
+test("§14.3 an entry on a granted systool can only hide it or restate the default", () => {
   const table = SystoolTable.build(new Set())
-  const hidden = table.project(view(bind("tools/sys_load", false))).tools.map((t) => t.tool)
+  const hidden = table.project(view(put("tools/sys_load", false))).tools.map((t) => t.tool)
   assert.ok(!hidden.includes(toolNameFrom("sys_load"))) // value: false hides
   assert.ok(hidden.includes(toolNameFrom("sys_store"))) // only the named one
-  const restated = table.project(view(bind("tools/sys_load", true)))
+  const restated = table.project(view(put("tools/sys_load", true)))
   assert.equal(restated.tools.filter((t) => t.tool === toolNameFrom("sys_load")).length, 1) // once, never twice
   assert.deepEqual(restated.notices, [])
 })
 
 test("§14.3 exposing an ungranted systool grants nothing and leaves a notice", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/sys_spawn", true)))
+  const projection = table.project(view(put("tools/sys_spawn", true)))
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_spawn")))
   assert.equal(projection.notices[0]?.code, "tool_ungranted")
 })
 
 test("§14.5 one malformed entry is omitted with a notice and never blocks the rest", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/broken", 42), bind("tools/sys_load", false)))
+  const projection = table.project(view(put("tools/broken", 42), put("tools/sys_load", false)))
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_load"))) // the hide beside it still lands
   assert.equal(projection.notices[0]?.code, "tool_entry_malformed")
   assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("write or load the implementation")) // §14.5: the notice teaches the mend, not a bare code
@@ -65,36 +65,36 @@ test("§14.5 one malformed entry is omitted with a notice and never blocks the r
 
 test("§14.5 a descriptor shape on a granted systool name is malformed — the sys_ namespace is reserved", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/sys_load", { description: "impostor" }, someId)))
+  const projection = table.project(view(put("tools/sys_load", { description: "impostor" }, someId)))
   assert.equal(projection.notices[0]?.code, "tool_entry_malformed")
   assert.ok(projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_load"))) // the default stands
 })
 
-test("§14.5 a user descriptor projects with its address; §17 Priors 2 name handling", () => {
+test("§14.5 a user descriptor projects with its block; §17 Priors 2 name handling", () => {
   const table = SystoolTable.build(new Set())
-  const address = someId
+  const impl = someId
   const userOf = (projection: ReturnType<SystoolTable["project"]>) => projection.tools.find((t) => t.tool === toolNameFrom("search"))
-  const plain = userOf(table.project(view(bind("tools/search", { description: "find things" }, address))))
-  assert.deepEqual(plain?.entry, { kind: "user", descriptor: { description: "find things" }, block: address })
-  const equalName = userOf(table.project(view(bind("tools/search", { name: "search", description: "d" }, address))))
-  assert.deepEqual(equalName?.entry, { kind: "user", descriptor: { description: "d" }, block: address }) // an equal name drops
-  const conflict = table.project(view(bind("tools/search", { name: "other", description: "d" }, address)))
+  const plain = userOf(table.project(view(put("tools/search", { description: "find things" }, impl))))
+  assert.deepEqual(plain?.entry, { kind: "user", descriptor: { description: "find things" }, block: impl })
+  const equalName = userOf(table.project(view(put("tools/search", { name: "search", description: "d" }, impl))))
+  assert.deepEqual(equalName?.entry, { kind: "user", descriptor: { description: "d" }, block: impl }) // an equal name drops
+  const conflict = table.project(view(put("tools/search", { name: "other", description: "d" }, impl)))
   assert.equal(conflict.tools.find((t) => t.tool === toolNameFrom("search")), undefined) // a differing one refuses
   assert.equal(conflict.notices[0]?.code, "tool_name_conflict")
 })
 
-test("§17 Priors an already-written garbage schema heals at projection by reading alone — the live tape's exact bind", () => {
+test("§17 Priors an already-written garbage schema heals at projection by reading alone — the live tape's exact record", () => {
   const table = SystoolTable.build(new Set())
-  const address = someId
+  const impl = someId
   const projection = table.project(
     view(
-      bind(
+      put(
         "tools/serper_search",
         {
           description: "Web search via Serper.dev",
           input: { type: "object", properties: { query: { type: "string" } }, required: { item: "query" }, additionalProperties: "false" },
         },
-        address,
+        impl,
       ),
     ),
   )
@@ -108,18 +108,18 @@ test("§17 Priors an already-written garbage schema heals at projection by readi
 
 test("§14.5 a stored schema beyond reading projects nothing but its teaching notice", () => {
   const table = SystoolTable.build(new Set())
-  const address = someId
-  const projection = table.project(view(bind("tools/broken", { description: "d", input: { required: 42 } }, address)))
+  const impl = someId
+  const projection = table.project(view(put("tools/broken", { description: "d", input: { required: 42 } }, impl)))
   assert.equal(projection.tools.find((t) => t.tool === toolNameFrom("broken")), undefined)
   assert.equal(projection.notices[0]?.code, "tool_schema_invalid")
   const detail = JSON.stringify(projection.notices[0]?.detail)
   assert.ok(detail.includes("$.value.input.required")) // the defect names its path
-  assert.ok(detail.includes("re-bind")) // and the mend
+  assert.ok(detail.includes("re-store")) // and the mend
 })
 
 test("§14.1 a tools key with no lawful ToolName suffix is malformed, with a notice", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/Not-Lawful", true)))
+  const projection = table.project(view(put("tools/Not-Lawful", true)))
   assert.equal(projection.tools.find((t) => (t.tool as string).toLowerCase().includes("lawful")), undefined)
   assert.equal(projection.notices[0]?.code, "tool_key_malformed")
 })
@@ -127,7 +127,7 @@ test("§14.1 a tools key with no lawful ToolName suffix is malformed, with a not
 test("§9.3/§14.3 order: granted systools in name order first, then user tools in canonical key order", () => {
   const table = SystoolTable.build(new Set())
   const at = someId
-  const projection = table.project(view(bind("tools/zeta", { description: "z" }, at), bind("tools/alpha", { description: "a" }, at)))
+  const projection = table.project(view(put("tools/zeta", { description: "z" }, at), put("tools/alpha", { description: "a" }, at)))
   const names = projection.tools.map((t) => t.tool as string)
   const sys = names.filter((n) => n.startsWith("sys_"))
   assert.deepEqual(sys, [...sys].sort()) // hardware in name order
@@ -137,7 +137,7 @@ test("§9.3/§14.3 order: granted systools in name order first, then user tools 
 
 test("§14.1 an already-written sys_* user declaration projects nothing but its reserved notice — healed by reading", () => {
   const table = SystoolTable.build(new Set())
-  const projection = table.project(view(bind("tools/sys_search", { description: "impostor" }, someId)))
+  const projection = table.project(view(put("tools/sys_search", { description: "impostor" }, someId)))
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_search"))) // never a projected tool wearing a hardware name
   assert.equal(projection.notices[0]?.code, "tool_name_reserved")
   assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("another name")) // the notice teaches the mend
@@ -151,13 +151,13 @@ test("§8.1 every contract input field declares one scalar shape and the at voca
     }
     if (typeof value !== "object" || value === null) return
     for (const [key, inner] of Object.entries(value)) {
-      assert.notEqual(key, "at", `${path}.${key}: the at vocabulary is dead — the field is address`)
+      assert.notEqual(key, "at", `${path}.${key}: the at vocabulary is dead`)
       if (key === "type") assert.equal(typeof inner, "string", `${path}.type: one scalar shape, never a union`)
       walk(inner, `${path}.${key}`)
     }
   }
   for (const contract of SYSTOOL_CONTRACTS) {
     walk(contract.input, contract.name as string)
-    assert.ok(!contract.pins.includes("at"), `${contract.name}: pins speak address`)
+    assert.ok(!contract.pins.includes("at"), `${contract.name}: pins speak block`)
   }
 })

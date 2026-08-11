@@ -62,7 +62,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       assert.equal(at.block(good.id), undefined)
     }))
 
-  test(`${adapter}: §4.7/§22 an admission refusal names the block it refused — a retired-vocabulary binding convicts its record, not the whole closure`, () =>
+  test(`${adapter}: §4.7/§22 an admission refusal names the block it refused — a retired-vocabulary store record convicts its block, not the whole closure`, () =>
     withRig(async ({ records }) => {
       const root = user("root")
       const call = msg({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [root.id])

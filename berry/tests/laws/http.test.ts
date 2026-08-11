@@ -505,7 +505,7 @@ test("§5.6 a bundle attachment is closure ingress: content lands inert and the 
     const evidence = parts[1]["value"]
     assert.ok(isJsonObject(evidence))
     assert.deepEqual(evidence["closure"], { blocks: 2, present: 0, roots: [tool.id] })
-    assert.ok(String(evidence["note"]).includes("adopt content by addressing it"))
+    assert.ok(String(evidence["note"]).includes("adopt content by loading what stands"))
     assert.deepEqual(parts[2], { kind: "block", block: tool.id })
     assert.deepEqual([...message.parents], [tool.id]) // the root attaches as parent (§4.7)
 
@@ -669,19 +669,19 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     // null, tools/echo dropped as standing-identical wiring (the record
     // block differs — wiring identity is the canonical value+address,
     // never the block id), window/after never enters the listing; the
-    // entry's target states the call's pin — a movable name inside the
+    // entry's target states the call's pin — a key inside an imported
     // record does not travel, and handed only the name a live machine
     // rewrote a program whose blob sat addressable in the store
-    assert.deepEqual(evidence["bindings"], [{ key: "tools/searcher", record: searcher.result.id, target: descriptor.id }])
+    assert.deepEqual(evidence["store"], [{ key: "tools/searcher", record: searcher.result.id, target: descriptor.id }])
     // the listing is evidence beside a re-emission teaching, never an act
     assert.ok(String(evidence["note"]).includes("trajectory-local"))
-    assert.ok(String(evidence["note"]).includes("re-emit"))
+    assert.ok(String(evidence["note"]).includes("sys_store the same shape under your own key"))
     assert.ok(String(evidence["note"]).includes("target"))
     const view = at.head(main)
-    assert.ok(view !== undefined) // and no binding took effect: the head never ran a bind
+    assert.ok(view !== undefined) // and no entry took effect: the head never ran a store
 
     // a repeat import brings nothing fresh — the listing names what THIS
-    // arrival brought, so the evidence carries no bindings at all
+    // arrival brought, so the evidence carries no entries at all
     const again = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
     assert.equal(again.status, 200)
     const answer2 = (await again.json()) as JsonValue
@@ -693,7 +693,7 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     const repeatEvidence = repeat.payload["parts"][0]["value"]
     assert.ok(isJsonObject(repeatEvidence))
     assert.deepEqual(repeatEvidence["closure"], { blocks: 12, present: 12, roots: [boundary.result.id] })
-    assert.equal(repeatEvidence["bindings"], undefined)
+    assert.equal(repeatEvidence["store"], undefined)
   } finally {
     await http.close()
   }
@@ -845,9 +845,9 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     // counts are evidence, not decoration — one structured shape every door lands
     assert.deepEqual(evidence["closure"], { blocks: 2, present: 0, roots: [tool.id] })
     // §7.1: the notice teaches adoption, not only inertness — told just
-    // "no binding", a live machine rebuilt from scratch a tool whose
+    // "no entry", a live machine rebuilt from scratch a tool whose
     // working implementation sat addressable inside the closure
-    assert.ok(String(evidence["note"]).includes("adopt content by addressing it"))
+    assert.ok(String(evidence["note"]).includes("adopt content by loading what stands"))
     assert.ok(String(evidence["note"]).includes("never by rebuilding"))
     assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them natures
     assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
@@ -857,7 +857,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.ok(head !== undefined)
     assert.notEqual(head.tip, root.id)
 
-    // the content itself stayed inert: no ref, no binding moved
+    // the content itself stayed inert: no entry moved
     assert.ok(at.block(tool.id) !== undefined)
 
     // a repeat import: known blocks stay out of the commit, a fresh notice still delivers
@@ -905,7 +905,7 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
   const model = new ScriptModel([
     // main's pass: start the child head, its standing prompt the root block
     [
-      { kind: "call", index: 0, tool: "sys_run", inputDelta: JSON.stringify({ address: root.id, name: "child" }), tokens: 0 },
+      { kind: "call", index: 0, tool: "sys_run", inputDelta: JSON.stringify({ key: root.id, name: "child" }), tokens: 0 },
       { kind: "end", carry: null, usage: null },
     ],
     // main reads its settled results and rests

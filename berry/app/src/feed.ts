@@ -5,7 +5,7 @@ import { BLOCK_BLOB, BLOCK_MESSAGE, BLOCK_PROCESS, PROVENANCE_MODEL, SYSTOOL_RUN
  * The fold from the head's record to feed rows. The record is the truth;
  * this derives a view and invents nothing: user landings resolve through
  * `referenced`, a Model call and its result share one card, machine
- * plumbing (seed and branch-setup bind pairs) stays out of the chat.
+ * plumbing (seed and branch-setup store pairs) stays out of the chat.
  * Attachments are one reading for every role (§3.6): a block part whose
  * target is a blob descriptor is media; a JSON part carrying `closure`
  * is a landed bundle with its roots.

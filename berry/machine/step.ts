@@ -116,9 +116,9 @@ export type StepOutcome =
 export type StepObserver = (seen: Readonly<{ kind: "event"; event: ModelEvent }> | Readonly<{ kind: "phase"; phase: "tool" }>) => void
 
 /** One barrier's dispatch inputs, bundled so a foreign fence loss can
- * re-derive the settlement from the same admitted facts. `bindings` is a
+ * re-derive the settlement from the same admitted facts. `store` is a
  * thunk over the live exec tip (§14.11): a barrier earlier in the same
- * output may have bound `prefix/*` since composition, and the callee's
+ * output may have stored `prefix/*` since composition, and the callee's
  * clears must derive from what stands at dispatch, never a stale fold. */
 type DispatchContext = Readonly<{
   call: Block
@@ -269,7 +269,7 @@ export class Step {
     // rides §14.7 as its barrier's dependent.
     const preparedCalls: { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }[] = []
     // §15.2: the focus runs through the batch in emission order — a
-    // sys_read admitted earlier in this output moves it to its target
+    // sys_load admitted earlier in this output moves it to its target
     // for every later call; else this pass's own message; else the
     // trajectory anchor. Deterministic per round: it reads only
     // earlier indexes.
@@ -768,7 +768,7 @@ export class Step {
   }
 
   /** §16.1 compose: the captured snapshot through the neutral
-   * ModelContext — landings prepared uncommitted, BindingView folded
+   * ModelContext — landings prepared uncommitted, StoreView folded
    * from the captured tip, prefix, tools, config and Window projected.
    * Deterministic for the StepView (§16.7); every fault it throws is
    * the `compose` class of §10.13. */
@@ -800,12 +800,11 @@ export class Step {
 
     // §16.1: the one standing fold, shared with admission.
     const reader = (id: BlockId) => view.block(id)
-    const bindings = standingStore
     // §9.1/§10.5: the config resolves before projection, and the
     // adapter states the selected model's input modalities — its own
     // zoo knowledge; the §10.3 media decision (machine/media.ts, a part
     // beside the composer per §16.2) consults that answer.
-    const config = this.resolveConfig(bindings)
+    const config = this.resolveConfig(standingStore)
     const modalities = this.parts.model.modalities === undefined ? undefined : await this.parts.model.modalities(config.model)
     const media = mediaReader({
       modalities,
@@ -815,14 +814,14 @@ export class Step {
 
     // §9.4: the window/after boundary with its establishing pair — the
     // one shared derivation from the head's own store.
-    const boundary = windowBoundaryOf(bindings)
+    const boundary = windowBoundaryOf(standingStore)
 
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
 
     // §15.2: the FOCUS anchor — the newest block this head wrote or
     // read, as far as it can SEE (the visible window, never past its
     // own boundary): what "this" means when the coming pass writes
-    // nothing before its calls. A settled sys_read moves the focus to
+    // nothing before its calls. A settled sys_load moves the focus to
     // its target exactly as writing moves it to the message.
     let priorFocus: BlockId | undefined
     for (let i = windowBlocks.length - 1; i >= 0 && priorFocus === undefined; i -= 1) {
@@ -840,7 +839,7 @@ export class Step {
     }
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
-    // is continuing. Its sys_read blob targets materialize; its carry
+    // is continuing. Its sys_load blob targets materialize; its carry
     // returns. Everything older stays compact and carries nothing.
     const trailing = trailingExchange(windowBlocks)
     const trailingUnits = await materializeTrailing(reader, trailing.results, media.materializeUnit)
@@ -869,9 +868,9 @@ export class Step {
     })
 
     // §10.4: Machine loads selected bytes before composition.
-    const blobText = await loadPrefixBlobText(bindings, reader, (blob) => this.parts.blobs.get(blob))
+    const blobText = await loadPrefixBlobText(standingStore, reader, (blob) => this.parts.blobs.get(blob))
 
-    const prefixEntries = projectPrefix(bindings, {
+    const prefixEntries = projectPrefix(standingStore, {
       block: reader,
       blobText: (id) => blobText.get(id),
     })
@@ -880,7 +879,7 @@ export class Step {
     // nature, canonical order: the head's own memory index, stated
     // where the model looks so no call is ever burned re-discovering
     // what it already holds.
-    const storeListing = inCanonicalKeyOrder(bindings)
+    const storeListing = inCanonicalKeyOrder(standingStore)
       .filter((entry) => classifyKey(entry.key).kind === "free")
       .map((entry) => ({
         key: entry.key as string,
@@ -889,7 +888,7 @@ export class Step {
             ? natureOf(reader, entry.block) ?? "block"
             : { value: JSON.stringify(entry.value).slice(0, 64) },
       }))
-    const projection = this.parts.table.project(bindings)
+    const projection = this.parts.table.project(standingStore)
     // Dispatch keeps the whole declared map, so a call against an
     // omitted route still answers with its precise fault (§14.4).
     const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
@@ -930,16 +929,16 @@ export class Step {
       }),
     )
 
-    return { view, landings, chainTip, bindings, userTools, computerGranted, config, context, priorFocus }
+    return { view, landings, chainTip, userTools, computerGranted, config, context, priorFocus }
   }
 
   /** §9.1/§10.18: `model/config` is one inline ModelConfig read by the
    * same reader the write door refused with; it selects only a
    * composition-admitted model and can mint nothing. */
-  private resolveConfig(bindings: ReturnType<typeof foldStoreView>): ModelConfig {
-    for (const binding of bindings.values()) {
-      if (classifyKey(binding.key).kind !== "model-config") continue
-      const read = readModelConfigValue(binding.value)
+  private resolveConfig(store: ReturnType<typeof foldStoreView>): ModelConfig {
+    for (const entry of store.values()) {
+      if (classifyKey(entry.key).kind !== "model-config") continue
+      const read = readModelConfigValue(entry.value)
       if (read !== undefined) return read
     }
     return this.parts.config

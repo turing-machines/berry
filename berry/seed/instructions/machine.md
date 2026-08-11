@@ -98,7 +98,7 @@ declares how output lands: `stream` and `mediaType` type raw bytes;
 `files: true` makes each JSON line `{"path", "mediaType"?, "text"|"base64"}`
 a named file and the result pairs every path with its block;
 `tree: true` gathers those files under ONE manifest block — a directory
-as a single address. A tool that outruns its budget detaches into a
+as a single block. A tool that outruns its budget detaches into a
 process: records keep landing, `sys_stop` ends it.
 
 ## Programs, processes, daemons: sys_spawn / sys_stdin / sys_stop
