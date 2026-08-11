@@ -252,7 +252,8 @@ const readScreenId = (text: string): BlockId | undefined => {
  * an attachment whose bytes decode as a closure bundle is closure
  * ingress (§5.6) and the message itself is the arrival evidence — the
  * same one mechanism as the closure door, never a second; a screen act
- * (§12.2) lands as one `user` message with one JSON part. Everything
+ * (§12.2) lands as one `user` message with one JSON part, and a page
+ * fault rides the same door as `{ screen, fault }`. Everything
  * refuses whole rather than half-lands: unknown bytes, a size the bytes
  * contradict, an oversized report — none enters the queue.
  */
@@ -263,17 +264,22 @@ const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): 
   if (body["screen"] !== undefined) {
     const screen = typeof body["screen"] === "string" ? readScreenId(body["screen"]) : undefined
     const event = body["event"]
-    if (screen === undefined || event === undefined) {
-      throw fault("screen_act_invalid", { expected: "{ head?, screen: sha256:<hex>, event }" })
+    const pageFault = body["fault"]
+    // §12.2: exactly one of `event` (the page's report) and `fault`
+    // (the frame's report of the page's death) rides an act.
+    if (screen === undefined || (event === undefined) === (pageFault === undefined)) {
+      throw fault("screen_act_invalid", { expected: "{ head?, screen: sha256:<hex>, event } | { head?, screen: sha256:<hex>, fault }" })
     }
     const at = await deps.records.snapshot()
     if (at.block(screen) === undefined) {
       throw fault("screen_act_invalid", { screen, mend: "the screen must name a committed source block" })
     }
-    if (JSON.stringify(event).length > EVENT_CAP) {
+    const report = event !== undefined ? event : pageFault
+    if (JSON.stringify(report).length > EVENT_CAP) {
       throw fault("screen_act_invalid", { cap: EVENT_CAP, mend: "the page's report exceeds the door's cap" })
     }
-    return { payload: { role: "user", parts: [{ kind: "json", value: { screen, event } }] }, blocks: [], blobs: [], parents: [] }
+    const value: JsonValue = event !== undefined ? { screen, event } : { screen, fault: pageFault ?? null }
+    return { payload: { role: "user", parts: [{ kind: "json", value }] }, blocks: [], blobs: [], parents: [] }
   }
 
   const text = typeof body["text"] === "string" ? body["text"] : ""

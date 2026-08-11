@@ -13,9 +13,8 @@ import {
   View,
 } from "react-native"
 
-import type { JsonValue } from "./api"
 import { isScreenType, type AttachmentView, type ClosureRootView } from "./feed"
-import { ScreenFrame } from "./screen"
+import { ScreenFrame, type ScreenReport } from "./screen"
 
 /**
  * THE ONE attachment surface (§3.6): every place attachments appear — a
@@ -71,29 +70,34 @@ export const entriesOfViews = (
   views: readonly AttachmentView[],
   bytesUrl: (block: string) => string,
   closureUrl: (roots: readonly string[]) => string,
+  screenUrl?: (block: string) => string,
 ): readonly GalleryEntry[] =>
-  views.map((view, at) =>
-    view.kind === "closure"
-      ? {
-          kind: "closure" as const,
-          key: `closure-${at}`,
-          name: "Bundle",
-          meta: `${view.blocks} blocks · ${rootsMeta(view.roots.length)}`,
-          blocks: view.blocks,
-          present: view.present,
-          roots: view.roots,
-          exportUrl: view.roots.length === 0 ? undefined : closureUrl(view.roots.map((root) => root.id)),
-        }
-      : {
-          kind: mediaKindOf(view.mediaType),
-          key: `${view.block}-${at}`,
-          name: view.name ?? view.mediaType,
-          meta: `${formatSize(view.size)} · ${view.mediaType}`,
-          uri: bytesUrl(view.block),
-          open: bytesUrl(view.block),
-          block: view.block,
-        },
-  )
+  views.map((view, at): GalleryEntry => {
+    if (view.kind === "closure") {
+      return {
+        kind: "closure" as const,
+        key: `closure-${at}`,
+        name: "Bundle",
+        meta: `${view.blocks} blocks · ${rootsMeta(view.roots.length)}`,
+        blocks: view.blocks,
+        present: view.present,
+        roots: view.roots,
+        exportUrl: view.roots.length === 0 ? undefined : closureUrl(view.roots.map((root) => root.id)),
+      }
+    }
+    const kind = mediaKindOf(view.mediaType)
+    return {
+      kind,
+      key: `${view.block}-${at}`,
+      name: view.name ?? view.mediaType,
+      meta: `${formatSize(view.size)} · ${view.mediaType}`,
+      // §12: a screen's live uri is the frame door (report prelude
+      // riding); its raw bytes stay one `open` away.
+      uri: kind === "screen" && screenUrl !== undefined ? screenUrl(view.block) : bytesUrl(view.block),
+      open: bytesUrl(view.block),
+      block: view.block,
+    }
+  })
 
 /** Staged and pending attachments → the same display entries, previews
  * riding as local object URLs until the record serves the bytes. */
@@ -302,7 +306,7 @@ const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | 
   </View>
 )
 
-const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?: (block: string, event: JsonValue) => void }) => {
+const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?: (block: string, report: ScreenReport) => void }) => {
   const [broken, setBroken] = useState(false)
   if (entry.kind === "closure") return <ClosureDetail entry={entry} />
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
@@ -321,7 +325,7 @@ const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?:
     const block = entry.block
     return (
       <View style={styles.viewerScreen}>
-        <ScreenFrame uri={entry.uri} title={entry.name} onAct={block === undefined || onScreenAct === undefined ? undefined : (event) => onScreenAct(block, event)} />
+        <ScreenFrame uri={entry.uri} title={entry.name} onReport={block === undefined || onScreenAct === undefined ? undefined : (report) => onScreenAct(block, report)} />
       </View>
     )
   }
@@ -345,7 +349,7 @@ export const AttachmentViewer = ({
   index: number
   onClose: () => void
   onIndex: (index: number) => void
-  onScreenAct?: (block: string, event: JsonValue) => void
+  onScreenAct?: (block: string, report: ScreenReport) => void
 }) => {
   useEffect(() => {
     const doc = (globalThis as { document?: Document }).document

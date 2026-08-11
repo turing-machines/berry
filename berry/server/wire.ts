@@ -115,8 +115,10 @@ export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAtt
 
 /** POST /send — a screen act (§12.2): the page's report returning
  * through ordinary ingress as one user message with one JSON part.
- * `screen` names the source block; `event` carries the report whole. */
-export type ScreenAct = Readonly<{ screen: string; event: JsonValue }>
+ * `screen` names the source block; exactly one of `event` (the page's
+ * own report) and `fault` (the frame's report of the page's death —
+ * a refused origin, a script error) carries the content. */
+export type ScreenAct = Readonly<{ screen: string; event: JsonValue }> | Readonly<{ screen: string; fault: JsonValue }>
 
 /** POST /send 202. */
 export type SendAnswer = Readonly<{ block: string; head: string }>

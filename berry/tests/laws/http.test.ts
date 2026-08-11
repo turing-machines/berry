@@ -83,12 +83,10 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     assert.equal(served.status, 200)
     assert.equal(served.headers.get("content-type"), "text/html") // §11.7: the declared type, never sniffed
     assert.ok((served.headers.get("cache-control") ?? "").includes("immutable")) // the address is the content hash
-    // §12.5: a screen reads the machine, never the world — html rides
-    // the one fixed wall, so no external origin is reachable from
-    // inside the frame while the machine's own doors stay open.
-    const wall = served.headers.get("content-security-policy") ?? ""
-    assert.ok(wall.includes("default-src 'none'"))
-    assert.ok(wall.includes("connect-src 'self'"))
+    // §12.5: no screen-only wall — a page reaches the world exactly as
+    // a program does; containment, when a composition needs it, lives
+    // at the Computer and network boundary, never a special header.
+    assert.equal(served.headers.get("content-security-policy"), null)
     assert.deepEqual(new Uint8Array(await served.arrayBuffer()), raw)
 
     // a Range request answers the slice — media surfaces seek without refetching
@@ -104,6 +102,50 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
 
     const notBlob = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${"sha256:" + "1".repeat(64)}`)
     assert.equal(notBlob.status, 404) // an unknown address is named, never guessed
+  } finally {
+    await http.close()
+  }
+})
+
+test("§12.2 the frame door projects html with the report prelude — /bytes stays verbatim; non-html refuses", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new TextEncoder().encode("<!DOCTYPE html>\n<html><body>a page</body></html>")
+  const blob = await blobs.put(raw)
+  const page = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/html", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const plainBytes = new TextEncoder().encode("not a page")
+  const plainBlob = await blobs.put(plainBytes)
+  const plain = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: plainBlob, mediaType: "text/plain", size: plainBytes.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [page, plain], headChanges: [Head.create(main, plain.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const framed = await fetch(`http://127.0.0.1:${http.port}/screen?block=${page.id}`)
+    assert.equal(framed.status, 200)
+    const body = await framed.text()
+    // the prelude lands AFTER the doctype so standards mode holds, and
+    // the page's own content rides untouched behind it
+    assert.ok(body.startsWith("<!DOCTYPE html>"))
+    assert.ok(body.includes("securitypolicyviolation")) // any policy refusal reports back
+    assert.ok(body.includes("a page"))
+    assert.equal(framed.headers.get("content-security-policy"), null) // §12.5: no screen-only wall
+
+    // /bytes answers the exact stored bytes — the projection never leaks
+    const verbatim = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${page.id}`)
+    assert.deepEqual(new Uint8Array(await verbatim.arrayBuffer()), raw)
+
+    const refused = await fetch(`http://127.0.0.1:${http.port}/screen?block=${plain.id}`)
+    assert.equal(refused.status, 400) // the frame door serves html alone, and says so
   } finally {
     await http.close()
   }
@@ -142,6 +184,24 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
       body: JSON.stringify({ screen: screen.id, event: { blob: "x".repeat(70 * 1024) } }),
     })
     assert.equal(oversized.status, 400)
+
+    // §12.2: a page's death rides the same door as { screen, fault } —
+    // a live model rewrote one white page byte-for-byte because the
+    // wall refused its CDN scripts and nothing told it.
+    const died = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ screen: screen.id, fault: { code: "screen_wall", detail: { blocked: "https://unpkg.com" } } }),
+    })
+    assert.equal(died.status, 202)
+    await machine.quiesce()
+    const mourned = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json())
+    assert.ok(mourned.includes("screen_wall"))
+
+    const both = await fetch(`http://127.0.0.1:${http.port}/send`, {
+      method: "POST",
+      body: JSON.stringify({ screen: screen.id, event: { a: 1 }, fault: { b: 2 } }),
+    })
+    assert.equal(both.status, 400) // exactly one of event and fault rides an act
   } finally {
     await http.close()
   }

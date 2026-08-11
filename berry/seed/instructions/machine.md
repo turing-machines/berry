@@ -129,17 +129,19 @@ surfaces render) shows it at its place the moment it lands — write
 no display act exists. A new version is a new block at its own place.
 Where nothing renders screens, the words and the bytes still stand.
 
-The page reads the machine, never the world: address other blocks by
-absolute path — an image as `/bytes?block=<its descriptor id>` — and
-read the live doors the same way; every external origin is blocked at
-serving. A page that needs the outside world is a program's site
-(`sys_spawn` a server), not a screen.
+The page reaches the world like any program: external scripts,
+styles and data load normally. Graph content addresses by absolute
+path — an image as `/bytes?block=<its descriptor id>` — and the live
+doors read the same way. A page that needs its own live backend is a
+program's site (`sys_spawn` a server), not a screen.
 
 The page reports with `parent.postMessage(event)`: the report lands
 on your head as a user message whose JSON names the `screen` block
-and carries the `event`. Script controls that only change the page in
-the page itself; let only a declared report travel — every act is a
-message you will read and answer.
+and carries the `event`. The frame also reports what kills a page — a
+script error, a failed resource — as the same message with `fault` in
+place of `event`: read it and mend the page. Script controls that
+only change the page in the page itself; let only a declared report
+travel — every act is a message you will read and answer.
 
 ## Other heads: sys_run / sys_send / sys_close
 

@@ -198,12 +198,27 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
   }
 }
 
-/** §12.5: the screen wall — html byte egress grants same-origin reads
- * and inline assets only, so a page's whole reachable world is the
- * machine's own doors; every external origin is refused inside the
- * frame. */
-const SCREEN_CSP =
-  "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'"
+/** §12.2: the report prelude — a page's deaths return to the author.
+ * Script errors, unhandled rejections, any policy refusal and failed
+ * resource loads post `{fault}` to the hosting frame, which wraps the
+ * `{screen, fault}` act; a cap bounds the storm. Without this, a page
+ * dies in the user's console: a live model rewrote one white page
+ * byte-for-byte because nothing told it what had failed. */
+const SCREEN_PRELUDE =
+  '<script>(()=>{let left=8;const post=(fault)=>{if(left-->0)try{parent.postMessage({fault},"*")}catch{}};' +
+  'addEventListener("error",(e)=>{if(e&&typeof e.message==="string"&&e.message!==""){post({code:"page_error",detail:{message:String(e.message),source:String(e.filename||""),line:e.lineno||0}})}else{const t=e&&e.target;const s=t&&(t.src||t.href);if(s)post({code:"page_resource",detail:{source:String(s)}})}},true);' +
+  'addEventListener("unhandledrejection",(e)=>post({code:"page_rejection",detail:{message:String((e&&e.reason&&(e.reason.message||e.reason))||"")}}));' +
+  'addEventListener("securitypolicyviolation",(e)=>post({code:"screen_wall",detail:{blocked:String((e&&e.blockedURI)||""),directive:String((e&&e.violatedDirective)||"")}}))})()</script>'
+
+/** The prelude lands after the doctype so standards mode holds; a page
+ * without one takes it first. The bytes themselves are never touched —
+ * this is the frame door's projection, not the blob. */
+const injectPrelude = (page: string): string => {
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(page)
+  if (doctype === null) return `${SCREEN_PRELUDE}${page}`
+  const end = doctype.index + doctype[0].length
+  return `${page.slice(0, end)}${SCREEN_PRELUDE}${page.slice(end)}`
+}
 
 const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
   const url = new URL(req.url ?? "/", "http://localhost")
@@ -286,11 +301,6 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       "content-type": record.mediaType,
       "cache-control": "public, max-age=31536000, immutable",
       "accept-ranges": "bytes",
-      // §12.5: a screen reads the machine, never the world — html
-      // serves under the one fixed wall, applied by media type: a
-      // screen is not a marked kind, it IS the type (§12.1), so an
-      // imported page is walled exactly like a written one.
-      ...(record.mediaType === "text/html" || record.mediaType.startsWith("text/html;") ? { "content-security-policy": SCREEN_CSP } : {}),
       ...(name === undefined || name.length === 0 ? {} : { "content-disposition": contentDisposition(name) }),
     }
     const range = typeof req.headers.range === "string" ? /^bytes=(\d*)-(\d*)$/.exec(req.headers.range) : null
@@ -310,6 +320,31 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     }
     res.writeHead(200, { ...headers, "content-length": bytes.byteLength })
     res.end(Buffer.from(bytes))
+    return
+  }
+
+  // §12: the frame door — the same html projected for a live frame,
+  // the report prelude riding injected (§12.2). /bytes stays verbatim
+  // byte egress; the projection lives at its own door, and the address
+  // pins the bytes, not the projection, so the answer revalidates.
+  if (route === "GET /screen") {
+    const id = readBlockId(url.searchParams.get("block"))
+    if (id === undefined) return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "?block=<blob descriptor id>" } } })
+    const at = await deps.records.snapshot()
+    const block = at.block(id)
+    if (block === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
+    if (block.type !== BLOB_TYPE) {
+      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: id, observed: block.type, mend: "address the blob descriptor block" } } })
+    }
+    const record = decodeBlobRecord(block.payload)
+    if (record.mediaType !== "text/html" && !record.mediaType.startsWith("text/html;")) {
+      return json(res, 400, { fault: { code: "screen_not_html", detail: { block: id, observed: record.mediaType, mend: "the frame door serves text/html; /bytes serves raw bytes" } } })
+    }
+    const bytes = await deps.blobs.get(record.blob)
+    if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
+    const page = injectPrelude(Buffer.from(bytes).toString("utf8"))
+    res.writeHead(200, { "content-type": record.mediaType, "cache-control": "no-cache" })
+    res.end(page)
     return
   }
 

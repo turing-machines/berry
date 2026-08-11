@@ -61,11 +61,12 @@ export class BerryApi {
     return this.json("/interrupt", { method: "POST", body: JSON.stringify({ head }) })
   }
 
-  /** §12.2: a screen act — the page's report lands as one user message
-   * on the head whose surface shows the screen; the door scrubs and
-   * refuses whole, and a refusal surfaces its own teaching. */
-  async act(head: string, screen: string, event: JsonValue): Promise<void> {
-    const response = await fetch(`${this.serverUrl}/send`, { method: "POST", body: JSON.stringify({ head, screen, event }) })
+  /** §12.2: a screen act — the page's report (or the frame's report of
+   * the page's death) lands as one user message on the head whose
+   * surface shows the screen; the door scrubs and refuses whole, and a
+   * refusal surfaces its own teaching. */
+  async act(head: string, screen: string, report: Readonly<{ event: JsonValue }> | Readonly<{ fault: JsonValue }>): Promise<void> {
+    const response = await fetch(`${this.serverUrl}/send`, { method: "POST", body: JSON.stringify({ head, screen, ...report }) })
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as JsonValue | null
       throw new Error(faultText(body, `/send -> ${response.status}`))
@@ -110,6 +111,12 @@ export class BerryApi {
   /** §10.6: byte egress — a blob descriptor's bytes under its own type. */
   bytesUrl(block: string): string {
     return `${this.serverUrl}/bytes?block=${encodeURIComponent(block)}`
+  }
+
+  /** §12: the frame door — the same html projected for a live frame,
+   * the report prelude riding injected; /bytes stays verbatim. */
+  screenUrl(block: string): string {
+    return `${this.serverUrl}/screen?block=${encodeURIComponent(block)}`
   }
 
   /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */

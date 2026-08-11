@@ -7,54 +7,65 @@ import { isObject } from "./api"
 /**
  * THE SCREEN FRAME (§12.1/§12.4): a text/html blob rendered live at its
  * place. Web hosts the page in a sandboxed iframe on the machine
- * origin: `allow-same-origin` is exactly the §12.5 grant — the door's
- * CSP walls the page from every external origin while the machine's
- * own doors stay reachable without CORS. The page's
- * `parent.postMessage(event)` is the one report channel: the frame
- * wraps it into the `{screen, event}` act (§12.2); one `{event}` husk
- * unwraps, anything else travels whole — the door owns validation. A
- * platform without a live frame states what it cannot draw (§10.8)
- * instead of a dead tile.
+ * origin — the sandbox isolates the page from the hosting app while
+ * `allow-same-origin` keeps the machine's doors readable without
+ * CORS, and the page reaches the world like any program (§12.5). The
+ * page's `parent.postMessage(event)` is the one report channel: the
+ * frame wraps it into the `{screen, event}` act (§12.2); one `{event}`
+ * husk unwraps, anything else travels whole — the door owns
+ * validation. A platform without a live frame states what it cannot
+ * draw (§10.8) instead of a dead tile.
  *
  * The statement lives beside the renderer so promise and switch cannot
  * drift: what the glass announces (§10.8) is derived from this module.
  */
 export const SCREEN_STATEMENT =
   Platform.OS === "web"
-    ? "text/html blob screens render live at their place in a sandboxed frame; the page's parent.postMessage(event) returns as a {screen, event} act on the shown head; external origins are blocked — the machine's doors are the page's whole world"
+    ? "text/html blob screens render live at their place in a sandboxed frame with normal network access; the page's parent.postMessage(event) returns as a {screen, event} act on the shown head; a page's death — a script error, a failed resource — returns as a {screen, fault} act"
     : "text/html blob screens show as tiles only on this platform (no live frame); their bytes stand at the address"
 
-/** One husk (§17 Priors): a `{event}` wrapper unwraps to its report —
- * the spelling the act door itself teaches — anything else is the
- * report already. */
-const reportOf = (data: JsonValue): JsonValue => {
-  if (isObject(data) && "event" in data && Object.keys(data).length === 1) return data["event"] as JsonValue
-  return data
+/** What travels back through the act door (§12.2): the page's own
+ * report, or the frame's report of the page's death. */
+export type ScreenReport = Readonly<{ event: JsonValue }> | Readonly<{ fault: JsonValue }>
+
+/** One reading (§17 Priors): a single-key `{fault}` message is the
+ * prelude's death report; a single-key `{event}` husk unwraps — the
+ * spelling the act door itself teaches; anything else is the page's
+ * report whole. */
+const reportOf = (data: JsonValue): ScreenReport => {
+  if (isObject(data) && Object.keys(data).length === 1) {
+    if ("fault" in data) return { fault: data["fault"] as JsonValue }
+    if ("event" in data) return { event: data["event"] as JsonValue }
+  }
+  return { event: data }
 }
 
-const WebFrame = ({ uri, title, onAct }: { uri: string; title: string; onAct?: (event: JsonValue) => void }) => {
+const WebFrame = ({ uri, title, onReport }: { uri: string; title: string; onReport?: (report: ScreenReport) => void }) => {
   const frame = useRef<HTMLIFrameElement | null>(null)
   useEffect(() => {
-    if (onAct === undefined) return
+    if (onReport === undefined) return
     const scope = globalThis as unknown as Window
     if (typeof scope.addEventListener !== "function") return
     const onMessage = (event: MessageEvent): void => {
       if (frame.current === null || event.source !== frame.current.contentWindow) return
-      onAct(reportOf(event.data as JsonValue))
+      onReport(reportOf(event.data as JsonValue))
     }
     scope.addEventListener("message", onMessage)
     return () => scope.removeEventListener("message", onMessage)
-  }, [onAct])
+  }, [onReport])
   return createElement("iframe", {
     ref: frame,
     src: uri,
     title,
-    sandbox: "allow-scripts allow-same-origin allow-forms",
+    // §12.5: the sandbox isolates the page from the hosting app — it
+    // never jails the page itself: modals (a form's alert) and popups
+    // stay available, as they would in any browser tab.
+    sandbox: "allow-scripts allow-same-origin allow-forms allow-modals allow-popups",
     style: { width: "100%", height: "100%", border: "none", backgroundColor: "#ffffff" },
   })
 }
 
-export const ScreenFrame = ({ uri, title, onAct }: { uri: string; title: string; onAct?: (event: JsonValue) => void }) => {
+export const ScreenFrame = ({ uri, title, onReport }: { uri: string; title: string; onReport?: (report: ScreenReport) => void }) => {
   if (Platform.OS !== "web") {
     return (
       <View style={styles.fallback}>
@@ -67,7 +78,7 @@ export const ScreenFrame = ({ uri, title, onAct }: { uri: string; title: string;
   }
   return (
     <View style={styles.frame}>
-      <WebFrame uri={uri} title={title} onAct={onAct} />
+      <WebFrame uri={uri} title={title} onReport={onReport} />
     </View>
   )
 }

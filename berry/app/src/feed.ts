@@ -166,6 +166,8 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
       return card(id, `fault ${value["fault"]}`, value["detail"] ?? value["act"] ?? null, "bad")
     }
     if (isObject(value) && typeof value["screen"] === "string") {
+      // §12.2: a page's death is an act too — drawn as the failure it is.
+      if (value["fault"] !== undefined) return card(id, "screen fault", value["fault"], "bad")
       return card(id, "screen act", value["event"] ?? null, "info")
     }
     const attachments = attachmentsOf(target.payload, referenced)

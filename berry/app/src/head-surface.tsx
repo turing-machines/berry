@@ -61,16 +61,17 @@ export const HeadSurface = ({
   // The gallery entries derive from the feed once per page — the same one
   // reading for user and assistant bubbles (SSOT lives in attachments.tsx).
   const bytesUrl = berry.bytesUrl
+  const screenUrl = berry.screenUrl
   const closureUrl = berry.closureUrl
   const galleries = useMemo(() => {
     const map = new Map<string, readonly GalleryEntry[]>()
     for (const item of berry.items) {
       if (item.kind === "bubble" && item.attachments !== undefined) {
-        map.set(item.id, entriesOfViews(item.attachments, bytesUrl, closureUrl))
+        map.set(item.id, entriesOfViews(item.attachments, bytesUrl, closureUrl, screenUrl))
       }
     }
     return map
-  }, [berry.items, bytesUrl, closureUrl])
+  }, [berry.items, bytesUrl, closureUrl, screenUrl])
 
   const showTransient = berry.transient !== ""
   const showProgress = berry.busy && !showTransient
@@ -146,9 +147,9 @@ export const HeadSurface = ({
                 return <HeadChipView key={item.id} item={item} open={openHeads.has(item.head)} onToggle={() => onToggleHead(item.head)} />
               }
               // §12.4: showing is landing — the frame stands where the
-              // result settled; its acts return to this head (§12.2).
+              // result settled; its reports return to this head (§12.2).
               if (item.kind === "screen") {
-                return <ScreenFrame key={item.id} uri={bytesUrl(item.block)} title={item.name} onAct={(event) => void berry.act(item.block, event)} />
+                return <ScreenFrame key={item.id} uri={screenUrl(item.block)} title={item.name} onReport={(report) => void berry.act(item.block, report)} />
               }
               return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(closureUrl([item.id]))} />
             })}
@@ -186,7 +187,7 @@ export const HeadSurface = ({
           index={viewer.index}
           onClose={() => setViewer(undefined)}
           onIndex={(index) => setViewer({ entries: viewer.entries, index })}
-          onScreenAct={(block, event) => void berry.act(block, event)}
+          onScreenAct={(block, report) => void berry.act(block, report)}
         />
       )}
     </View>

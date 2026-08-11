@@ -890,8 +890,9 @@ map faults to statuses. The door list is law, not accretion.
    landing's attachments render without a second trip; `GET /block`
    serves one stored envelope; `GET /bytes` serves a blob descriptor's
    bytes under its declared media type — immutable-cacheable,
-   Range-seekable, wearing the provenance name, `text/html` walled by
-   the §12.5 policy; `GET /closure` serves a
+   Range-seekable, wearing the provenance name; `GET /screen` serves
+   the same html projected with the §12.2 report prelude — the frame's
+   door, never a second byte truth; `GET /closure` serves a
    bundle (§5.6); `GET /heads` lists HeadStates; `GET /activity`
    answers one Head's register; `GET /events` streams every notice as
    SSE — each derived from a register write (§10.7), never a second
@@ -1131,7 +1132,16 @@ A generated interface is content, not a machine concept.
 2. A user act returns through ordinary ingress as one `user` message
    with one JSON part — `screen` naming the source block, `event`
    carrying the page's report — scrubbed at the door and refused rather
-   than half-landed when scrubbing breaks its shape.
+   than half-landed when scrubbing breaks its shape. A page's death is
+   an act too: the frame door serves html projected with the report
+   prelude, so script errors, unhandled rejections, failed resource
+   loads and any policy refusal return as the same message with
+   `fault` in place of `event`, storm-capped — a page that dies only
+   in a user's console teaches its author nothing, and a live model
+   rewrote one white page byte-for-byte after a silent failure. Byte
+   egress stays verbatim; the projection
+   lives at its own door, and the address pins the bytes, never the
+   projection.
 3. Core and Machine gain no UI entity. The whole contract is a media
    type on egress and a message shape on ingress; the machine stores no
    catalog and no component vocabulary (§10.8).
@@ -1141,12 +1151,17 @@ A generated interface is content, not a machine concept.
    no display act or screen tool exists. Identity is the block; a
    revision is a new block at its own place; a name is a store entry,
    and what a named screen shows follows the fold.
-5. A screen reads the machine, never the world: byte egress serves
-   `text/html` under one fixed content security policy granting
-   same-origin reads and inline assets only — the machine's own doors
-   are the page's whole reachable world, and every external origin is
-   refused inside the frame. A page that needs the world is a
-   program's site (§11), not a screen.
+5. A screen reaches the world exactly as a program does (§11): the
+   machine is its user's own, so no screen-only wall exists — a page
+   loads what it needs, external libraries included, and a
+   composition that must contain does so at its Computer and network
+   boundary (a hosted composition's container), ONE containment for
+   programs and screens alike, never a second screen-only rule. The
+   frame's report prelude stands regardless of policy: a page's death
+   reports whatever killed it (§12.2). (The first cut walled screens
+   with a fixed CSP while programs kept the network — an asymmetry
+   the first live line exposed: the page was second-class on the
+   user's own machine.)
 6. Local interaction is the page's business; only a declared report
    travels as an act — and an act is input (§7.2: no adapter
    synthesizes a call), so the Model is a screen's only logic. A
