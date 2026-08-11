@@ -118,6 +118,10 @@ export const PROCESS_UNKNOWN = "process_unknown"
 export class ProcessManager {
   private readonly parts: ProcessManagerParts
   private readonly sessions = new Map<ProcessId, ProcessSession>()
+  /** §11.13: only a persistent launch suspends and revives — a bounded
+   * tool run's stdin is already consumed, so its shutdown death stays an
+   * ordinary terminal. */
+  private readonly persistent = new Set<ProcessId>()
   private readonly lifetime = new AbortController()
 
   constructor(parts: ProcessManagerParts) {
@@ -160,6 +164,7 @@ export class ProcessManager {
   async launch(head: HeadName, call: BlockId, program: Program, args: readonly string[]): Promise<ProcessId> {
     const id = processIdFor(head, call)
     const process = await this.spawn(id, program, args, "bench") // §11.3: a spawned program is the model's, on the model's bench
+    this.persistent.add(id)
     const session = this.open(id, process, "line", (delivery) => this.deliver(head, call, id, delivery))
     const window = this.parts.launchWindowMs ?? 0
     if (window > 0) await session.terminalWithin(window)
@@ -237,9 +242,15 @@ export class ProcessManager {
     return session.stop(this.parts.graceMs ?? 2000)
   }
 
-  /** §18.3 shutdown: the lifetime signal ends every child the Computer
-   * spawned under it; sessions drain their exits through the usual door. */
-  shutdown(): void {
+  /** §18.3/§11.13 shutdown: every live session SUSPENDS — the drain
+   * records `suspended` (a pause, not a death) durably before the
+   * machine exits, and the next boot revives the program from the
+   * record; the lifetime signal then sweeps anything that ignored the
+   * polite sequence. Awaited by composition: an unawaited exit raced
+   * the drains and left nondeterministic terminals on a live machine. */
+  async shutdown(): Promise<void> {
+    const suspending = [...this.sessions.entries()].filter(([id]) => this.persistent.has(id))
+    await Promise.all(suspending.map(([, session]) => session.suspend(this.parts.graceMs ?? 2000)))
     this.lifetime.abort()
   }
 
@@ -256,7 +267,10 @@ export class ProcessManager {
     void session
       .drive()
       .catch(() => undefined)
-      .finally(() => this.sessions.delete(id))
+      .finally(() => {
+        this.sessions.delete(id)
+        this.persistent.delete(id)
+      })
     return session
   }
 
@@ -313,6 +327,8 @@ export class ProcessManager {
       payload = { process: id, event: "exit", code: delivery.code, signal: delivery.signal }
     } else if (delivery.kind === "lost") {
       payload = { process: id, event: "lost" }
+    } else if (delivery.kind === "suspended") {
+      payload = { process: id, event: "suspended" } // §11.13: a pause, revived at boot
     } else {
       const framed = await this.framePart(delivery.frame, boundary)
       if (framed.descriptor !== undefined) {

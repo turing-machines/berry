@@ -1068,8 +1068,22 @@ interface ProcessBridge {
     nothing hangs — this is the one mechanism that yields a daemon. An
     interrupt requested before the budget keeps its meaning and the call
     settles from its true recorded end.
-13. Restart performs no reattachment: every unrecoverable active session
-    receives one terminal `lost` record and an unfinished
+13. Restart performs no reattachment — it performs REVIVAL: the record
+    is the SSOT of the machine's whole state, and a live process is its
+    one runtime attachment, so shutdown SUSPENDS every persistent
+    session (the one drain records `suspended` — a pause, not a death —
+    durably before the machine exits) and boot revives it: a machine
+    `revived` record carrying the program pin and args lands on the
+    owning Head as input (the successor ProcessId derives from the
+    revival block's id — §11.1, minted never reused; a chain of
+    revivals stays self-sufficient), and the same program relaunches
+    with the same args. A session with no terminal at all was cut by a
+    crash: it is marked `lost` first — uncertainty stated — and then
+    revived the same way; a revival whose launch fails records the
+    successor `lost`, so the user learns the service did NOT come back,
+    never silence. Deliberate endings stay ended: an `exit` (its own
+    death or a sys_stop) never revives, a bounded tool run never
+    suspends (its stdin is already consumed), and an unfinished
     Computer-backed call terminalizes `indeterminate`. `lost` records
     uncertainty; it never proves termination.
 14. Driving-adapter bytes follow the same blob-first rule and may

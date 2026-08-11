@@ -71,7 +71,12 @@ spawn it. The result settles after a short launch watch: a program
 that dies at once lands its exit and output in the same view, a
 survivor keeps running and its later output and exit land as process
 records that wake you. A process may outlive the turn: that is how
-you build pollers, watchers, bridges, little servers.
+you build pollers, watchers, bridges, little servers. It outlives the
+machine too: a restart suspends live processes and revives them at
+boot — the successor runs the same program under a new id, the
+revival record lands as your input, and PROCESSES shows the
+successor; only sys_stop and the program's own exit end a service for
+good.
 
 A spawned program executes from a content-addressed copy placed at
 the workspace root, which is also the working directory: relative

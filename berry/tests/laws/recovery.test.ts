@@ -360,3 +360,128 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
   const { message } = await tipMessage()
   assert.ok(message.role === "assistant" && message.parts[0]?.kind === "text" && message.parts[0].text === "picked up")
 })
+
+class AliveProcess implements Process {
+  private stopNotify: (() => void) | undefined
+  writeStdin(bytes: Bytes): Promise<number> {
+    return Promise.resolve(bytes.byteLength)
+  }
+  async closeStdin(): Promise<void> {}
+  async stop(): Promise<void> {
+    this.stopNotify?.()
+  }
+  events(): AsyncIterable<ProcessEvent> {
+    const self = this
+    return (async function* () {
+      await new Promise<void>((resolve) => {
+        self.stopNotify = resolve
+      })
+      yield { kind: "exit", code: null, signal: "SIGTERM" } as ProcessEvent
+    })()
+  }
+}
+
+class AliveComputer implements Computer {
+  readonly launches: { program: Uint8Array; args: readonly string[] }[] = []
+  async spawn(_id: ProcessId, program: Readonly<{ bytes: Bytes }>, args: readonly string[]): Promise<Process> {
+    this.launches.push({ program: new Uint8Array(program.bytes), args })
+    return new AliveProcess()
+  }
+}
+
+test("§11.13 restart revives: a suspended session relaunches from the record and the revival lands as input", async () => {
+  const { blobs, records, root, state } = await rig()
+  const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\nsleep 999" }] }, [])
+  const call = block(
+    { role: "tool_call", tool: "sys_spawn", input: { value: program.id, args: ["a"] }, targets: { block: program.id } },
+    [root.id, program.id],
+    model,
+  )
+  const id: ProcessId = processIdFor(main, call.id)
+  const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
+  const paused = Block.create({
+    type: PROCESS_TYPE,
+    payload: { process: id, event: "suspended" },
+    provenance: { kind: "process", data: null } as never,
+    parents: [call.id],
+  })
+  await records.commit({ blocks: [root, program, call, result], headChanges: [Head.create(main, result.id)] })
+  await records.commit({ blocks: [paused], headChanges: [new Head(await state()).enqueue([paused.id])] })
+
+  const computer = new AliveComputer()
+  const manager = new ProcessManager({ records, blobs, computer, launchWindowMs: 0 })
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager, blobs }, main, { scanLost: true })
+
+  // the successor runs the same program with the same args
+  assert.equal(computer.launches.length, 1)
+  assert.equal(new TextDecoder().decode(computer.launches[0]?.program), "#!/bin/sh\nsleep 999")
+  assert.deepEqual(computer.launches[0]?.args, ["a"])
+  // the revival record landed as input, self-sufficient for the next chain
+  const at = await records.snapshot()
+  const queue = (await state()).inputQueue
+  const revival = at.block(queue.at(-1) as BlockId)
+  assert.ok(revival !== undefined && revival.type === PROCESS_TYPE)
+  assert.ok(isJsonObject(revival.payload))
+  assert.equal(revival.payload["event"], "revived")
+  assert.equal(revival.payload["process"], id)
+  assert.equal(revival.payload["program"], program.id)
+  assert.deepEqual(revival.payload["args"], ["a"])
+  // the successor id derives from the revival block and is LIVE
+  const successor = processIdFor(main, revival?.id as BlockId)
+  assert.ok(manager.liveFor(main).includes(successor))
+  // idempotent within one machine: a rescan revives nothing new
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager, blobs }, main, { scanLost: true })
+  assert.equal(computer.launches.length, 1)
+})
+
+test("§11.13 deliberate endings stay ended — an exited session never revives", async () => {
+  const { blobs, records, root, state } = await rig()
+  const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\ntrue" }] }, [])
+  const call = block(
+    { role: "tool_call", tool: "sys_spawn", input: { value: program.id }, targets: { block: program.id } },
+    [root.id, program.id],
+    model,
+  )
+  const id: ProcessId = processIdFor(main, call.id)
+  const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
+  const exited = Block.create({
+    type: PROCESS_TYPE,
+    payload: { process: id, event: "exit", code: 0, signal: null },
+    provenance: { kind: "process", data: null } as never,
+    parents: [call.id],
+  })
+  await records.commit({ blocks: [root, program, call, result], headChanges: [Head.create(main, result.id)] })
+  await records.commit({ blocks: [exited], headChanges: [new Head(await state()).enqueue([exited.id])] })
+
+  const computer = new AliveComputer()
+  const manager = new ProcessManager({ records, blobs, computer })
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager, blobs }, main, { scanLost: true })
+  assert.equal(computer.launches.length, 0)
+  assert.equal((await state()).inputQueue.length, 1) // nothing new landed
+})
+
+test("§11.13 a crash-cut session is marked lost AND revived — uncertainty stated, service restored", async () => {
+  const { blobs, records, root, state } = await rig()
+  const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\nsleep 999" }] }, [])
+  const call = block(
+    { role: "tool_call", tool: "sys_spawn", input: { value: program.id }, targets: { block: program.id } },
+    [root.id, program.id],
+    model,
+  )
+  const id: ProcessId = processIdFor(main, call.id)
+  const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
+  await records.commit({ blocks: [root, program, call, result], headChanges: [Head.create(main, result.id)] })
+
+  const computer = new AliveComputer()
+  const manager = new ProcessManager({ records, blobs, computer, launchWindowMs: 0 })
+  await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager, blobs }, main, { scanLost: true })
+
+  assert.equal(computer.launches.length, 1)
+  const at = await records.snapshot()
+  const queue = (await state()).inputQueue
+  const events = queue.map((b) => {
+    const found = at.block(b)
+    return found !== undefined && isJsonObject(found.payload) ? found.payload["event"] : undefined
+  })
+  assert.deepEqual(events, ["lost", "revived"]) // uncertainty first, continuation second
+})

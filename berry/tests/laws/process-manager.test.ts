@@ -421,3 +421,20 @@ test("§11.9 fence congestion never marks a live session lost: the delivery retr
   assert.ok(isJsonObject(landed[1]))
   assert.equal(landed[1]["event"], "exit") // the session stayed healthy to its recorded exit — never lost
 })
+
+test("§11.13 shutdown suspends a persistent session — the drain records suspended, never an exit", async () => {
+  // The live scenario: a hello-world server was running, the dev machine
+  // took Ctrl+C, and after restart the process was simply gone — a pause
+  // must be recorded as a pause, so boot can revive the service.
+  const { records, computer, manager, call, queue, until } = await rig({ bridge: true })
+  const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
+  const done = manager.shutdown()
+  computer.process.emit({ kind: "exit", code: null, signal: "SIGTERM" })
+  await done
+  await until(async () => (await queue()).length === 1)
+  const landed = await queue()
+  const payload = await payloadOf(records, landed[0] as BlockId)
+  assert.ok(isJsonObject(payload))
+  assert.equal(payload["event"], "suspended")
+  assert.equal(payload["process"], id)
+})

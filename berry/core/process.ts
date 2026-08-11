@@ -10,12 +10,18 @@ import { decodeMessagePart } from "./message.ts"
  * The `process` payload family (§3.8): a process record has no message
  * role — Machine wraps one in a `user` message only when it lands on a
  * trajectory (§7.3). `lost` records uncertainty and never proves
- * termination (§11.13).
+ * termination; `suspended` is the terminal a LIVE session receives at
+ * machine shutdown — a deliberate pause, not a death — and `revived`
+ * names its continuation: the successor ProcessId derives from the
+ * revival block's own id, and the record carries the program pin and
+ * args so a chain of revivals stays self-sufficient (§11.13).
  */
 export type ProcessRecord =
   | Readonly<{ process: ProcessId; event: "stdout" | "stderr"; part: MessagePart; path?: string }>
   | Readonly<{ process: ProcessId; event: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ process: ProcessId; event: "lost" }>
+  | Readonly<{ process: ProcessId; event: "suspended" }>
+  | Readonly<{ process: ProcessId; event: "revived"; program: string; args: readonly string[] }>
 
 export const decodeProcessRecord = (payload: JsonValue): ProcessRecord => {
   if (!isJsonObject(payload)) {
@@ -44,8 +50,18 @@ export const decodeProcessRecord = (payload: JsonValue): ProcessRecord => {
   if (event === "lost" && keys.join(",") === "event,process") {
     return { process, event: "lost" }
   }
+  if (event === "suspended" && keys.join(",") === "event,process") {
+    return { process, event: "suspended" }
+  }
+  if (event === "revived" && keys.join(",") === "args,event,process,program") {
+    const program = payload["program"]
+    const args = payload["args"]
+    if (typeof program === "string" && Array.isArray(args) && args.every((a) => typeof a === "string")) {
+      return { process, event: "revived", program, args: args as readonly string[] }
+    }
+  }
   throw fault("process_record_invalid", {
-    expected: "stdout/stderr + part | exit + code + signal | lost",
+    expected: "stdout/stderr + part | exit + code + signal | lost | suspended | revived + program + args",
     observed: keys,
   })
 }

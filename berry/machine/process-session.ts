@@ -11,10 +11,13 @@ export type SessionDelivery =
   | Readonly<{ kind: "frame"; frame: ProcessFrame }>
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ kind: "lost" }>
+  | Readonly<{ kind: "suspended" }>
 
 /** The terminal kind (§15.8): only a recorded exit proves termination;
- * everything else is `lost` — uncertainty, never proof. */
-export type SessionTerminal = "exit" | "lost"
+ * `suspended` is the machine's own shutdown catching a LIVE session — a
+ * pause the next boot revives (§11.13); everything else is `lost` —
+ * uncertainty, never proof. */
+export type SessionTerminal = "exit" | "lost" | "suspended"
 
 /**
  * ProcessSession — one active process and its ordered event drain
@@ -35,6 +38,7 @@ export class ProcessSession {
   private readonly lifetime = new AbortController()
   private stdinClosed = false
   private terminalSeen = false
+  private suspending = false
   private readonly terminalDurable: Promise<SessionTerminal>
   private resolveTerminal!: (kind: SessionTerminal) => void
 
@@ -64,6 +68,14 @@ export class ProcessSession {
             for (const frame of this.bridge.finish()) await this.deliver({ kind: "frame", frame })
           }
           this.terminalSeen = true
+          // §11.13: a death the machine's own shutdown caused is a PAUSE —
+          // the one drain records `suspended` instead of the exit, and the
+          // next boot revives the program from the record.
+          if (this.suspending) {
+            await this.deliver({ kind: "suspended" })
+            this.resolveTerminal("suspended")
+            return
+          }
           await this.deliver({ kind: "exit", code: event.code, signal: event.signal })
           this.resolveTerminal("exit")
           return
@@ -127,6 +139,14 @@ export class ProcessSession {
       }
     }
     return this.terminalDurable
+  }
+
+  /** §11.13: shutdown's stop — the same escalation, but the terminal the
+   * drain records is `suspended`: the machine pausing its own live
+   * session is not the process dying, and the next boot revives it. */
+  async suspend(graceMs: number): Promise<SessionTerminal> {
+    this.suspending = true
+    return this.stop(graceMs)
   }
 
   /** §11.5: the launch watch's one question — settled within the window?

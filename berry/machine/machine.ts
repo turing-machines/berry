@@ -117,6 +117,7 @@ export class Machine {
       records: this.parts.records,
       handlers: this.parts.handlers,
       ...(this.parts.manager === undefined ? {} : { manager: this.parts.manager }),
+      blobs: this.parts.blobs, // §11.13: revival projects program bytes from the graph
       ...(wake ? { wake: (head: HeadName) => this.wake(head) } : {}),
     }
   }

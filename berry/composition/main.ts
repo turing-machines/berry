@@ -137,7 +137,10 @@ export const run = async (): Promise<void> => {
   const shutdown = async (signalName: string): Promise<void> => {
     berryLog.info("shutdown", { signal: signalName })
     await http.close().catch(() => undefined)
-    manager.shutdown()
+    // §11.13: live sessions SUSPEND — their terminal records land durably
+    // before the machine exits, so the next boot revives every service
+    // at the point it stopped.
+    await manager.shutdown().catch(() => undefined)
     await records.close().catch(() => undefined)
     process.exit(0)
   }

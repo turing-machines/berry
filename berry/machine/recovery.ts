@@ -3,20 +3,21 @@ import type { Fault } from "../core/fault.ts"
 import { asFault, isFault } from "../core/fault.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
-import type { Block } from "../core/block.ts"
-import { machineProvenance, MESSAGE_TYPE, MODEL_KIND, PROCESS_TYPE } from "../core/block.ts"
+import { Block, machineProvenance, MESSAGE_TYPE, MODEL_KIND, PROCESS_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
-import { decodeProcessId, processIdFrom } from "../core/names.ts"
+import { decodeProcessId, processIdFor, processIdFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { foldStoreView } from "../core/store.ts"
 import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { BlobStore } from "../ports/blob-store.ts"
 import { Head } from "./head.ts"
+import { projectProgram } from "./projection.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { SystoolHandler } from "./systools.ts"
 import { settledPayload } from "./systools.ts"
@@ -44,6 +45,8 @@ export type RecoveryParts = Readonly<{
   records: RecordStore
   handlers: Readonly<{ [tool: string]: SystoolHandler }>
   manager?: ProcessManager
+  /** §11.13: revival projects the program's bytes from the graph. */
+  blobs?: BlobStore
   /** §7.5: a resumed delivery makes its foreign targets runnable. */
   wake?: (head: HeadName) => void
 }>
@@ -84,7 +87,7 @@ export const recoverHead = async (
     const unfinished = unfinishedCalls(read, state.tip)
     const first = unfinished[0]
     if (first === undefined) {
-      if (mode.scanLost === true) await markLostSessions(parts, at, state)
+      if (mode.scanLost === true) await reviveSessions(parts, at, state)
       return { continuation: answersModelCall(read, state.tip) }
     }
     const message = decodeMessage(first.payload)
@@ -198,29 +201,45 @@ const resume = async (
 }
 
 /**
- * §11.13: the sessions this Head's record shows launched — an ok result
- * carrying its ProcessId, or a delivered frame on the path or queue —
- * without a terminal `exit` or `lost` record. Bounded runs stay out:
- * their blocks are harmless unattached evidence and their call's
- * terminal result already settled the call, so only `user`-wrapped
- * landings and queue entries count as delivery.
+ * §11.13: restart performs no reattachment — it performs REVIVAL. The
+ * scan reads the sessions this Head's record shows launched — an ok
+ * result carrying its ProcessId, a revival record deriving one, or a
+ * delivered frame on the path or queue — and sorts their endings:
+ * `exit` and `lost` are real endings; `suspended` is the machine's own
+ * shutdown catching a live session; `revived` marks a session whose
+ * successor already exists. A session with no terminal at all was cut
+ * by a crash — it is marked `lost` first (uncertainty stated, §11.13)
+ * and then revived like a suspended one: the record holds the program
+ * pin and args, so the machine restores the user's serving state at
+ * the point it stopped. Bounded runs stay out: their blocks are
+ * harmless unattached evidence and their call's terminal result
+ * already settled the call, so only `user`-wrapped landings and queue
+ * entries count as delivery.
  */
-const markLostSessions = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState): Promise<void> => {
-  if (parts.manager === undefined) return
+const reviveSessions = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState): Promise<void> => {
+  const manager = parts.manager
+  if (manager === undefined) return
   const seen = new Set<ProcessId>()
   const terminated = new Set<ProcessId>()
+  const suspended = new Set<ProcessId>()
+  const succeeded = new Set<ProcessId>()
   const note = (block: Block | undefined): void => {
     if (block === undefined || block.type !== PROCESS_TYPE) return
     const record = decodeProcessRecord(block.payload)
     if (decodeProcessId(record.process).head !== state.name) return
     if (record.event === "exit" || record.event === "lost") terminated.add(record.process)
-    else seen.add(record.process)
+    else if (record.event === "suspended") suspended.add(record.process)
+    else if (record.event === "revived") {
+      succeeded.add(record.process)
+      seen.add(processIdFor(state.name, block.id)) // the successor derives from the revival block
+    } else seen.add(record.process)
   }
   for (const queued of state.inputQueue) note(at.block(queued))
   let cursor: BlockId | undefined = state.tip
   while (cursor !== undefined) {
     const block = at.block(cursor)
     if (block === undefined) break
+    note(block)
     if (block.type === MESSAGE_TYPE) {
       const message = decodeMessage(block.payload)
       if (message.role === "user") {
@@ -240,7 +259,67 @@ const markLostSessions = async (parts: RecoveryParts, at: RecordSnapshot, state:
     cursor = block.parents[0]
   }
   for (const id of seen) {
-    if (!terminated.has(id)) await parts.manager.markLost(id)
+    if (terminated.has(id) || suspended.has(id) || succeeded.has(id)) continue
+    if (manager.active(id) !== undefined) continue // alive under THIS machine — the §20 registry is the truth
+    await manager.markLost(id) // a crash cut it — uncertainty stated first
+    suspended.add(id) // then revived like a suspended one
+  }
+  for (const id of suspended) {
+    if (!succeeded.has(id)) await revive(parts, at, state, id)
+  }
+}
+
+/**
+ * §11.13: one revival — the program pin and args come from the launching
+ * call (or the prior revival record: a chain stays self-sufficient), the
+ * successor ProcessId derives from the revival block's own id (§11.1:
+ * ids are minted, never reused), and the revival record lands ON THE
+ * HEAD as input, so the owner wakes knowing its process continued under
+ * a new name. A revival whose launch fails records the successor `lost`
+ * — the user learns the service did NOT come back, never silence.
+ */
+const revive = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState, id: ProcessId): Promise<void> => {
+  const manager = parts.manager
+  if (manager === undefined || parts.blobs === undefined) return
+  const anchor = at.block(decodeProcessId(id).call)
+  if (anchor === undefined) return
+  let program: BlockId | undefined
+  let args: readonly string[] = []
+  if (anchor.type === MESSAGE_TYPE) {
+    const message = decodeMessage(anchor.payload)
+    if (message.role !== "tool_call" || message.targets === null) return
+    const pin = message.targets["block"]
+    if (typeof pin !== "string") return
+    program = pin as BlockId
+    const input = message.input as Readonly<{ [key: string]: JsonValue }>
+    if (Array.isArray(input["args"]) && (input["args"] as JsonValue[]).every((a) => typeof a === "string")) {
+      args = input["args"] as readonly string[]
+    }
+  } else if (anchor.type === PROCESS_TYPE) {
+    const record = decodeProcessRecord(anchor.payload)
+    if (record.event !== "revived") return
+    program = record.program as BlockId
+    args = record.args
+  } else return
+  const revival = Block.create({
+    type: PROCESS_TYPE,
+    payload: { process: id, event: "revived", program, args: [...args] },
+    provenance: machineProvenance("revival"),
+    parents: [anchor.id],
+  })
+  // The record lands with its enqueue BEFORE the launch: the successor's
+  // ProcessId derives from this block, so its own records need the
+  // parent standing; a boot has no concurrent writers to race.
+  await parts.records.commit({ blocks: [revival], headChanges: [new Head(state).enqueue([revival.id])] })
+  const successor = processIdFor(state.name, revival.id)
+  try {
+    const projected = await projectProgram(
+      { block: (b) => at.block(b), blobBytes: (blob) => parts.blobs?.get(blob) ?? Promise.resolve(undefined) },
+      program,
+    )
+    await manager.launch(state.name, revival.id, projected, args)
+  } catch {
+    await manager.markLost(successor) // the service did NOT come back — stated, never silent
   }
 }
 
