@@ -9,7 +9,7 @@ import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
-import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../ports/model.ts"
+import { isWireFault } from "./walls.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
 import { FAILED_PASS_ACT } from "../mmi/teachings.ts"
 import { Head } from "./head.ts"
@@ -19,7 +19,6 @@ import type { StepParts } from "./step.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
-import { MODEL_NO_PROGRESS } from "./walls.ts"
 import type { BlobIngress, ClosureIngress, IngressDeps, SendIngress } from "./ingress.ts"
 import { ingressBlob, ingressClosure, ingressSend } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
@@ -58,21 +57,6 @@ const SEVERED_CAUSE: Fault = {
   code: "call_unsettled",
   detail: { mend: "the settling step ended before this call settled; verify any external effect before repeating" },
 }
-
-/** §10.13: the class of a thrown pass. Everything that is not a gone
- * head or a deterministic teaching is the wire's — transport failure or
- * `model_timeout` — retried with a doubling delay, because no act of the
- * window changes a dead wire. A provider's 4xx refusal of the request
- * itself (`model_rejected`) is deterministic — a silent retry would end
- * identically forever, as one did on a live glass. One home: the
- * scheduler's rung and the callee driver's mirror (§14.11) consult the
- * same answer. */
-export const isWireFault = (failure: Fault): boolean =>
-  failure.code !== HEAD_CLOSED &&
-  failure.code !== HEAD_UNKNOWN &&
-  failure.code !== MODEL_NO_PROGRESS &&
-  failure.code !== MODEL_MEDIA_UNSUPPORTED &&
-  failure.code !== MODEL_REJECTED
 
 /**
  * Machine — scheduling and Step coordination (§20). One instance runs at

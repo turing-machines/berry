@@ -26,6 +26,7 @@
     "adapters/**/*.ts",
     "composition/**/*.ts",
     "server/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts"
   ]
 }

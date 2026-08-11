@@ -171,6 +171,13 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
     }
     void handle(deps, req, res).catch((error) => {
       const failure = asFault(error, "server_failed")
+      // A fault after the headers left can only end the stream — a
+      // second writeHead would throw inside this catch and take the
+      // process with it instead of one response.
+      if (res.headersSent) {
+        res.end()
+        return
+      }
       json(res, FAULT_STATUS[failure.code] ?? 500, { fault: failure as unknown as JsonValue })
     })
   })

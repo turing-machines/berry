@@ -15,7 +15,7 @@ import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { classifyKey, foldStoreView, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
+import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson } from "../core/store.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -28,11 +28,10 @@ import type { SurfaceStatement } from "../mmi/context.ts"
 import { natureOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { DecodedPass } from "../mmi/decode.ts"
 import { foldPass } from "../mmi/decode.ts"
-import { StepView } from "./step-view.ts"
+import { KEY_UNKNOWN, StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { Carries } from "./carries.ts"
 import { admitSystoolCall, admitUserCall, hasAdmitter, readModelConfigValue } from "./admission.ts"
-import { KEY_UNKNOWN } from "./step-view.ts"
 import { pointedInputFault } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
@@ -927,13 +926,10 @@ export class Step {
    * same reader the write door refused with (§8.2); it selects only a
    * composition-admitted model and can mint nothing. */
   private resolveConfig(store: ReturnType<typeof foldStoreView>, reader: (id: BlockId) => Block | undefined): ModelConfig {
-    for (const entry of store.values()) {
-      if (classifyKey(entry.key).kind !== "model-config") continue
-      const block = reader(entry.block)
-      const read = block === undefined ? undefined : readModelConfigValue(readStoredJson(block))
-      if (read !== undefined) return read
-    }
-    return this.parts.config
+    const entry = store.get(MODEL_CONFIG_KEY)
+    const block = entry === undefined ? undefined : reader(entry.block)
+    const read = block === undefined ? undefined : readModelConfigValue(readStoredJson(block))
+    return read ?? this.parts.config
   }
 
   /** §11.16/§18.2: ModelContext is pure JSON by its types, so the one

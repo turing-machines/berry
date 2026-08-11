@@ -305,10 +305,23 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
       if (target !== undefined) {
         try {
           const descriptor = decodeToolDescriptor(target)
+          const body = compactReference(read, descriptor.body)
+          // §13.1: the delivery claim follows the body's own verdict —
+          // a program body takes a call's input JSON on stdin, a content
+          // message answers as a Model callee, and an unread blob's
+          // bytes decide at dispatch; the old unconditional stdin claim
+          // lied over every prompt-bodied tool.
+          const nature = body["nature"]
+          const delivery =
+            isJsonObject(nature) && typeof nature["program"] === "string"
+              ? "a call's input JSON arrives on the program's stdin"
+              : isJsonObject(nature) && nature["type"] === "message"
+                ? "a call's input arrives as the callee's first message"
+                : "its body's bytes decide the route at dispatch (§13.1)"
           enriched = {
             ...enriched,
-            body: compactReference(read, descriptor.body),
-            projects: `the callable tool ${keyClass.tool} from the next pass — a call's input JSON arrives on the program's stdin`,
+            body,
+            projects: `the callable tool ${keyClass.tool} from the next pass — ${delivery}`,
           }
         } catch {
           // not a descriptor block — a dial or a malformed entry; the

@@ -632,9 +632,8 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     if (first !== undefined && typeof first !== "string") {
       throw fault("tool_input_invalid", { path: "$.input", expected: "the first assignment's text", observed: typeof first })
     }
-    if (typeof first === "string" && readDigestText(first) !== undefined) {
-      targets["input"] = view.resolveBlock(readDigestText(first)?.text as BlockId)
-    }
+    const delivered = typeof first === "string" ? readDigestText(first) : undefined
+    if (delivered !== undefined) targets["input"] = view.resolveBlock(delivered.text as BlockId)
     if (input["name"] !== undefined) {
       const name = headNameFrom(typeof input["name"] === "string" ? input["name"] : "")
       if (view.headFor(name) !== undefined) {

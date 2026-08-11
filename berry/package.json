@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "arch": "node scripts/arch-check.ts",
     "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
-    "check": "npm run typecheck && npm test",
+    "check": "npm run typecheck && npm run arch && npm test",
     "start": "node composition/main.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh"

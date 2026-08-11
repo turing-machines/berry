@@ -115,8 +115,11 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
 export const SYSTOOL_CONTRACTS: readonly SystoolContract[] = [SYS_STORE_CONTRACT, SYS_LOAD_CONTRACT, ...MACHINE_CONTRACTS]
 
 /** §14.15d/§15.6/§15.8: the systools whose operation crosses the
- * Computer boundary — exactly those requiring the Computer capability;
- * the boundary and the capability are one fact, never two lists. */
+ * Computer boundary — between effect and result the effect is unknown,
+ * so their unfinished calls settle `indeterminate`, never repeat.
+ * Exactly those requiring the Computer capability: the boundary and the
+ * capability are one fact, never two lists; the held `sys_sign` stays
+ * out by law — it recomputes instead (§15 held contract). */
 export const BOUNDARY_TOOLS: ReadonlySet<string> = new Set(
   SYSTOOL_CONTRACTS.filter((c) => c.requires === COMPUTER_CAPABILITY).map((c) => c.name as string),
 )

@@ -33,13 +33,6 @@ type HeadReader = (name: HeadName) => HeadState | undefined
 
 const provenance = machineProvenance("terminalize")
 
-/** §14.15d/§15.6/§15.8: the systools whose operation crosses the
- * Computer boundary — between effect and result the effect is unknown,
- * so their unfinished calls settle `indeterminate`, never repeat. The
- * set derives from the contracts' own capability requirement (§19.6);
- * the held `sys_sign` stays out by law: it recomputes instead. */
-const BOUNDARY = BOUNDARY_TOOLS
-
 /**
  * The branch base (§14.11/§13.3): every Head branched from another
  * trajectory begins at machine-authored branch-setup pairs stamped with
@@ -63,7 +56,7 @@ const atBranchBase = (block: Block): boolean =>
  * commit only with its result, so re-execution repeats nothing.
  * Everything else ends through the terminal table below. */
 export const resumesAtRestart = (message: Extract<ReturnType<typeof decodeMessage>, { role: "tool_call" }>): boolean =>
-  message.targets !== null && message.targets["implementation"] === undefined && !BOUNDARY.has(message.tool)
+  message.targets !== null && message.targets["implementation"] === undefined && !BOUNDARY_TOOLS.has(message.tool)
 
 /**
  * The unfinished committed calls of one Head, emission order (§14.15):
@@ -151,7 +144,7 @@ export const terminalFor = (read: Reader, heads: HeadReader, call: Block, cause:
     // this sync boundary — the effect may have crossed (§11.13).
     return { payload: settle("indeterminate", cause), blocks: [], changes: [] }
   }
-  if (BOUNDARY.has(message.tool)) {
+  if (BOUNDARY_TOOLS.has(message.tool)) {
     return { payload: settle("indeterminate", cause), blocks: [], changes: [] }
   }
   return { payload: settle("cancelled", cause), blocks: [], changes: [] }

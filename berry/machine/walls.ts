@@ -1,5 +1,8 @@
+import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ModelEvent } from "../ports/model.ts"
+import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../ports/model.ts"
 
 /**
  * Two walls, two owners (§10.11). The configured deadline measures
@@ -15,6 +18,21 @@ export type Walls = Readonly<{ silenceMs: number; progressMs: number }>
  * them (§10.13) and imports them from here. */
 export const MODEL_TIMEOUT = "model_timeout"
 export const MODEL_NO_PROGRESS = "model_no_progress"
+
+/** §10.13: the class of a thrown pass. Everything that is not a gone
+ * head or a deterministic teaching is the wire's — transport failure or
+ * `model_timeout` — retried with a doubling delay, because no act of the
+ * window changes a dead wire. A provider's 4xx refusal of the request
+ * itself (`model_rejected`) is deterministic — a silent retry would end
+ * identically forever, as one did on a live glass. One home: the
+ * scheduler's rung and the callee driver's mirror (§14.11) consult the
+ * same answer. */
+export const isWireFault = (failure: Fault): boolean =>
+  failure.code !== HEAD_CLOSED &&
+  failure.code !== HEAD_UNKNOWN &&
+  failure.code !== MODEL_NO_PROGRESS &&
+  failure.code !== MODEL_MEDIA_UNSUPPORTED &&
+  failure.code !== MODEL_REJECTED
 
 export async function* wallEvents(events: AsyncIterable<ModelEvent>, walls: Walls, abort?: () => void): AsyncIterable<ModelEvent> {
   const iterator = events[Symbol.asyncIterator]()

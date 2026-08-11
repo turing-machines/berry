@@ -258,6 +258,21 @@ test("§15.9 a live tool store's ack states the projection fact and the wired bo
   assert.ok(isJsonObject(config) && isJsonObject(config["store"]) && config["store"]["projects"] === undefined)
 })
 
+test("§13.1/§15.9 the store ack's delivery claim follows the body's own verdict — never an unconditional stdin", () => {
+  const projectsOf = (body: BlockId): string => {
+    const descriptor = msg({ role: "assistant", parts: [{ kind: "json", value: { description: "d", body: body as string } }] }, [body])
+    const rendered = renderResult(read, okResult({ store: { key: "tools/probe", block: descriptor.id } }))
+    assert.ok(isJsonObject(rendered) && isJsonObject(rendered["store"]))
+    return String(rendered["store"]["projects"])
+  }
+  const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/usr/bin/env python3\nprint(1)" }] })
+  assert.ok(projectsOf(program.id).includes("stdin")) // a program body keeps the stdin contract
+  // the live drift: a prompt-bodied tool runs the Model callee (§13.1),
+  // and the old unconditional stdin claim lied over it
+  assert.ok(projectsOf(assistant.id).includes("callee's first message"))
+  assert.ok(projectsOf(blobBlock.id).includes("bytes decide")) // unread bytes stay undecided here
+})
+
 test("§15.9 a stdin ack names what actually flowed: the pinned source's nature rides beside the count", () => {
   const call = msg({
     role: "tool_call",

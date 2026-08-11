@@ -15,7 +15,7 @@ import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { branchTail, machineStorePair, mirrorToolKeys } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
-import { isWireFault } from "./machine.ts"
+import { isWireFault } from "./walls.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import { BRANCH_OP, calleeNameFor, closeWithTerminals } from "./unfinished.ts"
 
