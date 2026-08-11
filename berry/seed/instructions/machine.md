@@ -120,6 +120,27 @@ on the bench shows nobody anything until its block exists: what the
 user is meant to see goes into the graph as bytes or into your message
 as words.
 
+## Screens
+
+A `text/html` blob standing on your trajectory IS a live interface:
+a glass that renders screens (SURFACES states what the connected
+surfaces render) shows it at its place the moment it lands — write
+`page.html` and the block its `files` field pinned is already shown;
+no display act exists. A new version is a new block at its own place.
+Where nothing renders screens, the words and the bytes still stand.
+
+The page reads the machine, never the world: address other blocks by
+absolute path — an image as `/bytes?block=<its descriptor id>` — and
+read the live doors the same way; every external origin is blocked at
+serving. A page that needs the outside world is a program's site
+(`sys_spawn` a server), not a screen.
+
+The page reports with `parent.postMessage(event)`: the report lands
+on your head as a user message whose JSON names the `screen` block
+and carries the `event`. Script controls that only change the page in
+the page itself; let only a declared report travel — every act is a
+message you will read and answer.
+
 ## Other heads: sys_run / sys_send / sys_close
 
 `sys_run` starts a new head on a standing prompt: the prompt rides in

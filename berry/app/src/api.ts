@@ -61,6 +61,24 @@ export class BerryApi {
     return this.json("/interrupt", { method: "POST", body: JSON.stringify({ head }) })
   }
 
+  /** §12.2: a screen act — the page's report lands as one user message
+   * on the head whose surface shows the screen; the door scrubs and
+   * refuses whole, and a refusal surfaces its own teaching. */
+  async act(head: string, screen: string, event: JsonValue): Promise<void> {
+    const response = await fetch(`${this.serverUrl}/send`, { method: "POST", body: JSON.stringify({ head, screen, event }) })
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as JsonValue | null
+      throw new Error(faultText(body, `/send -> ${response.status}`))
+    }
+  }
+
+  /** §10.8: the surface's own statement of what it is and can render —
+   * a runtime register the machine forgets on restart, so the surface
+   * re-announces whenever its connection stands. */
+  async announce(surface: string, statement: string): Promise<void> {
+    await fetch(`${this.serverUrl}/surface`, { method: "POST", body: JSON.stringify({ surface, statement }) })
+  }
+
   /**
    * §5.9/§11.14: attachment bytes land blob-first, unreferenced until a
    * send references them — so the upload is safe to retry: the same

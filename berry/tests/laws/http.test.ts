@@ -83,6 +83,12 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     assert.equal(served.status, 200)
     assert.equal(served.headers.get("content-type"), "text/html") // §11.7: the declared type, never sniffed
     assert.ok((served.headers.get("cache-control") ?? "").includes("immutable")) // the address is the content hash
+    // §12.5: a screen reads the machine, never the world — html rides
+    // the one fixed wall, so no external origin is reachable from
+    // inside the frame while the machine's own doors stay open.
+    const wall = served.headers.get("content-security-policy") ?? ""
+    assert.ok(wall.includes("default-src 'none'"))
+    assert.ok(wall.includes("connect-src 'self'"))
     assert.deepEqual(new Uint8Array(await served.arrayBuffer()), raw)
 
     // a Range request answers the slice — media surfaces seek without refetching

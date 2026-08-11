@@ -15,6 +15,7 @@ import { useBerry } from "./use-berry"
 import { Composer } from "./composer"
 import { activityLabel, BubbleView, CardView, HeadChipView, ProgressLine, TransientBubble } from "./rows"
 import { AttachmentViewer, entriesOfStaged, entriesOfViews, type GalleryEntry } from "./attachments"
+import { ScreenFrame } from "./screen"
 
 /**
  * THE ONE HEAD SURFACE: what any head is on the glass — its record as
@@ -144,6 +145,11 @@ export const HeadSurface = ({
               if (item.kind === "head") {
                 return <HeadChipView key={item.id} item={item} open={openHeads.has(item.head)} onToggle={() => onToggleHead(item.head)} />
               }
+              // §12.4: showing is landing — the frame stands where the
+              // result settled; its acts return to this head (§12.2).
+              if (item.kind === "screen") {
+                return <ScreenFrame key={item.id} uri={bytesUrl(item.block)} title={item.name} onAct={(event) => void berry.act(item.block, event)} />
+              }
               return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(closureUrl([item.id]))} />
             })}
             {berry.pending.map((input) => {
@@ -180,6 +186,7 @@ export const HeadSurface = ({
           index={viewer.index}
           onClose={() => setViewer(undefined)}
           onIndex={(index) => setViewer({ entries: viewer.entries, index })}
+          onScreenAct={(block, event) => void berry.act(block, event)}
         />
       )}
     </View>

@@ -13,7 +13,9 @@ import {
   View,
 } from "react-native"
 
-import type { AttachmentView, ClosureRootView } from "./feed"
+import type { JsonValue } from "./api"
+import { isScreenType, type AttachmentView, type ClosureRootView } from "./feed"
+import { ScreenFrame } from "./screen"
 
 /**
  * THE ONE attachment surface (§3.6): every place attachments appear — a
@@ -24,7 +26,7 @@ import type { AttachmentView, ClosureRootView } from "./feed"
  */
 
 export type GalleryEntry =
-  | Readonly<{ kind: "image" | "video" | "audio" | "file"; key: string; name: string; meta: string; uri?: string; open?: string }>
+  | Readonly<{ kind: "image" | "video" | "audio" | "file" | "screen"; key: string; name: string; meta: string; uri?: string; open?: string; block?: string }>
   | Readonly<{
       kind: "closure"
       key: string
@@ -51,8 +53,8 @@ export type StagedAttachment = Readonly<{
   file?: unknown
 }>
 
-export const mediaKindOf = (mediaType: string): "image" | "video" | "audio" | "file" =>
-  mediaType.startsWith("image/") ? "image" : mediaType.startsWith("video/") ? "video" : mediaType.startsWith("audio/") ? "audio" : "file"
+export const mediaKindOf = (mediaType: string): "image" | "video" | "audio" | "file" | "screen" =>
+  isScreenType(mediaType) ? "screen" : mediaType.startsWith("image/") ? "image" : mediaType.startsWith("video/") ? "video" : mediaType.startsWith("audio/") ? "audio" : "file"
 
 export const formatSize = (size: number): string => {
   if (size < 1024) return `${size} B`
@@ -89,6 +91,7 @@ export const entriesOfViews = (
           meta: `${formatSize(view.size)} · ${view.mediaType}`,
           uri: bytesUrl(view.block),
           open: bytesUrl(view.block),
+          block: view.block,
         },
   )
 
@@ -119,6 +122,7 @@ const TILE_ICON: Record<Exclude<GalleryEntry["kind"], "image">, keyof typeof Ion
   audio: "musical-notes",
   file: "document-text-outline",
   closure: "cube-outline",
+  screen: "globe-outline",
 }
 
 /** One tile body — the same visual in the feed gallery, the composer
@@ -282,7 +286,7 @@ const ClosureDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "closur
   </ScrollView>
 )
 
-const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | "video" | "audio" | "file" }> }) => (
+const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | "video" | "audio" | "file" | "screen" }> }) => (
   <View style={styles.fileDetail}>
     <Ionicons name={entry.kind === "image" ? "image-outline" : TILE_ICON[entry.kind]} size={52} color="#98a0ac" />
     <Text style={styles.fileDetailName} numberOfLines={2}>
@@ -298,7 +302,7 @@ const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | 
   </View>
 )
 
-const ViewerBody = ({ entry }: { entry: GalleryEntry }) => {
+const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?: (block: string, event: JsonValue) => void }) => {
   const [broken, setBroken] = useState(false)
   if (entry.kind === "closure") return <ClosureDetail entry={entry} />
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
@@ -308,6 +312,16 @@ const ViewerBody = ({ entry }: { entry: GalleryEntry }) => {
     return (
       <View style={styles.domMedia}>
         <DomMedia tag={entry.kind} uri={entry.uri} />
+      </View>
+    )
+  }
+  // §12.4: an attached screen is live in the viewer too — the same one
+  // frame, its acts returning through the same seam (§12.2).
+  if (entry.kind === "screen" && entry.uri !== undefined && Platform.OS === "web") {
+    const block = entry.block
+    return (
+      <View style={styles.viewerScreen}>
+        <ScreenFrame uri={entry.uri} title={entry.name} onAct={block === undefined || onScreenAct === undefined ? undefined : (event) => onScreenAct(block, event)} />
       </View>
     )
   }
@@ -325,11 +339,13 @@ export const AttachmentViewer = ({
   index,
   onClose,
   onIndex,
+  onScreenAct,
 }: {
   entries: readonly GalleryEntry[]
   index: number
   onClose: () => void
   onIndex: (index: number) => void
+  onScreenAct?: (block: string, event: JsonValue) => void
 }) => {
   useEffect(() => {
     const doc = (globalThis as { document?: Document }).document
@@ -367,7 +383,7 @@ export const AttachmentViewer = ({
           </Pressable>
         </View>
         <View style={styles.viewerBody}>
-          <ViewerBody entry={entry} />
+          <ViewerBody entry={entry} onScreenAct={onScreenAct} />
         </View>
         {entries.length > 1 && (
           <View style={styles.viewerFooter}>
@@ -438,6 +454,7 @@ const styles = StyleSheet.create({
   viewerActionDisabled: { opacity: 0.3 },
   viewerBody: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   viewerImage: { width: "100%", height: "100%" },
+  viewerScreen: { width: "100%", maxWidth: 900, alignSelf: "center" },
   domMedia: { width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
   viewerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 12 },
   viewerCount: { color: "#98a0ac", fontSize: 13, fontVariant: ["tabular-nums"] },

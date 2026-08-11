@@ -862,6 +862,17 @@ are not one shared execution abstraction.
     write refuses a foreign provider, naming the admitted ones; it can
     mint no credentials, provider access or spending authority. The
     adapter owns authentication, wire format and quirks; they stop there.
+19. Provider state is transmission, never truth. An adapter may
+    exploit provider-side caching or session reuse only where the
+    pass still receives exactly the composed ModelContext — the same
+    derivation from the record alone (§16.7), delivered cheaper.
+    Provider-held memory, retrieval or session content that
+    composition did not derive is a second truth: no adapter requests
+    it, and a capability reachable only through it is unsupported —
+    stated as visible degradation (§10.5), never silently adopted.
+    The continuation carry (§10.15) is the one exception and the
+    template: opaque provider state rides only keyed to the machine's
+    own blocks, bounded, ephemeral, with lawful absence.
 
 ### The HTTP door
 
@@ -879,7 +890,8 @@ map faults to statuses. The door list is law, not accretion.
    landing's attachments render without a second trip; `GET /block`
    serves one stored envelope; `GET /bytes` serves a blob descriptor's
    bytes under its declared media type — immutable-cacheable,
-   Range-seekable, wearing the provenance name; `GET /closure` serves a
+   Range-seekable, wearing the provenance name, `text/html` walled by
+   the §12.5 policy; `GET /closure` serves a
    bundle (§5.6); `GET /heads` lists HeadStates; `GET /activity`
    answers one Head's register; `GET /events` streams every notice as
    SSE — each derived from a register write (§10.7), never a second
@@ -1123,6 +1135,23 @@ A generated interface is content, not a machine concept.
 3. Core and Machine gain no UI entity. The whole contract is a media
    type on egress and a message shape on ingress; the machine stores no
    catalog and no component vocabulary (§10.8).
+4. Showing is landing: a `text/html` blob minted on the visible
+   trajectory renders live at its place — the road that minted it (a
+   tool's `files` field, a media event, an import) is irrelevant, and
+   no display act or screen tool exists. Identity is the block; a
+   revision is a new block at its own place; a name is a store entry,
+   and what a named screen shows follows the fold.
+5. A screen reads the machine, never the world: byte egress serves
+   `text/html` under one fixed content security policy granting
+   same-origin reads and inline assets only — the machine's own doors
+   are the page's whole reachable world, and every external origin is
+   refused inside the frame. A page that needs the world is a
+   program's site (§11), not a screen.
+6. Local interaction is the page's business; only a declared report
+   travels as an act — and an act is input (§7.2: no adapter
+   synthesizes a call), so the Model is a screen's only logic. A
+   screen whose interactions must bypass the Model is a program's
+   site with its own backend.
 
 ## 13 Execution
 
@@ -1687,6 +1716,16 @@ the environment, not defects to instruct away.
    what it dropped. Both state what they did — an invisible truncation
    is the same lie as a silent empty success — and neither eats a
    fault's teaching.
+6. The reader tracks the distribution both ways. A charitable
+   reading, a wire absorber (§10.17) and an ack wording are
+   distribution-tracking data: admitted by a transcript witness that
+   names its emitting model, retired by the same loop — when no
+   composed model's distribution produces the witnessed shape, the
+   reading and its regression eval are deleted whole. A reading
+   consumed at projection heals standing records and retires only
+   with them. The reader is minimal at every moment: its size follows
+   the live distribution, never the union of every distribution it
+   has ever met.
 
 ### Eval loop
 

@@ -113,6 +113,11 @@ export type SendAttachment = Readonly<{ blob: string; mediaType: string; size: n
 
 export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAttachment[] }>
 
+/** POST /send — a screen act (§12.2): the page's report returning
+ * through ordinary ingress as one user message with one JSON part.
+ * `screen` names the source block; `event` carries the report whole. */
+export type ScreenAct = Readonly<{ screen: string; event: JsonValue }>
+
 /** POST /send 202. */
 export type SendAnswer = Readonly<{ block: string; head: string }>
 

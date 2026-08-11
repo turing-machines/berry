@@ -198,6 +198,13 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
   }
 }
 
+/** §12.5: the screen wall — html byte egress grants same-origin reads
+ * and inline assets only, so a page's whole reachable world is the
+ * machine's own doors; every external origin is refused inside the
+ * frame. */
+const SCREEN_CSP =
+  "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'"
+
 const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
   const url = new URL(req.url ?? "/", "http://localhost")
   const route = `${req.method} ${url.pathname}`
@@ -279,6 +286,11 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       "content-type": record.mediaType,
       "cache-control": "public, max-age=31536000, immutable",
       "accept-ranges": "bytes",
+      // §12.5: a screen reads the machine, never the world — html
+      // serves under the one fixed wall, applied by media type: a
+      // screen is not a marked kind, it IS the type (§12.1), so an
+      // imported page is walled exactly like a written one.
+      ...(record.mediaType === "text/html" || record.mediaType.startsWith("text/html;") ? { "content-security-policy": SCREEN_CSP } : {}),
       ...(name === undefined || name.length === 0 ? {} : { "content-disposition": contentDisposition(name) }),
     }
     const range = typeof req.headers.range === "string" ? /^bytes=(\d*)-(\d*)$/.exec(req.headers.range) : null

@@ -26,6 +26,10 @@ export type FeedItem =
    * where the spawn happened, chronological in the spawner's feed, and
    * the surface it opens is the same one component every head uses. */
   | Readonly<{ kind: "head"; id: string; head: string }>
+  /** §12.4: showing is landing — a text/html blob minted on the visible
+   * chain renders live at its place; `block` is the descriptor the
+   * frame loads and acts against, `name` the path the bytes wore. */
+  | Readonly<{ kind: "screen"; id: string; block: string; name: string }>
 
 const CLIP = 600
 /** The record is the truth: a card carries its FULL text and the view
@@ -193,6 +197,34 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
   return card(id, target.type, target.payload, "info")
 }
 
+/** §12.1: the one screen predicate — a screen is not a marked kind, it
+ * IS the media type. */
+export const isScreenType = (mediaType: string): boolean => mediaType === "text/html" || mediaType.startsWith("text/html;")
+
+/** §12.4: showing is landing — a successful result whose `files` field
+ * pinned text/html bytes yields a live screen at the result's place.
+ * The road is the field, not the tool: write_file, edit_file and any
+ * files-framed tool all land here. */
+const screensOf = (
+  resultId: string,
+  payload: { readonly [key: string]: JsonValue },
+  referenced: RecordPage["referenced"],
+): readonly Extract<FeedItem, { kind: "screen" }>[] => {
+  if (payload["status"] !== "ok") return []
+  const files = payload["files"]
+  if (!isObject(files)) return []
+  const screens: Extract<FeedItem, { kind: "screen" }>[] = []
+  for (const [path, id] of Object.entries(files)) {
+    if (typeof id !== "string") continue
+    const target = referenced[id]
+    if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
+    const mediaType = target.payload["mediaType"]
+    if (typeof mediaType !== "string" || !isScreenType(mediaType)) continue
+    screens.push({ kind: "screen", id: `${resultId}·${path}`, block: id, name: path })
+  }
+  return screens
+}
+
 /** A non-success shows everything it holds: the fault's code and detail,
  * and every diagnostic part's own text — a card that hides the evidence
  * sends the reader to the raw record for what the result already carries. */
@@ -287,9 +319,12 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     if (role === "tool_result") {
       const call = typeof block.payload["call"] === "string" ? block.payload["call"] : ""
       const summary = resultSummary(block.payload, page.referenced)
+      // §12.4: showing is landing — html the result's files field
+      // pinned stands as a live frame right after the settled card.
+      const screens = screensOf(block.id, block.payload, page.referenced)
       const open = cards.get(call)
       if (open === undefined) {
-        items.push(textCard(block.id, "result", summary.line, summary.tone))
+        items.push(textCard(block.id, "result", summary.line, summary.tone), ...screens)
         continue
       }
       // §13.3: a sys_run that answered with a head folds into that
@@ -306,6 +341,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
         tone: summary.tone,
       }
       if (open.shown) items[open.at] = settledCard
+      items.push(...screens)
       continue
     }
 

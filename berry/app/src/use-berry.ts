@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Platform } from "react-native"
 
-import { BerryApi, subscribeNotices, type Activity, type RecordPage, type SendAttachment, type UploadAnswer } from "./api"
+import { BerryApi, subscribeNotices, type Activity, type JsonValue, type RecordPage, type SendAttachment, type UploadAnswer } from "./api"
 import { buildFeed, type FeedItem } from "./feed"
 import type { StagedAttachment } from "./attachments"
+import { SCREEN_STATEMENT } from "./screen"
 
 /**
  * The one stateful seam between the machine and the view. The machine is
@@ -13,6 +15,13 @@ import type { StagedAttachment } from "./attachments"
  * never changes.
  */
 const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningTokens: 0, callTokens: 0, usage: null, fault: null, retryDelayMs: null }
+
+/** §10.8: the glass's own statement — composed beside the renderers it
+ * promises (screen.tsx owns the screen half), so promise and switch
+ * cannot drift. */
+const GLASS_STATEMENT = `berry glass (${Platform.OS}): renders the record as a chat feed with tool cards and head chips; images inline; ${
+  Platform.OS === "web" ? "video and audio play in place" : "video and audio open externally"
+}; files and closure bundles as tiles; ${SCREEN_STATEMENT}`
 
 export type PendingInput = Readonly<{ id: string; text: string; attachments: readonly StagedAttachment[] }>
 
@@ -134,6 +143,28 @@ export const useBerry = (serverUrl: string, head = "main") => {
     [api, head, refresh],
   )
 
+  // §10.8: announce whenever the connection stands — the register
+  // forgets on restart and the re-announce re-arms it; the same
+  // statement from every head's instance overwrites one key.
+  useEffect(() => {
+    if (!online) return
+    void api.announce("glass", GLASS_STATEMENT).catch(() => {})
+  }, [online, api])
+
+  // §12.2: a screen's report returns as this head's input — the frame
+  // wraps the page's message, this seam addresses the head.
+  const act = useCallback(
+    async (screen: string, event: JsonValue): Promise<void> => {
+      try {
+        await api.act(head, screen, event)
+        void refresh()
+      } catch (cause) {
+        setNotice(cause instanceof Error ? cause.message : String(cause))
+      }
+    },
+    [api, head, refresh],
+  )
+
   const stop = useCallback(async () => {
     setStopping(true)
     try {
@@ -172,6 +203,7 @@ export const useBerry = (serverUrl: string, head = "main") => {
     items,
     pending,
     send,
+    act,
     stop,
     stopping,
     upload,
