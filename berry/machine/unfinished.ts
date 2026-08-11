@@ -184,7 +184,8 @@ export const terminalChain = (
  * machinery), pinned and loadable — a spawned computation's death is
  * never silent to its launcher, mirroring the delivered process
  * terminal (§11.13). The note IS the link: clearing it is unlink, and
- * a Head without one — a peer, a callee — delivers nothing (a callee
+ * a note naming no spawner delivers nothing — a peer holds none, and a
+ * callee's §14.11 law note deliberately omits the field (a callee
  * returns by the §14.11 merge, never twice). No parent field, no exit
  * value: the link is standing data, the return value is the
  * trajectory's own last block.

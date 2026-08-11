@@ -9,7 +9,7 @@ import type { HeadName, ToolName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder, PREFIX_HEAD_KEY } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
@@ -179,7 +179,37 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
   for (const key of mirrorToolKeys(callerStore, deps.read, deps.implementation)) {
     store({ key, value: null }, {}, { key, block: null })
   }
-  const tail = branchTail(tip, deps.implementation)
+  // §14.11 stated at the point of use — the callee's own completion law,
+  // through the same note mechanism as the §13.3 spawn note: a live
+  // callee holding every inherited tool answered its research assignment
+  // with a prose plan, and the machine lawfully returned the plan as the
+  // whole answer — the law that governed its termination was invisible
+  // to the very head it governed. The note names NO spawner, so the
+  // closure delivers nothing (§6.7): a callee returns by the merge,
+  // never twice.
+  const tail = branchTail(tip, deps.implementation, ({ store: storeNote, mint }) => {
+    const note = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: {
+        role: "system",
+        parts: [
+          {
+            kind: "json",
+            value: {
+              head: calleeNameFor(deps.call.id) as string,
+              answering: "one tool call from the head that invoked this one",
+              ending:
+                "a pass WITH tool calls continues this head's work; the first message with NO calls is the COMPLETE answer — it settles the caller's call and closes this head. Do the assigned work through tool calls first: a plan alone returns as the whole answer",
+            },
+          },
+        ],
+      },
+      provenance: machineProvenance(BRANCH_OP),
+      parents: [],
+    })
+    mint(note)
+    storeNote({ key: PREFIX_HEAD_KEY, value: note.id }, { block: note.id }, { key: PREFIX_HEAD_KEY, block: note.id })
+  })
   blocks.push(...tail.blocks)
   const input = BlockClass.create({
     type: MESSAGE_TYPE,

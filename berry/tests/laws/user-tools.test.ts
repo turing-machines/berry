@@ -10,6 +10,7 @@ import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
 import { foldStoreView } from "../../core/store.ts"
 import { runUserTool } from "../../machine/user-tools.ts"
+import { closureDelivery } from "../../machine/unfinished.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
@@ -150,6 +151,34 @@ test("§14.11 callee isolation: prefix/* and the invoked tool clear; non-Prefix 
   assert.equal(store.get(storeKeyFrom("prefix/task")), undefined) // inherited prefix cleared
   assert.equal(store.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
   assert.ok(store.get(storeKeyFrom("memory/mark")) !== undefined) // non-Prefix state remains
+})
+
+test("§14.11 the callee setup states the completion law at the point of use — the note names no spawner, so the closure delivers nothing", async () => {
+  // the live record: a callee holding every inherited tool answered its
+  // research assignment with a prose plan, and the machine lawfully
+  // returned the plan as the whole answer — the law that governed its
+  // termination was invisible to the very head it governed
+  const { records, step, enqueueUser, calleeHead } = await rig(
+    prompt,
+    [call(0, "echo", { word: "hi" }), end],
+    [text("echo: hi"), end],
+  )
+  await enqueueUser("use echo")
+  await step.run(main)
+  const callee = await calleeHead()
+  assert.ok(callee !== undefined)
+  const at = await records.snapshot()
+  const store = foldStoreView((id) => at.block(id), callee.tip)
+  const entry = store.get(storeKeyFrom("prefix/head"))
+  assert.ok(entry !== undefined, "the callee law stands where the model looks")
+  const note = at.block(entry.block)
+  assert.ok(note !== undefined)
+  const decoded = decodeMessage(note.payload)
+  assert.ok(decoded.role === "system" && decoded.parts[0]?.kind === "json" && isJsonObject(decoded.parts[0].value))
+  const value = decoded.parts[0].value
+  assert.ok(String(value["ending"]).includes("COMPLETE answer"))
+  assert.equal(value["spawner"], undefined) // §6.7: the link half stays empty by construction
+  assert.equal(closureDelivery((id) => at.block(id), (n) => at.head(n), callee.name, callee.tip, store), undefined)
 })
 
 test("§14.11 the input lands as one user message with one JSON part", async () => {

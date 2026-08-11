@@ -399,8 +399,9 @@ type HeadState = Readonly<{
    stood before the closing machinery, pinned and loadable — so a
    spawned computation's death is never silent to its launcher,
    mirroring the delivered process terminal (§11.13). The note IS the
-   link: clearing it is unlink; a Head without one — a peer, a callee
-   — delivers nothing, because a callee returns by the §14.11 merge
+   link: clearing it is unlink; a note naming no spawner — a peer holds
+   none, a callee's §14.11 law note deliberately omits the field —
+   delivers nothing, because a callee returns by the §14.11 merge
    and never twice. There is no parent field and no exit value: the
    link is standing data, the return value is the trajectory's own
    last block.
@@ -1210,7 +1211,15 @@ type ToolEntry =
     the pinned implementation as `prefix/entry`, clear inherited
     `prefix/*` and every MIRROR tool — §13.3: a branch never inherits a
     tool whose implementation is its own entry; the invoked name is the
-    special case and an alias twin clears with it — and set `window/after`
+    special case and an alias twin clears with it — land a `prefix/head`
+    note stating the callee's own completion law at the point of use (a
+    pass with calls continues, the first message without calls is the
+    complete answer; the note names NO spawner, so the closure delivers
+    nothing, §6.7 — a live callee holding every inherited tool answered
+    its research assignment with a prose plan, and the machine lawfully
+    returned the plan as the whole answer, because the law that governed
+    its termination was invisible to the very head it governed) — and
+    set `window/after`
     past the setup — the implementation is the callee's complete
     standing prompt, while non-Prefix state and other tools remain for
     intentional nested calls. The first settled pass producing an
