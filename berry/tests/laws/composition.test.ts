@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { JsonValue } from "../../core/json.ts"
@@ -255,4 +255,17 @@ test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never 
   } finally {
     await cleanup()
   }
+})
+
+test("§17 eval-loop: a missing instruction lands in boot content — the seed teaches at the exact point of failure", async () => {
+  // three live hunts across lines: main read output.json and
+  // search_serper.py off the filesystem for store entities, and spawned
+  // workers slept mid-assignment while their spawners waited on nothing
+  const seed = new URL("../../seed/", import.meta.url).pathname
+  const readTool = await readFile(join(seed, "tools", "read_file", "main"), "utf8")
+  assert.ok(readTool.includes("sys_load"), "a filesystem miss names the store road")
+  const editTool = await readFile(join(seed, "tools", "edit_file", "main"), "utf8")
+  assert.ok(editTool.includes("sys_load"), "an edit miss names load-then-re-store")
+  const machineMd = await readFile(join(seed, "instructions", "machine.md"), "utf8")
+  assert.ok(machineMd.includes("nothing wakes it by itself"), "the spawner learns that a wordy worker sleeps until driven")
 })

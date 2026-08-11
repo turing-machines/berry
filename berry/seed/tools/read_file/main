@@ -8,7 +8,7 @@ let bytes
 try {
   bytes = await fs.readFile(file)
 } catch (error) {
-  if (error?.code === 'ENOENT') fail(`file does not exist${await nearestFiles(input.file)}`)
+  if (error?.code === 'ENOENT') fail(`file does not exist${await nearestFiles(input.file)}; the workspace holds only files programs wrote — a tool or store entry is not a file: sys_load its key or block id`)
   fail(String(error?.message ?? error))
 }
 // A NUL byte in the head is not text: showing mojibake as content teaches

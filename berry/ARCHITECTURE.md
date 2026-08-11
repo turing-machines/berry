@@ -952,9 +952,14 @@ interface ProcessBridge {
    once before exit, and can call neither Machine nor a store. Without a
    bridge, raw events take the opaque blob path.
 7. Machine turns each decoded unit into a `process` block: text and JSON
-   inline; binary, oversized or undecoded bytes blob-first with the
-   descriptor committed immediately before the referencing block in the
-   same transaction. Byte artifacts wear the media type their launch
+   inline under a composition-fixed inline ceiling — inline text is
+   context material, larger text is bytes; binary, oversized or
+   undecoded bytes blob-first with the descriptor committed immediately
+   before the referencing block in the same transaction. Content
+   addressing then collapses identical oversized output into one blob
+   across records — §17 Priors 5 at the byte plane: a failing program
+   re-run four times flooded a live record with four inline copies of
+   one 39 KB error page. Byte artifacts wear the media type their launch
    boundary declared — `stream` selects the process stream bearing the
    typed bytes, `mediaType` states the type, `mediaTypeFrom` names the
    call-input field whose string value supplies it, and `files`/`tree`

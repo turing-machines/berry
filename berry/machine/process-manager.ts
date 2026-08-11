@@ -19,12 +19,18 @@ import { redactJson, SILENT } from "../ports/log.ts"
 
 const utf8 = new TextEncoder()
 
-/** §11.7: text and JSON stay inline only while the encoded part leaves
- * the process record room under the codec's block bound — the headroom
- * covers the record envelope around the part; a larger payload is
- * oversized bytes and goes blob-first like any other. */
+/** §11.7: the hard room under the codec's block bound — the headroom
+ * covers the record envelope around the part; no inline part may cross
+ * it whatever composition says. */
 const INLINE_FRAME_HEADROOM_BYTES = 8 * 1024
 const MAX_INLINE_FRAME_BYTES = CODEC.maxEncodedBlockBytes - INLINE_FRAME_HEADROOM_BYTES
+
+/** §11.7: the default inline ceiling — inline text is context material,
+ * larger text is bytes and goes blob-first, where content addressing
+ * collapses identical output into one blob across records (§17 Priors 5
+ * at the byte plane: a failing program re-run four times flooded a live
+ * record with four inline copies of one 39 KB error page). */
+export const DEFAULT_INLINE_FRAME_BYTES = 8 * 1024
 
 export type ProcessManagerParts = Readonly<{
   records: RecordStore
@@ -36,6 +42,10 @@ export type ProcessManagerParts = Readonly<{
   bridge?: (kind: "line" | "file") => ProcessBridge
   /** §11.4 stop grace, composition-fixed. */
   graceMs?: number
+  /** §11.7: the composition inline ceiling for text and JSON frames;
+   * absent, the default holds — the codec block bound stays the hard
+   * cap either way. */
+  inlineFrameBytes?: number
   /** §7.5: an idle target becomes runnable when delivery lands. */
   wake?: (head: HeadName) => void
   /** §18.3: the `machine.process` channel — launch, detach, exit;
@@ -309,18 +319,21 @@ export class ProcessManager {
     // never a block — text, JSON and bytes each pass the composition
     // redactor, and the evidence mark says exactly what flowed. A live
     // machine printed `env` and its search key became immutable.
+    // §11.7: inline text is context material; text over the composition
+    // ceiling is bytes — blob-first, so identical output collapses into
+    // one blob across records instead of re-recording inline, and no
+    // frame ever dies at the block bound and marks a live session lost.
+    const ceiling = Math.min(this.parts.inlineFrameBytes ?? DEFAULT_INLINE_FRAME_BYTES, MAX_INLINE_FRAME_BYTES)
     if (frame.part.kind === "text") {
       const text = this.redactText(frame.part.text)
       const part: JsonValue = { kind: "text", text }
-      // §11.7: oversized text is oversized bytes — blob-first, never a
-      // frame that dies at the block bound and marks a live session lost.
-      if (CODEC.bytes(part).byteLength <= MAX_INLINE_FRAME_BYTES) return { part }
+      if (CODEC.bytes(part).byteLength <= ceiling) return { part }
       return this.blobPart(utf8.encode(text), "text/plain")
     }
     if (frame.part.kind === "json") {
       const value = redactJson(this.parts.redact, frame.part.value)
       const part: JsonValue = { kind: "json", value }
-      if (CODEC.bytes(part).byteLength <= MAX_INLINE_FRAME_BYTES) return { part }
+      if (CODEC.bytes(part).byteLength <= ceiling) return { part }
       return this.blobPart(CODEC.bytes(value), "application/json")
     }
     const bytes = this.parts.redact === undefined || this.parts.redact.empty ? frame.part.bytes : this.parts.redact.bytes(frame.part.bytes)

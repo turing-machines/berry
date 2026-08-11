@@ -169,6 +169,12 @@ spawner, so a one-shot job reports by dying, exactly as a process
 reports through its exit record. Stay open only to keep serving;
 clearing `prefix/head` unlinks, and the closure then tells nobody.
 
+A spawned head that answers in words without a call goes to SLEEP: it
+owes nothing, and nothing wakes it by itself. Driving is the spawner's
+duty — a sleeping worker keeps all its context, so `sys_send` the next
+input to continue it, or `sys_close` it to collect its last word.
+Never wait on a head you are not driving.
+
 ## Composition is the point
 
 The primitives compose; the shapes below are structural, not a catalog —

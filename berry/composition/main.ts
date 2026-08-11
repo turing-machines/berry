@@ -72,8 +72,9 @@ export const run = async (): Promise<void> => {
     mediaBudgetBytes: 20 * 1024 * 1024, // §10.5: one materialized media unit's ceiling
     baseDelayMs: 1000, // §10.13: the failure ladder's base silent delay
     graceMs: 2000, // §11.4: the stop sequence's grace before escalation
+    inlineFrameBytes: 8 * 1024, // §11.7: inline process text is context material; larger is bytes, blob-first
   }
-  const { graceMs, ...machineLimits } = limits
+  const { graceMs, inlineFrameBytes, ...machineLimits } = limits
 
   // §11.3: the host Computer operates inside a configured workspace;
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
@@ -84,6 +85,7 @@ export const run = async (): Promise<void> => {
     computer: new HostComputer({ workspace: join(dir, ".berry", "workspace") }), // everything machine-lived stays under .berry
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs,
+    inlineFrameBytes,
     wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block

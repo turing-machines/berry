@@ -259,6 +259,28 @@ test("§6.7/§14.12 delivery to a closed head lands as unattached evidence and a
   )
 })
 
+test("§11.7 the inline ceiling: text over it is bytes, and identical output collapses into one blob across records", async () => {
+  // the live record: a failing program re-run four times recorded four
+  // inline copies of one 39 KB error page — over the ceiling the bytes
+  // go blob-first, and content addressing meters the repetition
+  const { records, computer, manager, call, queue, until } = await rig({ bridge: true })
+  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  const page = "e".repeat(10_000) // over the 8 KiB default, far under the codec bound
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode(`${page}\n`) })
+  computer.process.emit({ kind: "stderr", bytes: utf8.encode(`${page}\n`) })
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  await until(async () => (await queue()).length === 3)
+  const landed = await queue()
+  const partOf = async (id: BlockId): Promise<string> => {
+    const payload = await payloadOf(records, id)
+    assert.ok(isJsonObject(payload) && isJsonObject(payload["part"]) && payload["part"]["kind"] === "block")
+    return payload["part"]["block"] as string
+  }
+  const viaStdout = await partOf(landed[0] as BlockId)
+  const viaStderr = await partOf(landed[1] as BlockId)
+  assert.equal(viaStdout, viaStderr, "two records, one descriptor — §17 Priors 5 at the byte plane")
+})
+
 test("§11.7 an oversized text frame lands blob-first and the session stays healthy", async () => {
   const { records, blobs, computer, manager, call, queue, until } = await rig({ bridge: true })
   await manager.launch(main, call.id, utf8.encode("#!x"), [])
