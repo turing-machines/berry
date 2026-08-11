@@ -129,7 +129,10 @@ export class ProcessSession {
     return this.terminalDurable
   }
 
-  private terminalWithin(ms: number): Promise<boolean> {
+  /** §11.5: the launch watch's one question — settled within the window?
+   * Resolution rides `terminalDurable`, so a true answer means the
+   * terminal record and its delivery are already durable. */
+  terminalWithin(ms: number): Promise<boolean> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), ms)
       void this.terminalDurable.then(() => {

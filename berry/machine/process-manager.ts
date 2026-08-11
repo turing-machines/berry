@@ -11,7 +11,7 @@ import { Head } from "./head.ts"
 import { commitWithFenceRetry } from "./fence.ts"
 import { ProcessSession } from "./process-session.ts"
 import type { SessionDelivery, SessionTerminal } from "./process-session.ts"
-import type { Computer, Process, ProcessBridge, ProcessFrame } from "../ports/computer.ts"
+import type { Computer, Process, ProcessBridge, ProcessFrame, Program, ProgramHome } from "../ports/computer.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log, Redactor } from "../ports/log.ts"
@@ -42,6 +42,10 @@ export type ProcessManagerParts = Readonly<{
   bridge?: (kind: "line" | "file") => ProcessBridge
   /** §11.4 stop grace, composition-fixed. */
   graceMs?: number
+  /** §11.5: the launch watch, composition-fixed — the spawn ack settles
+   * only after this window or the terminal, whichever is first, so a
+   * launch death lands its exit and output before the call settles. */
+  launchWindowMs?: number
   /** §11.7: the composition inline ceiling for text and JSON frames;
    * absent, the default holds — the codec block bound stays the hard
    * cap either way. */
@@ -142,11 +146,17 @@ export class ProcessManager {
   }
 
   /** §11.1-2: the id is minted before the process starts; an adapter
-   * never associates one id with two processes. */
-  async launch(head: HeadName, call: BlockId, program: Bytes, args: readonly string[]): Promise<ProcessId> {
+   * never associates one id with two processes. §11.5: alive is a fact,
+   * not a hope — the ack waits out the launch watch, so a program that
+   * dies at launch has its exit and output durable and enqueued before
+   * the call settles: the same view that says ok shows the death. A live
+   * machine narrated "успешно запущен" over a corpse in the gap. */
+  async launch(head: HeadName, call: BlockId, program: Program, args: readonly string[]): Promise<ProcessId> {
     const id = processIdFor(head, call)
-    const process = await this.spawn(id, program, args)
-    this.open(id, process, "line", (delivery) => this.deliver(head, call, id, delivery))
+    const process = await this.spawn(id, program, args, "bench") // §11.3: a spawned program is the model's, on the model's bench
+    const session = this.open(id, process, "line", (delivery) => this.deliver(head, call, id, delivery))
+    const window = this.parts.launchWindowMs ?? 0
+    if (window > 0) await session.terminalWithin(window)
     return id
   }
 
@@ -156,11 +166,11 @@ export class ProcessManager {
   async launchBounded(
     head: HeadName,
     call: BlockId,
-    program: Bytes,
+    program: Program,
     boundary?: LaunchBoundary,
   ): Promise<BoundedRun> {
     const id = processIdFor(head, call)
-    const process = await this.spawn(id, program, [])
+    const process = await this.spawn(id, program, [], "isolated") // §11.3: a tool body is the machine's hands
     let detached = false
     let inFlight: Promise<void> = Promise.resolve()
     const units: BoundedUnit[] = []
@@ -207,6 +217,12 @@ export class ProcessManager {
     return session.write(bytes, signal)
   }
 
+  /** §15.6: the declared end — idempotent; a session already gone means
+   * the pipe is already closed by death, which is not an error. */
+  async closeStdin(id: ProcessId): Promise<void> {
+    await this.sessions.get(id)?.closeStdin()
+  }
+
   /** §15.8: resolves with the terminal kind only after the terminal
    * record and its delivery are durable — only `exit` proves termination. */
   async stop(id: ProcessId): Promise<SessionTerminal> {
@@ -221,10 +237,10 @@ export class ProcessManager {
     this.lifetime.abort()
   }
 
-  private async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  private async spawn(id: ProcessId, program: Program, args: readonly string[], home: ProgramHome): Promise<Process> {
     if (this.sessions.has(id)) throw fault("process_duplicate", { process: id })
-    const process = await this.parts.computer.spawn(id, program, args, this.lifetime.signal)
-    this.logPort().info("launch", { process: id, bytes: program.byteLength })
+    const process = await this.parts.computer.spawn(id, program, args, this.lifetime.signal, home)
+    this.logPort().info("launch", { process: id, bytes: program.bytes.byteLength })
     return process
   }
 

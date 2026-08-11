@@ -19,6 +19,11 @@ const reports = []
 for (let index = 0; index < edits.length; index++) {
   const edit = edits[index]
   const where = edits.length === 1 ? '' : `edit ${index + 1} of ${edits.length}: `
+  // A bare id in a program input is literal text (the live 71-byte
+  // "image"): the refusal teaches the pointer at the point of failure.
+  if (/^sha256:[0-9a-f]{64}$/.test(edit.new)) {
+    fail(`${where}new is a bare block id, which would write the id STRING, not the content it names; insert content by pointer instead: new: "graph:<id>"; to write this literal id text, add a trailing newline`)
+  }
   const found = locate(text, edit.old)
   const count = found.kind === 'none' ? 0 : (found.offsets ?? found.starts).length
   if (count === 0) {
@@ -231,7 +236,7 @@ function respond(content, applied, noop) {
 // and type — the edited bytes enter the graph AT THE WRITE, and the
 // result pairs this path with its block, so nothing is ever retyped.
 function emitFile(rel, text) {
-  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
   const dot = rel.lastIndexOf('.')
   const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? 'text/plain'
   process.stdout.write(JSON.stringify({ path: rel, mediaType, text }) + '\n')

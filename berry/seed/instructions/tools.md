@@ -36,7 +36,9 @@ implementation and reads three ways, like every value:
 - the program or prompt text itself — one `#!` text, or one fenced
   code block whose body starts with `#!`, prose allowed around the
   single fence;
-- a `sha256:…` block id — an implementation that already stands;
+- a `sha256:…` block id — an implementation that already stands; a
+  file's block is a program by its declared type, so a `.js`, `.py` or
+  `.sh` file needs no `#!`;
 - a standing key — the block your own store already names; a
   `tools/<name>` key here hands that tool's implementation, so "same
   body as tools/y" is one link.
@@ -77,7 +79,15 @@ The tool is callable by name from your NEXT output, like any other
 tool. Testing a tool IS calling it; wrapping the program in `bash`
 exercises the program, not the tool.
 
-A PROGRAM implementation (`#!`) runs in the Computer: the call's input
+Program tools read input as literal JSON, with one insertion door: a
+string field that is EXACTLY `graph:sha256:…` or `graph:<standing
+key>` is materialized by the machine into that content before the
+program sees it — the call keeps the address, so nothing is retyped.
+Text only (binary faults toward the byte road); any other string,
+including an unprefixed id passed as data, stays literal.
+
+A PROGRAM implementation (`#!` text, or a typed file block) runs in
+the Computer: the call's input
 arrives on stdin as one JSON document, stdin closes by itself, and
 only exit 0 succeeds — a non-zero exit returns its output as
 diagnostics in the same result. The descriptor declares how output

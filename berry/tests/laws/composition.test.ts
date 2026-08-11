@@ -275,4 +275,20 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   // filename ran as the whole standing prompt while the file's blob sat
   // pinned in the write result's files field
   assert.ok(machineMd.includes("A path is the bench's name, never the machine's"), "a path string in a value parameter is a literal, not a name")
+  const patternsMd = (await readFile(join(seed, "instructions", "patterns.md"), "utf8")).replace(/\s+/g, " ")
+  assert.ok(patternsMd.includes("Prefer the smallest shape that answers"), "the chooser law heads the pattern instruction")
+  assert.ok(patternsMd.includes("Storing IS handing"), "the corpus hand-off rides store inheritance")
+  assert.ok(patternsMd.includes("ids are universal"), "results return by id — keys die with their line")
+  // the hello-world line: a lawful Node file was faulted twice for a
+  // missing #!, and a bare spawn ack let the model narrate success over
+  // a crash that landed one pass later
+  assert.ok(machineMd.includes("needs no `#!`"), "a typed file runs by its declared type — the redundant marker died")
+  assert.ok(machineMd.includes("launch watch"), "a launch death lands in the same view as the spawn ack")
+  const toolsMd = (await readFile(join(seed, "instructions", "tools.md"), "utf8")).replace(/\s+/g, " ")
+  assert.ok(toolsMd.includes("needs no `#!`"), "a typed file block is a program at the tool seam too")
+  // the background line: an image's canonical id written as literal
+  // content, and a static server 500ing every __dirname-relative asset
+  assert.ok(machineMd.includes("graph:"), "the insertion pointer is taught at the bench seam")
+  assert.ok(machineMd.includes("land on the bench"), "a spawned program's own location IS the bench")
+  assert.ok(toolsMd.includes("the call keeps the address"), "insertion never retypes content into the record")
 })

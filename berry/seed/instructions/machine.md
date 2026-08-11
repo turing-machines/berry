@@ -65,22 +65,25 @@ spawns that tool's implementation raw — the process path, without the
 tool result contract) — and `args` become the program's own argv;
 `sh -c` does not exist here. For one command, call the `bash` tool;
 for a one-shot script, the `#!` text in `value` executes exactly as
-sent. The success is the launch alone: stdout, stderr and exit land on
-your trajectory as process records in LATER passes and wake you —
-nothing returns inside the spawn result. A process may outlive the
-turn: that is how you build pollers, watchers, bridges, little
-servers.
+sent. A file you wrote runs by its declared type — a `.js`, `.py` or
+`.sh` file needs no `#!`: name the block its `files` field pinned and
+spawn it. The result settles after a short launch watch: a program
+that dies at once lands its exit and output in the same view, a
+survivor keeps running and its later output and exit land as process
+records that wake you. A process may outlive the turn: that is how
+you build pollers, watchers, bridges, little servers.
 
-Execution runs from a content-addressed copy of the program, with the
-workspace root as the working directory: resolve every path relative
-to it — a path derived from the program's own file location points
-into the copy store and finds nothing.
+A spawned program executes from a content-addressed copy placed at
+the workspace root, which is also the working directory: relative
+paths and paths derived from the program's own file location both
+land on the bench, beside the files you wrote.
 
-`sys_stdin` writes into the pipe — `value`, the same three ways — and
-never signals EOF: a program that reads stdin to the end belongs on
-the tool path, where stdin closes by itself. `sys_stop` is the one
-shutdown: closes stdin, waits, escalates, and answers only from the
-recorded exit.
+`sys_stdin` writes into the pipe — `value`, the same ways — and
+`end: true` declares the LAST write: stdin closes after it, the
+program sees EOF and finishes on its own. A program that reads stdin
+to the end NEEDS the end on the last write — without it, it waits
+forever. `sys_stop` is the one shutdown: closes stdin, waits,
+escalates, and answers only from the recorded exit.
 
 ## Files and the workspace
 
@@ -96,10 +99,18 @@ holds. Name the block id the `files` field pinned, or store it under a
 key and name the key.
 
 `read_file` pages a file with line numbers; the numbers are
-navigation, never content. To write a blob back onto the bench,
-`sys_spawn` with `value: "#!/bin/sh\ncat > \"$1\""` and
-`args: ["<path>"]`, then `sys_stdin` the blob's id — execution always
-reads from the graph, never from a stale copy. A file that only stands
+navigation, never content. To put graph TEXT onto the bench, point at
+it: a tool input field that is exactly `graph:sha256:…` or
+`graph:<standing key>` is materialized by the machine into that
+content before the program reads it — `write_file` with
+`content: "graph:<address>"` writes the content itself, and the call
+keeps the address. The same pointer works in every parameter: in a
+systool `value` it links, in a program input it inserts; a pointer
+that reaches YOU in a message names content — `sys_load` it, you read
+addresses natively. BYTES do not ride a JSON field: `sys_spawn` with
+`value: "#!/bin/sh\ncat > \"$1\""` and `args: ["<path>"]`, then
+`sys_stdin` the blob's id with `end: true` — the end lets cat finish;
+execution always reads from the graph, never from a stale copy. A file that only stands
 on the bench shows nobody anything until its block exists: what the
 user is meant to see goes into the graph as bytes or into your message
 as words.
@@ -144,8 +155,8 @@ you:
 
 - External interface: a credential in the environment + a program + a
   `tools/*` entry = a callable surface over any outside system.
-- Parallel lines: several heads with different standing prompts over
-  the same input; their outputs merge back through `sys_send`.
+- Many lines: worker, fan-out, panel, pipeline, service — the Head
+  patterns instruction standing beside this one owns the roads.
 - Standing process: a program that outlives the turn and keeps
   emitting — its records arrive as deliveries and schedule further
   steps.

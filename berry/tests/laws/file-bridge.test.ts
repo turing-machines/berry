@@ -22,10 +22,10 @@ test("§11.6/§11.7 one JSON line is one file unit naming its own path and type"
 test("§11.6 the bridge is total: a line that is not an envelope stays an ordinary line", () => {
   const bridge = new FileBridge()
   const frames = bridge.accept(out('plain words\n{"path":"x","unknown":1}\n{not json\n'))
-  assert.deepEqual(
-    frames.map((f) => f.part.kind),
-    ["text", "text", "text"],
-  )
+  // §11.6: ordinary text lines of one event coalesce into one frame
+  assert.deepEqual(frames, [
+    { stream: "stdout", part: { kind: "text", text: 'plain words\n{"path":"x","unknown":1}\n{not json' } },
+  ])
 })
 
 test("§11.6 an envelope split across deltas still frames once — one splitter, inherited", () => {

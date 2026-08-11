@@ -31,7 +31,7 @@ import { foldPass } from "../mmi/decode.ts"
 import { KEY_UNKNOWN, StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { Carries } from "./carries.ts"
-import { admitSystoolCall, admitUserCall, hasAdmitter, readModelConfigValue } from "./admission.ts"
+import { admitSystoolCall, admitUserCall, hasAdmitter, readGraphPointer, readModelConfigValue } from "./admission.ts"
 import { pointedInputFault } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
@@ -653,6 +653,8 @@ export class Step {
           call,
           implementation: userImplementation,
           input: message.input,
+          // §14.13: pointer resolution reads the same view as the call
+          pointer: (text) => readGraphPointer(view, text),
           descriptor: ctx.userTools.get(message.tool as string)?.descriptor ?? {},
           ...(this.parts.toolProcessBudgetMs === undefined ? {} : { budgetMs: this.parts.toolProcessBudgetMs }),
           signal: ctx.signal,

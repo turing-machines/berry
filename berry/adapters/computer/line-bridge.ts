@@ -4,10 +4,15 @@ import type { ProcessBridge, ProcessEvent, ProcessFrame } from "../../ports/comp
 const utf8Strict = new TextDecoder("utf-8", { fatal: true })
 
 /**
- * A newline framing bridge (§11.6): complete lines become text frames;
- * the unfinished tail waits in the buffer and dies with the session;
- * bytes that are not UTF-8 return as `bytes`, never dropped or thrown.
- * The bridge owns framing only — meaning belongs to the consumer.
+ * A newline framing bridge (§11.6): complete lines become units; the
+ * unfinished tail waits in the buffer and dies with the session; bytes
+ * that are not UTF-8 return as `bytes`, never dropped or thrown. A line
+ * is a framing boundary, never an admission boundary: consecutive text
+ * lines of one event coalesce into one frame — a 12-line interpreter
+ * crash arriving in one write is one unit, not twelve commits and
+ * twelve landings on the launching Head, which is exactly what a live
+ * record shows. The bridge owns framing only — meaning belongs to the
+ * consumer.
  */
 export class LineBridge implements ProcessBridge {
   private readonly buffers = new Map<"stdout" | "stderr", Bytes>()
@@ -26,7 +31,7 @@ export class LineBridge implements ProcessBridge {
       start = i + 1
     }
     this.buffers.set(event.kind, joined.slice(start))
-    return frames
+    return coalesceText(frames)
   }
 
   finish(): readonly ProcessFrame[] {
@@ -48,4 +53,21 @@ export class LineBridge implements ProcessBridge {
       return { stream, part: { kind: "bytes", bytes } } // total over bytes (§11.6)
     }
   }
+}
+
+/** §11.6: consecutive same-stream text frames become one frame, the
+ * lines rejoined by the newline the splitter consumed; any other kind —
+ * a file unit, undecodable bytes — breaks the run, so refined framings
+ * keep their per-unit identity and order is untouched. */
+const coalesceText = (frames: readonly ProcessFrame[]): readonly ProcessFrame[] => {
+  const out: ProcessFrame[] = []
+  for (const frame of frames) {
+    const last = out.at(-1)
+    if (frame.part.kind === "text" && last !== undefined && last.part.kind === "text" && last.stream === frame.stream) {
+      out[out.length - 1] = { stream: last.stream, part: { kind: "text", text: `${last.part.text}\n${frame.part.text}` } }
+      continue
+    }
+    out.push(frame)
+  }
+  return out
 }

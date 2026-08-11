@@ -6,6 +6,8 @@ import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import type { Message } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
+import { PROGRAM_INTERPRETERS } from "../ports/computer.ts"
+import type { Program } from "../ports/computer.ts"
 import { projectMessageProgram } from "../mmi/program.ts"
 
 const utf8 = new TextEncoder()
@@ -90,13 +92,18 @@ export const routeOfMessage = (message: Message, at: BlockId): "model" | "comput
   throw fault("tool_implementation_invalid", { block: at })
 }
 
-/** §13.1/§3.7: THE BYTES DECIDE a blob's route — `#!` is a program,
- * any other UTF-8 text is content (a file-authored prompt is a lawful
- * standing prompt, §21), anything undecodable — ELF and every binary —
- * is the Computer's. A live blob-bodied prompt tool died
- * `program_not_executable` because the old reader routed by CONTAINER. */
-export const routeOfBytes = (bytes: Bytes): "model" | "computer" => {
+/** §13.1/§3.7: THE BYTES AND THEIR DECLARED TYPE DECIDE a blob's route —
+ * `#!` is a program, a media type in the §11.8 interpreter table is a
+ * program (the machine minted that identity itself; demanding a
+ * redundant `#!` on top of it faulted a lawful Node server twice on a
+ * live machine), any other UTF-8 text is content (a file-authored
+ * prompt is a lawful standing prompt, §21), anything undecodable — ELF
+ * and every binary — is the Computer's. A live blob-bodied prompt tool
+ * died `program_not_executable` because the old reader routed by
+ * CONTAINER. */
+export const routeOfBytes = (bytes: Bytes, mediaType?: string): "model" | "computer" => {
   if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) return "computer" // #!
+  if (mediaType !== undefined && PROGRAM_INTERPRETERS[mediaType] !== undefined) return "computer"
   try {
     utf8Strict.decode(bytes)
     return "model"
@@ -116,25 +123,30 @@ export const routeOfBytes = (bytes: Bytes): "model" | "computer" => {
 export const routeOf = async (source: MaterializeSource, implementation: BlockId): Promise<"model" | "computer"> => {
   const block = source.block(implementation)
   if (block === undefined) throw fault("block_unknown", { block: implementation })
-  if (block.type === BLOB_TYPE) return routeOfBytes(await descriptorBytes(source, block))
+  if (block.type === BLOB_TYPE) {
+    return routeOfBytes(await descriptorBytes(source, block), decodeBlobRecord(block.payload).mediaType)
+  }
   if (block.type === MESSAGE_TYPE) return routeOfMessage(decodeMessage(block.payload), implementation)
   throw fault("tool_implementation_invalid", { block: implementation })
 }
 
 /**
  * Program projection (§13.1): the operation selects the execution domain,
- * and under `sys_spawn` the pinned block projects into program bytes — a
- * blob as a Computer loader format, a content message through the one
- * §13.2 program reader. A block neither can project faults instead of
- * being coerced or rerouted.
+ * and under `sys_spawn` the pinned block projects into a Program — a
+ * blob carries its bytes with the media type its descriptor declared
+ * (§11.8: the type may name the interpreter), a content message goes
+ * through the one §13.2 program reader and carries no type. A block
+ * neither can project faults instead of being coerced or rerouted.
  */
-export const projectProgramBytes = async (source: MaterializeSource, id: BlockId): Promise<Bytes> => {
+export const projectProgram = async (source: MaterializeSource, id: BlockId): Promise<Program> => {
   const block = requireBlock(source, id)
-  if (block.type === BLOB_TYPE) return descriptorBytes(source, block)
+  if (block.type === BLOB_TYPE) {
+    return { bytes: await descriptorBytes(source, block), mediaType: decodeBlobRecord(block.payload).mediaType }
+  }
   if (block.type === MESSAGE_TYPE) {
     const message = decodeMessage(block.payload)
     if (message.role === "system" || message.role === "user" || message.role === "assistant") {
-      return utf8.encode(projectMessageProgram(message))
+      return { bytes: utf8.encode(projectMessageProgram(message)) }
     }
   }
   throw fault("program_invalid", {

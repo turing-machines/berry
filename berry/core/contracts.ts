@@ -51,7 +51,7 @@ export { SYS_LOAD, SYS_STORE } from "./store.ts"
  * input teaches the same three readings, so the gesture is ONE fact to
  * learn, not one per tool. */
 export const VALUE_DESCRIPTION =
-  "the content: literal text or JSON to store as a new block, a sha256:… block id to link, or a standing key name to link its block — links never copy"
+  "the content: literal text or JSON to store as a new block, a sha256:… block id to link, or a standing key name to link its block — links never copy; graph:<id-or-key> is the same link made explicit and works in EVERY tool parameter"
 
 export const SYS_STORE_CONTRACT: SystoolContract = {
   name: SYS_STORE,
@@ -61,7 +61,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
     type: "object",
     properties: {
       key: { type: "string", description: 'the key, e.g. "tools/search", "prefix/task" or "notes/plan"' },
-      value: { description: `${VALUE_DESCRIPTION}; a tools/* key takes its descriptor object here — its body field carries the implementation the same three ways; null clears the key` },
+      value: { description: `${VALUE_DESCRIPTION}; a tools/* key takes its descriptor object here — its body field carries the implementation the same ways, graph:<address> included; null clears the key` },
     },
     required: ["key", "value"],
   },

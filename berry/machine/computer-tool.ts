@@ -1,14 +1,15 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import { asFault } from "../core/fault.ts"
+import { asFault, fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import { projectProgramBytes } from "./projection.ts"
+import { materializePipe, projectProgram } from "./projection.ts"
+import type { MaterializeSource } from "./projection.ts"
 import { mintTree } from "../core/tree.ts"
 import type { ProcessManager, BoundedExit, BoundedUnit, LaunchBoundary } from "./process-manager.ts"
 
@@ -20,6 +21,11 @@ export type ComputerToolDeps = Readonly<{
   call: Block
   implementation: BlockId
   input: JsonValue
+  /** §14.13: THE POINTER READER over the caller's view — resolves a
+   * whole-field `graph:` pointer to its block, `undefined` for every
+   * other string; dispatch supplies it, so resolution and the call
+   * read one snapshot. */
+  pointer: (text: string) => BlockId | undefined
   /** The declared descriptor — launch-boundary declarations only (§14.1);
    * it selects no engine and grants nothing. */
   descriptor: JsonValue
@@ -72,6 +78,49 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
   }
 }
 
+const utf8Strict = new TextDecoder("utf-8", { fatal: true })
+
+/**
+ * §14.13: the ONE insertion seam. A program is graph-blind, so the
+ * machine's address vocabulary used to die at its input document: a
+ * live model named an image's canonical id as write_file content and
+ * the bench received 71 bytes of text. Here — and only here — a string
+ * field that IS a `graph:` pointer materializes through the one §11.15
+ * pipe reading into the text the program receives; the call block keeps
+ * the pointer, so nothing is retyped into the record. Binary bytes
+ * cannot ride a JSON string — the fault names the bytes road instead of
+ * minting mojibake. Every other value passes verbatim.
+ */
+const materializeInput = async (
+  input: JsonValue,
+  pointer: (text: string) => BlockId | undefined,
+  source: MaterializeSource,
+): Promise<JsonValue> => {
+  if (typeof input === "string") {
+    const block = pointer(input)
+    if (block === undefined) return input
+    const bytes = await materializePipe(source, block)
+    try {
+      return utf8Strict.decode(bytes)
+    } catch {
+      throw fault("graph_pointer_not_text", {
+        pointer: input,
+        bytes: bytes.byteLength,
+        mend: 'binary bytes cannot ride a JSON string field; write them to the bench instead: sys_spawn value: "#!/bin/sh\\ncat > \\"$1\\"" with args: ["<path>"], then sys_stdin this address with end: true — the end closes the pipe and the program finishes on its own',
+      })
+    }
+  }
+  if (Array.isArray(input)) {
+    return Promise.all(input.map((item) => materializeInput(item, pointer, source)))
+  }
+  if (isJsonObject(input)) {
+    const out: { [key: string]: JsonValue } = {}
+    for (const [key, value] of Object.entries(input)) out[key] = await materializeInput(value, pointer, source)
+    return out
+  }
+  return input
+}
+
 /**
  * The Computer callee (§14.13): no Head. The input is written once as
  * canonical JSON and stdin closes; only `code: 0, signal: null`
@@ -88,12 +137,14 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
 export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerToolOutcome> => {
   const boundary = readBoundary(deps.descriptor, deps.input)
   let run
+  let input: JsonValue
   try {
     const at = await deps.records.snapshot()
-    const program = await projectProgramBytes(
-      { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) },
-      deps.implementation,
-    )
+    const source: MaterializeSource = { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) }
+    const program = await projectProgram(source, deps.implementation)
+    // §14.13: pointers materialize BEFORE the launch — a bad address
+    // faults the call with no process ever spawned.
+    input = await materializeInput(deps.input, deps.pointer, source)
     run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, boundary)
   } catch (error) {
     return { status: "fault", parts: [], parents: [], fault: asFault(error, "exec_failed") }
@@ -105,7 +156,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
   // program that never reads its stdin can detach or cancel, never
   // wedge the Step (§7.10).
   const feed = run
-    .write(CODEC.bytes(deps.input), deps.signal)
+    .write(CODEC.bytes(input), deps.signal)
     .then(
       () => run.closeStdin(),
       () => run.closeStdin(),

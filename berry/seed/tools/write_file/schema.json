@@ -9,7 +9,7 @@
       },
       "content": {
         "type": "string",
-        "description": "Complete file content, with no omission placeholders."
+        "description": "Complete file content, with no omission placeholders — or a graph:sha256:… / graph:<key> pointer: the machine writes the content it names, the call keeps the address, and nothing is retyped. Content that already stands in the graph is ALWAYS written by pointer, never pasted."
       }
     },
     "required": ["file", "content"],

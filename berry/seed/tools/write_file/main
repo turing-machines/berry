@@ -5,6 +5,10 @@ import path from 'node:path'
 const input = await readInput()
 if (typeof input.content !== 'string') fail('content is required and must be the complete file text')
 if (input.content.toLowerCase().includes('... existing code')) fail('content contains an omission placeholder; use edit_file for a targeted change')
+// A live model named an image's block id as content and the bench
+// received 71 bytes of text: a bare id in a program input is literal,
+// so the refusal teaches the pointer at the exact point of failure.
+if (/^sha256:[0-9a-f]{64}$/.test(input.content)) fail('content is a bare block id, which would write the id STRING, not the content it names; write content by pointer instead: content: "graph:<id>" — the machine inserts the content it names; to write this literal id text, add a trailing newline')
 const file = pathOf(input.file)
 // The workspace is one namespace for files and directories; a parent that
 // exists as a FILE cannot become a directory, and a raw stack teaches
@@ -42,7 +46,7 @@ emitFile(input.file, input.content)
 // and type — the written bytes enter the graph AT THE WRITE, and the
 // result pairs this path with its block, so nothing is ever retyped.
 function emitFile(rel, text) {
-  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml' }
   const dot = rel.lastIndexOf('.')
   const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? 'text/plain'
   process.stdout.write(JSON.stringify({ path: rel, mediaType, text }) + '\n')

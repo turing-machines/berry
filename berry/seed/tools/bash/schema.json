@@ -5,7 +5,7 @@
     "properties": {
       "command": {
         "type": "string",
-        "description": "the bash command to run"
+        "description": "the bash command to run; a whole-field graph:sha256:… / graph:<key> pointer runs the stored command text it names"
       }
     },
     "required": ["command"]

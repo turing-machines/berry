@@ -13,8 +13,37 @@ export type ProcessEvent =
   | Readonly<{ kind: "stderr"; bytes: Bytes }>
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
 
+/** A program as the Computer receives it (§11.8): the bytes plus the
+ * media type its blob descriptor declared — projection carries the type,
+ * it is never sniffed from content. */
+export type Program = Readonly<{ bytes: Bytes; mediaType?: string }>
+
+/** §11.3: where the content-addressed copy lands. `bench` — the
+ * workspace root: the program's own location IS the bench, so the
+ * filesystem prior (assets beside the program file) holds, and the
+ * bench manifest — the author's word — governs it; a live server built
+ * on that prior served 500s for every asset from a hidden copy store.
+ * `isolated` — the sealed program store: a tool body is the machine's
+ * hands, never subject to the bench manifest. */
+export type ProgramHome = "bench" | "isolated"
+
+/**
+ * §11.8/§13.1: the one program contract — what the Computer executes. A
+ * program is `#!` bytes, an ELF image, or bytes whose declared media
+ * type names an interpreter argv here; everything else is content. One
+ * table, two consumers: the route reader consults the keys, the host
+ * adapter execs the argv — a second table would let them disagree. A
+ * live machine faulted a lawful Node server twice for a missing `#!`
+ * while its own descriptor already said `text/javascript`.
+ */
+export const PROGRAM_INTERPRETERS: Readonly<{ [mediaType: string]: readonly string[] }> = {
+  "text/javascript": ["node"],
+  "text/x-python": ["python3"],
+  "application/x-sh": ["bash"],
+}
+
 export interface Computer {
-  spawn(id: ProcessId, program: Bytes, args: readonly string[], signal: AbortSignal): Promise<Process>
+  spawn(id: ProcessId, program: Program, args: readonly string[], signal: AbortSignal, home: ProgramHome): Promise<Process>
 }
 
 export interface Process {

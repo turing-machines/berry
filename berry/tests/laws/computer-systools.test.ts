@@ -11,7 +11,7 @@ import type { ProcessId } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
-import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
+import type { Process, ProcessEvent, Computer, Program } from "../../ports/computer.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
@@ -93,7 +93,11 @@ class FakeProcess implements Process {
     return Promise.resolve(bytes.byteLength)
   }
 
-  async closeStdin(): Promise<void> {}
+  closed = false
+
+  async closeStdin(): Promise<void> {
+    this.closed = true
+  }
 
   async stop(): Promise<void> {
     this.onStop?.()
@@ -119,10 +123,10 @@ class FakeProcess implements Process {
 }
 
 class FakeComputer implements Computer {
-  readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
+  readonly launches: { id: ProcessId; program: Program; args: readonly string[] }[] = []
   readonly processes: FakeProcess[] = []
 
-  async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  async spawn(id: ProcessId, program: Program, args: readonly string[]): Promise<Process> {
     this.launches.push({ id, program, args })
     const process = new FakeProcess()
     this.processes.push(process)
@@ -215,7 +219,8 @@ test("§13.1/§15.5 sys_spawn projects blob program bytes and settles the minted
   assert.ok(callBlock !== undefined)
   const pid = processIdFor(main, callBlock.id)
   assert.equal(result.extension["process"], pid)
-  assert.deepEqual(r.computer.launches[0], { id: pid, program: bytes, args: ["a", "b"] })
+  // §11.8: the projection carries the descriptor's declared type with the bytes
+  assert.deepEqual(r.computer.launches[0], { id: pid, program: { bytes, mediaType: "text/x-shellscript" }, args: ["a", "b"] })
 })
 
 test("§13.2 sys_spawn on a fenced message program runs the fence body", async () => {
@@ -227,7 +232,8 @@ test("§13.2 sys_spawn on a fenced message program runs the fence body", async (
   await r.commitBlocks(program)
   await r.runPass([call(0, "sys_spawn", { value: program.id }), end])
   assert.equal((await r.lastResult()).status, "ok")
-  assert.deepEqual(r.computer.launches[0]?.program, utf8.encode("#!/bin/sh\necho fenced"))
+  // §11.8: a message program carries no media type — the fence body alone
+  assert.deepEqual(r.computer.launches[0]?.program, { bytes: utf8.encode("#!/bin/sh\necho fenced") })
 })
 
 test("§13.1 sys_spawn on a block neither domain projects settles its exact fault", async () => {
@@ -279,6 +285,29 @@ test("§15.6 an unknown process faults plainly — nothing crossed the boundary"
   assert.equal(result.status, "fault")
   assert.ok(isJsonObject(result.fault))
   assert.equal(result.fault["code"], "process_unknown")
+})
+
+test("§15.6 end: true rides the last write — stdin closes, the program finishes on its own, a later write faults", async () => {
+  // The live zombie exactly: cat > bg.png received all 2.5 MB and hung
+  // forever, because the end was a third, untaught act.
+  const r = await rig()
+  const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat > \"$1\"" }] })
+  const data = msg({ role: "user", parts: [{ kind: "text", text: "the whole payload" }] })
+  await r.commitBlocks(program, data)
+  await r.runPass([call(0, "sys_spawn", { value: program.id, args: ["out.bin"] }), end])
+  const pid = (await r.lastResult()).extension["process"] as string
+  await r.runPass([call(0, "sys_stdin", { process: pid, value: data.id, end: true }), end])
+  const written = await r.lastResult()
+  assert.equal(written.status, "ok")
+  assert.equal(written.extension["written"], "the whole payload".length)
+  const fake = r.computer.processes[0]
+  assert.ok(fake !== undefined && fake.closed) // EOF delivered — the program can finish
+  // the pipe is closed by the declared end: a later write faults, never hangs
+  await r.runPass([call(0, "sys_stdin", { process: pid, value: data.id }), end])
+  const late = await r.lastResult()
+  assert.equal(late.status, "fault")
+  assert.ok(isJsonObject(late.fault))
+  assert.equal(late.fault["code"], "stdin_closed")
 })
 
 test("§15.6 bytes that may have crossed settle indeterminate, never partial success", async () => {

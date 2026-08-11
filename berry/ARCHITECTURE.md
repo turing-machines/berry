@@ -520,8 +520,11 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    listings and window references — and evidence is linkable: naming a
    digest in a value parameter is the taught gesture.
 2. THE VALUE READER: every systool content parameter — `value`, a
-   descriptor's `body` — admits through ONE reader with three readings,
-   in order. A `sha256:<64 hex>` string LINKS the block it names. A
+   descriptor's `body` — admits through ONE reader, its readings in
+   order. A `graph:<address>` string is the explicit pointer (§14.13):
+   the same link with declared intent, so a dangling address or a
+   not-standing key FAULTS instead of minting the operator string as a
+   literal. A `sha256:<64 hex>` string LINKS the block it names. A
    string exactly equal to a STANDING key LINKS that key's block, the
    resolution pinned into `targets` at admission — a key stands when
    the fold or an EARLIER call of the same output holds it; an
@@ -535,7 +538,12 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    the parameter — the model's native channel; linking never copies; a
    literal that would collide with a standing key un-collides by
    whitespace or wrapping. Handlers and recovery consume the pins and
-   never re-resolve or re-mint.
+   never re-resolve or re-mint. ONE pointer vocabulary everywhere: in
+   a value position the pointer LINKS because the consumer is
+   graph-sighted; at a program's input the same pointer INSERTS
+   because the consumer is graph-blind (§14.13) — the caller writes
+   one thing, the machine delivers content the way each consumer
+   reads.
 3. StepView is the captured RecordSnapshot with the head's folded
    StoreView, plus this Step's settled facts, earlier blocks of the
    current commit, and the narrow predictions defined by call
@@ -893,9 +901,12 @@ type ProcessEvent =
   | Readonly<{ kind: "exit"; code: number | null
                signal: string | null }>
 
+type Program = Readonly<{ bytes: Bytes; mediaType?: string }>
+type ProgramHome = "bench" | "isolated"
+
 interface Computer {
-  spawn(id: ProcessId, program: Bytes, args: readonly string[],
-       signal: AbortSignal): Promise<Process>
+  spawn(id: ProcessId, program: Program, args: readonly string[],
+       signal: AbortSignal, home: ProgramHome): Promise<Process>
 }
 
 interface Process {
@@ -936,6 +947,28 @@ interface ProcessBridge {
    machine memory, not a peripheral namespace: Computer exposes no
    location reader or writer; files, devices and sockets are program
    business, crossing Berry only as process streams or Machine ingress.
+   The bench is sealed: the adapter writes an empty `package.json` at
+   the workspace root and in the program store, only when absent,
+   before the first spawn — the host repository's own module
+   configuration never reaches a program (a lawful CommonJS server
+   died "require is not defined in ES module scope" because Node
+   walked up into this repo's `type: module`); under the seal the
+   runtime reads the module format from the program's own bytes, and a
+   manifest the bench already holds rules unrevised. The copy's home
+   follows its owner (`ProgramHome`): a spawned program is the model's
+   program on the model's bench — its content-addressed copy lands
+   hidden at the workspace root, so the program's own location IS the
+   bench (file-relative asset paths resolve; a live static server
+   built on that universal prior served 500s for every asset from the
+   copy store) and the bench manifest — the author's word — governs
+   it; a tool body is the machine's hands — its copy lands in the
+   sealed program store, isolated from that manifest. A bench copy
+   lives exactly as long as a process runs it: the adapter unlinks it
+   on the last close (concurrent spawns of one program share one
+   counted copy; a running process keeps its inode), so the bench
+   never accumulates dead plumbing. Composition places the workspace
+   BESIDE the machine's data directory, never inside it — the record
+   store is not one hop from a spawned program's cwd.
 4. ProcessSession is the sole consumer of `events()` with exactly one
    drain under its own lifetime signal: order preserved, exactly one
    terminal `exit`, nothing after it; stream completion without exit is
@@ -948,7 +981,13 @@ interface ProcessBridge {
 5. `spawn` receives the session lifetime signal, not the Step signal. A
    cancellation race settles `cancelled` only when no process started,
    `ok` when the session reconciles, `indeterminate` only when the
-   adapter cannot establish which.
+   adapter cannot establish which. Alive is a fact, not a hope: a
+   persistent launch settles only after the launch watch
+   (`launchWindowMs`, composition-fixed) or the terminal, whichever is
+   first — a program that dies at launch has its exit and output
+   durable and enqueued before the call settles, so the view that says
+   ok shows the death (a live machine narrated success over a corpse
+   in the gap between the bare ack and the next landing).
 6. Events are transport — no implicit decoding, no boundary detection.
    An optional composition-supplied ProcessBridge frames and decodes: it
    is total over bytes (malformed or incomplete input returns as
@@ -956,7 +995,11 @@ interface ProcessBridge {
    never relabels streams, buffers only uncommitted framing state that
    dies with the session, receives `accept` once per event and `finish`
    once before exit, and can call neither Machine nor a store. Without a
-   bridge, raw events take the opaque blob path.
+   bridge, raw events take the opaque blob path. A line is a framing
+   boundary, never an admission boundary: consecutive same-stream text
+   units of one event coalesce into one frame, any other kind breaks
+   the run — a 12-line interpreter crash arriving in one write is one
+   unit, not twelve commits and twelve landings.
 7. Machine turns each decoded unit into a `process` block: text and JSON
    inline under a composition-fixed inline ceiling — inline text is
    context material, larger text is bytes; binary, oversized or
@@ -971,8 +1014,21 @@ interface ProcessBridge {
    call-input field whose string value supplies it, and `files`/`tree`
    framing has each unit name its own path and type — defaulting to
    `application/octet-stream`; the sink never sniffs content.
-8. A blob whose bytes are not a program — no `#!`, not ELF — never
-   spawns; the fault states the bytes' own nature and the mending act.
+8. A Program is bytes plus the media type its blob descriptor declared —
+   projection carries the type, nothing sniffs content. It executes
+   three ways: `#!` and ELF exec directly; bytes whose declared type
+   names an interpreter argv in the one contract table
+   (`PROGRAM_INTERPRETERS`) exec through it — the machine minted that
+   identity itself, and demanding a redundant `#!` on top of it
+   faulted a lawful Node server twice on a live machine. One table,
+   two consumers: the §13.1 route reader consults the keys, the host
+   adapter execs the argv — a second table would let them disagree.
+   Anything else never spawns; the fault states the bytes' own nature
+   and the mending act. The copy materializes ATOMICALLY — bytes land
+   in a temporary sibling and one rename claims the content-addressed
+   path, so no writer ever holds a path an exec is claiming: three
+   concurrent tool calls sharing one program raced writeFile against
+   exec on a live machine and one died `spawn ETXTBSY`.
 9. Persistent sessions: each process block, its new descriptors and one
    enqueue on the launching Head commit atomically; FIFO order is
    observed order; landing follows §7.3; process output never
@@ -1064,12 +1120,14 @@ tool_call, tool_result, custom block     -> not directly executable
    block into it. The same blob may be a program under `sys_spawn` and a
    standing prompt under `sys_run`; a block neither can project faults
    instead of being coerced or rerouted. Where the domain is not
-   operation-selected — a user tool's implementation — THE BYTES DECIDE
-   the route (§3.7): a message routes by its projection (a lawful
-   program projection is the Computer's, content is the Model's, a
-   broken fence faults); a blob routes by its bytes — `#!` is a
-   program, any other UTF-8 text is content (a file-authored prompt is
-   a lawful prompt body, §21), an undecodable binary is the Computer's.
+   operation-selected — a user tool's implementation — THE BYTES AND
+   THEIR DECLARED TYPE DECIDE the route (§3.7): a message routes by its
+   projection (a lawful program projection is the Computer's, content
+   is the Model's, a broken fence faults); a blob routes by its bytes
+   and its descriptor's media type — `#!` is a program, a type in the
+   §11.8 interpreter table is a program, any other UTF-8 text is
+   content (a file-authored prompt is a lawful prompt body, §21), an
+   undecodable binary is the Computer's.
    The one reader answers at the boundaries that hold bytes — dispatch
    and composition; admission pins without routing (§14.4), and
    recovery consults the sync half (a branched callee's existence IS
@@ -1278,6 +1336,20 @@ type ToolEntry =
     JSON and stdin closes; only `code: 0, signal: null` succeeds; parts
     preserve output order (§11.11); every other exit faults with the
     same projection; referenced output attaches as parents — no merge.
+    A program is graph-blind, so the machine's address vocabulary ends
+    at its input document — the ONE insertion seam: an input string
+    field that is exactly `graph:sha256:…` or `graph:<standing key>`
+    materializes through the §11.15 pipe reading into the text the
+    program receives, resolved on the call's own view by the link-only
+    half of THE VALUE READER (§8.2) — one reader, no second resolver.
+    The committed call keeps the pointer (nothing is retyped into the
+    record); the prefix declares intent, so dangling faults and a
+    not-standing key faults — never a silent literal; binary bytes
+    fault toward the bytes road instead of minting mojibake; every
+    other string — a foreign digest, prose, an unprefixed address
+    passed as data — is literal forever. A live model named an image's
+    canonical descriptor id as write_file content and the bench
+    received 71 bytes of text; this seam is where that class died.
 14. A program that must outlive one invocation is `sys_spawn`, not a user
     tool; a tool that overruns detaches (§11.12).
 15. Recovery: a `tool_call` is a durable request with at most one
@@ -1320,7 +1392,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 | `sys_run(value, input?, name?, daemon?)` | Start a Model entry on a new Head | `head` |
 | `sys_spawn(value, args?)` | Start a program in Computer | `process` |
 | `sys_send(to, value)` | Enqueue a block on an open Head | `enqueued` |
-| `sys_stdin(process, value)` | Write bytes to a process stdin | `written` |
+| `sys_stdin(process, value, end?)` | Write bytes to a process stdin | `written` |
 | `sys_close(head)` | Close a Head | `closed` |
 | `sys_stop(process)` | Stop a Computer process | `stopped` |
 
@@ -1361,9 +1433,14 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    `name`
    omitted, the HeadName derives from the call BlockId (§6.6); creation
    and result commit atomically, so recovery never repeats one alone.
-6. `sys_stdin` writes data and never signals EOF — shutdown is the one
-   lifecycle operation, not a second pipe control. Bytes that may have
-   crossed the boundary settle `indeterminate`, never partial success.
+6. `sys_stdin` writes data, and `end: true` declares the LAST write —
+   stdin closes after the full write lands, the program sees EOF and
+   finishes on its own; there is no implicit EOF, and shutdown stays
+   the lifecycle operation, not a pipe control. A live `cat > file`
+   received its 2.5 MB, wrote them all and hung forever because the
+   end was a third, untaught act — now it rides the last write. An
+   uncertain write never closes. Bytes that may have crossed the
+   boundary settle `indeterminate`, never partial success.
 7. `sys_close`: success means the closure committed, the link delivery
    riding in the same commit (§6.7).
 8. `sys_stop` requires an active ProcessId and runs the stop sequence

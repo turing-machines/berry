@@ -72,9 +72,10 @@ export const run = async (): Promise<void> => {
     mediaBudgetBytes: 20 * 1024 * 1024, // §10.5: one materialized media unit's ceiling
     baseDelayMs: 1000, // §10.13: the failure ladder's base silent delay
     graceMs: 2000, // §11.4: the stop sequence's grace before escalation
+    launchWindowMs: 1000, // §11.5: the spawn ack waits out the launch watch — a launch death lands before the call settles
     inlineFrameBytes: 8 * 1024, // §11.7: inline process text is context material; larger is bytes, blob-first
   }
-  const { graceMs, inlineFrameBytes, ...machineLimits } = limits
+  const { graceMs, launchWindowMs, inlineFrameBytes, ...machineLimits } = limits
 
   // §11.3: the host Computer operates inside a configured workspace;
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
@@ -82,9 +83,14 @@ export const run = async (): Promise<void> => {
   const manager = new ProcessManager({
     records,
     blobs,
-    computer: new HostComputer({ workspace: join(dir, ".berry", "workspace") }), // everything machine-lived stays under .berry
+    // §11.3: the bench is the model's, not machine-lived — it sits BESIDE
+    // .berry, so the machine's own record store is never one hop from a
+    // spawned program's cwd (the industry floor: orchestrator state never
+    // lives next to the bench).
+    computer: new HostComputer({ workspace: join(dir, "workspace") }),
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs,
+    launchWindowMs,
     inlineFrameBytes,
     wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),

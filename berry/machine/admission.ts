@@ -145,7 +145,8 @@ export type ValueOperand = Readonly<{
 
 /**
  * THE VALUE READER (§8.2): the one reading of every systool content
- * parameter, three readings in order — a `sha256:…` digest links the
+ * parameter — the explicit `graph:` pointer links with declared intent
+ * (dangling faults, never a literal); a `sha256:…` digest links the
  * block it names; a string exactly matching a STANDING key links that
  * key's block, the resolution pinned NOW (a key stands when the fold or
  * an EARLIER call of this output holds it — §8.3: an admitted call
@@ -153,12 +154,23 @@ export type ValueOperand = Readonly<{
  * earlier literal); anything else is a LITERAL — the machine mints the
  * content block and commits it with the call. Content travels in the
  * parameter, the model's native channel; there is no deictic register.
+ * One pointer vocabulary everywhere (§14.13): here the pointer LINKS
+ * because the consumer is graph-sighted; at a program's input the same
+ * pointer INSERTS because the consumer is graph-blind — the caller
+ * writes one thing and the machine delivers content the way each
+ * consumer can read it.
  */
 export const readValueOperand = (view: StepView, raw: JsonValue, path: string, provenance?: Provenance): ValueOperand => {
   if (raw === null) {
     throw fault(VALUE_MISSING, { path, expected: VALUE_DESCRIPTION })
   }
   if (typeof raw === "string") {
+    // §14.13: ONE pointer vocabulary everywhere — the graph: spelling is
+    // the same link made explicit, read by the same reader as a program
+    // input's pointer; explicit intent means dangling faults instead of
+    // minting the operator string as a literal.
+    const pointed = readGraphPointer(view, raw)
+    if (pointed !== undefined) return { block: pointed, minted: [], linked: true }
     const digest = readDigestText(raw)
     if (digest !== undefined) {
       return { block: view.resolveBlock(digest.text as BlockId), minted: [], linked: true }
@@ -169,6 +181,47 @@ export const readValueOperand = (view: StepView, raw: JsonValue, path: string, p
   const minted = mintContentBlock(raw, provenance)
   view.addBlock(minted)
   return { block: minted.id, minted: [minted], linked: false }
+}
+
+/** §14.13: the caller-side insertion operator — `graph:` marks a string
+ * as DEFINITELY a pointer, so dereference is explicit intent, never a
+ * sniff. */
+export const GRAPH_POINTER_PREFIX = "graph:"
+
+/** §14.13: THE POINTER READER — the link-only half of THE VALUE READER
+ * behind the explicit `graph:` prefix, for seams whose default is
+ * literal (a program tool's input document). A whole-field
+ * `graph:sha256:…` or `graph:<standing key>` resolves to the block it
+ * names; `undefined` means the string is not a pointer and stays
+ * literal content. Because the prefix declares intent, dangling never
+ * degrades to literal: an unknown id faults through the view, and a
+ * key-shaped address that is not standing faults here — a silent
+ * fallback would reintroduce graph-state-dependent semantics. A live
+ * model named an image's canonical descriptor id as write_file content
+ * and the bench received 71 bytes of text: the machine's address
+ * vocabulary used to die at exactly this seam. */
+export const readGraphPointer = (view: StepView, text: string): BlockId | undefined => {
+  if (!text.startsWith(GRAPH_POINTER_PREFIX)) return undefined
+  const rest = text.slice(GRAPH_POINTER_PREFIX.length)
+  const digest = readDigestText(rest)
+  if (digest !== undefined) return view.resolveBlock(digest.text as BlockId)
+  let key: StoreKey
+  try {
+    key = storeKeyFrom(rest)
+  } catch {
+    return undefined // not an address shape — the string is literal content
+  }
+  try {
+    return view.resolveKey(key)
+  } catch (error) {
+    if (isFault(error) && error.fault.code === KEY_UNKNOWN) {
+      throw fault("graph_pointer_unknown", {
+        pointer: text,
+        mend: "graph:<address> claims insertion — name a committed sha256:… id or a STANDING key; for the literal text, drop the graph: prefix",
+      })
+    }
+    throw error
+  }
 }
 
 /** §14.1: a canonical descriptor block is TRANSPARENT TO EXECUTION and

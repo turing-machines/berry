@@ -11,7 +11,7 @@ import type { HeadName } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
-import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
+import type { Process, ProcessEvent, Computer, Program } from "../../ports/computer.ts"
 import type { ProcessId } from "../../core/names.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -119,10 +119,10 @@ class FakeProcess implements Process {
 }
 
 class FakeComputer implements Computer {
-  readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
+  readonly launches: { id: ProcessId; program: Program; args: readonly string[] }[] = []
   readonly process = new FakeProcess()
 
-  async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
+  async spawn(id: ProcessId, program: Program, args: readonly string[]): Promise<Process> {
     this.launches.push({ id, program, args })
     return this.process
   }
@@ -224,7 +224,9 @@ const runPass: ModelEvent[][] = [[call(0, "run", { word: "hi" }), end]]
 
 test("§14.4/§14.13 a granted program tool runs in Computer: exit 0 settles ok, parts in output order, no Head", async () => {
   const r = await rig({ passes: runPass })
-  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\ntwo\n") })
+  // §11.6: units of ONE event coalesce, so the order witness spans two events
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\n") })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("two\n") })
   r.computer.process.exitOnClose = { code: 0, signal: null }
   await r.enqueueUser("use run")
   const outcome = await r.step.run(main)
@@ -266,7 +268,7 @@ test("§14.4/§14.13 a granted program tool runs in Computer: exit 0 settles ok,
   // §13.1: the pinned message projected into program bytes.
   const launched = r.computer.launches[0]
   assert.ok(launched !== undefined)
-  assert.ok(new TextDecoder().decode(launched.program).startsWith("#!/bin/fake"))
+  assert.ok(new TextDecoder().decode(launched.program.bytes).startsWith("#!/bin/fake"))
 })
 
 test("§14.13 the input is written once as canonical JSON, then stdin closes", async () => {
@@ -458,4 +460,66 @@ test("§7.10/§11.11 an abort requests a stop and keeps the loose parts; the dra
     r.commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")),
   )
   assert.equal((await r.queue()).length, 0)
+})
+
+test("§14.13 a whole-field graph: pointer materializes into the program's stdin; the call block keeps the pointer", async () => {
+  // The live class: a model named an image's canonical descriptor id as
+  // write_file content and the bench received 71 bytes of text — the
+  // machine's address vocabulary died at the tool-input seam.
+  const content = msg({ role: "assistant", parts: [{ kind: "text", text: "the inserted content" }] })
+  const pointer = `graph:${content.id}`
+  const r = await rig({ passes: [[call(0, "run", { word: pointer, literal: "graph: not an address" }), end]] })
+  await r.records.commit({ blocks: [content], headChanges: [] })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const written = JSON.parse(new TextDecoder().decode(r.computer.process.writes[0])) as { [key: string]: unknown }
+  assert.equal(written["word"], "the inserted content") // the program received the content
+  assert.equal(written["literal"], "graph: not an address") // not an address shape — literal forever
+  // never retyped: the committed call still holds the pointer, not the content
+  const { block, message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  const first = block.parents[0]
+  assert.ok(first !== undefined)
+  const callPayload = await r.payloadOf(first)
+  assert.ok(isJsonObject(callPayload) && isJsonObject(callPayload["input"]))
+  assert.equal(callPayload["input"]["word"], pointer)
+})
+
+test("§14.13 a dangling graph: pointer faults the call before any process spawns", async () => {
+  const r = await rig({ passes: [[call(0, "run", { word: `graph:sha256:${"a".repeat(64)}` }), end]] })
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(r.computer.launches.length, 0) // no process ever spawned
+
+  // a key-shaped pointer that is not standing faults with its own lesson
+  const keyed = await rig({ passes: [[call(0, "run", { word: "graph:keys/nothing" }), end]] })
+  await keyed.enqueueUser("use run")
+  await keyed.step.run(main)
+  const { message: keyedMessage } = await keyed.lastResult()
+  assert.ok(keyedMessage.role === "tool_result" && keyedMessage.status === "fault")
+  assert.equal(keyedMessage.fault.code, "graph_pointer_unknown")
+})
+
+test("§14.13 binary bytes cannot ride a JSON string — the fault names the bytes road, never mints mojibake", async () => {
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]) // a PNG lead, not UTF-8
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: CODEC.blobId(bytes) as string, mediaType: "image/png", size: bytes.byteLength },
+    provenance,
+    parents: [],
+  })
+  const r = await rig({ passes: [[call(0, "run", { word: `graph:${descriptor.id}` }), end]] })
+  await r.blobs.put(bytes)
+  await r.records.commit({ blocks: [descriptor], headChanges: [] })
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "graph_pointer_not_text")
+  assert.ok(JSON.stringify(message.fault.detail).includes("sys_stdin"))
+  assert.equal(r.computer.launches.length, 0)
 })

@@ -35,10 +35,12 @@ if [[ -z "${OPENROUTER_API_KEY:-}" && -z "${OPENAI_API_KEY:-}" ]]; then
   exit 1
 fi
 
-# Everything machine-lived — records/, blobs/, workspace/ — is .berry.
+# Machine-lived state — records/, blobs/ — is .berry; the bench sits
+# beside it as workspace/. A fresh machine resets both: bench files
+# whose blocks died with the record would otherwise stand orphaned.
 if [[ "${1:-}" == "--fresh" ]]; then
-  rm -rf "${BERRY_DIR}/.berry"
-  echo "machine reset: removed ${BERRY_DIR}/.berry"
+  rm -rf "${BERRY_DIR}/.berry" "${BERRY_DIR}/workspace"
+  echo "machine reset: removed ${BERRY_DIR}/.berry and ${BERRY_DIR}/workspace"
 fi
 
 # A previous run that died without cleanup may still hold the ports —

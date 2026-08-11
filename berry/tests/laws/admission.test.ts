@@ -74,6 +74,24 @@ test("§8.2 the value reader, reading one: a digest LINKS — zero copies, no mi
   assert.equal(send.minted, undefined)
 })
 
+test("§8.2/§14.13 one pointer vocabulary: graph:<address> in a value LINKS the same block, and dangling faults instead of minting the operator", () => {
+  const { root, view } = rig()
+  // the explicit spelling links exactly what the bare digest links
+  const byId = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: `graph:${root.id}` }))
+  assert.deepEqual(byId.targets, { block: root.id })
+  assert.equal(byId.minted, undefined)
+  // ...and the same for a standing key behind the prefix
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "notes/prompt", value: root.id }))
+  const byKey = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:notes/prompt" }))
+  assert.deepEqual(byKey.targets, { block: root.id })
+  // explicit intent never degrades: a not-standing key behind graph: faults, never a literal
+  const dangling = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:notes/never-stored" }))
+  assert.equal(dangling.fault.code, "graph_pointer_unknown")
+  // a graph:-prefixed string that is no address shape stays a literal
+  const prose = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph: not an address" }))
+  assert.equal((prose.minted ?? []).length, 1)
+})
+
 test("§8.2 the value reader, reading two: a string equal to a STANDING key links that key's block", () => {
   const { root, view } = rig()
   admitted(admitSystoolCall(view, sys("sys_store"), { key: "notes/prompt", value: root.id }))

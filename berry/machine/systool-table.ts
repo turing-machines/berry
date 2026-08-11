@@ -47,11 +47,11 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_SPAWN,
     description:
-      "Run a program in the Computer. No shell: args become the program's own argv. The result confirms only the launch — output and exit arrive later as new input.",
+      "Run a program in the Computer. No shell: args become the program's own argv. The result settles after a short launch watch: a program that dies at once lands its exit and output in the same view; a survivor keeps running — its later output and exit arrive as new input.",
     input: {
       type: "object",
       properties: {
-        value: { description: `the #! program — ${VALUE_DESCRIPTION}` },
+        value: { description: `the program — #! text, an ELF blob, or a typed blob (a .js/.py/.sh file runs by its declared type, no #! needed) — ${VALUE_DESCRIPTION}` },
         args: { type: "array", items: { type: "string" }, description: "program arguments" },
       },
       required: ["value"],
@@ -78,12 +78,13 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_STDIN,
     description:
-      "Write to a running process's stdin. Never closes the pipe — sys_stop does.",
+      "Write to a running process's stdin. end: true declares the LAST write: stdin closes after it, the program sees EOF and finishes on its own — the write and the end are one gesture. Without end the pipe stays open for more writes; sys_stop remains the way to end a process, not its input.",
     input: {
       type: "object",
       properties: {
         process: { type: "string", description: "the process id" },
         value: { description: `the pipe input — ${VALUE_DESCRIPTION}` },
+        end: { type: "boolean", description: "true closes stdin after this write — the program sees EOF; a program that reads stdin to the end NEEDS this on its last write" },
       },
       required: ["process", "value"],
     },

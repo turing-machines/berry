@@ -6,7 +6,7 @@ import type { Bytes } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
 import { blockTypeFrom } from "../../core/names.ts"
 import { isFault } from "../../core/fault.ts"
-import { materializePipe, projectProgramBytes, routeOf } from "../../machine/projection.ts"
+import { materializePipe, projectProgram, routeOf } from "../../machine/projection.ts"
 import type { MaterializeSource } from "../../machine/projection.ts"
 
 const utf8 = new TextEncoder()
@@ -93,7 +93,7 @@ test("§13.1 a blob or a content message projects into program bytes", async () 
   const { bytes, blob, descriptor } = blobFixture("#!/bin/sh\necho hi")
   const { source, add } = rig(new Map([[blob, bytes]]))
   add(descriptor)
-  assert.deepEqual(await projectProgramBytes(source, descriptor.id), bytes)
+  assert.deepEqual(await projectProgram(source, descriptor.id), { bytes, mediaType: "text/plain" })
 
   const fenced = add(
     msg({
@@ -101,15 +101,15 @@ test("§13.1 a blob or a content message projects into program bytes", async () 
       parts: [{ kind: "text", text: "prose\n```sh\n#!/bin/sh\necho fenced\n```\nmore prose" }],
     }),
   )
-  assert.deepEqual(await projectProgramBytes(source, fenced.id), utf8.encode("#!/bin/sh\necho fenced"))
+  assert.deepEqual(await projectProgram(source, fenced.id), { bytes: utf8.encode("#!/bin/sh\necho fenced") })
 })
 
 test("§13.1 a block neither domain can project faults instead of being coerced", async () => {
   const { source, add } = rig()
   const call = add(msg({ role: "tool_call", tool: "sys_load", input: {}, targets: {} }))
-  await rejectsFault(projectProgramBytes(source, call.id), "program_invalid")
+  await rejectsFault(projectProgram(source, call.id), "program_invalid")
   const prose = add(msg({ role: "user", parts: [{ kind: "text", text: "no shebang here" }] }))
-  await rejectsFault(projectProgramBytes(source, prose.id), "program_invalid")
+  await rejectsFault(projectProgram(source, prose.id), "program_invalid")
 })
 
 test("§13.2 multiple or unterminated fences fault the route — a plain prose fence stays content", async () => {

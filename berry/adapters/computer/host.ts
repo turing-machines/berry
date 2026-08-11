@@ -1,32 +1,61 @@
 import { spawn } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
-import { chmod, mkdir, writeFile } from "node:fs/promises"
+import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Readable, Writable } from "node:stream"
-import { fault } from "../../core/fault.ts"
-import type { Bytes } from "../../core/codec.ts"
+import { fault, isFault } from "../../core/fault.ts"
 import { CODEC } from "../../core/codec.ts"
+import type { Bytes } from "../../core/codec.ts"
 import type { ProcessId } from "../../core/names.ts"
-import type { Computer, Process, ProcessEvent } from "../../ports/computer.ts"
+import { PROGRAM_INTERPRETERS } from "../../ports/computer.ts"
+import type { Computer, Process, ProcessEvent, Program, ProgramHome } from "../../ports/computer.ts"
 
 
 /** §11.4: KILL follows TERM after this grace when the lifetime signal
  * ends a child that ignores the polite ask. */
 const SHUTDOWN_GRACE_MS = 2000
 
-/** §11.8: a blob whose bytes are not a program — no `#!`, not ELF —
- * never spawns; the fault states the bytes' own nature and the mend. */
-const checkProgram = (program: Bytes): void => {
-  const shebang = program.length >= 2 && program[0] === 0x23 && program[1] === 0x21
-  const elf = program.length >= 4 && program[0] === 0x7f && program[1] === 0x45 && program[2] === 0x4c && program[3] === 0x46
-  if (!shebang && !elf) {
-    throw fault("program_not_executable", {
-      // stream: true holds back a multibyte character the byte clip cut
-      // in half — a live fault clip ended in a replacement character and
-      // taught mojibake instead of the program's own lead.
-      observed: new TextDecoder("utf-8").decode(program.slice(0, 24), { stream: true }),
-      mend: "a program begins with #! or is an ELF binary; prose runs through sys_run, not sys_spawn",
-    })
+/** §11.8: the launch argv — a `#!` or ELF program execs directly, typed
+ * bytes exec through the §11.8 interpreter table; anything else never
+ * spawns and the fault states the bytes' own nature and the mend. */
+const launchArgv = (program: Program, path: string): readonly string[] => {
+  const bytes = program.bytes
+  const shebang = bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21
+  const elf = bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46
+  if (shebang || elf) return [path]
+  const interpreter = program.mediaType === undefined ? undefined : PROGRAM_INTERPRETERS[program.mediaType]
+  if (interpreter !== undefined) return [...interpreter, path]
+  throw fault("program_not_executable", {
+    // stream: true holds back a multibyte character the byte clip cut
+    // in half — a live fault clip ended in a replacement character and
+    // taught mojibake instead of the program's own lead.
+    observed: new TextDecoder("utf-8").decode(bytes.slice(0, 24), { stream: true }),
+    mend: "a program begins with #!, is an ELF binary, or is a typed blob (a .js/.py/.sh file runs by its declared type); prose runs through sys_run, not sys_spawn",
+  })
+}
+
+/** §11.5: ONE fault for a launch that fails, whichever road the error
+ * takes — node throws some launch errnos synchronously (a live machine
+ * caught ETXTBSY exactly there) and emits others as an `error` event;
+ * both roads must meet the same named fault, never a raw exception. */
+const spawnFault = (error: NodeJS.ErrnoException) =>
+  fault("process_spawn_failed", {
+    observed: `${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`,
+    mend: "the program file or its #! interpreter could not be executed on this host",
+  })
+
+/** §11.3: the bench is sealed — an empty package.json at the boundary,
+ * written only when absent, so the host repository's own module
+ * configuration never reaches a program: a lawful CommonJS server died
+ * "require is not defined in ES module scope" on a live machine because
+ * Node walked up from the workspace into this repo's `type: module`.
+ * Under the seal the runtime reads the module format from the program's
+ * own bytes; a manifest the bench already holds rules unrevised. */
+const seal = async (dir: string): Promise<void> => {
+  try {
+    await writeFile(join(dir, "package.json"), "{}\n", { flag: "wx" })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
   }
 }
 
@@ -38,6 +67,15 @@ const checkProgram = (program: Bytes): void => {
  */
 export class HostComputer implements Computer {
   private readonly workspace: string
+  /** §11.3: a bench copy lives exactly as long as a process runs it —
+   * plumbing with a lifetime, so the bench never accumulates dead
+   * `.run-*` droppings (and a workspace zip or git init never ships
+   * them). The count covers concurrent spawns of one content-addressed
+   * program: the copy dies with the LAST process. A machine killed
+   * without shutdown leaves inert files a later spawn overwrites. */
+  private readonly benchCopies = new Map<string, number>()
+  /** §11.8: uniquifies the atomic materialization's temporary sibling. */
+  private spawnSeq = 0
 
   constructor(config: Readonly<{ workspace: string }>) {
     // Resolved once, here: `spawn` resolves a relative command against
@@ -47,28 +85,51 @@ export class HostComputer implements Computer {
     this.workspace = resolve(config.workspace)
   }
 
-  async spawn(_id: ProcessId, program: Bytes, args: readonly string[], signal: AbortSignal): Promise<Process> {
-    checkProgram(program)
-    const programs = join(this.workspace, ".programs")
-    await mkdir(programs, { recursive: true })
-    const path = join(programs, CODEC.blobId(program).slice("sha256:".length))
-    await writeFile(path, program)
-    await chmod(path, 0o755)
-    const child = spawn(path, [...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"] })
-    // §11.5: "started" is a fact, not a hope — a launch that fails is a
-    // fault naming its cause, never a fabricated exit. The same live
-    // machine watched seven mute `exit null/null` records teach nothing.
-    await new Promise<void>((ready, failed) => {
-      child.once("spawn", ready)
-      child.once("error", (error: NodeJS.ErrnoException) =>
-        failed(
-          fault("process_spawn_failed", {
-            observed: `${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`,
-            mend: "the program file or its #! interpreter could not be executed on this host",
-          }),
-        ),
-      )
-    })
+  async spawn(_id: ProcessId, program: Program, args: readonly string[], signal: AbortSignal, home: ProgramHome): Promise<Process> {
+    // §11.3: the copy's home follows its owner — a bench program lands
+    // hidden at the workspace root so its own location IS the bench
+    // (`__dirname`-relative assets resolve; the bench manifest governs),
+    // a tool body lands in the sealed store, isolated from that manifest.
+    const hex = CODEC.blobId(program.bytes).slice("sha256:".length)
+    let path: string
+    if (home === "bench") {
+      await mkdir(this.workspace, { recursive: true })
+      path = join(this.workspace, `.run-${hex}`)
+    } else {
+      const programs = join(this.workspace, ".programs")
+      await mkdir(programs, { recursive: true })
+      await seal(programs)
+      path = join(programs, hex)
+    }
+    await seal(this.workspace) // §11.3: sealed before the first byte of any program ever runs
+    const argv = launchArgv(program, path)
+    // §11.3: retained BEFORE the write — a concurrent last-process close
+    // between this write and the exec must not unlink the copy under us.
+    if (home === "bench") this.benchCopies.set(path, (this.benchCopies.get(path) ?? 0) + 1)
+    let child: ChildProcessByStdio<Writable, Readable, Readable>
+    try {
+      // §11.8: the copy materializes ATOMICALLY — bytes land in a
+      // temporary sibling and ONE rename claims the content-addressed
+      // path, so no writer ever holds an exec'd path open: three
+      // concurrent tool calls sharing one program raced writeFile
+      // against exec on a live machine and died `spawn ETXTBSY`.
+      const tmp = `${path}.tmp-${this.spawnSeq++}`
+      await writeFile(tmp, program.bytes)
+      await chmod(tmp, 0o755)
+      await rename(tmp, path)
+      child = spawn(argv[0] as string, [...argv.slice(1), ...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"] })
+      // §11.5: "started" is a fact, not a hope — a launch that fails is a
+      // fault naming its cause, never a fabricated exit. The same live
+      // machine watched seven mute `exit null/null` records teach nothing.
+      await new Promise<void>((ready, failed) => {
+        child.once("spawn", ready)
+        child.once("error", (error: NodeJS.ErrnoException) => failed(spawnFault(error)))
+      })
+    } catch (error) {
+      if (home === "bench") this.releaseBenchCopy(path)
+      throw isFault(error) ? error : spawnFault(error as NodeJS.ErrnoException)
+    }
+    if (home === "bench") child.once("close", () => this.releaseBenchCopy(path))
     // §18.3: the lifetime signal ends the child — TERM, then KILL after a
     // short grace. Without a listener the shutdown abort was a signal
     // nothing heard: the child outlived its machine as an orphan and a
@@ -84,6 +145,18 @@ export class HostComputer implements Computer {
       child.once("close", () => signal.removeEventListener("abort", onAbort))
     }
     return new HostProcess(child)
+  }
+
+  /** The copy dies with the LAST process running it; a running process
+   * keeps its inode, so the unlink never races an execution. */
+  private releaseBenchCopy(path: string): void {
+    const left = (this.benchCopies.get(path) ?? 1) - 1
+    if (left > 0) {
+      this.benchCopies.set(path, left)
+      return
+    }
+    this.benchCopies.delete(path)
+    void unlink(path).catch(() => undefined)
   }
 }
 

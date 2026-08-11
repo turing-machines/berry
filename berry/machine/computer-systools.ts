@@ -3,7 +3,7 @@ import { asFault, isFault } from "../core/fault.ts"
 import { processIdFrom } from "../core/names.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import { materializePipe, projectProgramBytes } from "./projection.ts"
+import { materializePipe, projectProgram } from "./projection.ts"
 import type { MaterializeSource } from "./projection.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { PROCESS_UNKNOWN } from "./process-manager.ts"
@@ -29,20 +29,27 @@ export const computerSystools = (
   })
 
   return {
-    /** §13.1/§15.5: the pinned block projects into program bytes and the
-     * launch mints the ProcessId from the launching Head and call. */
+    /** §13.1/§15.5: the pinned block projects into a Program and the
+     * launch mints the ProcessId from the launching Head and call; the
+     * ack follows the §11.5 launch watch, so a launch death lands its
+     * exit before this call settles. */
     [SYS_SPAWN]: async ({ call, message, ownHead, records }) => {
-      const program = await projectProgramBytes(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
+      const program = await projectProgram(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)
       const process = await manager.launch(ownHead, call.id, program, args)
       return { field: "process", value: process }
     },
 
-    /** §15.6: data only, never EOF. `written` is the accepted count equal
-     * to the full materialized length; a fault before the pipe is plain —
-     * bytes that may have crossed settle indeterminate, never partial
-     * success. */
+    /** §15.6: data, and the declared end — never an implicit EOF.
+     * `written` is the accepted count equal to the full materialized
+     * length; a fault before the pipe is plain — bytes that may have
+     * crossed settle indeterminate, never partial success. `end: true`
+     * closes stdin after the full write, so the program sees EOF and
+     * finishes on its own: a live cat > file received 2.5 MB, wrote them
+     * all, and hung forever because the mend taught two gestures of a
+     * three-act ritual — the end rides the last write instead. An
+     * uncertain write never closes: the model decides on uncertainty. */
     [SYS_STDIN]: async ({ message, records, signal }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
@@ -55,6 +62,7 @@ export const computerSystools = (
           // partial success.
           return { indeterminate: { code: "stdin_uncertain", detail: { expected: bytes.byteLength, written } } }
         }
+        if (input["end"] === true) await manager.closeStdin(process)
         return { field: "written", value: written }
       } catch (error) {
         if (isFault(error) && (error.fault.code === PROCESS_UNKNOWN || error.fault.code === STDIN_CLOSED)) {

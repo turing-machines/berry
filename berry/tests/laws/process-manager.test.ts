@@ -10,7 +10,7 @@ import { headNameFrom, processIdFor } from "../../core/names.ts"
 import type { HeadName, ProcessId } from "../../core/names.ts"
 import { fault, isFault } from "../../core/fault.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
-import type { Process, ProcessEvent, Computer } from "../../ports/computer.ts"
+import type { Process, ProcessEvent, Computer, Program, ProgramHome } from "../../ports/computer.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
@@ -70,16 +70,16 @@ class FakeProcess implements Process {
 }
 
 class FakeComputer implements Computer {
-  readonly launches: { id: ProcessId; program: Bytes; args: readonly string[] }[] = []
+  readonly launches: { id: ProcessId; program: Program; args: readonly string[]; home: ProgramHome }[] = []
   readonly process = new FakeProcess()
 
-  async spawn(id: ProcessId, program: Bytes, args: readonly string[]): Promise<Process> {
-    this.launches.push({ id, program, args })
+  async spawn(id: ProcessId, program: Program, args: readonly string[], _signal: AbortSignal, home: ProgramHome): Promise<Process> {
+    this.launches.push({ id, program, args, home })
     return this.process
   }
 }
 
-const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) => {
+const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean; launchWindowMs?: number }>) => {
   const blobs = new MemoryBlobs()
   const inner = new MemoryRecords(blobs)
   const commits: RecordCommit[] = []
@@ -106,6 +106,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean }>) =
     computer,
     ...(options?.bridge === true ? { bridge: () => new LineBridge() } : {}),
     ...(options?.redact === true ? { redact: buildRedactor({ SERPER_API_KEY: LIVE_KEY }) } : {}),
+    ...(options?.launchWindowMs === undefined ? {} : { launchWindowMs: options.launchWindowMs }),
     graceMs: 5,
     wake: (head) => woken.push(head),
   })
@@ -132,16 +133,19 @@ const payloadOf = async (records: RecordStore, id: BlockId): Promise<JsonValue> 
 
 test("§11.1-2 launch mints the ProcessId before the start; a duplicate faults", async () => {
   const { computer, manager, call } = await rig()
-  const id = await manager.launch(main, call.id, utf8.encode("#!x"), ["a"])
+  const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, ["a"])
   assert.equal(id, processIdFor(main, call.id))
-  assert.deepEqual(computer.launches[0], { id, program: utf8.encode("#!x"), args: ["a"] })
-  await assert.rejects(manager.launch(main, call.id, utf8.encode("#!x"), []), (e: unknown) => isFault(e) && e.fault.code === "process_duplicate")
+  // §11.3: a sys_spawn program lands on the bench — the model's program, the model's manifest
+  assert.deepEqual(computer.launches[0], { id, program: { bytes: utf8.encode("#!x") }, args: ["a"], home: "bench" })
+  await assert.rejects(manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, []), (e: unknown) => isFault(e) && e.fault.code === "process_duplicate")
 })
 
 test("§11.9 each decoded unit commits its block and the enqueue atomically, FIFO in observed order", async () => {
   const { records, commits, computer, manager, call, woken, queue, until } = await rig({ bridge: true })
-  const id = await manager.launch(main, call.id, utf8.encode("#!x"), [])
-  computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\ntwo\n") })
+  const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
+  // §11.6: units of ONE event coalesce, so the FIFO witness spans two events
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("one\n") })
+  computer.process.emit({ kind: "stdout", bytes: utf8.encode("two\n") })
   computer.process.emit({ kind: "exit", code: 0, signal: null })
   await until(async () => (await queue()).length === 3)
 
@@ -161,9 +165,31 @@ test("§11.9 each decoded unit commits its block and the enqueue atomically, FIF
   assert.equal(payloads.every((p) => isJsonObject(p) && p["process"] === id), true)
 })
 
+test("§11.5 alive is a fact, not a hope: a launch death lands before the spawn settles; a survivor settles at the window", async () => {
+  // The live gap exactly: a bare spawn ack settled, the crash landed a
+  // pass later, and the model narrated success over a corpse between.
+  const dead = await rig({ bridge: true, launchWindowMs: 5000 })
+  dead.computer.process.emit({ kind: "stderr", bytes: utf8.encode("boom\n") })
+  dead.computer.process.emit({ kind: "exit", code: 1, signal: null })
+  await dead.manager.launch(main, dead.call.id, { bytes: utf8.encode("#!x") }, [])
+  // the view that answers the ack already holds the death, durable and enqueued
+  const landed = await dead.queue()
+  const payloads = await Promise.all(landed.map((block) => payloadOf(dead.records, block)))
+  assert.deepEqual(
+    payloads.map((p) => (isJsonObject(p) ? p["event"] : p)),
+    ["stderr", "exit"],
+  )
+
+  const alive = await rig({ bridge: true, launchWindowMs: 50 })
+  const started = Date.now()
+  await alive.manager.launch(main, alive.call.id, { bytes: utf8.encode("#!x") }, [])
+  assert.ok(Date.now() - started >= 40) // the watch was kept, not skipped
+  assert.deepEqual(await alive.queue(), []) // a survivor has nothing to land
+})
+
 test("§11.7 bytes take the blob-first path: descriptor committed before the referencing block", async () => {
   const { records, blobs, commits, computer, manager, call, queue, until } = await rig()
-  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   const raw = new Uint8Array([0xff, 0x00, 0x01])
   computer.process.emit({ kind: "stdout", bytes: raw })
   await until(async () => (await queue()).length === 1)
@@ -185,7 +211,7 @@ test("§11.7 bytes take the blob-first path: descriptor committed before the ref
 
 test("§11.16 a secret value is never a block: every frame kind passes the redactor at the one record door", async () => {
   const { records, computer, manager, call, queue, until } = await rig({ bridge: true, redact: true })
-  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   computer.process.emit({ kind: "stdout", bytes: utf8.encode(`SERPER_API_KEY=${LIVE_KEY}\n`) })
   await until(async () => (await queue()).length === 1)
   const landed = await queue()
@@ -198,7 +224,7 @@ test("§11.16 a secret value is never a block: every frame kind passes the redac
 
   // bytes take the blob-first path and scrub byte-exact before the put
   const raw = await rig({ redact: true })
-  await raw.manager.launch(main, raw.call.id, utf8.encode("#!x"), [])
+  await raw.manager.launch(main, raw.call.id, { bytes: utf8.encode("#!x") }, [])
   raw.computer.process.emit({ kind: "stdout", bytes: utf8.encode(`key=${LIVE_KEY}`) })
   await raw.until(async () => (await raw.queue()).length === 1)
   const delivery = raw.commits.at(-1)
@@ -213,7 +239,7 @@ test("§11.16 a secret value is never a block: every frame kind passes the redac
 
 test("§11.1 the id becomes unavailable after its terminal record and never resolves again", async () => {
   const { computer, manager, call, queue, until } = await rig()
-  const id = await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   assert.ok(manager.active(id) !== undefined)
   assert.equal(manager.hasActiveFor(main), true) // §6.7: the owning Head cannot close while this holds
   assert.equal(manager.hasActiveFor(headNameFrom("other")), false)
@@ -225,7 +251,7 @@ test("§11.1 the id becomes unavailable after its terminal record and never reso
 
 test("§11.4 a drain that ends without exit records lost", async () => {
   const { records, computer, manager, call, queue, until } = await rig()
-  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   computer.process.endStream()
   await until(async () => (await queue()).length === 1)
   const landed = await queue()
@@ -238,7 +264,7 @@ test("§11.4 a drain that ends without exit records lost", async () => {
 
 test("§6.7/§14.12 delivery to a closed head lands as unattached evidence and asks the orphan to stop — nothing is silently lost", async () => {
   const { records, commits, computer, manager, call, queue, until } = await rig({ bridge: true })
-  await manager.launch(main, call.id, utf8.encode("#!/bin/fake"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!/bin/fake") }, [])
   // the owner closes under the live session
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
@@ -264,7 +290,7 @@ test("§11.7 the inline ceiling: text over it is bytes, and identical output col
   // inline copies of one 39 KB error page — over the ceiling the bytes
   // go blob-first, and content addressing meters the repetition
   const { records, computer, manager, call, queue, until } = await rig({ bridge: true })
-  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   const page = "e".repeat(10_000) // over the 8 KiB default, far under the codec bound
   computer.process.emit({ kind: "stdout", bytes: utf8.encode(`${page}\n`) })
   computer.process.emit({ kind: "stderr", bytes: utf8.encode(`${page}\n`) })
@@ -283,7 +309,7 @@ test("§11.7 the inline ceiling: text over it is bytes, and identical output col
 
 test("§11.7 an oversized text frame lands blob-first and the session stays healthy", async () => {
   const { records, blobs, computer, manager, call, queue, until } = await rig({ bridge: true })
-  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   const big = "x".repeat(300_000) // past the codec's encoded-block bound
   computer.process.emit({ kind: "stdout", bytes: utf8.encode(`${big}\n`) })
   computer.process.emit({ kind: "exit", code: 0, signal: null })
@@ -325,7 +351,8 @@ test("§11.12 the detach flip serializes with the sink: a unit mid-commit at the
   await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
   const computer = new FakeComputer()
   const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
-  const run = await manager.launchBounded(main, call.id, utf8.encode("#!x"))
+  const run = await manager.launchBounded(main, call.id, { bytes: utf8.encode("#!x") })
+  assert.equal(computer.launches[0]?.home, "isolated") // §11.3: a tool body is the machine's hands
   let release!: () => void
   gate = new Promise((resolve) => {
     release = resolve
@@ -379,7 +406,7 @@ test("§11.9 fence congestion never marks a live session lost: the delivery retr
   await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
   const computer = new FakeComputer()
   const manager = new ProcessManager({ records, blobs, computer, bridge: () => new LineBridge(), graceMs: 5 })
-  await manager.launch(main, call.id, utf8.encode("#!x"), [])
+  await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   computer.process.emit({ kind: "stdout", bytes: utf8.encode("steady\n") })
   computer.process.emit({ kind: "exit", code: 0, signal: null })
   const queued = async () => {
