@@ -204,7 +204,14 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   const reader = (id: BlockId) => at.block(id)
   const store = foldStoreView(reader, worker.tip)
   assert.ok(store.get(storeKeyFrom("prefix/entry")) !== undefined)
-  assert.ok(store.get(storeKeyFrom("prefix/head")) !== undefined)
+  const note = store.get(storeKeyFrom("prefix/head"))
+  assert.ok(note !== undefined)
+  const noteMessage = decodeMessage(at.block(note.block)!.payload)
+  assert.ok(noteMessage.role === "system" && noteMessage.parts[0]?.kind === "json" && isJsonObject(noteMessage.parts[0].value))
+  // §13.3/§6.7: the default lifecycle is one-shot and the note states
+  // its ending law — the machine performs it, so no worker plans a
+  // close "next step" that never comes
+  assert.ok(String(noteMessage.parts[0].value["ending"]).includes("IS your ending"))
   const boundary = store.get(storeKeyFrom("window/after"))
   assert.ok(boundary?.block !== undefined)
   const window = foldWindow(reader, worker.tip, { block: boundary.block, establishedBy: boundary.result }, undefined)
@@ -724,13 +731,13 @@ test("§6.7 the last word is never a landing: a call-only closing pass delivers 
   // words back, hunted the filesystem for the report standing one block
   // behind the pin
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it", daemon: true }), end],
     [text("the standing report"), end],
     [call(0, "sys_close", { head: "worker" }), end],
   )
   await enqueueUser("spawn and wait")
   assert.equal((await step.run(main)).kind, "settled")
-  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // the report pass — words alone, the worker sleeps
+  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // the report pass — a daemon's words are sleep
   const worker = (await records.snapshot()).head(headNameFrom("worker"))
   assert.ok(worker !== undefined)
   const nudge = msg({ role: "user", parts: [{ kind: "text", text: "close now" }] })
@@ -746,6 +753,52 @@ test("§6.7 the last word is never a landing: a call-only closing pass delivers 
     lastWord.role === "assistant" && lastWord.parts[0]?.kind === "text" && lastWord.parts[0].text === "the standing report",
     "the pin walks past the closing pass's own landings to the head's own last block",
   )
+})
+
+test("§13.3 a spawned head is one-shot by default: the first call-free pass IS the ending — closed and delivered in one settlement", async () => {
+  // three live lines ended with a finished report asleep in an open head
+  // and a spawner waiting on nothing — the two-act ending died here
+  const { records, step, state, enqueueUser } = await rig(
+    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "workers/os", input: "do it" }), end],
+    [call(0, "sys_store", { key: "notes/progress", value: "working" }), end],
+    [text("the finished answer"), end],
+  )
+  await enqueueUser("spawn and wait")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(headNameFrom("workers/os"))).kind, "settled")
+  const mid = (await records.snapshot()).head(headNameFrom("workers/os"))
+  assert.ok(mid !== undefined && mid.status === "open", "a pass WITH calls continues the work")
+  assert.equal((await step.run(headNameFrom("workers/os"))).kind, "settled")
+  const at = await records.snapshot()
+  const worker = at.head(headNameFrom("workers/os"))
+  assert.ok(worker !== undefined && worker.status === "closed", "answering IS the ending — no zombie report")
+  const queue = (await state()).inputQueue
+  assert.equal(queue.length, 1, "the ending was delivered, never silent")
+  const evidence = decodeMessage(at.block(queue[0] as BlockId)!.payload)
+  assert.ok(evidence.role === "user" && evidence.parts[1]?.kind === "block")
+  const lastWord = decodeMessage(at.block(evidence.parts[1].block)!.payload)
+  assert.ok(lastWord.role === "assistant" && lastWord.parts[0]?.kind === "text" && lastWord.parts[0].text === "the finished answer")
+})
+
+test("§13.3 daemon: true keeps the head open — words are sleep, not an ending, and nothing delivers", async () => {
+  const { records, step, state, enqueueUser } = await rig(
+    [text("spawning"), call(0, "sys_run", { value: "You serve.", name: "workers/d", input: "hi", daemon: true }), end],
+    [text("at your service"), end],
+  )
+  await enqueueUser("spawn a service")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(headNameFrom("workers/d"))).kind, "settled")
+  const at = await records.snapshot()
+  const worker = at.head(headNameFrom("workers/d"))
+  assert.ok(worker !== undefined && worker.status === "open", "a daemon sleeps instead of ending")
+  assert.equal((await state()).inputQueue.length, 0, "no closure delivered — the daemon lives")
+  const store = foldStoreView((id) => at.block(id), worker.tip)
+  const note = store.get(storeKeyFrom("prefix/head"))
+  assert.ok(note !== undefined)
+  const value = decodeMessage(at.block(note.block)!.payload)
+  assert.ok(value.role === "system" && value.parts[0]?.kind === "json" && isJsonObject(value.parts[0].value))
+  assert.equal(value.parts[0].value["daemon"], true) // the note is the one durable truth of the lifecycle
+  assert.ok(String(value.parts[0].value["ending"]).includes("keep serving"))
 })
 
 test("§6.7 a foreign close delivers too, and clearing prefix/head is unlink — the closure then tells nobody", async () => {

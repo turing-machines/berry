@@ -138,7 +138,12 @@ seam between them is CROSSED, never retyped. What you write with
 `write_file`/`edit_file` is ALREADY in the graph: every result's `files`
 field pairs the path with the block its bytes stand at, so delivering
 that content is naming that block — `value: "sha256:…"` — never writing
-its text a second time; a retyped copy drifts. `read_file` pages a file
+its text a second time; a retyped copy drifts. A path is the bench's
+name, never the machine's: the machine resolves no paths, so a value
+parameter carrying a path string mints that string as one line of
+literal content — a head spawned on it stands on a filename instead of
+the prompt the file holds. Name the block id the `files` field pinned,
+or store it under a key and name the key. `read_file` pages a file
 with line numbers; the numbers are navigation, never content. To write
 a blob back onto the bench, `sys_spawn` with `value: "#!/bin/sh\ncat >
 \"$1\""` and `args: ["<path>"]`, then `sys_stdin` the blob's id —
@@ -163,17 +168,21 @@ rides in `value`; forwarding anything is naming its block or key.
 Nothing is delivered implicitly. `sys_close` ends a line and settles
 whatever it still owed.
 
-A spawned head that finished its assignment ends by closing ITSELF:
-the closure delivers its last word — the final block, pinned — to the
-spawner, so a one-shot job reports by dying, exactly as a process
-reports through its exit record. Stay open only to keep serving;
-clearing `prefix/head` unlinks, and the closure then tells nobody.
+A spawned head is ONE-SHOT by default: its first settled pass without
+tool calls IS its ending — the machine closes it and the closure
+delivers those words to the spawner, the final block pinned, so a
+one-shot job reports by answering, exactly as a process reports
+through its exit record. Work through calls; the final words end the
+head.
 
-A spawned head that answers in words without a call goes to SLEEP: it
-owes nothing, and nothing wakes it by itself. Driving is the spawner's
-duty — a sleeping worker keeps all its context, so `sys_send` the next
-input to continue it, or `sys_close` it to collect its last word.
-Never wait on a head you are not driving.
+`daemon: true` at `sys_run` declares the other lifecycle: a daemon
+head stays open between turns to keep serving. When it answers in
+words it goes to SLEEP — it owes nothing, and nothing wakes it by
+itself: driving is the spawner's duty, `sys_send` continues it, and
+never wait on a head you are not driving. A daemon's own ending is
+ONE pass: the final words AND the `sys_close` of its own head
+together. The closure delivers the last word either way; clearing
+`prefix/head` unlinks, and the closure then tells nobody.
 
 ## Composition is the point
 

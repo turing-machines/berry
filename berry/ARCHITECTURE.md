@@ -395,7 +395,8 @@ type HeadState = Readonly<{
    a HeadName is not. A machine-minted HeadName derives from the minting call's
    BlockId — no stored map.
 7. Close is one commit: epoch increments, status closes, and unfinished
-   committed calls terminalize. A self-`sys_close` commits its own
+   committed calls terminalize. The one-shot ending (§13.3) is this
+   same commit composed by the settlement. A self-`sys_close` commits its own
    success there and terminalizes only the others. The
    active-ProcessSession refusal is the `sys_close` gesture's alone; a
    machine-driven close (§14.12) closes such a Head anyway — the
@@ -678,7 +679,12 @@ are not one shared execution abstraction.
    providers never interpret BlockIds.
 3. Materialization is derived, with no mutable hydration flag: bytes
    load only for the prepared input, explicit Prefix entries, or the
-   direct target of the `sys_load` the next pass is continuing — a
+   blob parts pinned by the results the next pass is continuing — the
+   `sys_load` target and a tool's fresh oversized output alike, fault
+   diagnostics included, because the pass answering a result must read
+   it whole (the narrower sys_load-only reading let a report build
+   silently on two of five searches when the §11.7 ceiling sent three
+   to the blob store) — a
    blob materializes its content (UTF-8 text as text; other bytes
    whose media type the resolved config accepts as one transient
    base64 media part riding beside the compact reference, never
@@ -1099,7 +1105,19 @@ tool_call, tool_result, custom block     -> not directly executable
    nothing: a Head steps only for a debt (§10.13), and a just-created
    Head can owe only queued input, so an entry prompt without an
    assignment never improvises from an empty window. Its own later
-   entries may shadow inherited ones.
+   entries may shadow inherited ones. The lifecycle is the note's law:
+   a spawned head is ONE-SHOT by default — its first settled pass
+   without calls IS its ending, and the same settlement closes the head
+   with the closure delivery riding along (§6.7, one atomic commit; the
+   §14.11 callee completion on the asynchronous road) — because the
+   two-act ending died on three live lines: a finished report asleep in
+   an open head, a spawner waiting on nothing, and a sharpened note
+   changing neither. `daemon: true` declares the serving lifecycle: the
+   head stays open between turns — a service line, a future voice call
+   — sleeps when it answers in words, and ends only by its own
+   sys_close. The one note decoder answers both the ending and the
+   delivery link; a callee's note names no spawner and neither law
+   fires — its driver completes it (§14.11).
 4. HeadState carries no entry or boundary field: the internal pairs are
    the sole sources, admitted under the same contracts as every later
    `sys_store`; a later re-store never moves the pinned target.
@@ -1299,7 +1317,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 |---|---|---|
 | `sys_store(key, value)` | Store content under a key | `store` |
 | `sys_load(key)` | Load a key's exact content into context | `parts` |
-| `sys_run(value, input?, name?)` | Start a Model entry on a new Head | `head` |
+| `sys_run(value, input?, name?, daemon?)` | Start a Model entry on a new Head | `head` |
 | `sys_spawn(value, args?)` | Start a program in Computer | `process` |
 | `sys_send(to, value)` | Enqueue a block on an open Head | `enqueued` |
 | `sys_stdin(process, value)` | Write bytes to a process stdin | `written` |
@@ -1429,7 +1447,9 @@ are its own.
    targets in emission order (the value readers minting their literal
    content blocks) → after blob durability, one commit of descriptors,
    prepared `user`, `assistant`, minted content and `tool_call` blocks
-   that dequeues the captured prefix and advances the Head → execute barriers
+   that dequeues the captured prefix and advances the Head — closing it
+   when a one-shot spawned head settles call-free (§13.3), the closure
+   delivery riding the same commit → execute barriers
    and fan out batches under the Step signal → commit results in
    emission order and advance → if the Head is open, schedule the
    continuation for committed results or a remaining queue tail.

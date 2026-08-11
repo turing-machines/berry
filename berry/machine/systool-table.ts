@@ -29,13 +29,14 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_RUN,
     description:
-      "Start a new head on a standing prompt. input optionally carries the first assignment as plain text.",
+      "Start a new head on a standing prompt. input optionally carries the first assignment as plain text. One-shot by default: the head's first settled pass without tool calls is its ending — the machine closes it and delivers those words to you. daemon: true keeps it open between turns to serve.",
     input: {
       type: "object",
       properties: {
         value: { description: `the standing prompt — ${VALUE_DESCRIPTION}` },
         input: { type: "string", description: "optional first input: the assignment text" },
         name: { type: "string", description: "optional durable head name" },
+        daemon: { type: "boolean", description: "true keeps the head open between turns (a service); absent or false, answering ends it" },
       },
       required: ["value"],
     },

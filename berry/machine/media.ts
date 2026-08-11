@@ -1,3 +1,4 @@
+import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
@@ -7,7 +8,7 @@ import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder, SYS_LOAD } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder } from "../core/store.ts"
 import type { MediaPart, ProjectedPart } from "../ports/model.ts"
 import { exposedMediaDescriptors, projectReference } from "../mmi/result-render.ts"
 
@@ -127,10 +128,16 @@ export const mediaReader = (
 }
 
 /**
- * §10.3/§10.15: the trailing exchange region — the sys_load blob targets
- * of the continued pass materialize: UTF-8 text keyed by blob for the
- * result renderer, other accepted bytes as media keyed by result block.
- * Everything older stays compact and carries nothing.
+ * §10.3/§10.15: the trailing exchange region — the continued pass reads
+ * its own fresh output whole: every blob part a trailing result pins
+ * materializes (a sys_load's target is one such part, a tool's
+ * oversized output another) — UTF-8 text keyed by blob for the result
+ * renderer, other accepted bytes as media keyed by result block.
+ * Everything older stays compact and carries nothing. The narrower
+ * sys_load-only reading died on a live line: the §11.7 inline ceiling
+ * sent three fresh 8.7 KB search results to the blob store, the reading
+ * pass saw only compact descriptors, and a report silently built on two
+ * of five searches.
  */
 export const materializeTrailing = async (
   read: (id: BlockId) => Block | undefined,
@@ -141,19 +148,18 @@ export const materializeTrailing = async (
   const media = new Map<string, MediaPart[]>()
   for (const result of results) {
     const message = decodeMessage(result.payload)
-    if (message.role !== "tool_result" || message.status !== "ok") continue
-    const invoking = read(message.call)
-    if (invoking === undefined || invoking.type !== MESSAGE_TYPE) continue
-    const call = decodeMessage(invoking.payload)
-    if (call.role !== "tool_call" || (call.tool as string) !== (SYS_LOAD as string) || call.targets === null) continue
-    const pin = call.targets["block"]
-    if (pin === undefined) continue
-    const target = read(pin)
-    if (target === undefined || target.type !== BLOB_TYPE) continue
-    const materialized = await unit(target)
-    if (materialized === undefined) continue
-    if ("text" in materialized) blobText.set(decodeBlobRecord(target.payload).blob, materialized.text)
-    else media.set(result.id, [...(media.get(result.id) ?? []), materialized.media])
+    if (message.role !== "tool_result") continue
+    const parts: JsonValue = message.status === "ok" ? (message.extension["parts"] ?? null) : ((message.parts ?? null) as unknown as JsonValue)
+    if (!Array.isArray(parts)) continue
+    for (const part of parts) {
+      if (!isJsonObject(part) || part["kind"] !== "block" || typeof part["block"] !== "string") continue
+      const target = read(part["block"] as BlockId)
+      if (target === undefined || target.type !== BLOB_TYPE) continue
+      const materialized = await unit(target)
+      if (materialized === undefined) continue
+      if ("text" in materialized) blobText.set(decodeBlobRecord(target.payload).blob, materialized.text)
+      else media.set(result.id, [...(media.get(result.id) ?? []), materialized.media])
+    }
   }
   return { blobText, media }
 }

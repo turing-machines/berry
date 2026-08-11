@@ -164,16 +164,23 @@ export const mirrorToolKeys = (
 }
 
 /** §13.3: sys_run branch setup — the shared tail plus the spawn note
- * stating both names, the reply road and the §6.7 ending law at the
- * point of use. The note is a minted content block like any other
- * standing content (§8.1: an entry is a block), and it IS the link the
- * closure delivers along — clearing it is unlink. */
+ * stating both names, the reply road, the lifecycle and its ending law
+ * at the point of use. The note is a minted content block like any
+ * other standing content (§8.1: an entry is a block), and it IS the
+ * link the closure delivers along — clearing it is unlink. Default is
+ * ONE-SHOT: the first settled call-free pass is the ending, performed
+ * by the machine (three live lines ended with a finished report asleep
+ * in an open head); `daemon: true` declares the serving lifecycle,
+ * whose ending stays the model's own ONE pass — final words AND
+ * sys_close together, because words alone are sleep, and a sleeping
+ * head gets no next step. */
 const runSetup = (
   callId: BlockId,
   entry: BlockId,
   name: HeadName,
   spawner: HeadName,
   clears: readonly StoreKey[],
+  daemon: boolean,
 ): Readonly<{ blocks: readonly Block[]; tip: BlockId }> =>
   branchTail(callId, entry, ({ store, mint }) => {
     for (const key of clears) store({ key, value: null }, {}, { key, block: null }) // §13.3: the mirror clear
@@ -188,8 +195,10 @@ const runSetup = (
               head: name,
               spawner,
               reply: { tool: SYS_SEND, to: spawner },
-              ending:
-                "when your assignment is DONE, sys_close your own head — the closure delivers your last word to the spawner; stay open only to keep serving",
+              ...(daemon ? { daemon: true } : {}),
+              ending: daemon
+                ? "you stay open between turns to keep serving; when your service is DONE, your ending is ONE pass: the final words AND the sys_close of your own head together — words alone put this head to sleep instead of ending it. The closure delivers your last word to the spawner"
+                : "your first settled pass WITHOUT tool calls IS your ending: the machine closes this head then, and the closure delivers that pass's words to the spawner — a pass WITH calls continues the work, so work through calls and let your final words end you",
             },
           },
         ],
@@ -256,7 +265,8 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
       typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
-    const setup = runSetup(call.id, entry, name, ownHead, mirrorToolKeys(store(), block, entry))
+    const daemon = input["daemon"] === true || input["daemon"] === "true" // §17 Priors 2: the spelled boolean reads
+    const setup = runSetup(call.id, entry, name, ownHead, mirrorToolKeys(store(), block, entry), daemon)
     // §15.5: a pinned block delivers as the first input; task TEXT mints
     // its own user message — the model states the assignment inline and
     // the machine lands it, no pre-materialized block required.

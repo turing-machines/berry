@@ -54,6 +54,26 @@ export const LANDING_OP = "landing"
  * re-typed op literal. */
 export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call", call)
 
+/** §13.3: what a standing `prefix/head` note says about this head's
+ * birth and lifecycle — the ONE decoder both the §6.7 closure delivery
+ * and the one-shot ending consult. A note without a spawner (a callee's
+ * law note, a mangled import) answers nothing: the callee completes
+ * through its driver, and a peer holds no note at all. */
+export type SpawnNote = Readonly<{ spawner: HeadName; daemon: boolean }>
+
+export const spawnNoteOf = (read: Reader, store: StoreView): SpawnNote | undefined => {
+  const entry = store.get(PREFIX_HEAD_KEY)
+  if (entry === undefined) return undefined
+  const block = read(entry.block)
+  const note = block === undefined ? undefined : readStoredJson(block)
+  if (!isJsonObject(note) || typeof note["spawner"] !== "string") return undefined
+  try {
+    return { spawner: headNameFrom(note["spawner"]), daemon: note["daemon"] === true }
+  } catch {
+    return undefined // a mangled note is inert, never a crash out of an ending
+  }
+}
+
 const atBranchBase = (block: Block): boolean =>
   block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
 
@@ -205,19 +225,9 @@ export const closureDelivery = (
    * the tip fold for a foreign one. */
   store: StoreView,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> | undefined => {
-  const entry = store.get(PREFIX_HEAD_KEY)
-  if (entry === undefined) return undefined
-  const noteBlock = read(entry.block)
-  const note = noteBlock === undefined ? undefined : readStoredJson(noteBlock)
-  if (!isJsonObject(note) || typeof note["spawner"] !== "string") return undefined
-  let spawner: HeadName
-  try {
-    spawner = headNameFrom(note["spawner"])
-  } catch {
-    return undefined // a mangled note is inert, never a crash out of close
-  }
-  if (spawner === closed) return undefined
-  const target = heads(spawner)
+  const note = spawnNoteOf(read, store)
+  if (note === undefined || note.spawner === closed) return undefined
+  const target = heads(note.spawner)
   if (target === undefined || target.status !== "open") return undefined
   // §6.7: the LAST WORD is the head's own last block — a landing is
   // closing-pass machinery, not the word. A driven worker whose closing

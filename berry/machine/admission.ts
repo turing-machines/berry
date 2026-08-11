@@ -634,6 +634,16 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     }
     const delivered = typeof first === "string" ? readDigestText(first) : undefined
     if (delivered !== undefined) targets["input"] = view.resolveBlock(delivered.text as BlockId)
+    // §13.3: the lifecycle dial — absent or false is one-shot; a boolean
+    // position spelled "true"/"false" reads as the boolean (§17 Priors 2).
+    const daemon = input["daemon"]
+    if (daemon !== undefined && typeof daemon !== "boolean" && daemon !== "true" && daemon !== "false") {
+      throw fault("tool_input_invalid", {
+        path: "$.daemon",
+        expected: "true keeps the head open between turns to serve; absent or false, its first call-free pass is its ending",
+        observed: typeof daemon,
+      })
+    }
     if (input["name"] !== undefined) {
       const name = headNameFrom(typeof input["name"] === "string" ? input["name"] : "")
       if (view.headFor(name) !== undefined) {

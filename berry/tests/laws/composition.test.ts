@@ -266,6 +266,13 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   assert.ok(readTool.includes("sys_load"), "a filesystem miss names the store road")
   const editTool = await readFile(join(seed, "tools", "edit_file", "main"), "utf8")
   assert.ok(editTool.includes("sys_load"), "an edit miss names load-then-re-store")
-  const machineMd = await readFile(join(seed, "instructions", "machine.md"), "utf8")
-  assert.ok(machineMd.includes("nothing wakes it by itself"), "the spawner learns that a wordy worker sleeps until driven")
+  // the .md hard-wraps lines, so the pins read the flowed text
+  const machineMd = (await readFile(join(seed, "instructions", "machine.md"), "utf8")).replace(/\s+/g, " ")
+  assert.ok(machineMd.includes("nothing wakes it by itself"), "the spawner learns that a wordy daemon sleeps until driven")
+  assert.ok(machineMd.includes("ending is ONE pass"), "the daemon learns that final words and sys_close ride one pass")
+  assert.ok(machineMd.includes("ONE-SHOT by default"), "the spawner learns that answering ends a worker")
+  // a live head spawned an agent on the STRING "tools/….prompt" — the
+  // filename ran as the whole standing prompt while the file's blob sat
+  // pinned in the write result's files field
+  assert.ok(machineMd.includes("A path is the bench's name, never the machine's"), "a path string in a value parameter is a literal, not a name")
 })

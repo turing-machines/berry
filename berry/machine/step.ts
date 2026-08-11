@@ -42,7 +42,7 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
-import { calleeNameFor, LANDING_OP } from "./unfinished.ts"
+import { calleeNameFor, closureDelivery, LANDING_OP, spawnNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
@@ -397,20 +397,49 @@ export class Step {
       throw error
     }
 
+    // §13.3: a spawned head is ONE-SHOT by default — a settled call-free
+    // pass IS its ending: the same settlement closes the head and the
+    // closure delivers that pass's words along the link (§6.7), one
+    // atomic commit. The note is the one truth (spawnNoteOf): a daemon
+    // stays open, a callee's note names no spawner, main holds none —
+    // three live lines ended with a finished report asleep in an open
+    // head and a spawner waiting on nothing before this law.
+    const reader2 = (id: BlockId) => view.block(id)
+    const spawn = calls.length === 0 && assistant !== undefined ? spawnNoteOf(reader2, composed.store) : undefined
+    const ending = spawn !== undefined && !spawn.daemon
+    let delivery = ending ? closureDelivery(reader2, (n) => snapshot.head(n), headName, chainTip, composed.store) : undefined
+
     // The settlement commit: one atomic act appends the prepared blocks,
-    // dequeues the captured prefix and advances the Head (§16.1, §16.6).
+    // dequeues the captured prefix and advances the Head (§16.1, §16.6)
+    // — closing it on the one-shot ending, the delivery riding along. A
+    // lost OWN fence stops silently; a lost FOREIGN fence is the
+    // spawner moving under the delivery — recomposed from a fresh read,
+    // bounded, exactly as dispatch recomposes its foreign closes.
     const log = this.parts.log ?? SILENT
-    try {
-      await records.commit({
-        blocks: [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...minted, ...calls.map((c) => c.block)],
-        headChanges: [new Head(state).advance(chainTip, prefix.length)],
-      })
-    } catch (error) {
-      if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) return { kind: "fence-lost" } // §16.2: a lost fence stops silently
-      throw error
+    const passBlocks = [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...minted, ...calls.map((c) => c.block)]
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await records.commit({
+          blocks: [...passBlocks, ...(delivery?.blocks ?? [])],
+          headChanges: [new Head(state).advance(chainTip, prefix.length, [], ending), ...(delivery?.changes ?? [])],
+        })
+        break
+      } catch (error) {
+        if (!isFault(error) || error.fault.code !== HEAD_FENCE_LOST) throw error
+        const detail = error.fault.detail
+        const lost = isJsonObject(detail) ? detail["head"] : undefined
+        if (lost === undefined || lost === (headName as string) || attempt >= FOREIGN_FENCE_RETRY_LIMIT) {
+          return { kind: "fence-lost" } // §16.2: a lost own fence stops silently
+        }
+        const at = await records.snapshot()
+        delivery = closureDelivery(reader2, (n) => at.head(n), headName, chainTip, composed.store)
+      }
+    }
+    for (const change of delivery?.changes ?? []) {
+      if (change.name !== headName) this.parts.wake?.(change.name) // §7.5: the delivered spawner becomes runnable
     }
     // §18.5: the record speaks here and nothing between re-derives it.
-    log.info("settled", () => ({ head: headName, tip: chainTip, landed: prefix.length, calls: calls.length }))
+    log.info("settled", () => ({ head: headName, tip: chainTip, landed: prefix.length, calls: calls.length, ...(ending ? { closed: true } : {}) }))
     // §10.15: the pass's carry keys to its first minted call — returned
     // while the window still ends with this exchange; restart forgets.
     this.parts.carries?.keep(calls[0]?.block.id, pass.carry)
@@ -919,7 +948,7 @@ export class Step {
       }),
     )
 
-    return { view, landings, chainTip, userTools, config, context }
+    return { view, landings, chainTip, userTools, config, context, store: standingStore }
   }
 
   /** §9.1/§10.18: `model/config` names one config block read by the

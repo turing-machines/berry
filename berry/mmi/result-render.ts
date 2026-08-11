@@ -379,7 +379,11 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
   }
   const base: { [key: string]: JsonValue } = { status: message.status, fault: message.fault as unknown as JsonValue, ...counted }
   if (message.parts !== undefined) {
-    base["parts"] = message.parts.map((part) => (part.kind === "block" ? projectReference(read, part.block) : (part as unknown as JsonValue)))
+    // §10.3: the continued read opens non-success diagnostics too — the
+    // pass answering a fault reads the evidence whole; history compacts.
+    base["parts"] = message.parts.map((part) =>
+      part.kind === "block" ? materializeTarget(read, blobText, part.block, projectReference(read, part.block)) : (part as unknown as JsonValue),
+    )
   }
   return base
 }
