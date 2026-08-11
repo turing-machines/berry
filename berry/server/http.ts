@@ -78,9 +78,17 @@ const json = (res: ServerResponse, status: number, body: JsonValue): void => {
   res.end(JSON.stringify(body))
 }
 
+/** The frame door's notes interpolate machine identities into html. */
+const escapeHtml = (text: string): string =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string)
+
 /** §12.2: every ingress door buffers under a stated cap — an uncapped
  * body is an out-of-memory lever; overflow answers 413 naming the cap. */
 const JSON_BODY_CAP = 1024 * 1024
+
+/** §10.6: the egress twin of the body caps — notices queued for one
+ * /events subscriber never hold more than this in process memory. */
+const SSE_BUFFER_CAP = 1024 * 1024
 
 type BodyCap = Readonly<{ bytes: number; code: string; mend: string }>
 
@@ -335,25 +343,45 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     return
   }
 
-  // §12: the frame door — the same html projected for a live frame,
-  // the report prelude riding injected (§12.2). /bytes stays verbatim
-  // byte egress; the projection lives at its own door, and the address
-  // pins the bytes, not the projection, so the answer revalidates.
+  // §12.2: the frame door — ONE address opens any presentable block,
+  // and the DOOR decides the road: an html blob projects with the
+  // report prelude riding, a §11.10 manifest redirects to its tree
+  // origin (relative paths must resolve there), and a block that is no
+  // page states itself as a small readable note — the door's one
+  // consumer is a frame, and raw JSON inside an iframe teaches nobody
+  // (a dock once re-decided this road client-side from a guessed
+  // manifest shape; one decider lives here, beside the one tree
+  // reader). /bytes stays verbatim byte egress; the address pins the
+  // bytes, not the projection, so the answer revalidates.
   if (route === "GET /screen") {
+    const note = (status: number, text: string): void => {
+      res.writeHead(status, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
+      res.end(`<!doctype html><meta charset="utf-8"><body style="font:13px system-ui;color:#5b6270;padding:16px">${escapeHtml(text)}</body>`)
+    }
     const id = readBlockId(url.searchParams.get("block"))
-    if (id === undefined) return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "?block=<blob descriptor id>" } } })
+    if (id === undefined) return note(400, "the frame door expects ?block=<id> — an html blob descriptor or a tree manifest")
     const at = await deps.records.snapshot()
     const block = at.block(id)
-    if (block === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
-    if (block.type !== BLOB_TYPE) {
-      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: id, observed: block.type, mend: "address the blob descriptor block" } } })
+    if (block === undefined) return note(404, `block ${id} is not on this machine`)
+    if (block.type === MESSAGE_TYPE) {
+      let entries
+      try {
+        entries = decodeTree(block.payload)
+      } catch {
+        return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs and tree manifests`)
+      }
+      if (!entries.some((entry) => entry.path === "index.html")) return note(404, "this tree holds no index.html to open")
+      res.writeHead(302, { location: `/tree/${encodeURIComponent(id)}/index.html`, "cache-control": "no-cache" })
+      res.end()
+      return
     }
+    if (block.type !== BLOB_TYPE) return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs and tree manifests`)
     const record = decodeBlobRecord(block.payload)
     if (record.mediaType !== "text/html" && !record.mediaType.startsWith("text/html;")) {
-      return json(res, 400, { fault: { code: "screen_not_html", detail: { block: id, observed: record.mediaType, mend: "the frame door serves text/html; /bytes serves raw bytes" } } })
+      return note(400, `these bytes are ${record.mediaType}, not text/html — /bytes serves them raw`)
     }
     const bytes = await deps.blobs.get(record.blob)
-    if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
+    if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
     const page = injectPrelude(Buffer.from(bytes).toString("utf8"))
     res.writeHead(200, { "content-type": record.mediaType, "x-content-type-options": "nosniff", "cache-control": "no-cache" })
     res.end(page)
@@ -488,8 +516,13 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   // lands the closure and, when `?head=` asks, delivers the arrival as
   // its own evidence block through the one ingress path (§7.1).
   if (route === "POST /closure") {
+    // The read doors default an unset head to root because they require
+    // one; here the head is an OPTIONAL delivery ask, so BOTH spellings
+    // of unset — absent and empty (§17 Priors: the web's empty-value
+    // prior) — mean "land only": a templated `?head=` must never buy a
+    // surprise delivery.
     const requested = url.searchParams.get("head")
-    const named = requested === null ? undefined : readHeadParam(url)
+    const named = requested === null || requested === "" ? undefined : readHeadName(requested)
     if (named !== undefined && "fault" in named) return json(res, 400, { fault: named.fault })
     let body: Uint8Array
     try {
@@ -604,6 +637,16 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
     res.flushHeaders() // the stream is open now, not at the first notice
     const unsubscribe = deps.machine.observation.subscribe((notice) => {
+      // §10.6: a subscriber that stops reading severs instead of
+      // growing the machine — every unread notice waits in process
+      // memory and the delta stream makes that unbounded. SSE's own
+      // contract is reconnect-and-resync (§10.7: a `state` notice
+      // restates the register whole), so the door drops the laggard
+      // and EventSource reconnects by itself.
+      if (res.writableLength > SSE_BUFFER_CAP) {
+        res.destroy() // 'close' fires and unsubscribes
+        return
+      }
       const line: Notice = notice
       res.write(`data: ${JSON.stringify(line)}\n\n`)
     })

@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useMemo, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
-import { BerryApi, isObject, type HeadEntry, type StoreEntryView } from "./api"
+import { BerryApi, type HeadEntry, type StoreEntryView } from "./api"
 import { HeadSurface } from "./head-surface"
 import { ScreenFrame } from "./screen"
 
@@ -96,7 +96,6 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   const [named, setNamed] = useState<readonly StoreEntryView[]>([])
   const [openKey, setOpenKey] = useState<string>()
-  const [frame, setFrame] = useState<Readonly<{ block: string; uri?: string; undrawn?: string }>>()
   // A refused act is stated, never swallowed (§14.10: the refusal
   // carries its own teaching — losing it silently hides the mend).
   const [actNote, setActNote] = useState<string>()
@@ -119,44 +118,6 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
     }
   }, [api])
 
-  const current = openKey === undefined ? undefined : named.find((entry) => entry.key === openKey)
-  const currentBlock = current?.block
-
-  // The name's target decides the frame road — DECIDED, never guessed
-  // (§10.8): a blob descriptor loads through the frame door, a §11.10
-  // manifest shape (json map first, block parts after) from its tree
-  // origin, and anything else is stated as undrawable — a guessed tree
-  // road once showed a raw manifest fault where a note belonged.
-  useEffect(() => {
-    if (currentBlock === undefined) {
-      setFrame(undefined)
-      return
-    }
-    let alive = true
-    void (async () => {
-      try {
-        const envelope = await api.block(currentBlock)
-        if (!alive) return
-        if (envelope.type === "blob") {
-          setFrame({ block: currentBlock, uri: api.screenUrl(currentBlock) })
-          return
-        }
-        const parts = isObject(envelope.payload) && Array.isArray(envelope.payload["parts"]) ? envelope.payload["parts"] : undefined
-        const first = parts?.[0]
-        if (parts !== undefined && parts.length > 1 && isObject(first) && first["kind"] === "json") {
-          setFrame({ block: currentBlock, uri: api.treeUrl(currentBlock, "index.html") })
-          return
-        }
-        setFrame({ block: currentBlock, undrawn: `this name's target is a ${envelope.type} block, not a page — the glass draws html blobs and tree manifests` })
-      } catch {
-        if (alive) setFrame(undefined)
-      }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [api, currentBlock])
-
   if (named.length === 0) return null
   return (
     <View style={styles.screens}>
@@ -170,9 +131,13 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
             </Text>
             <Ionicons name={openKey === entry.key ? "chevron-up-outline" : "chevron-down-outline"} size={14} color="#8a8f99" />
           </Pressable>
-          {openKey === entry.key && frame !== undefined && frame.block === entry.block && frame.uri !== undefined && (
+          {openKey === entry.key && (
+            // §12.2: the frame door decides the block's road — a blob
+            // projects, a manifest redirects to its tree origin, and a
+            // block that is no page states itself as a readable note
+            // INSIDE the frame; the dock re-decides nothing.
             <ScreenFrame
-              uri={frame.uri}
+              uri={api.screenUrl(entry.block)}
               title={entry.key}
               onReport={(report) =>
                 void api
@@ -183,9 +148,6 @@ const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
             />
           )}
           {openKey === entry.key && actNote !== undefined && <Text style={styles.undrawn}>{actNote}</Text>}
-          {openKey === entry.key && frame !== undefined && frame.block === entry.block && frame.undrawn !== undefined && (
-            <Text style={styles.undrawn}>{frame.undrawn}</Text>
-          )}
         </View>
       ))}
     </View>

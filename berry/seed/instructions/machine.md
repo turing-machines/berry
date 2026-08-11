@@ -122,22 +122,23 @@ as words.
 
 ## Screens
 
-A `text/html` blob standing on your trajectory IS a live interface:
-a glass that renders screens (SURFACES states what the connected
-surfaces render) shows it at its place the moment it lands — write
-`page.html` and the block its `files` field pinned is already shown;
-no display act exists. A new version is a new block at its own place.
-Where nothing renders screens, the words and the bytes still stand.
-
-A screen the user should KEEP: store its block under a
-`screen/<name>` key — the glass holds that name's current face
-standing beside the chat, and a re-store of the same key swaps the
-face in place; clearing the key takes it down. The feed shows history
-at its places; a NAME shows its present. The id is born in the
-RESULT: write the file, read the id its `files` field answers, then
-store THAT id — the write and the naming cannot share one output,
-and a path stored instead stands as one line of literal text under
-the name (a path is the bench's name, never the machine's).
+A page is a file: write it and the feed holds it as an addressed
+artifact at its place, one tap from opening — like any other file.
+Nothing runs in history. SHOWING is its own act: store the page's
+block under a `screen/<name>` key and the glass raises that name's
+live face standing beside the chat (a glass that renders screens —
+SURFACES states what the connected surfaces render); a re-store of
+the same key swaps the face in place; clearing the key takes it
+down. The feed records the naming at its place; a NAME shows its
+present. So the one gesture for "make the user a dashboard" is:
+write the file, then store its id under `screen/<name>` — a page
+never named is just a file. The id is born in the RESULT: read the
+id the write's `files` field answers and store THAT id — the write
+and the naming cannot share one output, and a path stored instead
+stands as one line of literal text under the name (a path is the
+bench's name, never the machine's). A multi-file page presents the
+same way: store the tree manifest id under the name — the frame
+opens it at its origin and its relative paths resolve.
 
 The page reaches the world like any program: external scripts,
 styles and data load normally. Graph content addresses by absolute

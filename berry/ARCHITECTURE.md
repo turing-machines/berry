@@ -1160,19 +1160,33 @@ A generated interface is content, not a machine concept.
    loads and any policy refusal return as the same message with
    `fault` in place of `event`, storm-capped — a page that dies only
    in a user's console teaches its author nothing, and a live model
-   rewrote one white page byte-for-byte after a silent failure. Byte
-   egress stays verbatim; the projection
+   rewrote one white page byte-for-byte after a silent failure. The
+   frame door is ONE address for any presentable block and the DOOR
+   decides the road: an html blob projects, a §11.10 manifest
+   redirects to its tree origin (relative paths must resolve there),
+   and a block that is no page answers a small readable note — the
+   door's one consumer is a frame, raw JSON inside an iframe teaches
+   nobody, and no surface re-decides the road from a guessed manifest
+   shape (a dock once did). Byte egress stays verbatim; the projection
    lives at its own door, and the address pins the bytes, never the
    projection.
 3. Core and Machine gain no UI entity. The whole contract is a media
    type on egress and a message shape on ingress; the machine stores no
    catalog and no component vocabulary (§10.8).
-4. Showing is landing: a `text/html` blob minted on the visible
-   trajectory renders live at its place — the road that minted it (a
-   tool's `files` field, a media event, an import) is irrelevant, and
-   no display act or screen tool exists. Identity is the block; a
-   revision is a new block at its own place; a name is a store entry,
-   and what a named screen shows follows the fold.
+4. Landing is evidence; showing is naming. A file minted on the
+   visible trajectory — any media type, html included — stands at its
+   place as an addressed artifact, one tap from opening, never as a
+   running frame: HISTORY DOES NOT EXECUTE, so a superseded revision
+   cannot poll, refetch or re-fault from the past (the first cut
+   rendered every html landing live in the feed and grew supersession,
+   deduplication and double-render machinery around code running in
+   history — one root, all of it deleted). Presentation is one
+   deliberate act: `sys_store` under `screen/<name>` — the fold
+   decides every name's present face, a re-store swaps it in place,
+   clearing takes it down, and the feed records the naming as a fact
+   at its place. Identity is the block; a revision is a new block
+   presented by the same name; no display act beyond the name exists,
+   and no screen tool exists.
 5. A screen reaches the world exactly as a program does (§11): the
    machine is its user's own, so no screen-only wall exists — a page
    loads what it needs, external libraries included, and a

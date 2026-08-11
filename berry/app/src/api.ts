@@ -4,10 +4,9 @@
  * bundle time; the app never invents machine state and holds no mirror.
  */
 import type { Activity, BlockEnvelopeView, HeadsPage, JsonValue, Notice, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
+import { isObject } from "../../server/wire"
 export type { Activity, ActivityState, BlockEnvelopeView, BlockView, Fault, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
-
-export const isObject = (value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+export { isObject } from "../../server/wire"
 
 /** §14.10: a refusal teaches — surface the fault's own code and mend,
  * never a bare status the user must go hunt. */
@@ -124,16 +123,11 @@ export class BerryApi {
     return `${this.serverUrl}/bytes?block=${encodeURIComponent(block)}`
   }
 
-  /** §12: the frame door — the same html projected for a live frame,
-   * the report prelude riding injected; /bytes stays verbatim. */
+  /** §12.2: the frame door — ONE address opens any presentable block:
+   * html projects with the prelude riding, a manifest redirects to its
+   * tree origin, and the door itself decides the road. */
   screenUrl(block: string): string {
     return `${this.serverUrl}/screen?block=${encodeURIComponent(block)}`
-  }
-
-  /** §11.10: a tree manifest as one origin — relative paths inside a
-   * page resolve against the manifest id. */
-  treeUrl(manifest: string, path: string): string {
-    return `${this.serverUrl}/tree/${encodeURIComponent(manifest)}/${path}`
   }
 
   /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */

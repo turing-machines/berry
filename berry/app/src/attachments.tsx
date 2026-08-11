@@ -85,6 +85,18 @@ export const entriesOfViews = (
         exportUrl: view.roots.length === 0 ? undefined : closureUrl(view.roots.map((root) => root.id)),
       }
     }
+    if (view.kind === "tree") {
+      return {
+        kind: "screen" as const,
+        key: `${view.block}-${at}`,
+        name: view.name,
+        meta: `${view.files} ${view.files === 1 ? "file" : "files"} · tree`,
+        // §12.2: the frame door decides any presentable block's road —
+        // a manifest opens at its tree origin through the one redirect.
+        ...(screenUrl === undefined ? {} : { uri: screenUrl(view.block) }),
+        block: view.block,
+      }
+    }
     const kind = mediaKindOf(view.mediaType)
     return {
       kind,

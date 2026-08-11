@@ -14,8 +14,7 @@ import {
 import { useBerry } from "./use-berry"
 import { Composer } from "./composer"
 import { activityLabel, BubbleView, CardView, HeadChipView, ProgressLine, TransientBubble } from "./rows"
-import { AttachmentViewer, entriesOfStaged, entriesOfViews, type GalleryEntry } from "./attachments"
-import { ScreenFrame } from "./screen"
+import { AttachmentGallery, AttachmentViewer, entriesOfStaged, entriesOfViews, type GalleryEntry } from "./attachments"
 
 /**
  * THE ONE HEAD SURFACE: what any head is on the glass — its record as
@@ -68,6 +67,11 @@ export const HeadSurface = ({
     for (const item of berry.items) {
       if (item.kind === "bubble" && item.attachments !== undefined) {
         map.set(item.id, entriesOfViews(item.attachments, bytesUrl, closureUrl, screenUrl))
+      }
+      // §12.4: landing is evidence — a result's artifact strip is the
+      // same one attachment reading every bubble uses.
+      if (item.kind === "artifacts") {
+        map.set(item.id, entriesOfViews(item.views, bytesUrl, closureUrl, screenUrl))
       }
     }
     return map
@@ -146,29 +150,24 @@ export const HeadSurface = ({
               if (item.kind === "head") {
                 return <HeadChipView key={item.id} item={item} open={openHeads.has(item.head)} onToggle={() => onToggleHead(item.head)} />
               }
-              // §12.4: showing is landing — the frame stands where the
-              // result settled; its reports return to this head (§12.2).
-              // A tree screen loads from its manifest origin (§11.10).
-              // Only the LATEST landing of a name runs live; superseded
-              // revisions stand as rows, their bytes one tap away.
+              // §12.4: landing is evidence — the result's minted files
+              // stand as chips at their place; history never executes.
+              if (item.kind === "artifacts") {
+                const entries = galleries.get(item.id) ?? []
+                return <AttachmentGallery key={item.id} entries={entries} onOpen={(index) => openViewer(entries, index)} />
+              }
+              // §12.4: showing is naming — the row records the
+              // presentation; the name's face opens live in the viewer
+              // through the frame door, which decides the block's road.
               if (item.kind === "screen") {
-                const uri = item.tree === true ? berry.treeUrl(item.block, item.name) : screenUrl(item.block)
-                if (item.superseded === true) {
-                  const entry: GalleryEntry = { kind: "screen", key: item.id, name: item.name, meta: "superseded revision", uri, block: item.block }
-                  return (
-                    <Pressable
-                      key={item.id}
-                      accessibilityLabel={`Open superseded revision of ${item.name}`}
-                      style={styles.superseded}
-                      onPress={() => openViewer([entry], 0)}
-                    >
-                      <Text style={styles.supersededText} numberOfLines={1}>
-                        {item.name} — superseded revision, tap to open
-                      </Text>
-                    </Pressable>
-                  )
-                }
-                return <ScreenFrame key={item.id} uri={uri} title={item.name} onReport={(report) => void berry.act(item.block, report)} />
+                const entry: GalleryEntry = { kind: "screen", key: item.id, name: item.name, meta: "live", uri: screenUrl(item.block), block: item.block }
+                return (
+                  <Pressable key={item.id} accessibilityLabel={`Open screen ${item.name}`} style={styles.presented} onPress={() => openViewer([entry], 0)}>
+                    <Text style={styles.presentedText} numberOfLines={1}>
+                      {item.name} — presented live · tap to open
+                    </Text>
+                  </Pressable>
+                )
               }
               return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(closureUrl([item.id]))} />
             })}
@@ -257,8 +256,8 @@ const styles = StyleSheet.create({
   },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 },
-  superseded: { backgroundColor: "#eef1f5", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  supersededText: { color: "#5b6270", fontSize: 12 },
+  presented: { backgroundColor: "#e8f0fe", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  presentedText: { color: "#1d4fa8", fontSize: 12 },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
   emptyText: { color: "#8a8f99", fontSize: 14 },
 })

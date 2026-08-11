@@ -259,6 +259,47 @@ test("§11.10 GET /tree serves a manifest as one origin — html rides the prelu
   }
 })
 
+test("§12.2 the frame door decides the road — a manifest redirects to its tree origin, a non-page answers a readable note", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const htmlRaw = new TextEncoder().encode("<!DOCTYPE html><p>site</p>")
+  const htmlDescriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(htmlRaw), mediaType: "text/html", size: htmlRaw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const manifest = mintTree([{ path: "index.html", block: htmlDescriptor.id }])
+  const prose = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "text", text: "words, not a page" }] },
+    provenance: { kind: "model", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [htmlDescriptor, manifest, prose], headChanges: [Head.create(main, manifest.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    // ONE address opens the manifest: the door redirects to the tree
+    // origin so the page's relative paths resolve — no surface ever
+    // re-decides this road from a guessed manifest shape.
+    const redirected = await fetch(`http://127.0.0.1:${http.port}/screen?block=${manifest.id}`, { redirect: "manual" })
+    assert.equal(redirected.status, 302)
+    assert.equal(redirected.headers.get("location"), `/tree/${encodeURIComponent(manifest.id)}/index.html`)
+    const followed = await fetch(`http://127.0.0.1:${http.port}/screen?block=${manifest.id}`)
+    assert.equal(followed.status, 200)
+    assert.ok((await followed.text()).includes("site"))
+    // a block that is no page states itself as a small readable page —
+    // the door's one consumer is a frame, raw JSON teaches nobody there
+    const note = await fetch(`http://127.0.0.1:${http.port}/screen?block=${prose.id}`)
+    assert.equal(note.status, 400)
+    assert.equal((note.headers.get("content-type") ?? "").split(";")[0], "text/html")
+    assert.ok((await note.text()).includes("not a page"))
+  } finally {
+    await http.close()
+  }
+})
+
 test("§10.9 GET /processes serves the head's live registry — what the model's PROCESSES region sees, a page sees", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
@@ -282,6 +323,84 @@ test("§10.9 GET /processes serves the head's live registry — what the model's
     assert.ok(JSON.stringify(await empty.json()).includes('"main"'))
     const unknown = await fetch(`http://127.0.0.1:${http.port}/processes?head=ghost`)
     assert.equal(unknown.status, 404)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§17 Priors: POST /closure with an EMPTY head lands only — unset never buys a surprise delivery", async () => {
+  // The read doors default an unset head to root because they REQUIRE
+  // one; the closure head is an optional delivery ask, so the empty
+  // spelling of unset must mean the same as absence — a client that
+  // templates `?head=` from a taught shape asks for nothing.
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const foreign = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "travelling block" }] },
+    provenance: { kind: "adapter", data: null },
+    parents: [],
+  })
+  const bytes = await encodeBundle(
+    (id) => (id === foreign.id ? foreign : undefined),
+    () => Promise.resolve(undefined),
+    [foreign.id],
+  )
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const landed = await fetch(`http://127.0.0.1:${http.port}/closure?head=`, { method: "POST", body: bytes })
+    assert.equal(landed.status, 200)
+    const answer = (await landed.json()) as JsonValue
+    assert.ok(isJsonObject(answer))
+    assert.deepEqual(answer["roots"], [foreign.id])
+    assert.equal(answer["delivered"], undefined) // landed, delivered nowhere
+    const view = (await records.snapshot()).head(main)
+    assert.ok(view !== undefined)
+    assert.equal(view.tip, root.id) // the head never moved
+  } finally {
+    await http.close()
+  }
+})
+
+test("§10.6 an /events subscriber that stops reading is severed — the queue never grows the machine", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const { connect } = await import("node:net")
+    const socket = connect(http.port, "127.0.0.1")
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()))
+    await new Promise<void>((resolve) => socket.once("connect", () => resolve()))
+    socket.write("GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n")
+    // read the headers so the subscription provably stands, then stop
+    // reading forever — the laggard subscriber, exactly
+    await new Promise<void>((resolve) => socket.once("data", () => resolve()))
+    socket.pause()
+    // flood: a delta burst past the cap queues in process memory and
+    // trips the guard; the door drops this subscriber, not the machine
+    const delta = "x".repeat(1024)
+    for (let i = 0; i < 4096; i += 1) machine.observation.event(main, { kind: "text", delta })
+    await closed
+    // the machine stands: a fresh subscriber still hears notices
+    machine.observation.settled(main, root.id)
+    const activity = (await (await fetch(`http://127.0.0.1:${http.port}/activity?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(activity))
   } finally {
     await http.close()
   }

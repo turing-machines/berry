@@ -11,6 +11,10 @@
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
 
+/** The one charitable object reader every wire consumer shares. */
+export const isObject = (value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
 export type Fault = Readonly<{ code: string; detail?: JsonValue }>
 
 /** §3.4: the known provenance kinds — restated for the app (core/block.ts

@@ -212,7 +212,6 @@ export const useBerry = (serverUrl: string, head = "main") => {
     upload,
     bytesUrl: useCallback((block: string) => api.bytesUrl(block), [api]),
     screenUrl: useCallback((block: string) => api.screenUrl(block), [api]),
-    treeUrl: useCallback((manifest: string, path: string) => api.treeUrl(manifest, path), [api]),
     closureUrl: useCallback((roots: readonly string[]) => api.closureUrl(roots), [api]),
   }
 }

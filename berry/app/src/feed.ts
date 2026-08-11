@@ -1,5 +1,14 @@
-import { isObject, type BlockView, type JsonValue, type RecordPage } from "./api"
-import { BLOCK_BLOB, BLOCK_MESSAGE, BLOCK_PROCESS, PROVENANCE_MODEL, SYSTOOL_RUN } from "../../server/wire"
+import {
+  BLOCK_BLOB,
+  BLOCK_MESSAGE,
+  BLOCK_PROCESS,
+  isObject,
+  PROVENANCE_MODEL,
+  SYSTOOL_RUN,
+  type BlockView,
+  type JsonValue,
+  type RecordPage,
+} from "../../server/wire.ts"
 
 /**
  * The fold from the head's record to feed rows. The record is the truth;
@@ -14,6 +23,9 @@ export type ClosureRootView = Readonly<{ id: string; type?: string; role?: strin
 
 export type AttachmentView =
   | Readonly<{ kind: "media"; block: string; mediaType: string; size: number; name?: string }>
+  /** §11.10: a tree-framed result is ONE address — the chip opens the
+   * manifest at the frame door, whose redirect serves its origin. */
+  | Readonly<{ kind: "tree"; block: string; name: string; files: number }>
   | Readonly<{ kind: "closure"; blocks: number; present: number; roots: readonly ClosureRootView[] }>
 
 export type FeedItem =
@@ -26,11 +38,14 @@ export type FeedItem =
    * where the spawn happened, chronological in the spawner's feed, and
    * the surface it opens is the same one component every head uses. */
   | Readonly<{ kind: "head"; id: string; head: string }>
-  /** §12.4: showing is landing — html minted on the visible chain
-   * renders live at its place; `block` is what the frame loads and acts
-   * against (a blob descriptor, or a §11.10 manifest when `tree`),
-   * `name` the path the bytes wore. */
-  | Readonly<{ kind: "screen"; id: string; block: string; name: string; tree?: true; superseded?: true }>
+  /** §12.4: landing is evidence — a result's minted files stand as
+   * addressed artifact chips at the result's place, any media type
+   * alike, one tap from opening; history never executes. */
+  | Readonly<{ kind: "artifacts"; id: string; views: readonly AttachmentView[] }>
+  /** §12.4: showing is naming — a settled `screen/<name>` store is the
+   * presentation act, recorded at its place; the dock holds the name's
+   * present face, and this row opens the named block live. */
+  | Readonly<{ kind: "screen"; id: string; name: string; block: string }>
 
 const CLIP = 600
 /** The record is the truth: a card carries its FULL text and the view
@@ -204,41 +219,54 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
  * IS the media type. */
 export const isScreenType = (mediaType: string): boolean => mediaType === "text/html" || mediaType.startsWith("text/html;")
 
-/** §12.4: showing is landing — a successful result whose `files` field
- * pinned text/html bytes yields a live screen at the result's place.
- * The road is the field, not the tool: write_file, edit_file and any
- * files-framed tool all land here. */
-const screensOf = (
-  resultId: string,
+/** §12.4: landing is evidence — a successful result's minted files
+ * stand as artifact chips at the result's place, EVERY media type
+ * alike (the html specialness died with frames-in-history), and a
+ * tree-framed result stands as one site chip: one address, its paths
+ * resolving at the frame door. */
+const artifactsOf = (
   payload: { readonly [key: string]: JsonValue },
   referenced: RecordPage["referenced"],
-): readonly Extract<FeedItem, { kind: "screen" }>[] => {
+): readonly AttachmentView[] => {
   if (payload["status"] !== "ok") return []
-  const screens: Extract<FeedItem, { kind: "screen" }>[] = []
+  const views: AttachmentView[] = []
   const files = payload["files"]
   if (isObject(files)) {
     for (const [path, id] of Object.entries(files)) {
       if (typeof id !== "string") continue
       const target = referenced[id]
       if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
-      const mediaType = target.payload["mediaType"]
-      if (typeof mediaType !== "string" || !isScreenType(mediaType)) continue
-      screens.push({ kind: "screen", id: `${resultId}·${path}`, block: id, name: path })
+      views.push({
+        kind: "media",
+        block: id,
+        mediaType: typeof target.payload["mediaType"] === "string" ? target.payload["mediaType"] : "application/octet-stream",
+        size: typeof target.payload["size"] === "number" ? target.payload["size"] : 0,
+        name: path,
+      })
     }
   }
-  // §11.10/§12.4: a tree-framed result whose manifest holds index.html
-  // is a multi-file screen — one address, relative paths resolving.
   const tree = payload["tree"]
   if (typeof tree === "string") {
     const manifest = referenced[tree]
     const parts = manifest !== undefined && manifest.type === BLOCK_MESSAGE && isObject(manifest.payload) ? manifest.payload["parts"] : undefined
     const first = Array.isArray(parts) ? parts[0] : undefined
     const map = isObject(first) && first["kind"] === "json" && isObject(first["value"]) ? first["value"] : undefined
-    if (map !== undefined && typeof map["index.html"] === "number") {
-      screens.push({ kind: "screen", id: `${resultId}·tree`, block: tree, name: "index.html", tree: true })
-    }
+    views.push({ kind: "tree", block: tree, name: "site", files: map === undefined ? 0 : Object.keys(map).length })
   }
-  return screens
+  return views
+}
+
+/** §12.4: showing is naming — a settled store under `screen/<name>` IS
+ * the presentation act, and the feed records the fact at its place. A
+ * cleared name is a fact too: the face went down. */
+const presentationOf = (resultId: string, payload: { readonly [key: string]: JsonValue }): FeedItem | undefined => {
+  if (payload["status"] !== "ok") return undefined
+  const store = payload["store"]
+  if (!isObject(store) || typeof store["key"] !== "string" || !store["key"].startsWith("screen/")) return undefined
+  const name = store["key"].slice("screen/".length)
+  const block = store["block"]
+  if (typeof block !== "string") return textCard(`${resultId}·screen`, `screen ${name}`, "taken down", "info")
+  return { kind: "screen", id: `${resultId}·screen`, name, block }
 }
 
 /** A non-success shows everything it holds: the fault's code and detail,
@@ -335,12 +363,18 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     if (role === "tool_result") {
       const call = typeof block.payload["call"] === "string" ? block.payload["call"] : ""
       const summary = resultSummary(block.payload, page.referenced)
-      // §12.4: showing is landing — html the result's files field
-      // pinned stands as a live frame right after the settled card.
-      const screens = screensOf(block.id, block.payload, page.referenced)
+      // §12.4: landing is evidence — the minted files stand as chips
+      // right after the settled card; showing is naming — a screen/*
+      // store records the presentation. History never executes.
+      const artifacts = artifactsOf(block.payload, page.referenced)
+      const presented = presentationOf(block.id, block.payload)
+      const evidence: FeedItem[] = [
+        ...(artifacts.length === 0 ? [] : [{ kind: "artifacts" as const, id: `${block.id}·files`, views: artifacts }]),
+        ...(presented === undefined ? [] : [presented]),
+      ]
       const open = cards.get(call)
       if (open === undefined) {
-        items.push(textCard(block.id, "result", summary.line, summary.tone), ...screens)
+        items.push(textCard(block.id, "result", summary.line, summary.tone), ...evidence)
         continue
       }
       // §13.3: a sys_run that answered with a head folds into that
@@ -357,7 +391,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
         tone: summary.tone,
       }
       if (open.shown) items[open.at] = settledCard
-      items.push(...screens)
+      items.push(...evidence)
       continue
     }
 
@@ -367,16 +401,5 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     items.push(text === "" ? card(block.id, role === "" ? "message" : role, block.payload, "info") : textCard(block.id, role === "" ? "message" : role, text, "info"))
   }
 
-  // §12.4: history stands at its places, but only the LATEST landing of
-  // a name runs LIVE — a superseded revision once kept executing in the
-  // feed forever, polling the doors and re-posting its dead page's
-  // faults; the older landings stay one tap away, never running. A
-  // tree's name is its manifest: two unrelated trees both rooted at
-  // index.html are not revisions of each other, so trees never
-  // supersede by path — their revisions arrive with the mint road.
-  const latest = new Map<string, string>()
-  for (const item of items) if (item.kind === "screen" && item.tree !== true) latest.set(item.name, item.id)
-  return items.map((item) =>
-    item.kind === "screen" && item.tree !== true && latest.get(item.name) !== item.id ? { ...item, superseded: true as const } : item,
-  )
+  return items
 }
