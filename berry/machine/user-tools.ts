@@ -6,19 +6,18 @@ import type { Block } from "../core/block.ts"
 import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import { fault } from "../core/fault.ts"
 import type { HeadName, ToolName } from "../core/names.ts"
-import { mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder, toolStoreKey } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
-import { branchTail, machineStorePair } from "./systools.ts"
+import { branchTail, machineStorePair, mirrorToolKeys } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
 import { isWireFault } from "./machine.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
-import { BRANCH_OP, closeWithTerminals } from "./unfinished.ts"
+import { BRANCH_OP, calleeNameFor, closeWithTerminals } from "./unfinished.ts"
 
 /** §10.13's wire rung mirrored for the callee (§14.11): one transport
  * blip must not close a callee holding accumulated work — bounded,
@@ -36,11 +35,14 @@ export type CalleeDeps = Readonly<{
   tool: ToolName
   implementation: BlockId
   input: JsonValue
-  /** §14.11/§8.5: the caller's standing state as it stands AT DISPATCH —
+  /** §14.11/§8.4: the caller's standing state as it stands AT DISPATCH —
    * a thunk, because a barrier earlier in the same output may have bound
    * `prefix/*` since composition, and the clears must match the live
    * view. */
   callerStore: () => StoreView
+  /** The Step's own view reader — the mirror clear (§13.3) decodes
+   * inherited descriptors through it. */
+  read: (id: BlockId) => Block | undefined
   /** §7.10: the Step signal propagates to user tools — an interrupted
    * caller stops stepping its callee instead of burning passes. */
   signal: AbortSignal
@@ -54,7 +56,7 @@ export type UserToolOutcome =
  * The Model callee (§14.11): a temporary Head branches at the call block; the
  * input lands as one user message with one JSON part. Internal pairs
  * store the pinned implementation as `prefix/entry`, clear inherited
- * `prefix/*` and the invoked `tools/<name>`, and set `window/after` past
+ * `prefix/*` and every mirror tool (§13.3), and set `window/after` past
  * the setup — the implementation is the callee's complete standing
  * prompt, while non-Prefix state and other tools remain for intentional
  * nested calls. The first settled pass producing an `assistant` block
@@ -63,7 +65,7 @@ export type UserToolOutcome =
  * caller's terminal result (§14.12).
  */
 export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> => {
-  const name = mintedHeadName("call", deps.call.id) // §14.12/§6.6
+  const name = calleeNameFor(deps.call.id) // §14.12/§6.6
   const setup = branchSetup(deps)
   await deps.records.commit({
     blocks: [...setup.blocks, setup.input],
@@ -139,7 +141,7 @@ export const closeStrandedCallee = async (
   cause: Fault,
 ): Promise<Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }>> => {
   const at = await records.snapshot()
-  const state = at.head(mintedHeadName("call", callId))
+  const state = at.head(calleeNameFor(callId))
   if (state === undefined || state.status !== "open") return { blocks: [], changes: [] }
   return closeWithTerminals((id) => at.block(id), (n) => at.head(n), state, cause)
 }
@@ -164,17 +166,18 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
-  // §14.11: clear inherited prefix/* and the invoked tools/<name> — from
-  // the live view at dispatch, so a prefix stored by an earlier barrier
-  // of the same output clears too.
+  // §14.11: clear inherited prefix/* — from the live view at dispatch,
+  // so a prefix stored by an earlier barrier of the same output clears
+  // too — and every mirror tool (§13.3: a branch never inherits a tool
+  // whose implementation is its own entry; the invoked name is the
+  // special case, an alias twin clears with it).
   const callerStore = deps.callerStore()
   for (const inherited of inCanonicalKeyOrder(callerStore)) {
     if (classifyKey(inherited.key).kind !== "prefix") continue
-    store({ key: inherited.key, value: null }, {}, { key: inherited.key, value: null })
+    store({ key: inherited.key, value: null }, {}, { key: inherited.key, block: null })
   }
-  const invoked = toolStoreKey(deps.tool)
-  if (callerStore.has(invoked)) {
-    store({ key: invoked, value: null }, {}, { key: invoked, value: null })
+  for (const key of mirrorToolKeys(callerStore, deps.read, deps.implementation)) {
+    store({ key, value: null }, {}, { key, block: null })
   }
   const tail = branchTail(tip, deps.implementation)
   blocks.push(...tail.blocks)

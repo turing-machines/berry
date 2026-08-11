@@ -32,7 +32,8 @@ export type WindowBoundary = Readonly<{
 export const windowBoundaryOf = (store: StoreView): WindowBoundary | undefined => {
   const standing = store.get(WINDOW_AFTER_KEY)
   if (standing === undefined) return undefined
-  if (standing.block === undefined) throw fault("window_after_invalid", { expected: "a boundary block, no content" })
+  // §8.1: an entry IS its block — a content-less boundary is
+  // unrepresentable, so the boundary derives without a second check.
   return { block: standing.block, establishedBy: standing.result }
 }
 

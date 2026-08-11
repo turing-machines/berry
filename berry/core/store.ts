@@ -10,72 +10,53 @@ import { storeKeyFrom, toolNameFrom } from "./names.ts"
 import { decodeMessage } from "./message.ts"
 
 /**
- * THE STORE (§8): the one trajectory-local table of names — everything
- * a head holds by key. A model speaks verbal keys and the focus; block
- * identities (digests) live in the layer below — the graph, its
- * verification and its transport — surfacing to the model only as
- * evidence. System key classes configure the machine (`tools/*`,
- * `prefix/*`, `model/config`, `window/after`); every other key is the
- * head's free storage, listed in the STORE region (§10.9). One table,
- * one write gesture (`sys_store`), one read gesture (`sys_load`) —
- * there is no second naming system.
+ * THE STORE (§8): the one trajectory-local table of names — one mapping
+ * from key to block. A model speaks keys and values; block identities
+ * (digests) live in the layer below — the graph, its verification and
+ * its transport — surfacing to the model only as evidence. Content
+ * always travels in a systool's `value` parameter through the one value
+ * reader (§8.2, machine/admission.ts): a digest links, a standing key
+ * links, anything else mints a content block — so an entry ALWAYS
+ * points at a block, and the value-vs-block dual entry that trapped a
+ * live model (`key_not_content`) is unrepresentable. System key classes
+ * configure the machine (`tools/*`, `prefix/*`, `model/config`,
+ * `window/after`); every other key is the head's free storage, listed
+ * in the STORE region (§10.9). One table, one write gesture
+ * (`sys_store`), one read gesture (`sys_load`) — there is no second
+ * naming system.
  */
 
-/** The `store` success field of a `sys_store` result (§8.3): `value:
- * null` clears; otherwise a value, a pinned block, or both (a tools/*
- * entry holds descriptor AND implementation). The pin is always the
- * RESOLVED block — the record layer speaks identities so the fold
- * never resolves; the model layer never has to. Core owns this
- * contract (§17.5); a field named `store` on any other result is
- * inert (§8.2). */
-export type StoreValue = Exclude<JsonValue, null>
-
+/** The `store` success field of a `sys_store` result (§8.3): `block:
+ * null` clears; otherwise the RESOLVED block — the record layer speaks
+ * identities so the fold never resolves; the model layer never has to.
+ * Core owns this contract (§17.5); a field named `store` on any other
+ * result is inert (§8.2). */
 export type StoreRecord = Readonly<{
   key: StoreKey
-  value?: StoreValue | null
-  block?: BlockId
+  block: BlockId | null
 }>
 
 /** The record's fault code, minted only beside its readers. */
 export const STORE_RECORD_INVALID = "store_record_invalid"
 
-/** The §8.3 shape law, stated once: `value: null` clears alone (no
- * block beside it); otherwise a value, a block, or both. The fold's
- * reader and the write door both run it. */
-export const checkStoreShape = (value: JsonValue | undefined, hasBlock: boolean, observed: readonly string[]): void => {
-  if (value === null && hasBlock) {
-    throw fault(STORE_RECORD_INVALID, { expected: "no block beside value: null", observed: [...observed] })
-  }
-  if (value === undefined && !hasBlock) {
-    throw fault(STORE_RECORD_INVALID, { expected: "a value, a block, or value: null", observed: [...observed] })
-  }
-}
-
 export const decodeStoreRecord = (value: JsonValue): StoreRecord => {
   if (!isJsonObject(value)) {
-    throw fault(STORE_RECORD_INVALID, { expected: "{ key, value?, block? }", observed: typeof value })
+    throw fault(STORE_RECORD_INVALID, { expected: "{ key, block }", observed: typeof value })
   }
   const keys = Object.keys(value).sort()
-  if (!keys.every((k) => k === "block" || k === "key" || k === "value")) {
-    throw fault(STORE_RECORD_INVALID, { expected: "keys within { key, value, block }", observed: keys })
+  if (keys.length !== 2 || keys[0] !== "block" || keys[1] !== "key") {
+    throw fault(STORE_RECORD_INVALID, { expected: "exactly { key, block } (block: null clears)", observed: keys })
   }
   const key = storeKeyFrom(typeof value["key"] === "string" ? value["key"] : "")
-  const hasValue = "value" in value && value["value"] !== undefined
-  const hasBlock = "block" in value && value["block"] !== undefined
-  checkStoreShape(hasValue ? (value["value"] as JsonValue) : undefined, hasBlock, keys)
-  if (hasValue && value["value"] === null) return { key, value: null }
-  const block = hasBlock ? blockIdFromText(typeof value["block"] === "string" ? value["block"] : "") : undefined
-  if (hasValue && hasBlock) return { key, value: value["value"] as StoreValue, block: block as BlockId }
-  if (hasValue) return { key, value: value["value"] as StoreValue }
-  return { key, block: block as BlockId }
+  if (value["block"] === null) return { key, block: null }
+  return { key, block: blockIdFromText(typeof value["block"] === "string" ? value["block"] : "") }
 }
 
-/** A settled entry as the view holds it: the canonical record plus the
- * result block that carries it. */
+/** A settled entry as the view holds it: the block the key names plus
+ * the result block that carries the record. */
 export type StoreEntry = Readonly<{
   key: StoreKey
-  value?: StoreValue
-  block?: BlockId
+  block: BlockId
   result: BlockId
 }>
 
@@ -89,7 +70,7 @@ export const SYS_STORE = toolNameFrom("sys_store")
 export const SYS_LOAD = toolNameFrom("sys_load")
 
 /**
- * The one reader of a settled sys_store result (§8.2): the fold and
+ * The one reader of a settled sys_store result (§8.4): the fold and
  * every audit consume it, so no second mechanism can disagree. Returns
  * undefined for anything that is not a successful result of a lawful
  * `sys_store` call — a `store` field elsewhere stays inert. */
@@ -103,17 +84,17 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
   if (call === undefined || call.type !== MESSAGE_TYPE) return undefined
   const callMessage = decodeMessage(call.payload)
   if (callMessage.role !== "tool_call" || (callMessage.tool as string) !== (SYS_STORE as string) || callMessage.targets === null) {
-    return undefined // inert on any other record (§8.2)
+    return undefined // inert on any other record (§8.4)
   }
   try {
     return decodeStoreRecord(raw)
   } catch {
-    return undefined // §8.2: an undecodable claim is inert — an imported forgery never wedges the fold
+    return undefined // §8.4: an undecodable claim is inert — an imported forgery never wedges the fold
   }
 }
 
 /**
- * StoreView is derived, never stored (§8.2): a pure fold along
+ * StoreView is derived, never stored (§8.4): a pure fold along
  * `parents[0]` of successful `sys_store` results. Later results shadow
  * earlier; null removes; merge parents import nothing — the walk never
  * leaves the first-parent path. A branch child inherits the view
@@ -130,14 +111,8 @@ export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): St
     const record = readSettledStore(block, reader)
     if (record !== undefined && !decided.has(record.key)) {
       decided.add(record.key)
-      if (record.value !== null) {
-        const settled: StoreEntry =
-          record.value !== undefined
-            ? record.block !== undefined
-              ? { key: record.key, value: record.value, block: record.block, result: block.id }
-              : { key: record.key, value: record.value, result: block.id }
-            : { key: record.key, block: record.block as BlockId, result: block.id }
-        view.set(record.key, settled)
+      if (record.block !== null) {
+        view.set(record.key, { key: record.key, block: record.block, result: block.id })
       }
     }
     cursor = block.parents[0]
@@ -146,14 +121,14 @@ export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): St
 }
 
 /**
- * Recognized key classes (§8.5): `prefix/*` (ordered standing system
- * content), `tools/*` (tool declaration — descriptor value plus
- * implementation block; the suffix is the ToolName through one
- * canonical constructor), `window/after` (exclusive Window boundary),
- * `model/config` (one inline ModelConfig). Every other key is FREE
- * storage — first-class, listed in the STORE region (§10.9), read back
- * with `sys_load`. A tools key whose suffix is no lawful ToolName is a
- * malformed declaration, not a free one (§14.5).
+ * Recognized key classes (§9.1): `prefix/*` (ordered standing system
+ * content), `tools/*` (tool declaration — one canonical descriptor
+ * block whose `body` names the implementation), `window/after`
+ * (exclusive Window boundary), `model/config` (the config block).
+ * Every other key is FREE storage — first-class, listed in the STORE
+ * region (§10.9), read back with `sys_load`. A tools key whose suffix
+ * is no lawful ToolName is a malformed declaration, not a free one
+ * (§14.5).
  */
 export const WINDOW_AFTER_KEY = storeKeyFrom("window/after")
 export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
@@ -194,3 +169,48 @@ export const classifyKey = (key: StoreKey): KeyClass => {
  * names are ASCII, so UTF-16 compare is byte compare. */
 export const inCanonicalKeyOrder = (view: StoreView): readonly StoreEntry[] =>
   [...view.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+
+/** §9.1: the one reading of what a content block SAYS inline — a
+ * message holding exactly one part: a json part answers its value, a
+ * text part its text; anything else answers nothing. Dial blocks
+ * (`tools/sys_*`), `model/config` and the STORE listing read here, so
+ * no two readers can disagree about a block's inline content. */
+export const readStoredJson = (block: Block): JsonValue | undefined => {
+  if (block.type !== MESSAGE_TYPE) return undefined
+  const message = decodeMessage(block.payload)
+  if (message.role === "tool_call" || message.role === "tool_result") return undefined
+  const part = message.parts.length === 1 ? message.parts[0] : undefined
+  if (part === undefined) return undefined
+  if (part.kind === "json") return part.value
+  if (part.kind === "text") return part.text
+  return undefined
+}
+
+/**
+ * The canonical tool descriptor (§14.1): what a `tools/<name>` entry's
+ * block holds — one JSON part, an object whose `body` names the
+ * RESOLVED implementation block (the store door ran the one value
+ * reader, §8.2) and whose other fields — `description`, `input`, the
+ * §11.7 launch declarations — stay the caller-facing descriptor
+ * verbatim. One home for both ends: the door writes it, projection and
+ * dispatch read it through this one decoder.
+ */
+export type ToolDescriptor = Readonly<{
+  /** The full canonical descriptor object, `body` as its digest text. */
+  value: Readonly<{ [key: string]: JsonValue }>
+  /** The implementation block `body` names. */
+  body: BlockId
+}>
+
+export const TOOL_DESCRIPTOR_INVALID = "tool_descriptor_invalid"
+
+export const decodeToolDescriptor = (block: Block): ToolDescriptor => {
+  const raw = readStoredJson(block)
+  if (!isJsonObject(raw)) {
+    throw fault(TOOL_DESCRIPTOR_INVALID, { expected: "one JSON part { description, input?, body }", observed: block.type })
+  }
+  if (typeof raw["description"] !== "string" || typeof raw["body"] !== "string") {
+    throw fault(TOOL_DESCRIPTOR_INVALID, { expected: "description: string and body: block id", observed: Object.keys(raw).sort() })
+  }
+  return { value: raw, body: blockIdFromText(raw["body"]) }
+}

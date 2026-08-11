@@ -32,6 +32,13 @@ export type ModelUsage = Readonly<{ input: number; output: number; reasoning: nu
  * may import. */
 export const MODEL_MEDIA_UNSUPPORTED = "model_media_unsupported"
 
+/** §10.13: the provider refused the request itself — a deterministic
+ * 4xx, never the wire: an unchanged retry ends identically forever, so
+ * the ladder teaches from the first strike instead of spinning (a live
+ * machine spun model_transport on a 400 while the glass said "working").
+ * Minted by the adapters' one classifier; matched by Machine's ladder. */
+export const MODEL_REJECTED = "model_rejected"
+
 /** `tokens` on `reasoning` and `call` is the pass-cumulative stream-side
  * estimate, minted by the one estimator in the wire dialect — the chat
  * wire streams no live counts (§10.10). Decode ignores it; the register

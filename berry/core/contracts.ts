@@ -21,9 +21,9 @@ export type SystoolContract = Readonly<{
 }>
 
 /** One projected tool (§14.5): a granted systool or a user declaration —
- * descriptor plus the implementation block its store entry pins (§8.5).
- * The shape is core's — MMI composes over it without importing Machine
- * (§17.3). */
+ * the canonical descriptor object plus the implementation block its
+ * `body` names (§14.1). The shape is core's — MMI composes over it
+ * without importing Machine (§17.3). */
 export type ToolEntry =
   | Readonly<{ kind: "user"; descriptor: JsonValue; block: BlockId }>
   | Readonly<{ kind: "sys"; contract: SystoolContract }>
@@ -47,17 +47,23 @@ export type ToolProjection = Readonly<{
  */
 export { SYS_LOAD, SYS_STORE } from "./store.ts"
 
+/** §8.2: the one wording of the value parameter — every systool content
+ * input teaches the same three readings, so the gesture is ONE fact to
+ * learn, not one per tool. */
+export const VALUE_DESCRIPTION =
+  "the content: literal text or JSON to store as a new block, a sha256:… block id to link, or a standing key name to link its block — links never copy"
+
 export const SYS_STORE_CONTRACT: SystoolContract = {
   name: SYS_STORE,
   description:
-    "Store under a key: the block in focus — the message you just wrote, or the block you last loaded — or an inline value, or both. System keys configure (tools/*, prefix/*, model/config, window/after); any other key is yours. value: null clears the key.",
+    "Store a value under a key: literal content mints a block, a sha256:… id or a standing key name links an existing block. System keys configure (tools/*, prefix/*, model/config, window/after); any other key is yours. value: null clears the key.",
   input: {
     type: "object",
     properties: {
       key: { type: "string", description: 'the key, e.g. "tools/search", "prefix/task" or "notes/plan"' },
-      value: { description: "optional inline value; a tools/* key takes its descriptor here; null clears the key" },
+      value: { description: `${VALUE_DESCRIPTION}; a tools/* key takes its descriptor object here — its body field carries the implementation the same three ways; null clears the key` },
     },
-    required: ["key"],
+    required: ["key", "value"],
   },
   pins: ["block"],
   success: "store",
@@ -66,7 +72,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
 
 export const SYS_LOAD_CONTRACT: SystoolContract = {
   name: SYS_LOAD,
-  description: "Load a key's exact content into the context and into focus — what you load is what the next call acts on.",
+  description: "Load a key's exact content into the context. A sha256:… block id loads that block directly.",
   input: {
     type: "object",
     properties: {

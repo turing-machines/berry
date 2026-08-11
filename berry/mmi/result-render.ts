@@ -4,7 +4,7 @@ import type { BlobId, BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
 import { isSystoolName, storeKeyFrom } from "../core/names.ts"
-import { classifyKey } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -82,7 +82,17 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
       return { type: "message", role: "tool_result", status: message.status, code: message.fault.code }
     }
     const first = message.parts.find((part) => part.kind === "text")
-    if (first === undefined || first.kind !== "text") return { type: "message", role: message.role }
+    if (first === undefined || first.kind !== "text") {
+      // §8.2: a minted json block — a descriptor, a config, a note —
+      // states its clipped content, so a listing line discriminates.
+      const inline = message.parts.find((part) => part.kind === "json")
+      if (inline !== undefined && inline.kind === "json") {
+        const text = JSON.stringify(inline.value)
+        const json = text.slice(0, 64)
+        return { type: "message", role: message.role, json, ...(text.length > json.length ? { chars: text.length } : {}) }
+      }
+      return { type: "message", role: message.role }
+    }
     const text = first.text.slice(0, 64)
     return {
       type: "message",
@@ -285,19 +295,25 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     // stored its tool lawfully, then narrated "running it via tools/…"
     // while raw-launching the program: the echo never said the entry
     // became a callable tool. The reserved sys_* namespace never earns
-    // the claim (§14.1). One predicate: the §8.5 key classifier.
+    // the claim (§14.1). One predicate: the §9.1 key classifier plus
+    // the one descriptor decoder — the ack also names the wired body,
+    // so a wrong implementation shows at the moment of storing.
     const key = value["key"]
     const keyClass = typeof key === "string" ? classifyOrInert(key) : undefined
-    if (
-      keyClass !== undefined &&
-      keyClass.kind === "tool" &&
-      !isSystoolName(keyClass.tool) &&
-      isJsonObject(value["value"]) &&
-      block !== undefined
-    ) {
-      enriched = {
-        ...enriched,
-        projects: `the callable tool ${keyClass.tool} from the next pass — a call's input JSON arrives on the program's stdin`,
+    if (keyClass !== undefined && keyClass.kind === "tool" && !isSystoolName(keyClass.tool) && typeof block === "string") {
+      const target = read(block as BlockId)
+      if (target !== undefined) {
+        try {
+          const descriptor = decodeToolDescriptor(target)
+          enriched = {
+            ...enriched,
+            body: compactReference(read, descriptor.body),
+            projects: `the callable tool ${keyClass.tool} from the next pass — a call's input JSON arrives on the program's stdin`,
+          }
+        } catch {
+          // not a descriptor block — a dial or a malformed entry; the
+          // nature above already states what stands
+        }
       }
     }
     return enriched

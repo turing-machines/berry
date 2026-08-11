@@ -1,5 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
-import { fault, isFault } from "../core/fault.ts"
+import { isFault } from "../core/fault.ts"
 import type { Fault } from "../core/fault.ts"
 import type { BlockId, Bytes } from "../core/codec.ts"
 import { Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
@@ -9,7 +9,7 @@ import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
-import { MODEL_MEDIA_UNSUPPORTED } from "../ports/model.ts"
+import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../ports/model.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
 import { FAILED_PASS_ACT } from "../mmi/teachings.ts"
 import { Head } from "./head.ts"
@@ -62,13 +62,17 @@ const SEVERED_CAUSE: Fault = {
 /** §10.13: the class of a thrown pass. Everything that is not a gone
  * head or a deterministic teaching is the wire's — transport failure or
  * `model_timeout` — retried with a doubling delay, because no act of the
- * window changes a dead wire. One home: the scheduler's rung and the
- * callee driver's mirror (§14.11) consult the same answer. */
+ * window changes a dead wire. A provider's 4xx refusal of the request
+ * itself (`model_rejected`) is deterministic — a silent retry would end
+ * identically forever, as one did on a live glass. One home: the
+ * scheduler's rung and the callee driver's mirror (§14.11) consult the
+ * same answer. */
 export const isWireFault = (failure: Fault): boolean =>
   failure.code !== HEAD_CLOSED &&
   failure.code !== HEAD_UNKNOWN &&
   failure.code !== MODEL_NO_PROGRESS &&
-  failure.code !== MODEL_MEDIA_UNSUPPORTED
+  failure.code !== MODEL_MEDIA_UNSUPPORTED &&
+  failure.code !== MODEL_REJECTED
 
 /**
  * Machine — scheduling and Step coordination (§20). One instance runs at
@@ -256,9 +260,12 @@ export class Machine {
       const fingerprint = `${state.tip}:${state.epoch}:${state.inputQueue.length}`
       this.observation.begin(head)
       try {
-        const outcome = await this.step.run(head, controller.signal, (seen) => {
-          if (seen.kind === "event") this.observation.event(head, seen.event)
-          else this.observation.phase(head, seen.phase)
+        const outcome = await this.step.run(head, controller.signal, (reporting, seen) => {
+          // §10.6: the running head stamped its own name — a driven
+          // callee reports on ITS channel, never as the scheduled head.
+          if (seen.kind === "event") this.observation.event(reporting, seen.event)
+          else if (seen.phase === "idle") this.observation.idle(reporting)
+          else this.observation.phase(reporting, seen.phase)
         })
         this.log.debug("verdict", { head, kind: outcome.kind })
         if (outcome.kind === "settled") {
@@ -293,7 +300,7 @@ export class Machine {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
         if (failure.code === HEAD_CLOSED || failure.code === HEAD_UNKNOWN) return // the head is gone; nothing owes an answer here
-        this.log.warn("pass failed", { head, code: failure.code })
+        this.log.warn("pass failed", { head, code: failure.code, detail: failure.detail ?? null })
         this.observation.fault(head, failure) // §16.4
         // §10.5/§10.13: what is not the wire's is deterministic — the
         // no-progress wall, or a dialect that refused before any request

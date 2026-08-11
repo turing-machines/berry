@@ -41,7 +41,7 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
           const { store, parts } = message.extension
           if (store !== undefined) {
             const record = decodeStoreRecord(store)
-            if (record.block !== undefined) push(record.block)
+            if (record.block !== null) push(record.block)
           }
           if (Array.isArray(parts)) {
             pushParts(parts.map((p, i) => decodeMessagePart(p as JsonValue, `$.parts[${i}]`)))

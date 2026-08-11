@@ -15,7 +15,7 @@ import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { classifyKey, foldStoreView, inCanonicalKeyOrder, SYS_LOAD } from "../core/store.ts"
+import { classifyKey, foldStoreView, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -43,9 +43,10 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
+import { calleeNameFor } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
-import { routeOf } from "./projection.ts"
+import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
 import { DEFAULT_MEDIA_BUDGET_BYTES, loadPrefixBlobText, materializeLandings, materializeTrailing, mediaReader, trailingExchange } from "./media.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { Walls } from "./walls.ts"
@@ -112,8 +113,16 @@ export type StepOutcome =
   | Readonly<{ kind: "fault"; phase: "compose" | "output"; fault: Fault }>
 
 /** What the composer tells a surface (§10.6): a part beside it, entered
- * through a passed callback (§16.2). */
-export type StepObserver = (seen: Readonly<{ kind: "event"; event: ModelEvent }> | Readonly<{ kind: "phase"; phase: "tool" }>) => void
+ * through a passed callback (§16.2). The RUNNING head stamps its own
+ * name on every report — a callee's Step reports as the callee, so a
+ * caller's channel can never carry another head's words: a live glass
+ * painted the callee's report as the caller's streaming bubble, watched
+ * it vanish at settlement and read the caller's own answer as a second
+ * print. `idle` states a driven callee's end — its channel clears. */
+export type StepObserver = (
+  head: HeadName,
+  seen: Readonly<{ kind: "event"; event: ModelEvent }> | Readonly<{ kind: "phase"; phase: "tool" | "idle" }>,
+) => void
 
 /** One barrier's dispatch inputs, bundled so a foreign fence loss can
  * re-derive the settlement from the same admitted facts. `store` is a
@@ -177,7 +186,7 @@ export class Step {
       if (isFault(error)) return { kind: "fault", phase: "compose", fault: error.fault }
       throw error
     }
-    const { view, landings, userTools, computerGranted, config, context } = composed
+    const { view, landings, userTools, config, context } = composed
     const prefix = state.inputQueue
     let chainTip = composed.chainTip
 
@@ -199,7 +208,7 @@ export class Step {
           ? walled
           : (async function* () {
               for await (const event of walled) {
-                observe({ kind: "event", event })
+                observe(headName, { kind: "event", event })
                 yield event
               }
             })()
@@ -223,6 +232,9 @@ export class Step {
     const descriptors: Block[] = []
     let assistant: Block | undefined
     const calls: { block: Block; admitted: ReturnType<typeof admitSystoolCall> }[] = []
+    // §8.2: the content blocks the value readers minted — committed with
+    // their calls, deduplicated by identity.
+    const minted: Block[] = []
     try {
     for (const media of pass.media) {
       const blob = await this.parts.blobs.put(media.bytes)
@@ -268,37 +280,12 @@ export class Step {
     // still executes in emission order (§14.8); a forward resolution
     // rides §14.7 as its barrier's dependent.
     const preparedCalls: { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }[] = []
-    // §15.2: the focus runs through the batch in emission order — a
-    // sys_load admitted earlier in this output moves it to its target
-    // for every later call; else this pass's own message; else the
-    // trajectory anchor. Deterministic per round: it reads only
-    // earlier indexes.
-    // §14.5: "authored this pass" — the same-Step message carries the
-    // one program reader's verdict, so writing code and re-storing the
-    // key rewires, while narration never does.
-    const assistantNature = assistant === undefined ? undefined : natureOf((id) => view.block(id), assistant.id)
-    const assistantAuthored = isJsonObject(assistantNature) && assistantNature["program"] !== undefined
-    const focusAt = (at: number): Readonly<{ block: BlockId; authored: boolean }> | undefined => {
-      for (let i = Math.min(at, preparedCalls.length) - 1; i >= 0; i -= 1) {
-        const earlier = preparedCalls[i]
-        if (earlier === undefined || earlier.admitted.targets === null) continue
-        if (earlier.toolText !== (SYS_LOAD as string)) continue
-        const pin = earlier.admitted.targets["block"]
-        if (pin !== undefined) return { block: pin, authored: true } // an explicit load IS authorship (§15.2)
-      }
-      if (assistant !== undefined) return { block: assistant.id, authored: assistantAuthored }
-      return composed.priorFocus === undefined ? undefined : { block: composed.priorFocus, authored: false }
-    }
     const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; admitted: ReturnType<typeof admitSystoolCall> } => {
-      const focus = focusAt(at)
-      const facts = {
-        ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
-        ...(focus === undefined ? {} : { focus: focus.block, focusAuthored: focus.authored }),
-      }
+      const facts = this.parts.providers === undefined ? {} : { providers: this.parts.providers }
       try {
         const tool = toolNameFrom(decoded.tool)
         if (this.parts.table.contract(tool) !== undefined) {
-          return { toolText: tool, admitted: admitSystoolCall(view, tool, decoded.input, assistant?.id, facts, at) }
+          return { toolText: tool, admitted: admitSystoolCall(view, tool, decoded.input, facts, at) }
         }
         const declared = userTools.get(tool)
         if (declared === undefined) {
@@ -310,10 +297,7 @@ export class Step {
         const hint = pointedInputFault(tool, decoded.input, schema)
         return {
           toolText: tool,
-          admitted:
-            hint !== undefined
-              ? { targets: null, fault: hint }
-              : admitUserCall(view, declared.block, computerGranted, (impl) => routeOf((id) => view.block(id), impl), at),
+          admitted: hint !== undefined ? { targets: null, fault: hint } : admitUserCall(view, declared.block, at),
         }
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
@@ -355,9 +339,21 @@ export class Step {
 
     // Minting stays emission order (§14.8): the record chain is the
     // output as spoken; §14.6: an inadmissible call commits with
-    // targets: null and its exact fault.
+    // targets: null and its exact fault. §8.2: the content blocks a
+    // call's value reader minted commit with the call — deduplicated by
+    // identity, because two calls minting one literal collapse into one
+    // block — so no pin in `targets` can dangle.
+    const mintedIds = new Set<string>()
     for (const [at, decoded] of bounded.entries()) {
       const { toolText, admitted } = preparedCalls[at] as { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }
+      if (admitted.targets !== null) {
+        for (const block of admitted.minted ?? []) {
+          if (!mintedIds.has(block.id)) {
+            mintedIds.add(block.id)
+            minted.push(block)
+          }
+        }
+      }
       // §17 Priors 5: the first call carries the collapse count.
       const counted = decoded.repeated > 1 ? { repeated: decoded.repeated } : {}
       const payload: JsonValue =
@@ -407,7 +403,7 @@ export class Step {
     const log = this.parts.log ?? SILENT
     try {
       await records.commit({
-        blocks: [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...calls.map((c) => c.block)],
+        blocks: [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...minted, ...calls.map((c) => c.block)],
         headChanges: [new Head(state).advance(chainTip, prefix.length)],
       })
     } catch (error) {
@@ -426,7 +422,7 @@ export class Step {
     // each barrier advances once from there, so an interrupt's epoch
     // bump (§7.7) fails the next commit instead of being absorbed by a
     // fresh read.
-    if (calls.length > 0) observe?.({ kind: "phase", phase: "tool" })
+    if (calls.length > 0) observe?.(headName, { kind: "phase", phase: "tool" })
     let execTip = chainTip
     let expected: HeadState = { name: headName, tip: chainTip, epoch: state.epoch + 1, status: "open", inputQueue: [] }
     // §14.7: a failed barrier terminalizes its dependents without
@@ -598,7 +594,8 @@ export class Step {
     if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
       let route: "model" | "computer"
       try {
-        route = routeOf((id) => view.block(id), userImplementation)
+        // §13.1: the bytes decide — dispatch holds them.
+        route = await routeOf({ block: (id) => view.block(id), blobBytes: (blob) => this.parts.blobs.get(blob) }, userImplementation)
       } catch (error) {
         // §13.2: a broken fence faults as the call's own teaching — never
         // guessed into a route, never a crash out of dispatch.
@@ -614,7 +611,7 @@ export class Step {
         const manager = this.parts.manager
         if (manager === undefined) {
           return still({
-            payload: { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_route_ungranted", detail: { route: "computer" } } },
+            payload: { role: "tool_result", call: call.id, status: "fault", fault: { code: TOOL_ROUTE_UNGRANTED, detail: { route: "computer" } } },
             extraBlocks: [],
             otherHeads: [],
             closeSelf: false,
@@ -683,6 +680,7 @@ export class Step {
           implementation: userImplementation,
           input: message.input,
           callerStore: ctx.store,
+          read: (id) => view.block(id),
           signal: ctx.signal, // §7.10
         })
       } catch (error) {
@@ -691,6 +689,10 @@ export class Step {
         const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
         const closure = await closeStrandedCallee(records, call.id, closeCause)
         return { payload, extraBlocks: closure.blocks, otherHeads: closure.changes, closeSelf: false, recompose: recomposeClose(payload) }
+      } finally {
+        // The driver returned — however. The callee's channel states its
+        // end, so no closed head keeps a busy register.
+        ctx.observe?.(calleeNameFor(call.id), { kind: "phase", phase: "idle" })
       }
       const payload: JsonValue = outcome.ok
         ? // §14.11: the pinned part exposes the callee tip, and the graph
@@ -804,7 +806,7 @@ export class Step {
     // adapter states the selected model's input modalities — its own
     // zoo knowledge; the §10.3 media decision (machine/media.ts, a part
     // beside the composer per §16.2) consults that answer.
-    const config = this.resolveConfig(standingStore)
+    const config = this.resolveConfig(standingStore, reader)
     const modalities = this.parts.model.modalities === undefined ? undefined : await this.parts.model.modalities(config.model)
     const media = mediaReader({
       modalities,
@@ -817,26 +819,6 @@ export class Step {
     const boundary = windowBoundaryOf(standingStore)
 
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
-
-    // §15.2: the FOCUS anchor — the newest block this head wrote or
-    // read, as far as it can SEE (the visible window, never past its
-    // own boundary): what "this" means when the coming pass writes
-    // nothing before its calls. A settled sys_load moves the focus to
-    // its target exactly as writing moves it to the message.
-    let priorFocus: BlockId | undefined
-    for (let i = windowBlocks.length - 1; i >= 0 && priorFocus === undefined; i -= 1) {
-      const candidate = windowBlocks[i] as Block
-      if (candidate.type !== MESSAGE_TYPE) continue
-      const message = decodeMessage(candidate.payload)
-      if (message.role === "assistant") priorFocus = candidate.id
-      if (message.role === "tool_result" && message.status === "ok") {
-        const invoking = reader(message.call)
-        if (invoking === undefined || invoking.type !== MESSAGE_TYPE) continue
-        const invokingCall = decodeMessage(invoking.payload)
-        if (invokingCall.role !== "tool_call" || (invokingCall.tool as string) !== (SYS_LOAD as string) || invokingCall.targets === null) continue
-        priorFocus = invokingCall.targets["block"]
-      }
-    }
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
     // is continuing. Its sys_load blob targets materialize; its carry
@@ -878,17 +860,15 @@ export class Step {
     // §10.9: the STORE region — every standing free key with its
     // nature, canonical order: the head's own memory index, stated
     // where the model looks so no call is ever burned re-discovering
-    // what it already holds.
+    // what it already holds. The entry's block id rides beside the
+    // nature — it is the linkable name a later value parameter speaks.
     const storeListing = inCanonicalKeyOrder(standingStore)
       .filter((entry) => classifyKey(entry.key).kind === "free")
       .map((entry) => ({
         key: entry.key as string,
-        nature:
-          entry.block !== undefined
-            ? natureOf(reader, entry.block) ?? "block"
-            : { value: JSON.stringify(entry.value).slice(0, 64) },
+        nature: natureOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
       }))
-    const projection = this.parts.table.project(standingStore)
+    const projection = this.parts.table.project(standingStore, reader)
     // Dispatch keeps the whole declared map, so a call against an
     // omitted route still answers with its precise fault (§14.4).
     const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
@@ -897,21 +877,31 @@ export class Step {
     const computerGranted = this.parts.table.grants(COMPUTER_CAPABILITY)
     // §14.4: projection omits an ungranted route — a computer-routed
     // declaration never projects on a machine without the capability;
-    // the notice teaches instead of a dead tool.
+    // the notice teaches instead of a dead tool. §13.1: composition
+    // holds the bytes, so the one reader answers truthfully here.
     const notices: Fault[] = [...projection.notices, ...media.notices()]
-    const projectedTools = projection.tools.filter((t) => {
-      if (t.entry.kind !== "user" || computerGranted) return true
+    const projectedTools: typeof projection.tools[number][] = []
+    for (const t of projection.tools) {
+      if (t.entry.kind !== "user" || computerGranted) {
+        projectedTools.push(t)
+        continue
+      }
+      let route: "model" | "computer"
       try {
-        if (routeOf(reader, t.entry.block) !== "computer") return true
+        route = await routeOf({ block: reader, blobBytes: (blob) => this.parts.blobs.get(blob) }, t.entry.block)
       } catch {
-        return true // an unresolvable pin projects; its call answers precisely
+        projectedTools.push(t) // an unresolvable pin projects; its call answers precisely
+        continue
+      }
+      if (route !== "computer") {
+        projectedTools.push(t)
+        continue
       }
       notices.push({
-        code: "tool_route_ungranted",
+        code: TOOL_ROUTE_UNGRANTED,
         detail: { tool: t.tool, route: "computer", mend: "this machine grants no Computer; the declaration stands but cannot run here" },
       })
-      return false
-    })
+    }
 
     // §11.16 at the provider door: the whole composed context — pure
     // JSON by its types — passes the composition redactor through one
@@ -920,6 +910,7 @@ export class Step {
     const context = this.redactContext(
       composeContext({
         prefix: prefixEntries,
+        store: storeListing,
         surfaces: this.parts.surfaces?.() ?? [],
         window,
         brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results"),
@@ -929,16 +920,17 @@ export class Step {
       }),
     )
 
-    return { view, landings, chainTip, userTools, computerGranted, config, context, priorFocus }
+    return { view, landings, chainTip, userTools, config, context }
   }
 
-  /** §9.1/§10.18: `model/config` is one inline ModelConfig read by the
-   * same reader the write door refused with; it selects only a
+  /** §9.1/§10.18: `model/config` names one config block read by the
+   * same reader the write door refused with (§8.2); it selects only a
    * composition-admitted model and can mint nothing. */
-  private resolveConfig(store: ReturnType<typeof foldStoreView>): ModelConfig {
+  private resolveConfig(store: ReturnType<typeof foldStoreView>, reader: (id: BlockId) => Block | undefined): ModelConfig {
     for (const entry of store.values()) {
       if (classifyKey(entry.key).kind !== "model-config") continue
-      const read = readModelConfigValue(entry.value)
+      const block = reader(entry.block)
+      const read = block === undefined ? undefined : readModelConfigValue(readStoredJson(block))
       if (read !== undefined) return read
     }
     return this.parts.config

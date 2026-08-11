@@ -11,28 +11,21 @@ const someId = CODEC.blockId({ type: "message", payload: null, provenance: { kin
 const someBlob = CODEC.blobId(new TextEncoder().encode("bytes"))
 const someProcess = processIdFor(headNameFrom("main"), someId)
 
-test("§8.3 store semantics: null clears alone, value and block may stand together, empty is refused", () => {
-  assert.deepEqual(decodeStoreRecord({ key: "prefix/task", value: null }), { key: "prefix/task", value: null })
-  assert.deepEqual(decodeStoreRecord({ key: "tools/search", value: true, block: someId }), {
-    key: "tools/search",
-    value: true,
-    block: someId,
-  })
-  assert.deepEqual(decodeStoreRecord({ key: "a", value: "" }), { key: "a", value: "" })
-  assert.deepEqual(decodeStoreRecord({ key: "a", value: {} }), { key: "a", value: {} })
+test("§8.3 store semantics: an entry IS its block, null clears, anything else is refused", () => {
   assert.deepEqual(decodeStoreRecord({ key: "a", block: someId }), { key: "a", block: someId })
-  assert.throws(
-    () => decodeStoreRecord({ key: "a", value: null, block: someId }),
-    (e: unknown) => isFault(e) && e.fault.code === "store_record_invalid",
-  )
-  assert.throws(() => decodeStoreRecord({ key: "a" }), (e: unknown) => isFault(e) && e.fault.code === "store_record_invalid")
-  assert.throws(() => decodeStoreRecord({ key: "a", block: "bare" }), isFault)
-  assert.throws(() => decodeStoreRecord({ key: "a", block: someId, extra: 1 }), isFault)
-})
-
-test("§8.3 a stored string value stays itself — the record codec never reparses JSON", () => {
-  const stored = decodeStoreRecord({ key: "a", value: '{"looks":"like json"}' })
-  assert.equal(stored.value, '{"looks":"like json"}')
+  assert.deepEqual(decodeStoreRecord({ key: "prefix/task", block: null }), { key: "prefix/task", block: null })
+  // the dual value-or-block entry is unrepresentable — a value field is
+  // not part of the record language, whatever rides beside it
+  for (const dead of [
+    { key: "a", value: "text" },
+    { key: "a", value: true, block: someId },
+    { key: "a", value: null },
+    { key: "a" },
+    { key: "a", block: "bare" },
+    { key: "a", block: someId, extra: 1 },
+  ]) {
+    assert.throws(() => decodeStoreRecord(dead), isFault)
+  }
 })
 
 test("§3.7 the blob descriptor claims, the bytes decide", () => {

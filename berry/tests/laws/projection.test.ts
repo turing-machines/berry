@@ -114,22 +114,44 @@ test("§13.1 a block neither domain can project faults instead of being coerced"
 
 test("§13.2 multiple or unterminated fences fault the route — a plain prose fence stays content", async () => {
   const { source, add } = rig()
-  const read = (id: Block["id"]) => source.block(id)
   const unterminated = add(msg({ role: "user", parts: [{ kind: "text", text: "prose\n```\n#!/bin/sh\necho hi" }] }))
-  assert.throws(
-    () => routeOf(read, unterminated.id),
-    (e: unknown) => isFault(e) && e.fault.code === "program_fence_unterminated",
-  )
+  await rejectsFault(routeOf(source, unterminated.id), "program_fence_unterminated")
   const multiple = add(
     msg({ role: "user", parts: [{ kind: "text", text: "```\n#!/bin/a\n```\ntext\n```\n#!/bin/b\n```" }] }),
   )
-  assert.throws(
-    () => routeOf(read, multiple.id),
-    (e: unknown) => isFault(e) && e.fault.code === "program_fence_multiple",
-  )
+  await rejectsFault(routeOf(source, multiple.id), "program_fence_multiple")
   // the plain not-a-program shapes are content, never a refused prompt
   const example = add(msg({ role: "user", parts: [{ kind: "text", text: "docs\n```\nplain example\n```\nmore" }] }))
-  assert.equal(routeOf(read, example.id), "model")
+  assert.equal(await routeOf(source, example.id), "model")
   const prose = add(msg({ role: "user", parts: [{ kind: "text", text: "no shebang here" }] }))
-  assert.equal(routeOf(read, prose.id), "model")
+  assert.equal(await routeOf(source, prose.id), "model")
+})
+
+test("§13.1/§3.7 the bytes decide a blob's route: #! is a program, UTF-8 prose is a prompt, a binary is the Computer's", async () => {
+  const program = blobFixture("#!/bin/sh\necho hi")
+  const prose = blobFixture("You are a research agent. Investigate the topic step by step.")
+  const binaryBytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xff, 0xfe])
+  const binaryBlob = CODEC.blobId(binaryBytes)
+  const binary = Block.create({
+    type: blockTypeFrom("blob"),
+    payload: { blob: binaryBlob, mediaType: "application/octet-stream", size: binaryBytes.byteLength },
+    provenance,
+    parents: [],
+  })
+  const { source, add } = rig(
+    new Map([
+      [program.blob, program.bytes],
+      [prose.blob, prose.bytes],
+      [binaryBlob, binaryBytes],
+    ]),
+  )
+  add(program.descriptor)
+  add(prose.descriptor)
+  add(binary)
+  assert.equal(await routeOf(source, program.descriptor.id), "computer")
+  // a live blob-bodied prompt tool died program_not_executable because
+  // the old reader routed by CONTAINER — the file-authored prompt (§21)
+  // is content, wherever its bytes live
+  assert.equal(await routeOf(source, prose.descriptor.id), "model")
+  assert.equal(await routeOf(source, binary.id), "computer")
 })

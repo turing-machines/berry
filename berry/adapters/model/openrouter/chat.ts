@@ -3,7 +3,7 @@ import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../../port
 import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
 import type { LeadTransform, WireChunk } from "../openai-wire.ts"
-import { DeltaFold, foldStream, wireRequest } from "../openai-wire.ts"
+import { DeltaFold, foldStream, providerFault, wireRequest } from "../openai-wire.ts"
 
 /**
  * The OpenRouter adapter: the OpenAI chat dialect spoken through
@@ -108,9 +108,13 @@ export class OpenRouterChat implements Model {
         chars: messages.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length), 0),
         tools: tools.length,
       }))
-      const stream = await client.chat.completions.create(body as never, { signal })
-      log.debug("stream open", { model: config.model.model })
-      yield* foldStream(stream as unknown as AsyncIterable<WireChunk>, new DeltaFold(openRouterLead), log)
+      try {
+        const stream = await client.chat.completions.create(body as never, { signal })
+        log.debug("stream open", { model: config.model.model })
+        yield* foldStream(stream as unknown as AsyncIterable<WireChunk>, new DeltaFold(openRouterLead), log)
+      } catch (error) {
+        providerFault(error, signal) // §10.13: transient is the wire's, a 4xx refusal teaches
+      }
     })()
   }
 }

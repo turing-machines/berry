@@ -3,11 +3,10 @@ import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { asFault, fault } from "../core/fault.ts"
 import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
-import { blobIdFromText, blockIdFromText, CODEC } from "../core/codec.ts"
+import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
 import { MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { adapterProvenance, BLOB_TYPE, Block, MESSAGE_TYPE } from "../core/block.ts"
-import { decodeMessage } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
@@ -58,13 +57,6 @@ const scrubAttachmentName = (text: string): string =>
 const viaHttp = (name?: string): ReturnType<typeof adapterProvenance> =>
   adapterProvenance({ via: "http", ...(name === undefined ? {} : { name }) })
 
-/** Wiring identity (§5.6): two store records mean the same wiring when
- * their value and block encode identically under the one canonical
- * codec — never when their record blocks coincide, because a divergent
- * twin of the local seed re-records identical wiring under fresh IDs. */
-const wiringText = (value: JsonValue | undefined, block: JsonValue | undefined): string =>
-  CODEC.text({ value: value ?? null, block: block ?? null })
-
 /**
  * §5.6/§7.1: the one composer of closure arrival evidence — whichever
  * door lands a closure with delivery composes the same parts: one JSON
@@ -78,7 +70,7 @@ export const closureArrivalParts = (
   roots: readonly BlockId[],
   standing: StoreView | undefined,
 ): JsonValue[] => {
-  // §8.5 semantics over the arrival's own blocks: the one settled-record
+  // §8.4 semantics over the arrival's own blocks: the one settled-record
   // reader, folded in closure order — later shadows earlier, null
   // removes — over the blocks the store had not seen. An entry is
   // trajectory-local and never takes effect from an import; the listing
@@ -88,40 +80,30 @@ export const closureArrivalParts = (
   // boundary is refused at the write, §9.4), and a record whose wiring
   // already stands identically on the head is a no-op the note must not
   // invite — a re-imported twin of the local seed listed five standing
-  // tools on a live tape.
+  // tools on a live tape. Wiring identity IS block identity (§8.1): an
+  // entry is its block, and blocks are content-addressed, so a
+  // re-recorded twin carries the same block id.
   const byId = new Map<string, Block>(all.map((block) => [block.id as string, block]))
-  const decided = new Map<string, Readonly<{ key: StoreKey; wiring: string; block: string; target?: string }>>()
+  const decided = new Map<string, Readonly<{ key: StoreKey; block: string; record: string }>>()
   for (const block of fresh) {
     const record = readSettledStore(block, (id) => byId.get(id))
     if (record === undefined) continue
-    if (record.value === null) decided.delete(record.key as string)
+    if (record.block === null) decided.delete(record.key as string)
     else {
-      // §8: the record's call pinned its resolution in targets — the one
-      // truth of what the source wiring ran. A key inside an imported
-      // record does not travel (an entry never applies from an import),
-      // and a live machine handed only a name hunted the filesystem and
+      // §8: the record carries the resolved block — the one truth of
+      // what the source wiring named. A key inside an imported record
+      // does not travel (an entry never applies from an import), and a
+      // live machine handed only a name hunted the filesystem and
       // rewrote a program the closure carried; the entry states the pin.
-      const message = decodeMessage(block.payload)
-      const callBlock = message.role === "tool_result" ? byId.get(message.call as string) : undefined
-      const callMessage = callBlock !== undefined && callBlock.type === MESSAGE_TYPE ? decodeMessage(callBlock.payload) : undefined
-      const target =
-        callMessage !== undefined && callMessage.role === "tool_call" && callMessage.targets !== null
-          ? callMessage.targets["block"]
-          : undefined
-      decided.set(record.key as string, {
-        key: record.key,
-        wiring: wiringText(record.value as JsonValue | undefined, record.block as unknown as JsonValue | undefined),
-        block: block.id as string,
-        ...(target === undefined ? {} : { target: target as string }),
-      })
+      decided.set(record.key as string, { key: record.key, block: record.block as string, record: block.id as string })
     }
   }
   const entries: JsonValue[] = []
   for (const entry of [...decided.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
     if (classifyKey(entry.key).kind === "window-after") continue
     const held = standing?.get(entry.key)
-    if (held !== undefined && wiringText(held.value as JsonValue | undefined, held.block as unknown as JsonValue | undefined) === entry.wiring) continue
-    entries.push({ key: entry.key as string, record: entry.block, ...(entry.target === undefined ? {} : { target: entry.target }) })
+    if (held !== undefined && (held.block as string) === entry.block) continue
+    entries.push({ key: entry.key as string, block: entry.block, record: entry.record })
   }
   return [
     {

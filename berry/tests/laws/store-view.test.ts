@@ -15,46 +15,51 @@ const rig = () => {
     blocks.set(block.id, block)
     return block
   }
-  const put = (tip: BlockId, record: JsonValue, tool = "sys_store"): Block => {
+  /** A content block a record can point at — the fold speaks identities
+   * only (§8.1), so the content is inert scenery here. */
+  const content = (mark: number): Block => add({ role: "assistant", parts: [{ kind: "text", text: `content ${mark}` }] }, [])
+  const put = (tip: BlockId, key: string, block: BlockId | null, tool = "sys_store"): Block => {
     const call = add({ role: "tool_call", tool, input: {}, targets: {} }, [tip])
-    return add({ role: "tool_result", call: call.id, status: "ok", store: record }, [call.id])
+    return add({ role: "tool_result", call: call.id, status: "ok", store: { key, block } }, [call.id])
   }
-  return { add, put, reader: (id: BlockId) => blocks.get(id) }
+  return { add, content, put, reader: (id: BlockId) => blocks.get(id) }
 }
 
-test("§8.5 a pure fold along parents[0]: later results shadow earlier, null removes", () => {
-  const { add, put, reader } = rig()
+test("§8.4 a pure fold along parents[0]: later results shadow earlier, null removes", () => {
+  const { add, content, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const first = put(root.id, { key: "memory/x", value: 1 })
-  const second = put(first.id, { key: "memory/x", value: 2 })
-  assert.equal(foldStoreView(reader, second.id).get(storeKeyFrom("memory/x"))?.value, 2)
-  const cleared = put(second.id, { key: "memory/x", value: null })
+  const [a, b] = [content(1), content(2)]
+  const first = put(root.id, "memory/x", a.id)
+  const second = put(first.id, "memory/x", b.id)
+  assert.equal(foldStoreView(reader, second.id).get(storeKeyFrom("memory/x"))?.block, b.id)
+  const cleared = put(second.id, "memory/x", null)
   assert.equal(foldStoreView(reader, cleared.id).get(storeKeyFrom("memory/x")), undefined)
 })
 
-test("§8.5 merge parents import nothing — the walk never leaves the first-parent path", () => {
-  const { add, put, reader } = rig()
+test("§8.4 merge parents import nothing — the walk never leaves the first-parent path", () => {
+  const { add, content, put, reader } = rig()
   const rootA = add({ role: "user", parts: [] }, [])
   const rootB = add({ role: "user", parts: ["other"].map((t) => ({ kind: "text", text: t })) }, [])
-  const boundB = put(rootB.id, { key: "memory/b", value: true })
+  const boundB = put(rootB.id, "memory/b", content(1).id)
   const merge = add({ role: "assistant", parts: [] }, [rootA.id, boundB.id])
   assert.equal(foldStoreView(reader, merge.id).get(storeKeyFrom("memory/b")), undefined)
 })
 
-test("§8.5 a field named store on any other result is inert", () => {
-  const { add, put, reader } = rig()
+test("§8.4 a field named store on any other result is inert", () => {
+  const { add, content, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const stray = put(root.id, { key: "memory/stray", value: 1 }, "search")
+  const stray = put(root.id, "memory/stray", content(1).id, "search")
   assert.equal(foldStoreView(reader, stray.id).get(storeKeyFrom("memory/stray")), undefined)
 })
 
-test("§8.6 non-success changes no view", () => {
-  const { add, put, reader } = rig()
+test("§8.3 non-success changes no view", () => {
+  const { add, content, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const settled = put(root.id, { key: "memory/kept", value: "v" })
+  const kept = content(1)
+  const settled = put(root.id, "memory/kept", kept.id)
   const call = add({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [settled.id])
   const failed = add({ role: "tool_result", call: call.id, status: "cancelled", fault: { code: "interrupted" } }, [call.id])
-  assert.equal(foldStoreView(reader, failed.id).get(storeKeyFrom("memory/kept"))?.value, "v")
+  assert.equal(foldStoreView(reader, failed.id).get(storeKeyFrom("memory/kept"))?.block, kept.id)
 })
 
 test("§9.1 recognized keys and the inert rest", () => {
@@ -68,7 +73,7 @@ test("§9.1 recognized keys and the inert rest", () => {
   }
 })
 
-test("§8.5 fold equivalence: random interleavings of set, shadow and clear fold to the reference view; merge parents import nothing", () => {
+test("§8.4 fold equivalence: random interleavings of set, shadow and clear fold to the reference view; merge parents import nothing", () => {
   // deterministic PRNG so the witness replays byte-identically
   let seed = 0x5eed01
   const rand = (): number => {
@@ -76,22 +81,23 @@ test("§8.5 fold equivalence: random interleavings of set, shadow and clear fold
     return seed / 0x7fffffff
   }
   for (let round = 0; round < 25; round += 1) {
-    const { add, put, reader } = rig()
+    const { add, content, put, reader } = rig()
     const keys = ["memory/a", "memory/b", "prefix/c", "notes/d"]
+    const targets = Array.from({ length: 8 }, (_v, i) => content(i))
     // the reference fold: a plain map replayed in chain order
-    const reference = new Map<string, number>()
+    const reference = new Map<string, string>()
     let tip = add({ role: "user", parts: [] }, []).id
     // a side fragment merged in along the way must import nothing
-    const side = put(add({ role: "user", parts: [] }, []).id, { key: "memory/foreign", value: "imported" })
+    const side = put(add({ role: "user", parts: [] }, []).id, "memory/foreign", content(99).id)
     for (let i = 0; i < 30; i += 1) {
       const key = keys[Math.floor(rand() * keys.length)] as string
       if (rand() < 0.25) {
-        tip = put(tip, { key, value: null }).id
+        tip = put(tip, key, null).id
         reference.delete(key)
       } else {
-        const value = Math.floor(rand() * 100)
-        tip = put(tip, { key, value }).id
-        reference.set(key, value)
+        const target = targets[Math.floor(rand() * targets.length)] as Block
+        tip = put(tip, key, target.id).id
+        reference.set(key, target.id as string)
       }
       if (rand() < 0.15) {
         tip = add({ role: "assistant", parts: [] }, [tip, side.id]).id // a merge: parents[1] carries the foreign fragment
@@ -99,16 +105,16 @@ test("§8.5 fold equivalence: random interleavings of set, shadow and clear fold
     }
     const view = foldStoreView(reader, tip)
     assert.equal(view.get(storeKeyFrom("memory/foreign")), undefined) // merge parents import nothing
-    const folded = new Map([...view].map(([key, entry]) => [key as string, entry.value]))
+    const folded = new Map([...view].map(([key, entry]) => [key as string, entry.block as string]))
     assert.deepEqual(folded, reference)
   }
 })
 
 test("§9.3 canonical key byte order, never insertion order", () => {
-  const { add, put, reader } = rig()
+  const { add, content, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const z = put(root.id, { key: "prefix/zulu", value: "z" })
-  const a = put(z.id, { key: "prefix/alpha", value: "a" })
+  const z = put(root.id, "prefix/zulu", content(1).id)
+  const a = put(z.id, "prefix/alpha", content(2).id)
   const keys = inCanonicalKeyOrder(foldStoreView(reader, a.id)).map((b) => b.key)
   assert.deepEqual(keys, ["prefix/alpha", "prefix/zulu"])
 })

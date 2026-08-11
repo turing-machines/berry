@@ -3,7 +3,7 @@ import { setTimeout as sleepMs } from "node:timers/promises"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import { BLOB_TYPE, Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
@@ -58,9 +58,11 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   const implementation = msg(implementationPayload)
   const task = msg({ role: "system", parts: [{ kind: "text", text: "the caller's standing task" }] })
-  await records.commit({ blocks: [root, implementation, task], headChanges: [Head.create(main, root.id)] })
+  const descriptor = { description: "echo the given word", input: { type: "object" }, body: implementation.id as string }
+  const descriptorBlock = msg({ role: "assistant", parts: [{ kind: "json", value: descriptor }] })
+  const mark = msg({ role: "assistant", parts: [{ kind: "text", text: "kept" }] })
+  await records.commit({ blocks: [root, implementation, task, descriptorBlock, mark], headChanges: [Head.create(main, root.id)] })
 
-  const descriptor = { description: "echo the given word", input: { type: "object" } }
   let tip: BlockId = root.id
   const setup: Block[] = []
   const put = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, record: JsonValue) => {
@@ -69,16 +71,16 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
     tip = pair.tip
   }
   put(
-    { key: "tools/echo", value: descriptor, block: implementation.id },
-    { block: implementation.id },
-    { key: "tools/echo", value: descriptor, block: implementation.id },
+    { key: "tools/echo", value: descriptor },
+    { block: descriptorBlock.id },
+    { key: "tools/echo", block: descriptorBlock.id },
   )
   put(
-    { key: "prefix/task", block: task.id },
+    { key: "prefix/task", value: task.id },
     { block: task.id },
     { key: "prefix/task", block: task.id },
   )
-  put({ key: "memory/mark", value: "kept" }, {}, { key: "memory/mark", value: "kept" })
+  put({ key: "memory/mark", value: "kept" }, { block: mark.id }, { key: "memory/mark", block: mark.id })
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)
   await records.commit({ blocks: setup, headChanges: [new Head(state).advance(tip, 0)] })
@@ -147,7 +149,7 @@ test("§14.11 callee isolation: prefix/* and the invoked tool clear; non-Prefix 
   assert.ok(entry?.block === implementation.id)
   assert.equal(store.get(storeKeyFrom("prefix/task")), undefined) // inherited prefix cleared
   assert.equal(store.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
-  assert.equal(store.get(storeKeyFrom("memory/mark"))?.value, "kept") // non-Prefix state remains
+  assert.ok(store.get(storeKeyFrom("memory/mark")) !== undefined) // non-Prefix state remains
 })
 
 test("§14.11 the input lands as one user message with one JSON part", async () => {
@@ -205,23 +207,113 @@ test("§10.12 a quiescent callee is a fault, and the callee still closes", async
   assert.ok(callee !== undefined && callee.status === "closed")
 })
 
-test("§14.4 a program implementation takes the Computer route, ungranted here — the call is inert", async () => {
+test("§14.4 a program implementation takes the Computer route, ungranted here — admission pins, dispatch refuses", async () => {
   const program = { role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }
-  const { records, step, enqueueUser, lastResult } = await rig(program, [call(0, "echo", { word: "hi" }), end])
+  const { records, implementation, step, enqueueUser, lastResult } = await rig(program, [call(0, "echo", { word: "hi" }), end])
   await enqueueUser("use echo")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   const { block, message } = await lastResult()
   assert.ok(message.role === "tool_result" && message.status === "fault" && message.fault.code === "tool_route_ungranted")
-  // §14.6: an inadmissible call commits with targets: null and stays inert
-  // forever — the refusal is admission's, not a settled dispatch fault.
+  // §14.4/§13.1: admission never routes — a blob's route is its bytes'
+  // and bytes live beyond that sync boundary — so the call commits with
+  // its pin and DISPATCH rechecks authority with the one reader.
   const first = block.parents[0]
   assert.ok(first !== undefined)
   const at = await records.snapshot()
   const callBlock = at.block(first)
   assert.ok(callBlock !== undefined)
   const callMessage = decodeMessage(callBlock.payload)
-  assert.ok(callMessage.role === "tool_call" && callMessage.targets === null)
+  assert.ok(callMessage.role === "tool_call" && callMessage.targets !== null)
+  assert.equal(callMessage.targets?.["implementation"], implementation.id)
+})
+
+test("§10.6 the running head stamps its reports: a callee's words never ride the caller's channel, and its end clears it", async () => {
+  // the live glass painted the callee's report as the caller's
+  // streaming bubble, watched it vanish at settlement and read the
+  // caller's own answer as a second print
+  const { step, enqueueUser } = await rig(
+    prompt,
+    [call(0, "echo", { word: "hi" }), end],
+    [text("the callee's own words"), end],
+  )
+  await enqueueUser("use echo")
+  const reports: { head: string; kind: string; detail: string }[] = []
+  const outcome = await step.run(main, undefined, (head, seen) => {
+    reports.push({
+      head: head as string,
+      kind: seen.kind === "event" ? seen.event.kind : "phase",
+      detail: seen.kind === "event" ? (seen.event.kind === "text" ? seen.event.delta : "") : seen.phase,
+    })
+  })
+  assert.equal(outcome.kind, "settled")
+  const calleeText = reports.filter((r) => r.kind === "text" && r.detail === "the callee's own words")
+  assert.ok(calleeText.length > 0)
+  assert.ok(calleeText.every((r) => r.head.startsWith("call/")), "the callee's words are stamped with the callee's name, never the caller's")
+  assert.ok(!reports.some((r) => r.head === (main as string) && r.detail === "the callee's own words"))
+  const last = [...reports].reverse().find((r) => r.head.startsWith("call/"))
+  assert.ok(last !== undefined && last.kind === "phase" && last.detail === "idle", "the driven callee's channel states its end")
+})
+
+test("§13.1 a blob-bodied prompt tool runs the Model callee — the bytes decide, the container never does", async () => {
+  // the live class: a file-authored prompt (write_file made it a blob)
+  // wired as a tool body died program_not_executable on the old
+  // container route; under the bytes law it is content and runs
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const promptText = "You are a research agent. Answer with a short report."
+  const bytes = new TextEncoder().encode(promptText)
+  const blob = await blobs.put(bytes)
+  const blobDescriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/plain", size: bytes.byteLength },
+    provenance,
+    parents: [],
+  })
+  const toolValue = { description: "deep research", input: { type: "object" }, body: blobDescriptor.id as string }
+  const descriptorBlock = msg({ role: "assistant", parts: [{ kind: "json", value: toolValue }] }, [blobDescriptor.id])
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root, blobDescriptor, descriptorBlock], headChanges: [Head.create(main, root.id)] })
+  const pair = machineStorePair(
+    root.id,
+    "test-setup",
+    { key: "tools/researcher", value: toolValue },
+    { block: descriptorBlock.id },
+    { key: "tools/researcher", block: descriptorBlock.id },
+  )
+  const state = (await records.snapshot()).head(main)
+  assert.ok(state !== undefined)
+  await records.commit({ blocks: [pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
+  const step = new Step({
+    records,
+    blobs,
+    model: new FakeModel([
+      [call(0, "researcher", { topic: "agents" }), end],
+      [text("the research report"), end],
+    ]),
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+  })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "research agents" }] })
+  const before = (await records.snapshot()).head(main)
+  assert.ok(before !== undefined)
+  await records.commit({ blocks: [input], headChanges: [new Head(before).enqueue([input.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  const at = await records.snapshot()
+  const tip = at.head(main)
+  assert.ok(tip !== undefined)
+  const result = decodeMessage(at.block(tip.tip)!.payload)
+  assert.ok(result.role === "tool_result" && result.status === "ok", "the prompt ran as a callee instead of faulting program_not_executable")
+  const parts = result.extension["parts"]
+  assert.ok(Array.isArray(parts) && isJsonObject(parts[0]) && typeof parts[0]["block"] === "string")
+  const calleeTip = decodeMessage(at.block(parts[0]["block"] as BlockId)!.payload)
+  assert.ok(calleeTip.role === "assistant" && calleeTip.parts[0]?.kind === "text" && calleeTip.parts[0].text === "the research report")
+  // the callee stood on the blob as its entry — the §9.2 prefix road
+  const callee = at.headsInNameOrder().find((h) => h.name.startsWith("call/"))
+  assert.ok(callee !== undefined)
+  const calleeStore = foldStoreView((id) => at.block(id), callee.tip)
+  assert.equal(calleeStore.get(storeKeyFrom("prefix/entry"))?.block, blobDescriptor.id)
 })
 
 test("§7.10 an aborted caller signal stops the callee driver before any pass, and the callee still closes", async () => {
@@ -249,6 +341,7 @@ test("§7.10 an aborted caller signal stops the callee driver before any pass, a
     implementation: implementation.id,
     input: { word: "hi" },
     callerStore: () => new Map(),
+    read: () => undefined,
     signal: controller.signal,
   })
   assert.equal(stepped, 0) // no pass runs past the abort — no provider spend
@@ -477,6 +570,7 @@ test("§6.6 a CLOSED callee faults head_closed through the user-tools door — n
     implementation: implementation.id,
     input: { word: "hi" },
     callerStore: () => new Map(),
+    read: () => undefined,
     signal: controller.signal,
   })
   await assert.rejects(outcome, (e: unknown) => isFault(e) && e.fault.code === "head_closed")

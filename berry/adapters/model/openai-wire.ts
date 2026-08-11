@@ -2,7 +2,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
 import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ModelUsage, ProjectedPart } from "../../ports/model.ts"
-import { MODEL_MEDIA_UNSUPPORTED } from "../../ports/model.ts"
+import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
 
 /**
@@ -74,10 +74,19 @@ export type WireMessage = Readonly<{
   reasoning?: JsonValue
 }>
 
+/** §10.16: the call-correlation id the wire carries — the BlockId's
+ * digest hex, exactly 64 chars of [a-f0-9]. Providers cap the call-id
+ * field (OpenAI: 64) and constrain its charset, so the `sha256:` tag
+ * stays home: a live machine's 71-char tagged id drew a deterministic
+ * 400 on every pass. The digest alone stays unique and both correlation
+ * sides derive it from the same block, so pairing cannot drift. */
+const wireCallId = (id: string): string => (id.startsWith("sha256:") ? id.slice("sha256:".length) : id)
+
 /**
  * §10.16: the adapter reconstructs each pass as the one assistant message
  * the provider saw — text, call batch and carry together, results
- * following in call order. Berry BlockIds supply wire correlation. §14.6:
+ * following in call order. The digest hex of the Berry BlockId supplies
+ * wire correlation. §14.6:
  * only `tool` and `input` render back — `targets` is machine metadata and
  * never reaches the wire.
  */
@@ -111,7 +120,7 @@ export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
       flush()
       // §15.9/§17.6: the enriched projection derived at context build is
       // the one provider-facing result — the adapter only serializes it.
-      messages.push({ role: "tool", tool_call_id: entry.message.call, content: JSON.stringify(entry.rendered) })
+      messages.push({ role: "tool", tool_call_id: wireCallId(entry.message.call), content: JSON.stringify(entry.rendered) })
       if (entry.media !== undefined && entry.media.length > 0) {
         // §10.3/§10.5: the continued read's media — this dialect's tool
         // role carries only text, so the bytes ride as one user message
@@ -126,7 +135,7 @@ export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
       }
     } else {
       if (pending === undefined) pending = { content: "", calls: [] }
-      pending.calls.push({ id: entry.id, name: entry.message.tool as string, args: JSON.stringify(entry.message.input) })
+      pending.calls.push({ id: wireCallId(entry.id), name: entry.message.tool as string, args: JSON.stringify(entry.message.input) })
     }
   }
   flush()
@@ -195,6 +204,30 @@ export const wireRequest = (config: ModelConfig, context: ModelContext): WireReq
       stream_options: { include_usage: true },
     },
   }
+}
+
+/**
+ * §10.13: the one classification of a thrown provider error, shared by
+ * both adapters — SDK-free, read structurally from the error's `status`.
+ * Transient classes (no status, timeout 408, throttle 429, 5xx) are the
+ * wire's: `model_transport`, retried with a doubling delay. Any other
+ * 4xx is the provider refusing the request itself — deterministic, an
+ * unchanged retry ends identically forever — so it mints
+ * `model_rejected` carrying the provider's own message, and the ladder
+ * teaches from the first strike (a live machine spun "working" on a 400
+ * for as long as anyone watched). An abort is the caller's, rethrown.
+ */
+export const providerFault = (error: unknown, signal?: AbortSignal): never => {
+  if (signal?.aborted) throw error
+  const status =
+    typeof error === "object" && error !== null && "status" in error && typeof (error as { status: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : undefined
+  const message = (error instanceof Error ? error.message : String(error)).slice(0, 400)
+  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    throw fault(MODEL_REJECTED, { status, message, mend: "the request itself was refused; an unchanged retry ends identically" })
+  }
+  throw fault("model_transport", { ...(status === undefined ? {} : { status }), message })
 }
 
 /** The one drive of a wire stream through a fold — both adapters yield

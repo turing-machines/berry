@@ -82,13 +82,14 @@ const rig = async () => {
 
 test("§14.15c an internal systool resumes: the effect and its result commit once, never alone", async () => {
   const { records, root, state, tipMessage } = await rig()
-  const call = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
-  await records.commit({ blocks: [root, call], headChanges: [Head.create(main, call.id)] })
+  const content = block({ role: "assistant", parts: [{ kind: "json", value: 1 }] }, [], model)
+  const call = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: { block: content.id } }, [root.id, content.id], model)
+  await records.commit({ blocks: [root, content, call], headChanges: [Head.create(main, call.id)] })
 
   const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   const { message } = await tipMessage()
   assert.ok(message.role === "tool_result" && message.status === "ok" && message.call === call.id)
-  assert.deepEqual(message.extension["store"], { key: "memory/a", value: 1 })
+  assert.deepEqual(message.extension["store"], { key: "memory/a", block: content.id })
   assert.equal((await state()).status, "open")
   assert.equal(debt.continuation, true) // §16.5: the tip answers a Model-emitted call
 })
@@ -96,7 +97,7 @@ test("§14.15c an internal systool resumes: the effect and its result commit onc
 test("§14.15d a boundary systool terminalizes indeterminate — an uncertain effect is never replayed", async () => {
   const { records, root, tipMessage } = await rig()
   const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
-  const call = block({ role: "tool_call", tool: "sys_spawn", input: { block: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { value: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
   await records.commit({ blocks: [root, program, call], headChanges: [Head.create(main, call.id)] })
 
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
@@ -146,9 +147,10 @@ test("§16.5 boot schedules the continuation a crash stranded; machine-authored 
 
 test("§13.3 a machine-authored result at the tip owes no continuation", async () => {
   const { records, root } = await rig()
-  const call = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id])
-  const result = block({ role: "tool_result", call: call.id, status: "ok", store: { key: "memory/a", value: 1 } }, [call.id])
-  await records.commit({ blocks: [root, call, result], headChanges: [Head.create(main, result.id)] })
+  const content = block({ role: "assistant", parts: [{ kind: "json", value: 1 }] }, [])
+  const call = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: { block: content.id } }, [root.id, content.id])
+  const result = block({ role: "tool_result", call: call.id, status: "ok", store: { key: "memory/a", block: content.id } }, [call.id, content.id])
+  await records.commit({ blocks: [root, content, call, result], headChanges: [Head.create(main, result.id)] })
 
   const debt = await recoverHead({ records, handlers: SYSTOOL_HANDLERS }, main)
   assert.equal(debt.continuation, false)
@@ -157,7 +159,7 @@ test("§13.3 a machine-authored result at the tip owes no continuation", async (
 test("§11.13 a session the record shows launched without a terminal receives one lost record, once", async () => {
   const { blobs, records, root, state } = await rig()
   const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\nsleep 999" }] }, [])
-  const call = block({ role: "tool_call", tool: "sys_spawn", input: { block: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { value: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
   const id: ProcessId = processIdFor(main, call.id)
   const result = block({ role: "tool_result", call: call.id, status: "ok", process: id }, [call.id])
   const frame = Block.create({
@@ -330,7 +332,8 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
   // the live §16.1 batch shape: the settlement chains all calls first —
   // the machine-minted overflow call last among them (§17 Priors 5) —
   // and the results chain above the last call
-  const modelCall = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: {} }, [root.id], model)
+  const content = block({ role: "assistant", parts: [{ kind: "json", value: 1 }] }, [], model)
+  const modelCall = block({ role: "tool_call", tool: "sys_store", input: { key: "memory/a", value: 1 }, targets: { block: content.id } }, [root.id, content.id], model)
   const overflowFault = { code: "pass_output_overflow", detail: { limit: 1, dropped: 1 } }
   const overflowCall = block(
     { role: "tool_call", tool: "dropped_tool", input: {}, targets: null, fault: overflowFault },
@@ -338,10 +341,10 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
     { kind: "machine", data: { op: "overflow" } },
   )
   const modelResult = block(
-    { role: "tool_result", call: modelCall.id, status: "ok", store: { key: "memory/a", value: 1 } },
-    [overflowCall.id, modelCall.id],
+    { role: "tool_result", call: modelCall.id, status: "ok", store: { key: "memory/a", block: content.id } },
+    [overflowCall.id, modelCall.id, content.id],
   )
-  await records.commit({ blocks: [root, modelCall, overflowCall, modelResult], headChanges: [Head.create(main, modelResult.id)] })
+  await records.commit({ blocks: [root, content, modelCall, overflowCall, modelResult], headChanges: [Head.create(main, modelResult.id)] })
 
   const machine = new Machine({
     records,

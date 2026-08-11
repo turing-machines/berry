@@ -122,9 +122,4 @@ test("§9.4 one boundary derivation: the standing entry's block is the boundary;
   const standing = new Map([[WINDOW_AFTER_KEY, { key: WINDOW_AFTER_KEY, block: target.id, result: carrier.id }]])
   assert.deepEqual(windowBoundaryOf(standing), { block: target.id, establishedBy: carrier.id })
   assert.equal(windowBoundaryOf(new Map()), undefined)
-  const contentOnly = new Map([[WINDOW_AFTER_KEY, { key: WINDOW_AFTER_KEY, value: "not a boundary", result: carrier.id }]])
-  assert.throws(
-    () => windowBoundaryOf(contentOnly),
-    (error: unknown) => isFault(error) && error.fault.code === "window_after_invalid",
-  )
 })

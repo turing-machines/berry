@@ -65,9 +65,9 @@ export type HeadInView =
  * extending only that view (§8.3) — the object is an ephemeral composer
  * companion, discarded with its Step.
  */
-/** A predicted or settled key entry as admission sees it — the block
- * pin and/or the inline value; null predicts a clear. */
-export type KeyPrediction = Readonly<{ block?: BlockId; value?: unknown }> | null
+/** A predicted key entry as admission sees it — the block the key will
+ * name; null predicts a clear (§8.1: an entry is always a block). */
+export type KeyPrediction = BlockId | null
 
 export class StepView {
   private readonly snapshot: RecordSnapshot
@@ -187,7 +187,7 @@ export class StepView {
   /** Resolve one key in this view (§8.1-2): the overlay first, the
    * head's folded store beneath it. Both refusals teach the mending act
    * (§17 Priors 3): a dangling key names the gesture that stores it. */
-  resolveKey(key: StoreKey): Readonly<{ block?: BlockId; value?: unknown }> {
+  resolveKey(key: StoreKey): BlockId {
     const overlaid = this.keyOverlay.get(key)
     if (overlaid !== undefined) {
       if (overlaid === null) {
@@ -202,12 +202,19 @@ export class StepView {
     }
     const committed: StoreEntry | undefined = this.store.get(key)
     if (committed === undefined) {
+      // §17 Priors: the mend names the NEAREST lying road first — a live
+      // model asked for a filename it had just written, and a mend that
+      // only taught "store this key" sent it into prose surrender while
+      // the write result's files entry held the loadable block id.
       throw fault(KEY_UNKNOWN, {
         key,
-        mend: `nothing is stored under "${key}" — write or load the content, then sys_store(key: "${key}"); a sys_store anywhere in the same output is enough (§8.3), else re-send this call after it`,
+        mend:
+          `nothing is stored under "${key}" — the STORE region lists what stands. ` +
+          `Content a result already names loads by its block id (a write result's files entry: sys_load that "sha256:…" id); ` +
+          `to make this key stand, sys_store(key: "${key}", value: the content, a sha256:… id, or a standing key) — same output is enough (§8.3)`,
       })
     }
-    return { ...(committed.block === undefined ? {} : { block: committed.block }), ...(committed.value === undefined ? {} : { value: committed.value }) }
+    return committed.block
   }
 
   private *knownIds(): Generator<BlockId> {

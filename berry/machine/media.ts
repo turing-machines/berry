@@ -205,7 +205,7 @@ export const loadPrefixBlobText = async (
 ): Promise<ReadonlyMap<BlobId, string>> => {
   const blobText = new Map<BlobId, string>()
   for (const entry of inCanonicalKeyOrder(store)) {
-    if (classifyKey(entry.key).kind !== "prefix" || entry.block === undefined) continue
+    if (classifyKey(entry.key).kind !== "prefix") continue
     const block = read(entry.block)
     if (block === undefined || block.type !== BLOB_TYPE) continue
     const record = decodeBlobRecord(block.payload)

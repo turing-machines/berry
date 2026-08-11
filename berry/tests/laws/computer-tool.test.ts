@@ -151,15 +151,16 @@ const rig = async (
   }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   const implementation = msg({ role: "user", parts: [{ kind: "text", text: "#!/bin/fake\nbody" }] })
-  await records.commit({ blocks: [root, implementation], headChanges: [Head.create(main, root.id)] })
+  const descriptor = { description: "run the fake program", input: { type: "object" }, ...(options.descriptor ?? {}), body: implementation.id as string }
+  const descriptorBlock = msg({ role: "assistant", parts: [{ kind: "json", value: descriptor }] })
+  await records.commit({ blocks: [root, implementation, descriptorBlock], headChanges: [Head.create(main, root.id)] })
 
-  const descriptor = { description: "run the fake program", input: { type: "object" }, ...(options.descriptor ?? {}) }
   const pair = machineStorePair(
     root.id,
     "test-setup",
-    { key: "tools/run", value: descriptor, block: implementation.id },
-    { block: implementation.id },
-    { key: "tools/run", value: descriptor, block: implementation.id },
+    { key: "tools/run", value: descriptor },
+    { block: descriptorBlock.id },
+    { key: "tools/run", block: descriptorBlock.id },
   )
   const state = (await records.snapshot()).head(main)
   assert.ok(state !== undefined)

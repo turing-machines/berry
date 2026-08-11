@@ -84,7 +84,7 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
   const dirA = await mkdtemp(join(tmpdir(), "berry-fork-a-"))
   const dirB = await mkdtemp(join(tmpdir(), "berry-fork-b-"))
   try {
-    // -- machine A lives: blocks, a blob, an applied ref, head advances --
+    // -- machine A lives: blocks, a blob, a store entry, head advances --
     const a = await openStores(dirA)
     const carried = new TextEncoder().encode("carried across machines")
     const blobId = await a.blobs.put(carried) // §5.9: durable before the referencing commit
@@ -97,7 +97,7 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
     const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
     await a.records.commit({ blocks: [root, descriptor], headChanges: [Head.create(main, root.id)] })
     const machineA = machineWith(a.records, a.blobs, [
-      [text("noted"), call(0, "sys_store", { key: "code/answer", block: descriptor.id }), end],
+      [text("noted"), call(0, "sys_store", { key: "code/answer", value: descriptor.id }), end],
       [text("saved"), end],
     ])
     const input = msg({ role: "user", parts: [{ kind: "text", text: "keep this" }] })
@@ -213,7 +213,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
     [descriptor.id, tool.id], // parents first (§4.4); the private block is outside the closure
   )
 
-  // -- machine B lives its own history: a head, an applied ref, a shared dependency --
+  // -- machine B lives its own history: a head, a store entry, a shared dependency --
   const bBlobs = new MemoryBlobs()
   const bRecords = new MemoryRecords(bBlobs)
   const rootB = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
@@ -221,9 +221,9 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   await bBlobs.put(program)
   await bRecords.commit({ blocks: [descriptor], headChanges: [] }) // the dependency B already holds
   const machineB = machineWith(bRecords, bBlobs, [
-    [text("mine"), call(0, "sys_store", { key: "mine/thing", block: rootB.id }), end],
+    [text("mine"), call(0, "sys_store", { key: "mine/thing", value: rootB.id }), end],
     [text("named"), end],
-    [call(0, "sys_store", { key: "notes/greeting", block: tool.id }), call(1, "sys_load", { key: tool.id }), end],
+    [call(0, "sys_store", { key: "notes/greeting", value: tool.id }), call(1, "sys_load", { key: tool.id }), end],
     [text("installed"), end],
   ])
   const mine = msg({ role: "user", parts: [{ kind: "text", text: "name my root" }] })

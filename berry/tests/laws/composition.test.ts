@@ -10,7 +10,7 @@ import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
-import { foldStoreView } from "../../core/store.ts"
+import { decodeToolDescriptor, foldStoreView } from "../../core/store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
@@ -61,9 +61,13 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
     const instruction = store.get(storeKeyFrom("prefix/instructions/style.md"))
-    assert.ok(instruction?.block !== undefined)
+    assert.ok(instruction !== undefined)
     const echo = store.get(storeKeyFrom("tools/echo"))
-    assert.deepEqual(echo?.value, { description: "echo a word" })
+    assert.ok(echo !== undefined)
+    const descriptor = decodeToolDescriptor(at.block(echo.block) as Block)
+    assert.equal(descriptor.value["description"], "echo a word")
+    const body = decodeMessage((at.block(descriptor.body) as Block).payload)
+    assert.ok(body.role === "system" && body.parts[0]?.kind === "text" && body.parts[0].text === "You echo the given word back.")
   } finally {
     await cleanup()
   }
@@ -157,7 +161,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
         role: "tool_result",
         call: call.id,
         status: "ok",
-        store: { key: "tools/echo", value: { description: "mine" }, block: own.id },
+        store: { key: "tools/echo", block: own.id },
       },
       provenance: { kind: "machine", data: { op: "result" } },
       parents: [call.id, own.id],
@@ -166,8 +170,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
     await boot(records, seed)
     const after = await view()
     const echo = after.store.get(storeKeyFrom("tools/echo"))
-    assert.deepEqual(echo?.value, { description: "mine" }) // the Model's change stands
-    assert.deepEqual(echo?.block, own.id)
+    assert.deepEqual(echo?.block, own.id) // the Model's change stands
   } finally {
     await cleanup()
   }
@@ -194,11 +197,12 @@ test("§19.5 the seed door and the store door cannot drift: a defective descript
       JSON.stringify({ name: "echo", description: "echo", input: { type: "object", additionalProperties: "false" } }),
     )
     await boot(records, await loadSeedImage(dir))
-    const { store } = await view()
+    const { at, store } = await view()
     const bound = store.get(storeKeyFrom("tools/echo"))
-    assert.ok(bound !== undefined && isJsonObject(bound.value))
-    assert.equal(bound.value["name"], undefined) // the equal name dropped — no second copy
-    const input = bound.value["input"]
+    assert.ok(bound !== undefined)
+    const descriptor = decodeToolDescriptor(at.block(bound.block) as Block)
+    assert.equal(descriptor.value["name"], undefined) // the equal name dropped — no second copy
+    const input = descriptor.value["input"]
     assert.ok(isJsonObject(input))
     assert.equal(input["additionalProperties"], false) // the stringly boolean stored canonical
   } finally {

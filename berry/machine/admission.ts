@@ -5,16 +5,21 @@ import type { FaultError } from "../core/fault.ts"
 import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readDigestText } from "../core/codec.ts"
+import type { Block, Provenance } from "../core/block.ts"
+import { Block as BlockClass, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
 import type { StoreKey, ToolName } from "../core/names.ts"
 import { headNameFrom, isSystoolName, processIdFrom, storeKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
-import type { StoreValue } from "../core/store.ts"
-import { checkStoreShape, classifyKey, STORE_RECORD_INVALID, SYS_LOAD, SYS_STORE, TOOLS_NAMESPACE } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import type { ToolTargets } from "../core/message.ts"
+import { decodeMessage } from "../core/message.ts"
 import type { ModelConfig } from "../ports/model.ts"
+import { VALUE_DESCRIPTION } from "../core/contracts.ts"
+import { PREFIX_ENTRY_INVALID } from "../mmi/context.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 import { SYS_CLOSE, SYS_RUN, SYS_SEND, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
 import type { StepView } from "./step-view.ts"
+import { KEY_UNKNOWN } from "./step-view.ts"
 
 /**
  * Systool admission (§14.6): every contract input resolves in the
@@ -27,6 +32,10 @@ import type { StepView } from "./step-view.ts"
 export type AdmittedCall =
   | Readonly<{
       targets: ToolTargets
+      /** §8.2: the content blocks THIS call's value reader minted from
+       * literal parameters — committed with the call, so the pins in
+       * `targets` never dangle. */
+      minted?: readonly Block[]
       /** §14.7: the same-output barriers whose predictions this call's
        * resolution consumed, as emission indexes (§8.3: resolution
        * precedes minting, so no BlockId can exist yet) — a failed one
@@ -90,96 +99,321 @@ const decodeJsonHusk = (text: string): JsonValue | undefined => {
   }
 }
 
+/** The one fault of an absent content parameter — its mend teaches the
+ * three readings, so the refusal is the whole lesson. */
+export const VALUE_MISSING = "value_missing"
+
+/** §8.2: minting is deterministic and content-addressed — a literal
+ * string becomes one text part, any other JSON one json part, in one
+ * `assistant` message wearing the author's provenance: model provenance
+ * for a live parameter (the model spoke these very words), machine
+ * provenance when the seed door writes (§19.5). Two calls minting the
+ * same literal collapse into the same block — linking never copies, and
+ * copying never forks. */
+export const mintContentBlock = (value: JsonValue, provenance: Provenance = modelProvenance): Block =>
+  BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [typeof value === "string" ? { kind: "text", text: value } : { kind: "json", value }] },
+    provenance,
+    parents: [],
+  })
+
+const tryStandingKey = (view: StepView, text: string): BlockId | undefined => {
+  let key: StoreKey
+  try {
+    key = storeKeyFrom(text)
+  } catch {
+    return undefined
+  }
+  try {
+    return view.resolveKey(key)
+  } catch (error) {
+    if (isFault(error) && error.fault.code === KEY_UNKNOWN) return undefined // not standing — the string is a literal
+    throw error
+  }
+}
+
+export type ValueOperand = Readonly<{
+  block: BlockId
+  /** The blocks this reading minted — empty for a link. */
+  minted: readonly Block[]
+  /** True when the parameter NAMED an existing block (digest or
+   * standing key) — zero copying; false when the machine minted the
+   * literal. */
+  linked: boolean
+}>
+
 /**
- * The one reading of a sys_store input (§8.3, §17 Priors 2) — shared by
- * admission and the handler, so the lift can never disagree with
- * itself. `block` carries a charitably read explicit pin (a model that
- * pastes an id from evidence); the taught shape carries none — the
- * block comes from the focus.
+ * THE VALUE READER (§8.2): the one reading of every systool content
+ * parameter, three readings in order — a `sha256:…` digest links the
+ * block it names; a string exactly matching a STANDING key links that
+ * key's block, the resolution pinned NOW (a key stands when the fold or
+ * an EARLIER call of this output holds it — §8.3: an admitted call
+ * keeps its emission-order reading, so a later store never rewrites an
+ * earlier literal); anything else is a LITERAL — the machine mints the
+ * content block and commits it with the call. Content travels in the
+ * parameter, the model's native channel; there is no deictic register.
  */
-export const readStoreInput = (
-  raw: Readonly<{ [key: string]: JsonValue }>,
-): Readonly<{ key: StoreKey; value?: StoreValue | null; block?: BlockId }> => {
-  const key = storeKeyFrom(typeof raw["key"] === "string" ? raw["key"] : "")
-  let value = raw["value"]
-  // §17 Priors 2: a pasted identity is read, never taught — `block`
-  // beside the key, as a digest string or one-field husk.
-  let block: BlockId | undefined
-  const pasted = raw["block"]
-  if (pasted !== undefined) {
-    const read = readKeyInput(pasted, "$.block")
-    if ("block" in read) block = read.block
-    else throw fault("key_invalid", { path: "$.block", observed: String(pasted).slice(0, 80), mend: "a pasted pin is a digest; to store under a key, put the content in focus and name it with key alone" })
+export const readValueOperand = (view: StepView, raw: JsonValue, path: string, provenance?: Provenance): ValueOperand => {
+  if (raw === null) {
+    throw fault(VALUE_MISSING, { path, expected: VALUE_DESCRIPTION })
   }
-  // §17 Priors 2 (a live tape): a JSON-encoded object inside a string
-  // husk reads as the object it is — a constrained emitter stringified
-  // the whole descriptor and the write refused three identical times.
-  // Only keys whose contract demands an object reinterpret; a plain
-  // string stays itself, and a free key never reinterprets (§8.5).
-  if (typeof value === "string") {
-    const kind = classifyKey(key).kind
-    if (kind === "tool" || kind === "model-config") {
-      try {
-        const parsed = JSON.parse(value) as JsonValue
-        if (isJsonObject(parsed)) value = parsed
-      } catch {
-        // not a husk — the string stays itself, refused by shape below
-      }
+  if (typeof raw === "string") {
+    const digest = readDigestText(raw)
+    if (digest !== undefined) {
+      return { block: view.resolveBlock(digest.text as BlockId), minted: [], linked: true }
     }
-    // §17 Priors 2: a digest-valued `value` on a block-demanding key
-    // lifts to the pin — the model meant the block, not its text.
-    if (block === undefined && typeof value === "string") {
-      const kindNow = classifyKey(key).kind
-      const digest = readDigestText(value)
-      if (digest !== undefined && (kindNow === "window-after" || kindNow === "tool")) {
-        block = digest.text as BlockId
-        value = undefined
-      }
-    }
+    const standing = tryStandingKey(view, raw)
+    if (standing !== undefined) return { block: standing, minted: [], linked: true }
   }
-  // §17 Priors 2: a descriptor carrying its implementation INSIDE —
-  // value: { description, input, block } — reads to the canonical
-  // sibling shape; an outer copy wins.
-  if (classifyKey(key).kind === "tool" && isJsonObject(value)) {
-    const inner = value["block"]
-    if (typeof inner === "string" && readDigestText(inner) !== undefined) {
-      const { block: _b, ...rest } = value
-      if (block === undefined) block = readDigestText(inner)?.text as BlockId
-      value = rest as JsonValue
-    }
+  const minted = mintContentBlock(raw, provenance)
+  view.addBlock(minted)
+  return { block: minted.id, minted: [minted], linked: false }
+}
+
+/** §14.1: a canonical descriptor block is TRANSPARENT TO EXECUTION and
+ * opaque to transfer — the vector-table law: a jump goes through the
+ * vector, a move copies it. Minted only beside its one thrower. */
+export const DESCRIPTOR_CHAINED = "descriptor_chained"
+
+const isDescriptorBlock = (block: Block | undefined): boolean => {
+  if (block === undefined) return false
+  try {
+    decodeToolDescriptor(block)
+    return true
+  } catch {
+    return false
   }
-  const out: { key: StoreKey; value?: StoreValue | null; block?: BlockId } = { key }
-  if (value !== undefined) {
-    // §17 Priors 1 at the ONE reading: a tools/* descriptor stores only
-    // its canonical form — admission and the handler share this reader,
-    // so the record can never keep a mangled schema the projection then
-    // heals differently. A live handler stored `required: {"query":""}`
-    // raw while dispatch validated against the healed [""] and the
-    // model chased a phantom required field.
-    const canonical = value !== null && classifyKey(key).kind === "tool" ? canonicalToolValue(key, value as StoreValue) : value
-    out.value = canonical as StoreValue | null
+}
+
+/** The ONE thrower of the chain refusal — the execution deref and the
+ * adoption door consult the same predicate, so a chained descriptor is
+ * unrepresentable in the store from either side. */
+const checkChain = (view: StepView, descriptor: BlockId, body: BlockId): void => {
+  if (isDescriptorBlock(view.block(body))) {
+    throw fault(DESCRIPTOR_CHAINED, {
+      descriptor,
+      body,
+      expected: "a descriptor's body is content — a program or a prompt, never another descriptor",
+      mend: "descriptors do not chain: link the implementation itself, or the inner tool's key",
+    })
   }
-  if (block !== undefined) out.block = block
-  return out
 }
 
 /**
- * §17 Priors 1-2 at the write: a `tools/*` descriptor's input schema
- * reads through the enumerated coercions and only the canonical form is
- * stored — the ack echoes it, so the canon is taught by success. What
- * no reading disambiguates refuses here, naming each path. Free keys
- * never reinterpret (§8.5).
+ * §14.1: the execution readings — `sys_run`, `sys_spawn` and a
+ * descriptor's own `body` — dereference a canonical descriptor to its
+ * body at admission, ONE level: running a tool's key runs its
+ * implementation, and the pin carries the one truth of what ran (§8).
+ * The door mints no chained descriptor (its own body reading runs this
+ * deref), so a chain arrives only by import and refuses here instead
+ * of running metadata as content. Transfer operands — `sys_send`,
+ * `sys_stdin`, `sys_store`, `sys_load` — move the block itself: a
+ * descriptor's closure carries the whole tool.
  */
-const canonicalToolValue = (key: StoreKey, value: StoreValue): StoreValue => {
+const derefExecution = (view: StepView, operand: ValueOperand): ValueOperand => {
+  const block = view.block(operand.block)
+  if (block === undefined) return operand
+  let descriptor: ReturnType<typeof decodeToolDescriptor>
+  try {
+    descriptor = decodeToolDescriptor(block)
+  } catch {
+    return operand // content — runs as itself
+  }
+  const body = view.resolveBlock(descriptor.body)
+  checkChain(view, operand.block, body)
+  return { block: body, minted: operand.minted, linked: true }
+}
+
+/** §19.5: one write outcome for every door — the sys_store admitter and
+ * the seed door share it, so the two cannot drift: a defective seed
+ * descriptor refuses at boot with the same pointed fault a live store
+ * would earn. `block: null` is the clear. */
+export type StoreWrite = Readonly<{ block: BlockId | null; minted: readonly Block[] }>
+
+/**
+ * §14.5 enforced at the write, for every system key class (§9.1): an
+ * entry that projection would forever omit — or brick — refuses now,
+ * naming the mend. The rival — accept the write, fault at projection —
+ * acked "ok" over a tool that runs nothing on one live tape, and over a
+ * `prefix` that stalled every later pass on another. Free keys admit
+ * any value verbatim through the value reader. `providers` carries the
+ * composition-admitted provider names (§10.18); absent means unfenced.
+ */
+export const admitStoreWrite = (
+  view: StepView,
+  key: StoreKey,
+  raw: JsonValue,
+  opts: Readonly<{
+    /** §10.18: the composition-admitted provider names; absent means unfenced. */
+    providers?: readonly string[]
+    /** §19.5: the seed door writes with machine provenance; absent, the model's. */
+    provenance?: Provenance
+  }> = {},
+): StoreWrite => {
+  const { providers, provenance } = opts
   const keyClass = classifyKey(key)
-  if (keyClass.kind !== "tool" || !isJsonObject(value)) return value
+  if (keyClass.kind === "tool-malformed") {
+    throw fault("tool_declaration_invalid", {
+      key,
+      expected: "tools/<name> where <name> is a lawful ToolName: lowercase [a-z0-9_-], starting with a letter",
+    })
+  }
+  if (raw === null) return { block: null, minted: [] }
+  let value = raw
+  // §17 Priors 2 (a live tape): a JSON-encoded object inside a string
+  // husk reads as the object it is — a constrained emitter stringified
+  // the whole descriptor and the write refused three identical times.
+  // Only classes whose contract demands an object reinterpret; a digest
+  // is a link, never a husk; a free key never reinterprets (§8.4).
+  if (
+    typeof value === "string" &&
+    (keyClass.kind === "tool" || keyClass.kind === "model-config") &&
+    readDigestText(value) === undefined &&
+    value.trimStart().startsWith("{")
+  ) {
+    try {
+      const parsed = JSON.parse(value) as JsonValue
+      if (isJsonObject(parsed)) value = parsed
+    } catch {
+      // not a husk — the string stays itself, refused by shape below
+    }
+  }
+  if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance)
+  if (keyClass.kind === "prefix") {
+    // §9.2: prefix is standing content. A boolean is the tools/* dial
+    // vocabulary aimed at a non-dial key: on a live tape `value: true`
+    // acked ok, projected as the literal text "true" and silently
+    // replaced the machine's own instruction file (§19.4).
+    if (typeof value === "boolean") {
+      throw fault("prefix_store_invalid", {
+        key,
+        observed: `value: ${String(value)}`,
+        expected: "standing content — literal text, a sha256:… block id, or a standing key; there is no prefix dial",
+        mend: "send the standing text itself as value, or link the block that holds it; value: null clears the key",
+      })
+    }
+    const operand = readValueOperand(view, value, "$.value", provenance)
+    // §14.5 at the write: a prefix entry linking a call or result block
+    // would fault EVERY later projection (§9.2) — a brick, refused now.
+    if (operand.linked) {
+      const target = view.block(operand.block)
+      if (target !== undefined && target.type === MESSAGE_TYPE) {
+        const message = decodeMessage(target.payload)
+        if (message.role === "tool_call" || message.role === "tool_result") {
+          throw fault(PREFIX_ENTRY_INVALID, {
+            key,
+            observed: message.role,
+            expected: "standing content — a system/user/assistant message or a UTF-8 blob (§9.2)",
+            mend: "link a content block, or send the standing text itself as value",
+          })
+        }
+      }
+    }
+    return { block: operand.block, minted: operand.minted }
+  }
+  if (keyClass.kind === "window-after") {
+    const operand = typeof value === "string" ? readValueOperand(view, value, "$.value") : undefined
+    if (operand === undefined || !operand.linked) {
+      throw fault("window_after_invalid", {
+        key,
+        observed: "literal content",
+        expected: "a boundary is a BLOCK on this head's own first-parent path — the key carries no content (§9.1)",
+        mend: "send the block's sha256:… id or a standing key as value; value: null clears the boundary",
+      })
+    }
+    return { block: operand.block, minted: [] }
+  }
+  if (keyClass.kind === "model-config") {
+    if (typeof value === "string") {
+      const operand = readValueOperand(view, value, "$.value")
+      if (operand.linked) {
+        const target = view.block(operand.block)
+        const read = target === undefined ? undefined : readModelConfigValue(readStoredJson(target))
+        if (read === undefined) {
+          throw fault("model_config_invalid", {
+            key,
+            observed: "the linked block holds no config",
+            expected: CONFIG_SHAPE,
+            mend: "link a block holding the config object, or send the object itself as value",
+          })
+        }
+        checkProvider(read, providers)
+        return { block: operand.block, minted: [] }
+      }
+      throw fault("model_config_invalid", { key, observed: value.slice(0, 80), expected: CONFIG_SHAPE, mend: "send the config object as value" })
+    }
+    const read = readModelConfigValue(value)
+    if (read === undefined) {
+      throw fault("model_config_invalid", {
+        key,
+        observed: isJsonObject(value) ? Object.keys(value).sort() : typeof value,
+        expected: CONFIG_SHAPE,
+        mend: "re-send with model.provider and model.model as strings",
+      })
+    }
+    checkProvider(read, providers)
+    const minted = mintContentBlock(value, provenance)
+    view.addBlock(minted)
+    return { block: minted.id, minted: [minted] }
+  }
+  const operand = readValueOperand(view, value, "$.value", provenance) // free keys store verbatim (§8.4)
+  return { block: operand.block, minted: operand.minted }
+}
+
+/**
+ * §14.1/§14.5 at the write: a `tools/*` value is a boolean dial, a link
+ * to a canonical descriptor block (adoption — the arrival listing and
+ * the sys_load echo both hand this very digest), or the descriptor
+ * object whose `body` the value reader resolves — the door mints ONE
+ * canonical descriptor block, so projection and dispatch read one shape
+ * through one decoder and a mangled schema can never be stored raw.
+ */
+const admitToolWrite = (view: StepView, key: StoreKey, tool: ToolName, value: JsonValue, provenance?: Provenance): StoreWrite => {
+  if (typeof value === "boolean") {
+    // §14.3: the dial — hide a granted systool or restate its default;
+    // projection reads the dial block, exposure grants nothing.
+    const minted = mintContentBlock(value, provenance)
+    view.addBlock(minted)
+    return { block: minted.id, minted: [minted] }
+  }
+  // §14.1: the sys_* namespace is reserved — a user declaration wearing
+  // a hardware name would change meaning the day the capability is
+  // granted (§17.4: one ToolName, one stable contract).
+  if (isSystoolName(tool)) {
+    throw fault("tool_name_reserved", {
+      key,
+      expected: "the sys_* namespace names machine systools only; true|false dials a granted one, null clears",
+      mend: "declare the tool under another name: sys_store with the descriptor object as value",
+    })
+  }
+  if (typeof value === "string") {
+    // §8.2: the one value reader — a link adopts; a literal string is
+    // no descriptor and refuses (its pending mint never commits).
+    const operand = readValueOperand(view, value, "$.value", provenance)
+    if (!operand.linked) throw toolDeclarationFault(key, value)
+    let adopted: ReturnType<typeof decodeToolDescriptor>
+    try {
+      adopted = decodeToolDescriptor(view.block(operand.block) as Block)
+    } catch {
+      throw fault("tool_declaration_invalid", {
+        key,
+        observed: "the linked block is not a canonical descriptor",
+        value: VALUE_FORMAT,
+        mend: "link the descriptor block a store ack or arrival listing named, or send the descriptor object itself — its body links the implementation",
+      })
+    }
+    checkChain(view, operand.block, adopted.body) // §14.1: adoption is a door too — an imported chain refuses here
+    return { block: operand.block, minted: [] }
+  }
+  if (!isJsonObject(value)) throw toolDeclarationFault(key, value)
   // §17 Priors 2 at the write: a descriptor `name` equal to the derived
   // ToolName drops; a differing one refuses — the tools/<name> suffix is
   // the one ToolName (§14.1) and the record stores no second copy.
   let canonical: Readonly<{ [k: string]: JsonValue }> = value
   const declared = value["name"]
   if (declared !== undefined) {
-    if (declared !== (keyClass.tool as string)) {
+    if (declared !== (tool as string)) {
       throw fault("tool_name_conflict", {
         key,
         declared: typeof declared === "string" ? declared.slice(0, 80) : typeof declared,
@@ -190,18 +424,42 @@ const canonicalToolValue = (key: StoreKey, value: StoreValue): StoreValue => {
     const { name: _dropped, ...rest } = value
     canonical = rest
   }
-  if (canonical["input"] === undefined) return canonical as StoreValue
-  const read = readToolInputSchema(canonical["input"] as JsonValue)
-  if (read.defects.length > 0) {
-    throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND })
+  if (typeof canonical["description"] !== "string" || canonical["body"] === undefined) {
+    throw toolDeclarationFault(key, canonical)
   }
-  return read.readings.length === 0 ? (canonical as StoreValue) : ({ ...canonical, input: read.schema } as StoreValue)
+  if (canonical["input"] !== undefined) {
+    // §17 Priors 1 at the ONE minting: only the canonical schema is
+    // stored — a live handler once stored `required: {"query":""}` raw
+    // while dispatch validated against the healed [""] and the model
+    // chased a phantom required field.
+    const read = readToolInputSchema(canonical["input"] as JsonValue)
+    if (read.defects.length > 0) {
+      throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND })
+    }
+    if (read.readings.length > 0) canonical = { ...canonical, input: read.schema }
+  }
+  // §14.1: body is an EXECUTION reading — a body naming another tool's
+  // key or descriptor hands the implementation it wires, so "same
+  // implementation as tools/y" is one link and no chained descriptor is
+  // ever minted at this door.
+  const body = derefExecution(view, readValueOperand(view, canonical["body"] as JsonValue, "$.value.body", provenance))
+  // §14.1/§5.6: the implementation is the descriptor block's PARENT —
+  // the closure of a descriptor block carries the whole tool, so
+  // sharing exports one root and adoption links one id.
+  const descriptor = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "json", value: { ...canonical, body: body.block as string } }] },
+    provenance: provenance ?? modelProvenance,
+    parents: [body.block],
+  })
+  view.addBlock(descriptor)
+  return { block: descriptor.id, minted: [...body.minted, descriptor] }
 }
 
-/** §9.1/§10.18: the one reader of a `model/config` store value — the
- * write door refuses what it cannot read, and composition's resolve
- * consumes the same reading, so the two can never disagree. Modalities
- * never ride here (§10.5). */
+/** §9.1/§10.18: the one reader of a `model/config` content — the write
+ * door refuses what it cannot read, and composition's resolve consumes
+ * the same reading, so the two can never disagree. Modalities never
+ * ride here (§10.5). */
 export const readModelConfigValue = (value: JsonValue | undefined): ModelConfig | undefined => {
   if (!isJsonObject(value)) return undefined
   const model = value["model"]
@@ -210,110 +468,16 @@ export const readModelConfigValue = (value: JsonValue | undefined): ModelConfig 
   return value["params"] !== undefined ? { model: ref, params: value["params"] as JsonValue } : { model: ref }
 }
 
-/** §19.5: the one write reading — sys_store admission and the seed door
- * share it, so the two doors cannot drift: a defective seed descriptor
- * refuses at boot with the same pointed fault a live store would earn. */
-export const readLawfulStore = (
-  input: Readonly<{ [key: string]: JsonValue }>,
-): ReturnType<typeof readStoreInput> => {
-  const read = readStoreInput(input)
-  const canonical = admitStoreShape(read.key, read.value, read.block !== undefined)
-  return canonical === undefined ? read : { ...read, value: canonical }
-}
+const CONFIG_SHAPE = "{ model: { provider: string, model: string }, params?: object }"
 
-/**
- * §14.5 enforced at the write, for every system key class (§8.5): an
- * entry that projection would forever omit — or brick — refuses now,
- * naming the mend. The rival — accept the write, fault at projection —
- * acked "ok" over a tool that runs nothing on one live tape, and over a
- * `prefix` that stalled every later pass on another. Free keys never
- * validate (§8.5). Returns the canonicalized value when a reading
- * rewrote it. `providers` carries the composition-admitted provider
- * names (§10.18); absent means unfenced.
- */
-const admitStoreShape = (
-  key: StoreKey,
-  value: StoreValue | null | undefined,
-  hasBlock: boolean,
-  providers?: readonly string[],
-): StoreValue | undefined => {
-  const keyClass = classifyKey(key)
-  if (keyClass.kind === "tool-malformed") {
-    throw fault("tool_declaration_invalid", {
-      key,
-      expected: "tools/<name> where <name> is a lawful ToolName: lowercase [a-z0-9_-], starting with a letter",
+const checkProvider = (read: ModelConfig, providers?: readonly string[]): void => {
+  if (providers !== undefined && !providers.includes(read.model.provider)) {
+    throw fault("model_provider_unadmitted", {
+      observed: read.model.provider,
+      admitted: [...providers],
+      mend: `composition wired ${providers.join(", ")} — select one of its models, or recompose the machine with the provider you need`,
     })
   }
-  if (keyClass.kind === "tool") {
-    if (value === null) return undefined // the clear (§14.5)
-    if (typeof value === "boolean" && !hasBlock) return undefined // the systool dial (§14.3)
-    // §14.1: the sys_* namespace is reserved — a user declaration wearing
-    // a hardware name would change meaning the day the capability is
-    // granted (§17.4: one ToolName, one stable contract).
-    if (isSystoolName(keyClass.tool) && (value !== undefined || hasBlock)) {
-      throw fault("tool_name_reserved", {
-        key,
-        expected: "the sys_* namespace names machine systools only; true|false dials a granted one, null clears",
-        mend: 'declare the tool under another name: sys_store("tools/<name>", value: <descriptor>) with the implementation in focus',
-      })
-    }
-    if (isJsonObject(value) && hasBlock) return canonicalToolValue(key, value) // a declaration: descriptor + implementation (§14.5)
-    throw toolDeclarationFault(key, value, hasBlock)
-  }
-  if (keyClass.kind === "prefix") {
-    // §9.2: prefix is standing content — a block, or a value projected
-    // as text. A boolean is the tools/* dial vocabulary aimed at a
-    // non-dial key: on a live tape `value: true` acked ok, projected as
-    // the literal text "true" and silently replaced the machine's own
-    // instruction file (§19.4).
-    if (typeof value === "boolean") {
-      throw fault("prefix_store_invalid", {
-        key,
-        observed: `value: ${String(value)}`,
-        expected: "standing content — a block in focus, or string/object value projected as text; there is no prefix dial",
-        mend: "to set content, write or load it and store the key alone, or store the text itself as value; value: null clears the key",
-      })
-    }
-    return undefined
-  }
-  if (keyClass.kind === "window-after") {
-    if (value === null || (value === undefined && hasBlock)) return undefined // the clear, or the focused boundary; ancestry refuses at the handler write (§9.4)
-    throw fault("window_after_invalid", {
-      key,
-      received: ["key", "value"],
-      expected: "a boundary only — the key carries no content (§9.1)",
-      mend: 'write or load the block the window should start after, then sys_store("window/after") — it takes the focus; value: null clears the boundary',
-    })
-  }
-  if (keyClass.kind === "model-config") {
-    if (value === null) return undefined // the clear
-    if (hasBlock) {
-      throw fault("model_config_invalid", {
-        key,
-        expected: "one inline ModelConfig value, no block — model and parameters change atomically (§9.1)",
-        mend: "send the config object as value",
-      })
-    }
-    const read = readModelConfigValue(value ?? undefined)
-    if (read === undefined) {
-      throw fault("model_config_invalid", {
-        key,
-        observed: isJsonObject(value) ? Object.keys(value).sort() : typeof value,
-        expected: '{ model: { provider: string, model: string }, params?: object }',
-        mend: "re-send with model.provider and model.model as strings",
-      })
-    }
-    if (providers !== undefined && !providers.includes(read.model.provider)) {
-      throw fault("model_provider_unadmitted", {
-        key,
-        observed: read.model.provider,
-        admitted: [...providers],
-        mend: `composition wired ${providers.join(", ")} — select one of its models, or recompose the machine with the provider you need`,
-      })
-    }
-    return undefined
-  }
-  return undefined // free keys store verbatim (§8.5)
 }
 
 /**
@@ -322,34 +486,15 @@ const admitStoreShape = (
  * and states that field's exact format. The rival — one unconditional
  * wall listing every lawful shape — fired fifteen times on a live tape.
  */
-const toolDeclarationFault = (key: string, value: StoreValue | null | undefined, hasBlock: boolean): FaultError => {
-  const received = ["key", ...(value !== undefined ? ["value"] : [])]
-  if (value === undefined && !hasBlock) {
-    return fault("tool_declaration_invalid", {
-      key,
-      received,
-      missing: ["value"],
-      value: VALUE_FORMAT,
-      example: TOOL_STORE_EXAMPLE,
-      mend: "write the implementation as your message (or load it), then send ONE sys_store carrying key and the descriptor value",
-    })
-  }
+const toolDeclarationFault = (key: string, value: JsonValue | undefined): FaultError => {
   if (value === undefined) {
     return fault("tool_declaration_invalid", {
       key,
-      received: [...received, "focus"],
+      received: ["key"],
       missing: ["value"],
       value: VALUE_FORMAT,
-      mend: "the implementation is in focus — re-send the SAME call with the descriptor value beside the key",
-    })
-  }
-  if (typeof value === "boolean") {
-    return fault("tool_declaration_invalid", {
-      key,
-      received,
-      observed: `value: ${String(value)} WITH an implementation`,
-      expected: "true|false alone dials a granted systool; a user tool takes a descriptor object as value",
-      mend: "drop the implementation to dial a systool, or replace value with the descriptor object",
+      example: TOOL_STORE_EXAMPLE,
+      mend: "send ONE sys_store carrying key and the descriptor value — body carries the implementation",
     })
   }
   // §17 Priors 2 (a live tape): a model swore seven passes in a row it
@@ -360,25 +505,40 @@ const toolDeclarationFault = (key: string, value: StoreValue | null | undefined,
   if (value === "") {
     return fault("tool_declaration_invalid", {
       key,
-      received,
+      received: ["key"],
       observed: 'value: "" — the empty string arrived; whatever your emitter held, none of it reached the machine',
       value: VALUE_FORMAT,
       example: TOOL_STORE_EXAMPLE,
-      mend: 'send the descriptor as the JSON object — or, if your tool emitter can only carry strings, as ONE string holding the object\'s JSON text (double quotes): value: "{\\"description\\":...,\\"input\\":{...}}" reads as the object',
+      mend: 'send the descriptor as the JSON object — or, if your tool emitter can only carry strings, as ONE string holding the object\'s JSON text (double quotes): value: "{\\"description\\":...,\\"body\\":...}" reads as the object',
     })
   }
   if (typeof value === "string") {
     return fault("tool_declaration_invalid", {
       key,
-      received,
-      observed: `value: a string that is not valid JSON (${JSON.stringify(value).slice(0, 60)}…)`,
+      received: ["key", "value"],
+      observed: `value: a string that is neither a block link nor descriptor JSON (${JSON.stringify(value).slice(0, 60)}…)`,
       value: VALUE_FORMAT,
-      mend: "a string value is read as the descriptor's JSON text — make it strict JSON (double quotes, quoted keys), or send the object itself",
+      mend: "a string value links a descriptor block (sha256:… or a standing key) or reads as the descriptor's JSON text — or send the object itself",
+    })
+  }
+  if (isJsonObject(value)) {
+    const received = ["key", ...Object.keys(value).sort().map((k) => `value.${k}`)]
+    const missing = [
+      ...(typeof value["description"] === "string" ? [] : ["value.description"]),
+      ...(value["body"] === undefined ? ["value.body"] : []),
+    ]
+    return fault("tool_declaration_invalid", {
+      key,
+      received,
+      missing,
+      value: VALUE_FORMAT,
+      example: TOOL_STORE_EXAMPLE,
+      mend: "body carries the implementation: literal program or prompt text, a sha256:… block id, or a standing key",
     })
   }
   return fault("tool_declaration_invalid", {
     key,
-    received,
+    received: ["key", "value"],
     observed: `value: ${JSON.stringify(value).slice(0, 60)}`,
     value: VALUE_FORMAT,
     example: TOOL_STORE_EXAMPLE,
@@ -387,80 +547,45 @@ const toolDeclarationFault = (key: string, value: StoreValue | null | undefined,
 }
 
 const VALUE_FORMAT =
-  "the descriptor object the caller sees: { description: what it does and what the input means, input: a JSON-Schema object }"
+  "the descriptor object the caller sees plus its wiring: { description: what it does and what the input means, input: a JSON-Schema object, body: the implementation — literal program or prompt text, a sha256:… block id, or a standing key }"
 
 /** Models copy shapes far better than they parse prose — a live machine
  * assembled this object over three faults and two user nudges; the
  * example is the teaching. */
 const TOOL_STORE_EXAMPLE = {
   key: "tools/<name>",
-  value: { description: "what it does and what the input means", input: { type: "object", properties: {} } },
+  value: {
+    description: "what it does and what the input means",
+    input: { type: "object", properties: {} },
+    body: "the implementation: program or prompt text, a sha256:… id, or a standing key",
+  },
 }
 
 /** The Machine facts admission consults beyond the StepView (§10.18):
  * the composition-admitted provider names; absent means unfenced. */
 export type AdmissionFacts = Readonly<{
   providers?: readonly string[]
-  /** §15.2: the focus standing for this call — the block last written
-   * or loaded before it (in-batch `sys_load`s included, then the
-   * trajectory's newest write-or-load), when this Step wrote none. */
-  focus?: BlockId
-  /** §14.5: did THIS pass author the focus as an implementation — an
-   * in-batch `sys_load`, or a same-Step message carrying the one
-   * program reader's verdict? A standing tools/* key re-stored with a
-   * descriptor keeps its implementation otherwise: a live model fixing
-   * a schema re-pointed its working tool at its own narration, and the
-   * next call confabulated a search. */
-  focusAuthored?: boolean
 }>
 
 type Admit = (
   view: StepView,
   input: Readonly<{ [key: string]: JsonValue }>,
-  assistant: BlockId | undefined,
   facts: AdmissionFacts,
-) => Readonly<{ targets: ToolTargets }>
+) => Readonly<{ targets: ToolTargets; minted?: readonly Block[] }>
 
-/** §15.2: the FOCUS — the one deictic register every systool acts on
- * when no key names its operand: the message this pass wrote, else the
- * block this head last wrote or loaded. Addressing is `sys_load`'s
- * instrument alone; every other gesture operates on the focus or a
- * named key. */
-const focusedBlock = (assistant: BlockId | undefined, focus: BlockId | undefined): BlockId => {
-  // The Step supplies the fully-run register (batch loads included) as
-  // `focus`; the bare same-Step assistant serves direct callers.
-  const target = focus ?? assistant
-  if (target === undefined) {
-    throw fault("focus_empty", {
-      mend: "a systool acts on the block you last wrote or loaded — write the content as your message, or sys_load the key you mean, then re-emit",
+/** The content operand every acting systool shares (§15.2): the `value`
+ * parameter through the one value reader. There is no implicit operand
+ * — the refusal teaches the parameter's three readings. */
+const contentOperand = (view: StepView, input: Readonly<{ [key: string]: JsonValue }>, role: string): ValueOperand => {
+  const raw = input["value"]
+  if (raw === undefined || raw === null) {
+    throw fault(VALUE_MISSING, {
+      path: "$.value",
+      expected: VALUE_DESCRIPTION,
+      mend: `${role} rides in value: the content itself, a sha256:… block id, or a standing key`,
     })
   }
-  return target
-}
-
-/** The content operand every acting systool shares (§15.2): a named
- * key's block, else the focus. A value-only key cannot act as content —
- * the refusal teaches the difference. */
-const contentOperand = (
-  view: StepView,
-  input: Readonly<{ [key: string]: JsonValue }>,
-  assistant: BlockId | undefined,
-  facts: AdmissionFacts,
-  role: string,
-): BlockId => {
-  const raw = input["key"] ?? input["block"]
-  if (raw === undefined) return view.resolveBlock(focusedBlock(assistant, facts.focus))
-  const target = readKeyInput(raw, "$.key")
-  if ("block" in target) return view.resolveBlock(target.block)
-  const entry = view.resolveKey(target.key)
-  if (entry.block === undefined) {
-    throw fault("key_not_content", {
-      key: target.key,
-      observed: "an inline value stands under this key, not a block",
-      mend: `${role} needs a block — write the content as your message, or store the key with content in focus`,
-    })
-  }
-  return entry.block
+  return readValueOperand(view, raw, "$.value")
 }
 
 const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
@@ -469,66 +594,37 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     if (raw === undefined) throw fault("key_missing", { path: "$.key", expected: "sys_load loads exactly one key" })
     const target = readKeyInput(raw, "$.key")
     if ("block" in target) return { targets: { block: view.resolveBlock(target.block) } } // §17 Priors 2: forensic digest, read not taught
-    const entry = view.resolveKey(target.key)
-    if (entry.block !== undefined) return { targets: { block: entry.block } }
-    return { targets: {} } // a value-only entry: the handler answers the standing value (§14.11)
+    return { targets: { block: view.resolveKey(target.key) } }
   },
 
-  [SYS_STORE]: (view, input, assistant, facts) => {
-    let read: ReturnType<typeof readStoreInput>
-    try {
-      read = readStoreInput(input)
-    } catch (error) {
-      // §14.5: a tools/* key earns the pointed tool fault even when the
-      // generic shape check fires first — a bare fault taught nothing
-      // on a live tape and the model went dark instead of re-storing.
-      if (isFault(error) && error.fault.code === STORE_RECORD_INVALID && typeof input["key"] === "string" && input["key"].startsWith(TOOLS_NAMESPACE)) {
-        throw toolDeclarationFault(input["key"], undefined, false)
-      }
-      throw error
+  [SYS_STORE]: (view, input, facts) => {
+    const rawKey = input["key"]
+    if (rawKey === undefined) throw fault("key_missing", { path: "$.key", expected: "the key the entry stands under" })
+    const read = readKeyInput(rawKey, "$.key")
+    if ("block" in read) {
+      throw fault("key_invalid", { path: "$.key", observed: "a block id", mend: "a store entry is named by a key; links ride in value" })
     }
-    const kind = classifyKey(read.key).kind
-    // §8.3: the clear — no block beside null.
-    if (read.value === null) {
-      checkStoreShape(null, read.block !== undefined, Object.keys(input).sort())
-      admitStoreShape(read.key, null, false, facts.providers)
-      view.overlayKey(read.key, null) // §14.7: the overlay predicts the clear
+    const key = read.key
+    const raw = input["value"]
+    if (raw === undefined) {
+      if (classifyKey(key).kind === "tool") throw toolDeclarationFault(key, undefined)
+      throw fault(VALUE_MISSING, { path: "$.value", expected: `${VALUE_DESCRIPTION}; value: null clears the key` })
+    }
+    if (raw === null) {
+      view.overlayKey(key, null) // §14.7: the overlay predicts the clear
       return { targets: {} }
     }
-    // §15.2: the classes whose meaning takes a block act on the FOCUS
-    // when neither a pasted pin nor an inline value supplies one — a
-    // tools/* descriptor's implementation, a content-less prefix entry,
-    // the window boundary, a content-less free key. Value-only entries
-    // (inline prefix text, model/config, a free value) never touch it.
-    const wantsFocus =
-      read.block === undefined &&
-      ((kind === "tool" && read.value !== undefined && typeof read.value !== "boolean") ||
-        ((kind === "prefix" || kind === "window-after" || kind === "free") && read.value === undefined))
-    // §14.5: a descriptor re-store on a STANDING tools key keeps the
-    // standing implementation unless this very pass authored a new one
-    // — narration is never wiring.
-    let kept: BlockId | undefined
-    if (wantsFocus && kind === "tool" && facts.focusAuthored !== true) {
-      try {
-        kept = view.resolveKey(read.key).block
-      } catch {
-        // not standing — creation takes the focus
-      }
-    }
-    const block = read.block ?? kept ?? (wantsFocus ? view.resolveBlock(focusedBlock(assistant, facts.focus)) : undefined)
-    const canonical = admitStoreShape(read.key, read.value, block !== undefined, facts.providers)
-    const value = canonical ?? read.value
-    view.overlayKey(read.key, {
-      ...(block === undefined ? {} : { block }),
-      ...(value === undefined ? {} : { value }),
-    }) // §14.7: later same-output calls resolve
-    return block === undefined ? { targets: {} } : { targets: { block } }
+    const write = admitStoreWrite(view, key, raw, facts.providers === undefined ? {} : { providers: facts.providers })
+    view.overlayKey(key, write.block) // §14.7: later same-output calls resolve
+    if (write.block === null) return { targets: {} }
+    return { targets: { block: write.block }, ...(write.minted.length === 0 ? {} : { minted: write.minted }) }
   },
 
-  [SYS_RUN]: (view, input, assistant, facts) => {
-    const targets: { [field: string]: BlockId } = {
-      block: contentOperand(view, input, assistant, facts, "a standing prompt"),
-    }
+  [SYS_RUN]: (view, input) => {
+    // §14.1: execution dereferences a descriptor — running a tool's key
+    // runs its implementation, never the metadata as a prompt.
+    const operand = derefExecution(view, contentOperand(view, input, "the standing prompt"))
+    const targets: { [field: string]: BlockId } = { block: operand.block }
     // §15.5: `input` is CONTENT — the first assignment's text, which the
     // handler lands as the new head's first message; a digest is the
     // charitable delivery of an existing block.
@@ -546,30 +642,35 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       }
       view.reserveHead(name) // §14.7
     }
-    return { targets }
+    return { targets, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }
   },
 
-  [SYS_SPAWN]: (view, input, assistant, facts) => {
+  [SYS_SPAWN]: (view, input) => {
     const args = input["args"]
     if (args !== undefined && (!Array.isArray(args) || args.some((a) => typeof a !== "string"))) {
       throw fault("spawn_args_invalid", { expected: "args: string[]", observed: typeof args })
     }
-    return { targets: { block: contentOperand(view, input, assistant, facts, "a program") } }
+    // §14.1: execution dereferences a descriptor — spawning a tool's key
+    // spawns its implementation.
+    const operand = derefExecution(view, contentOperand(view, input, "the program"))
+    return { targets: { block: operand.block }, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }
   },
 
-  [SYS_SEND]: (view, input, assistant, facts) => {
+  [SYS_SEND]: (view, input) => {
     const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
     const target = view.headFor(to)
     if (target === undefined) throw fault(HEAD_UNKNOWN, { head: to })
     if (target.kind === "committed" && target.state.status !== "open") {
       throw fault(HEAD_CLOSED, { head: to }) // §7.1: input is never silently dropped
     }
-    return { targets: { block: contentOperand(view, input, assistant, facts, "a delivery") } }
+    const operand = contentOperand(view, input, "the delivery")
+    return { targets: { block: operand.block }, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }
   },
 
-  [SYS_STDIN]: (view, input, assistant, facts) => {
+  [SYS_STDIN]: (view, input) => {
     processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
-    return { targets: { block: contentOperand(view, input, assistant, facts, "pipe input") } }
+    const operand = contentOperand(view, input, "the pipe input")
+    return { targets: { block: operand.block }, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }
   },
 
   [SYS_CLOSE]: (view, input) => {
@@ -589,26 +690,17 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
 }
 
 /**
- * User-tool admission (§14.4): the declared implementation block pins as
- * the `implementation` target and derives its §13 route through the one
- * route reader dispatch will consult again. A computer-routed call
- * without that capability is inert with its exact fault; a granted one
- * admits with the same pin as the Model route — dispatch consumes the
- * pin and rechecks authority.
+ * User-tool admission (§14.4): the declared implementation block PINS
+ * as the `implementation` target — and nothing more. Admission never
+ * routes: a blob's route is its bytes' (§13.1) and bytes live beyond
+ * this sync boundary, so the route derives where bytes decide —
+ * projection omits an ungranted route, dispatch consumes the pin and
+ * rechecks authority with the one reader.
  */
-export const admitUserCall = (
-  view: StepView,
-  implementation: BlockId,
-  computerGranted: boolean,
-  route: (implementation: BlockId) => "model" | "computer",
-  at = 0,
-): AdmittedCall => {
+export const admitUserCall = (view: StepView, implementation: BlockId, at = 0): AdmittedCall => {
   try {
     view.beginAdmission(at)
     view.resolveBlock(implementation)
-    if (route(implementation) === "computer" && !computerGranted) {
-      return { targets: null, fault: { code: "tool_route_ungranted", detail: { route: "computer" } } }
-    }
     const dependsOn = view.consumedBarriers()
     return dependsOn.length === 0 ? { targets: { implementation } } : { targets: { implementation }, dependsOn }
   } catch (error) {
@@ -632,7 +724,6 @@ export const admitSystoolCall = (
   view: StepView,
   tool: ToolName,
   input: JsonValue,
-  assistant: BlockId | undefined,
   facts: AdmissionFacts = {},
   at = 0,
 ): AdmittedCall => {
@@ -645,13 +736,11 @@ export const admitSystoolCall = (
   }
   try {
     view.beginAdmission(at)
-    const admitted = admit(view, input, assistant, facts)
-    if (admitted.targets !== null) {
-      const pins = CONTRACT_PINS.get(tool as string)
-      for (const field of Object.keys(admitted.targets)) {
-        if (pins === undefined || !pins.has(field)) {
-          throw fault("systool_contract_violated", { tool, field, expected: pins === undefined ? [] : [...pins] })
-        }
+    const admitted = admit(view, input, facts)
+    const pins = CONTRACT_PINS.get(tool as string)
+    for (const field of Object.keys(admitted.targets)) {
+      if (pins === undefined || !pins.has(field)) {
+        throw fault("systool_contract_violated", { tool, field, expected: pins === undefined ? [] : [...pins] })
       }
     }
     const dependsOn = view.consumedBarriers()

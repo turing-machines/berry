@@ -9,7 +9,6 @@ import { CODEC } from "../../core/codec.ts"
 import type { ProcessId } from "../../core/names.ts"
 import type { Computer, Process, ProcessEvent } from "../../ports/computer.ts"
 
-const utf8 = new TextDecoder()
 
 /** §11.4: KILL follows TERM after this grace when the lifetime signal
  * ends a child that ignores the polite ask. */
@@ -22,7 +21,10 @@ const checkProgram = (program: Bytes): void => {
   const elf = program.length >= 4 && program[0] === 0x7f && program[1] === 0x45 && program[2] === 0x4c && program[3] === 0x46
   if (!shebang && !elf) {
     throw fault("program_not_executable", {
-      observed: utf8.decode(program.slice(0, 24)),
+      // stream: true holds back a multibyte character the byte clip cut
+      // in half — a live fault clip ended in a replacement character and
+      // taught mojibake instead of the program's own lead.
+      observed: new TextDecoder("utf-8").decode(program.slice(0, 24), { stream: true }),
       mend: "a program begins with #! or is an ELF binary; prose runs through sys_run, not sys_spawn",
     })
   }

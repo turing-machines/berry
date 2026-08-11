@@ -8,7 +8,7 @@ import { isFault } from "../../core/fault.ts"
 import type { WindowMessage } from "../../ports/model.ts"
 import { mediaAccepted } from "../../machine/media.ts"
 import { renderResult } from "../../mmi/result-render.ts"
-import { DeltaFold, wireMessages, wireRequest } from "../../adapters/model/openai-wire.ts"
+import { DeltaFold, providerFault, wireMessages, wireRequest } from "../../adapters/model/openai-wire.ts"
 import type { WireChunk } from "../../adapters/model/openai-wire.ts"
 import { openRouterLead } from "../../adapters/model/openrouter/chat.ts"
 
@@ -40,9 +40,9 @@ test("§10.16 one pass reconstructs as one assistant message; results follow in 
   assert.deepEqual(wire.map((m) => m.role), ["system", "user", "assistant", "tool", "tool", "system"])
   const pass = wire[2]!
   assert.equal(pass.content, "doing both")
-  assert.deepEqual(pass.tool_calls?.map((c) => c.id), [callA.id, callB.id])
-  assert.equal(wire[3]?.tool_call_id, resultA.message.role === "tool_result" ? resultA.message.call : "")
-  assert.equal(wire[4]?.tool_call_id, callB.id)
+  assert.deepEqual(pass.tool_calls?.map((c) => c.id), [callA.id.slice(7), callB.id.slice(7)]) // §10.16: the digest hex, tag stays home
+  assert.equal(wire[3]?.tool_call_id, resultA.message.role === "tool_result" ? resultA.message.call.slice(7) : "")
+  assert.equal(wire[4]?.tool_call_id, callB.id.slice(7))
   assert.equal(wire[5]?.content, "the brief") // §10.14: the transient tail closes the window
 })
 
@@ -236,4 +236,43 @@ test("§10.18 params tune, never re-aim: machine-owned wire keys drop from a mod
   assert.equal(request.body["model"], "x/y")
   assert.equal(request.body["messages"], request.messages)
   assert.deepEqual(request.body["tools"], request.tools)
+})
+
+test("§10.16 wire correlation is the digest hex — provider-safe, one id on both sides from the same block", () => {
+  const user = wm({ role: "user", parts: [{ kind: "text", text: "go" }] })
+  const call = wm({ role: "tool_call", tool: "bash", input: {}, targets: {} })
+  const result = wm({ role: "tool_result", call: call.id, status: "ok" }, [call.id])
+  const wire = wireMessages(context([user, call, result]))
+  const assistant = wire.find((m) => m.tool_calls !== undefined)
+  const tool = wire.find((m) => m.role === "tool")
+  assert.ok(assistant?.tool_calls?.[0] !== undefined && tool !== undefined)
+  const id = assistant.tool_calls[0].id
+  assert.equal(tool.tool_call_id, id) // pairing: both sides derive from the same block
+  // a provider caps the call-id field at 64 and constrains its charset —
+  // a live machine's 71-char sha256:-tagged id drew a 400 on every pass
+  assert.ok(id.length <= 64 && /^[a-f0-9]+$/.test(id))
+})
+
+test("§10.13 the provider-error classifier: a 4xx refusal is model_rejected with the provider's message; throttle, 5xx and network stay the wire's", () => {
+  const classified = (error: unknown): string => {
+    try {
+      providerFault(error)
+    } catch (thrown) {
+      return isFault(thrown) ? thrown.fault.code : "raw"
+    }
+    return "returned"
+  }
+  assert.equal(classified(Object.assign(new Error("Invalid 'input[2].call_id': string too long"), { status: 400 })), "model_rejected")
+  assert.equal(classified(Object.assign(new Error("unauthorized"), { status: 401 })), "model_rejected")
+  assert.equal(classified(Object.assign(new Error("rate limited"), { status: 429 })), "model_transport")
+  assert.equal(classified(Object.assign(new Error("request timeout"), { status: 408 })), "model_transport")
+  assert.equal(classified(Object.assign(new Error("bad gateway"), { status: 502 })), "model_transport")
+  assert.equal(classified(new Error("socket hang up")), "model_transport")
+  try {
+    providerFault(Object.assign(new Error("Invalid 'input[2].call_id': string too long"), { status: 400 }))
+    assert.fail("must throw")
+  } catch (thrown) {
+    // the detail names the cause — a live spinner hid the 400 behind a bare code
+    assert.ok(isFault(thrown) && String((thrown.fault.detail as { message?: string }).message).includes("call_id"))
+  }
 })

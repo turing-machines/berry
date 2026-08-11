@@ -4,6 +4,7 @@ import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
+import type { Message } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
 import { projectMessageProgram } from "../mmi/program.ts"
 
@@ -59,33 +60,64 @@ export const materializePipe = async (source: MaterializeSource, id: BlockId): P
   })
 }
 
+/** §14.4: the authority refusal of a computer route on a machine that
+ * grants none — minted once beside the route reader; dispatch's recheck
+ * and composition's omission notice speak the same word. */
+export const TOOL_ROUTE_UNGRANTED = "tool_route_ungranted"
+
 /** §13.2: multiple, stray or unterminated fences fault, never guessed —
  * only the plain not-a-program shapes (no `#!`, a prose fence that holds
  * no program) are content and fall through to the Model route. */
 const FENCE_FAULTS: ReadonlySet<string> = new Set(["program_fence_unterminated", "program_fence_multiple"])
 
-/**
- * The one route reader (§14.4/§13.1) — admission, dispatch and recovery
- * consult the same answer, so no two of them can ever disagree. A blob or
- * a lawful program projection takes the Computer route; content takes the
- * Model route; anything else faults instead of being coerced.
- */
-export const routeOf = (read: (id: BlockId) => Block | undefined, implementation: BlockId): "model" | "computer" => {
-  const block = read(implementation)
-  if (block === undefined) throw fault("block_unknown", { block: implementation })
-  if (block.type === BLOB_TYPE) return "computer"
-  if (block.type === MESSAGE_TYPE) {
-    const message = decodeMessage(block.payload)
-    if (message.role === "system" || message.role === "user" || message.role === "assistant") {
-      try {
-        projectMessageProgram(message)
-        return "computer"
-      } catch (error) {
-        if (isFault(error) && FENCE_FAULTS.has(error.fault.code)) throw error // §13.2: a broken fence never runs as a Model callee
-        return "model"
-      }
+const utf8Strict = new TextDecoder("utf-8", { fatal: true })
+
+/** The sync half of the one route reader (§13.1): a MESSAGE's route is
+ * decided by its projection alone — a lawful program projection takes
+ * the Computer route, content takes the Model route, a broken fence
+ * faults, a call/result never runs. Recovery consults this half
+ * directly: it is everything the record can answer without bytes. */
+export const routeOfMessage = (message: Message, at: BlockId): "model" | "computer" => {
+  if (message.role === "system" || message.role === "user" || message.role === "assistant") {
+    try {
+      projectMessageProgram(message)
+      return "computer"
+    } catch (error) {
+      if (isFault(error) && FENCE_FAULTS.has(error.fault.code)) throw error // §13.2: a broken fence never runs as a Model callee
+      return "model"
     }
   }
+  throw fault("tool_implementation_invalid", { block: at })
+}
+
+/** §13.1/§3.7: THE BYTES DECIDE a blob's route — `#!` is a program,
+ * any other UTF-8 text is content (a file-authored prompt is a lawful
+ * standing prompt, §21), anything undecodable — ELF and every binary —
+ * is the Computer's. A live blob-bodied prompt tool died
+ * `program_not_executable` because the old reader routed by CONTAINER. */
+export const routeOfBytes = (bytes: Bytes): "model" | "computer" => {
+  if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) return "computer" // #!
+  try {
+    utf8Strict.decode(bytes)
+    return "model"
+  } catch {
+    return "computer"
+  }
+}
+
+/**
+ * The one route reader (§14.4/§13.1) — dispatch, projection and
+ * recovery consult the same answer, so no two of them can ever
+ * disagree. A message routes by its projection; a blob's bytes decide,
+ * so the reader lives at the boundaries that hold bytes (dispatch,
+ * composition) — admission pins WITHOUT routing and dispatch rechecks
+ * authority (§14.4); anything else faults instead of being coerced.
+ */
+export const routeOf = async (source: MaterializeSource, implementation: BlockId): Promise<"model" | "computer"> => {
+  const block = source.block(implementation)
+  if (block === undefined) throw fault("block_unknown", { block: implementation })
+  if (block.type === BLOB_TYPE) return routeOfBytes(await descriptorBytes(source, block))
+  if (block.type === MESSAGE_TYPE) return routeOfMessage(decodeMessage(block.payload), implementation)
   throw fault("tool_implementation_invalid", { block: implementation })
 }
 

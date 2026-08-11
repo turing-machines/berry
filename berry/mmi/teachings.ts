@@ -19,11 +19,12 @@ export const FAILED_PASS_ACT = "this window produced nothing that settles; chang
 export const closureArrivalNote = (hasEntries: boolean): string =>
   "A closure bundle landed inert — no key, no head references it — " +
   "but every block inside is loadable: sys_load a root by its block id to open its chain, and " +
-  "adopt content by loading what stands and storing it under your own key, " +
+  "adopt content by storing its block id under your own key — " +
   "never by rebuilding what the closure already carries. The roots follow as parts." +
   (hasEntries
-    ? " Store records rode inside, listed under store. An entry is trajectory-local " +
-      "and never takes effect from an import: sys_load its record for the shape, " +
-      "sys_load its target — the implementation block the source wiring actually " +
-      "ran — to put it in focus, then sys_store the same shape under your own key."
+    ? " Store records rode inside, listed under store: each entry names its key, the block " +
+      "the source wiring named, and the record that names it. An entry is trajectory-local " +
+      'and never takes effect from an import — adopt with one call: sys_store(key: "your/key", ' +
+      'value: "<the entry\'s block id>"); a link never copies, and sys_load the block first if ' +
+      "you want to read what you are adopting."
     : "")

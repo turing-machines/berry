@@ -86,9 +86,9 @@ test("§3.7 the name the bytes wore at their door rides as descriptor provenance
 })
 
 test("§15.9 the nature's leading text tells a program from a narration — the live tape's exact miswire", () => {
-  // a live machine emitted "wiring it up now" prose, stored with
-  // nothing named, and the focus default pinned the narration as its tool's
-  // implementation; role alone blessed it — the leading text convicts it
+  // a live machine emitted "wiring it up now" prose and wired the
+  // narration as its tool's implementation; role alone blessed it —
+  // the leading text convicts it
   const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Works. Wiring it up as a tool now." }] })
   const prose = renderResult(read, okResult({ store: { key: "notes/wiring", block: narration.id } }))
   assert.ok(isJsonObject(prose) && isJsonObject(prose["store"]) && isJsonObject(prose["store"]["nature"]))
@@ -243,16 +243,18 @@ test("§15.9 the launch ack states the delivery contract — the success is the 
   assert.ok(isJsonObject(written) && written["delivery"] === undefined) // only the launch carries it
 })
 
-test("§15.9 a live tool store's ack states the projection fact; the reserved namespace never earns it", () => {
-  const bound = renderResult(
-    read,
-    okResult({ store: { key: "tools/serper_search", value: { description: "d" }, block: blobBlock.id } }),
-  )
+test("§15.9 a live tool store's ack states the projection fact and the wired body; the reserved namespace never earns it", () => {
+  const descriptorBlock = msg({ role: "assistant", parts: [{ kind: "json", value: { description: "d", body: assistant.id as string } }] })
+  const bound = renderResult(read, okResult({ store: { key: "tools/serper_search", block: descriptorBlock.id } }))
   assert.ok(isJsonObject(bound) && isJsonObject(bound["store"]))
   assert.ok(String(bound["store"]["projects"]).includes("callable tool serper_search")) // bound means callable, said at the moment of naming
-  const dial = renderResult(read, okResult({ store: { key: "tools/sys_load", value: false } }))
+  const body = bound["store"]["body"]
+  assert.ok(isJsonObject(body) && body["block"] === assistant.id, "the ack names the wired implementation")
+  const dialBlock = msg({ role: "assistant", parts: [{ kind: "json", value: false }] })
+  const dial = renderResult(read, okResult({ store: { key: "tools/sys_load", block: dialBlock.id } }))
   assert.ok(isJsonObject(dial) && isJsonObject(dial["store"]) && dial["store"]["projects"] === undefined)
-  const config = renderResult(read, okResult({ store: { key: "model/config", value: { model: "x" } } }))
+  const configBlock = msg({ role: "assistant", parts: [{ kind: "json", value: { model: "x" } }] })
+  const config = renderResult(read, okResult({ store: { key: "model/config", block: configBlock.id } }))
   assert.ok(isJsonObject(config) && isJsonObject(config["store"]) && config["store"]["projects"] === undefined)
 })
 

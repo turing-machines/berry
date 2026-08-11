@@ -1,6 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
-import { CODEC } from "../core/codec.ts"
 import { fault } from "../core/fault.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
@@ -9,10 +9,13 @@ import { ROOT_HEAD } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { BlockReader, StoreRecord } from "../core/store.ts"
 import { PREFIX_NAMESPACE, readSettledStore, TOOLS_NAMESPACE, WINDOW_AFTER_KEY } from "../core/store.ts"
+import { storeKeyFrom } from "../core/names.ts"
+import type { RecordSnapshot } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "../machine/head.ts"
 import { machineStorePair } from "../machine/systools.ts"
-import { readLawfulStore } from "../machine/admission.ts"
+import { admitStoreWrite } from "../machine/admission.ts"
+import { StepView } from "../machine/step-view.ts"
 import type { SeedImage } from "./seed.ts"
 
 const seedProvenance = machineProvenance("seed")
@@ -25,47 +28,56 @@ const seedMessage = (text: string): Block =>
     parents: [],
   })
 
-type SeedEntry = Readonly<{ key: StoreKey; value?: JsonValue; content: Block }>
+/** One admitted seed entry: the content block, the door's minted blocks
+ * (a tool's canonical descriptor), the resolved entry block and the
+ * taught call input — `value` links by digest or carries the descriptor
+ * whose `body` does (§8.2). */
+type SeedEntry = Readonly<{ key: StoreKey; input: JsonValue; blocks: readonly Block[]; block: BlockId }>
 
-/** Every seed entry as one immutable content message plus one ordinary
- * store entry (§19.4): content addressing makes "unchanged" a hash equality.
- * Systools never appear here — hardware projects by default (§14.3), so
- * the seed carries only user content. §19.5: each entry passes the one
- * write reading sys_store admission uses — canonicalized the same way,
- * refused the same way — so the seed door and the store door cannot
- * drift and a defective seed descriptor refuses at boot, never booting
- * an invisible tool.
+/**
+ * Every seed entry passes THE ONE WRITE DOOR (§19.5) — `admitStoreWrite`
+ * with machine provenance over a view holding the content block — so the
+ * seed door and the store door cannot drift: the same canonicalization,
+ * the same refusals, and a defective seed descriptor refuses at boot,
+ * never booting an invisible tool. Content addressing makes "unchanged"
+ * a block-id equality. Systools never appear here — hardware projects by
+ * default (§14.3), so the seed carries only user content.
  */
-const seedEntries = (seed: SeedImage): readonly SeedEntry[] => {
+const seedEntries = (seed: SeedImage, at: RecordSnapshot): readonly SeedEntry[] => {
+  const view = new StepView(at)
   const entries: SeedEntry[] = []
-  const admit = (key: string, value: JsonValue | undefined, content: Block): SeedEntry => {
-    const raw: { [k: string]: JsonValue } = { key, block: content.id }
-    if (value !== undefined) raw["value"] = value
-    const read = readLawfulStore(raw)
-    return { key: read.key, ...(read.value !== undefined && read.value !== null ? { value: read.value } : {}), content }
+  const admit = (key: string, value: JsonValue, content: Block): SeedEntry => {
+    view.addBlock(content)
+    const write = admitStoreWrite(view, storeKeyFrom(key), value, { provenance: seedProvenance })
+    if (write.block === null) throw fault("seed_entry_invalid", { key }) // a seed entry is never a clear
+    return { key: storeKeyFrom(key), input: value, blocks: [content, ...write.minted], block: write.block }
   }
   // §19.5: identity.md is standing content like every other seed file —
-  // bound as `prefix/identity`, it speaks in every window's system
-  // region instead of riding as a replayed trajectory message.
-  entries.push(admit(`${PREFIX_NAMESPACE}identity`, undefined, seedMessage(seed.identity)))
+  // stored as `prefix/identity`, it speaks in every window's system
+  // region instead of riding as a replayed trajectory message. The
+  // taught spelling links the content block by digest (§8.2).
+  const identity = seedMessage(seed.identity)
+  entries.push(admit(`${PREFIX_NAMESPACE}identity`, identity.id as string, identity))
   for (const instruction of seed.instructions) {
-    entries.push(admit(`${PREFIX_NAMESPACE}${instruction.path}`, undefined, seedMessage(instruction.text)))
+    const content = seedMessage(instruction.text)
+    entries.push(admit(`${PREFIX_NAMESPACE}${instruction.path}`, content.id as string, content))
   }
   for (const tool of seed.tools) {
-    entries.push(admit(`${TOOLS_NAMESPACE}${tool.name}`, tool.descriptor, seedMessage(tool.main)))
+    const content = seedMessage(tool.main)
+    const descriptor = tool.descriptor
+    const value: JsonValue = isJsonObject(descriptor) ? { ...descriptor, body: content.id as string } : descriptor
+    entries.push(admit(`${TOOLS_NAMESPACE}${tool.name}`, value, content))
   }
   return entries
 }
 
 const storeEntry = (tip: BlockId, entry: SeedEntry): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
-  const record: { [k: string]: JsonValue } = { key: entry.key, block: entry.content.id }
-  if (entry.value !== undefined) record["value"] = entry.value
-  const pair = machineStorePair(tip, "seed", record, { block: entry.content.id }, record)
-  return { blocks: [entry.content, pair.call, pair.result], tip: pair.tip }
+  const pair = machineStorePair(tip, "seed", { key: entry.key, value: entry.input }, { block: entry.block }, { key: entry.key, block: entry.block })
+  return { blocks: [...entry.blocks, pair.call, pair.result], tip: pair.tip }
 }
 
 /** The latest settled record for one key, with its call's provenance
- * kind — walked with the same one reader the fold consumes (§8.5). */
+ * kind — walked with the same one reader the fold consumes (§8.4). */
 const latestEntryFor = (
   reader: BlockReader,
   tip: BlockId,
@@ -86,16 +98,6 @@ const latestEntryFor = (
   return undefined
 }
 
-const sameAsSeed = (record: StoreRecord, entry: SeedEntry): boolean => {
-  if (record.block === undefined || record.block !== entry.content.id) return false
-  if (entry.value === undefined) return record.value === undefined
-  try {
-    return record.value !== undefined && record.value !== null && CODEC.text(record.value) === CODEC.text(entry.value)
-  } catch {
-    return false
-  }
-}
-
 /**
  * Boot and seed reconciliation (§19.1-5). A store with no local Heads
  * boots one root Head from the composition-supplied identity message —
@@ -112,11 +114,11 @@ export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName
   const anyHead = at.headsInNameOrder().length > 0
 
   if (!anyHead) {
-    const entries = seedEntries(seed)
+    const entries = seedEntries(seed, at)
     const genesis = entries[0] // prefix/identity — the seed image always carries it
     if (genesis === undefined) throw fault("seed_identity_missing", { expected: "seed/identity.md" })
     const blocks: Block[] = []
-    let tip: BlockId = genesis.content.id
+    let tip: BlockId = genesis.block
     for (const entry of entries) {
       const bound = storeEntry(tip, entry)
       blocks.push(...bound.blocks)
@@ -129,7 +131,7 @@ export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName
     const boundary = machineStorePair(
       tip,
       "seed",
-      { key: WINDOW_AFTER_KEY, block: tip },
+      { key: WINDOW_AFTER_KEY, value: tip },
       { block: tip },
       { key: WINDOW_AFTER_KEY, block: tip },
     )
@@ -143,10 +145,10 @@ export const boot = async (records: RecordStore, seed: SeedImage, root: HeadName
   const reader: BlockReader = (id) => at.block(id)
   const blocks: Block[] = []
   let tip = state.tip
-  for (const entry of seedEntries(seed)) {
+  for (const entry of seedEntries(seed, at)) {
     const latest = latestEntryFor(reader, state.tip, entry.key)
     if (latest !== undefined && latest.authoredBy !== MACHINE_KIND) continue // relinquished (§19.4)
-    if (latest !== undefined && sameAsSeed(latest.record, entry)) continue
+    if (latest !== undefined && latest.record.block === entry.block) continue // §5.3: unchanged is a hash equality
     const bound = storeEntry(tip, entry)
     blocks.push(...bound.blocks)
     tip = bound.tip

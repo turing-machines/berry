@@ -3,7 +3,6 @@ import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
-import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
@@ -22,8 +21,10 @@ import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/mode
  */
 export const IDENTITY =
   "You operate one head of a record machine: every settled block is immutable, " +
-  "and your tool calls are the structural control channel. Content you write, " +
-  "load or store can become tools, standing context, programs or new heads."
+  "and your tool calls are the structural control channel. Content travels in a " +
+  "call's value parameter — literal text or JSON, a sha256:… block id, or a " +
+  "standing key; links never copy — and can become tools, standing context, " +
+  "programs or new heads."
 
 /** §10.14: the turn brief closes every window — which question this pass
  * answers, and what each ending performs. Nothing of it settles. */
@@ -39,6 +40,10 @@ export const composeBrief = (question: "input" | "results"): string => {
   )
 }
 
+/** §9.2's refusal code, minted once beside its owner — the write door
+ * (machine/admission.ts) refuses the same class with the same word. */
+export const PREFIX_ENTRY_INVALID = "prefix_entry_invalid"
+
 export type PrefixSources = Readonly<{
   block: (id: BlockId) => Block | undefined
   /** Machine loads selected bytes before composition (§10.4); a missing
@@ -48,14 +53,13 @@ export type PrefixSources = Readonly<{
 
 /**
  * Prefix projection (§9.2): accepts addressed `system`, `user` or
- * `assistant` messages — ordered parts as system entries — a blob
- * whose bytes decode as UTF-8 text as one system entry, and an inline
- * stored value as one system entry (a string verbatim, other JSON as its
- * text) — the machine's own `prefix/head` note is a value, and a model
- * storing standing text inline means exactly that; any other blob
- * faults; `tool_call` and `tool_result` never project. The projection is
- * a consequence of the entry, never a rewrite of the source block.
- * Order is canonical key byte order (§9.3).
+ * `assistant` messages — ordered parts as system entries — and a blob
+ * whose bytes decode as UTF-8 text as one system entry; any other blob
+ * faults; `tool_call` and `tool_result` never project. Every entry is a
+ * block (§8.1) — a literal stored inline was minted at the door and
+ * projects as the content it holds. The projection is a consequence of
+ * the entry, never a rewrite of the source block. Order is canonical
+ * key byte order (§9.3).
  */
 export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly MessagePart[] => {
   const entries: MessagePart[] = []
@@ -70,22 +74,12 @@ export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly
   )
   for (const entry of ordered) {
     if (classifyKey(entry.key).kind !== "prefix") continue
-    if (entry.block === undefined) {
-      // §2.3: an inline value textualizes through the one canonical
-      // codec — the same text seed reconciliation compares, so equality
-      // and projection speak one encoding.
-      entries.push({
-        kind: "text",
-        text: typeof entry.value === "string" ? entry.value : CODEC.text(entry.value ?? null),
-      })
-      continue
-    }
     const block = sources.block(entry.block)
     if (block === undefined) throw fault("block_unknown", { block: entry.block })
     if (block.type === MESSAGE_TYPE) {
       const message = decodeMessage(block.payload)
       if (message.role === "tool_call" || message.role === "tool_result") {
-        throw fault("prefix_entry_invalid", { key: entry.key, observed: message.role, expected: "system|user|assistant" })
+        throw fault(PREFIX_ENTRY_INVALID, { key: entry.key, observed: message.role, expected: "system|user|assistant" })
       }
       // §10.2: stored parts carry pins only — a block part projects as
       // its canonical structured view, never a bare bracketed id on the
@@ -102,7 +96,7 @@ export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly
       entries.push({ kind: "text", text })
       continue
     }
-    throw fault("prefix_entry_invalid", { key: entry.key, observed: block.type, expected: "message or blob" })
+    throw fault(PREFIX_ENTRY_INVALID, { key: entry.key, observed: block.type, expected: "message or blob" })
   }
   return entries
 }

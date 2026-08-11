@@ -4,14 +4,16 @@ import type { Fault } from "../core/fault.ts"
 import { asFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import { BLOB_TYPE, Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
-import { mintedHeadName } from "../core/names.ts"
+import { headNameFrom, mintedHeadName } from "../core/names.ts"
+import type { StoreView } from "../core/store.ts"
+import { foldStoreView, PREFIX_HEAD_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
-import { routeOf } from "./projection.ts"
+import { routeOfMessage } from "./projection.ts"
 import { BOUNDARY_TOOLS } from "./systool-table.ts"
 
 /**
@@ -48,6 +50,11 @@ const BOUNDARY = BOUNDARY_TOOLS
  * at it.
  */
 export const BRANCH_OP = "branch"
+
+/** §14.12/§6.6: the one constructor of a callee's temporary HeadName —
+ * every pairing of a call to its callee line derives here, never from a
+ * re-typed op literal. */
+export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call", call)
 
 const atBranchBase = (block: Block): boolean =>
   block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
@@ -114,20 +121,35 @@ export const terminalFor = (read: Reader, heads: HeadReader, call: Block, cause:
   }
   const implementation = message.targets["implementation"]
   if (implementation !== undefined) {
-    let route: "model" | "computer"
-    try {
-      route = routeOf(read, implementation)
-    } catch (error) {
-      // §13.2: a broken implementation terminalizes as the call's own
-      // fault — never a crash out of close or recovery.
-      return { payload: settle("fault", asFault(error, "tool_implementation_invalid")), blocks: [], changes: [] }
+    // §14.12: a branched callee is the one sync-visible fact — its
+    // existence IS the Model road, whatever the implementation's bytes;
+    // it closes with the terminal, recursively.
+    const callee = heads(calleeNameFor(call.id))
+    if (callee !== undefined) {
+      const nested = callee.status === "open" ? closeWithTerminals(read, heads, callee, cause) : { blocks: [], changes: [] }
+      return { payload: settle("cancelled", cause), blocks: nested.blocks, changes: nested.changes }
     }
-    if (route === "computer") {
+    const block = read(implementation)
+    if (block === undefined || (block.type !== MESSAGE_TYPE && block.type !== BLOB_TYPE)) {
+      return { payload: settle("fault", { code: "tool_implementation_invalid", detail: { block: implementation } }), blocks: [], changes: [] }
+    }
+    if (block.type === MESSAGE_TYPE) {
+      let route: "model" | "computer"
+      try {
+        route = routeOfMessage(decodeMessage(block.payload), implementation)
+      } catch (error) {
+        // §13.2: a broken implementation terminalizes as the call's own
+        // fault — never a crash out of close or recovery.
+        return { payload: settle("fault", asFault(error, "tool_implementation_invalid")), blocks: [], changes: [] }
+      }
+      if (route === "model") {
+        return { payload: settle("cancelled", cause), blocks: [], changes: [] } // the callee never branched — nothing ran
+      }
       return { payload: settle("indeterminate", cause), blocks: [], changes: [] } // §11.13
     }
-    const callee = heads(mintedHeadName("call", call.id))
-    const nested = callee !== undefined && callee.status === "open" ? closeWithTerminals(read, heads, callee, cause) : { blocks: [], changes: [] }
-    return { payload: settle("cancelled", cause), blocks: nested.blocks, changes: nested.changes }
+    // §13.1: a blob's bytes decide its route, and bytes live beyond
+    // this sync boundary — the effect may have crossed (§11.13).
+    return { payload: settle("indeterminate", cause), blocks: [], changes: [] }
   }
   if (BOUNDARY.has(message.tool)) {
     return { payload: settle("indeterminate", cause), blocks: [], changes: [] }
@@ -162,11 +184,59 @@ export const terminalChain = (
 }
 
 /**
+ * §6.7: THE CLOSURE DELIVERS ALONG THE LINK — the exit-signal law. A
+ * closing Head whose standing `prefix/head` note names a spawner with
+ * an open Head enqueues one evidence block on that spawner: the closed
+ * name plus the Head's LAST WORD (its tip before the closing
+ * machinery), pinned and loadable — a spawned computation's death is
+ * never silent to its launcher, mirroring the delivered process
+ * terminal (§11.13). The note IS the link: clearing it is unlink, and
+ * a Head without one — a peer, a callee — delivers nothing (a callee
+ * returns by the §14.11 merge, never twice). No parent field, no exit
+ * value: the link is standing data, the return value is the
+ * trajectory's own last block.
+ */
+export const closureDelivery = (
+  read: Reader,
+  heads: HeadReader,
+  closed: HeadName,
+  lastWord: BlockId,
+  /** The closed head's standing store AS IT STANDS AT THE CLOSE — the
+   * §14.11 live view for a self-close (a same-output clear must count),
+   * the tip fold for a foreign one. */
+  store: StoreView,
+): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> | undefined => {
+  const entry = store.get(PREFIX_HEAD_KEY)
+  if (entry === undefined) return undefined
+  const noteBlock = read(entry.block)
+  const note = noteBlock === undefined ? undefined : readStoredJson(noteBlock)
+  if (!isJsonObject(note) || typeof note["spawner"] !== "string") return undefined
+  let spawner: HeadName
+  try {
+    spawner = headNameFrom(note["spawner"])
+  } catch {
+    return undefined // a mangled note is inert, never a crash out of close
+  }
+  if (spawner === closed) return undefined
+  const target = heads(spawner)
+  if (target === undefined || target.status !== "open") return undefined
+  const evidence = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "json", value: { closed: closed as string } }, { kind: "block", block: lastWord }] },
+    provenance: machineProvenance("closure"),
+    parents: [lastWord],
+  })
+  return { blocks: [evidence], changes: [new Head(target).enqueue([evidence.id])] }
+}
+
+/**
  * §6.7: close is one commit — one terminal result per unfinished
  * committed call chains from the tip in emission order, the tip advances
  * through them and the status closes; queued inputs stay readable, never
  * processed. With nothing unfinished this is the plain close, so there is
- * no second close mechanism anywhere.
+ * no second close mechanism anywhere; the link delivery rides the same
+ * commit, and a callee's closure delivers nothing by construction (no
+ * note stands on it).
  */
 export const closeWithTerminals = (
   read: Reader,
@@ -175,5 +245,9 @@ export const closeWithTerminals = (
   cause: Fault,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> => {
   const chain = terminalChain(read, heads, unfinishedCalls(read, state.tip), state.tip, cause)
-  return { blocks: chain.blocks, changes: [new Head(state).advance(chain.tip, 0, [], true), ...chain.changes] }
+  const delivery = closureDelivery(read, heads, state.name, state.tip, foldStoreView(read, state.tip))
+  return {
+    blocks: [...chain.blocks, ...(delivery?.blocks ?? [])],
+    changes: [new Head(state).advance(chain.tip, 0, [], true), ...chain.changes, ...(delivery?.changes ?? [])],
+  }
 }

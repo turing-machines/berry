@@ -1,14 +1,14 @@
 import type { JsonValue } from "../core/json.ts"
-import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import type { ToolName } from "../core/names.ts"
 import { isSystoolName, toolNameFrom } from "../core/names.ts"
 import type { BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
 import type { SystoolContract } from "../core/contracts.ts"
-import { SYS_LOAD_CONTRACT, SYS_STORE_CONTRACT } from "../core/contracts.ts"
+import { SYS_LOAD_CONTRACT, SYS_STORE_CONTRACT, VALUE_DESCRIPTION } from "../core/contracts.ts"
 import type { ProjectedTool, ToolEntry, ToolProjection } from "../core/contracts.ts"
 import type { StoreEntry, StoreView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 
 /** The Computer capability name (§19.6): a table entry declares what it
@@ -29,14 +29,15 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_RUN,
     description:
-      "Start a new head on a standing prompt: a stored key, else the block in focus — the message you just wrote, or the block you last loaded. input optionally carries the first assignment as plain text.",
+      "Start a new head on a standing prompt. input optionally carries the first assignment as plain text.",
     input: {
       type: "object",
       properties: {
-        key: { type: "string", description: "optional: run the block stored under this key" },
+        value: { description: `the standing prompt — ${VALUE_DESCRIPTION}` },
         input: { type: "string", description: "optional first input: the assignment text" },
         name: { type: "string", description: "optional durable head name" },
       },
+      required: ["value"],
     },
     pins: ["block", "input"],
     success: "head",
@@ -45,13 +46,14 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_SPAWN,
     description:
-      "Run a program in the Computer: a stored key, else the block in focus — the #! message you just wrote, or the program you last loaded. No shell: args become the program's own argv. The result confirms only the launch — output and exit arrive later as new input.",
+      "Run a program in the Computer. No shell: args become the program's own argv. The result confirms only the launch — output and exit arrive later as new input.",
     input: {
       type: "object",
       properties: {
-        key: { type: "string", description: "optional: run the program stored under this key" },
+        value: { description: `the #! program — ${VALUE_DESCRIPTION}` },
         args: { type: "array", items: { type: "string" }, description: "program arguments" },
       },
+      required: ["value"],
     },
     pins: ["block"],
     success: "process",
@@ -59,14 +61,14 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
   {
     name: SYS_SEND,
-    description: "Send to another head: a stored key's block, else the block in focus — the message you just wrote, or the block you last loaded.",
+    description: "Send to another head.",
     input: {
       type: "object",
       properties: {
         to: { type: "string", description: "target head name" },
-        key: { type: "string", description: "optional: send the block stored under this key" },
+        value: { description: `the delivery — ${VALUE_DESCRIPTION}` },
       },
-      required: ["to"],
+      required: ["to", "value"],
     },
     pins: ["block"],
     success: "enqueued",
@@ -75,14 +77,14 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_STDIN,
     description:
-      "Write to a running process's stdin: a stored key's block, else the focus — the message you just wrote, or the blob you last loaded. Never closes the pipe — sys_stop does.",
+      "Write to a running process's stdin. Never closes the pipe — sys_stop does.",
     input: {
       type: "object",
       properties: {
         process: { type: "string", description: "the process id" },
-        key: { type: "string", description: "optional: write the block stored under this key" },
+        value: { description: `the pipe input — ${VALUE_DESCRIPTION}` },
       },
-      required: ["process"],
+      required: ["process", "value"],
     },
     pins: ["block"],
     success: "written",
@@ -90,7 +92,8 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
   {
     name: SYS_CLOSE,
-    description: "Close a head permanently. Its name never returns; queued input stays readable.",
+    description:
+      "Close a head permanently. Its name never returns; queued input stays readable. Closing a spawned head delivers its last word to its spawner — a one-shot head ends by closing itself.",
     input: { type: "object", properties: { head: { type: "string" } }, required: ["head"] },
     pins: [],
     success: "closed",
@@ -166,16 +169,18 @@ export class SystoolTable {
 
   /**
    * §14.3: hardware first — every granted systool projects BY DEFAULT,
-   * with no record plumbing; an entry on its name can only hide it
-   * (`value: false`) or restate the default (`value: true`), and the
-   * clear returns to the default. The rival — store-to-show, which left a
-   * booted machine unable to see its own processor until boot landed a
-   * store pair per systool — died here. User descriptors project with
-   * their block; anything else is omitted with a structured fault as a
-   * deterministic context notice (§14.5). Granted systools project in
-   * name order, then user tools in canonical key byte order (§9.3).
+   * with no record plumbing; a dial entry on its name can only hide it
+   * (`false`) or restate the default (`true`), and the clear returns to
+   * the default. The rival — store-to-show, which left a booted machine
+   * unable to see its own processor until boot landed a store pair per
+   * systool — died here. A user entry's block is the canonical
+   * descriptor (§14.1) read through the one decoder; anything else is
+   * omitted with a structured fault as a deterministic context notice
+   * (§14.5). Granted systools project in name order, then user tools in
+   * canonical key byte order (§9.3). `read` supplies the entries'
+   * blocks — the store speaks identities, projection reads content.
    */
-  project(view: StoreView): ToolProjection {
+  project(view: StoreView, read: (id: BlockId) => Block | undefined): ToolProjection {
     const notices: Fault[] = []
     const hidden = new Set<ToolName>()
     const users: ProjectedTool[] = []
@@ -187,13 +192,15 @@ export class SystoolTable {
       }
       if (keyClass.kind !== "tool") continue
       const tool = keyClass.tool
+      const block = read(entry.block)
+      const inline = block === undefined ? undefined : readStoredJson(block)
       if (this.granted.has(tool)) {
-        if (entry.block === undefined && entry.value === false) hidden.add(tool)
-        else if (entry.block === undefined && entry.value === true) continue // the restated default
+        if (inline === false) hidden.add(tool)
+        else if (inline === true) continue // the restated default
         else notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, mend: TOOL_ENTRY_MEND } }) // §14.5
         continue
       }
-      const projected = this.projectUser(tool, entry, notices)
+      const projected = this.projectUser(tool, entry, block, inline, notices)
       if (projected !== undefined) users.push({ tool, entry: projected })
     }
     const tools: ProjectedTool[] = []
@@ -204,8 +211,8 @@ export class SystoolTable {
     return { tools, notices }
   }
 
-  private projectUser(tool: ToolName, entry: StoreEntry, notices: Fault[]): ToolEntry | undefined {
-    if (entry.value === true && entry.block === undefined) {
+  private projectUser(tool: ToolName, entry: StoreEntry, block: Block | undefined, inline: JsonValue | undefined, notices: Fault[]): ToolEntry | undefined {
+    if (typeof inline === "boolean") {
       notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
       return undefined
     }
@@ -219,15 +226,13 @@ export class SystoolTable {
       })
       return undefined
     }
-    if (isJsonObject(entry.value) && entry.block !== undefined) {
-      const descriptor = entry.value
-      const declared = descriptor["name"]
-      if (declared !== undefined && declared !== (tool as string)) {
-        notices.push({ code: "tool_name_conflict", detail: { key: entry.key, declared: declared as JsonValue } }) // §17 Priors 2: a differing name refuses
-        return undefined
+    if (block !== undefined) {
+      try {
+        const descriptor = decodeToolDescriptor(block)
+        return projectSchema(entry.key, descriptor.value, descriptor.body, notices)
+      } catch {
+        // falls to the teaching notice below (§14.5)
       }
-      const { name: _dropped, ...rest } = descriptor // §17 Priors 2: an equal name drops
-      return projectSchema(entry.key, declared !== undefined ? rest : descriptor, entry.block, notices)
     }
     notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, mend: TOOL_ENTRY_MEND } }) // §14.5
     return undefined
@@ -237,7 +242,7 @@ export class SystoolTable {
 /** §14.5: the notice teaches the lawful shape — a code alone left a live
  * machine ignoring it twice while its dead tool stayed invisible. */
 const TOOL_ENTRY_MEND =
-  "a user tool projects only as a descriptor object stored WITH an implementation; write or load the implementation, then re-store the key with the descriptor value"
+  "a user tool projects only from its canonical descriptor block — re-store the key with the descriptor object as value; its body carries the implementation"
 
 /**
  * §17 Priors at the projection door: an already-written descriptor's

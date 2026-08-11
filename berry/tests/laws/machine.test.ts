@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
+import { fault } from "../../core/fault.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
@@ -28,7 +29,7 @@ const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 const worker = headNameFrom("worker")
 
-type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; delayMs?: number; forever?: "reasoning" }>
+type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; faultCode?: string; delayMs?: number; forever?: "reasoning" }>
 
 class ScriptedModel implements Model {
   private readonly passes: Pass[]
@@ -51,6 +52,7 @@ class ScriptedModel implements Model {
     const pass = this.passes.shift() ?? {}
     return (async function* () {
       if (pass.error !== undefined) throw new Error(pass.error)
+      if (pass.faultCode !== undefined) throw fault(pass.faultCode, { message: "provider refusal" })
       if (pass.delayMs !== undefined) await sleepMs(pass.delayMs)
       if (signal.aborted) throw new Error("aborted")
       if (pass.forever === "reasoning") {
@@ -240,16 +242,25 @@ test("§7.7 interrupt fires the running Step's signal and its cause lands throug
 })
 
 test("§10.13 a compose fault is deterministic: no silent rung, teaching from the first strike, rest after two", async () => {
-  const { records, machine, sleeps, state, sendUser } = await rig([]) // the provider is never reached
-  // an already-written malformed boundary: the write door refuses this
-  // shape today, but the record plane may carry it (import, old tape)
+  const { records, blobs, machine, sleeps, state, sendUser } = await rig([]) // the provider is never reached
+  // an already-written prefix entry over binary bytes: the door cannot
+  // read blob bytes at admission, so projection is where it faults —
+  // deterministically, the same way on every rerun
   const before = await state()
+  const bytes = new Uint8Array([0xff, 0xfe, 0x00, 0x81])
+  const blob = await blobs.put(bytes)
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "application/octet-stream", size: bytes.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
   const call = msg(
-    { role: "tool_call", tool: "sys_store", input: { key: "window/after", value: "content" }, targets: {} },
-    [before.tip],
+    { role: "tool_call", tool: "sys_store", input: { key: "prefix/broken", value: descriptor.id }, targets: { block: descriptor.id } },
+    [before.tip, descriptor.id],
   )
-  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "window/after", value: "content" } }, [call.id])
-  await records.commit({ blocks: [call, result], headChanges: [new Head(before).advance(result.id, 0)] })
+  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "prefix/broken", block: descriptor.id } }, [call.id, descriptor.id])
+  await records.commit({ blocks: [descriptor, call, result], headChanges: [new Head(before).advance(result.id, 0)] })
   const faults: string[] = []
   machine.observation.subscribe((notice) => {
     if (notice.kind === "fault") faults.push(notice.fault.code)
@@ -257,7 +268,7 @@ test("§10.13 a compose fault is deterministic: no silent rung, teaching from th
   await sendUser("hello")
   await machine.quiesce() // resolves BECAUSE the head rests instead of retrying the identical composition forever
   assert.deepEqual(sleeps, []) // the silent rung is skipped: an unchanged rerun ends identically by construction
-  assert.ok(faults.includes("window_after_invalid"))
+  assert.ok(faults.includes("prefix_blob_not_text"))
   assert.ok(faults.includes("model_stalled")) // the top rung
   const rested = await state()
   assert.equal(rested.inputQueue.length, 3) // the input and both teachings stay readable
@@ -300,8 +311,8 @@ test("§9.4 the write refuses an off-path window boundary — the projection wed
   const stray = msg({ role: "user", parts: [{ kind: "text", text: "foreign" }] })
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] }) // the rig's own genesis block
   const { records, machine, sendUser } = await rig([
-    { events: [text("bounding"), call(0, "sys_store", { key: "window/after", block: stray.id }), end] },
-    { events: [text("mending"), call(0, "sys_store", { key: "window/after", block: root.id }), end] },
+    { events: [text("bounding"), call(0, "sys_store", { key: "window/after", value: stray.id }), end] },
+    { events: [text("mending"), call(0, "sys_store", { key: "window/after", value: root.id }), end] },
     { events: [text("rested"), end] },
   ])
   await records.commit({ blocks: [stray], headChanges: [] })
@@ -465,7 +476,7 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
 
 test("§7.5 a send to the sending head itself is one advance carrying its own arrival — settled ok, landed next pass", async () => {
   const { machine, state, sendUser, landedInputs } = await rig([
-    { events: [text("note to self"), call(0, "sys_send", { to: "main" }), end] },
+    { events: [text("note to self"), call(0, "sys_send", { to: "main", value: "note to self" }), end] },
     { events: [text("read it"), end] },
   ])
   await sendUser("go")
@@ -482,7 +493,7 @@ test("§7.5 a send to the sending head itself is one advance carrying its own ar
 test("§7.5/§21 a settled sys_send wakes the idle target: the second head answers with no external ingress", async () => {
   const { records, machine, sendUser } = await rig(
     [
-      { events: [text("for worker"), call(0, "sys_send", { to: "worker" }), end] },
+      { events: [text("for worker"), call(0, "sys_send", { to: "worker", value: "for worker" }), end] },
       { events: [text("done"), end] },
       { events: [text("done"), end] },
     ],
@@ -501,7 +512,7 @@ test("§7.5 a target that advanced between the handler's read and the commit los
   let raced = false
   const { records, machine, sendUser } = await rig(
     [
-      { events: [text("for worker"), call(0, "sys_send", { to: "worker" }), end] },
+      { events: [text("for worker"), call(0, "sys_send", { to: "worker", value: "for worker" }), end] },
       { events: [text("done"), end] },
       { events: [text("done"), end] },
     ],
@@ -564,7 +575,7 @@ test("§14.15 a settlement the store refuses settles as the call's own fault —
   let raced = false
   const { records, blobs, machine, sendUser } = await rig(
     [
-      { events: [text("spawning"), call(0, "sys_run", { name: "workers/w", key: input.id }), end] },
+      { events: [text("spawning"), call(0, "sys_run", { name: "workers/w", value: input.id }), end] },
       { events: [text("noted"), end] },
     ],
     undefined,
@@ -707,4 +718,16 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   const after = machine.observation.activityOf(main)
   assert.equal(after.busy, false)
   assert.equal(after.fault?.code, "scheduler_failed") // the governing fault survives quiescence
+})
+
+test("§10.13 model_rejected skips the silent rung — a provider's 4xx refusal teaches from the first strike, never spins", async () => {
+  const { machine, sleeps, sendUser, landedInputs } = await rig([
+    { faultCode: "model_rejected" },
+    { events: [text("mended"), end] },
+  ])
+  await sendUser("hello")
+  await machine.quiesce()
+  assert.deepEqual(sleeps, []) // no silent doubling delay: deterministic, not the wire's
+  const landed = await landedInputs()
+  assert.ok(landed.some((p) => isTeaching(p, "model_rejected")))
 })

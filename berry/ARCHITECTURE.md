@@ -86,7 +86,7 @@ type JsonValue =
    exclusive ownership or copies before retaining; reads return fresh
    copies or immutable views; no stored blob observes later mutation.
 7. `HeadName` addresses persisted Head state, `ProcessId` one runtime
-   Computer session; neither is a BlockAddress, and no operation guesses
+   Computer session; neither is a block identity, and no operation guesses
    a target domain from a string.
 
 ## 3 Block
@@ -293,29 +293,29 @@ interface BlobStore {
    received, and the copy it typed drifted from the original. The
    notice also names the wiring the arrival brought: the settled
    store records among the blocks the store had not seen, read by the
-   one §8.5 reader and folded in closure order — later shadows earlier,
-   null removes — listed as key and record block in canonical key
-   order. The listing holds ADOPTABLE wiring the delivery head does not
-   already hold, a wiring fact, never a block fact: `window/after`
-   never enters (a position on its own trajectory is not wiring, and
-   re-emitting a foreign boundary refuses at the write, §9.4), and a
-   record whose value and block encode identically — under the one
-   canonical codec — to what stands on the head is dropped, because a
-   divergent twin of the local seed re-records identical wiring under
-   fresh block IDs, and a live listing of five standing tools plus a
-   foreign boundary invited five no-op re-emissions and one wedge. Each
-   entry also states its `target` — the pin from the record's own call
-   (§8: targets carry admission's resolution, the one truth of what the
-   source wiring ran) — because handed only a dangling name a live
-   machine once hunted the workspace filesystem for a program whose
-   blob sat addressable in the store, declared it absent and rewrote it
-   from scratch in a different language. A store entry is
-   trajectory-local (§8.5) and never takes effect from an import, so
-   the listing is evidence beside a re-emission teaching — load the
-   target, store it under your own key — because a live machine taught
+   one §8.4 reader and folded in closure order — later shadows earlier,
+   null removes — listed in canonical key order as key, the BLOCK the
+   source wiring named (§8: the record carries admission's resolution,
+   the one truth of what the source ran) and the record block that
+   names it. The listing holds ADOPTABLE wiring the delivery head does
+   not already hold: `window/after` never enters (a position on its
+   own trajectory is not wiring, and re-emitting a foreign boundary
+   refuses at the write, §9.4), and an entry whose block already
+   stands under the same key on the head is dropped — wiring identity
+   IS block identity, because entries are their content-addressed
+   blocks, and a divergent twin of the local seed re-records the same
+   wiring under the same block ids; a live listing of five standing
+   tools plus a foreign boundary once invited five no-op re-emissions
+   and one wedge. A store entry is trajectory-local (§8.4) and never
+   takes effect from an import, so the listing is evidence beside an
+   adoption teaching — store the listed block's id under your own key,
+   one call, a link that never copies — because a live machine taught
    adoption in the abstract still reran its standing create ritual and
-   retyped, byte for byte, a script it had already read three times;
-   the wiring must cost one load, not a hunt through the chain. Whichever
+   retyped, byte for byte, a script it had already read three times,
+   and another handed only a dangling name hunted the workspace
+   filesystem for a program whose blob sat addressable in the store,
+   declared it absent and rewrote it from scratch in a different
+   language. Whichever
    door lands the closure composes the same arrival evidence — a chat
    send carrying a bundle attachment lands the same closure with its
    own message as the delivery block; one mechanism, never two. The
@@ -392,6 +392,18 @@ type HeadState = Readonly<{
    session's later records land as unattached evidence and the orphaned
    process is asked to stop, only its recorded `exit` proving
    termination (§11.13). Queued inputs stay readable, never processed.
+   THE CLOSURE DELIVERS ALONG THE LINK — the exit-signal law: a
+   closing Head whose standing `prefix/head` note names a spawner with
+   an open Head enqueues one machine-composed evidence block on that
+   spawner — the closed name plus the Head's LAST WORD, its tip as it
+   stood before the closing machinery, pinned and loadable — so a
+   spawned computation's death is never silent to its launcher,
+   mirroring the delivered process terminal (§11.13). The note IS the
+   link: clearing it is unlink; a Head without one — a peer, a callee
+   — delivers nothing, because a callee returns by the §14.11 merge
+   and never twice. There is no parent field and no exit value: the
+   link is standing data, the return value is the trajectory's own
+   last block.
 8. Every Head is a Model cursor. Computer execution never creates or
    advances one; persistent output only enters a FIFO.
 
@@ -460,18 +472,14 @@ interrupt(head: HeadName, cause?: BlockId)
 ```ts
 type StoreKey = Opaque<string, "StoreKey">
 
-type StoreValue = Exclude<JsonValue, null>
-
 type StoreRecord = Readonly<{
   key: StoreKey
-  value?: StoreValue | null
-  block?: BlockId
+  block: BlockId | null
 }>
 
 type StoreEntry = Readonly<{
   key: StoreKey
-  value?: StoreValue
-  block?: BlockId
+  block: BlockId
   result: BlockId
 }>
 
@@ -479,86 +487,98 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
 ```
 
 1. THE ROOT LAW OF ADDRESSING: the Model never PRODUCES an identity —
-   it writes, loads, names its own keys and selects among identities
-   the machine has shown it as evidence. There is ONE table of names:
-   the trajectory store. `sys_store` writes it, `sys_load` reads it,
-   and no second naming system exists — no store-level name table, no
-   movable reference beside the key. Digests are the layer below the
-   model: the graph's identity, verification, deduplication and
-   transport (§5.6); they surface to the model only as evidence in
-   acks, listings and window references, and a digest handed to
-   `sys_load` is the charitable forensic reading, never the taught
-   shape. The record machine is append-only: writing happens only at
-   the tip, so every write-side gesture is deictic by nature (§15.2 —
-   the focus); loading reaches anywhere, so it alone takes a key.
-2. StepView is the captured RecordSnapshot with the head's folded
+   it writes, names its own keys and links identities the machine has
+   shown it as evidence. There is ONE table of names: the trajectory
+   store, one mapping from key to block — an entry IS its block, so
+   the dual value-or-block entry, and every fault that told the two
+   apart, is unrepresentable. `sys_store` writes the table, `sys_load`
+   reads it, and no second naming system exists — no store-level name
+   table, no movable reference beside the key, no deictic register.
+   Digests are the graph's identity, verification, deduplication and
+   transport (§5.6); they surface to the model as evidence in acks,
+   listings and window references — and evidence is linkable: naming a
+   digest in a value parameter is the taught gesture.
+2. THE VALUE READER: every systool content parameter — `value`, a
+   descriptor's `body` — admits through ONE reader with three readings,
+   in order. A `sha256:<64 hex>` string LINKS the block it names. A
+   string exactly equal to a STANDING key LINKS that key's block, the
+   resolution pinned into `targets` at admission — a key stands when
+   the fold or an EARLIER call of the same output holds it; an
+   admitted call keeps its emission-order reading, so a later store
+   never rewrites an earlier literal, and no late binding exists. ANY
+   other JSON — text, object, number, boolean, array — is a LITERAL:
+   the machine mints a content message block, deterministic and
+   content-addressed (one text part for a string, one json part
+   otherwise; two calls minting one literal collapse into one block),
+   and commits it with the call, so no pin dangles. Content travels in
+   the parameter — the model's native channel; linking never copies; a
+   literal that would collide with a standing key un-collides by
+   whitespace or wrapping. Handlers and recovery consume the pins and
+   never re-resolve or re-mint.
+3. StepView is the captured RecordSnapshot with the head's folded
    StoreView, plus this Step's settled facts, earlier blocks of the
    current commit, and the narrow predictions defined by call
    admission. Predictions — a `sys_store` key overlay, a `sys_run`
    predicted Head — hold identities only, grant no authority, and are
    replaced only by their matching committed effects; a failed barrier
    makes dependents inert; unrelated commits never enter the view.
-3. Each Step captures one snapshot; composition and emitted acts start
-   from it, and calls settle in emission order extending only that
-   view. Resolution reads the output AS A SET: a call refused only
-   because a key is stored by another call of the same output
-   (`key_unknown`) re-admits once that prediction stands, so order
-   inside one output carries no protocol — `sys_load(key)` and the
-   `sys_store` that mints it compose in either order. An
-   already-admitted call keeps its emission-order reading, and a key
-   only a faulted call would mint never resolves. Head lifecycle stays
-   ordered: a send's engine needs a living target when it executes
-   (§14.8), so a later `sys_run` never feeds an earlier `sys_send` —
-   that refusal teaches emission order instead.
-4. Record semantics (`sys_store`): `value: null` clears (a block beside
-   null is invalid); otherwise a value, a block, or both — a `tools/*`
-   entry holds descriptor AND implementation. The stored `block` is
-   always the RESOLVED identity — explicit evidence, the focus, or a
-   named key's block — so the record layer speaks identities, the fold
-   never resolves, and an entry projection would read as content-less
-   cannot exist. A string on a free key is never reparsed as JSON —
-   only system keys admit the enumerated §17 Priors readings; `""` and
-   `{}` are valid values.
-5. StoreView is derived, never stored: a pure fold along `parents[0]`
+   Resolution reads the output AS A SET: a call refused only because a
+   key is stored by another call of the same output (`key_unknown`)
+   re-admits once that prediction stands, so order inside one output
+   carries no protocol; a key only a faulted call would mint never
+   resolves. Head lifecycle stays ordered: a send's engine needs a
+   living target when it executes (§14.8), so a later `sys_run` never
+   feeds an earlier `sys_send` — that refusal teaches emission order.
+   Record semantics: `value: null` clears, recorded as `block: null`;
+   otherwise the record carries the RESOLVED block — the record layer
+   speaks identities, the fold never resolves, and an entry projection
+   would read as content-less cannot exist. The call records the
+   request; the successful result stores the one canonical `store`
+   record; non-success changes no view. `sys_store` reaches no
+   secrets, starts no work, schedules nothing — and a stored literal
+   becomes an immutable block, so secrets must not be passed in.
+4. StoreView is derived, never stored: a pure fold along `parents[0]`
    of successful results whose calls satisfy the exact `sys_store`
    contract. Later results shadow earlier; null removes; merge parents
    import nothing (§5.6 — an import never applies a name); a field
    named `store` on any other result is inert. A branch child inherits
    the view through the chain and diverges after (§13.3); assignment
-   is unconditional — across commits the later entry is current.
-6. The call records the request; the successful result stores the one
-   canonical `store` record; non-success changes no view. `sys_store`
-   reaches no secrets, starts no work, schedules nothing, and stores
-   caller-supplied values verbatim — so secrets must not be passed in.
-7. `sys_load` answers the key's exact content — a pinned block as one
-   block part (the ID preserved, the payload never copied), an inline
-   value as itself — and sets the focus to what it loaded (§15.2).
-   StoreKey and HeadName are not interchangeable names.
+   is unconditional — across commits the later entry is current. Only
+   system key classes admit the enumerated §17 Priors readings at the
+   write; a free key's value is never reinterpreted — `""` and `{}`
+   mint their own blocks.
+5. `sys_load` answers the key's exact content — the pinned block as
+   one block part, the ID preserved and the payload never copied; a
+   digest handed to `sys_load` loads that block directly. StoreKey and
+   HeadName are not interchangeable names.
 ## 9 System keys, Prefix and Window
 
 1. Recognized key classes: `prefix/*` (ordered standing system content),
-   `tools/*` (tool declaration, §14), `window/after` (exclusive Window
-   boundary, no content), `model/config` (one inline ModelConfig, no
-   block, so model and parameters change atomically). Every other key
+   `tools/*` (tool declaration — one canonical descriptor block whose
+   `body` names the implementation, §14), `window/after` (exclusive
+   Window boundary — its value must LINK: a literal cannot be a
+   position on a trajectory, refused at the write), `model/config`
+   (the config block, read by the same reader the write door refused
+   with, so model and parameters change atomically). Every other key
    is FREE storage — first-class, whatever its suffix: listed with its
-   nature in the STORE region of the composed context (§10.9), read
-   back with `sys_load`. The head's own memory index is invisible
-   state, and invisible state is stated where the model looks — a
-   model must never burn calls re-discovering what it already holds.
-   System keys admit charitable readings (§17 Priors); free keys never
-   reinterpret.
+   nature and block id in the STORE region of the composed context
+   (§10.9), read back with `sys_load`. The head's own memory index is
+   invisible state, and invisible state is stated where the model
+   looks — a model must never burn calls re-discovering what it
+   already holds. System keys admit charitable readings (§17 Priors);
+   free keys never reinterpret.
 2. Prefix projection accepts addressed `system`, `user` or `assistant`
    messages — ordered parts as `system` entries — and a blob whose bytes
    decode as UTF-8 text as one `system` entry; any other blob faults;
    `tool_call` and `tool_result` never project. The projection is a
    consequence of the entry, never a rewrite of the source block or
    its role — one rule that lets generated content or an imported file
-   become standing control text. An addressless value projects as its
-   text — inline standing content — but a boolean value refuses at the
-   write (`prefix_store_invalid`): there is no prefix dial, and the
-   dial vocabulary aimed at a prefix key once acked ok, projected the
-   literal text "true" over the machine's own instruction file and
-   relinquished its seed ownership (§19.4).
+   become standing control text. A stored literal was minted at the
+   door (§8.2) and projects as the content it holds — but a boolean
+   value refuses at the write (`prefix_store_invalid`): there is no
+   prefix dial, and the dial vocabulary aimed at a prefix key once
+   acked ok, projected the literal text "true" over the machine's own
+   instruction file and relinquished its seed ownership (§19.4).
 3. Prefix and tools order by canonical key byte order; no Map iteration,
    filesystem order or adapter changes the composed ModelContext.
 4. `window/after` names a block on the first-parent path and
@@ -709,7 +729,10 @@ are not one shared execution abstraction.
    (§9.3/§13.3 — the standing prompt stands closest to the
    conversation: alphabetical order buried a spawned head's persona
    under fifteen thousand inherited characters and the head answered
-   as the manual), then the SURFACES region
+   as the manual), then the STORE region — every standing free key
+   with its nature, canonical order: the head's own memory index is
+   invisible state, and invisible state is stated where the model
+   looks (§9.1) — then the SURFACES region
    (§10.8), then the NOTICES region (§14.5), then Window messages oldest
    to newest ending with the prepared landings, then the turn brief
    (§10.14). Nothing else enters the composed messages; tools ride
@@ -752,9 +775,11 @@ are not one shared execution abstraction.
     changes a dead wire; an empty pass (§10.12) costs one such delay,
     and a second over the same unchanged window becomes ordinary input
     the next pass reads, carrying the one act that can change it;
-    `model_no_progress` skips the silent rung — an unchanged rerun
-    ends identically by construction — and lands as input from the
-    first strike. Every silent rung is silent toward the record only:
+    `model_no_progress` and `model_rejected` (the provider refused the
+    request itself — a deterministic 4xx, never the wire; the adapters'
+    one classifier tells the two apart by status) skip the silent rung
+    — an unchanged rerun ends identically by construction — and land
+    as input from the first strike. Every silent rung is silent toward the record only:
     the channel states each climb as a `retrying` state carrying the
     fault and the delay (§10.7), because a ladder only the log can see
     reads as a dead machine. The top rung is rest: after two landed
@@ -780,8 +805,11 @@ are not one shared execution abstraction.
     already formed, and may contradict its own announced words.)
 16. A provider adapter reconstructs each pass as the one assistant
     message the provider saw — text, call batch and carry together,
-    results following in call order. Berry BlockIds supply wire
-    correlation; provider-minted IDs stay transient adapter state.
+    results following in call order. The BlockId's digest hex supplies
+    wire correlation — providers cap and constrain the call-id field,
+    so the hash tag stays home and both correlation sides derive the
+    same id from the same block; provider-minted IDs stay transient
+    adapter state.
 17. The wire-to-record path transforms only in the adapter's own
     declared absorber set, and after the adapter the fold is a fold.
     One wire dialect is one shared codec; each provider adapter owns
@@ -1004,7 +1032,19 @@ tool_call, tool_result, custom block     -> not directly executable
 1. The operation selects the execution domain; MMI projects the pinned
    block into it. The same blob may be a program under `sys_spawn` and a
    standing prompt under `sys_run`; a block neither can project faults
-   instead of being coerced or rerouted.
+   instead of being coerced or rerouted. Where the domain is not
+   operation-selected — a user tool's implementation — THE BYTES DECIDE
+   the route (§3.7): a message routes by its projection (a lawful
+   program projection is the Computer's, content is the Model's, a
+   broken fence faults); a blob routes by its bytes — `#!` is a
+   program, any other UTF-8 text is content (a file-authored prompt is
+   a lawful prompt body, §21), an undecodable binary is the Computer's.
+   The one reader answers at the boundaries that hold bytes — dispatch
+   and composition; admission pins without routing (§14.4), and
+   recovery consults the sync half (a branched callee's existence IS
+   the Model road; an opaque blob without one settles `indeterminate`,
+   §11.13). A live blob-bodied prompt tool died `program_not_executable`
+   under the old container rule.
 2. A message program is one text part beginning `#!`, or one
    Markdown-fenced code block whose body begins `#!` with prose allowed
    around the single fence. The source is never rewritten — only the
@@ -1015,17 +1055,22 @@ tool_call, tool_result, custom block     -> not directly executable
    runners, and the adapter faults honestly on bytes it cannot execute.
 3. `sys_run` branch setup: a new Head branches at the creation site and
    inherits the StoreView through the first-parent chain. Machine
-   records internal `sys_store` pairs — `prefix/entry` to the pinned
-   entry, a
-   `prefix/head` note naming the new Head, its spawner and the
-   `sys_send` reply path, and `window/after` to the setup tip — so the
+   records internal `sys_store` pairs — THE MIRROR CLEAR first (a
+   branch never inherits a tool whose implementation is its own entry,
+   read by BODY: a spawned head that sees itself in its own tool table
+   calls itself, as a live run head did; the callee's invoked-name
+   clear, §14.11, is this law's special case), then `prefix/entry` to
+   the pinned entry, a
+   `prefix/head` note naming the new Head, its spawner, the
+   `sys_send` reply path and the ending law (§6.7: done means close,
+   the closure delivers your last word), and `window/after` to the
+   setup tip — so the
    entry is the standing prompt, both names are stated vocabulary at the
    point of use, and the creation site never enters Window. `input` is
    CONTENT: the first assignment as plain text, which the handler mints
    as the new Head's first queued user message — a task is prose and
-   needs no pre-materialized block; only a crisp address shape (a
-   digest string, a `{block}`/`{ref}` object) delivers an existing
-   block instead. Creation alone schedules
+   needs no pre-materialized block; only a digest string delivers an
+   existing block instead. Creation alone schedules
    nothing: a Head steps only for a debt (§10.13), and a just-created
    Head can owe only queued input, so an entry prompt without an
    assignment never improvises from an empty window. Its own later
@@ -1047,15 +1092,31 @@ type SystoolContract = Readonly<{
 }>
 
 type ToolEntry =
-  | Readonly<{ kind: "user"; descriptor: JsonValue; address: BlockAddress }>
+  | Readonly<{ kind: "user"; descriptor: JsonValue; block: BlockId }>
   | Readonly<{ kind: "sys"; contract: SystoolContract }>
 ```
 
 1. The `tools/*` key suffix is the ToolName through one canonical
    constructor; declaration and dispatch share that conversion and the
-   entry stores no second copy of the name. A user descriptor is a JSON
-   object without a top-level `name`; the `sys_*` namespace is reserved.
-   A descriptor is the Model-facing description and input schema plus
+   entry stores no second copy of the name. A user tool's entry names
+   ONE canonical descriptor block, minted at the write door: a JSON
+   object without a top-level `name`, whose `body` field holds the
+   RESOLVED implementation block — the door ran the value reader
+   (§8.2) over what the model sent (literal program or prompt text, a
+   digest, a standing key), so projection and dispatch read one shape
+   through one decoder, and the implementation is the descriptor
+   block's PARENT, so the descriptor's closure carries the whole tool.
+   A descriptor is TRANSPARENT TO EXECUTION and opaque to transfer —
+   the vector-table law: a jump goes through the vector, a move copies
+   it. The execution readings — `sys_run`, `sys_spawn` and a
+   descriptor's own `body` — dereference a descriptor to its body at
+   admission, one level, so running a tool's key runs its
+   implementation and "same implementation as tools/y" is one link;
+   the door mints no chained descriptor, and an imported chain refuses
+   (`descriptor_chained`) instead of running metadata as content.
+   Transfer — `sys_send`, `sys_stdin`, `sys_store`, `sys_load` — moves
+   the block itself. The `sys_*` namespace is reserved. A
+   descriptor is the Model-facing description and input schema plus
    launch-boundary declarations (`stream`, `mediaType`, `mediaTypeFrom`,
    `files`, `tree` — §11.7) — it selects no engine and grants nothing.
    A SystoolContract is the serializable same: description, input
@@ -1073,10 +1134,12 @@ type ToolEntry =
    entries — the projected table is the granted set minus the hidden,
    plus the declared user tools. No content — descriptor, blob or
    reserved key — mints Computer, storage or process authority.
-4. User-tool admission resolves the address once against the StepView,
-   pins it as the `implementation` target and derives its §13 route;
-   projection omits an ungranted route; dispatch consumes the pin and
-   rechecks authority. The declared schema answers a defective input
+4. User-tool admission pins the declared descriptor's `body` block as
+   the `implementation` target — and never routes: a blob's route is
+   its bytes' (§13.1) and bytes live beyond admission's sync boundary.
+   Projection omits an ungranted route; dispatch consumes the pin and
+   rechecks authority with the one reader.
+   The declared schema answers a defective input
    before any engine runs: an object input missing a declared-required
    field or mistyping a declared one settles inert with the field's
    own declared type and description (§14.10 grammar) — the machine
@@ -1084,18 +1147,21 @@ type ToolEntry =
    is silent: a non-object input is shorthand the implementation
    reads, an undeclared extra field and an unknown type name never
    block.
-5. Tool projection accepts two stored shapes: `descriptor + address` for
-   a user tool, or `value: true | false` on a granted systool — the
-   restated default and the hide. Anything else is omitted with a
-   structured fault included as a deterministic context notice — one
-   malformed optional projection never blocks Window or the remaining
-   tools. `value: null` stays the clear — back to the default. A
-   descriptor's input schema admits the §17 Priors readings at the
-   write and only the canonical form is stored; what no reading
-   disambiguates refuses at the write naming each defective path, and
-   an already-written schema beyond reading projects nothing but its
-   teaching notice — the provider never receives a schema the machine
-   cannot vouch for.
+5. Tool projection accepts two stored shapes: the canonical descriptor
+   block for a user tool, or a dial block holding `true | false` on a
+   granted systool — the restated default and the hide. Anything else
+   is omitted with a structured fault included as a deterministic
+   context notice — one malformed optional projection never blocks
+   Window or the remaining tools. `value: null` stays the clear — back
+   to the default. The write door admits three tool values: the dial
+   boolean, the descriptor object (its input schema through the §17
+   Priors readings — only the canonical form is minted; what no
+   reading disambiguates refuses naming each defective path), or a
+   LINK to a block that already decodes as a canonical descriptor —
+   adoption, the gesture the arrival listing and the store ack both
+   hand ready-made. An already-written schema beyond reading projects
+   nothing but its teaching notice — the provider never receives a
+   schema the machine cannot vouch for.
 6. Admission resolves every contract input in the StepView. `targets`
    carries the exact complete shape — empty only for a contract pinning
    nothing; partial targets are forbidden. A decodable but inadmissible
@@ -1142,7 +1208,9 @@ type ToolEntry =
 11. Model callee: a temporary Head branches at the call block; the input
     lands as one `user` message with one JSON part. Internal pairs store
     the pinned implementation as `prefix/entry`, clear inherited
-    `prefix/*` and the invoked `tools/<name>`, and set `window/after`
+    `prefix/*` and every MIRROR tool — §13.3: a branch never inherits a
+    tool whose implementation is its own entry; the invoked name is the
+    special case and an alias twin clears with it — and set `window/after`
     past the setup — the implementation is the callee's complete
     standing prompt, while non-Prefix state and other tools remain for
     intentional nested calls. The first settled pass producing an
@@ -1196,12 +1264,12 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 
 | Systool | Operation | Exact field on success |
 |---|---|---|
-| `sys_store(key, value?)` | Store the focus or an inline value under a key | `store` |
-| `sys_load(key)` | Load a key's exact content into context and focus | `parts` |
-| `sys_run(address, input?, name?)` | Start a Model entry on a new Head | `head` |
-| `sys_spawn(address?, args?)` | Start a program in Computer | `process` |
-| `sys_send(to, address?)` | Enqueue a block on an open Head | `enqueued` |
-| `sys_stdin(process, address?)` | Write bytes to a process stdin | `written` |
+| `sys_store(key, value)` | Store content under a key | `store` |
+| `sys_load(key)` | Load a key's exact content into context | `parts` |
+| `sys_run(value, input?, name?)` | Start a Model entry on a new Head | `head` |
+| `sys_spawn(value, args?)` | Start a program in Computer | `process` |
+| `sys_send(to, value)` | Enqueue a block on an open Head | `enqueued` |
+| `sys_stdin(process, value)` | Write bytes to a process stdin | `written` |
 | `sys_close(head)` | Close a Head | `closed` |
 | `sys_stop(process)` | Stop a Computer process | `stopped` |
 
@@ -1209,28 +1277,29 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    ordered MessagePart list, `head`/`closed` HeadNames,
    `process`/`stopped` ProcessIds, `enqueued` an Enqueued value claiming
    no consumption, `written` the accepted byte count equal to the full
-   materialized length. A store update stays the one call/result pair of §8.6; an
+   materialized length. A store update stays the one call/result pair of §8.3; an
    `assistant` block beside it is content, never another copy of the
    operation.
-2. Every accepted BlockAddress resolves during admission into `targets`;
-   handlers and recovery consume the pins and never re-resolve. THE
-   FOCUS: the one deictic register every systool acts on — the block
-   last written or read. This pass's `assistant` message holds it; a
-   `sys_load` moves it to that load's target, in-batch (emission order
-   runs the register through the output) and across passes (the newest
-   write-or-read visible in the Window, never past the head's own
-   boundary). One rule for every content operand: `sys_store`,
-   `sys_send`, `sys_stdin`, `sys_spawn`, `sys_run`, a `tools/*`
-   declaration, a content-less `prefix/*` or `window/after` store.
-   Wiring blind is thereby unrepresentable: what a systool acts on was
-   either written or read, so it stands in the Window where the model
-   sees it — and the ack states its nature (§17 Priors 1). A model
-   saying "this" means its situation, not a Step boundary it cannot
-   see: two live passes burned on that mismatch and the third detoured
-   into the workspace. With nothing written or read the refusal is
-   `focus_empty`, teaching both acts. The one-shot script a model
-   wants to run is the `#!` message it just wrote, so no shell and no
-   fabricated address is ever needed.
+2. One rule for every content operand — `sys_store`'s value, a
+   descriptor's `body`, `sys_run`, `sys_spawn`, `sys_send`,
+   `sys_stdin`, a `prefix/*` or `window/after` store: THE VALUE READER
+   (§8.2). The parameter carries the content itself, a digest, or a
+   standing key; admission resolves it into `targets`; handlers and
+   recovery consume the pins and never re-resolve. `sys_run` and
+   `sys_spawn` dereference a canonical descriptor to its body (§14.1)
+   — running a tool's key runs its implementation, sending it sends
+   the tool. There is no
+   implicit operand: content-in-arguments is the channel every
+   tool-calling model is trained on, and the machine reads that prior
+   instead of fighting it — the deictic register it once maintained
+   ate live passes on "the block you last wrote" and died. Wiring
+   blind is unrepresentable a stronger way: what a call acts on is
+   exactly what its parameter said — minted verbatim or linked by
+   name — and the ack states the resolved target's nature (§17
+   Priors 1). An absent parameter refuses `value_missing`, teaching
+   the three readings. The one-shot script a model wants to run is the
+   `#!` text it puts in `value`, so no shell and no fabricated address
+   is ever needed.
 3. `sys_load` returns exactly one pinned `block` part, preserving the ID
    and never copying the payload. It accepts no HeadName, walks no
    trajectory, applies no Window, StoreView or process-stream policy.
@@ -1244,7 +1313,8 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 6. `sys_stdin` writes data and never signals EOF — shutdown is the one
    lifecycle operation, not a second pipe control. Bytes that may have
    crossed the boundary settle `indeterminate`, never partial success.
-7. `sys_close`: success means the closure committed (§6.7).
+7. `sys_close`: success means the closure committed, the link delivery
+   riding in the same commit (§6.7).
 8. `sys_stop` requires an active ProcessId and runs the stop sequence
    (§11.4); success commits only after the `exit` block and its delivery
    are durable; recovery may settle an unfinished stop from that exit
@@ -1279,7 +1349,7 @@ needs it. The contract is fixed here so that day changes a grant, never
 a design.
 
 ```text
-sys_sign(key?: string, signer?: string)
+sys_sign(value: string, signer?: string)
   -> exact success field `signature`
 ```
 
@@ -1295,11 +1365,11 @@ sys_sign(key?: string, signer?: string)
    scheme — signs the materialized bytes of a pinned blob under that
    scheme; a non-blob target under such a key faults at admission,
    never coerced.
-3. The signed content follows the one content-operand rule (§15.2): the
-   block under `key`, else the focus — resolved at admission into
-   `targets.block`. What
-   was signed is therefore pinned forever, and the signed block
-   attaches as a parent of the result by graph law.
+3. The signed content follows the one content-operand rule (§15.2):
+   `value` through the value reader (§8.2) — resolved at admission
+   into `targets.block`. What was signed is therefore pinned forever,
+   and the signed block attaches as a parent of the result by graph
+   law.
 4. The success field is the one canonical signature value
    `{ over, alg, key, sig }`: `over` must equal the pin, `key` is the
    public part, and settlement verifies the signature before commit —
@@ -1323,9 +1393,10 @@ are its own.
    project prefix, tools, config and Window including prepared inputs →
    compose neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving
-   targets in emission order → after blob durability, one commit of
-   descriptors, prepared `user`, `assistant` and `tool_call` blocks that
-   dequeues the captured prefix and advances the Head → execute barriers
+   targets in emission order (the value readers minting their literal
+   content blocks) → after blob durability, one commit of descriptors,
+   prepared `user`, `assistant`, minted content and `tool_call` blocks
+   that dequeues the captured prefix and advances the Head → execute barriers
    and fan out batches under the Step signal → commit results in
    emission order and advance → if the Head is open, schedule the
    continuation for committed results or a remaining queue tail.
@@ -1411,37 +1482,34 @@ the environment, not defects to instruct away.
 1. Every model-authored input has a total charitable reader over the
    shapes those priors produce: admission reads the natural shapes,
    stores only the canonical record, and the ack states the canonical
-   reading — the canon is taught by success, not fault. An
-   address-resolving ack also states the resolved target's NATURE
-   (role, type, leading text) as evidence beside the success field,
-   never inside the canonical record: a model named the user's own
-   message as its program and the bare name-and-digest ok let the
-   wrong wiring stand six passes. Provider wire
-   normalization (§10.17) is the same law at the provider boundary.
+   reading — the canon is taught by success, not fault. The value
+   reader (§8.2) IS this law made structural: content-in-arguments is
+   the channel every tool-calling model is trained on, and the machine
+   reads it instead of rejecting it — a live gpt-4.1 put its prompt in
+   the parameter, the correct prior, and the old machine refused it. A
+   resolving ack also states the resolved target's NATURE (role, type,
+   leading text) as evidence beside the success field, never inside
+   the canonical record: a model named the user's own message as its
+   program and the bare name-and-digest ok let the wrong wiring stand
+   six passes. Provider wire normalization (§10.17) is the same law at
+   the provider boundary.
 2. Each charitable reading is an enumerated law pinned by a transcript
-   witness, never an ad-hoc guess: a value-embedded address on a
-   block-demanding store key lifts to the pin; an `{address: …}` husk around a
-   BlockAddress unwraps; a bare 64-hex digest restores its `sha256:`
-   tag; a bare name reads as `{ ref }` — a digest and a path name
-   cannot collide, so the plain string is the simplest lawful address;
-   a descriptor `name` equal to the derived ToolName drops (a
-   differing one refuses); sibling fields folded into an `address` object
-   unfold to their canonical place, an outer copy winning; a
-   descriptor carrying its address INSIDE (`value: { …, address }`)
-   reads to the canonical sibling shape — a descriptor has no lawful
-   `address` field, an outer copy winning;
-   in a descriptor's input schema, a `required` that is not an array
-   reads as the array of its string values (a bare string wraps) and a
-   boolean position spelled `"true"`/`"false"` reads as the boolean —
-   at the write and again at projection, so an already-written
-   descriptor heals by reading alone; a JSON-encoded address inside a
-   string husk IS the address — a ref name can never begin a JSON
-   document, so the readings cannot collide; a JSON-encoded object
-   inside a string husk, on a store key whose contract demands an
-   object (`tools/*`, `model/config`), IS that object — a constrained
-   emitter stringified a whole descriptor and the write refused three
-   identical times while the model hunted its own serializer; a plain
-   string stays itself and an inert key never reinterprets.
+   witness, never an ad-hoc guess: a bare 64-hex digest restores its
+   `sha256:` tag; a `{ key }` or `{ block }` one-field husk unwraps —
+   a digest and a path name cannot collide, so the plain string is the
+   simplest lawful spelling of each; a descriptor `name` equal to the
+   derived ToolName drops (a differing one refuses); in a descriptor's
+   input schema, a `required` that is not an array reads as the array
+   of its string values (a bare string wraps) and a boolean position
+   spelled `"true"`/`"false"` reads as the boolean — at the write and
+   again at projection, so an already-written descriptor heals by
+   reading alone; a JSON-encoded object inside a string husk, on a
+   store key whose contract demands an object (`tools/*`,
+   `model/config`), IS that object — a constrained emitter stringified
+   a whole descriptor and the write refused three identical times
+   while the model hunted its own serializer; a plain string stays
+   itself and a free key never reinterprets — under the value reader
+   it is a literal, minted verbatim.
 3. What no enumerated reading disambiguates is refused, and the refusal
    teaches a mend computed from the observed shape — an unconditional
    mend text teaches the wrong act on most firings. The refusal answers
@@ -1610,26 +1678,28 @@ views — cacheable, never edited.
 
 Constructions from the waist alone — proofs, not features.
 
-**Tool** — emit implementation; `sys_store("tools/search", descriptor)`
-wires the focus. Re-store the key to update or redescribe, null to
-remove.
+**Tool** — one `sys_store("tools/search", { description, input,
+body })`: `body` carries the implementation — text, digest or key.
+Re-store the key to update or redescribe, null to remove.
 
-**Prompt execution** — emit standing prompt; `sys_run(name, input)`
-runs the focus. A file-authored prompt imports as a blob and runs by
-its key — its UTF-8 text is the standing prompt.
+**Prompt execution** — `sys_run(value, input)`: the standing prompt in
+`value` — its text, or a stored one by key. A file-authored prompt
+imports as a blob and runs by its key — its UTF-8 text is the standing
+prompt.
 
-**Process or daemon** — emit `#!` program; `sys_spawn(args)` runs the
-focus, or a stored program by key; `sys_stdin` feeds it; ordered
-process blocks land on the
-launching Head; a program touches files and devices, but those locations
-never enter Berry's addressing model.
+**Process or daemon** — `sys_spawn(value, args)`: the `#!` program in
+`value` — text, digest or key; `sys_stdin` feeds it; ordered process
+blocks land on the launching Head; a program touches files and
+devices, but those locations never enter Berry's addressing model.
 
-**Prefix segment** — emit context; `sys_store("prefix/task")` wires
-the focus. The entry is the segment; no Segment class.
+**Prefix segment** — `sys_store("prefix/task", value)`: the standing
+text, or a link to the block that holds it. The entry is the segment;
+no Segment class.
 
-**Compaction** — emit summary; store `prefix/memory` and
-`window/after` — both take the focus. The boundary removes covered
-history; the summary enters once through Prefix. Policy and timing stay above the core.
+**Compaction** — emit summary; store `prefix/memory` with its text and
+`window/after` with the summary block's id. The boundary removes
+covered history; the summary enters once through Prefix. Policy and
+timing stay above the core.
 
 **Agent** — an entry message plus the inherited store plus a named
 Head plus future input (§13.3). **Multi-agent** — several such Heads;
