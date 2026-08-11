@@ -3,8 +3,8 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, HeadsPage, JsonValue, Notice, RecordPage, SendInput, UploadAnswer } from "../../server/wire"
-export type { Activity, ActivityState, BlockView, Fault, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, UploadAnswer } from "../../server/wire"
+import type { Activity, BlockEnvelopeView, HeadsPage, JsonValue, Notice, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
+export type { Activity, ActivityState, BlockEnvelopeView, BlockView, Fault, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
 
 export const isObject = (value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -45,6 +45,17 @@ export class BerryApi {
   /** GET /heads — every head the machine holds, in canonical name order. */
   heads(): Promise<HeadsPage> {
     return this.json("/heads")
+  }
+
+  /** §8.4: the head's folded StoreView — the machine's ONE fold served
+   * whole, so the glass never re-folds the chain. */
+  store(head: string): Promise<StorePage> {
+    return this.json(`/store?head=${encodeURIComponent(head)}`)
+  }
+
+  /** GET /block — one stored envelope, parents included. */
+  block(id: string): Promise<BlockEnvelopeView> {
+    return this.json(`/block?block=${encodeURIComponent(id)}`)
   }
 
   /** One send: text, attachments or both — the door composes the message
@@ -117,6 +128,12 @@ export class BerryApi {
    * the report prelude riding injected; /bytes stays verbatim. */
   screenUrl(block: string): string {
     return `${this.serverUrl}/screen?block=${encodeURIComponent(block)}`
+  }
+
+  /** §11.10: a tree manifest as one origin — relative paths inside a
+   * page resolve against the manifest id. */
+  treeUrl(manifest: string, path: string): string {
+    return `${this.serverUrl}/tree/${encodeURIComponent(manifest)}/${path}`
   }
 
   /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */

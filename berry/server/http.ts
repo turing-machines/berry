@@ -11,14 +11,15 @@ import { BLOB_TYPE, blockEnvelope, MESSAGE_TYPE } from "../core/block.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
-import { foldStoreView } from "../core/store.ts"
+import { foldStoreView, inCanonicalKeyOrder } from "../core/store.ts"
+import { decodeTree } from "../core/tree.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
-import type { Activity, BlockView, ClosureAnswer, HeadEntry, HeadsPage, Notice, RecordPage, SendAnswer, UploadAnswer } from "./wire.ts"
+import type { Activity, BlockView, ClosureAnswer, HeadEntry, HeadsPage, Notice, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
 
 /**
  * The HTTP surface — transport only (§11.14): parse bytes and JSON, call
@@ -346,6 +347,66 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     res.writeHead(200, { "content-type": record.mediaType, "cache-control": "no-cache" })
     res.end(page)
     return
+  }
+
+  // §11.10/§12: a tree manifest served as ONE ORIGIN — relative paths
+  // inside a page resolve against the manifest id, so a multi-file
+  // screen holds together without a server. The one tree reader
+  // decodes; html rides the §12.2 prelude (the frame's projection),
+  // every other file serves verbatim — a manifest is immutable, so a
+  // path's bytes never change under one address.
+  if (req.method === "GET" && url.pathname.startsWith("/tree/")) {
+    const rest = url.pathname.slice("/tree/".length)
+    const cut = rest.indexOf("/")
+    const id = readBlockId(decodeURIComponent(cut === -1 ? rest : rest.slice(0, cut)))
+    const path = cut === -1 ? "" : decodeURIComponent(rest.slice(cut + 1))
+    if (id === undefined || path.length === 0) {
+      return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "/tree/<manifest id>/<path>" } } })
+    }
+    const at = await deps.records.snapshot()
+    const manifest = at.block(id)
+    if (manifest === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
+    let entries
+    try {
+      entries = decodeTree(manifest.payload)
+    } catch (error) {
+      if (!isFault(error)) throw error
+      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+    }
+    const entry = entries.find((candidate) => candidate.path === path)
+    if (entry === undefined) {
+      return json(res, 404, { fault: { code: "tree_path_unknown", detail: { path, paths: entries.slice(0, 24).map((e) => e.path) } } })
+    }
+    const file = at.block(entry.block)
+    if (file === undefined || file.type !== BLOB_TYPE) {
+      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: entry.block, observed: file?.type ?? "missing", mend: "a tree serves blob files only" } } })
+    }
+    const record = decodeBlobRecord(file.payload)
+    const bytes = await deps.blobs.get(record.blob)
+    if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
+    if (record.mediaType === "text/html" || record.mediaType.startsWith("text/html;")) {
+      res.writeHead(200, { "content-type": record.mediaType, "cache-control": "no-cache" })
+      res.end(injectPrelude(Buffer.from(bytes).toString("utf8")))
+      return
+    }
+    res.writeHead(200, { "content-type": record.mediaType, "cache-control": "public, max-age=31536000, immutable", "content-length": bytes.byteLength })
+    res.end(Buffer.from(bytes))
+    return
+  }
+
+  // §8.4/§10.6: the head's folded StoreView served whole — identities
+  // only, the machine's ONE fold, so no surface ever re-folds the
+  // chain and two folds can never disagree.
+  if (route === "GET /store") {
+    const named = readHeadName(url.searchParams.get("head") ?? (ROOT_HEAD as string))
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    const at = await deps.records.snapshot()
+    const state = at.head(named.head)
+    if (state === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
+    const view = foldStoreView((id: BlockId) => at.block(id), state.tip)
+    const entries = inCanonicalKeyOrder(view).map((entry) => ({ key: entry.key as string, block: entry.block as string }))
+    const page: StorePage = { head: named.head, entries }
+    return json(res, 200, page as unknown as JsonValue)
   }
 
   // §10.6/§5.6: byte egress — an addressed closure as its bundle bytes.

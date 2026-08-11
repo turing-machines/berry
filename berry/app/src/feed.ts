@@ -26,10 +26,11 @@ export type FeedItem =
    * where the spawn happened, chronological in the spawner's feed, and
    * the surface it opens is the same one component every head uses. */
   | Readonly<{ kind: "head"; id: string; head: string }>
-  /** §12.4: showing is landing — a text/html blob minted on the visible
-   * chain renders live at its place; `block` is the descriptor the
-   * frame loads and acts against, `name` the path the bytes wore. */
-  | Readonly<{ kind: "screen"; id: string; block: string; name: string }>
+  /** §12.4: showing is landing — html minted on the visible chain
+   * renders live at its place; `block` is what the frame loads and acts
+   * against (a blob descriptor, or a §11.10 manifest when `tree`),
+   * `name` the path the bytes wore. */
+  | Readonly<{ kind: "screen"; id: string; block: string; name: string; tree?: true }>
 
 const CLIP = 600
 /** The record is the truth: a card carries its FULL text and the view
@@ -213,16 +214,29 @@ const screensOf = (
   referenced: RecordPage["referenced"],
 ): readonly Extract<FeedItem, { kind: "screen" }>[] => {
   if (payload["status"] !== "ok") return []
-  const files = payload["files"]
-  if (!isObject(files)) return []
   const screens: Extract<FeedItem, { kind: "screen" }>[] = []
-  for (const [path, id] of Object.entries(files)) {
-    if (typeof id !== "string") continue
-    const target = referenced[id]
-    if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
-    const mediaType = target.payload["mediaType"]
-    if (typeof mediaType !== "string" || !isScreenType(mediaType)) continue
-    screens.push({ kind: "screen", id: `${resultId}·${path}`, block: id, name: path })
+  const files = payload["files"]
+  if (isObject(files)) {
+    for (const [path, id] of Object.entries(files)) {
+      if (typeof id !== "string") continue
+      const target = referenced[id]
+      if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
+      const mediaType = target.payload["mediaType"]
+      if (typeof mediaType !== "string" || !isScreenType(mediaType)) continue
+      screens.push({ kind: "screen", id: `${resultId}·${path}`, block: id, name: path })
+    }
+  }
+  // §11.10/§12.4: a tree-framed result whose manifest holds index.html
+  // is a multi-file screen — one address, relative paths resolving.
+  const tree = payload["tree"]
+  if (typeof tree === "string") {
+    const manifest = referenced[tree]
+    const parts = manifest !== undefined && manifest.type === BLOCK_MESSAGE && isObject(manifest.payload) ? manifest.payload["parts"] : undefined
+    const first = Array.isArray(parts) ? parts[0] : undefined
+    const map = isObject(first) && first["kind"] === "json" && isObject(first["value"]) ? first["value"] : undefined
+    if (map !== undefined && typeof map["index.html"] === "number") {
+      screens.push({ kind: "screen", id: `${resultId}·tree`, block: tree, name: "index.html", tree: true })
+    }
   }
   return screens
 }

@@ -892,7 +892,14 @@ map faults to statuses. The door list is law, not accretion.
    bytes under its declared media type — immutable-cacheable,
    Range-seekable, wearing the provenance name; `GET /screen` serves
    the same html projected with the §12.2 report prelude — the frame's
-   door, never a second byte truth; `GET /closure` serves a
+   door, never a second byte truth; `GET /tree` serves a §11.10
+   manifest as ONE ORIGIN — `/tree/<manifest>/<path>` resolves through
+   the one tree reader, html riding the same prelude, other files
+   verbatim-immutable, so a page's relative references hold together
+   without a server; `GET /store` serves one Head's folded StoreView —
+   identities in canonical key order, the machine's one fold (§8.4),
+   so no surface ever re-folds the chain and two folds can never
+   disagree; `GET /closure` serves a
    bundle (§5.6); `GET /heads` lists HeadStates; `GET /activity`
    answers one Head's register; `GET /events` streams every notice as
    SSE — each derived from a register write (§10.7), never a second

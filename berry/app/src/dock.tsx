@@ -2,8 +2,9 @@ import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useMemo, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
-import { BerryApi, type HeadEntry } from "./api"
+import { BerryApi, type HeadEntry, type StoreEntryView } from "./api"
 import { HeadSurface } from "./head-surface"
+import { ScreenFrame } from "./screen"
 
 /**
  * The dock's first resident: heads. With nothing docked it lists every
@@ -78,7 +79,87 @@ const HeadList = ({ serverUrl, onToggleHead }: { serverUrl: string; onToggleHead
           </Pressable>
         ))
       )}
+      <NamedScreens serverUrl={serverUrl} />
     </ScrollView>
+  )
+}
+
+/**
+ * §12.4: named screens — `screen/*` store keys. What a name shows
+ * follows the fold: each poll re-reads the machine's ONE fold
+ * (GET /store), so a re-stored key swaps the open frame in place. The
+ * feed shows landings where they landed; a NAME shows its current face
+ * here, the dock being the standing home. Main's store for now — the
+ * head the shell mounts.
+ */
+const NamedScreens = ({ serverUrl }: { serverUrl: string }) => {
+  const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
+  const [named, setNamed] = useState<readonly StoreEntryView[]>([])
+  const [openKey, setOpenKey] = useState<string>()
+  const [frame, setFrame] = useState<Readonly<{ block: string; uri: string }>>()
+
+  useEffect(() => {
+    let alive = true
+    const read = async (): Promise<void> => {
+      try {
+        const page = await api.store("main")
+        if (alive) setNamed(page.entries.filter((entry) => entry.key.startsWith("screen/")))
+      } catch {
+        // the next tick re-asks; the machine stays the truth
+      }
+    }
+    void read()
+    const timer = setInterval(() => void read(), HEADS_POLL_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [api])
+
+  const current = openKey === undefined ? undefined : named.find((entry) => entry.key === openKey)
+  const currentBlock = current?.block
+
+  // The name's target decides the frame road: a blob descriptor loads
+  // through the frame door, a §11.10 manifest from its tree origin.
+  useEffect(() => {
+    if (currentBlock === undefined) {
+      setFrame(undefined)
+      return
+    }
+    let alive = true
+    void (async () => {
+      try {
+        const envelope = await api.block(currentBlock)
+        if (!alive) return
+        setFrame({ block: currentBlock, uri: envelope.type === "blob" ? api.screenUrl(currentBlock) : api.treeUrl(currentBlock, "index.html") })
+      } catch {
+        if (alive) setFrame(undefined)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [api, currentBlock])
+
+  if (named.length === 0) return null
+  return (
+    <View style={styles.screens}>
+      <Text style={styles.screensTitle}>SCREENS</Text>
+      {named.map((entry) => (
+        <View key={entry.key}>
+          <Pressable style={styles.headRow} onPress={() => setOpenKey((open) => (open === entry.key ? undefined : entry.key))}>
+            <Ionicons name="globe-outline" size={15} color={openKey === entry.key ? "#1d6ef2" : "#8a8f99"} />
+            <Text style={styles.headName} numberOfLines={1}>
+              {entry.key.slice("screen/".length)}
+            </Text>
+            <Ionicons name={openKey === entry.key ? "chevron-up-outline" : "chevron-down-outline"} size={14} color="#8a8f99" />
+          </Pressable>
+          {openKey === entry.key && frame !== undefined && frame.block === entry.block && (
+            <ScreenFrame uri={frame.uri} title={entry.key} onReport={(report) => void api.act("main", entry.block, report).catch(() => {})} />
+          )}
+        </View>
+      ))}
+    </View>
   )
 }
 
@@ -97,6 +178,8 @@ const styles = StyleSheet.create({
   backText: { fontSize: 12, color: "#5b6270" },
   list: { padding: 10, gap: 6 },
   hint: { color: "#8a8f99", fontSize: 13, textAlign: "center", paddingVertical: 24 },
+  screens: { gap: 6, paddingTop: 10 },
+  screensTitle: { fontSize: 11, fontWeight: "600", color: "#7d8595", letterSpacing: 1, paddingHorizontal: 2 },
   headRow: {
     flexDirection: "row",
     alignItems: "center",

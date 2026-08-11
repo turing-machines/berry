@@ -148,8 +148,10 @@ export const HeadSurface = ({
               }
               // §12.4: showing is landing — the frame stands where the
               // result settled; its reports return to this head (§12.2).
+              // A tree screen loads from its manifest origin (§11.10).
               if (item.kind === "screen") {
-                return <ScreenFrame key={item.id} uri={screenUrl(item.block)} title={item.name} onReport={(report) => void berry.act(item.block, report)} />
+                const uri = item.tree === true ? berry.treeUrl(item.block, item.name) : screenUrl(item.block)
+                return <ScreenFrame key={item.id} uri={uri} title={item.name} onReport={(report) => void berry.act(item.block, report)} />
               }
               return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(closureUrl([item.id]))} />
             })}

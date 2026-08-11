@@ -4,6 +4,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import { decodeBundle, encodeBundle } from "../../core/bundle.ts"
+import { mintTree } from "../../core/tree.ts"
 import { headNameFrom } from "../../core/names.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
@@ -202,6 +203,80 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
       body: JSON.stringify({ screen: screen.id, event: { a: 1 }, fault: { b: 2 } }),
     })
     assert.equal(both.status, 400) // exactly one of event and fault rides an act
+  } finally {
+    await http.close()
+  }
+})
+
+test("§11.10 GET /tree serves a manifest as one origin — html rides the prelude, assets verbatim, a missing path names the paths", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const htmlRaw = new TextEncoder().encode('<!DOCTYPE html><html><body><img src="./pic.png"></body></html>')
+  const htmlDescriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(htmlRaw), mediaType: "text/html", size: htmlRaw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const pngRaw = new Uint8Array([137, 80, 78, 71])
+  const pngDescriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(pngRaw), mediaType: "image/png", size: pngRaw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const manifest = mintTree([
+    { path: "index.html", block: htmlDescriptor.id },
+    { path: "pic.png", block: pngDescriptor.id },
+  ])
+  await records.commit({ blocks: [htmlDescriptor, pngDescriptor, manifest], headChanges: [Head.create(main, manifest.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    // the page loads from the manifest origin, prelude riding, so its
+    // relative ./pic.png resolves against /tree/<manifest>/
+    const page = await fetch(`http://127.0.0.1:${http.port}/tree/${manifest.id}/index.html`)
+    assert.equal(page.status, 200)
+    assert.equal((page.headers.get("content-type") ?? "").split(";")[0], "text/html")
+    const body = await page.text()
+    assert.ok(body.startsWith("<!DOCTYPE html>"))
+    assert.ok(body.includes("securitypolicyviolation")) // the §12.2 prelude rides tree html too
+    assert.ok(body.includes("./pic.png"))
+
+    const asset = await fetch(`http://127.0.0.1:${http.port}/tree/${manifest.id}/pic.png`)
+    assert.equal(asset.status, 200)
+    assert.equal(asset.headers.get("content-type"), "image/png")
+    assert.ok((asset.headers.get("cache-control") ?? "").includes("immutable")) // a manifest is immutable, the path's bytes never change
+    assert.deepEqual(new Uint8Array(await asset.arrayBuffer()), pngRaw)
+
+    const missing = await fetch(`http://127.0.0.1:${http.port}/tree/${manifest.id}/style.css`)
+    assert.equal(missing.status, 404)
+    const fault = (await missing.json()) as JsonValue
+    assert.ok(JSON.stringify(fault).includes("index.html")) // the refusal names the paths that DO stand
+  } finally {
+    await http.close()
+  }
+})
+
+test("§8.4 GET /store serves the head's folded view — identities in canonical key order, the machine's one fold", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const face = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "text", text: "the standing face" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const pair = machineStorePair(face.id, "test", { key: "screen/main", value: face.id }, { value: face.id }, { key: "screen/main", block: face.id })
+  await records.commit({ blocks: [face, pair.call, pair.result], headChanges: [Head.create(main, pair.tip)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const page = (await (await fetch(`http://127.0.0.1:${http.port}/store?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(page) && Array.isArray(page["entries"]))
+    const entries = page["entries"] as readonly JsonValue[]
+    const named = entries.find((entry) => isJsonObject(entry) && entry["key"] === "screen/main")
+    assert.ok(isJsonObject(named) && named["block"] === face.id) // identities only — the fold's own answer
   } finally {
     await http.close()
   }

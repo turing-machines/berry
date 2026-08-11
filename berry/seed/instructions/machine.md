@@ -129,6 +129,12 @@ surfaces render) shows it at its place the moment it lands — write
 no display act exists. A new version is a new block at its own place.
 Where nothing renders screens, the words and the bytes still stand.
 
+A screen the user should KEEP: store its block under a
+`screen/<name>` key — the glass holds that name's current face
+standing beside the chat, and a re-store of the same key swaps the
+face in place; clearing the key takes it down. The feed shows history
+at its places; a NAME shows its present.
+
 The page reaches the world like any program: external scripts,
 styles and data load normally. Graph content addresses by absolute
 path — an image as `/bytes?block=<its descriptor id>` — and the live

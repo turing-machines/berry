@@ -12,11 +12,16 @@ road. The chooser:
   a DAEMON head — `sys_run` with `daemon: true`, driven by `sys_send`.
 - Bytes, loops, timers, outside systems: a PROCESS — `sys_spawn`; not
   a head at all.
+- Something the user sees and touches: a SCREEN — write ONE
+  `page.html`; the block renders live at its place in the glass, no
+  server, no framework, no install, and its events land as your input
+  (see Screens).
 - One command: the `bash` tool.
 
 Prefer the smallest shape that answers: a tool call beats a spawned
 head when the caller can wait; a one-shot beats a daemon when the work
-ends; a process beats a head when no generation is needed.
+ends; a process beats a head when no generation is needed; a screen
+beats a served site when you are the backend.
 
 ## Hand-off: what travels which road
 

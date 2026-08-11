@@ -63,6 +63,12 @@ export type RecordPage = Readonly<{
 export type HeadEntry = Readonly<{ name: string; tip: string; epoch: number; status: string; queued: number }>
 export type HeadsPage = Readonly<{ heads: readonly HeadEntry[] }>
 
+/** GET /store — the head's folded StoreView (§8.4), identities only:
+ * the machine's ONE fold served whole, canonical key order, so no
+ * surface re-folds the chain. */
+export type StoreEntryView = Readonly<{ key: string; block: string }>
+export type StorePage = Readonly<{ head: string; entries: readonly StoreEntryView[] }>
+
 /** §10.7: the activity phases the register speaks. */
 export type ActivityPhase = "generating" | "reasoning" | "tool" | "retrying" | "idle"
 
