@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
@@ -281,6 +282,47 @@ test("§10.9 GET /processes serves the head's live registry — what the model's
     assert.ok(JSON.stringify(await empty.json()).includes('"main"'))
     const unknown = await fetch(`http://127.0.0.1:${http.port}/processes?head=ghost`)
     assert.equal(unknown.status, 404)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§12 the doors teaching states the true envelopes — machine.md's shapes never drift from the live answers", async () => {
+  // A live page guessed the door envelopes — Object.entries over
+  // /heads drew the one `heads` field as a head named "heads", and
+  // nothing threw, so no fault ever landed: silent garbage. The
+  // vocabulary now stands at the point of use, and this witness pins
+  // every taught envelope to the doors' own answers.
+  const teaching = await readFile(new URL("../../seed/instructions/machine.md", import.meta.url), "utf8")
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    for (const door of ["/heads", "/record?head=main", "/activity?head=main", "/processes?head=main", "/store?head=main"]) {
+      const answer = (await (await fetch(`http://127.0.0.1:${http.port}${door}`)).json()) as JsonValue
+      assert.ok(isJsonObject(answer))
+      for (const key of Object.keys(answer)) {
+        assert.ok(teaching.includes(`"${key}"`), `door ${door} answers top-level "${key}" — the teaching must name it`)
+      }
+    }
+    // the entry shapes a page iterates — exactly where the live guess died
+    const heads = (await (await fetch(`http://127.0.0.1:${http.port}/heads`)).json()) as JsonValue
+    const entry = isJsonObject(heads) && Array.isArray(heads["heads"]) ? heads["heads"][0] : undefined
+    assert.ok(isJsonObject(entry))
+    for (const key of Object.keys(entry)) {
+      assert.ok(teaching.includes(`"${key}"`), `a head entry carries "${key}" — the teaching must name it`)
+    }
+    for (const kind of ["state", "delta", "settled", "fault"]) {
+      assert.ok(teaching.includes(`"${kind}"`), `a notice kind "${kind}" — the teaching must name it`)
+    }
   } finally {
     await http.close()
   }

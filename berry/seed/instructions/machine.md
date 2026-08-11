@@ -142,18 +142,29 @@ the name (a path is the bench's name, never the machine's).
 The page reaches the world like any program: external scripts,
 styles and data load normally. Graph content addresses by absolute
 path — an image as `/bytes?block=<its descriptor id>`. The machine's
-own state serves at read doors the page fetches same-origin:
-`/heads` (every head), `/record?head=<name>` (a head's visible
-trajectory), `/activity?head=<name>` (the live activity register),
-`/processes?head=<name>` (the head's live processes),
-`/store?head=<name>` (the folded store), `/events` (every notice as
-SSE — an EventSource keeps a page live), `/bytes?block=<id>` (any
-blob's bytes). A dashboard OF the machine is a page reading these
-doors — never a filesystem hunt: the record is not a directory, and
-the host's processes are not the machine's. Unsure of a door's
-answer shape? Read it once (`bash` can curl it) and build on the
-truth — a shape guessed into a page dies at runtime. A page that needs its
-own live backend is a program's site (`sys_spawn` a server), not a
+own state serves at read doors the page fetches same-origin, each
+answering exactly this envelope:
+
+- `/heads` → `{"heads": [{"name", "tip", "epoch", "status", "queued"}]}`
+- `/record?head=<name>` → `{"head", "status", "queued", "record":
+  [<block>], "referenced": {<id>: <block>}}` — the visible trajectory
+- `/activity?head=<name>` → `{"busy", "phase", "reasoningTokens",
+  "callTokens", "usage", "fault", "retryDelayMs", "text"}`
+- `/processes?head=<name>` → `{"head", "processes": ["<process id>"]}`
+  — identities only; the launch facts live in the record
+- `/store?head=<name>` → `{"head", "entries": [{"key", "block"}]}`
+- `/events` → SSE; each `data:` line is one notice `{"kind": "state" |
+  "delta" | "settled" | "fault", "head", ...}` — an EventSource keeps
+  a page live
+- `/bytes?block=<id>` → the blob's raw bytes
+
+An envelope is an object with NAMED fields, never a map to iterate.
+A dashboard OF the machine is a page reading these doors — never a
+filesystem hunt: the record is not a directory, and the host's
+processes are not the machine's. Unsure of a field's deeper shape?
+Read the door once (`bash` can curl it) and build on the truth — a
+shape guessed into a page dies at runtime. A page that needs its own
+live backend is a program's site (`sys_spawn` a server), not a
 screen.
 
 The page reports with `parent.postMessage(event)`: the report lands
