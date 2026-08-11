@@ -717,6 +717,37 @@ test("§6.7 the closure delivers along the link: a spawned head's self-close han
   )
 })
 
+test("§6.7 the last word is never a landing: a call-only closing pass delivers the head's report, not the nudge that asked", async () => {
+  // the live record: a driven worker's closing pass consumed "close now"
+  // and emitted only the sys_close call — parents[0] of the closing call
+  // was the landing of that very nudge, and the spawner, handed its own
+  // words back, hunted the filesystem for the report standing one block
+  // behind the pin
+  const { records, step, state, enqueueUser } = await rig(
+    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it" }), end],
+    [text("the standing report"), end],
+    [call(0, "sys_close", { head: "worker" }), end],
+  )
+  await enqueueUser("spawn and wait")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // the report pass — words alone, the worker sleeps
+  const worker = (await records.snapshot()).head(headNameFrom("worker"))
+  assert.ok(worker !== undefined)
+  const nudge = msg({ role: "user", parts: [{ kind: "text", text: "close now" }] })
+  await records.commit({ blocks: [nudge], headChanges: [new Head(worker).enqueue([nudge.id])] })
+  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // landing ← sys_close, no text
+  const at = await records.snapshot()
+  const queue = (await state()).inputQueue
+  assert.equal(queue.length, 1, "the death was delivered")
+  const evidence = decodeMessage(at.block(queue[0] as BlockId)!.payload)
+  assert.ok(evidence.role === "user" && evidence.parts[1]?.kind === "block")
+  const lastWord = decodeMessage(at.block(evidence.parts[1].block)!.payload)
+  assert.ok(
+    lastWord.role === "assistant" && lastWord.parts[0]?.kind === "text" && lastWord.parts[0].text === "the standing report",
+    "the pin walks past the closing pass's own landings to the head's own last block",
+  )
+})
+
 test("§6.7 a foreign close delivers too, and clearing prefix/head is unlink — the closure then tells nobody", async () => {
   const { records, step, state, enqueueUser } = await rig(
     [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "workers/a", input: "go" }), end],

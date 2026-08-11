@@ -42,7 +42,7 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
-import { calleeNameFor } from "./unfinished.ts"
+import { calleeNameFor, LANDING_OP } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
@@ -791,7 +791,7 @@ export class Step {
       const landing = BlockClass.create({
         type: MESSAGE_TYPE,
         payload: { role: "user", parts: [{ kind: "block", block: queued }] },
-        provenance: machineProvenance("landing"),
+        provenance: machineProvenance(LANDING_OP),
         parents: [chainTip, queued],
       })
       view.addBlock(landing)

@@ -210,7 +210,17 @@ type ProcessRecord =
 8. A merge is a Head advance whose block carries another trajectory's
    tip as an additional parent; that tip commits to its whole fragment
    through its own parents, and the other head is unchanged. Content
-   references are not merges, and `merge` is not a block type.
+   references are not merges, and `merge` is not a block type. The
+   word is reserved for the tip case — the §14.11 callee return is the
+   machine's one merge — while the landing (§7.3) is the same
+   two-parent shape generalized over an arbitrary addressed block: the
+   letter rides as the additional parent and its closure enters the
+   ancestry transitively, so merging a whole line is the special case
+   where the letter is its tip (a closure delivery's evidence, §6.7).
+   Merging never ends the sending line: a spawned head feeds its
+   spawner with every delivered send and dies only by close (§6.7);
+   the callee alone couples merge and close as one deliberate act
+   (§14.12 — a call returns once).
 
 ## 5 Store
 
@@ -396,7 +406,12 @@ type HeadState = Readonly<{
    closing Head whose standing `prefix/head` note names a spawner with
    an open Head enqueues one machine-composed evidence block on that
    spawner — the closed name plus the Head's LAST WORD, its tip as it
-   stood before the closing machinery, pinned and loadable — so a
+   stood before the closing machinery, pinned and loadable. A landing
+   is machinery, never the word: the pin walks past the closing pass's
+   own landings — a driven worker whose closing pass consumed "close
+   now" and emitted only the call once delivered the landing of that
+   very nudge while its report stood one block behind, and the spawner
+   hunted the filesystem for a result the closure held. So a
    spawned computation's death is never silent to its launcher,
    mirroring the delivered process terminal (§11.13). The note IS the
    link: clearing it is unlink; a note naming no spawner — a peer holds
@@ -425,10 +440,14 @@ interrupt(head: HeadName, cause?: BlockId)
 3. Landing: at the next settlement the captured queue prefix becomes
    chained first-parent `user` blocks in queue order, each holding one
    `block` part naming the transferred block and attaching it as an
-   additional parent unless already one. Machine provenance, `user`
-   role; the referenced block keeps its own provenance. No Delivery
-   type, no StoreView import; delivery metadata is its own block
-   before enqueue.
+   additional parent unless already one — the §4.8 merge shape over
+   the letter instead of a tip, so every landed delivery pulls the
+   letter's closure into the head's ancestry. The wrap wears machine
+   provenance with the one landing op the §6.7 last-word walk reads —
+   an envelope is never mistaken for the head's own word — and the
+   `user` role; the referenced block keeps its own provenance. No
+   Delivery type, no StoreView import; delivery metadata is its own
+   block before enqueue.
 4. Landing blocks are prepared before the provider call; only the
    settlement commit that appends them with the decoded output dequeues
    them and advances the Head. Provider failure, interruption or a crash

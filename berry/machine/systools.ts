@@ -310,10 +310,10 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
       throw fault("head_has_active_process", { head, mend: "stop the process first (sys_stop), then close" })
     }
     if (head === ownHead) {
-      // §6.7: the LAST WORD is the tip as it stood before the closing
-      // machinery — the closing call's own first parent; the note reads
-      // from the LIVE dispatch view (§14.11), so a same-output unlink
-      // counts.
+      // §6.7: the LAST WORD starts at the closing call's own first
+      // parent — the one delivery composer walks it past the pass's own
+      // landings, machinery never the word; the note reads from the
+      // LIVE dispatch view (§14.11), so a same-output unlink counts.
       const at = await records.snapshot()
       const lastWord = call.parents[0] as BlockId
       const delivery = closureDelivery(block, (name) => at.head(name), ownHead, lastWord, store())
