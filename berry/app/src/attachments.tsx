@@ -13,8 +13,12 @@ import {
   View,
 } from "react-native"
 
+import { CHIP_ICON, ObjectChip } from "./chip"
+import { DocView } from "./doc-view"
 import { isScreenType, type AttachmentView, type ClosureRootView } from "./feed"
+import { readingOf } from "./reading"
 import { ScreenFrame, type ScreenReport } from "./screen"
+import { color, font } from "./theme"
 
 /**
  * THE ONE attachment surface (§3.6): every place attachments appear — a
@@ -25,7 +29,16 @@ import { ScreenFrame, type ScreenReport } from "./screen"
  */
 
 export type GalleryEntry =
-  | Readonly<{ kind: "image" | "video" | "audio" | "file" | "screen"; key: string; name: string; meta: string; uri?: string; open?: string; block?: string }>
+  | Readonly<{
+      kind: "image" | "video" | "audio" | "file" | "screen"
+      key: string
+      name: string
+      meta: string
+      mediaType?: string
+      uri?: string
+      open?: string
+      block?: string
+    }>
   | Readonly<{
       kind: "closure"
       key: string
@@ -103,6 +116,7 @@ export const entriesOfViews = (
       key: `${view.block}-${at}`,
       name: view.name ?? view.mediaType,
       meta: `${formatSize(view.size)} · ${view.mediaType}`,
+      mediaType: view.mediaType,
       // §12: a screen's live uri is the frame door (report prelude
       // riding); its raw bytes stay one `open` away.
       uri: kind === "screen" && screenUrl !== undefined ? screenUrl(view.block) : bytesUrl(view.block),
@@ -110,6 +124,18 @@ export const entriesOfViews = (
       block: view.block,
     }
   })
+
+/** §12.4: a presentation row's entry — the named block opens live
+ * through the frame door, which decides its road. Built here beside
+ * the other entry builders, so no surface assembles the shape by hand. */
+export const entryOfPresentation = (name: string, block: string, screenUrl: (block: string) => string): GalleryEntry => ({
+  kind: "screen",
+  key: block,
+  name,
+  meta: "live",
+  uri: screenUrl(block),
+  block,
+})
 
 /** Staged and pending attachments → the same display entries, previews
  * riding as local object URLs until the record serves the bytes. */
@@ -129,17 +155,10 @@ export const entriesOfStaged = (staged: readonly StagedAttachment[]): readonly G
           key: entry.id,
           name: entry.name,
           meta: `${formatSize(entry.size)} · ${entry.mediaType}`,
+          mediaType: entry.mediaType,
           uri: entry.previewUrl,
         },
   )
-
-const TILE_ICON: Record<Exclude<GalleryEntry["kind"], "image">, keyof typeof Ionicons.glyphMap> = {
-  video: "play-circle",
-  audio: "musical-notes",
-  file: "document-text-outline",
-  closure: "cube-outline",
-  screen: "globe-outline",
-}
 
 /** One tile body — the same visual in the feed gallery, the composer
  * strip and the viewer fallback. An image that fails to load degrades to
@@ -152,7 +171,7 @@ const TileBody = ({ entry, large }: { entry: GalleryEntry; large: boolean }) => 
   if (entry.kind === "video") {
     return (
       <View style={[styles.tileFill, styles.tileVideo]}>
-        <Ionicons name="play-circle" size={large ? 44 : 30} color="#ffffff" />
+        <Ionicons name="play-circle" size={large ? 44 : 30} color={color.overlayInk} />
         {large && (
           <Text style={styles.tileVideoName} numberOfLines={1}>
             {entry.name}
@@ -161,10 +180,9 @@ const TileBody = ({ entry, large }: { entry: GalleryEntry; large: boolean }) => 
       </View>
     )
   }
-  const icon = entry.kind === "image" ? "image-outline" : TILE_ICON[entry.kind]
   return (
     <View style={[styles.tileFill, styles.tileDoc, entry.kind === "closure" && styles.tileClosure]}>
-      <Ionicons name={icon} size={large ? 30 : 24} color={entry.kind === "closure" ? "#5b4fc7" : "#5b6270"} />
+      <Ionicons name={CHIP_ICON[entry.kind]} size={large ? 30 : 24} color={entry.kind === "closure" ? color.bundle : color.inkSecondary} />
       <Text style={styles.tileDocName} numberOfLines={large ? 2 : 1}>
         {entry.name}
       </Text>
@@ -176,13 +194,39 @@ const TileBody = ({ entry, large }: { entry: GalleryEntry; large: boolean }) => 
 }
 
 /**
- * The gallery — one attachment stands alone, several pack into a compact
- * grid. The same component serves user and assistant bubbles and the
- * pending echo; tapping opens the viewer.
+ * The gallery — attachments with a face of their own (an image, a
+ * video) stand as tiles; a lone faceless one (a file, a screen, a
+ * bundle, audio) is an object chip of the one family; several pack
+ * into a compact grid. The same component serves user and assistant
+ * bubbles and the pending echo; tapping opens the viewer.
  */
 export const AttachmentGallery = ({ entries, onOpen }: { entries: readonly GalleryEntry[]; onOpen?: (index: number) => void }) => {
   if (entries.length === 0) return null
   const single = entries.length === 1
+  if (single) {
+    const entry = entries[0]!
+    // Audio listens best right where it stands: the lone audio chip IS
+    // an inline player (the voice-message grammar).
+    if (entry.kind === "audio" && entry.uri !== undefined && Platform.OS === "web") {
+      return (
+        <View style={styles.audioInline}>
+          <DomMedia tag="audio" uri={entry.uri} />
+        </View>
+      )
+    }
+    if (entry.kind !== "image" && entry.kind !== "video") {
+      return (
+        <ObjectChip
+          icon={CHIP_ICON[entry.kind]}
+          name={entry.name}
+          meta={entry.meta}
+          tint={entry.kind === "closure" ? "bundle" : entry.kind === "screen" ? "accent" : "plain"}
+          onPress={onOpen === undefined ? undefined : () => onOpen(0)}
+          accessibilityLabel={`Open ${entry.name}`}
+        />
+      )
+    }
+  }
   return (
     <View style={single ? styles.gallerySingle : styles.galleryGrid}>
       {entries.map((entry, at) => (
@@ -191,7 +235,7 @@ export const AttachmentGallery = ({ entries, onOpen }: { entries: readonly Galle
           accessibilityLabel={`Open ${entry.name}`}
           disabled={onOpen === undefined}
           onPress={() => onOpen?.(at)}
-          style={single ? (entry.kind === "image" || entry.kind === "video" ? styles.tileSingleMedia : styles.tileSingleDoc) : styles.tileGrid}
+          style={single ? styles.tileSingleMedia : styles.tileGrid}
         >
           <TileBody entry={entry} large={single} />
         </Pressable>
@@ -226,19 +270,19 @@ export const ComposerStrip = ({
             <TileBody entry={entries[at]!} large={false} />
             {item.status === "uploading" && (
               <View style={styles.stripOverlay}>
-                <ActivityIndicator size="small" color="#ffffff" />
+                <ActivityIndicator size="small" color={color.overlayInk} />
               </View>
             )}
             {item.status === "failed" && (
               <Pressable accessibilityLabel={`Retry uploading ${item.name}`} style={[styles.stripOverlay, styles.stripFailed]} onPress={() => onRetry(item.id)}>
-                <Ionicons name="refresh" size={16} color="#ffffff" />
+                <Ionicons name="refresh" size={16} color={color.overlayInk} />
                 <Text style={styles.stripFailedText} numberOfLines={2}>
                   {item.fault ?? "upload failed"}
                 </Text>
               </Pressable>
             )}
             <Pressable accessibilityLabel={`Remove ${item.name}`} style={styles.stripRemove} onPress={() => onRemove(item.id)} hitSlop={6}>
-              <Ionicons name="close" size={11} color="#ffffff" />
+              <Ionicons name="close" size={11} color={color.overlayInk} />
             </Pressable>
           </View>
         ))}
@@ -253,7 +297,7 @@ export const ComposerStrip = ({
 }
 
 /** Web renders real <video>/<audio>; other platforms open externally. */
-const DomMedia = ({ tag, uri }: { tag: "video" | "audio"; uri: string }) =>
+export const DomMedia = ({ tag, uri }: { tag: "video" | "audio"; uri: string }) =>
   createElement(tag, {
     src: uri,
     controls: true,
@@ -270,7 +314,7 @@ const openExternally = (url: string): void => {
 const ClosureDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "closure" }> }) => (
   <ScrollView style={styles.closureScroll} contentContainerStyle={styles.closureContent}>
     <View style={styles.closureHead}>
-      <Ionicons name="cube-outline" size={40} color="#8f86e8" />
+      <Ionicons name="cube-outline" size={40} color={color.bundleBright} />
       <Text style={styles.closureTitle}>Closure bundle</Text>
       <Text style={styles.closureMeta}>
         {entry.blocks} blocks{entry.present !== undefined ? ` · ${entry.present} already present` : ""} · landed inert on this trajectory
@@ -295,7 +339,7 @@ const ClosureDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "closur
     ))}
     {entry.exportUrl !== undefined && (
       <Pressable accessibilityLabel="Export bundle" style={styles.viewerButton} onPress={() => openExternally(entry.exportUrl!)}>
-        <Ionicons name="share-outline" size={16} color="#ffffff" />
+        <Ionicons name="share-outline" size={16} color={color.onAccent} />
         <Text style={styles.viewerButtonText}>Export bundle</Text>
       </Pressable>
     )}
@@ -304,14 +348,14 @@ const ClosureDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "closur
 
 const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | "video" | "audio" | "file" | "screen" }> }) => (
   <View style={styles.fileDetail}>
-    <Ionicons name={entry.kind === "image" ? "image-outline" : TILE_ICON[entry.kind]} size={52} color="#98a0ac" />
+    <Ionicons name={CHIP_ICON[entry.kind]} size={52} color={color.overlayMuted} />
     <Text style={styles.fileDetailName} numberOfLines={2}>
       {entry.name}
     </Text>
     <Text style={styles.fileDetailMeta}>{entry.meta}</Text>
     {entry.open !== undefined && (
       <Pressable accessibilityLabel={`Open ${entry.name}`} style={styles.viewerButton} onPress={() => openExternally(entry.open!)}>
-        <Ionicons name="open-outline" size={16} color="#ffffff" />
+        <Ionicons name="open-outline" size={16} color={color.onAccent} />
         <Text style={styles.viewerButtonText}>Open</Text>
       </Pressable>
     )}
@@ -321,6 +365,18 @@ const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | 
 const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?: (block: string, report: ScreenReport) => void }) => {
   const [broken, setBroken] = useState(false)
   if (entry.kind === "closure") return <ClosureDetail entry={entry} />
+  // Quick Look shows the CONTENT: a text-bearing file reads on a light
+  // page card right in the viewer, never as a bare icon.
+  if (entry.kind === "file" && entry.mediaType !== undefined && entry.open !== undefined && Platform.OS === "web") {
+    const reading = readingOf(entry.name, entry.mediaType)
+    if (reading !== undefined) {
+      return (
+        <View style={styles.viewerDoc}>
+          <DocView uri={entry.open} name={entry.name} reading={reading} />
+        </View>
+      )
+    }
+  }
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
     return <Image source={{ uri: entry.uri }} style={styles.viewerImage} resizeMode="contain" onError={() => setBroken(true)} accessibilityLabel={entry.name} />
   }
@@ -356,12 +412,15 @@ export const AttachmentViewer = ({
   onClose,
   onIndex,
   onScreenAct,
+  onOpenBeside,
 }: {
   entries: readonly GalleryEntry[]
   index: number
   onClose: () => void
   onIndex: (index: number) => void
   onScreenAct?: (block: string, report: ScreenReport) => void
+  /** Quick Look's second gesture: pin this entry as a standing pane. */
+  onOpenBeside?: (entry: GalleryEntry) => void
 }) => {
   useEffect(() => {
     const doc = (globalThis as { document?: Document }).document
@@ -389,13 +448,18 @@ export const AttachmentViewer = ({
               {entry.meta}
             </Text>
           </View>
+          {entry.kind !== "closure" && onOpenBeside !== undefined && (
+            <Pressable accessibilityLabel="Open beside" style={styles.viewerAction} onPress={() => onOpenBeside(entry)} hitSlop={6}>
+              <Ionicons name="albums-outline" size={20} color={color.overlayInk} />
+            </Pressable>
+          )}
           {entry.kind !== "closure" && entry.open !== undefined && (
             <Pressable accessibilityLabel="Download" style={styles.viewerAction} onPress={() => openExternally(entry.open!)} hitSlop={6}>
-              <Ionicons name="download-outline" size={20} color="#ffffff" />
+              <Ionicons name="download-outline" size={20} color={color.overlayInk} />
             </Pressable>
           )}
           <Pressable accessibilityLabel="Close viewer" style={styles.viewerAction} onPress={onClose} hitSlop={6}>
-            <Ionicons name="close" size={22} color="#ffffff" />
+            <Ionicons name="close" size={22} color={color.overlayInk} />
           </Pressable>
         </View>
         <View style={styles.viewerBody}>
@@ -404,7 +468,7 @@ export const AttachmentViewer = ({
         {entries.length > 1 && (
           <View style={styles.viewerFooter}>
             <Pressable accessibilityLabel="Previous attachment" style={[styles.viewerAction, index === 0 && styles.viewerActionDisabled]} disabled={index === 0} onPress={() => onIndex(index - 1)} hitSlop={6}>
-              <Ionicons name="chevron-back" size={22} color="#ffffff" />
+              <Ionicons name="chevron-back" size={22} color={color.overlayInk} />
             </Pressable>
             <Text style={styles.viewerCount}>
               {index + 1} / {entries.length}
@@ -416,7 +480,7 @@ export const AttachmentViewer = ({
               onPress={() => onIndex(index + 1)}
               hitSlop={6}
             >
-              <Ionicons name="chevron-forward" size={22} color="#ffffff" />
+              <Ionicons name="chevron-forward" size={22} color={color.overlayInk} />
             </Pressable>
           </View>
         )}
@@ -430,24 +494,23 @@ const TILE = 118
 const styles = StyleSheet.create({
   gallerySingle: { alignSelf: "stretch" },
   galleryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  tileSingleMedia: { width: 264, height: 190, borderRadius: 14, overflow: "hidden", backgroundColor: "#e3e7ee" },
-  tileSingleDoc: { width: 264, borderRadius: 14, overflow: "hidden" },
-  tileGrid: { width: TILE, height: TILE, borderRadius: 12, overflow: "hidden", backgroundColor: "#e3e7ee" },
+  tileSingleMedia: { width: 264, height: 190, borderRadius: 14, overflow: "hidden", backgroundColor: color.border },
+  tileGrid: { width: TILE, height: TILE, borderRadius: 12, overflow: "hidden", backgroundColor: color.border },
   tileImage: { width: "100%", height: "100%" },
   tileFill: { width: "100%", height: "100%", alignItems: "center", justifyContent: "center", gap: 4, padding: 10 },
-  tileVideo: { backgroundColor: "#1c1f26" },
-  tileVideoName: { color: "#c8cdd6", fontSize: 11, maxWidth: "90%" },
-  tileDoc: { backgroundColor: "#eef1f5", minHeight: 92 },
-  tileClosure: { backgroundColor: "#eceafc" },
-  tileDocName: { color: "#1c1f26", fontSize: 12, fontWeight: "600", textAlign: "center", maxWidth: "94%" },
-  tileDocMeta: { color: "#8a8f99", fontSize: 10, maxWidth: "94%" },
+  tileVideo: { backgroundColor: color.mediaGround },
+  tileVideoName: { color: color.mediaInk, fontSize: 11, maxWidth: "90%" },
+  tileDoc: { backgroundColor: color.fill, minHeight: 92 },
+  tileClosure: { backgroundColor: color.bundleFill },
+  tileDocName: { color: color.ink, fontSize: 12, fontWeight: "600", textAlign: "center", maxWidth: "94%" },
+  tileDocMeta: { color: color.inkMuted, fontSize: 10, maxWidth: "94%" },
 
   strip: { gap: 6, paddingBottom: 2 },
   stripContent: { gap: 8, paddingHorizontal: 2 },
-  stripTile: { width: 84, height: 84, borderRadius: 12, overflow: "hidden", backgroundColor: "#e3e7ee" },
-  stripOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(28,31,38,0.45)" },
-  stripFailed: { backgroundColor: "rgba(179,56,46,0.82)", gap: 2, padding: 4 },
-  stripFailedText: { color: "#ffffff", fontSize: 8, textAlign: "center" },
+  stripTile: { width: 84, height: 84, borderRadius: 12, overflow: "hidden", backgroundColor: color.border },
+  stripOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", backgroundColor: color.scrim },
+  stripFailed: { backgroundColor: color.scrimDanger, gap: 2, padding: 4 },
+  stripFailedText: { color: color.overlayInk, fontSize: 8, textAlign: "center" },
   stripRemove: {
     position: "absolute",
     top: 4,
@@ -455,53 +518,64 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: "rgba(28,31,38,0.72)",
+    backgroundColor: color.scrimStrong,
     alignItems: "center",
     justifyContent: "center",
   },
-  stripClear: { color: "#5b6270", fontSize: 12, paddingHorizontal: 2, paddingTop: 2 },
+  stripClear: { color: color.inkSecondary, fontSize: 12, paddingHorizontal: 2, paddingTop: 2 },
 
-  viewerBackdrop: { flex: 1, backgroundColor: "rgba(12,14,18,0.94)" },
+  viewerBackdrop: { flex: 1, backgroundColor: color.overlayBackdrop },
   viewerHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   viewerTitleBlock: { flex: 1, gap: 1 },
-  viewerTitle: { color: "#ffffff", fontSize: 15, fontWeight: "600" },
-  viewerMeta: { color: "#98a0ac", fontSize: 12 },
+  viewerTitle: { color: color.overlayInk, fontSize: 15, fontWeight: "600" },
+  viewerMeta: { color: color.overlayMuted, fontSize: 12 },
   viewerAction: { padding: 8, borderRadius: 8 },
   viewerActionDisabled: { opacity: 0.3 },
   viewerBody: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   viewerImage: { width: "100%", height: "100%" },
+  viewerDoc: {
+    flex: 1,
+    width: "100%",
+    maxWidth: 860,
+    alignSelf: "center",
+    borderRadius: 12,
+    overflow: "hidden",
+    marginVertical: 10,
+    backgroundColor: color.surface,
+  },
   viewerScreen: { width: "100%", maxWidth: 900, alignSelf: "center" },
+  audioInline: { alignSelf: "stretch", width: 300 },
   domMedia: { width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
   viewerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 12 },
-  viewerCount: { color: "#98a0ac", fontSize: 13, fontVariant: ["tabular-nums"] },
+  viewerCount: { color: color.overlayMuted, fontSize: 13, fontVariant: ["tabular-nums"] },
   viewerButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#1d6ef2",
+    backgroundColor: color.accent,
     borderRadius: 10,
     paddingHorizontal: 16,
     paddingVertical: 9,
     marginTop: 12,
     alignSelf: "center",
   },
-  viewerButtonText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  viewerButtonText: { color: color.onAccent, fontSize: 14, fontWeight: "600" },
 
   fileDetail: { alignItems: "center", gap: 6, maxWidth: 420 },
-  fileDetailName: { color: "#ffffff", fontSize: 16, fontWeight: "600", textAlign: "center" },
-  fileDetailMeta: { color: "#98a0ac", fontSize: 13 },
+  fileDetailName: { color: color.overlayInk, fontSize: 16, fontWeight: "600", textAlign: "center" },
+  fileDetailMeta: { color: color.overlayMuted, fontSize: 13 },
 
   closureScroll: { alignSelf: "stretch" },
   closureContent: { maxWidth: 560, width: "100%", alignSelf: "center", gap: 8, paddingVertical: 8 },
   closureHead: { alignItems: "center", gap: 6, paddingBottom: 8 },
-  closureTitle: { color: "#ffffff", fontSize: 17, fontWeight: "700" },
-  closureMeta: { color: "#98a0ac", fontSize: 13, textAlign: "center" },
-  closureSection: { color: "#7d8595", fontSize: 11, letterSpacing: 1, paddingTop: 6 },
-  rootCard: { backgroundColor: "rgba(255,255,255,0.07)", borderRadius: 12, padding: 12, gap: 5 },
+  closureTitle: { color: color.overlayInk, fontSize: 17, fontWeight: "700" },
+  closureMeta: { color: color.overlayMuted, fontSize: 13, textAlign: "center" },
+  closureSection: { color: color.overlaySection, fontSize: 11, letterSpacing: 1, paddingTop: 6 },
+  rootCard: { backgroundColor: color.overlayCard, borderRadius: 12, padding: 12, gap: 5 },
   rootHead: { flexDirection: "row", alignItems: "center", gap: 8 },
   rootBadge: {
-    color: "#c9c3f5",
-    backgroundColor: "rgba(143,134,232,0.18)",
+    color: color.bundleSoft,
+    backgroundColor: color.bundleGlow,
     borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 2,
@@ -509,7 +583,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     overflow: "hidden",
   },
-  rootRole: { color: "#98a0ac", fontSize: 12 },
-  rootText: { color: "#e2e5ea", fontSize: 13, lineHeight: 18 },
-  rootId: { color: "#6b7280", fontSize: 11, fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, Menlo, monospace" }) },
+  rootRole: { color: color.overlayMuted, fontSize: 12 },
+  rootText: { color: color.overlayText, fontSize: 13, lineHeight: 18 },
+  rootId: { color: color.overlayFaint, fontSize: 11, fontFamily: font.mono },
 })

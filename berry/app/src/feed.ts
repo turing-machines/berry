@@ -87,6 +87,27 @@ const previewText = (text: string): string => {
   return flat.length > 220 ? `${flat.slice(0, 220)}…` : flat
 }
 
+/** The one human line of a call: the first string its input carries —
+ * a command, a path, a prompt — never braces when a word will do.
+ * Deliberately generic: tools are model-defined, so no tool name is
+ * special-cased; a wordless input falls back to its compact face. */
+export const salientOf = (input: JsonValue | undefined): string => {
+  if (input === undefined || input === null) return ""
+  if (typeof input === "string") return previewLine(input)
+  if (isObject(input)) {
+    for (const value of Object.values(input)) {
+      if (typeof value === "string" && value.trim() !== "") return previewLine(value)
+    }
+  }
+  return previewOf(input, 1)
+}
+
+/** One line, tighter than a preview — the step row's width is small. */
+const previewLine = (text: string): string => {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return flat.length > 96 ? `${flat.slice(0, 96)}…` : flat
+}
+
 const card = (
   id: string,
   title: string,
@@ -300,6 +321,39 @@ const resultSummary = (
   return { line: [`${status} · ${code}${detail}`, ...evidence].join("\n"), tone: "bad" }
 }
 
+/** The chat reading of the feed: messages and evidence only — bubbles,
+ * head chips, artifact chips and presentation facts stand; work cards
+ * fold away, EXCEPT a failed one — a problem never hides (§14.10). */
+export const chatFeed = (items: readonly FeedItem[]): readonly FeedItem[] =>
+  items.filter((item) => item.kind !== "card" || item.tone === "bad")
+
+/** Consecutive work steps fold into ONE group — a single bounded
+ * object in the feed, not a scatter of full-width lines. Anything
+ * that is not a step (a bubble, evidence, a chip) breaks the run.
+ * The group's id is its first step's, stable across refreshes. */
+export type StepsRun = Readonly<{ kind: "steps"; id: string; cards: readonly Extract<FeedItem, { kind: "card" }>[] }>
+export type FeedRun = Exclude<FeedItem, { kind: "card" }> | StepsRun
+
+export const groupRuns = (items: readonly FeedItem[]): readonly FeedRun[] => {
+  const runs: FeedRun[] = []
+  let cards: Extract<FeedItem, { kind: "card" }>[] = []
+  const flush = (): void => {
+    if (cards.length === 0) return
+    runs.push({ kind: "steps", id: `steps·${cards[0]?.id ?? ""}`, cards })
+    cards = []
+  }
+  for (const item of items) {
+    if (item.kind === "card") {
+      cards.push(item)
+      continue
+    }
+    flush()
+    runs.push(item)
+  }
+  flush()
+  return runs
+}
+
 export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
   const items: FeedItem[] = []
   const cards = new Map<string, { item: FeedItem & { kind: "card" }; at: number; shown: boolean; tool: string }>()
@@ -347,7 +401,9 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
           kind: "card" as const,
           id: block.id,
           title: `${tool}${repeated}`,
-          preview: previewOf(block.payload["input"] ?? null),
+          // The collapsed face is the call's one human line; the full
+          // input stands in the body, one tap away.
+          preview: salientOf(block.payload["input"]),
           body: pretty(block.payload["input"] ?? null),
           tone: "pending" as const,
         },
@@ -384,9 +440,12 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
         if (open.shown) items[open.at] = { kind: "head", id: open.item.id, head: block.payload["head"] }
         continue
       }
+      // A settled step keeps its one human line; only a failure adds
+      // its code below (§14.10: a problem is never one tap away). The
+      // whole record — input and result — stands in the body.
       const settledCard: FeedItem & { kind: "card" } = {
         ...open.item,
-        preview: `${open.item.preview}\n${previewText(summary.line)}`,
+        preview: summary.tone === "bad" ? `${open.item.preview}\n${previewText(summary.line)}` : open.item.preview,
         body: `${open.item.body}\n${summary.line}`,
         tone: summary.tone,
       }

@@ -1,0 +1,185 @@
+import { Ionicons } from "@expo/vector-icons"
+import { useState } from "react"
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+
+import type { HeadEntry } from "./api"
+import type { ScreenName } from "./panes"
+import { color } from "./theme"
+
+/**
+ * THE NAVIGATOR: lists, never content. Two sections with distinct
+ * identities — HEADS are conversations (selecting one fills the
+ * center), SCREENS are the names whose present faces stand in the aux
+ * dock (§12.4: the dock is the standing home; selecting a name opens
+ * its face beside, NEVER inline in this list — a live frame between
+ * navigation rows was the pile this layout killed). A head row's dot
+ * states the machine's live word: busy, resting or closed — the whole
+ * machine's sign of life in one glance. Hover reveals the secondary
+ * gesture on a head: open beside, without surrendering the center.
+ */
+export const NAV_SECTION_HEADS = "heads"
+export const NAV_SECTION_SCREENS = "screens"
+
+const Section = ({
+  title,
+  folded,
+  onToggle,
+  children,
+}: {
+  title: string
+  folded: boolean
+  onToggle: () => void
+  children: React.ReactNode
+}) => (
+  <View style={styles.section}>
+    <Pressable accessibilityLabel={`${folded ? "unfold" : "fold"} ${title}`} style={styles.sectionHead} onPress={onToggle}>
+      <Ionicons name={folded ? "chevron-forward" : "chevron-down"} size={11} color={color.inkSection} />
+      <Text style={styles.sectionTitle}>{title.toUpperCase()}</Text>
+    </Pressable>
+    {!folded && children}
+  </View>
+)
+
+const HeadRow = ({
+  entry,
+  selected,
+  beside,
+  busy,
+  onSelect,
+  onOpenBeside,
+}: {
+  entry: HeadEntry
+  selected: boolean
+  beside: boolean
+  busy: boolean
+  onSelect: () => void
+  onOpenBeside: () => void
+}) => {
+  const [hovered, setHovered] = useState(false)
+  const closed = entry.status !== "open"
+  return (
+    <Pressable
+      accessibilityLabel={`head ${entry.name}`}
+      style={[styles.row, selected && styles.rowSelected]}
+      onPress={onSelect}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+    >
+      <View style={[styles.dot, busy ? styles.dotBusy : closed ? styles.dotClosed : styles.dotResting]} />
+      <Text style={[styles.rowName, closed && styles.rowNameClosed]} numberOfLines={1}>
+        {entry.name}
+      </Text>
+      {entry.queued > 0 && <Text style={styles.rowBadge}>{entry.queued}</Text>}
+      {(hovered || beside || Platform.OS !== "web") && (
+        <Pressable accessibilityLabel={`open ${entry.name} beside`} onPress={onOpenBeside} hitSlop={6}>
+          <Ionicons name="albums-outline" size={14} color={beside ? color.accent : color.inkMuted} />
+        </Pressable>
+      )}
+    </Pressable>
+  )
+}
+
+const ScreenRow = ({ screen, open, onOpen }: { screen: ScreenName; open: boolean; onOpen: () => void }) => (
+  <Pressable accessibilityLabel={`screen ${screen.name}`} style={[styles.row, open && styles.rowSelected]} onPress={onOpen}>
+    <Ionicons name="globe-outline" size={14} color={open ? color.accent : color.inkMuted} />
+    <Text style={styles.rowName} numberOfLines={1}>
+      {screen.name}
+    </Text>
+    {screen.head !== "main" && (
+      <Text style={styles.rowNote} numberOfLines={1}>
+        {screen.head}
+      </Text>
+    )}
+  </Pressable>
+)
+
+export const Navigator = ({
+  heads,
+  screens,
+  busyHeads,
+  center,
+  besideIds,
+  folded,
+  onToggleFolded,
+  onSelectHead,
+  onOpenHeadBeside,
+  onOpenScreen,
+}: {
+  heads: readonly HeadEntry[] | undefined
+  screens: readonly ScreenName[]
+  busyHeads: ReadonlySet<string>
+  center: string
+  besideIds: ReadonlySet<string>
+  folded: readonly string[]
+  onToggleFolded: (section: string) => void
+  onSelectHead: (head: string) => void
+  onOpenHeadBeside: (head: string) => void
+  onOpenScreen: (screen: ScreenName) => void
+}) => (
+  <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
+    <Section title={NAV_SECTION_HEADS} folded={folded.includes(NAV_SECTION_HEADS)} onToggle={() => onToggleFolded(NAV_SECTION_HEADS)}>
+      {heads === undefined ? (
+        <Text style={styles.hint}>Loading heads</Text>
+      ) : heads.length === 0 ? (
+        <Text style={styles.hint}>No heads yet</Text>
+      ) : (
+        heads.map((entry) => (
+          <HeadRow
+            key={entry.name}
+            entry={entry}
+            selected={entry.name === center}
+            beside={besideIds.has(`head:${entry.name}`)}
+            busy={busyHeads.has(entry.name)}
+            onSelect={() => onSelectHead(entry.name)}
+            onOpenBeside={() => onOpenHeadBeside(entry.name)}
+          />
+        ))
+      )}
+    </Section>
+    <Section title={NAV_SECTION_SCREENS} folded={folded.includes(NAV_SECTION_SCREENS)} onToggle={() => onToggleFolded(NAV_SECTION_SCREENS)}>
+      {screens.length === 0 ? (
+        <Text style={styles.hint}>Nothing presented yet</Text>
+      ) : (
+        screens.map((screen) => (
+          <ScreenRow
+            key={`${screen.head}/${screen.key}`}
+            screen={screen}
+            open={besideIds.has(`name:${screen.head}/${screen.key}`)}
+            onOpen={() => onOpenScreen(screen)}
+          />
+        ))
+      )}
+    </Section>
+  </ScrollView>
+)
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  list: { paddingVertical: 8, paddingHorizontal: 8, gap: 14 },
+  section: { gap: 2 },
+  sectionHead: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 6, paddingVertical: 4 },
+  sectionTitle: { fontSize: 11, fontWeight: "600", color: color.inkSection, letterSpacing: 0.8 },
+  hint: { color: color.inkMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 8 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    minHeight: 32,
+  },
+  rowSelected: { backgroundColor: color.accentFill },
+  rowName: { flex: 1, fontSize: 13, color: color.ink },
+  rowNameClosed: { color: color.inkMuted },
+  rowNote: { fontSize: 11, color: color.inkMuted },
+  rowBadge: {
+    fontSize: 11,
+    color: color.amber,
+    fontVariant: ["tabular-nums"],
+  },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  dotBusy: { backgroundColor: color.accent },
+  dotResting: { backgroundColor: color.okDot },
+  dotClosed: { backgroundColor: color.grip },
+})

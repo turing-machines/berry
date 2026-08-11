@@ -1,0 +1,110 @@
+import { isObject, type JsonValue, type StoreEntryView } from "../../server/wire.ts"
+
+/**
+ * THE PANE MODEL: what can stand beside the conversation. A pane is a
+ * value, not a component — the aux dock renders whatever panes the
+ * shell holds, and any dock could host any pane. Three kinds:
+ *
+ * - `head` — another head's whole surface, beside the one you read.
+ * - `name` — a `screen/<name>` key's PRESENT face (§12.4): the pane
+ *   holds the key and its owning head, never the block — the fold
+ *   decides the face, a re-store swaps it in place, a clear takes it
+ *   down. Acts return on the owning head (§12.2).
+ * - `file` — an addressed artifact opened beside: the entry carries
+ *   its display identity, `head` names the surface it was opened
+ *   from, so a page's acts have their road.
+ *
+ * The arrangement (ordered panes, one active) folds with pure moves —
+ * opening an already-open pane activates it, closing the active pane
+ * hands focus to its neighbor — and round-trips through JSON for the
+ * glass-local arrangement store, read charitably.
+ */
+export type FileEntry = Readonly<{
+  kind: "image" | "video" | "audio" | "file" | "screen"
+  key: string
+  name: string
+  meta: string
+  mediaType?: string
+  uri?: string
+  open?: string
+  block?: string
+}>
+
+export type Pane =
+  | Readonly<{ kind: "head"; head: string }>
+  | Readonly<{ kind: "name"; head: string; key: string }>
+  | Readonly<{ kind: "file"; head: string; entry: FileEntry }>
+
+export const paneId = (pane: Pane): string =>
+  pane.kind === "head" ? `head:${pane.head}` : pane.kind === "name" ? `name:${pane.head}/${pane.key}` : `file:${pane.entry.block ?? pane.entry.key}`
+
+/** The short label a pane wears on its strip chip. */
+export const paneLabel = (pane: Pane): string =>
+  pane.kind === "head" ? pane.head : pane.kind === "name" ? pane.key.slice("screen/".length) : pane.entry.name
+
+export type PaneArrangement = Readonly<{ panes: readonly Pane[]; active: string }>
+
+export const EMPTY_ARRANGEMENT: PaneArrangement = { panes: [], active: "" }
+
+/** Opening a pane that already stands activates it; a new one joins at
+ * the end and takes focus. */
+export const openPane = (arrangement: PaneArrangement, pane: Pane): PaneArrangement => {
+  const id = paneId(pane)
+  if (arrangement.panes.some((held) => paneId(held) === id)) return { panes: arrangement.panes, active: id }
+  return { panes: [...arrangement.panes, pane], active: id }
+}
+
+/** Closing the active pane hands focus to the neighbor after it, else
+ * the one before; closing the last pane empties the arrangement. */
+export const closePane = (arrangement: PaneArrangement, id: string): PaneArrangement => {
+  const at = arrangement.panes.findIndex((held) => paneId(held) === id)
+  if (at === -1) return arrangement
+  const panes = arrangement.panes.filter((_, index) => index !== at)
+  if (arrangement.active !== id) return { panes, active: arrangement.active }
+  const neighbor = panes[at] ?? panes[at - 1]
+  return { panes, active: neighbor === undefined ? "" : paneId(neighbor) }
+}
+
+/** §12.4: the names a head's fold presents — `screen/*` keys of the
+ * machine's ONE fold, each carrying its owning head so a pane's acts
+ * and re-reads have their road. */
+export type ScreenName = Readonly<{ head: string; key: string; name: string; block: string }>
+
+export const screensOf = (head: string, entries: readonly StoreEntryView[]): readonly ScreenName[] =>
+  entries.filter((entry) => entry.key.startsWith("screen/")).map((entry) => ({ head, key: entry.key, name: entry.key.slice("screen/".length), block: entry.block }))
+
+/** The arrangement round-trips through the glass-local store as plain
+ * JSON; the reader is charitable — a foreign shape drops the pane, not
+ * the arrangement. */
+export const jsonOfPane = (pane: Pane): JsonValue => pane as unknown as JsonValue
+
+export const paneOfJson = (value: JsonValue): Pane | undefined => {
+  if (!isObject(value)) return undefined
+  if (value["kind"] === "head" && typeof value["head"] === "string" && value["head"] !== "") {
+    return { kind: "head", head: value["head"] }
+  }
+  if (value["kind"] === "name" && typeof value["head"] === "string" && typeof value["key"] === "string" && value["key"].startsWith("screen/")) {
+    return { kind: "name", head: value["head"], key: value["key"] }
+  }
+  if (value["kind"] === "file" && typeof value["head"] === "string" && isObject(value["entry"])) {
+    const entry = value["entry"]
+    const kind = entry["kind"]
+    if (kind !== "image" && kind !== "video" && kind !== "audio" && kind !== "file" && kind !== "screen") return undefined
+    if (typeof entry["key"] !== "string" || typeof entry["name"] !== "string" || typeof entry["meta"] !== "string") return undefined
+    return {
+      kind: "file",
+      head: value["head"],
+      entry: {
+        kind,
+        key: entry["key"],
+        name: entry["name"],
+        meta: entry["meta"],
+        ...(typeof entry["mediaType"] === "string" ? { mediaType: entry["mediaType"] } : {}),
+        ...(typeof entry["uri"] === "string" ? { uri: entry["uri"] } : {}),
+        ...(typeof entry["open"] === "string" ? { open: entry["open"] } : {}),
+        ...(typeof entry["block"] === "string" ? { block: entry["block"] } : {}),
+      },
+    }
+  }
+  return undefined
+}

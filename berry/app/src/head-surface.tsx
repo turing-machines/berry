@@ -12,9 +12,17 @@ import {
 } from "react-native"
 
 import { useBerry } from "./use-berry"
+import { chatFeed, groupRuns } from "./feed"
+import { readingOf } from "./reading"
 import { Composer } from "./composer"
-import { activityLabel, BubbleView, CardView, HeadChipView, ProgressLine, TransientBubble } from "./rows"
-import { AttachmentGallery, AttachmentViewer, entriesOfStaged, entriesOfViews, type GalleryEntry } from "./attachments"
+import { activityLabel, BubbleView, HeadChipView, ProgressLine, StepGroup, TransientBubble } from "./rows"
+import { CHIP_ICON, ObjectChip } from "./chip"
+import { Ionicons } from "@expo/vector-icons"
+import { AttachmentGallery, AttachmentViewer, entriesOfStaged, entriesOfViews, entryOfPresentation, type GalleryEntry } from "./attachments"
+import { color, layout } from "./theme"
+
+/** The air between the last message and the floating composer. */
+const TAIL_GAP = 64
 
 /**
  * THE ONE HEAD SURFACE: what any head is on the glass — its record as
@@ -38,17 +46,36 @@ export const HeadSurface = ({
   embedded = false,
   onToggleHead,
   openHeads,
+  onOpenBeside,
+  onOpenName,
+  work = true,
+  onToggleWork,
 }: {
   serverUrl: string
   head: string
   embedded?: boolean
   onToggleHead: (head: string) => void
   openHeads: ReadonlySet<string>
+  /** Quick Look's second gesture: pin the viewed entry as a standing
+   * pane beside the conversation — where it opens is the shell's
+   * decision, never this component's. */
+  onOpenBeside?: (head: string, entry: GalleryEntry) => void
+  /** §12.4: a presentation chip opens the NAME beside — the pane holds
+   * the key and follows the fold, so it always shows the present face. */
+  onOpenName?: (head: string, key: string) => void
+  /** The feed's reading: work shown, or folded to messages and
+   * evidence. One preference for every surface — the shell owns it. */
+  work?: boolean
+  onToggleWork?: () => void
 }) => {
   const berry = useBerry(serverUrl, head)
   const scroll = useRef<ScrollView>(null)
   const followsTail = useRef(true)
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly GalleryEntry[]; index: number }>>()
+  // The composer floats over the feed; the tail pads by its measured
+  // height PLUS breathing room, so the last message never sits flush
+  // against the card.
+  const [composerHeight, setComposerHeight] = useState(76)
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -56,6 +83,29 @@ export const HeadSurface = ({
   }, [])
 
   const openViewer = useCallback((entries: readonly GalleryEntry[], index: number) => setViewer({ entries, index }), [])
+
+  // Each content kind opens where it reads best: a text-bearing file
+  // goes BESIDE the chat (the dock is the reading column), media keeps
+  // Quick Look in the center. Without a shell road beside, everything
+  // stays in the viewer.
+  const openFromGallery = useCallback(
+    (entries: readonly GalleryEntry[], index: number) => {
+      const entry = entries[index]
+      if (entry !== undefined && onOpenBeside !== undefined) {
+        // A live page is a standing surface — it belongs beside.
+        if (entry.kind === "screen") {
+          onOpenBeside(head, entry)
+          return
+        }
+        if (entry.kind === "file" && entry.mediaType !== undefined && readingOf(entry.name, entry.mediaType) !== undefined) {
+          onOpenBeside(head, entry)
+          return
+        }
+      }
+      setViewer({ entries, index })
+    },
+    [head, onOpenBeside],
+  )
 
   // The gallery entries derive from the feed once per page — the same one
   // reading for user and assistant bubbles (SSOT lives in attachments.tsx).
@@ -77,13 +127,25 @@ export const HeadSurface = ({
     return map
   }, [berry.items, bytesUrl, closureUrl, screenUrl])
 
+  // §10.7: the sign of life covers EVERY working state — a busy
+  // register, a send in flight, input waiting in the queue. The line
+  // stands even while the transient streams (a pass that moved from
+  // text into a tool call once looked finished mid-work), and its
+  // label mirrors the register's phase, so the user watches the work
+  // change shape instead of a bare spinner.
   const showTransient = berry.transient !== ""
-  const showProgress = berry.busy && !showTransient
+  const working = !berry.closed && (berry.busy || berry.pending.length > 0 || (berry.page?.queued ?? 0) > 0)
+  const showProgress = working
 
-  // §10.7: the pill states which state the head is in — a resting head,
-  // a working one and a stalled one must never look alike.
-  const stalled = !berry.busy && berry.activity.fault !== null
-  const pill = !berry.online ? "offline" : stalled ? "stalled" : berry.busy ? "working" : "resting"
+  // §10.7: the pill states which state the head is in — a resting
+  // head, a working one and a stalled one must never look alike.
+  const stalled = !working && berry.activity.fault !== null
+  const pill = !berry.online ? "offline" : stalled ? "stalled" : working ? "working" : "resting"
+
+  const visible = work ? berry.items : chatFeed(berry.items)
+  // Consecutive steps stand as one bounded group — the feed holds
+  // objects, never a scatter of full-width lines.
+  const runs = useMemo(() => groupRuns(visible), [visible])
 
   return (
     <View style={embedded ? styles.embedded : styles.fill}>
@@ -91,6 +153,11 @@ export const HeadSurface = ({
         <Text style={styles.statusText} numberOfLines={1}>
           {berry.page === undefined ? `${head} · connecting` : `${head} · ${berry.page.status}${berry.page.queued > 0 ? ` · ${berry.page.queued} queued` : ""}`}
         </Text>
+        {onToggleWork !== undefined && (
+          <Pressable accessibilityLabel={work ? "hide work" : "show work"} onPress={onToggleWork} hitSlop={8}>
+            <Ionicons name="construct-outline" size={15} color={work ? color.accent : color.grip} />
+          </Pressable>
+        )}
         <View style={styles.pill}>
           <View
             style={[
@@ -113,29 +180,30 @@ export const HeadSurface = ({
         </Pressable>
       )}
 
-      <ScrollView
-        ref={scroll}
-        style={styles.feed}
-        contentContainerStyle={styles.feedContent}
-        onScroll={onScroll}
-        scrollEventThrottle={64}
-        nestedScrollEnabled
-        onContentSizeChange={() => {
-          if (followsTail.current) scroll.current?.scrollToEnd({ animated: true })
-        }}
-      >
+      <View style={styles.feedHost}>
+        <ScrollView
+          ref={scroll}
+          style={styles.feed}
+          contentContainerStyle={[styles.feedContent, { paddingBottom: composerHeight + TAIL_GAP }]}
+          onScroll={onScroll}
+          scrollEventThrottle={64}
+          nestedScrollEnabled
+          onContentSizeChange={() => {
+            if (followsTail.current) scroll.current?.scrollToEnd({ animated: true })
+          }}
+        >
         {berry.page === undefined ? (
           <View style={styles.empty}>
-            <ActivityIndicator color="#1d6ef2" />
+            <ActivityIndicator color={color.accent} />
             <Text style={styles.emptyText}>{berry.online ? "Loading the record" : "Connecting to berry"}</Text>
           </View>
-        ) : berry.items.length === 0 && berry.pending.length === 0 && !showTransient && !showProgress ? (
+        ) : visible.length === 0 && berry.pending.length === 0 && !showTransient && !showProgress ? (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>No messages yet — say hello.</Text>
           </View>
         ) : (
           <>
-            {berry.items.map((item) => {
+            {runs.map((item) => {
               if (item.kind === "bubble") {
                 const entries = galleries.get(item.id)
                 return (
@@ -143,7 +211,7 @@ export const HeadSurface = ({
                     key={item.id}
                     item={item}
                     attachments={entries}
-                    onOpenAttachment={entries === undefined ? undefined : (index) => openViewer(entries, index)}
+                    onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
                   />
                 )
               }
@@ -154,22 +222,26 @@ export const HeadSurface = ({
               // stand as chips at their place; history never executes.
               if (item.kind === "artifacts") {
                 const entries = galleries.get(item.id) ?? []
-                return <AttachmentGallery key={item.id} entries={entries} onOpen={(index) => openViewer(entries, index)} />
+                return <AttachmentGallery key={item.id} entries={entries} onOpen={(index) => openFromGallery(entries, index)} />
               }
-              // §12.4: showing is naming — the row records the
+              // §12.4: showing is naming — the chip records the
               // presentation; the name's face opens live in the viewer
               // through the frame door, which decides the block's road.
               if (item.kind === "screen") {
-                const entry: GalleryEntry = { kind: "screen", key: item.id, name: item.name, meta: "live", uri: screenUrl(item.block), block: item.block }
+                const entry = entryOfPresentation(item.name, item.block, screenUrl)
                 return (
-                  <Pressable key={item.id} accessibilityLabel={`Open screen ${item.name}`} style={styles.presented} onPress={() => openViewer([entry], 0)}>
-                    <Text style={styles.presentedText} numberOfLines={1}>
-                      {item.name} — presented live · tap to open
-                    </Text>
-                  </Pressable>
+                  <ObjectChip
+                    key={item.id}
+                    icon={CHIP_ICON.screen}
+                    name={item.name}
+                    meta="screen · live"
+                    tint="accent"
+                    onPress={onOpenName === undefined ? () => openViewer([entry], 0) : () => onOpenName(head, `screen/${item.name}`)}
+                    accessibilityLabel={`Open screen ${item.name}`}
+                  />
                 )
               }
-              return <CardView key={item.id} item={item} onExport={() => void Linking.openURL(closureUrl([item.id]))} />
+              return <StepGroup key={item.id} cards={item.cards} onExport={(id) => void Linking.openURL(closureUrl([id]))} />
             })}
             {berry.pending.map((input) => {
               const entries = input.attachments.length === 0 ? undefined : entriesOfStaged(input.attachments)
@@ -185,19 +257,22 @@ export const HeadSurface = ({
             })}
           </>
         )}
-        {showTransient && <TransientBubble text={berry.transient} />}
-        {showProgress && <ProgressLine label={activityLabel(berry.activity, berry.pending.length > 0)} />}
-      </ScrollView>
+          {showTransient && <TransientBubble text={berry.transient} />}
+          {showProgress && <ProgressLine label={activityLabel(berry.activity, berry.pending.length > 0, berry.page?.queued ?? 0)} />}
+        </ScrollView>
 
-      <Composer
-        ready={berry.online}
-        closed={berry.closed}
-        busy={berry.busy}
-        stopping={berry.stopping}
-        onSend={berry.send}
-        onStop={() => void berry.stop()}
-        upload={berry.upload}
-      />
+        <Composer
+          ready={berry.online}
+          closed={berry.closed}
+          busy={berry.busy}
+          stopping={berry.stopping}
+          onSend={berry.send}
+          onStop={() => void berry.stop()}
+          upload={berry.upload}
+          draftKey={head}
+          onHeight={setComposerHeight}
+        />
+      </View>
 
       {viewer !== undefined && (
         <AttachmentViewer
@@ -206,6 +281,14 @@ export const HeadSurface = ({
           onClose={() => setViewer(undefined)}
           onIndex={(index) => setViewer({ entries: viewer.entries, index })}
           onScreenAct={(block, report) => void berry.act(block, report)}
+          onOpenBeside={
+            onOpenBeside === undefined
+              ? undefined
+              : (entry) => {
+                  setViewer(undefined)
+                  onOpenBeside(head, entry)
+                }
+          }
         />
       )}
     </View>
@@ -216,7 +299,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   // An embedded surface fills whatever dock hosts it — same anatomy as
   // the root, its own instance, only the frame differs.
-  embedded: { flex: 1, backgroundColor: "#f7f8fa" },
+  embedded: { flex: 1, backgroundColor: color.panel },
   status: {
     flexDirection: "row",
     alignItems: "center",
@@ -224,40 +307,39 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 6,
-    backgroundColor: "#ffffff",
+    backgroundColor: color.surface,
     borderBottomWidth: 1,
-    borderBottomColor: "#e3e7ee",
+    borderBottomColor: color.border,
   },
-  statusText: { flex: 1, fontSize: 12, color: "#8a8f99" },
+  statusText: { flex: 1, fontSize: 12, color: color.inkMuted },
   pill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#eef1f5",
+    backgroundColor: color.fill,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  dotOnline: { backgroundColor: "#2fa36b" },
-  dotOffline: { backgroundColor: "#c94f3f" },
-  dotWorking: { backgroundColor: "#1d6ef2" },
-  dotStalled: { backgroundColor: "#d9822b" },
-  pillText: { fontSize: 12, color: "#5b6270" },
-  notice: { backgroundColor: "#fbeae7", borderBottomWidth: 1, borderBottomColor: "#eed4cf" },
+  dotOnline: { backgroundColor: color.okDot },
+  dotOffline: { backgroundColor: color.danger },
+  dotWorking: { backgroundColor: color.accent },
+  dotStalled: { backgroundColor: color.warn },
+  pillText: { fontSize: 12, color: color.inkSecondary },
+  notice: { backgroundColor: color.noticeBg, borderBottomWidth: 1, borderBottomColor: color.noticeEdge },
   noticeText: {
     width: "100%",
-    maxWidth: 760,
+    maxWidth: layout.contentMaxWidth,
     alignSelf: "center",
     paddingHorizontal: 16,
     paddingVertical: 8,
-    color: "#a13a2c",
+    color: color.noticeText,
     fontSize: 13,
   },
+  feedHost: { flex: 1 },
   feed: { flex: 1 },
-  feedContent: { width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 },
-  presented: { backgroundColor: "#e8f0fe", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  presentedText: { color: "#1d4fa8", fontSize: 12 },
+  feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
-  emptyText: { color: "#8a8f99", fontSize: 14 },
+  emptyText: { color: color.inkMuted, fontSize: 14 },
 })

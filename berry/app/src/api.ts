@@ -3,7 +3,7 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, BlockEnvelopeView, HeadsPage, JsonValue, Notice, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
+import type { Activity, BlockEnvelopeView, HeadsPage, JsonValue, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
 import { isObject } from "../../server/wire"
 export type { Activity, ActivityState, BlockEnvelopeView, BlockView, Fault, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
 export { isObject } from "../../server/wire"
@@ -87,7 +87,11 @@ export class BerryApi {
    * a runtime register the machine forgets on restart, so the surface
    * re-announces whenever its connection stands. */
   async announce(surface: string, statement: string): Promise<void> {
-    await fetch(`${this.serverUrl}/surface`, { method: "POST", body: JSON.stringify({ surface, statement }) })
+    const response = await fetch(`${this.serverUrl}/surface`, { method: "POST", body: JSON.stringify({ surface, statement }) })
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as JsonValue | null
+      throw new Error(faultText(body, `/surface -> ${response.status}`))
+    }
   }
 
   /**
@@ -133,45 +137,5 @@ export class BerryApi {
   /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */
   closureUrl(roots: readonly string[]): string {
     return `${this.serverUrl}/closure?${roots.map((root) => `root=${encodeURIComponent(root)}`).join("&")}`
-  }
-}
-
-/**
- * The one live subscription. Web has EventSource; when the platform
- * lacks it the caller falls back to polling — the machine stays the
- * SSOT either way. Returns undefined when unsupported, else the
- * unsubscribe.
- */
-export const subscribeNotices = (
-  serverUrl: string,
-  handlers: Readonly<{ notice: (notice: Notice) => void; state: (online: boolean) => void }>,
-): (() => void) | undefined => {
-  const Source = (globalThis as { EventSource?: new (url: string) => EventSource }).EventSource
-  if (Source === undefined) return undefined
-  let stopped = false
-  let source: EventSource | undefined
-  let retry: ReturnType<typeof setTimeout> | undefined
-  const open = (): void => {
-    if (stopped) return
-    source = new Source(`${serverUrl}/events`)
-    source.onopen = () => handlers.state(true)
-    source.onmessage = (message) => {
-      try {
-        handlers.notice(JSON.parse(String(message.data)) as Notice)
-      } catch {
-        // a malformed line loses a notice, never the surface
-      }
-    }
-    source.onerror = () => {
-      handlers.state(false)
-      source?.close()
-      retry = setTimeout(open, 1500)
-    }
-  }
-  open()
-  return () => {
-    stopped = true
-    if (retry !== undefined) clearTimeout(retry)
-    source?.close()
   }
 }

@@ -1,0 +1,64 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { closePane, EMPTY_ARRANGEMENT, jsonOfPane, openPane, paneId, paneOfJson, screensOf, type Pane } from "../../app/src/panes.ts"
+
+/** The pane model: what stands beside the conversation, as pure
+ * values — opening, closing, focus hand-off and the charitable JSON
+ * round-trip witness without a browser. */
+
+const headPane: Pane = { kind: "head", head: "workers/a" }
+const namePane: Pane = { kind: "name", head: "main", key: "screen/dash" }
+const filePane: Pane = {
+  kind: "file",
+  head: "main",
+  entry: { kind: "image", key: "k1", name: "chart.png", meta: "12 KB · image/png", mediaType: "image/png", block: "sha256:aa" },
+}
+
+test("opening a pane that already stands activates it instead of doubling", () => {
+  const one = openPane(EMPTY_ARRANGEMENT, headPane)
+  const two = openPane(one, namePane)
+  assert.equal(two.panes.length, 2)
+  assert.equal(two.active, paneId(namePane))
+  const again = openPane(two, headPane)
+  assert.equal(again.panes.length, 2)
+  assert.equal(again.active, paneId(headPane))
+})
+
+test("closing the active pane hands focus to its neighbor; closing the last empties the arrangement", () => {
+  const three = openPane(openPane(openPane(EMPTY_ARRANGEMENT, headPane), namePane), filePane)
+  const afterMiddle = closePane({ panes: three.panes, active: paneId(namePane) }, paneId(namePane))
+  assert.equal(afterMiddle.active, paneId(filePane)) // the neighbor after takes focus
+  const afterEnd = closePane(afterMiddle, paneId(filePane))
+  assert.equal(afterEnd.active, paneId(headPane)) // no neighbor after — the one before
+  const empty = closePane(afterEnd, paneId(headPane))
+  assert.deepEqual(empty, { panes: [], active: "" })
+})
+
+test("closing an inactive pane never moves focus", () => {
+  const two = openPane(openPane(EMPTY_ARRANGEMENT, headPane), namePane)
+  const closed = closePane(two, paneId(headPane))
+  assert.equal(closed.active, paneId(namePane))
+  assert.equal(closed.panes.length, 1)
+})
+
+test("§12.4: screensOf folds a store's screen/* keys into named faces carrying their owning head", () => {
+  const names = screensOf("main", [
+    { key: "notes/plan", block: "sha256:pp" },
+    { key: "screen/dash", block: "sha256:dd" },
+    { key: "screen/report", block: "sha256:rr" },
+  ])
+  assert.deepEqual(names, [
+    { head: "main", key: "screen/dash", name: "dash", block: "sha256:dd" },
+    { head: "main", key: "screen/report", name: "report", block: "sha256:rr" },
+  ])
+})
+
+test("panes round-trip through JSON; a foreign shape drops the pane alone", () => {
+  for (const pane of [headPane, namePane, filePane]) {
+    assert.deepEqual(paneOfJson(jsonOfPane(pane)), pane)
+  }
+  assert.equal(paneOfJson({ kind: "head", head: "" }), undefined)
+  assert.equal(paneOfJson({ kind: "name", head: "main", key: "notes/plan" }), undefined)
+  assert.equal(paneOfJson({ kind: "file", head: "main", entry: { kind: "wat", key: "k", name: "n", meta: "m" } }), undefined)
+  assert.equal(paneOfJson("garbage"), undefined)
+})

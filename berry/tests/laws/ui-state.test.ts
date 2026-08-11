@@ -1,0 +1,56 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { DEFAULT_UI_STATE, DOCK_MAX_WIDTH, DOCK_MIN_WIDTH, readUiState, writeUiState } from "../../app/src/ui-state.ts"
+
+/** Glass-local UI state: the reader is charitable — any text in, a
+ * whole UiState out. Losing the stored arrangement loses a
+ * preference, never a fact, so garbage falls back field by field
+ * instead of wedging the layout. */
+
+test("the reader answers defaults for nothing, garbage and foreign versions", () => {
+  assert.deepEqual(readUiState(null), DEFAULT_UI_STATE)
+  assert.deepEqual(readUiState("not json {"), DEFAULT_UI_STATE)
+  assert.deepEqual(readUiState(JSON.stringify({ v: 99, nav: { open: false, width: 500 } })), DEFAULT_UI_STATE)
+  assert.deepEqual(readUiState(JSON.stringify([1, 2, 3])), DEFAULT_UI_STATE)
+})
+
+test("a written state reads back whole", () => {
+  const arranged = {
+    nav: { open: false, width: 320 },
+    aux: { open: true, width: 480 },
+    folded: ["screens"],
+    center: "workers/a",
+    panes: [{ kind: "head", head: "workers/a" }],
+    active: "head:workers/a",
+    work: false,
+    theme: "dark" as const,
+  }
+  assert.deepEqual(readUiState(writeUiState(arranged)), arranged)
+})
+
+test("each broken field falls back alone — the rest of the arrangement survives", () => {
+  const read = readUiState(
+    JSON.stringify({
+      v: 1,
+      nav: { open: "yes", width: 320 },
+      aux: { open: true, width: "wide" },
+      folded: ["heads", 7, null],
+      center: "",
+      panes: [{ kind: "head", head: "workers/a" }, "garbage", 7],
+    }),
+  )
+  assert.deepEqual(read.nav, { open: DEFAULT_UI_STATE.nav.open, width: 320 })
+  assert.deepEqual(read.aux, { open: true, width: DEFAULT_UI_STATE.aux.width })
+  assert.deepEqual(read.folded, ["heads"])
+  assert.equal(read.center, "main")
+  assert.deepEqual(read.panes, [{ kind: "head", head: "workers/a" }])
+})
+
+test("a width outside the dock bounds reads as the default — garbage must not wedge the layout shut", () => {
+  const narrow = readUiState(JSON.stringify({ v: 1, nav: { open: true, width: DOCK_MIN_WIDTH - 1 } }))
+  assert.equal(narrow.nav.width, DEFAULT_UI_STATE.nav.width)
+  const vast = readUiState(JSON.stringify({ v: 1, aux: { open: true, width: DOCK_MAX_WIDTH + 1 } }))
+  assert.equal(vast.aux.width, DEFAULT_UI_STATE.aux.width)
+  const bounded = readUiState(JSON.stringify({ v: 1, nav: { open: true, width: 333.4 } }))
+  assert.equal(bounded.nav.width, 333)
+})

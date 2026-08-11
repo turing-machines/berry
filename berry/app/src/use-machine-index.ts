@@ -1,0 +1,85 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+
+import { BerryApi, type HeadEntry } from "./api"
+import { subscribeNotices } from "./notices"
+import { screensOf, type ScreenName } from "./panes"
+
+/**
+ * THE MACHINE INDEX: what the navigator lists — every head the machine
+ * holds and every `screen/*` name any head's fold presents, plus the
+ * live busy set. One reading for the whole shell: the index rides the
+ * one notice hub (a settled head re-reads /heads and the settled
+ * head's /store; a state notice moves the busy set), and falls back to
+ * slow polling only when the platform has no EventSource. The machine
+ * stays the SSOT — this hook holds no derived truth a door does not
+ * serve.
+ */
+const FALLBACK_POLL_MS = 5000
+
+export type MachineIndex = Readonly<{
+  heads: readonly HeadEntry[] | undefined
+  screens: readonly ScreenName[]
+  busyHeads: ReadonlySet<string>
+}>
+
+export const useMachineIndex = (serverUrl: string): MachineIndex => {
+  const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
+  const [heads, setHeads] = useState<readonly HeadEntry[]>()
+  const [screens, setScreens] = useState<readonly ScreenName[]>([])
+  const [busyHeads, setBusyHeads] = useState<ReadonlySet<string>>(new Set())
+  const alive = useRef(true)
+  const refreshSeq = useRef(0)
+
+  useEffect(() => {
+    alive.current = true
+    const refresh = async (): Promise<void> => {
+      // Only the newest sweep may land — two in-flight reads can
+      // resolve out of order and a stale index would regress the lists.
+      const seq = (refreshSeq.current += 1)
+      try {
+        const page = await api.heads()
+        const stores = await Promise.all(
+          page.heads.map(async (entry) => {
+            try {
+              return screensOf(entry.name, (await api.store(entry.name)).entries)
+            } catch {
+              return [] // a closed head's store may refuse; the head row stands
+            }
+          }),
+        )
+        if (!alive.current || seq !== refreshSeq.current) return
+        setHeads(page.heads)
+        setScreens(stores.flat())
+      } catch {
+        // the next notice or tick re-asks; the machine stays the truth
+      }
+    }
+    void refresh()
+    const unsubscribe = subscribeNotices(serverUrl, {
+      state: (ok) => {
+        if (ok) void refresh()
+      },
+      notice: (notice) => {
+        if (!alive.current) return
+        if (notice.kind === "settled") void refresh()
+        if (notice.kind === "state") {
+          setBusyHeads((prior) => {
+            if (prior.has(notice.head) === notice.state.busy) return prior
+            const next = new Set(prior)
+            if (notice.state.busy) next.add(notice.head)
+            else next.delete(notice.head)
+            return next
+          })
+        }
+      },
+    })
+    const poll = unsubscribe === undefined ? setInterval(() => void refresh(), FALLBACK_POLL_MS) : undefined
+    return () => {
+      alive.current = false
+      unsubscribe?.()
+      if (poll !== undefined) clearInterval(poll)
+    }
+  }, [api, serverUrl])
+
+  return { heads, screens, busyHeads }
+}

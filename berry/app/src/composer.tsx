@@ -13,6 +13,8 @@ import {
 
 import type { UploadAnswer } from "./api"
 import { ComposerStrip, type StagedAttachment } from "./attachments"
+import { loadDraft, saveDraft } from "./drafts"
+import { color, layout } from "./theme"
 
 /**
  * THE COMPOSER: the draft and nothing else — text plus staged
@@ -24,7 +26,7 @@ import { ComposerStrip, type StagedAttachment } from "./attachments"
  * unreferenced blob. A failed send returns the whole draft — text and
  * attachments alike.
  */
-const INPUT_MIN_HEIGHT = 62
+const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
 
 let stagedSeq = 0
@@ -53,6 +55,8 @@ export const Composer = ({
   onSend,
   onStop,
   upload,
+  draftKey,
+  onHeight,
 }: {
   ready: boolean
   closed: boolean
@@ -61,8 +65,21 @@ export const Composer = ({
   onSend: (text: string, attachments: readonly StagedAttachment[]) => Promise<boolean>
   onStop: () => void
   upload: (bytes: ArrayBuffer, mediaType: string) => Promise<UploadAnswer>
+  /** The draft's home in glass-local memory — the typed words survive a
+   * dock swap, a head switch and a reload until the send lands. */
+  draftKey?: string
+  /** The card floats over the feed; the surface pads its tail by this
+   * measured height so no message hides beneath it. */
+  onHeight?: (height: number) => void
 }) => {
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useState(() => (draftKey === undefined ? "" : loadDraft(draftKey)))
+  const holdDraft = useCallback(
+    (text: string) => {
+      setDraft(text)
+      if (draftKey !== undefined) saveDraft(draftKey, text)
+    },
+    [draftKey],
+  )
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [staged, setStaged] = useState<readonly StagedAttachment[]>([])
   const stagedRef = useRef(staged)
@@ -189,19 +206,23 @@ export const Composer = ({
     const text = draft
     const attachments = stagedRef.current
     if (attachments.some((item) => item.status !== "ready")) return
-    setDraft("")
+    holdDraft("")
     setInputHeight(INPUT_MIN_HEIGHT)
     setStaged([])
     if (!(await onSend(text, attachments))) {
       // a failed send returns the whole draft — text and attachments
       // alike — without stomping what the user typed or staged meanwhile
-      setDraft((current) => (current === "" ? text : current))
+      setDraft((current) => {
+        const kept = current === "" ? text : current
+        if (draftKey !== undefined) saveDraft(draftKey, kept)
+        return kept
+      })
       setStaged((current) => {
         const held = new Set(current.map((item) => item.id))
         return [...attachments.filter((item) => !held.has(item.id)), ...current]
       })
     }
-  }, [draft, onSend])
+  }, [draft, draftKey, holdDraft, onSend])
 
   // Enter sends, Shift+Enter breaks the line (web); native keyboards keep
   // the return key as a line break in a multiline field.
@@ -219,8 +240,10 @@ export const Composer = ({
 
   if (closed) {
     return (
-      <View style={styles.composer}>
-        <Text style={styles.closedText}>This head is closed.</Text>
+      <View style={styles.float} pointerEvents="box-none" onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
+        <View style={styles.card}>
+          <Text style={styles.closedText}>This head is closed.</Text>
+        </View>
       </View>
     )
   }
@@ -232,20 +255,20 @@ export const Composer = ({
   const canSend = ready && hasContent && !uploading && !failed
 
   return (
-    <View style={styles.composer}>
-      <View style={styles.composerInner}>
+    <View style={styles.float} pointerEvents="box-none" onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
+      <View style={styles.card}>
         <ComposerStrip staged={staged} onRemove={removeStaged} onRetry={retryStaged} onClear={clearStaged} />
         <View style={styles.composerRow}>
           {Platform.OS === "web" && (
             <Pressable accessibilityLabel="Attach files" style={[styles.attachButton, !ready && styles.actionDisabled]} onPress={pick} disabled={!ready}>
-              <Ionicons name="add" size={22} color="#5b6270" />
+              <Ionicons name="add" size={22} color={color.inkSecondary} />
             </Pressable>
           )}
           <TextInput
             style={[styles.input, { height: inputHeight }]}
             value={draft}
             onChangeText={(text) => {
-              setDraft(text)
+              holdDraft(text)
               if (text === "") setInputHeight(INPUT_MIN_HEIGHT)
             }}
             onKeyPress={onKeyPress}
@@ -255,12 +278,12 @@ export const Composer = ({
             }}
             multiline
             placeholder={ready ? "Message berry" : "Waiting for the server…"}
-            placeholderTextColor="#98a0ac"
+            placeholderTextColor={color.inkFaint}
             editable={ready}
           />
           {stopMode ? (
             <Pressable accessibilityLabel="Stop" style={[styles.actionButton, styles.stopAction]} onPress={onStop} disabled={stopping}>
-              {stopping ? <ActivityIndicator size="small" color="#ffffff" /> : <Ionicons name="stop" size={18} color="#ffffff" />}
+              {stopping ? <ActivityIndicator size="small" color={color.onAccent} /> : <Ionicons name="stop" size={18} color={color.onAccent} />}
             </Pressable>
           ) : (
             <Pressable
@@ -269,7 +292,7 @@ export const Composer = ({
               onPress={() => void submit()}
               disabled={!canSend}
             >
-              {uploading ? <ActivityIndicator size="small" color="#ffffff" /> : <Ionicons name="arrow-up" size={20} color="#ffffff" />}
+              {uploading ? <ActivityIndicator size="small" color={color.onAccent} /> : <Ionicons name="arrow-up" size={20} color={color.onAccent} />}
             </Pressable>
           )}
         </View>
@@ -279,61 +302,71 @@ export const Composer = ({
 }
 
 const styles = StyleSheet.create({
-  composer: {
-    borderTopWidth: 1,
-    borderTopColor: "#e3e7ee",
-    backgroundColor: "#ffffff",
-  },
-  composerInner: {
-    width: "100%",
-    maxWidth: 760,
-    alignSelf: "center",
-    gap: 8,
+  /** The composer FLOATS: no bar, no ground — the feed scrolls
+   * beneath, and the card is the field (one chrome, not two). */
+  float: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingBottom: 14,
+  },
+  card: {
+    width: "100%",
+    maxWidth: layout.contentMaxWidth,
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 18,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 6,
+    shadowColor: color.shadow,
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
   },
   composerRow: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 10,
+    gap: 8,
   },
   closedText: {
-    width: "100%",
-    maxWidth: 760,
-    alignSelf: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    color: "#8a8f99",
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    color: color.inkMuted,
     fontSize: 14,
   },
   input: {
     flex: 1,
     fontSize: 15,
     lineHeight: 21,
-    color: "#1c1f26",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: "#f2f4f7",
-    borderRadius: 14,
+    color: color.ink,
+    paddingHorizontal: 8,
+    paddingVertical: 11,
+    backgroundColor: "transparent",
   },
   attachButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#eef1f5",
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: color.fill,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 11,
+    marginBottom: 4,
   },
   actionButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#1d6ef2",
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: color.accent,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 11,
+    marginBottom: 4,
   },
-  stopAction: { backgroundColor: "#c94f3f" },
+  stopAction: { backgroundColor: color.danger },
   actionDisabled: { opacity: 0.4 },
 })

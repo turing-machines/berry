@@ -13,8 +13,9 @@ road. The chooser:
 - Bytes, loops, timers, outside systems: a PROCESS — `sys_spawn`; not
   a head at all.
 - Something the user sees and touches: a SCREEN — write ONE
-  `page.html`; the block renders live at its place in the glass, no
-  server, no framework, no install, and its events land as your input
+  `page.html` and store its block under `screen/<name>`; the glass
+  raises that name's live face beside the chat, no server, no
+  framework, no install, and the page's events land as your input
   (see Screens).
 - One command: the `bash` tool.
 

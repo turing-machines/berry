@@ -1,70 +1,295 @@
 import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useMemo, useState } from "react"
+import { createElement, useCallback, useEffect, useMemo, useState } from "react"
 import { KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import { serverUrl } from "./src/server-url"
+import { AuxDock } from "./src/aux-dock"
+import type { GalleryEntry } from "./src/attachments"
 import { HeadSurface } from "./src/head-surface"
-import { SplitView, type PanelSide } from "./src/panel"
-import { Dock } from "./src/dock"
+import { Navigator } from "./src/navigator"
+import { closePane as foldClose, jsonOfPane, openPane as foldOpen, paneId, paneOfJson, type Pane, type ScreenName } from "./src/panes"
+import { Splitter } from "./src/splitter-view"
+import { settleWidth } from "./src/splitter"
+import { color, THEME_CSS } from "./src/theme"
+import { SettingsSheet } from "./src/settings"
+import { loadUiState, saveUiState, DEFAULT_UI_STATE, type UiState } from "./src/ui-state"
+import { useMachineIndex } from "./src/use-machine-index"
 
 /**
- * THE SHELL, and nothing else: the brand header, the root head's
- * surface, and the side panel. Everything a head is on the glass lives
- * in head-surface.tsx — one component for every head, `main` merely the
- * instance the shell mounts. The panel (panel.tsx) is a generic dock,
- * open on the right by default; its resident content (dock.tsx) is
- * heads today, screens and other information tomorrow. The one piece of
- * shared state the shell owns is WHICH head is docked — a chip tap
- * anywhere toggles it; everything else lives inside each surface's own
- * instance, so no head's send, stop or stream can touch another's.
+ * THE SHELL: three regions, three roles. The navigator (leading dock)
+ * lists and selects — heads and screen names, never content. The
+ * center holds the selected head's surface, the conversation as the
+ * document. The aux dock (trailing) holds what stands BESIDE the
+ * conversation: named faces (§12.4 — the dock is the standing home),
+ * other heads, pinned artifacts. One rule decides every gesture: a
+ * head opens in the center, content opens beside — contextual
+ * content never takes the document away. The arrangement (docks,
+ * widths, selection, panes) is glass-local memory, persisted through
+ * ui-state.ts; the machine records none of it.
  */
-const NO_OPEN_HEADS: ReadonlySet<string> = new Set()
+/** Below this width the docks float over the center instead of
+ * splitting it — the conversation always keeps the glass. */
+const NARROW_BREAKPOINT = 700
 
 export default function App() {
-  const [panelOpen, setPanelOpen] = useState(true)
-  const [side, setSide] = useState<PanelSide>("right")
-  const [docked, setDocked] = useState<string>()
+  const [ui, setUi] = useState<UiState>(loadUiState)
+  const [container, setContainer] = useState(0)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const narrow = container > 0 && container < NARROW_BREAKPOINT
 
-  const toggleHead = useCallback((head: string) => {
-    setDocked((current) => (current === head ? undefined : head))
-    setPanelOpen(true)
+  useEffect(() => saveUiState(ui), [ui])
+
+  // A pinned sky rides the root attribute; "system" removes it and the
+  // media query decides (palette.ts states the resolution order).
+  useEffect(() => {
+    const doc = (globalThis as { document?: Document }).document
+    if (doc === undefined) return
+    if (ui.theme === "system") doc.documentElement.removeAttribute("data-theme")
+    else doc.documentElement.setAttribute("data-theme", ui.theme)
+  }, [ui.theme])
+
+  const index = useMachineIndex(serverUrl)
+
+  // ⌘/Ctrl+B and ⌘/Ctrl+J toggle the docks from the keyboard (web).
+  useEffect(() => {
+    const doc = (globalThis as { document?: Document }).document
+    if (doc === undefined) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+      const key = event.key.toLowerCase()
+      if (key === "b") {
+        event.preventDefault()
+        setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: !prior.nav.open } }))
+      }
+      if (key === "j") {
+        event.preventDefault()
+        setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: !prior.aux.open } }))
+      }
+      if (key === ",") {
+        event.preventDefault()
+        setSettingsOpen((open) => !open)
+      }
+    }
+    doc.addEventListener("keydown", onKey)
+    return () => doc.removeEventListener("keydown", onKey)
   }, [])
 
-  const openHeads = useMemo(() => (docked === undefined ? NO_OPEN_HEADS : new Set([docked])), [docked])
+  const panes: readonly Pane[] = useMemo(
+    () => ui.panes.map(paneOfJson).filter((pane): pane is Pane => pane !== undefined),
+    [ui.panes],
+  )
+  const paneIds = useMemo(() => new Set(panes.map(paneId)), [panes])
+  const openHeads = useMemo(
+    () => new Set(panes.flatMap((pane) => (pane.kind === "head" ? [pane.head] : []))),
+    [panes],
+  )
+
+  const arrange = useCallback((mutate: (arrangement: { panes: readonly Pane[]; active: string }) => { panes: readonly Pane[]; active: string }) => {
+    setUi((prior) => {
+      const held = prior.panes.map(paneOfJson).filter((pane): pane is Pane => pane !== undefined)
+      const next = mutate({ panes: held, active: prior.active })
+      return {
+        ...prior,
+        panes: next.panes.map(jsonOfPane),
+        active: next.active,
+        aux: { ...prior.aux, open: next.panes.length > 0 },
+      }
+    })
+  }, [])
+
+  const openBeside = useCallback((pane: Pane) => arrange((arrangement) => foldOpen(arrangement, pane)), [arrange])
+  const closePane = useCallback((id: string) => arrange((arrangement) => foldClose(arrangement, id)), [arrange])
+
+  /** A head chip's toggle: standing beside → take it down; else open beside. */
+  const toggleHead = useCallback(
+    (head: string) => {
+      arrange((arrangement) =>
+        arrangement.panes.some((pane) => pane.kind === "head" && pane.head === head)
+          ? foldClose(arrangement, `head:${head}`)
+          : foldOpen(arrangement, { kind: "head", head }),
+      )
+    },
+    [arrange],
+  )
+
+  // In the narrow overlay, choosing content dismisses the navigator —
+  // the drill-to-content grammar; on a wide glass the list stands.
+  const selectHead = useCallback(
+    (head: string) => setUi((prior) => ({ ...prior, center: head, ...(narrow ? { nav: { ...prior.nav, open: false } } : {}) })),
+    [narrow],
+  )
+  const openScreen = useCallback(
+    (screen: ScreenName) => {
+      openBeside({ kind: "name", head: screen.head, key: screen.key })
+      if (narrow) setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: false } }))
+    },
+    [narrow, openBeside],
+  )
+  const openName = useCallback((head: string, key: string) => openBeside({ kind: "name", head, key }), [openBeside])
+  const openFileBeside = useCallback(
+    (head: string, entry: GalleryEntry) => {
+      if (entry.kind === "closure") return
+      openBeside({ kind: "file", head, entry })
+    },
+    [openBeside],
+  )
+  const toggleFolded = useCallback(
+    (section: string) =>
+      setUi((prior) => ({
+        ...prior,
+        folded: prior.folded.includes(section) ? prior.folded.filter((held) => held !== section) : [...prior.folded, section],
+      })),
+    [],
+  )
+  const toggleWork = useCallback(() => setUi((prior) => ({ ...prior, work: !prior.work })), [])
+
+  const navWidth = container > 0 ? settleWidth(ui.nav.width, container) : ui.nav.width
+  const auxWidth = container > 0 ? settleWidth(ui.aux.width, container) : ui.aux.width
+
+  // One element per dock, mounted by whichever presentation (split or
+  // overlay) the container width chooses.
+  const navigatorPane = (
+    <Navigator
+      heads={index.heads}
+      screens={index.screens}
+      busyHeads={index.busyHeads}
+      center={ui.center}
+      besideIds={paneIds}
+      folded={ui.folded}
+      onToggleFolded={toggleFolded}
+      onSelectHead={selectHead}
+      onOpenHeadBeside={toggleHead}
+      onOpenScreen={openScreen}
+    />
+  )
+  const auxPane = (
+    <AuxDock
+      serverUrl={serverUrl}
+      panes={panes}
+      active={ui.active}
+      screens={index.screens}
+      onActivate={(id) => setUi((prior) => ({ ...prior, active: id }))}
+      onClose={closePane}
+      onToggleHead={toggleHead}
+      openHeads={openHeads}
+      onOpenBeside={openFileBeside}
+      onOpenName={openName}
+      work={ui.work}
+      onToggleWork={toggleWork}
+    />
+  )
 
   return (
     <SafeAreaView style={styles.screen}>
-      <StatusBar style="dark" />
+      {/* The one root stylesheet: tokens resolve by the system
+          appearance — light and dark are the same components. */}
+      {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
+      <StatusBar style="auto" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
+          <Pressable
+            accessibilityLabel={ui.nav.open ? "hide navigator" : "show navigator"}
+            onPress={() => setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: !prior.nav.open } }))}
+            hitSlop={8}
+          >
+            <Ionicons name="list-outline" size={18} color={ui.nav.open ? color.accent : color.inkSecondary} />
+          </Pressable>
           <Text style={styles.titleBrand}>Berry</Text>
-          {!panelOpen && (
-            <Pressable accessibilityLabel="open panel" onPress={() => setPanelOpen(true)} hitSlop={8}>
-              <Ionicons name="albums-outline" size={18} color="#5b6270" />
+          <View style={styles.headerActions}>
+            <Pressable accessibilityLabel="open settings" onPress={() => setSettingsOpen(true)} hitSlop={8}>
+              <Ionicons name="settings-outline" size={17} color={color.inkSecondary} />
             </Pressable>
-          )}
+            <Pressable
+              accessibilityLabel={ui.aux.open ? "hide side dock" : "show side dock"}
+              onPress={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: !prior.aux.open } }))}
+              hitSlop={8}
+            >
+              <Ionicons name="albums-outline" size={18} color={ui.aux.open ? color.accent : color.inkSecondary} />
+            </Pressable>
+          </View>
         </View>
       </View>
+      {settingsOpen && (
+        <SettingsSheet
+          theme={ui.theme}
+          onTheme={(theme) => setUi((prior) => ({ ...prior, theme }))}
+          serverUrl={serverUrl}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <SplitView
-          side={side}
-          onSide={setSide}
-          open={panelOpen}
-          onClose={() => setPanelOpen(false)}
-          title={docked ?? "heads"}
-          panel={<Dock serverUrl={serverUrl} active={docked} onToggleHead={toggleHead} openHeads={openHeads} />}
-        >
-          <HeadSurface serverUrl={serverUrl} head="main" onToggleHead={toggleHead} openHeads={openHeads} />
-        </SplitView>
+        <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
+          {!narrow && ui.nav.open && (
+            <>
+              <View style={[styles.navDock, { width: navWidth }]}>{navigatorPane}</View>
+              <Splitter
+                dock="before"
+                width={navWidth}
+                container={container}
+                defaultWidth={DEFAULT_UI_STATE.nav.width}
+                onWidth={(width) => setUi((prior) => ({ ...prior, nav: { open: true, width } }))}
+                onClose={() => setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: false } }))}
+                label="resize navigator"
+              />
+            </>
+          )}
+          <View style={styles.center}>
+            <HeadSurface
+              key={ui.center}
+              serverUrl={serverUrl}
+              head={ui.center}
+              onToggleHead={toggleHead}
+              openHeads={openHeads}
+              onOpenBeside={openFileBeside}
+              onOpenName={openName}
+              work={ui.work}
+              onToggleWork={toggleWork}
+            />
+          </View>
+          {!narrow && ui.aux.open && (
+            <>
+              <Splitter
+                dock="after"
+                width={auxWidth}
+                container={container}
+                defaultWidth={DEFAULT_UI_STATE.aux.width}
+                onWidth={(width) => setUi((prior) => ({ ...prior, aux: { open: true, width } }))}
+                onClose={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))}
+                label="resize side dock"
+              />
+              <View style={[styles.auxDock, { width: auxWidth }]}>{auxPane}</View>
+            </>
+          )}
+          {narrow && ui.nav.open && (
+            <>
+              <Pressable
+                accessibilityLabel="dismiss navigator"
+                style={styles.backdrop}
+                onPress={() => setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: false } }))}
+              />
+              <View style={[styles.overlay, styles.overlayLeft, { width: Math.min(340, container - 44) }]}>{navigatorPane}</View>
+            </>
+          )}
+          {narrow && ui.aux.open && (
+            <>
+              <Pressable
+                accessibilityLabel="dismiss side dock"
+                style={styles.backdrop}
+                onPress={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))}
+              />
+              <View style={[styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }]}>{auxPane}</View>
+            </>
+          )}
+        </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   )
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#f2f4f7" },
-  header: { backgroundColor: "#ffffff", borderBottomWidth: 1, borderBottomColor: "#e3e7ee" },
+  screen: { flex: 1, backgroundColor: color.ground },
+  header: { backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.border },
   headerInner: {
     width: "100%",
     alignSelf: "center",
@@ -75,6 +300,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  titleBrand: { fontSize: 16, fontWeight: "700", color: "#1d6ef2" },
+  titleBrand: { fontSize: 16, fontWeight: "700", color: color.accent },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 14 },
   body: { flex: 1 },
+  row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
+  navDock: { backgroundColor: color.panel },
+  center: { flex: 1, minWidth: 0 },
+  auxDock: { backgroundColor: color.panel },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: color.scrim },
+  overlay: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    backgroundColor: color.panel,
+    shadowColor: color.shadow,
+    shadowOpacity: 0.18,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 12,
+  },
+  overlayLeft: { left: 0, borderRightWidth: 1, borderRightColor: color.border },
+  overlayRight: { right: 0, borderLeftWidth: 1, borderLeftColor: color.border },
 })

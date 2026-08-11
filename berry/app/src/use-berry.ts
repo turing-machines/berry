@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Platform } from "react-native"
 
-import { BerryApi, subscribeNotices, type Activity, type JsonValue, type RecordPage, type SendAttachment, type UploadAnswer } from "./api"
+import { BerryApi, type Activity, type JsonValue, type RecordPage, type SendAttachment, type UploadAnswer } from "./api"
+import { subscribeNotices } from "./notices"
 import { buildFeed, type FeedItem } from "./feed"
 import type { StagedAttachment } from "./attachments"
 import { SCREEN_STATEMENT, type ScreenReport } from "./screen"
@@ -145,10 +146,13 @@ export const useBerry = (serverUrl: string, head = "main") => {
 
   // §10.8: announce whenever the connection stands — the register
   // forgets on restart and the re-announce re-arms it; the same
-  // statement from every head's instance overwrites one key.
+  // statement from every head's instance overwrites one key. A
+  // refused announce is stated, never swallowed (§14.10).
   useEffect(() => {
     if (!online) return
-    void api.announce("glass", GLASS_STATEMENT).catch(() => {})
+    void api.announce("glass", GLASS_STATEMENT).catch((cause: unknown) => {
+      setNotice(cause instanceof Error ? cause.message : String(cause))
+    })
   }, [online, api])
 
   // §12.2: a screen's report — or the frame's report of its death —

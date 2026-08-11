@@ -170,8 +170,17 @@ export class StoreModel implements RecordSnapshot {
       if (block.parents[0] !== launch.call) {
         throw fault("process_parent_invalid", { expected: launch.call, observed: block.parents[0] ?? null }) // §5.7
       }
-      const call = pending.get(launch.call)
-      if (call === undefined || call.type !== MESSAGE_TYPE || decodeMessage(call.payload).role !== "tool_call") {
+      // §5.7: the anchor a ProcessId decodes to is the launching
+      // `tool_call` — or the `revived` process record a §11.13 revival
+      // chain derives its successor from (the second-generation
+      // revival anchors at the first; a boot once died refusing its
+      // own machine's lawful chain).
+      const anchor = pending.get(launch.call)
+      const anchored =
+        anchor !== undefined &&
+        ((anchor.type === MESSAGE_TYPE && decodeMessage(anchor.payload).role === "tool_call") ||
+          (anchor.type === PROCESS_TYPE && decodeProcessRecord(anchor.payload).event === "revived"))
+      if (!anchored) {
         throw fault("process_call_invalid", { call: launch.call }) // §5.7
       }
       return

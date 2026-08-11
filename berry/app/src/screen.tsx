@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text, View } from "react-native"
 
 import type { JsonValue } from "./api"
 import { isObject } from "./api"
+import { color } from "./theme"
 
 /**
  * THE SCREEN FRAME (§12.1/§12.4): a text/html blob rendered live at its
@@ -74,11 +75,11 @@ const WebFrame = ({ uri, title, onReport }: { uri: string; title: string; onRepo
     // never jails the page itself: modals (a form's alert) and popups
     // stay available, as they would in any browser tab.
     sandbox: "allow-scripts allow-same-origin allow-forms allow-modals allow-popups",
-    style: { width: "100%", height: "100%", border: "none", backgroundColor: "#ffffff" },
+    style: { width: "100%", height: "100%", border: "none", backgroundColor: color.surface },
   })
 }
 
-export const ScreenFrame = ({ uri, title, onReport }: { uri: string; title: string; onReport?: (report: ScreenReport) => void }) => {
+export const ScreenFrame = ({ uri, title, onReport, fill = false }: { uri: string; title: string; onReport?: (report: ScreenReport) => void; fill?: boolean }) => {
   if (Platform.OS !== "web") {
     return (
       <View style={styles.fallback}>
@@ -89,32 +90,35 @@ export const ScreenFrame = ({ uri, title, onReport }: { uri: string; title: stri
       </View>
     )
   }
+  // A standing surface (a dock pane) fills its host edge to edge; a
+  // frame at a feed or viewer place stays a bounded card.
   return (
-    <View style={styles.frame}>
+    <View style={fill ? styles.frameFill : styles.frame}>
       <WebFrame uri={uri} title={title} onReport={onReport} />
     </View>
   )
 }
 
 const styles = StyleSheet.create({
+  frameFill: { flex: 1, alignSelf: "stretch", backgroundColor: color.surface },
   frame: {
     alignSelf: "stretch",
     height: 380,
     borderRadius: 14,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "#e3e7ee",
-    backgroundColor: "#ffffff",
+    borderColor: color.border,
+    backgroundColor: color.surface,
   },
   fallback: {
     alignSelf: "stretch",
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#e3e7ee",
-    backgroundColor: "#eef1f5",
+    borderColor: color.border,
+    backgroundColor: color.fill,
     padding: 14,
     gap: 4,
   },
-  fallbackTitle: { color: "#1c1f26", fontSize: 13, fontWeight: "600" },
-  fallbackNote: { color: "#8a8f99", fontSize: 12 },
+  fallbackTitle: { color: color.ink, fontSize: 13, fontWeight: "600" },
+  fallbackNote: { color: color.inkMuted, fontSize: 12 },
 })

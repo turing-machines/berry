@@ -335,10 +335,12 @@ interface BlobStore {
 7. Known-payload admission validates immutable cross-record claims: a
    `tool_result.call` names a `tool_call` on its first-parent path with
    no earlier result there; a `process` block's first parent is the
-   admitted call its ProcessId decodes to. Whether that call had
-   Computer authority is a Machine fact, not a portable one — imported
-   process records are inert evidence, and storage can never turn an
-   addressed call into Computer history.
+   admitted anchor its ProcessId decodes to — the launching `tool_call`,
+   or the `revived` process record a revival chain (§11.13) derives its
+   successor from. Whether that anchor had Computer authority is a
+   Machine fact, not a portable one — imported process records are
+   inert evidence, and storage can never turn an addressed call into
+   Computer history.
 8. Derived indexes are rebuildable from canonical records and applied
    changes.
 9. Blob bytes become durable before the RecordStore commit that
