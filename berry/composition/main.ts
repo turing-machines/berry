@@ -147,11 +147,24 @@ export const run = async (): Promise<void> => {
   berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)
 
-  // §18.3 shutdown: the door closes, children end under the lifetime
-  // signal, the log releases its lock — the record needs nothing said;
-  // boot recovery is the other half of this gesture.
+  // §18.3 shutdown: SCHEDULING ENDS FIRST — a suspend drained under a
+  // live scheduler once livelocked (its delivery fence-retried against
+  // passes that kept winning, and a fresh model call started after the
+  // signal) — then the door closes, children suspend durably, the log
+  // releases its lock; boot recovery is the other half of this
+  // gesture. The whole drain is BOUNDED: a wedge exits anyway, because
+  // the only alternative is the SIGKILL that tears the log. A second
+  // signal of the same kind bypasses the drain entirely (`once`).
+  let closing = false
   const shutdown = async (signalName: string): Promise<void> => {
+    if (closing) return
+    closing = true
     berryLog.info("shutdown", { signal: signalName })
+    setTimeout(() => {
+      berryLog.error("shutdown overran; exiting", { limitMs: 8000 })
+      process.exit(1)
+    }, 8000)
+    await machine.stop().catch(() => undefined)
     await http.close().catch(() => undefined)
     // §11.13: live sessions SUSPEND — their terminal records land durably
     // before the machine exits, so the next boot revives every service

@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback, useEffect, useMemo, useState } from "react"
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import { serverUrl } from "./src/server-url"
@@ -8,7 +8,17 @@ import { AuxDock } from "./src/aux-dock"
 import type { GalleryEntry } from "./src/attachments"
 import { HeadSurface } from "./src/head-surface"
 import { Navigator } from "./src/navigator"
-import { closePane as foldClose, jsonOfPane, openPane as foldOpen, paneId, paneOfJson, type Pane, type ScreenName } from "./src/panes"
+import {
+  closePane as foldClose,
+  facesOf,
+  freshFaces,
+  jsonOfPane,
+  openPane as foldOpen,
+  paneId,
+  paneOfJson,
+  type Pane,
+  type ScreenName,
+} from "./src/panes"
 import { Splitter } from "./src/splitter-view"
 import { settleWidth } from "./src/splitter"
 import { color, THEME_CSS } from "./src/theme"
@@ -80,6 +90,12 @@ export default function App() {
     [ui.panes],
   )
   const paneIds = useMemo(() => new Set(panes.map(paneId)), [panes])
+  // The aux dock's ONE showing pane — the same fallback the dock draws
+  // with, so the navigator's fill and the dock's face never disagree.
+  const activePaneId = useMemo(() => {
+    const active = panes.find((pane) => paneId(pane) === ui.active) ?? panes[0]
+    return active === undefined ? "" : paneId(active)
+  }, [panes, ui.active])
   const openHeads = useMemo(
     () => new Set(panes.flatMap((pane) => (pane.kind === "head" ? [pane.head] : []))),
     [panes],
@@ -100,6 +116,24 @@ export default function App() {
 
   const openBeside = useCallback((pane: Pane) => arrange((arrangement) => foldOpen(arrangement, pane)), [arrange])
   const closePane = useCallback((id: string) => arrange((arrangement) => foldClose(arrangement, id)), [arrange])
+
+  // §12.4 + machine.md's promise, kept: SHOWING is the model's
+  // deliberate act, and the glass honors it — a LIVE naming (or
+  // re-naming: a revision presents again) raises the face beside the
+  // conversation. The first index snapshot is the baseline: history
+  // stands in the navigator and never storms the dock; the center
+  // stays the conversation's.
+  const seenFaces = useRef<ReadonlyMap<string, string> | undefined>(undefined)
+  useEffect(() => {
+    if (index.heads === undefined) return
+    if (seenFaces.current === undefined) {
+      seenFaces.current = facesOf(index.screens)
+      return
+    }
+    const fresh = freshFaces(seenFaces.current, index.screens)
+    seenFaces.current = facesOf(index.screens)
+    for (const screen of fresh) openBeside({ kind: "name", head: screen.head, key: screen.key })
+  }, [index.heads, index.screens, openBeside])
 
   /** A head chip's toggle: standing beside → take it down; else open beside. */
   const toggleHead = useCallback(
@@ -156,6 +190,7 @@ export default function App() {
       busyHeads={index.busyHeads}
       center={ui.center}
       besideIds={paneIds}
+      activePaneId={ui.aux.open ? activePaneId : ""}
       folded={ui.folded}
       onToggleFolded={toggleFolded}
       onSelectHead={selectHead}

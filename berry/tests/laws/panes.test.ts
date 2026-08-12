@@ -1,6 +1,17 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { closePane, EMPTY_ARRANGEMENT, jsonOfPane, openPane, paneId, paneOfJson, screensOf, type Pane } from "../../app/src/panes.ts"
+import {
+  closePane,
+  EMPTY_ARRANGEMENT,
+  facesOf,
+  freshFaces,
+  jsonOfPane,
+  openPane,
+  paneId,
+  paneOfJson,
+  screensOf,
+  type Pane,
+} from "../../app/src/panes.ts"
 
 /** The pane model: what stands beside the conversation, as pure
  * values — opening, closing, focus hand-off and the charitable JSON
@@ -51,6 +62,19 @@ test("§12.4: screensOf folds a store's screen/* keys into named faces carrying 
     { head: "main", key: "screen/dash", name: "dash", block: "sha256:dd" },
     { head: "main", key: "screen/report", name: "report", block: "sha256:rr" },
   ])
+})
+
+test("machine.md's promise: a LIVE naming raises — and a revision raises again; the baseline (history) never does", () => {
+  const dash = { head: "main", key: "screen/dash", name: "dash", block: "sha256:d1" }
+  const baseline = facesOf([dash])
+  // history: the same face is not fresh against its own baseline
+  assert.deepEqual(freshFaces(baseline, [dash]), [])
+  // a live naming: a NEW name raises
+  const report = { head: "main", key: "screen/report", name: "report", block: "sha256:r1" }
+  assert.deepEqual(freshFaces(baseline, [dash, report]), [report])
+  // a revision: the SAME name with a new block is a new presentation act
+  const revised = { ...dash, block: "sha256:d2" }
+  assert.deepEqual(freshFaces(baseline, [revised]), [revised])
 })
 
 test("panes round-trip through JSON; a foreign shape drops the pane alone", () => {

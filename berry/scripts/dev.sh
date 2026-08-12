@@ -65,9 +65,38 @@ if [[ ! -d app/node_modules ]]; then
   (cd app && npm install)
 fi
 
+# TERM (then KILL) a child and its whole descendant tree — `kill 0`
+# once took this script with the group, so the terminal restore below
+# raced its own death and a late Metro line scribbled past the prompt.
+kill_tree() {
+  local pid="$1" sig="$2" child
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do kill_tree "$child" "$sig"; done
+  kill -s "$sig" "$pid" 2>/dev/null || true
+}
+
 cleanup() {
   trap - EXIT INT TERM HUP
-  kill 0 2>/dev/null || true
+  local pids p live deadline
+  pids="$(jobs -p)"
+  for p in $pids; do kill_tree "$p" TERM; done
+  # A bounded drain, outlasting the server's own 8s shutdown cap:
+  # survivors get KILL — nothing may outlive this script and write into
+  # the shell after the prompt returns.
+  deadline=$((SECONDS + 10))
+  while (( SECONDS < deadline )); do
+    live=0
+    for p in $pids; do
+      if kill -0 "$p" 2>/dev/null; then live=1; fi
+    done
+    if (( live == 0 )); then break; fi
+    sleep 0.1
+  done
+  for p in $pids; do kill_tree "$p" KILL; done
+  wait 2>/dev/null || true
+  # LAST, once every child is gone: hand the terminal back sane — a
+  # child that died mid-raw-mode once left the shell echoing arrows
+  # as a literal ^[[A.
+  if [[ -t 0 ]]; then stty sane 2>/dev/null || true; fi
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -88,7 +117,10 @@ echo "  app:          http://localhost:${APP_PORT}"
 echo
 
 # Expo runs in the background so `wait` (interruptible, unlike a foreground
-# child) lets the trap fire the moment a signal lands; stdin is inherited,
-# so expo's interactive keys still work.
-(cd app && npx expo start --web --port "$APP_PORT") &
+# child) lets the trap fire the moment a signal lands. Its stdin is
+# DETACHED: with a TTY it flips the terminal into raw mode and a killed
+# child never restores it — every exit then echoed arrow keys as ^[[A.
+# The app is driven from the browser; expo's keyboard shortcuts are not
+# part of this flow.
+(cd app && npx expo start --web --port "$APP_PORT" < /dev/null) &
 wait $!

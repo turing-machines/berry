@@ -73,6 +73,18 @@ export type ScreenName = Readonly<{ head: string; key: string; name: string; blo
 export const screensOf = (head: string, entries: readonly StoreEntryView[]): readonly ScreenName[] =>
   entries.filter((entry) => entry.key.startsWith("screen/")).map((entry) => ({ head, key: entry.key, name: entry.key.slice("screen/".length), block: entry.block }))
 
+/** machine.md's promise, kept: "store the page's block under a
+ * `screen/<name>` key and the glass RAISES that name's live face". A
+ * naming — or a re-naming: a revision is a new presentation act — that
+ * arrives after the glass's baseline is LIVE showing and raises;
+ * history never auto-raises: on boot the names stand in the navigator,
+ * they do not storm the dock. */
+export const freshFaces = (seen: ReadonlyMap<string, string>, screens: readonly ScreenName[]): readonly ScreenName[] =>
+  screens.filter((screen) => seen.get(`${screen.head}/${screen.key}`) !== screen.block)
+
+export const facesOf = (screens: readonly ScreenName[]): ReadonlyMap<string, string> =>
+  new Map(screens.map((screen) => [`${screen.head}/${screen.key}`, screen.block]))
+
 /** The arrangement round-trips through the glass-local store as plain
  * JSON; the reader is charitable — a foreign shape drops the pane, not
  * the arrangement. */

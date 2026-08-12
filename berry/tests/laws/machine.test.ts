@@ -731,3 +731,14 @@ test("§10.13 model_rejected skips the silent rung — a provider's 4xx refusal 
   const landed = await landedInputs()
   assert.ok(landed.some((p) => isTeaching(p, "model_rejected")))
 })
+
+test("§18.3 stop(): scheduling ends before the drains — the live pass aborts, stop resolves, and no wake schedules after", async () => {
+  const { machine, model, sendUser } = await rig([{ forever: "reasoning" }, { events: [text("never"), end] }])
+  await sendUser("work")
+  await sleepMs(30)
+  assert.equal(model.contexts.length, 1) // the pass is live and streaming
+  await machine.stop() // the abort ends the loop; a live machine once started a fresh model call after the signal
+  machine.wake(main)
+  await sleepMs(30)
+  assert.equal(model.contexts.length, 1) // nothing scheduled under the drains
+})

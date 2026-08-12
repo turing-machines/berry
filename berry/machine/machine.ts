@@ -84,6 +84,9 @@ export class Machine {
    * the terminalization wake rest instead of re-running the pass. */
   private readonly stopRequested = new Set<HeadName>()
   private readonly surfaceRegister = new Map<string, string>()
+  /** §18.3: set once at shutdown — wakes become no-ops and loops end
+   * at their next look, so nothing schedules under the drains. */
+  private stopping = false
   readonly observation: Observation
 
   constructor(parts: MachineParts) {
@@ -177,6 +180,7 @@ export class Machine {
   }
 
   wake(head: HeadName): void {
+    if (this.stopping) return // §18.3: nothing schedules under the drains
     this.log.debug("wake", { head, running: this.running.has(head) })
     if (this.running.has(head)) {
       this.nudged.add(head)
@@ -207,12 +211,26 @@ export class Machine {
     }
   }
 
+  /** §18.3: the FIRST half of shutdown — scheduling ends before
+   * anything else drains. New wakes become no-ops, every live pass
+   * aborts, and the call resolves when the last loop has gone quiet.
+   * A shutdown that suspended sessions under a LIVE scheduler once
+   * livelocked: the suspend's delivery fence-retried against passes
+   * that kept winning the fence, while the machine started a fresh
+   * model call milliseconds after the signal. */
+  async stop(): Promise<void> {
+    this.stopping = true
+    for (const controller of this.signals.values()) controller.abort()
+    await this.quiesce()
+  }
+
   private async headState(name: HeadName): Promise<HeadState | undefined> {
     return (await this.parts.records.snapshot()).head(name)
   }
 
   private async loop(head: HeadName): Promise<void> {
     while (true) {
+      if (this.stopping) return // §18.3: the loop ends at its next look
       this.nudged.delete(head)
       // §7.9/§14.15 at runtime: unfinished committed calls settle before
       // any pass — a strand behind newer blocks would compose an
@@ -336,6 +354,9 @@ export class Machine {
    * silent doubling delay; a second over the same unchanged window
    * becomes ordinary input the next pass reads. */
   private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string, signal?: AbortSignal): Promise<"rests" | undefined> {
+    // §18.3: a stopping machine climbs nothing — the aborted pass's
+    // verdict must not announce a retry the loop will never run.
+    if (this.stopping) return "rests"
     const state = this.ladder.get(head) ?? { delayMs: this.baseDelayMs, strikes: 0, fingerprint }
     if (kind === "empty") {
       const strikes = state.fingerprint === fingerprint ? state.strikes + 1 : 1

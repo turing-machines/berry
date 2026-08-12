@@ -79,9 +79,12 @@ const HeadRow = ({
   )
 }
 
-const ScreenRow = ({ screen, open, onOpen }: { screen: ScreenName; open: boolean; onOpen: () => void }) => (
-  <Pressable accessibilityLabel={`screen ${screen.name}`} style={[styles.row, open && styles.rowSelected]} onPress={onOpen}>
-    <Ionicons name="globe-outline" size={14} color={open ? color.accent : color.inkMuted} />
+/** The fill marks what is SHOWING (the active pane) — one row at most;
+ * a name merely standing open in the dock keeps only the accent icon,
+ * so two open screens can never both read as selected. */
+const ScreenRow = ({ screen, active, open, onOpen }: { screen: ScreenName; active: boolean; open: boolean; onOpen: () => void }) => (
+  <Pressable accessibilityLabel={`screen ${screen.name}`} style={[styles.row, active && styles.rowSelected]} onPress={onOpen}>
+    <Ionicons name="globe-outline" size={14} color={open || active ? color.accent : color.inkMuted} />
     <Text style={styles.rowName} numberOfLines={1}>
       {screen.name}
     </Text>
@@ -99,6 +102,7 @@ export const Navigator = ({
   busyHeads,
   center,
   besideIds,
+  activePaneId,
   folded,
   onToggleFolded,
   onSelectHead,
@@ -110,6 +114,8 @@ export const Navigator = ({
   busyHeads: ReadonlySet<string>
   center: string
   besideIds: ReadonlySet<string>
+  /** The pane the aux dock is SHOWING — the one row the fill may mark. */
+  activePaneId: string
   folded: readonly string[]
   onToggleFolded: (section: string) => void
   onSelectHead: (head: string) => void
@@ -144,6 +150,7 @@ export const Navigator = ({
           <ScreenRow
             key={`${screen.head}/${screen.key}`}
             screen={screen}
+            active={activePaneId === `name:${screen.head}/${screen.key}`}
             open={besideIds.has(`name:${screen.head}/${screen.key}`)}
             onOpen={() => onOpenScreen(screen)}
           />
