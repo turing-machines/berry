@@ -4,7 +4,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom } from "../../core/names.ts"
-import { classifyKey, foldStoreView, inCanonicalKeyOrder } from "../../core/store.ts"
+import { classifyKey, foldStoreEntry, foldStoreView, inCanonicalKeyOrder } from "../../core/store.ts"
 
 const provenance = { kind: "machine", data: null }
 
@@ -108,6 +108,29 @@ test("§8.4 fold equivalence: random interleavings of set, shadow and clear fold
     const folded = new Map([...view].map(([key, entry]) => [key as string, entry.block as string]))
     assert.deepEqual(folded, reference)
   }
+})
+
+test("§8.4 the single-key fold agrees with the full view — shadowed, cleared, absent — and stops at the deciding record", () => {
+  const { add, content, put, reader } = rig()
+  const root = add({ role: "user", parts: [] }, [])
+  const [a, b] = [content(1), content(2)]
+  const first = put(root.id, "prefix/head", a.id)
+  const shadowed = put(first.id, "prefix/head", b.id)
+  const key = storeKeyFrom("prefix/head")
+  assert.deepEqual(foldStoreEntry(reader, shadowed.id, key), foldStoreView(reader, shadowed.id).get(key))
+  assert.equal(foldStoreEntry(reader, shadowed.id, key)?.block, b.id)
+  assert.equal(foldStoreEntry(reader, put(shadowed.id, "prefix/head", null).id, key), undefined, "a cleared key answers undefined exactly as the full view omits it")
+  assert.equal(foldStoreEntry(reader, shadowed.id, storeKeyFrom("memory/absent")), undefined)
+  // the early stop is the point (§10.9 scans every open head each
+  // composition): once the shadowing record decides, the walk never
+  // reaches the older record or the root
+  const visited = new Set<string>()
+  const tracing = (id: BlockId) => {
+    visited.add(id as string)
+    return reader(id)
+  }
+  foldStoreEntry(tracing, shadowed.id, key)
+  assert.ok(!visited.has(first.id as string) && !visited.has(root.id as string), "the walk stopped at the deciding record")
 })
 
 test("§9.3 canonical key byte order, never insertion order", () => {

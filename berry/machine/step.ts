@@ -44,7 +44,7 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
-import { calleeNameFor, closureDelivery, LANDING_OP, spawnNoteOf } from "./unfinished.ts"
+import { calleeNameFor, closureDelivery, LANDING_OP, spawnNoteAt, spawnNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
@@ -1041,6 +1041,21 @@ export class Step {
 
     notices.push(...media.notices())
 
+    // §10.9: the head's own LIVE spawned heads — every open head whose
+    // standing prefix/head note names this one as spawner (§13.3), the
+    // same invisible-state law as PROCESSES: a live spawner hand-kept a
+    // store ledger of the four research lines it had launched because
+    // nothing stated them. Derived from the snapshot alone (§8.4): the
+    // note IS the link (§6.7), so a cleared note unlinks and a closed
+    // head leaves the region by construction — nothing stored, nothing
+    // to clean. A callee's law note names no spawner, so a driven
+    // callee never appears on anyone's region.
+    const spawned = snapshot.headsInNameOrder().flatMap((h) => {
+      if (h.status !== "open" || h.name === state.name) return []
+      const note = spawnNoteAt((id) => snapshot.block(id), h.tip)
+      return note !== undefined && note.spawner === state.name ? [{ head: h.name as string, daemon: note.daemon }] : []
+    })
+
     // §11.16 at the provider door: the whole composed context — pure
     // JSON by its types — passes the composition redactor through one
     // canonical text form, so a historic block a value leaked into
@@ -1052,6 +1067,7 @@ export class Step {
         // §10.9: the head's own LIVE processes — invisible state stated
         // where the model looks, like STORE.
         processes: (this.parts.manager?.liveFor(state.name) ?? []) as readonly string[],
+        spawned,
         surfaces: this.parts.surfaces?.() ?? [],
         window,
         brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results", {

@@ -267,6 +267,11 @@ implicitly. `sys_close` ends any line and settles what it still owed.
 The closure delivers the last word to the spawner either way; clearing
 `prefix/head` unlinks, and the closure then tells nobody.
 
+Every head you started that is still live stands in the SPAWNED
+region of your context, and a closed one leaves it as its last word
+lands — the machine keeps that register, so never store a list of
+what you launched.
+
 ## Other machines: sys_sign and the peer door
 
 `sys_sign(value)` seals a block: the result's `signature` value

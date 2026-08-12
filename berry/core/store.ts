@@ -101,23 +101,57 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
  * through the chain and diverges after (§13.3); an import never
  * applies (§5.6). Non-success changes no view.
  */
-export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): StoreView => {
-  const decided = new Set<string>()
-  const view = new Map<StoreKey, StoreEntry>()
+/** The one first-parent walk both folds ride (§8.4): each settled
+ * record is offered to the visitor exactly once, newest first; a true
+ * answer ends the walk. The chain discipline — parents[0] only, a
+ * missing parent faults — lives here and nowhere else, so the full
+ * fold and the single-key fold cannot drift apart. */
+const walkStoreRecords = (
+  reader: BlockReader,
+  tip: BlockId | undefined,
+  visit: (record: StoreRecord, result: BlockId) => boolean,
+): void => {
   let cursor = tip
   while (cursor !== undefined) {
     const block = reader(cursor)
     if (block === undefined) throw fault("graph_parent_unknown", { parent: cursor })
     const record = readSettledStore(block, reader)
-    if (record !== undefined && !decided.has(record.key)) {
-      decided.add(record.key)
-      if (record.block !== null) {
-        view.set(record.key, { key: record.key, block: record.block, result: block.id })
-      }
-    }
+    if (record !== undefined && visit(record, block.id)) return
     cursor = block.parents[0]
   }
+}
+
+export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): StoreView => {
+  const decided = new Set<string>()
+  const view = new Map<StoreKey, StoreEntry>()
+  walkStoreRecords(reader, tip, (record, result) => {
+    if (!decided.has(record.key)) {
+      decided.add(record.key)
+      if (record.block !== null) {
+        view.set(record.key, { key: record.key, block: record.block, result })
+      }
+    }
+    return false
+  })
   return view
+}
+
+/**
+ * The §8.4 fold restricted to one key: the first record deciding it
+ * ends the shared walk — so this and the full fold answer from the
+ * same law by construction; a cleared key answers undefined exactly as
+ * the full view omits it. The early stop is the point: a branched
+ * head's setup keys (§13.3) decide within its own segment, so a reader
+ * asking one question never walks the spawner's whole past.
+ */
+export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, key: StoreKey): StoreEntry | undefined => {
+  let entry: StoreEntry | undefined
+  walkStoreRecords(reader, tip, (record, result) => {
+    if (record.key !== key) return false
+    entry = record.block === null ? undefined : { key: record.key, block: record.block, result }
+    return true
+  })
+  return entry
 }
 
 /**

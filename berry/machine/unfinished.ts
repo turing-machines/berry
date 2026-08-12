@@ -10,8 +10,8 @@ import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
-import type { StoreView } from "../core/store.ts"
-import { foldStoreView, PREFIX_HEAD_KEY, readStoredJson } from "../core/store.ts"
+import type { StoreEntry, StoreView } from "../core/store.ts"
+import { foldStoreEntry, foldStoreView, PREFIX_HEAD_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
 import { routeOfMessage } from "./projection.ts"
 import { BOUNDARY_TOOLS } from "./systool-table.ts"
@@ -55,14 +55,14 @@ export const LANDING_OP = "landing"
 export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call", call)
 
 /** §13.3: what a standing `prefix/head` note says about this head's
- * birth and lifecycle — the ONE decoder both the §6.7 closure delivery
- * and the one-shot ending consult. A note without a spawner (a callee's
- * law note, a mangled import) answers nothing: the callee completes
- * through its driver, and a peer holds no note at all. */
+ * birth and lifecycle — the ONE decoder the §6.7 closure delivery, the
+ * one-shot ending and the §10.9 SPAWNED region consult. A note without
+ * a spawner (a callee's law note, a mangled import) answers nothing:
+ * the callee completes through its driver, and a peer holds no note at
+ * all. */
 export type SpawnNote = Readonly<{ spawner: HeadName; daemon: boolean }>
 
-export const spawnNoteOf = (read: Reader, store: StoreView): SpawnNote | undefined => {
-  const entry = store.get(PREFIX_HEAD_KEY)
+const decodeSpawnNote = (read: Reader, entry: StoreEntry | undefined): SpawnNote | undefined => {
   if (entry === undefined) return undefined
   const block = read(entry.block)
   const note = block === undefined ? undefined : readStoredJson(block)
@@ -73,6 +73,16 @@ export const spawnNoteOf = (read: Reader, store: StoreView): SpawnNote | undefin
     return undefined // a mangled note is inert, never a crash out of an ending
   }
 }
+
+export const spawnNoteOf = (read: Reader, store: StoreView): SpawnNote | undefined =>
+  decodeSpawnNote(read, store.get(PREFIX_HEAD_KEY))
+
+/** The same note read from a tip by the bounded single-key fold: the
+ * §10.9 SPAWNED region asks it of every open head on every
+ * composition, so the walk must stop at the deciding record instead of
+ * folding whole foreign stores. */
+export const spawnNoteAt = (read: Reader, tip: BlockId): SpawnNote | undefined =>
+  decodeSpawnNote(read, foldStoreEntry(read, tip, PREFIX_HEAD_KEY))
 
 const atBranchBase = (block: Block): boolean =>
   block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP

@@ -32,13 +32,15 @@ const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 
 class FakeModel implements Model {
   private readonly passes: ModelEvent[][]
+  readonly contexts: ModelContext[] = []
   onGenerate: (() => Promise<void>) | undefined
 
   constructor(passes: ModelEvent[][]) {
     this.passes = passes
   }
 
-  generate(): AsyncIterable<ModelEvent> {
+  generate(_config: ModelConfig, context: ModelContext): AsyncIterable<ModelEvent> {
+    this.contexts.push(context)
     const events = this.passes.shift() ?? []
     const hook = this.onGenerate
     return (async function* () {
@@ -829,6 +831,42 @@ test("§6.7 a foreign close delivers too, and clearing prefix/head is unlink —
   const at2 = await records.snapshot()
   assert.equal(at2.head(headNameFrom("workers/b"))?.status, "closed")
   assert.equal((await state()).inputQueue.length, 0, "an unlinked closure delivers nothing")
+})
+
+test("§10.9 a live spawned head stands in the SPAWNED region and leaves with its close — the record is the ledger, never a stored list", async () => {
+  // a live spawner hand-kept a sys_store ledger of the four research
+  // lines it had launched, bookkeeping the record already held
+  const { step, model, enqueueUser } = await rig(
+    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "go" }), end],
+    [text("watching"), end],
+    [text("the answer"), end],
+    [text("received"), end],
+  )
+  await enqueueUser("spawn")
+  assert.equal((await step.run(main)).kind, "settled")
+  await enqueueUser("how is it going?")
+  assert.equal((await step.run(main)).kind, "settled")
+  const during = JSON.stringify(model.contexts.at(-1)?.system ?? [])
+  assert.ok(during.includes("SPAWNED") && during.includes("worker — LIVE"), "the live spawned head is stated where the spawner looks")
+  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // one-shot: answering IS the ending
+  assert.equal((await step.run(main)).kind, "settled") // reads the delivered last word
+  const after = JSON.stringify(model.contexts.at(-1)?.system ?? [])
+  assert.ok(!after.includes("SPAWNED"), "a closed head leaves the region in the same truth that delivered its word")
+})
+
+test("§10.9 the note is the link for the region too: a live head that cleared prefix/head stands on nobody's SPAWNED region", async () => {
+  const { step, model, enqueueUser } = await rig(
+    [text("spawning"), call(0, "sys_run", { value: "You serve.", name: "svc", input: "hi", daemon: true }), end],
+    [call(0, "sys_store", { key: "prefix/head", value: null }), end],
+    [text("checking"), end],
+  )
+  await enqueueUser("spawn a service")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await step.run(headNameFrom("svc"))).kind, "settled") // svc unlinks itself and stays open
+  await enqueueUser("who is mine?")
+  assert.equal((await step.run(main)).kind, "settled")
+  const composed = JSON.stringify(model.contexts.at(-1)?.system ?? [])
+  assert.ok(!composed.includes("SPAWNED"), "an unlinked head is nobody's — the note IS the link, for the region as for the closure")
 })
 
 test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's nature rides the ack", async () => {

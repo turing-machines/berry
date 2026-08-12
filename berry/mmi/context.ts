@@ -160,6 +160,10 @@ export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly
 /** §10.9: one line of the STORE region — a free key and its nature. */
 export type StoreListing = Readonly<{ key: string; nature: JsonValue }>
 
+/** §10.9: one line of the SPAWNED region — a live spawned head and the
+ * lifecycle its standing note declares. */
+export type SpawnedHead = Readonly<{ head: string; daemon: boolean }>
+
 /** A surface's own statement of what it is and can render (§10.8) —
  * scrubbed and capped by Machine, asserted on nobody's behalf. */
 export type SurfaceStatement = Readonly<{ surface: string; statement: string }>
@@ -189,6 +193,13 @@ export type ContextInputs = Readonly<{
    * kill -9, because nothing showed it its own server was still alive —
    * sys_stop stood one gesture away. */
   processes?: readonly string[]
+  /** §10.9: the SPAWNED region — the head's own LIVE spawned heads, the
+   * same invisible-state law: a live spawner hand-kept a store ledger
+   * of the four research lines it had launched, bookkeeping the record
+   * already held. Derived at composition (§8.4), never stored: the
+   * note IS the link (§6.7), so a cleared note unlinks and a closed
+   * head leaves the region by construction. */
+  spawned?: readonly SpawnedHead[]
   surfaces: readonly SurfaceStatement[]
   window: readonly WindowMessage[]
   brief: string
@@ -201,7 +212,8 @@ export type ContextInputs = Readonly<{
 
 /**
  * One composed message order (§10.9): the identity prefix, then Prefix
- * entries in canonical key order, then the SURFACES region, then Window
+ * entries in canonical key order, then the STORE, PROCESSES, SPAWNED,
+ * SURFACES and NOTICES regions (each absent when empty), then Window
  * messages oldest to newest ending with the prepared landings, then the
  * turn brief. Nothing else enters the composed messages; tools ride
  * beside them as the filtered table.
@@ -215,6 +227,10 @@ export const composeContext = (inputs: ContextInputs): ModelContext => {
   if (inputs.processes !== undefined && inputs.processes.length > 0) {
     const region = inputs.processes.map((id) => `${id} — LIVE`).join("\n")
     system.push({ kind: "text", text: `PROCESSES\n${region}\nsys_stdin feeds one, sys_stop ends one; a port a LIVE server holds stays held until you stop it.` })
+  }
+  if (inputs.spawned !== undefined && inputs.spawned.length > 0) {
+    const region = inputs.spawned.map((s) => `${s.head} — LIVE${s.daemon ? " (daemon)" : ""}`).join("\n")
+    system.push({ kind: "text", text: `SPAWNED\n${region}\nsys_send feeds one, sys_close ends one; a closing head delivers its last word here on its own.` })
   }
   if (inputs.surfaces.length > 0) {
     const region = inputs.surfaces.map((s) => `${s.surface}: ${s.statement}`).join("\n")

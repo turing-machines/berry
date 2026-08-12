@@ -838,10 +838,21 @@ are not one shared execution abstraction.
    processes, the same invisible-state law: a live model spawned a
    second server onto its first one's port and mended EADDRINUSE with
    a bash kill -9, because nothing showed it its own server was still
-   alive while sys_stop stood one gesture away — then the SURFACES
-   region (§10.8), then the NOTICES region (§14.5), then Window
-   messages oldest to newest ending with the prepared landings, then
-   the turn brief (§10.14). Nothing else enters the composed messages;
+   alive while sys_stop stood one gesture away — then the SPAWNED
+   region — the head's own LIVE spawned heads: every open head whose
+   standing `prefix/head` note names this one as spawner (§13.3), in
+   canonical name order, each line stating the declared lifecycle,
+   derived from the record at composition and never stored — the note IS the link (§6.7), so
+   a cleared note unlinks and a closed head leaves the region by
+   construction, exactly as its closure delivers; a live spawner
+   hand-kept a store ledger of the four research lines it had
+   launched, bookkeeping the machine already held, and a ledger that
+   survives compaction while its heads close is a standing lie the
+   derived region cannot tell (a callee's law note names no spawner,
+   §14.11, so a driven callee stands on nobody's region) — then the
+   SURFACES region (§10.8), then the NOTICES region (§14.5), then
+   Window messages oldest to newest ending with the prepared
+   landings, then the turn brief (§10.14). Nothing else enters the composed messages;
    tools ride beside them as the filtered table (§17.3); no adapter
    reorders any of it.
 10. Progress speaks tokens, the model's own unit — never characters.
