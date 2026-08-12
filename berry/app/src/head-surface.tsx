@@ -247,8 +247,8 @@ export const HeadSurface = ({
         {/* The status FLOATS — the same gesture as the composer: no
             bar, no ground; the feed scrolls beneath and the chips are
             the whole chrome. */}
-        <View style={styles.statusFloat} pointerEvents="box-none" onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)}>
-          <View style={styles.statusRow} pointerEvents="box-none">
+        <View style={styles.statusFloat} onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)}>
+          <View style={styles.statusRow}>
             {/* One LABEL, shadowless — a shadow reads as pressable, and
                 this is a fact, not a control: the head's name wears its
                 state (the dot and the word) in one quiet capsule. */}
@@ -326,6 +326,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     zIndex: 20,
+    pointerEvents: "box-none", // in the STYLE — the prop is deprecated on the web
   },
   // The chips ride the surface's own edges, not the reading column —
   // status is chrome, and chrome frames the glass, not the prose.
@@ -335,6 +336,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
+    pointerEvents: "box-none",
   },
   statusChip: {
     flexDirection: "row",

@@ -191,7 +191,13 @@ root, live across a theme flip. Style with them and the page follows
 the glass's sky — `background: var(--host-background, #fff); color:
 var(--host-ink, #111)`; the names: background, panel, ink, ink-muted,
 border, accent, on-accent, ok, warn, danger. A page that ignores
-them keeps its own look.
+them keeps its own look. CHOOSE by design intent, never both: a
+machine surface (dashboard, settings, monitor) references the tokens
+and looks native under either sky; a page with its own committed art
+direction states its own colors and NEVER wires `--host-*` into them
+— the tokens override the fallbacks whenever the frame is shown, so
+a dark noir styled `var(--host-background, #0a0d0c)` turns white
+under a light glass and its art dissolves.
 
 The page reports with `parent.postMessage(event)`: the report lands
 on your head as a user message whose JSON names the `screen` block

@@ -244,7 +244,7 @@ export const Composer = ({
 
   if (closed) {
     return (
-      <View style={styles.float} pointerEvents="box-none" onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
+      <View style={styles.float} onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
         <View style={styles.card}>
           <Text style={styles.closedText}>This head is closed.</Text>
         </View>
@@ -259,7 +259,7 @@ export const Composer = ({
   const canSend = ready && hasContent && !uploading && !failed
 
   return (
-    <View style={styles.float} pointerEvents="box-none" onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
+    <View style={styles.float} onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
       <View style={styles.card}>
         <ComposerStrip staged={staged} onRemove={removeStaged} onRetry={retryStaged} onClear={clearStaged} />
         <View style={styles.composerRow}>
@@ -316,6 +316,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 16,
     paddingBottom: 14,
+    pointerEvents: "box-none", // in the STYLE — the prop is deprecated on the web
   },
   card: {
     width: "100%",

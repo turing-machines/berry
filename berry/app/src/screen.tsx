@@ -31,7 +31,7 @@ export type { ScreenReport } from "./screen-report"
  */
 export const SCREEN_STATEMENT =
   Platform.OS === "web"
-    ? "text/html blob screens render live at their place in a sandboxed frame with normal network access; the page's parent.postMessage(event) returns as a {screen, event} act on the shown head; a page's death — a script error, a failed resource — returns as a {screen, fault} act; the glass hands its appearance in as --host-* custom properties and a data-host-theme attribute on the page root"
+    ? "text/html blob screens render live at their place in a sandboxed frame with normal network access; the page's parent.postMessage(event) returns as a {screen, event} act on the shown head; a page's death — a script error, a failed resource — returns as a {screen, fault} act; the glass hands its appearance in as --host-* custom properties and a data-host-theme attribute on the page root — reference them ONLY for a page meant to follow the glass's look (they override your fallbacks under either sky); a page with its own committed art direction states its own colors and leaves --host-* out"
     : "text/html blob screens show as tiles only on this platform (no live frame); their bytes stand at the address"
 
 /** The sky the glass is actually showing: the shell's pinned
