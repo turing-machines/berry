@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE, passProvenance } from "../../core/block.ts"
 import { decodeBundle, encodeBundle } from "../../core/bundle.ts"
 import { mintTree } from "../../core/tree.ts"
 import { headNameFrom } from "../../core/names.ts"
@@ -1489,6 +1489,44 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
     assert.ok(JSON.stringify(mainPage).includes("spawn the worker"))
     assert.ok(!JSON.stringify(mainPage.record).includes("child speaks"), "the child's pass leaked into the spawner's window")
     assert.ok(JSON.stringify(mainPage.queue).includes("closed")) // the close notice waits as main's own accepted input
+  } finally {
+    await http.close()
+  }
+})
+
+test("§10.20/§10.10 GET /usage: the record's and the head's folds beside the meter reading; unmetered serves null", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  const stamped = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "text", text: "billed words" }] },
+    provenance: passProvenance({ provider: "openai", model: "gpt-5" }, { input: 11, output: 4, reasoning: null }),
+    parents: [root.id],
+  })
+  await records.commit({ blocks: [root, stamped], headChanges: [Head.create(main, stamped.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const meter = { record: () => {}, reading: () => ({ spent: 15, budget: 1000, unit: "tokens" }) }
+  const http = await startHttp({ records, blobs, machine, meter, port: 0 })
+  try {
+    const usage = (await (await fetch(`http://127.0.0.1:${http.port}/usage`)).json()) as JsonValue
+    assert.ok(isJsonObject(usage))
+    assert.equal(usage["line"], records.line)
+    assert.deepEqual(usage["meter"], { spent: 15, budget: 1000, unit: "tokens" })
+    const record = usage["record"]
+    assert.ok(isJsonObject(record))
+    assert.equal(record["passes"], 1)
+    assert.equal(record["input"], 11)
+    const head = usage["head"]
+    assert.ok(isJsonObject(head) && head["name"] === "main")
+    assert.ok(isJsonObject(head["usage"]) && head["usage"]["output"] === 4)
+    const missing = await fetch(`http://127.0.0.1:${http.port}/usage?head=nobody`)
+    assert.equal(missing.status, 404)
   } finally {
     await http.close()
   }

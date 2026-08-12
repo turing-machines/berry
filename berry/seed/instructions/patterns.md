@@ -82,6 +82,12 @@ together. Close services you stop driving.
 
 ## Time and supervision
 
+The tail of every context states the clock — civil time at the moment
+of composition. It is transient: blocks carry no timestamps, so when a
+moment must be remembered — a diary entry, a deadline, "how long has
+this run" — write the time the clock told you into your own words or a
+store entry; the record keeps only what you speak.
+
 Heads hold no timers. A ticker is a process: `sys_spawn` a sleep loop
 that prints; each print lands on your trajectory and wakes you — on
 each tick compare what you expected with what arrived, nudge or close

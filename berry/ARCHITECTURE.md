@@ -654,7 +654,16 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    the nearer of the `window/after` boundary and a composition-fixed
    size budget; the size boundary lands only where §9.6 permits.
    Machine only bounds — condensing what fell out is content's business
-   (§21 Compaction), never the core's.
+   (§21 Compaction), never the core's. The wall follows the resolved
+   model: the adapter declares the selected model's context length in
+   tokens per ModelRef — the same zoo-knowledge law as §10.5
+   modalities, so switching `model/config` switches the wall by
+   construction — while composition owns the measure, the fallback
+   ceiling and the token conversion (deliberately conservative, so the
+   derived ceiling also reserves generation room); the effective
+   ceiling is the lesser of the two, the same one measure cuts and
+   fills the §10.14 gauge, and a silent adapter or absent conversion
+   leaves the fallback standing. Never a Core branch on model brand.
 6. Window never splits a tool exchange: a size boundary that would
     show a result without its call moves back to the call; an explicit
     boundary that splits the pair faults; an exchange that cannot fit —
@@ -816,7 +825,19 @@ are not one shared execution abstraction.
     provider's own word — prompt tokens in, completion tokens out, the
     reasoning share when detailed — requested on every stream, landed
     in the register with the terminal event, surviving the tool phase
-    until settlement or the next pass. Reasoning stays transient —
+    until settlement or the next pass. The provider's word also
+    SETTLES: the pass's leading model block — the assistant when words
+    exist, else the first call — carries the resolved ModelRef and the
+    stated usage in its provenance, because provenance records the
+    production path and which model burned what IS the path. One pass
+    stamps exactly one block, so every account is a derived fold that
+    can never double-count: a trajectory's first-parent walk bills one
+    line of work (a spawned worker's own cost), a whole-record scan
+    totals the store — branches share history, so per-head sums
+    cannot. Absence stays lawful (`usage: null`, the stamp still names
+    the model); the stamp is inert evidence like all provenance,
+    grants nothing, and travels in closures, so a copied computation
+    carries its own bill. Reasoning stays transient —
     never a block, never screen text; its volume is the one fact that
     tells deep work from a dead connection, so it must arrive where
     the user looks.
@@ -854,12 +875,38 @@ are not one shared execution abstraction.
     the ladder, and the queued debt stays readable. A teaching that
     changed nothing is never repeated unboundedly.
 14. The turn brief closes every window: one transient tail `system`
-    message stating which question this pass answers — input landed, or
-    its own results returning — and what each ending performs: calls
-    keep the work alive; words without a call put the Head to sleep, so
-    an announced intention performs nothing. Machine judges no prose and
-    infers no intent; it states only what it will itself do. Nothing of
-    the brief settles.
+    message stating the clock, which question this pass answers — input
+    landed, or its own results returning — and what each ending
+    performs: calls keep the work alive; words without a call put the
+    Head to sleep, so an announced intention performs nothing. Machine
+    judges no prose and infers no intent; it states only what it will
+    itself do. Nothing of the brief settles. The clock is the machine's
+    one time sense — the composition clock's civil reading (the epoch
+    instant plus the host's UTC offset), rendered pure so a witness
+    pins the exact line; an unwired clock states no time, and an
+    embedded rig without one is a lawful machine. The invisible-state
+    law (§9.1) demands it: a model with no clock cannot keep a diary,
+    read "yesterday" in its own record or notice a stalled hour. Time
+    never enters block identity: no machine timestamp rides in payload,
+    provenance or parents — two fresh boots of one seed stay
+    byte-identical (§5.13) and identical content keeps collapsing (§17
+    Priors 5) — so a moment worth remembering is content the model
+    writes into its own words or store, told by the clock line. The
+    transient tail is the clock's one lawful seat: a clock in the
+    standing prefix would churn the provider-cached prefix on every
+    pass (§10.19), while the tail changes freely. The meter's gauge
+    (§10.20) rides the same tail under the same law — spend and budget
+    in the composition's unit, stated where the model looks, because a
+    budget enforced without a gauge is a trap; an unwired meter states
+    no gauge. The window's fill rides beside them: the composed
+    window's §9.5 size against its budget, measured over the same
+    blocks by the same measure that cuts, so the gauge and the
+    boundary can never disagree — the size boundary cuts silently, and
+    proactive compaction (§21) is blind without the fill; an
+    unbudgeted window states no fill. The split is fixed: bounding is
+    the machine's and automatic (§9.5), condensing is content's — the
+    machine judges no prose, so no gauge ever becomes an automatic
+    summary.
 15. The continuation carry: an adapter ends a call-bearing stream by
     handing back the pass's reasoning as one opaque value in the
     provider's own structure. Machine keys it to the minted call IDs in
@@ -900,6 +947,25 @@ are not one shared execution abstraction.
     The continuation carry (§10.15) is the one exception and the
     template: opaque provider state rides only keyed to the machine's
     own blocks, bounded, ephemeral, with lawful absence.
+20. The Meter: the machine meters, composition prices. A composition
+    may supply one meter behind the port; the machine's duties are
+    fixed. Every pass's provider-stated usage is reported the moment
+    the stream ends — spent is spent, even when the commit later fails
+    or fence-loses. The reading is stated as the brief's gauge
+    (§10.14) and served at `GET /usage`. The scheduler consults the
+    gate before any provider spend: an exhausted budget rests the head
+    BEFORE the pass — the debt stays owed and readable, the register
+    keeps `model_budget_exhausted` until a pass begins, and every wake
+    re-consults the gate, so a topped-up ceiling resumes without
+    restart. Exhaustion is the environment's state, not the model's
+    defect: no teaching lands, because the pass that would read it is
+    the very thing the gate refuses. The unit, the ceiling, the
+    seeding and any external billing service are composition policy
+    behind the one interface — the default meter counts raw tokens,
+    seeds from the record's own §10.10 fold at boot and ceils from one
+    composition knob; a hosted composition replaces it whole and the
+    machine never learns the difference. An absent meter is a lawful
+    unmetered machine.
 
 ### The HTTP door
 
@@ -936,7 +1002,10 @@ map faults to statuses. The door list is law, not accretion.
    answers one Head's register; `GET /processes` answers one Head's
    live registry — the same §10.9 lookup the PROCESSES region reads,
    because a live page drawing the machine hunted the HOST's process
-   table when this door did not exist; `GET /events` streams every notice as
+   table when this door did not exist; `GET /usage` serves the
+   accounting — the record's and one head's derived §10.10 folds
+   beside the live meter reading (§10.20), every number a fold over
+   stamps, never stored state; `GET /events` streams every notice as
    SSE — each derived from a register write (§10.7), never a second
    vocabulary.
 2. Write doors — all through Machine ingress (§11.14, §7.2):
@@ -1396,7 +1465,10 @@ type ToolEntry =
    before any engine runs: an object input missing a declared-required
    field or mistyping a declared one settles inert with the field's
    own declared type and description (§14.10 grammar) — the machine
-   already holds the descriptor. Charity stays total where the schema
+   already holds the descriptor. The §17 Priors 2 array reading runs
+   first: a lone value in a declared-array position admits as the
+   one-element list, healed into the canonical record, so only what no
+   reading disambiguates refuses. Charity stays total where the schema
    is silent: a non-object input is shorthand the implementation
    reads, an undeclared extra field and an unknown type name never
    block.
@@ -1799,7 +1871,14 @@ the environment, not defects to instruct away.
    of its string values (a bare string wraps) and a boolean position
    spelled `"true"`/`"false"` reads as the boolean — at the write and
    again at projection, so an already-written descriptor heals by
-   reading alone; a JSON-encoded object inside a string husk, on a
+   reading alone; a lone value in a declared-array input position
+   reads as the one-element list when it reads as one declared item
+   (or the items type is undeclared) — admission stores the healed
+   array as the canonical input, exactly as it canonicalizes the tool
+   name, because a live model sent edit_file its one edit as a bare
+   object — the natural one-edit prior — and lost a pass to the
+   refusal, while null and a value no item reading admits stay for
+   the pointed fault; a JSON-encoded object inside a string husk, on a
    store key whose contract demands an object (`tools/*`,
    `model/config`), IS that object — a constrained emitter stringified
    a whole descriptor and the write refused three identical times
@@ -1946,6 +2025,7 @@ ProcessManager  active ProcessId registry and process-record admission
 ProcessSession  one active process and its ordered event drain
 Observation     per-Head activity register and notice derivation (§10.7)
 Carries         continuation-carry register (§10.15)
+Meter           spend accumulation behind the §10.20 port (composition-supplied)
 ```
 
 Everything else is immutable values and pure functions. Adapters hold
@@ -1973,6 +2053,9 @@ views — cacheable, never edited.
 | Active Step and signal | Machine runtime, fenced by persisted epoch |
 | Activity register and notice derivation | Observation register (ephemeral) |
 | Continuation carry | Carries register (ephemeral, restart forgets) |
+| Pass usage and producing model | the pass's leading-block provenance stamp (§10.10) |
+| Accounting totals | derived folds over stamps — never stored state |
+| Spend unit, ceiling and accumulation | composition Meter (§10.20) |
 | Active ProcessId lookup | ProcessManager session map (ephemeral) |
 | Process launch call and Head | canonical ProcessId encoding |
 | Process lifecycle and stdin | ProcessSession |

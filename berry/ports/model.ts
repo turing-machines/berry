@@ -105,4 +105,11 @@ export interface Model {
    * method or unknown model means text-only — Machine then
    * materializes nothing and descriptors stay compact. */
   modalities?(ref: ModelRef): Promise<readonly string[]>
+  /** §9.5: the selected model's total context length in the model's
+   * own unit (tokens) — the same zoo-knowledge law as `modalities`:
+   * the answer follows the ModelRef by construction, so switching
+   * `model/config` switches the window wall with it. Absent method or
+   * unknown model means no declaration — the composition ceiling
+   * stands alone. */
+  contextWindow?(ref: ModelRef): Promise<number | undefined>
 }

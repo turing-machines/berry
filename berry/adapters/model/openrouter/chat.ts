@@ -43,6 +43,10 @@ export type OpenRouterConfig = Readonly<{
   log?: Log
 }>
 
+/** One catalog row: the model's modalities (§10.5) and its stated
+ * context length in tokens (§9.5) — one fetch feeds both answers. */
+type CatalogEntry = Readonly<{ modalities: readonly string[]; context?: number }>
+
 /** §10.5: the catalog's modality names, narrowed to what this chat
  * dialect can carry end-to-end — the zoo also lists "video", but the
  * wire has no shape for it, so a video-capable model still reads
@@ -57,12 +61,20 @@ export class OpenRouterChat implements Model {
   private readonly client: OpenAI
   private readonly log: Log
   private readonly baseURL: string
-  private catalog: Promise<ReadonlyMap<string, readonly string[]>> | undefined
+  private catalog: Promise<ReadonlyMap<string, CatalogEntry>> | undefined
 
   constructor(config: OpenRouterConfig) {
     this.baseURL = config.baseURL ?? "https://openrouter.ai/api/v1"
     this.client = new OpenAI({ apiKey: config.apiKey, baseURL: this.baseURL })
     this.log = config.log ?? SILENT
+  }
+
+  /** §9.5: the same catalog states each model's context length — the
+   * zoo's own number, so the window wall follows `model/config` by
+   * construction; an unlisted model declares nothing. */
+  async contextWindow(ref: Readonly<{ provider: string; model: string }>): Promise<number | undefined> {
+    this.catalog ??= this.fetchCatalog()
+    return (await this.catalog).get(ref.model)?.context
   }
 
   /** §10.5: the zoo states its own modalities — the provider catalog's
@@ -71,22 +83,25 @@ export class OpenRouterChat implements Model {
    * text-only, is logged, and re-asks on the next pass. */
   async modalities(ref: Readonly<{ provider: string; model: string }>): Promise<readonly string[]> {
     this.catalog ??= this.fetchCatalog()
-    return (await this.catalog).get(ref.model) ?? []
+    return (await this.catalog).get(ref.model)?.modalities ?? []
   }
 
-  private async fetchCatalog(): Promise<ReadonlyMap<string, readonly string[]>> {
+  private async fetchCatalog(): Promise<ReadonlyMap<string, CatalogEntry>> {
     try {
       // Awaited inside Step compose: a blackholed catalog must fail
       // fast into the text-only degrade, never stall the pass.
       const response = await fetch(`${this.baseURL}/models`, { signal: AbortSignal.timeout(10_000) })
       if (!response.ok) throw new Error(`/models -> ${response.status}`)
-      const body = (await response.json()) as Readonly<{ data?: readonly Readonly<{ id?: string; architecture?: Readonly<{ input_modalities?: readonly string[] }> }>[] }>
-      const map = new Map<string, readonly string[]>()
+      const body = (await response.json()) as Readonly<{
+        data?: readonly Readonly<{ id?: string; context_length?: number; architecture?: Readonly<{ input_modalities?: readonly string[] }> }>[]
+      }>
+      const map = new Map<string, CatalogEntry>()
       for (const entry of body.data ?? []) {
         if (typeof entry.id !== "string") continue
         const names = entry.architecture?.input_modalities ?? []
         const modalities = names.flatMap((name) => (CATALOG_MODALITIES[name] === undefined ? [] : [CATALOG_MODALITIES[name] as string]))
-        if (modalities.length > 0) map.set(entry.id, modalities)
+        const context = typeof entry.context_length === "number" && Number.isFinite(entry.context_length) && entry.context_length > 0 ? entry.context_length : undefined
+        if (modalities.length > 0 || context !== undefined) map.set(entry.id, { modalities, ...(context === undefined ? {} : { context }) })
       }
       this.log.info("model catalog", { models: map.size })
       return map

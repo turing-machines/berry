@@ -66,3 +66,15 @@ test("media units ride whole; an empty input reads as {}", async () => {
   assert.deepEqual(pass.media, [{ mediaType: "image/png", bytes }])
   assert.deepEqual(pass.calls[0]?.input, {})
 })
+
+test("§10.10 foldPass carries the provider's usage — the pass's settlement fact beside observation's live copy", async () => {
+  const pass = await foldPass(
+    stream(
+      { kind: "text", delta: "hi" },
+      { kind: "end", carry: null, usage: { input: 42, output: 7, reasoning: 3 } },
+    ),
+  )
+  assert.deepEqual(pass.usage, { input: 42, output: 7, reasoning: 3 })
+  const unstated = await foldPass(stream({ kind: "text", delta: "hi" }, { kind: "end", carry: null, usage: null }))
+  assert.equal(unstated.usage, null)
+})

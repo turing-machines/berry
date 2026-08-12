@@ -48,6 +48,25 @@ export const modelProvenance: Provenance = { kind: MODEL_KIND, data: null }
 export const processProvenance: Provenance = { kind: PROCESS_KIND, data: null }
 export const adapterProvenance = (data: JsonValue): Provenance => ({ kind: ADAPTER_KIND, data })
 
+/**
+ * §10.10: the pass stamp — provenance records the production path, and
+ * which model burned what IS the path. One pass stamps exactly ONE
+ * block (its leading model block), so accounting folds never
+ * double-count; `usage` stays the provider's word, null when unstated
+ * (§10.1 lawful absence). The stamp is evidence like all provenance:
+ * it travels in closures, survives restart, and grants nothing.
+ */
+export const passProvenance = (
+  model: Readonly<{ provider: string; model: string }>,
+  usage: Readonly<{ input: number; output: number; reasoning: number | null }> | null,
+): Provenance => ({
+  kind: MODEL_KIND,
+  data: {
+    model: { provider: model.provider, model: model.model },
+    usage: usage === null ? null : { input: usage.input, output: usage.output, reasoning: usage.reasoning },
+  },
+})
+
 export type BlockInput = Readonly<{
   type: BlockType
   payload: JsonValue

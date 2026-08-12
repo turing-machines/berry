@@ -10,6 +10,7 @@ import { decodeMessage } from "../../core/message.ts"
 import { renderResult } from "../../mmi/result-render.ts"
 import { isFault } from "../../core/fault.ts"
 import { decodeToolDescriptor, foldStoreView } from "../../core/store.ts"
+import { foldTrajectoryUsage, readPassStamp } from "../../core/usage.ts"
 import type { SystoolContract } from "../../core/contracts.ts"
 import { foldWindow } from "../../core/window.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
@@ -996,4 +997,188 @@ test("§17 Priors 2 required as {name: \"\"} heals to the keys, and the MINTED d
   const input = decoded.value["input"]
   assert.ok(isJsonObject(input))
   assert.deepEqual(input["required"], ["query"], "the record stored the mangled object raw on a live tape while dispatch validated the healed form")
+})
+
+test("§10.14 the clock rides the brief alone: the composed tail states it, and settled identity is clock-independent", async () => {
+  const passAt = async (offsetMinutes: number) => {
+    const blobs = new MemoryBlobs()
+    const records = new MemoryRecords(blobs)
+    const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+    await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+    let seen: ModelContext | undefined
+    const model: Model = {
+      generate: (_config, context) => {
+        seen = context
+        return (async function* () {
+          yield text("noted")
+          yield end
+        })()
+      },
+    }
+    const step = new Step({
+      records,
+      blobs,
+      model,
+      config,
+      table: SystoolTable.build(new Set()),
+      handlers: SYSTOOL_HANDLERS,
+      clock: () => ({ epochMs: Date.UTC(2026, 7, 12, 12, 0), offsetMinutes }),
+    })
+    const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+    const state = (await records.snapshot()).head(main)
+    assert.ok(state !== undefined)
+    await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
+    const outcome = await step.run(main)
+    assert.equal(outcome.kind, "settled")
+    assert.ok(seen !== undefined)
+    return { brief: seen.brief, tip: (outcome as Extract<typeof outcome, { kind: "settled" }>).tip }
+  }
+  const moscow = await passAt(180)
+  const utc = await passAt(0)
+  assert.ok(moscow.brief.startsWith("The clock reads Wed 2026-08-12 15:00 UTC+03:00. "), moscow.brief)
+  assert.ok(utc.brief.startsWith("The clock reads Wed 2026-08-12 12:00 UTC+00:00. "), utc.brief)
+  // Time never enters block identity: two passes under two different
+  // clocks settle byte-identical records — boots stay reproducible
+  // (§5.13) and content dedup survives (§17 Priors 5).
+  assert.equal(moscow.tip, utc.tip)
+})
+
+test("§17 Priors 2/§14.4 a lone object in a declared-array position admits: the record stores the healed list and the engine runs", async () => {
+  const rigged = await rig()
+  const { scripted, enqueueUser, step, trajectory } = rigged
+  const root = (await trajectory())[0] as Block
+  const descriptor = {
+    description: "edits a file",
+    input: {
+      type: "object",
+      properties: { file: { type: "string" }, edits: { type: "array", items: { type: "object" } } },
+      required: ["file", "edits"],
+    },
+    body: root.id as string, // a message body — the Model route; the schema gate runs before any route
+  }
+  scripted.push(
+    [call(0, "sys_store", { key: "tools/editor", value: descriptor }), end],
+    // the live tape's exact class: one edit sent as a bare object
+    [call(0, "editor", { file: "a.md", edits: { old: "x", new: "y" } }), end],
+    [text("callee answer"), end], // the admitted call reaches the engine — a callee pass runs
+  )
+  await enqueueUser("store it")
+  assert.equal((await step.run(main)).kind, "settled")
+  await enqueueUser("go")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const callBlock = chain.find((b) => {
+    const p = b.payload as { role?: string; tool?: string }
+    return p.role === "tool_call" && p.tool === "editor"
+  })
+  assert.ok(callBlock !== undefined)
+  const payload = callBlock.payload as { input: unknown; targets: unknown; fault?: unknown }
+  // the canonical record carries the healed one-element list, as it
+  // already carries the canonicalized tool name
+  assert.deepEqual(payload.input, { file: "a.md", edits: [{ old: "x", new: "y" }] })
+  assert.ok(payload.targets !== null, "the call admitted — no pass lost to the one-edit prior")
+  assert.equal(payload.fault, undefined)
+  const result = chain.find((b) => {
+    const p = b.payload as { role?: string; call?: string }
+    return p.role === "tool_result" && p.call === callBlock.id
+  })
+  assert.ok(result !== undefined)
+  assert.equal((result.payload as { status: string }).status, "ok")
+})
+
+test("§10.10 one pass stamps exactly one block: the assistant leads, a call-only pass stamps its first call, and folds never double-count", async () => {
+  const endUsage: ModelEvent = { kind: "end", carry: null, usage: { input: 100, output: 20, reasoning: 5 } }
+  const rigged = await rig(
+    [text("noting"), call(0, "sys_store", { key: "note", value: "x" }), endUsage],
+    [call(0, "sys_store", { key: "note2", value: "y" }), endUsage],
+  )
+  await rigged.enqueueUser("go")
+  assert.equal((await rigged.step.run(main)).kind, "settled")
+  assert.equal((await rigged.step.run(main)).kind, "settled") // the continuation consumes the call-only pass
+  const chain = await rigged.trajectory()
+  const stamped = chain.filter((b) => readPassStamp(b) !== undefined)
+  assert.equal(stamped.length, 2, "two passes, two stamps — never one per block")
+  const leading = readPassStamp(stamped[0] as Block)
+  assert.deepEqual(leading, {
+    model: { provider: "fake", model: "fake-1" },
+    usage: { input: 100, output: 20, reasoning: 5 },
+  })
+  assert.equal(decodeMessage((stamped[0] as Block).payload).role, "assistant") // words exist — the assistant leads
+  assert.equal(decodeMessage((stamped[1] as Block).payload).role, "tool_call") // a call-only pass stamps its first call
+  const at = await rigged.records.snapshot()
+  const totals = foldTrajectoryUsage((id) => at.block(id), (await rigged.state()).tip)
+  assert.equal(totals.passes, 2)
+  assert.equal(totals.input, 200)
+  assert.equal(totals.output, 40)
+  assert.equal(totals.reasoning, 10)
+  assert.equal(totals.unstated, 0)
+  assert.equal(totals.models["fake:fake-1"]?.passes, 2) // the stamp names the model, so bills split per model
+})
+
+test("§10.14/§9.5 the window gauge rides the brief, measured by the window's own budget over the composed blocks", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  let seen: ModelContext | undefined
+  const model: Model = {
+    generate: (_config, context) => {
+      seen = context
+      return (async function* () {
+        yield text("noted")
+        yield end
+      })()
+    },
+  }
+  const step = new Step({
+    records,
+    blobs,
+    model,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    budget: { max: 1000, sizeOf: () => 10 }, // §9.5: the one measure cuts AND gauges
+  })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+  const state = (await records.snapshot()).head(main)
+  assert.ok(state !== undefined)
+  await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.ok(seen !== undefined)
+  // root + the prepared landing, 10 each — the gauge states the fold's own sum
+  assert.ok(seen.brief.includes("Window: 20 of 1000 (2%)."), seen.brief)
+})
+
+test("§9.5 the wall follows the resolved model: a declared context length tightens the gauge's max through composition's conversion", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  let seen: ModelContext | undefined
+  const model: Model = {
+    generate: (_config, context) => {
+      seen = context
+      return (async function* () {
+        yield text("noted")
+        yield end
+      })()
+    },
+    contextWindow: async () => 20, // the zoo's word: 20 tokens for this model
+  }
+  const step = new Step({
+    records,
+    blobs,
+    model,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    budget: { max: 1000, sizeOf: () => 10, perToken: 3 }, // 20 × 3 = 60 beats the 1000 fallback
+  })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+  const state = (await records.snapshot()).head(main)
+  assert.ok(state !== undefined)
+  await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.ok(seen !== undefined)
+  assert.ok(seen.brief.includes("Window: 20 of 60 (33%)."), seen.brief)
 })

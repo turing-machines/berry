@@ -30,6 +30,16 @@ const ZOO: readonly (readonly [RegExp, readonly string[]])[] = [
   [/^(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|chatgpt-4o|o1(-|$)|o3(-|$)|o4(-|$))/, ["image/*", "application/pdf"]],
 ]
 
+/** §9.5: the zoo's context lengths in tokens — the provider's own
+ * stated totals per family; an unmatched model declares nothing and
+ * the composition ceiling stands alone. */
+const CONTEXT_ZOO: readonly (readonly [RegExp, number])[] = [
+  [/^gpt-4\.1/, 1_047_576],
+  [/^gpt-5/, 400_000],
+  [/^(o1(-|$)|o3(-|$)|o4(-|$))/, 200_000],
+  [/^(gpt-4o|chatgpt-4o|gpt-4-turbo)/, 128_000],
+]
+
 export class OpenAiChat implements Model {
   private readonly client: OpenAI
   private readonly log: Log
@@ -45,6 +55,14 @@ export class OpenAiChat implements Model {
       if (family.test(id)) return modalities
     }
     return []
+  }
+
+  async contextWindow(ref: Readonly<{ provider: string; model: string }>): Promise<number | undefined> {
+    const id = ref.model.toLowerCase()
+    for (const [family, tokens] of CONTEXT_ZOO) {
+      if (family.test(id)) return tokens
+    }
+    return undefined
   }
 
   generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {

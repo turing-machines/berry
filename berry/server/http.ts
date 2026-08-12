@@ -14,8 +14,10 @@ import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
 import { foldStoreView, inCanonicalKeyOrder } from "../core/store.ts"
 import { decodeTree } from "../core/tree.ts"
+import { foldRecordUsage, foldTrajectoryUsage } from "../core/usage.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { Meter } from "../ports/meter.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
@@ -37,6 +39,9 @@ export type HttpDeps = Readonly<{
   blobs: BlobStore
   machine: Machine
   port: number
+  /** §10.20: the composition meter behind GET /usage; absent, the door
+   * serves the record folds alone with `meter: null`. */
+  meter?: Meter
   /** Browser origins granted beside the loopback ones; the door refuses
    * every other cross-origin page whole — reads and writes alike. */
   allowedOrigins?: readonly string[]
@@ -722,6 +727,30 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     const activity: Activity = deps.machine.observation.activityOf(named.head)
     return json(res, 200, activity as unknown as JsonValue)
+  }
+
+  // §10.20/§10.10: the accounting door — every number a DERIVED fold
+  // over the pass stamps (never stored state), plus the live meter
+  // reading. `record` scans every block once (branches share history,
+  // a per-head sum would double-count); `head` walks one trajectory's
+  // first-parent path — a spawned worker's own bill.
+  if (route === "GET /usage") {
+    const at = await deps.records.snapshot()
+    const record = foldRecordUsage(
+      (function* () {
+        for (const id of at.blockIds()) {
+          const block = at.block(id)
+          if (block !== undefined) yield block
+        }
+      })(),
+    )
+    const named = readHeadParam(url) // §19.1: an unaddressed door defaults to main
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    const state = at.head(named.head)
+    if (state === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
+    const head = { name: named.head as string, usage: foldTrajectoryUsage((id: BlockId) => at.block(id), state.tip) }
+    const meter = deps.meter === undefined ? null : deps.meter.reading()
+    return json(res, 200, { line: deps.records.line, meter, record, head } as unknown as JsonValue)
   }
 
   if (route === "GET /events") {

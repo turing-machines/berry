@@ -1,14 +1,16 @@
 import type { JsonValue } from "../core/json.ts"
 import type { Bytes } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
-import type { ModelEvent } from "../ports/model.ts"
+import type { ModelEvent, ModelUsage } from "../ports/model.ts"
 
 /**
  * Output decoding (§17): the ordered ModelEvent stream folds into one
- * pass — text, assembled calls, media units and the continuation carry.
- * The token ticks and the terminal usage are observation's, transient
- * (§10.10). After the adapter the fold is a fold (§10.17): no transform
- * happens here.
+ * pass — text, assembled calls, media units, the continuation carry
+ * and the provider-stated usage. The token ticks stay observation's,
+ * transient (§10.10); the terminal usage is BOTH observation's live
+ * word and the pass's settlement fact — it stamps the leading model
+ * block's provenance and feeds the Meter. After the adapter the fold
+ * is a fold (§10.17): no transform happens here.
  */
 export type DecodedCall = Readonly<{
   tool: string
@@ -23,6 +25,8 @@ export type DecodedPass = Readonly<{
   calls: readonly DecodedCall[]
   media: readonly Readonly<{ mediaType: string; bytes: Bytes }>[]
   carry: JsonValue | null
+  /** §10.10: the provider's own word for this pass, null when unstated. */
+  usage: ModelUsage | null
 }>
 
 /**
@@ -52,6 +56,7 @@ const canonicalOf = (value: JsonValue): string => {
 export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<DecodedPass> => {
   let text = ""
   let carry: JsonValue | null = null
+  let usage: ModelUsage | null = null
   const media: Readonly<{ mediaType: string; bytes: Bytes }>[] = []
   const fragments = new Map<number, { tool: string; parts: string[] }>()
   const order: number[] = []
@@ -77,7 +82,8 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
         media.push({ mediaType: event.mediaType, bytes: event.bytes })
         break
       case "end":
-        carry = event.carry // §10.10: the usage beside it is observation's, never the pass's
+        carry = event.carry
+        usage = event.usage // §10.10: the pass's settlement fact, beside observation's live copy
         break
     }
   }
@@ -95,5 +101,5 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
     calls.push({ tool: fragment.tool, input, repeated: 1 })
   }
 
-  return { text, calls, media, carry }
+  return { text, calls, media, carry, usage }
 }

@@ -13,6 +13,9 @@ import { classifyKey, inCanonicalKeyOrder, PREFIX_ENTRY_KEY } from "../core/stor
 import type { ProjectedTool } from "../core/contracts.ts"
 import { projectParts } from "./result-render.ts"
 import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/model.ts"
+import type { ClockReading } from "../ports/clock.ts"
+import type { MeterReading } from "../ports/meter.ts"
+import type { WindowFill } from "../core/window.ts"
 
 /**
  * The identity prefix stays minimal (§17.8): what the machine is, and the
@@ -26,14 +29,60 @@ export const IDENTITY =
   "standing key; links never copy — and can become tools, standing context, " +
   "programs or new heads."
 
-/** §10.14: the turn brief closes every window — which question this pass
- * answers, and what each ending performs. Nothing of it settles. */
-export const composeBrief = (question: "input" | "results"): string => {
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+
+const two = (n: number): string => String(n).padStart(2, "0")
+
+/** §10.14: the clock's civil rendering — pure over the reading (UTC
+ * getters on the shifted instant, never the host timezone), so a
+ * witness pins the exact line on any machine. */
+export const civilClock = (at: ClockReading): string => {
+  const shifted = new Date(at.epochMs + at.offsetMinutes * 60_000)
+  const sign = at.offsetMinutes < 0 ? "-" : "+"
+  const abs = Math.abs(at.offsetMinutes)
+  const date = `${WEEKDAYS[shifted.getUTCDay()]} ${shifted.getUTCFullYear()}-${two(shifted.getUTCMonth() + 1)}-${two(shifted.getUTCDate())}`
+  const time = `${two(shifted.getUTCHours())}:${two(shifted.getUTCMinutes())}`
+  return `${date} ${time} UTC${sign}${two(Math.trunc(abs / 60))}:${two(abs % 60)}`
+}
+
+/** §10.14: the gauges the brief may state — each transient, each an
+ * invisible-state law made visible: the clock (the machine's one time
+ * sense), the meter's spend (§10.20 — a budget enforced without a
+ * gauge is a trap), and the window's fill (§9.5 — the size boundary
+ * cuts silently, so proactive compaction is blind without it). An
+ * unwired gauge states nothing. */
+export type BriefGauges = Readonly<{
+  clock?: ClockReading | undefined
+  meter?: MeterReading | undefined
+  window?: WindowFill | undefined
+}>
+
+/** §10.14: the turn brief closes every window — the gauges, which
+ * question this pass answers, and what each ending performs. Nothing
+ * of it settles: a moment worth remembering is content the model
+ * writes itself. */
+export const composeBrief = (question: "input" | "results", gauges: BriefGauges = {}): string => {
+  const clock = gauges.clock === undefined ? "" : `The clock reads ${civilClock(gauges.clock)}. `
+  const meter = gauges.meter
+  const spend =
+    meter === undefined
+      ? ""
+      : meter.budget === null
+        ? `Metered spend: ${meter.spent} ${meter.unit}. `
+        : `Metered spend: ${meter.spent} of ${meter.budget} ${meter.unit} budgeted. `
+  const window = gauges.window
+  const fill =
+    window === undefined
+      ? ""
+      : `Window: ${window.size} of ${window.max} (${Math.round((window.size / window.max) * 100)}%). `
   const answering =
     question === "input"
       ? "This pass answers the input that just landed above."
       : "This pass reads the results of your own calls returning above."
   return (
+    clock +
+    spend +
+    fill +
     answering +
     " Calls keep the work alive; words without a call put this head to sleep, " +
     "so an announced intention performs nothing."

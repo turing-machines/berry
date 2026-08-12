@@ -49,7 +49,9 @@ System key classes:
   everything before it leaves your window while the record keeps it:
   emit a summary, store it under `prefix/*`, then store `window/after`
   with the summary ack's block id — you choose what to carry and what
-  to page out.
+  to page out. The context tail states the window's fill — compact
+  when it runs high, before the size boundary silently ages your
+  oldest context out; what falls off unsummarized is not carried.
 - `tools/sys_*` are hardware — visible by default, never installed:
   `value: false` hides one, clearing the key restores it.
 

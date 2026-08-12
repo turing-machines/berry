@@ -10,6 +10,7 @@ import { mediaAccepted } from "../../machine/media.ts"
 import { renderResult } from "../../mmi/result-render.ts"
 import { DeltaFold, providerFault, wireMessages, wireRequest } from "../../adapters/model/openai-wire.ts"
 import type { WireChunk } from "../../adapters/model/openai-wire.ts"
+import { OpenAiChat } from "../../adapters/model/openai/chat.ts"
 import { openRouterLead } from "../../adapters/model/openrouter/chat.ts"
 
 const provenance = { kind: "machine", data: null }
@@ -275,4 +276,13 @@ test("§10.13 the provider-error classifier: a 4xx refusal is model_rejected wit
     // the detail names the cause — a live spinner hid the 400 behind a bare code
     assert.ok(isFault(thrown) && String((thrown.fault.detail as { message?: string }).message).includes("call_id"))
   }
+})
+
+test("§9.5 the OpenAI zoo declares context lengths per family; an unmatched model declares nothing", async () => {
+  const adapter = new OpenAiChat({ apiKey: "test" })
+  assert.equal(await adapter.contextWindow({ provider: "openai", model: "gpt-5" }), 400_000)
+  assert.equal(await adapter.contextWindow({ provider: "openai", model: "gpt-4.1-mini" }), 1_047_576)
+  assert.equal(await adapter.contextWindow({ provider: "openai", model: "o3-pro" }), 200_000)
+  assert.equal(await adapter.contextWindow({ provider: "openai", model: "gpt-4o" }), 128_000)
+  assert.equal(await adapter.contextWindow({ provider: "openai", model: "some-future-model" }), undefined)
 })

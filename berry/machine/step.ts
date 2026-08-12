@@ -5,7 +5,7 @@ import { asFault, isFault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { BLOB_TYPE, Block as BlockClass, machineProvenance, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
+import { BLOB_TYPE, Block as BlockClass, machineProvenance, MESSAGE_TYPE, modelProvenance, passProvenance } from "../core/block.ts"
 import type { HeadName } from "../core/names.ts"
 import { toolNameFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
@@ -16,13 +16,15 @@ import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
 import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson } from "../core/store.ts"
-import { foldWindow, windowBoundaryOf } from "../core/window.ts"
+import { effectiveBudget, foldWindow, measureWindow, windowBoundaryOf } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent, WindowMessage } from "../ports/model.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { redactJson, SILENT } from "../ports/log.ts"
+import type { Clock } from "../ports/clock.ts"
+import type { Meter } from "../ports/meter.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
 import { natureOf, projectParts, renderResult } from "../mmi/result-render.ts"
@@ -32,7 +34,7 @@ import { KEY_UNKNOWN, StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { Carries } from "./carries.ts"
 import { admitSystoolCall, admitUserCall, hasAdmitter, readGraphPointer, readModelConfigValue } from "./admission.ts"
-import { pointedInputFault } from "./input-hints.ts"
+import { pointedInputFault, readDeclaredInput } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
 import type { SystoolTable } from "./systool-table.ts"
@@ -94,6 +96,14 @@ export type StepParts = Readonly<{
    * re-sending the bytes forever; unwired, the context leaves as
    * composed. */
   redact?: Redactor
+  /** §10.14: the composition clock — the brief states its civil
+   * reading, the machine's one time sense; absent, the brief states no
+   * time (embedded rigs). Time never enters block identity. */
+  clock?: Clock
+  /** §10.20: the composition meter — every pass's usage reported at
+   * stream end, the reading stated as the brief's gauge, the gate
+   * consulted by the scheduler; absent, the machine runs unmetered. */
+  meter?: Meter
   /** §7.5: an idle target of a settled delivery becomes runnable —
    * entered through a passed callback (§16.2); absent, the delivery
    * still commits and the target runs at its next ingress. */
@@ -217,6 +227,10 @@ export class Step {
       modelAbort.abort() // the pass ended either way; nothing may keep a provider read pending
     }
 
+    // §10.20: spent is spent — the meter hears the provider's word the
+    // moment the stream ends, before any commit can fail or fence-lose.
+    if (pass.usage !== null) this.parts.meter?.record(config.model, pass.usage)
+
     // §10.12: a quiescent pass without an assistant block is a fault;
     // nothing empty reaches the record (§16.3).
     if (pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0) {
@@ -247,6 +261,17 @@ export class Step {
       descriptors.push(descriptor)
     }
 
+    // §10.10: one pass stamps exactly one block — its leading model
+    // block carries the resolved ModelRef and the provider's usage in
+    // provenance, so accounting folds never double-count. The assistant
+    // leads when it exists; a call-only pass stamps its first call.
+    let stamp = passProvenance(config.model, pass.usage)
+    const takeStamp = (): typeof modelProvenance => {
+      const taken = stamp
+      stamp = modelProvenance
+      return taken
+    }
+
     if (pass.text.length > 0 || descriptors.length > 0) {
       const parts = [
         ...(pass.text.length > 0 ? [{ kind: "text", text: pass.text }] : []),
@@ -255,7 +280,7 @@ export class Step {
       assistant = BlockClass.create({
         type: MESSAGE_TYPE,
         payload: { role: "assistant", parts },
-        provenance: modelProvenance,
+        provenance: takeStamp(),
         parents: [chainTip, ...descriptors.map((d) => d.id)],
       })
       view.addBlock(assistant)
@@ -278,24 +303,29 @@ export class Step {
     // resolution, it never re-reads what already admitted. Settlement
     // still executes in emission order (§14.8); a forward resolution
     // rides §14.7 as its barrier's dependent.
-    const preparedCalls: { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }[] = []
-    const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; admitted: ReturnType<typeof admitSystoolCall> } => {
+    const preparedCalls: { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> }[] = []
+    const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> } => {
       const facts = this.parts.providers === undefined ? {} : { providers: this.parts.providers }
       try {
         const tool = toolNameFrom(decoded.tool)
         if (this.parts.table.contract(tool) !== undefined) {
-          return { toolText: tool, admitted: admitSystoolCall(view, tool, decoded.input, facts, at) }
+          return { toolText: tool, input: decoded.input, admitted: admitSystoolCall(view, tool, decoded.input, facts, at) }
         }
         const declared = userTools.get(tool)
         if (declared === undefined) {
-          return { toolText: tool, admitted: { targets: null, fault: { code: "tool_ungranted", detail: { tool } } } }
+          return { toolText: tool, input: decoded.input, admitted: { targets: null, fault: { code: "tool_ungranted", detail: { tool } } } }
         }
         // §14.4: the declared schema answers a defective input pointedly
         // before any engine runs — the machine already holds the descriptor.
+        // §17 Priors 2 first: a lone value in a declared-array position
+        // reads as the one-element list, and the healed form is what the
+        // record stores and the engine receives.
         const schema = isJsonObject(declared.descriptor) ? (declared.descriptor["input"] as JsonValue) ?? null : null
-        const hint = pointedInputFault(tool, decoded.input, schema)
+        const input = readDeclaredInput(decoded.input, schema)
+        const hint = pointedInputFault(tool, input, schema)
         return {
           toolText: tool,
+          input,
           admitted: hint !== undefined ? { targets: null, fault: hint } : admitUserCall(view, declared.block, at),
         }
       } catch {
@@ -303,6 +333,7 @@ export class Step {
         // capped, never interpreted; the fault teaches the mend.
         return {
           toolText: scrubObservedToolText(decoded.tool),
+          input: decoded.input,
           admitted: {
             targets: null,
             fault: {
@@ -344,7 +375,7 @@ export class Step {
     // block — so no pin in `targets` can dangle.
     const mintedIds = new Set<string>()
     for (const [at, decoded] of bounded.entries()) {
-      const { toolText, admitted } = preparedCalls[at] as { toolText: string; admitted: ReturnType<typeof admitSystoolCall> }
+      const { toolText, input, admitted } = preparedCalls[at] as { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> }
       if (admitted.targets !== null) {
         for (const block of admitted.minted ?? []) {
           if (!mintedIds.has(block.id)) {
@@ -357,12 +388,12 @@ export class Step {
       const counted = decoded.repeated > 1 ? { repeated: decoded.repeated } : {}
       const payload: JsonValue =
         admitted.targets === null
-          ? { role: "tool_call", tool: toolText, input: decoded.input, targets: null, fault: admitted.fault as unknown as JsonValue, ...counted }
-          : { role: "tool_call", tool: toolText, input: decoded.input, targets: admitted.targets, ...counted }
+          ? { role: "tool_call", tool: toolText, input, targets: null, fault: admitted.fault as unknown as JsonValue, ...counted }
+          : { role: "tool_call", tool: toolText, input, targets: admitted.targets, ...counted }
       const block = BlockClass.create({
         type: MESSAGE_TYPE,
         payload,
-        provenance: modelProvenance,
+        provenance: takeStamp(), // §10.10: the first call leads a call-only pass
         parents: [chainTip, ...exposedBlockIds(MESSAGE_TYPE, payload)],
       })
       view.addBlock(block)
@@ -848,7 +879,18 @@ export class Step {
     // one shared derivation from the head's own store.
     const boundary = windowBoundaryOf(standingStore)
 
-    const windowBlocks = [...foldWindow(reader, state.tip, boundary, this.parts.budget), ...landings]
+    // §9.5: the wall follows the resolved model — the adapter declares
+    // the selected model's context length (the same zoo-knowledge law
+    // as modalities above), composition converts by its own measure,
+    // and the lesser ceiling cuts. Switching model/config switches the
+    // wall with it; a silent adapter leaves the fallback standing.
+    const declaredContext =
+      this.parts.budget?.perToken === undefined || this.parts.model.contextWindow === undefined
+        ? undefined
+        : await this.parts.model.contextWindow(config.model)
+    const budget = this.parts.budget === undefined ? undefined : effectiveBudget(this.parts.budget, declaredContext)
+
+    const windowBlocks = [...foldWindow(reader, state.tip, boundary, budget), ...landings]
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
     // is continuing. Its sys_load blob targets materialize; its carry
@@ -946,7 +988,15 @@ export class Step {
         processes: (this.parts.manager?.liveFor(state.name) ?? []) as readonly string[],
         surfaces: this.parts.surfaces?.() ?? [],
         window,
-        brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results"),
+        brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results", {
+          clock: this.parts.clock?.(),
+          meter: this.parts.meter?.reading(),
+          // §10.14: the fill is measured over the same blocks and the
+          // same EFFECTIVE budget that cut the window (§9.5) — one
+          // measure, so the gauge and the boundary can never disagree
+          // and the stated max follows the resolved model.
+          window: budget === undefined ? undefined : measureWindow(windowBlocks, budget),
+        }),
         tools: projectedTools,
         carry: this.parts.carries?.take(trailing.firstCall) ?? null, // §10.15
         notices,

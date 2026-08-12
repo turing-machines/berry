@@ -4,7 +4,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { isFault } from "../../core/fault.ts"
-import { foldWindow } from "../../core/window.ts"
+import { foldWindow, effectiveBudget } from "../../core/window.ts"
 
 const provenance = { kind: "machine", data: null }
 
@@ -122,4 +122,17 @@ test("§9.4 one boundary derivation: the standing entry's block is the boundary;
   const standing = new Map([[WINDOW_AFTER_KEY, { key: WINDOW_AFTER_KEY, block: target.id, result: carrier.id }]])
   assert.deepEqual(windowBoundaryOf(standing), { block: target.id, establishedBy: carrier.id })
   assert.equal(windowBoundaryOf(new Map()), undefined)
+})
+
+test("§9.5 the wall follows the resolved model: the effective ceiling is the lesser, converted by composition's measure; no declaration or no conversion leaves the fallback", () => {
+  const budget = { max: 1000, sizeOf: () => 10, perToken: 3 }
+  // 100 declared tokens × 3 units each = 300 — tighter than the fallback
+  assert.deepEqual(effectiveBudget(budget, 100), { ...budget, max: 300 })
+  // a roomier model than the fallback never widens it — the lesser cuts
+  assert.deepEqual(effectiveBudget(budget, 1_000_000), budget)
+  // silence and nonsense leave the fallback standing
+  assert.deepEqual(effectiveBudget(budget, undefined), budget)
+  assert.deepEqual(effectiveBudget(budget, 0), budget)
+  const unconverted = { max: 1000, sizeOf: () => 10 }
+  assert.equal(effectiveBudget(unconverted, 100), unconverted, "no conversion — the adapter's tokens are unreadable in composition's measure")
 })

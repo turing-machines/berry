@@ -20,6 +20,7 @@ import { SystoolTable } from "../../machine/systool-table.ts"
 import type { SystoolHandler } from "../../machine/systools.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import type { Walls } from "../../machine/walls.ts"
+import type { Meter } from "../../ports/meter.ts"
 
 const provenance = { kind: "machine", data: null }
 const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
@@ -89,6 +90,8 @@ type RigOpts = Readonly<{
   worker?: boolean
   /** §10.5: what the scripted model reads as input. */
   modalities?: readonly string[]
+  /** §10.20: the composition meter behind the scheduler's gate. */
+  meter?: Meter
 }>
 
 const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
@@ -121,6 +124,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
       sleeps.push(ms)
     },
     ...(walls === undefined ? {} : { walls }),
+    ...(opts?.meter === undefined ? {} : { meter: opts.meter }),
   })
   const state = async () => {
     const s = (await records.snapshot()).head(main)
@@ -786,4 +790,39 @@ test("§18.3 stop(): scheduling ends before the drains — the live pass aborts,
   machine.wake(main)
   await sleepMs(30)
   assert.equal(model.contexts.length, 1) // nothing scheduled under the drains
+})
+
+test("§10.20 an exhausted budget rests the head BEFORE any spend; a topped-up ceiling resumes without restart and the meter hears the pass", async () => {
+  let spent = 10
+  let budget: number | null = 10
+  const meter: Meter = {
+    record: (_model, usage) => {
+      spent += usage.input + usage.output
+    },
+    reading: () => ({ spent, budget, unit: "tokens" }),
+  }
+  const { machine, state, sendUser, landedInputs } = await rig(
+    [{ events: [text("answered"), { kind: "end", carry: null, usage: { input: 7, output: 3, reasoning: null } }] }],
+    undefined,
+    { meter },
+  )
+  const before = await state()
+  await sendUser("hello")
+  await machine.quiesce()
+  // the gate refused before the provider: nothing settled, the debt
+  // stays owed and readable, no teaching landed
+  const rested = await state()
+  assert.equal(rested.tip, before.tip)
+  assert.equal(rested.inputQueue.length, 1)
+  assert.equal(machine.observation.activityOf(main).fault?.code, "model_budget_exhausted")
+  assert.equal((await landedInputs()).length, 0)
+  // top up — a live reading is composition's — and wake: the pass runs,
+  // the meter hears the provider's word
+  budget = null
+  machine.wake(main)
+  await machine.quiesce()
+  const after = await state()
+  assert.deepEqual(after.inputQueue, [])
+  assert.ok(after.epoch > rested.epoch)
+  assert.equal(spent, 20) // 10 seeded + 7 in + 3 out
 })

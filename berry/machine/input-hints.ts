@@ -47,6 +47,38 @@ export const pointedInputFault = (tool: string, input: JsonValue, schema: JsonVa
   }
 }
 
+/**
+ * §17 Priors 2: the one-edit prior — a lone value in a declared-array
+ * position IS the one-element list. The reading fires only where the
+ * plain reading would refuse: the value matches no declared type
+ * directly, "array" is among the declared types, and the value reads
+ * as one item of that array (when the items type is declared; an
+ * undeclared items type stays charitable). What no reading
+ * disambiguates — null, or a value that is no lawful item — passes
+ * through untouched for the pointed fault to name. A live model sent
+ * edit_file its one edit as a bare object and lost a pass to a
+ * refusal its own prior could never predict. Admission stores the
+ * healed form: the record keeps the canonical shape (§17 Priors 1),
+ * exactly as it already canonicalizes the tool name.
+ */
+export const readDeclaredInput = (input: JsonValue, schema: JsonValue): JsonValue => {
+  if (!isJsonObject(schema) || !isJsonObject(input)) return input
+  const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
+  let healed: { [name: string]: JsonValue } | undefined
+  for (const [name, value] of Object.entries(input)) {
+    const property = properties[name]
+    if (!isJsonObject(property)) continue
+    const types = typeNames(property["type"] as JsonValue)
+    if (types.length === 0 || types.some((t) => matches(t, value as JsonValue))) continue
+    if (!types.includes("array") || value === null) continue
+    const items = isJsonObject(property["items"]) ? typeNames(property["items"]["type"] as JsonValue) : []
+    if (items.length > 0 && !items.some((t) => matches(t, value as JsonValue))) continue
+    healed = healed ?? { ...input }
+    healed[name] = [value as JsonValue]
+  }
+  return healed ?? input
+}
+
 /** The field's own declaration is the hint: its type and description. */
 const declared = (property: JsonValue): string => {
   if (!isJsonObject(property)) return "declared required"

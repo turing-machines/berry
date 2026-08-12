@@ -9,6 +9,7 @@ import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
+import { exhausted } from "../ports/meter.ts"
 import { isWireFault } from "./walls.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
 import { FAILED_PASS_ACT } from "../mmi/teachings.ts"
@@ -252,6 +253,26 @@ export class Machine {
       if (state === undefined || state.status !== "open") return
       const debt = state.inputQueue.length > 0 || this.continuation.has(head)
       if (!debt) return // §10.13: a Head woken with nothing owed stays quiet
+
+      // §10.20: the budget gate — an exhausted meter rests the head
+      // BEFORE any provider spend. The debt stays owed and readable,
+      // the register keeps the fault until a pass begins, and every
+      // wake re-consults the gate, so a topped-up ceiling (a live
+      // reading is composition's) resumes without restart. Exhaustion
+      // is the environment's state, not the model's defect: no teaching
+      // lands, because the pass that would read it is the very thing
+      // the gate refuses.
+      if (this.parts.meter !== undefined) {
+        const reading = this.parts.meter.reading()
+        if (exhausted(reading)) {
+          this.log.info("budget exhausted", { head, spent: reading.spent, budget: reading.budget ?? 0 })
+          this.observation.fault(head, {
+            code: "model_budget_exhausted",
+            detail: { spent: reading.spent, budget: reading.budget, unit: reading.unit },
+          })
+          return
+        }
+      }
 
       const controller = new AbortController()
       this.signals.set(head, controller)

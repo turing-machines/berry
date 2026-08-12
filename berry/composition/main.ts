@@ -14,6 +14,9 @@ import { SYSTOOL_HANDLERS } from "../machine/systools.ts"
 import { computerSystools } from "../machine/computer-systools.ts"
 import { ProcessManager } from "../machine/process-manager.ts"
 import { Machine } from "../machine/machine.ts"
+import { hostClock } from "../ports/clock.ts"
+import { foldRecordUsage } from "../core/usage.ts"
+import { TokenMeter } from "../adapters/meter/token-meter.ts"
 import { buildRedactor } from "./redactor.ts"
 import { loadSeedImage } from "./seed.ts"
 import { boot } from "./boot.ts"
@@ -25,6 +28,7 @@ import { startHttp } from "../server/http.ts"
  * is portable graph state.
  *
  * Environment: BERRY_DIR (seed/ and .berry/ live under it), BERRY_MODEL,
+ * BERRY_TOKEN_BUDGET (line-lifetime token ceiling, unmetered absent),
  * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT,
  * BERRY_ORIGINS (extra browser origins the HTTP door grants), LOG,
  * LOG_FORMAT.
@@ -40,7 +44,7 @@ import { startHttp } from "../server/http.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BERRY_TOKEN_BUDGET"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -77,6 +81,27 @@ export const run = async (): Promise<void> => {
   await boot(records, await loadSeedImage(join(dir, "seed")))
   berryLog.info("booted", { dir })
 
+  // §10.20: the meter — the seed is the record's own usage fold, so the
+  // gauge and the gate survive restart from evidence alone; the ceiling
+  // (BERRY_TOKEN_BUDGET, raw tokens) bounds the LINE's lifetime spend —
+  // absent, the machine meters without limiting. A hosted composition
+  // replaces the TokenMeter with its billing client; nothing else moves.
+  const bootSnapshot = await records.snapshot()
+  const recorded = foldRecordUsage(
+    (function* () {
+      for (const id of bootSnapshot.blockIds()) {
+        const block = bootSnapshot.block(id)
+        if (block !== undefined) yield block
+      }
+    })(),
+  )
+  const budgetKnob = process.env["BERRY_TOKEN_BUDGET"]
+  const tokenBudget = budgetKnob === undefined ? null : Number(budgetKnob)
+  const meter = new TokenMeter({
+    seed: recorded.input + recorded.output,
+    budget: tokenBudget !== null && Number.isFinite(tokenBudget) && tokenBudget > 0 ? tokenBudget : null,
+  })
+
   // §19.3: the fixed operational limits — every knob the machine runs
   // under is named in this one block; in-machine fallbacks exist only
   // for directly constructed test parts.
@@ -84,7 +109,11 @@ export const run = async (): Promise<void> => {
     toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
     passCallLimit: 16, // §17 Priors 5: overflow lands as one inert record
     walls: { silenceMs: 60_000, progressMs: 180_000 }, // §10.11: two walls, two owners
-    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length }, // §9.5
+    // §9.5: the fallback ceiling, the measure (canonical chars) and the
+    // conversion — 3 chars per token is deliberately conservative
+    // against real prose (~4), so the model-derived ceiling also
+    // reserves generation room.
+    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length, perToken: 3 },
     mediaBudgetBytes: 20 * 1024 * 1024, // §10.5: one materialized media unit's ceiling
     baseDelayMs: 1000, // §10.13: the failure ladder's base silent delay
     graceMs: 2000, // §11.4: the stop sequence's grace before escalation
@@ -125,6 +154,8 @@ export const run = async (): Promise<void> => {
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
     manager,
     ...machineLimits,
+    clock: hostClock, // §10.14: the brief states the host's civil time — the machine's one time sense
+    meter, // §10.20: usage reported per pass, the gauge in the brief, the gate at the scheduler
     log: hub.channel("machine.step"),
     schedulerLog: hub.channel("machine.scheduler"),
     redact: redactor, // §11.16: no ModelContext carries a secret value
@@ -140,6 +171,7 @@ export const run = async (): Promise<void> => {
     records,
     blobs,
     machine,
+    meter, // §10.20: GET /usage serves the live reading beside the record folds
     port,
     ...(origins === undefined ? {} : { allowedOrigins: origins.split(",") }),
     log: hub.channel("server.http"),
