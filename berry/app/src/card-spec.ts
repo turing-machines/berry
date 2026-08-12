@@ -2,8 +2,10 @@ import { isObject, type JsonValue } from "../../server/wire.ts"
 
 /**
  * THE CARD LANE (§12.1): a message carrying a fenced component spec is
- * a screen too, drawn as a card at that message's place from the
- * surface's own catalog. The lift is the SURFACE's reading of the
+ * a screen too, drawn as a card at the fence's own place IN the words
+ * from the surface's own catalog — the reading keeps the message
+ * ordered as written, prose-card-prose, never words with the cards
+ * gathered after. The lift is the SURFACE's reading of the
  * words — as all rendering is — so the machine holds no vocabulary
  * (§12.3, §10.8) and an unreadable spec simply stays the code it
  * shows. Identity is the message's block: an answer returns through
@@ -101,27 +103,37 @@ export const cardOf = (value: JsonValue): CardSpec | undefined => {
 
 const FENCE = /^[ \t]*```card[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm
 
-export type CardReading = Readonly<{ text: string; cards: readonly CardSpec[] }>
+/** One slice of a message as the reading returns it: words, or a card
+ * standing at its fence's own place between them. */
+export type CardSegment = Readonly<{ kind: "words"; text: string }> | Readonly<{ kind: "card"; spec: CardSpec }>
 
 /** The fence reading: every ```card fence whose body reads as a known
- * component lifts out of the words and into a card; a fence that does
- * not read stays in the text — the code face is the honest degrade. */
-export const readCards = (text: string): CardReading => {
-  const cards: CardSpec[] = []
-  const kept = text.replace(FENCE, (fence, body: string) => {
+ * component lifts into a card AT ITS PLACE — the message returns as
+ * ordered segments, words and cards interleaved exactly as written; a
+ * fence that does not read stays in the words — the code face is the
+ * honest degrade. */
+export const readCards = (text: string): readonly CardSegment[] => {
+  const segments: CardSegment[] = []
+  let words = ""
+  let from = 0
+  for (const hit of text.matchAll(FENCE)) {
     let value: JsonValue
     try {
-      value = JSON.parse(body) as JsonValue
+      value = JSON.parse(hit[1] ?? "") as JsonValue
     } catch {
-      return fence
+      continue
     }
     const spec = cardOf(value)
-    if (spec === undefined) return fence
-    cards.push(spec)
-    return ""
-  })
-  if (cards.length === 0) return { text, cards }
-  return { text: kept.replace(/\n{3,}/g, "\n\n").trim(), cards }
+    if (spec === undefined) continue
+    words += text.slice(from, hit.index)
+    if (words.trim() !== "") segments.push({ kind: "words", text: words.trim() })
+    words = ""
+    segments.push({ kind: "card", spec })
+    from = hit.index + hit[0].length
+  }
+  words += text.slice(from)
+  if (words.trim() !== "") segments.push({ kind: "words", text: words.trim() })
+  return segments
 }
 
 /** §12.1: the fold — later acts shadow earlier ones per kind; the

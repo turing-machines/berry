@@ -29,11 +29,16 @@ export type AttachmentView =
   | Readonly<{ kind: "tree"; block: string; name: string; files: number }>
   | Readonly<{ kind: "closure"; blocks: number; present: number; roots: readonly ClosureRootView[] }>
 
+/** One slice of a bubble's content in written order: words, or a
+ * lifted card face standing at its fence's own place (§12.1) with its
+ * state folded from the acts landed for the block. */
+export type BubblePart = Readonly<{ kind: "words"; text: string }> | Readonly<{ kind: "card"; face: CardFace }>
+
 export type FeedItem =
-  /** §12.1: an assistant message's fenced component specs lift into
-   * `cards` — drawn at the message's place, their state folded from
-   * the acts landed for the block (card-spec.ts owns the reading). */
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; attachments?: readonly AttachmentView[]; cards?: readonly CardFace[] }>
+  /** §12.1: a message IS its ordered parts — prose and lifted cards
+   * interleaved exactly as written (card-spec.ts owns the reading);
+   * a card is never gathered after the words. */
+  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; parts: readonly BubblePart[]; attachments?: readonly AttachmentView[] }>
   /** `preview` is the collapsed face — one compact line built by value,
    * never a raw slice through the middle of a JSON token; `body` is the
    * full record, one tap away. */
@@ -217,7 +222,7 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
         kind: "bubble",
         id,
         side: role === "assistant" ? "assistant" : "user",
-        text,
+        parts: text === "" ? [] : [{ kind: "words", text }],
         ...(attachments.length === 0 ? {} : { attachments }),
       }
     }
@@ -414,7 +419,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
       }
       const text = textOf(block.payload)
       if (text !== "") {
-        items.push({ kind: "bubble", id: block.id, side: "user", text })
+        items.push({ kind: "bubble", id: block.id, side: "user", parts: [{ kind: "words", text }] })
         continue
       }
       items.push(landedItem(block.id, block, page.referenced))
@@ -422,21 +427,24 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     }
 
     if (role === "assistant") {
-      // §12.1: fenced component specs lift out of the words into cards
-      // at the message's place; an unreadable fence stays in the text.
-      const reading = readCards(textOf(block.payload))
-      const faces = reading.cards.map((spec): CardFace => ({ block: block.id, spec, answers: foldAnswers(acts.get(block.id) ?? []) }))
+      // §12.1: fenced component specs lift into cards at their own
+      // place in the words; an unreadable fence stays in the text.
+      const segments = readCards(textOf(block.payload))
+      const answers = foldAnswers(acts.get(block.id) ?? [])
+      const parts = segments.map(
+        (segment): BubblePart =>
+          segment.kind === "card" ? { kind: "card", face: { block: block.id, spec: segment.spec, answers } } : segment,
+      )
       // §3.6: an assistant pass that produced media references its own
       // descriptors — the same one attachment reading as user landings.
       const attachments = attachmentsOf(block.payload, page.referenced)
-      if (reading.text !== "" || attachments.length > 0 || faces.length > 0) {
+      if (parts.length > 0 || attachments.length > 0) {
         items.push({
           kind: "bubble",
           id: block.id,
           side: "assistant",
-          text: reading.text,
+          parts,
           ...(attachments.length === 0 ? {} : { attachments }),
-          ...(faces.length === 0 ? {} : { cards: faces }),
         })
       }
       continue

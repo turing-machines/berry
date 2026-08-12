@@ -26,8 +26,9 @@ const MarkdownBody = ({ text }: { text: string }) =>
  * weight fell on the wrong side); the user's words are a quiet
  * compact reply on the trailing margin. The gallery rides above the
  * words, an attachments-only message stands as its gallery alone,
- * and the message's lifted card faces (§12.1) stand under the words
- * at their place. */
+ * and the message draws as its ordered parts (§12.1) — a lifted card
+ * face stands at its fence's own place IN the prose, never gathered
+ * after the words (cards once pooled under the answer whole). */
 export const BubbleView = ({
   item,
   isPending,
@@ -45,17 +46,21 @@ export const BubbleView = ({
   return (
     <View style={[item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
       {gallery && <AttachmentGallery entries={attachments} onOpen={onOpenAttachment} />}
-      {item.text !== "" &&
-        (item.side === "user" ? (
-          <View style={styles.bubbleUser}>
-            <Text style={styles.bubbleUserText}>{item.text}</Text>
+      {item.parts.map((part, at) =>
+        part.kind === "card" ? (
+          <CardFaceView key={`${part.face.block}·${at}`} face={part.face} onAct={onCardAct} />
+        ) : item.side === "user" ? (
+          <View key={`words·${at}`} style={styles.bubbleUser}>
+            <Text style={styles.bubbleUserText}>{part.text}</Text>
           </View>
         ) : Platform.OS === "web" ? (
-          <MarkdownBody text={item.text} />
+          <MarkdownBody key={`words·${at}`} text={part.text} />
         ) : (
-          <Text style={styles.assistantText}>{item.text}</Text>
-        ))}
-      {item.cards?.map((face, at) => <CardFaceView key={`${face.block}·${at}`} face={face} onAct={onCardAct} />)}
+          <Text key={`words·${at}`} style={styles.assistantText}>
+            {part.text}
+          </Text>
+        ),
+      )}
     </View>
   )
 }

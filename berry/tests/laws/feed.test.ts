@@ -52,10 +52,12 @@ test("§12.1 a fenced component spec lifts into a card at its message's place �
   const items = buildFeed(pageOf([message, act]))
   const bubble = items.find((item) => item.kind === "bubble" && item.side === "assistant")
   assert.ok(bubble !== undefined && bubble.kind === "bubble")
-  assert.equal(bubble.text, "Ready.") // the fence lifted out of the words
-  assert.equal(bubble.cards?.length, 1)
-  assert.equal(bubble.cards?.[0]?.block, "id-a") // identity is the message's block — the act road
-  assert.deepEqual(bubble.cards?.[0]?.answers, { choice: "yes" }) // §12.1: state is a fold of the acts
+  assert.equal(bubble.parts.length, 2)
+  assert.deepEqual(bubble.parts[0], { kind: "words", text: "Ready." }) // the words stand first, as written
+  const lifted = bubble.parts[1]
+  assert.ok(lifted !== undefined && lifted.kind === "card") // the card stands at its fence's place
+  assert.equal(lifted.face.block, "id-a") // identity is the message's block — the act road
+  assert.deepEqual(lifted.face.answers, { choice: "yes" }) // §12.1: state is a fold of the acts
   // the act itself still stands as evidence at its place
   assert.ok(items.some((item) => item.kind === "card" && item.title === "screen act"))
 })
@@ -65,8 +67,7 @@ test("§12.1 an unreadable spec stays the code it shows — the words untouched,
   const items = buildFeed(pageOf([msg("id-a", { role: "assistant", parts: [{ kind: "text", text }] })]))
   const bubble = items.find((item) => item.kind === "bubble")
   assert.ok(bubble !== undefined && bubble.kind === "bubble")
-  assert.equal(bubble.text, text)
-  assert.equal(bubble.cards, undefined)
+  assert.deepEqual(bubble.parts, [{ kind: "words", text }])
 })
 
 test("§12.4 a name's face history derives from the record's presentation facts — oldest first, takedown marked, other keys silent", () => {

@@ -6,19 +6,24 @@ import { CARD_STATEMENT, cardOf, foldAnswers, readCards } from "../../app/src/ca
  * readers and the state fold — pure, witnessed without a browser. The
  * machine holds no vocabulary; this is the surface's own catalog. */
 
-test("§12.1 a ```card fence lifts out of the words into a spec — the text keeps everything else", () => {
+test("§12.1 a ```card fence lifts into a card AT ITS PLACE — words and cards keep their written order", () => {
   const text = 'Ready to go.\n\n```card\n{"card": "choice", "ask": "Proceed?", "options": ["yes", "no"]}\n```\n\nSay the word.'
-  const reading = readCards(text)
-  assert.equal(reading.cards.length, 1)
-  assert.deepEqual(reading.cards[0], {
-    card: "choice",
-    ask: "Proceed?",
-    options: [
-      { label: "yes", value: "yes" },
-      { label: "no", value: "no" },
-    ],
-  })
-  assert.equal(reading.text, "Ready to go.\n\nSay the word.")
+  const segments = readCards(text)
+  assert.deepEqual(segments, [
+    { kind: "words", text: "Ready to go." },
+    {
+      kind: "card",
+      spec: {
+        card: "choice",
+        ask: "Proceed?",
+        options: [
+          { label: "yes", value: "yes" },
+          { label: "no", value: "no" },
+        ],
+      },
+    },
+    { kind: "words", text: "Say the word." },
+  ])
 })
 
 test("§17 the readers are charitable — strings stand in for option and field objects, defaults fill what is missing", () => {
@@ -48,10 +53,10 @@ test("§17 the readers are charitable — strings stand in for option and field 
 
 test("§12.1 an unreadable spec stays the code it shows — broken JSON, an unknown component, nothing to draw", () => {
   const broken = readCards("Look:\n```card\n{broken\n```")
-  assert.equal(broken.cards.length, 0)
-  assert.ok(broken.text.includes("{broken")) // the fence stands untouched
+  assert.deepEqual(broken, [{ kind: "words", text: "Look:\n```card\n{broken\n```" }]) // the fence stands untouched
   const unknown = readCards('```card\n{"card": "gauge", "value": 3}\n```')
-  assert.equal(unknown.cards.length, 0)
+  assert.equal(unknown.length, 1)
+  assert.equal(unknown[0]?.kind, "words")
   assert.equal(cardOf({ card: "choice", options: [] }), undefined) // nothing to draw reads as nothing
   assert.equal(cardOf({ card: "form", fields: [{}] }), undefined)
 })

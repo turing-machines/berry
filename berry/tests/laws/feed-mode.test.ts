@@ -7,7 +7,7 @@ import { chatFeed, groupRuns, salientOf, type FeedItem } from "../../app/src/fee
 
 test("chatFeed folds work away but keeps messages, evidence and every failure — a problem never hides", () => {
   const items: readonly FeedItem[] = [
-    { kind: "bubble", id: "b1", side: "user", text: "hello" },
+    { kind: "bubble", id: "b1", side: "user", parts: [{ kind: "words", text: "hello" }] },
     { kind: "card", id: "c1", title: "bash", preview: "ls", body: "{}", tone: "ok" },
     { kind: "card", id: "c2", title: "bash", preview: "pending", body: "{}", tone: "pending" },
     { kind: "card", id: "c3", title: "process out", preview: "line", body: "line", tone: "info" },
@@ -28,7 +28,7 @@ test("groupRuns folds consecutive steps into one bounded group; anything else br
   const runs = groupRuns([
     card("c1"),
     card("c2"),
-    { kind: "bubble", id: "b1", side: "assistant", text: "done" },
+    { kind: "bubble", id: "b1", side: "assistant", parts: [{ kind: "words", text: "done" }] },
     card("c3"),
   ])
   assert.equal(runs.length, 3)

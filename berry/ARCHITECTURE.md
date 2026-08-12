@@ -91,6 +91,12 @@ type JsonValue =
 
 ## 3 Block
 
+The block itself is FROZEN CANON: `BLOCK.md` states the atom — the
+five-field envelope, its identity recipe and the canonical codec — and
+witnesses pin both the document's digest and the recipe's golden
+vectors. The laws here govern what rides IN the block and how the
+machine reads it; they build on the base and never alter it.
+
 ```ts
 type Provenance = Readonly<{ kind: string; data: JsonValue }>
 
@@ -1165,7 +1171,9 @@ A generated interface is content, not a machine concept.
    resolve through byte egress (§10.6); it carries no workspace, so its
    assets are addressed blocks, inlined bytes or data URLs. A message
    carrying a fenced component spec is a screen too, drawn as a card
-   at that message's place from the surface's own catalog — the lift
+   at the fence's own place IN the words — the message stays ordered
+   prose-card-prose, never words with cards gathered after — from the
+   surface's own catalog; the lift
    is the surface's READING of the words, as all rendering is (the
    model has no json-part road, and the machine gains no vocabulary
    either way), so an unreadable spec stays the code it shows; its

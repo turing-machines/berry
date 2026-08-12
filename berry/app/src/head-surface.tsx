@@ -231,7 +231,7 @@ export const HeadSurface = ({
               return (
                 <BubbleView
                   key={input.id}
-                  item={{ kind: "bubble", id: input.id, side: "user", text: input.text }}
+                  item={{ kind: "bubble", id: input.id, side: "user", parts: [{ kind: "words", text: input.text }] }}
                   isPending
                   attachments={entries}
                   onOpenAttachment={entries === undefined ? undefined : (index) => openViewer(entries, index)}

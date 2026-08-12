@@ -1,5 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import type { JsonValue } from "../../core/json.ts"
 import {
   ADAPTER_KIND,
@@ -86,6 +88,26 @@ test("§3.4 the provenance constructors mint the canonical kinds — no free lit
   assert.deepEqual(processProvenance, { kind: "process", data: null })
   assert.deepEqual(adapterProvenance({ via: "http" }), { kind: "adapter", data: { via: "http" } })
   assert.deepEqual([MACHINE_KIND, MODEL_KIND, PROCESS_KIND, ADAPTER_KIND], ["machine", "model", "process", "adapter"])
+})
+
+test("BLOCK.md is the frozen base — its digest is pinned, so changing the canon is a refounding, not an edit", () => {
+  const canon = readFileSync(new URL("../../BLOCK.md", import.meta.url), "utf8")
+  const digest = createHash("sha256").update(canon, "utf8").digest("hex")
+  assert.equal(`sha256:${digest}`, "sha256:aa4b8b9657f9f8596eb75f26b98f5f68e16c6c8da1a49baed6f09ae49533a180")
+})
+
+test("BLOCK.md tells the truth — its normative vectors mint through the live codec", () => {
+  const canon = readFileSync(new URL("../../BLOCK.md", import.meta.url), "utf8")
+  const stated: readonly string[] = canon.match(/sha256:[0-9a-f]{64}/g) ?? []
+  const block = CODEC.blockId({
+    type: "message",
+    payload: { role: "user", parts: [] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const blob = CODEC.blobId(new TextEncoder().encode("hello"))
+  assert.ok(stated.includes(block as string)) // the canon's block vector is the codec's own minting
+  assert.ok(stated.includes(blob as string)) // and so is its blob vector
 })
 
 test("§2.4 the Block type is nominal — a hand-written block-shaped literal never typechecks as a Block", () => {
