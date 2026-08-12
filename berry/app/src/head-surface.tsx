@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Linking,
@@ -12,13 +12,14 @@ import {
 } from "react-native"
 
 import { useBerry } from "./use-berry"
-import { chatFeed, groupRuns } from "./feed"
+import { chatFeed, groupRuns, isAssistantBubble } from "./feed"
 import { readingOf } from "./reading"
 import { Composer } from "./composer"
-import { activityLabel, BubbleView, HeadChipView, ProgressLine, StepGroup, TransientBubble } from "./rows"
+import { BubbleView, HeadChipView, ProgressLine, StepGroup, TransientBubble, TurnBreak } from "./rows"
+import { activityLabel, pulseOf } from "./pulse"
 import { CHIP_ICON, ObjectChip } from "./chip"
 import { Ionicons } from "@expo/vector-icons"
-import { AttachmentGallery, AttachmentViewer, entriesOfStaged, entriesOfViews, entryOfPresentation, type GalleryEntry } from "./attachments"
+import { AttachmentGallery, AttachmentViewer, entriesOfViews, entryOfPresentation, type GalleryEntry } from "./attachments"
 import { color, layout } from "./theme"
 
 /** The air between the last message and the floating composer. */
@@ -29,9 +30,9 @@ const TAIL_GAP = 64
  * the feed, its activity register as the sign of life, its own status
  * line and its own composer. The component is head-parameterized and
  * holds one `useBerry` instance per mount, so heads stay isolated on
- * the glass exactly as they are in the machine — send, stop, pending
- * echoes and the streaming transient all belong to this instance's
- * head and no other; `main` is just the instance the root mounts. A
+ * the glass exactly as they are in the machine — send, stop and the
+ * streaming transient all belong to this instance's head and no
+ * other; `main` is just the instance the root mounts. A
  * spawned head appears as its sys_run chip in the spawner's feed
  * (§13.3), chronological like any row; the chip toggles the head in
  * the dock through `onToggleHead` — where a surface opens is the
@@ -114,6 +115,7 @@ export const HeadSurface = ({
   // reading for user and assistant bubbles (SSOT lives in attachments.tsx).
   const bytesUrl = berry.bytesUrl
   const screenUrl = berry.screenUrl
+  const screenSourceUrl = berry.screenSourceUrl
   const closureUrl = berry.closureUrl
   const galleries = useMemo(() => {
     const map = new Map<string, readonly GalleryEntry[]>()
@@ -130,20 +132,17 @@ export const HeadSurface = ({
     return map
   }, [berry.items, bytesUrl, closureUrl, screenUrl])
 
-  // §10.7: the sign of life covers EVERY working state — a busy
-  // register, a send in flight, input waiting in the queue. The line
-  // stands even while the transient streams (a pass that moved from
-  // text into a tool call once looked finished mid-work), and its
-  // label mirrors the register's phase, so the user watches the work
-  // change shape instead of a bare spinner.
+  // §10.7: the sign of life is ONE derivation from the machine's own
+  // registers (pulse.ts) — a busy register or a served queue works, a
+  // governing fault stalls even over a queued count, and nothing here
+  // re-decides. The line stands even while the transient streams (a
+  // pass that moved from text into a tool call once looked finished
+  // mid-work), and its label mirrors the register's phase, so the user
+  // watches the work change shape instead of a bare spinner.
   const showTransient = berry.transient !== ""
-  const working = !berry.closed && (berry.busy || berry.pending.length > 0 || (berry.page?.queued ?? 0) > 0)
-  const showProgress = working
-
-  // §10.7: the pill states which state the head is in — a resting
-  // head, a working one and a stalled one must never look alike.
-  const stalled = !working && berry.activity.fault !== null
-  const pill = !berry.online ? "offline" : stalled ? "stalled" : working ? "working" : "resting"
+  const queued = berry.page?.queue.length ?? 0
+  const { pill, spins } = pulseOf({ online: berry.online, closed: berry.closed, activity: berry.activity, queued })
+  const showProgress = spins
 
   const visible = work ? berry.items : chatFeed(berry.items)
   // Consecutive steps stand as one bounded group — the feed holds
@@ -177,25 +176,35 @@ export const HeadSurface = ({
             <ActivityIndicator color={color.accent} />
             <Text style={styles.emptyText}>{berry.online ? "Loading the record" : "Connecting to berry"}</Text>
           </View>
-        ) : visible.length === 0 && berry.pending.length === 0 && !showTransient && !showProgress ? (
+        ) : visible.length === 0 && !showTransient && !showProgress ? (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>No messages yet — say hello.</Text>
           </View>
         ) : (
           <>
-            {runs.map((item) => {
+            {runs.map((item, at) => {
               if (item.kind === "bubble") {
                 const entries = galleries.get(item.id)
                 return (
-                  <BubbleView
-                    key={item.id}
-                    item={item}
-                    attachments={entries}
-                    onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
-                    // §12.1: a card's answer is an act naming the message
-                    // block — the same one act road every screen rides.
-                    onCardAct={(block, event) => void berry.act(block, { event })}
-                  />
+                  <Fragment key={item.id}>
+                    {/* The turn break (rows.tsx): a scene break parts
+                        adjacent assistant documents — never between
+                        different speakers (a user chip is its own
+                        edge), and never a rule (a full-width line is
+                        the author's own `---`). */}
+                    {item.side === "assistant" && isAssistantBubble(runs[at - 1]) && <TurnBreak />}
+                    <BubbleView
+                      item={item}
+                      // §7.4: a queued block is pending by the machine's own
+                      // word — the row dims until the landing settles it.
+                      isPending={item.pending}
+                      attachments={entries}
+                      onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
+                      // §12.1: a card's answer is an act naming the message
+                      // block — the same one act road every screen rides.
+                      onCardAct={(block, event) => void berry.act(block, { event })}
+                    />
+                  </Fragment>
                 )
               }
               if (item.kind === "head") {
@@ -211,7 +220,7 @@ export const HeadSurface = ({
               // presentation; the name's face opens live in the viewer
               // through the frame door, which decides the block's road.
               if (item.kind === "screen") {
-                const entry = entryOfPresentation(item.name, item.block, screenUrl)
+                const entry = entryOfPresentation(item.name, item.block, screenUrl, screenSourceUrl)
                 return (
                   <ObjectChip
                     key={item.id}
@@ -226,22 +235,13 @@ export const HeadSurface = ({
               }
               return <StepGroup key={item.id} cards={item.cards} onExport={(id) => void Linking.openURL(closureUrl([id]))} />
             })}
-            {berry.pending.map((input) => {
-              const entries = input.attachments.length === 0 ? undefined : entriesOfStaged(input.attachments)
-              return (
-                <BubbleView
-                  key={input.id}
-                  item={{ kind: "bubble", id: input.id, side: "user", parts: [{ kind: "words", text: input.text }] }}
-                  isPending
-                  attachments={entries}
-                  onOpenAttachment={entries === undefined ? undefined : (index) => openViewer(entries, index)}
-                />
-              )
-            })}
           </>
         )}
+          {/* The streaming answer is the NEXT turn — the same scene
+              break parts it from a settled assistant document. */}
+          {showTransient && isAssistantBubble(runs[runs.length - 1]) && <TurnBreak />}
           {showTransient && <TransientBubble text={berry.transient} />}
-          {showProgress && <ProgressLine label={activityLabel(berry.activity, berry.pending.length > 0, berry.page?.queued ?? 0)} />}
+          {showProgress && <ProgressLine label={activityLabel(berry.activity, queued)} />}
         </ScrollView>
 
         {/* The status FLOATS — the same gesture as the composer: no
@@ -265,7 +265,7 @@ export const HeadSurface = ({
               <Text style={styles.statusText} numberOfLines={1}>
                 {berry.page === undefined
                   ? `${head} · connecting`
-                  : `${head} · ${berry.page.status}${berry.page.queued > 0 ? ` · ${berry.page.queued} queued` : ""} · ${pill}`}
+                  : `${head} · ${berry.page.status}${queued > 0 ? ` · ${queued} queued` : ""} · ${pill}`}
               </Text>
             </View>
             {onToggleWork !== undefined && (
@@ -348,11 +348,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     // The composer card's soft lift, smaller — the same sky-following
-    // shadowSoft, no `elevation` (it doubles the shadow on the web).
-    shadowColor: color.shadowSoft,
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
+    // shadowSoft (alpha in the token), no `elevation` (it doubles the
+    // shadow on the web).
+    boxShadow: `0 3px 10px ${color.shadowSoft}`,
   },
   /** The passive label: the capsule without the lift — no shadow, so
    * nothing suggests a press. */

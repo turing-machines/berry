@@ -37,8 +37,17 @@ export type BubblePart = Readonly<{ kind: "words"; text: string }> | Readonly<{ 
 export type FeedItem =
   /** §12.1: a message IS its ordered parts — prose and lifted cards
    * interleaved exactly as written (card-spec.ts owns the reading);
-   * a card is never gathered after the words. */
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; parts: readonly BubblePart[]; attachments?: readonly AttachmentView[] }>
+   * a card is never gathered after the words. `pending` marks a queued
+   * block (§7.4): accepted, not yet landed — served by the machine,
+   * never a glass-local echo. */
+  | Readonly<{
+      kind: "bubble"
+      id: string
+      side: "user" | "assistant"
+      parts: readonly BubblePart[]
+      attachments?: readonly AttachmentView[]
+      pending?: true
+    }>
   /** `preview` is the collapsed face — one compact line built by value,
    * never a raw slice through the middle of a JSON token; `body` is the
    * full record, one tap away. */
@@ -362,6 +371,13 @@ export const chatFeed = (items: readonly FeedItem[]): readonly FeedItem[] =>
 export type StepsRun = Readonly<{ kind: "steps"; id: string; cards: readonly Extract<FeedItem, { kind: "card" }>[] }>
 export type FeedRun = Exclude<FeedItem, { kind: "card" }> | StepsRun
 
+/** The turn-break predicate: an assistant document — flat prose with
+ * no bubble edge of its own, so two adjacent ones need the surface's
+ * quiet rule between them (a user chip and a step group are their own
+ * edges). */
+export const isAssistantBubble = (run: FeedRun | undefined): boolean =>
+  run !== undefined && run.kind === "bubble" && run.side === "assistant"
+
 export const groupRuns = (items: readonly FeedItem[]): readonly FeedRun[] => {
   const runs: FeedRun[] = []
   let cards: Extract<FeedItem, { kind: "card" }>[] = []
@@ -516,6 +532,18 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
 
     const text = textOf(block.payload)
     items.push(text === "" ? card(block.id, role === "" ? "message" : role, block.payload, "info") : textCard(block.id, role === "" ? "message" : role, text, "info"))
+  }
+
+  // §7.4: the queue is the machine's truth of what is pending — accepted
+  // input not yet landed stands at the tail as pending rows, the same
+  // reading a landing gets (a glass once kept an optimistic mirror that
+  // lost the user's words on reload and spun forever after a cancel).
+  // A §7.7 flush empties the served queue, and the rows die with it.
+  for (const block of page.queue) {
+    const item = landedItem(`queued·${block.id}`, block, page.referenced)
+    if (item.kind === "bubble") items.push({ ...item, pending: true })
+    else if (item.kind === "card") items.push({ ...item, tone: "pending" })
+    else items.push(item)
   }
 
   return items

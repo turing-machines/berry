@@ -72,6 +72,24 @@ test("§7.7 interrupt increments the epoch and enqueues its cause atomically wit
   )
 })
 
+test("§7.7 a bare interrupt flushes the whole queue in its own fence commit; a caused one keeps it", async () => {
+  const { records, root, state } = await rig()
+  const early = msg({ role: "user", parts: [{ kind: "text", text: "early" }] })
+  await records.commit({ blocks: [early], headChanges: [new Head(await state()).enqueue([early.id])] })
+  // a caused interrupt is a drive gesture: the debt stands, the cause joins it
+  const cause = msg({ role: "user", parts: [{ kind: "text", text: "meanwhile" }] })
+  await records.commit({ blocks: [cause], headChanges: [new Head(await state()).interrupt(cause.id)] })
+  assert.deepEqual((await state()).inputQueue, [early.id, cause.id])
+  // a bare interrupt is the cancel: the WHOLE debt dies with the fence,
+  // and the flushed blocks stay readable in the store, never processed
+  await records.commit({ blocks: [], headChanges: [new Head(await state()).interrupt()] })
+  const flushed = await state()
+  assert.deepEqual(flushed.inputQueue, [])
+  assert.equal(flushed.epoch, 2)
+  assert.equal(flushed.tip, root.id)
+  assert.ok((await records.snapshot()).block(early.id) !== undefined)
+})
+
 test("§6.7 close increments the epoch and keeps queued inputs readable, never processed", async () => {
   const { records, state } = await rig()
   const pending = msg({ role: "user", parts: [{ kind: "text", text: "late" }] })

@@ -62,12 +62,17 @@ export type GraphPage = Readonly<{ total: number; blocks: readonly GraphBlockVie
  * history back to the exclusive `window/after` boundary (§9.4, the same
  * derivation composition uses — a spawned head never shows its
  * spawner's past as its own), plus every block the visible chain
- * references (landings resolve through `referenced`). */
+ * references (landings resolve through `referenced`). The QUEUE rides
+ * as blocks, not a count (§7.4): accepted input not yet landed is the
+ * machine's truth too — a glass that invented its own pending mirror
+ * lost the user's words on reload and spun forever after a cancel. */
 export type RecordPage = Readonly<{
   head: string
   status: string
-  queued: number
   record: readonly BlockView[]
+  /** The input queue in arrival order — accepted, not yet landed;
+   * a bare interrupt flushes it (§7.7). */
+  queue: readonly BlockView[]
   referenced: Readonly<{ [id: string]: BlockView }>
 }>
 

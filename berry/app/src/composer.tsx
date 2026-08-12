@@ -221,7 +221,11 @@ export const Composer = ({
         const held = new Set(current.map((item) => item.id))
         return [...attachments.filter((item) => !held.has(item.id)), ...current]
       })
+      return
     }
+    // Accepted: the machine serves the queued send whole (§7.4) — the
+    // record's bytes render it now, so the local previews retire here.
+    for (const item of attachments) revokeObjectUrl(item.previewUrl)
   }, [draft, draftKey, holdDraft, onSend])
 
   // Enter sends, Shift+Enter breaks the line (web); native keyboards keep
@@ -324,12 +328,10 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     gap: 6,
     // A SOFT lift: the sky-following shadowSoft (pale slate on light,
-    // true dark on dark) — pure black read dirty at any opacity, and
-    // `elevation` doubled the shadow on the web until it died.
-    shadowColor: color.shadowSoft,
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 5 },
+    // true dark on dark, alpha in the token) — pure black read dirty
+    // at any opacity, `elevation` doubled the shadow on the web until
+    // it died, and the shadow* props died deprecated after it.
+    boxShadow: `0 5px 16px ${color.shadowSoft}`,
   },
   composerRow: {
     flexDirection: "row",

@@ -308,7 +308,23 @@ test("§12.2 the frame door decides the road — a manifest redirects to its tre
     provenance: { kind: "model", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [htmlDescriptor, manifest, prose], headChanges: [Head.create(main, manifest.id)] })
+  // §12.1 the immediate form: the page's own text stored as the value —
+  // a live model wrote a whole dashboard into `screen/<name>` and the
+  // door answered "not a page"; value and pointer are two writes into
+  // one register
+  const immediate = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "text", text: "<!doctype html>\n<html><body><h1>immediate dashboard</h1></body></html>" }] },
+    provenance: { kind: "model", data: null },
+    parents: [],
+  })
+  const fenced = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "text", text: '```html\n<html><body id="fenced">fenced page</body></html>\n```' }] },
+    provenance: { kind: "model", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [htmlDescriptor, manifest, prose, immediate, fenced], headChanges: [Head.create(main, manifest.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -321,6 +337,33 @@ test("§12.2 the frame door decides the road — a manifest redirects to its tre
     const followed = await fetch(`http://127.0.0.1:${http.port}/screen?block=${manifest.id}`)
     assert.equal(followed.status, 200)
     assert.ok((await followed.text()).includes("site"))
+    // the immediate road: a message whose words ARE an html document
+    // projects like the blob it could have been, the prelude riding
+    const direct = await fetch(`http://127.0.0.1:${http.port}/screen?block=${immediate.id}`)
+    assert.equal(direct.status, 200)
+    const directBody = await direct.text()
+    assert.ok(directBody.includes("immediate dashboard"))
+    assert.ok(directBody.includes("<script>")) // the §12.2 report prelude rides the projection
+    // a fenced page unwraps — a model often fences what it stores
+    const unfenced = await fetch(`http://127.0.0.1:${http.port}/screen?block=${fenced.id}`)
+    assert.equal(unfenced.status, 200)
+    const unfencedBody = await unfenced.text()
+    assert.ok(unfencedBody.includes("fenced page"))
+    assert.ok(!unfencedBody.includes("```"))
+    // the SOURCE face: the same one decider serves the page's text —
+    // a Raw reader once hardwired /bytes and read a 400 off an
+    // immediate screen
+    const blobSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${htmlDescriptor.id}&face=source`)
+    assert.equal(blobSource.status, 200)
+    assert.equal((blobSource.headers.get("content-type") ?? "").split(";")[0], "text/plain")
+    assert.equal(await blobSource.text(), "<!DOCTYPE html><p>site</p>") // verbatim, no prelude
+    const wordSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${immediate.id}&face=source`)
+    assert.equal(wordSource.status, 200)
+    const wordBody = await wordSource.text()
+    assert.ok(wordBody.includes("immediate dashboard") && !wordBody.includes("<script>"))
+    const treeSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${manifest.id}&face=source`)
+    assert.equal(treeSource.status, 400)
+    assert.ok((await treeSource.text()).includes("no single source"))
     // a block that is no page states itself as a small readable page —
     // the door's one consumer is a frame, raw JSON teaches nobody there
     const note = await fetch(`http://127.0.0.1:${http.port}/screen?block=${prose.id}`)
@@ -480,6 +523,51 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
     for (const kind of ["state", "delta", "settled", "fault"]) {
       assert.ok(teaching.includes(`"${kind}"`), `a notice kind "${kind}" — the teaching must name it`)
     }
+  } finally {
+    await http.close()
+  }
+})
+
+test("§7.4 GET /record serves the queue as blocks — accepted input not yet landed renders whole, and dies with a §7.7 flush", async () => {
+  // a glass once mirrored a bare `queued` count: the user's words
+  // vanished on reload and the counter spun forever after a cancel
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const bytes = new Uint8Array([1, 2, 3])
+  const descriptor = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(bytes), mediaType: "image/png", size: bytes.byteLength },
+    provenance: { kind: "user", data: { name: "pic.png" } },
+    parents: [],
+  })
+  const sent = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "queued question" }, { kind: "block", block: descriptor.id }] },
+    provenance: { kind: "user", data: null },
+    parents: [descriptor.id], // §3.6: a referenced descriptor rides as a parent
+  })
+  await records.commit({ blocks: [root, descriptor, sent], headChanges: [Head.create(main, root.id, [sent.id])] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const page = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(page) && Array.isArray(page["queue"]))
+    assert.equal(page["queued"], undefined) // the count died with the mirror — blocks are the truth
+    const queued = page["queue"][0]
+    assert.ok(isJsonObject(queued) && queued["id"] === sent.id) // the send itself, whole
+    // its attachment descriptor resolves through the same referenced map
+    assert.ok(isJsonObject(page["referenced"]) && isJsonObject((page["referenced"] as { [k: string]: JsonValue })[descriptor.id]))
+    // the §7.7 flush: a bare interrupt empties the served queue
+    await machine.interrupt(main)
+    await machine.quiesce()
+    const after = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(after) && Array.isArray(after["queue"]) && after["queue"].length === 0)
   } finally {
     await http.close()
   }
@@ -1393,10 +1481,14 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
     assert.ok(childAfter.includes("child speaks"))
     assert.ok(!childAfter.includes("spawn the worker"))
 
-    // and nothing of the child's rides the spawner's page
-    const mainPage = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json())
-    assert.ok(mainPage.includes("spawn the worker"))
-    assert.ok(!mainPage.includes("child speaks"), "the child's pass leaked into the spawner's page")
+    // and nothing of the child's rides the spawner's WINDOW — the
+    // child's close delivers its last word into main's QUEUE (§7.1:
+    // that is the delivery working, input rather than history), but
+    // the visible trajectory shows none of it
+    const mainPage = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as { record: JsonValue; queue: JsonValue }
+    assert.ok(JSON.stringify(mainPage).includes("spawn the worker"))
+    assert.ok(!JSON.stringify(mainPage.record).includes("child speaks"), "the child's pass leaked into the spawner's window")
+    assert.ok(JSON.stringify(mainPage.queue).includes("closed")) // the close notice waits as main's own accepted input
   } finally {
     await http.close()
   }

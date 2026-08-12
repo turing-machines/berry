@@ -11,10 +11,13 @@ import { SCREEN_STATEMENT, type ScreenReport } from "./screen"
 /**
  * The one stateful seam between the machine and the view. The machine is
  * the SSOT: the page and activity mirror it, re-read on every settlement
- * notice; only the surface's own echoes — the streaming transient, the
- * optimistic pending sends, the dismissible notice — are glass-local.
- * Without EventSource the seam degrades to polling; the truth source
- * never changes.
+ * notice — pending input included: the served queue (§7.4) is the truth
+ * of what is accepted and not yet landed, so no optimistic mirror exists
+ * to drift (one once lost the user's words on reload and spun forever
+ * after a cancel). Only the surface's own echoes — the streaming
+ * transient, the dismissible notice — are glass-local. Without
+ * EventSource the seam degrades to polling; the truth source never
+ * changes.
  */
 const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoningTokens: 0, callTokens: 0, usage: null, fault: null, retryDelayMs: null }
 
@@ -25,14 +28,6 @@ const GLASS_STATEMENT = `berry glass (${Platform.OS}): renders the record as a c
   Platform.OS === "web" ? "video and audio play in place" : "video and audio open externally"
 }; files and closure bundles as tiles; ${SCREEN_STATEMENT}; ${CARD_STATEMENT}`
 
-export type PendingInput = Readonly<{ id: string; text: string; attachments: readonly StagedAttachment[] }>
-
-const revokePreview = (url: string | undefined): void => {
-  if (url === undefined) return
-  const scope = globalThis as { URL?: { revokeObjectURL?: (url: string) => void } }
-  if (typeof scope.URL?.revokeObjectURL === "function") scope.URL.revokeObjectURL(url)
-}
-
 export const useBerry = (serverUrl: string, head = "main") => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   const [page, setPage] = useState<RecordPage>()
@@ -40,7 +35,6 @@ export const useBerry = (serverUrl: string, head = "main") => {
   const [activity, setActivity] = useState<Activity>(MACHINE_IDLE)
   const [transient, setTransient] = useState("")
   const [notice, setNotice] = useState<string>()
-  const [pending, setPending] = useState<readonly PendingInput[]>([])
   const [stopping, setStopping] = useState(false)
   const alive = useRef(true)
   const refreshSeq = useRef(0)
@@ -57,18 +51,6 @@ export const useBerry = (serverUrl: string, head = "main") => {
       setActivity(nextActivity)
       setTransient(nextActivity.text)
       setOnline(true)
-      // a pending input retires once its block landed on the record — its
-      // local previews retire with it, the record serves the bytes now
-      setPending((prior) => {
-        const kept = prior.filter(({ id }) => nextPage.referenced[id] === undefined)
-        if (kept.length !== prior.length) {
-          for (const dropped of prior) {
-            if (nextPage.referenced[dropped.id] === undefined) continue
-            for (const attachment of dropped.attachments) revokePreview(attachment.previewUrl)
-          }
-        }
-        return kept
-      })
     } catch {
       if (alive.current && seq === refreshSeq.current) setOnline(false)
     }
@@ -130,11 +112,12 @@ export const useBerry = (serverUrl: string, head = "main") => {
         ...(item.name === "" ? {} : { name: item.name }),
       }))
       try {
-        const { block } = await api.send(head, {
+        // The door's ack is the accept; the refresh reads the served
+        // queue back — the machine, not the glass, says what is pending.
+        await api.send(head, {
           ...(trimmed === "" ? {} : { text: trimmed }),
           ...(wire.length === 0 ? {} : { attachments: wire }),
         })
-        setPending((prior) => [...prior, { id: block, text: trimmed, attachments: staged }])
         void refresh()
         return true
       } catch (cause) {
@@ -209,7 +192,6 @@ export const useBerry = (serverUrl: string, head = "main") => {
     notice,
     dismissNotice: useCallback(() => setNotice(undefined), []),
     items,
-    pending,
     send,
     act,
     stop,
@@ -217,6 +199,7 @@ export const useBerry = (serverUrl: string, head = "main") => {
     upload,
     bytesUrl: useCallback((block: string) => api.bytesUrl(block), [api]),
     screenUrl: useCallback((block: string) => api.screenUrl(block), [api]),
+    screenSourceUrl: useCallback((block: string) => api.screenSourceUrl(block), [api]),
     closureUrl: useCallback((roots: readonly string[]) => api.closureUrl(roots), [api]),
   }
 }

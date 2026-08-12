@@ -67,8 +67,11 @@ export const LIGHT = {
   /** The FLOATING chrome's shadow (composer card, status chips): a
    * soft slate under the light sky — pure black read dirty at any
    * opacity — and true dark under the dark one. `shadow` stays the
-   * overlays' committed black. */
-  shadowSoft: "#a9b1bf",
+   * overlays' committed black. The alpha rides IN the value: the
+   * consumers write `boxShadow` strings (the shadow* props are
+   * deprecated on the web), and a var() reference cannot take an
+   * opacity of its own. */
+  shadowSoft: "rgba(169,177,191,0.33)",
   scrimStrong: "rgba(28,31,38,0.72)",
   scrimDanger: "rgba(179,56,46,0.82)",
   mediaGround: "#1c1f26",
@@ -130,7 +133,7 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
   bundle: "#9d94f0",
   bundleFill: "#272348",
 
-  shadowSoft: "#000000",
+  shadowSoft: "rgba(0,0,0,0.34)",
 
   /** Ink on the near-white dark accent — dark, or the label vanishes. */
   onAccent: "#171b22",

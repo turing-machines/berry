@@ -141,6 +141,13 @@ export class BerryApi {
     return `${this.serverUrl}/screen?block=${encodeURIComponent(block)}`
   }
 
+  /** §12.2: the door's SOURCE face — the page's text (a blob's bytes,
+   * a message's words) for the Raw gesture; the same one decider, so
+   * the glass never hardwires a source to byte egress. */
+  screenSourceUrl(block: string): string {
+    return `${this.serverUrl}/screen?block=${encodeURIComponent(block)}&face=source`
+  }
+
   /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */
   closureUrl(roots: readonly string[]): string {
     return `${this.serverUrl}/closure?${roots.map((root) => `root=${encodeURIComponent(root)}`).join("&")}`

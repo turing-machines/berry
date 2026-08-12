@@ -70,6 +70,19 @@ const restartCause: Fault = {
   detail: { mend: "the machine restarted before this call settled; verify any external effect before repeating" },
 }
 
+/** §7.9: what severed a committed call flavors its terminal fault — the
+ * status still comes from the one terminal table (§14.6). The interrupt
+ * cause lives HERE because its code is also the record's own cancel
+ * mark: the §16.5 continuation walk below reads it and owes nothing. */
+export const INTERRUPT_CAUSE: Fault = {
+  code: "call_interrupted",
+  detail: { mend: "an interrupt severed this call before it settled; verify any external effect before repeating" },
+}
+export const SEVERED_CAUSE: Fault = {
+  code: "call_unsettled",
+  detail: { mend: "the settling step ended before this call settled; verify any external effect before repeating" },
+}
+
 export const recoverHead = async (
   parts: RecoveryParts,
   name: HeadName,
@@ -329,7 +342,10 @@ const revive = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState
  * §17 Priors 5 overflow record lands last, above the real calls), so a
  * model call's answer beneath them still schedules; it stops at the
  * first block that is not a result, so a bare machine pair at the tip
- * stays scheduling nothing. */
+ * stays scheduling nothing. An INTERRUPT terminal owes nothing (§7.7):
+ * the cancel is the user's own answer, carried by the record itself —
+ * so neither the next wake nor a restart can resurrect a cancelled
+ * strand. */
 const answersModelCall = (read: (id: BlockId) => Block | undefined, tip: BlockId): boolean => {
   let cursor: BlockId | undefined = tip
   while (cursor !== undefined) {
@@ -337,6 +353,7 @@ const answersModelCall = (read: (id: BlockId) => Block | undefined, tip: BlockId
     if (block === undefined || block.type !== MESSAGE_TYPE) return false
     const message = decodeMessage(block.payload)
     if (message.role !== "tool_result") return false
+    if (message.status !== "ok" && message.fault.code === INTERRUPT_CAUSE.code) return false
     const call = read(message.call)
     if (call === undefined) return false
     if (call.provenance.kind === MODEL_KIND) return true

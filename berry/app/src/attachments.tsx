@@ -126,14 +126,23 @@ export const entriesOfViews = (
   })
 
 /** §12.4: a presentation row's entry — the named block opens live
- * through the frame door, which decides its road. Built here beside
- * the other entry builders, so no surface assembles the shape by hand. */
-export const entryOfPresentation = (name: string, block: string, screenUrl: (block: string) => string): GalleryEntry => ({
+ * through the frame door, which decides its road; its source rides the
+ * door's own source face (§12.2 — a blob's bytes and an immediate
+ * screen's words alike, never a hardwired byte address). Built here
+ * beside the other entry builders, so no surface assembles the shape
+ * by hand. */
+export const entryOfPresentation = (
+  name: string,
+  block: string,
+  screenUrl: (block: string) => string,
+  screenSourceUrl: (block: string) => string,
+): GalleryEntry => ({
   kind: "screen",
   key: block,
   name,
   meta: "live",
   uri: screenUrl(block),
+  open: screenSourceUrl(block),
   block,
 })
 

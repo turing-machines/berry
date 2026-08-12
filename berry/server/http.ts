@@ -7,6 +7,7 @@ import type { BlockId } from "../core/codec.ts"
 import { blockIdFromText } from "../core/codec.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeBundle, encodeBundle } from "../core/bundle.ts"
+import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, blockEnvelope, MESSAGE_TYPE } from "../core/block.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { HeadName } from "../core/names.ts"
@@ -249,6 +250,22 @@ const injectPrelude = (page: string): string => {
   return `${page.slice(0, end)}${SCREEN_PRELUDE}${page.slice(end)}`
 }
 
+/** §12.2 the immediate road's reading: a message's joined words, one
+ * wrapping markdown fence unwrapped (a model often fences what it
+ * stores — the same charity program projection extends), ARE the page
+ * when they read as an html document; anything else reads as nothing
+ * and the door states its note. */
+const messageHtmlOf = (payload: JsonValue): string | undefined => {
+  if (!isJsonObject(payload) || !Array.isArray(payload["parts"])) return undefined
+  const text = payload["parts"]
+    .flatMap((part) => (isJsonObject(part) && part["kind"] === "text" && typeof part["text"] === "string" ? [part["text"]] : []))
+    .join("")
+  const fenced = /^\s*```[^\n]*\n([\s\S]*?)\n?\s*```\s*$/.exec(text)
+  const words = (fenced?.[1] ?? text).trim()
+  const head = words.slice(0, 16).toLowerCase()
+  return head.startsWith("<!doctype") || head.startsWith("<html") ? words : undefined
+}
+
 const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
   const url = new URL(req.url ?? "/", "http://localhost")
   const route = `${req.method} ${url.pathname}`
@@ -381,9 +398,12 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
 
   // §12.2: the frame door — ONE address opens any presentable block,
   // and the DOOR decides the road: an html blob projects with the
-  // report prelude riding, a §11.10 manifest redirects to its tree
-  // origin (relative paths must resolve there), and a block that is no
-  // page states itself as a small readable note — the door's one
+  // report prelude riding, a message whose words ARE an html document
+  // projects the same way (value and pointer are two writes into one
+  // register — a model that stored the page's text under the name
+  // named the page, not a note), a §11.10 manifest redirects to its
+  // tree origin (relative paths must resolve there), and a block that
+  // is no page states itself as a small readable note — the door's one
   // consumer is a frame, and raw JSON inside an iframe teaches nobody
   // (a dock once re-decided this road client-side from a guessed
   // manifest shape; one decider lives here, beside the one tree
@@ -394,8 +414,17 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       res.writeHead(status, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
       res.end(`<!doctype html><meta charset="utf-8"><body style="font:13px system-ui;color:#5b6270;padding:16px">${escapeHtml(text)}</body>`)
     }
+    // §12.2: the SOURCE face — the same one decider serves the page's
+    // text (a blob's bytes, a message's words) for the reader's Raw
+    // gesture; a surface that hardwired sources to byte egress read a
+    // 400 off an immediate screen. /bytes stays blob byte egress.
+    const source = url.searchParams.get("face") === "source"
+    const text = (body: string): void => {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
+      res.end(body)
+    }
     const id = readBlockId(url.searchParams.get("block"))
-    if (id === undefined) return note(400, "the frame door expects ?block=<id> — an html blob descriptor or a tree manifest")
+    if (id === undefined) return note(400, "the frame door expects ?block=<id> — an html blob descriptor, a tree manifest, or a message holding an html document")
     const at = await deps.records.snapshot()
     const block = at.block(id)
     if (block === undefined) return note(404, `block ${id} is not on this machine`)
@@ -404,20 +433,30 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       try {
         entries = decodeTree(block.payload)
       } catch {
-        return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs and tree manifests`)
+        // §12.2: the IMMEDIATE road — the stored words are the page.
+        const html = messageHtmlOf(block.payload)
+        if (html !== undefined) {
+          if (source) return text(html)
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
+          res.end(injectPrelude(html))
+          return
+        }
+        return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs, tree manifests and messages whose words are an html document`)
       }
+      if (source) return note(400, "a tree has no single source — its files serve at the tree door")
       if (!entries.some((entry) => entry.path === "index.html")) return note(404, "this tree holds no index.html to open")
       res.writeHead(302, { location: `/tree/${encodeURIComponent(id)}/index.html`, "cache-control": "no-cache" })
       res.end()
       return
     }
-    if (block.type !== BLOB_TYPE) return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs and tree manifests`)
+    if (block.type !== BLOB_TYPE) return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs, tree manifests and messages whose words are an html document`)
     const record = decodeBlobRecord(block.payload)
     if (record.mediaType !== "text/html" && !record.mediaType.startsWith("text/html;")) {
       return note(400, `these bytes are ${record.mediaType}, not text/html — /bytes serves them raw`)
     }
     const bytes = await deps.blobs.get(record.blob)
     if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
+    if (source) return text(Buffer.from(bytes).toString("utf8"))
     const page = injectPrelude(Buffer.from(bytes).toString("utf8"))
     res.writeHead(200, { "content-type": record.mediaType, "x-content-type-options": "nosniff", "cache-control": "no-cache" })
     res.end(page)
@@ -634,11 +673,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // attachment descriptors and closure roots — the surface renders the
     // whole reference without a second round trip.
     const REFERENCE_DEPTH = 3
-    const addReference = (id: string, depth: number): void => {
-      if (depth > REFERENCE_DEPTH || referenced[id] !== undefined) return
-      const linked = at.block(id as BlockId)
-      if (linked === undefined) return
-      referenced[id] = { id: linked.id, type: linked.type, payload: linked.payload, provenance: linked.provenance }
+    const addPartReferences = (linked: Block, depth: number): void => {
       if (linked.type !== MESSAGE_TYPE || !isJsonObject(linked.payload)) return
       const parts = linked.payload["parts"]
       if (!Array.isArray(parts)) return
@@ -647,6 +682,13 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
           addReference(part["block"], depth + 1)
         }
       }
+    }
+    const addReference = (id: string, depth: number): void => {
+      if (depth > REFERENCE_DEPTH || referenced[id] !== undefined) return
+      const linked = at.block(id as BlockId)
+      if (linked === undefined) return
+      referenced[id] = { id: linked.id, type: linked.type, payload: linked.payload, provenance: linked.provenance }
+      addPartReferences(linked, depth)
     }
     // §9.4: the page is the head's VISIBLE trajectory — the first-parent
     // history back to its exclusive `window/after` boundary, the same
@@ -660,7 +702,18 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       chain.push({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
       for (const parent of block.parents.slice(1)) addReference(parent, 1)
     }
-    const page: RecordPage = { head: name, status: state.status, queued: state.inputQueue.length, record: chain, referenced }
+    // §7.4: the queue is truth too — accepted blocks not yet landed
+    // serve as views, their parts reference-resolved like the chain's,
+    // so a pending send renders whole on any glass and dies with a
+    // §7.7 flush instead of haunting a counter.
+    const queue: BlockView[] = []
+    for (const queued of state.inputQueue) {
+      const block = at.block(queued)
+      if (block === undefined) continue
+      queue.push({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
+      addPartReferences(block, 0)
+    }
+    const page: RecordPage = { head: name, status: state.status, record: chain, queue, referenced }
     return json(res, 200, page as unknown as JsonValue)
   }
 

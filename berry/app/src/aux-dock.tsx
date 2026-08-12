@@ -298,7 +298,9 @@ export const AuxDock = ({
             <View style={styles.fill}>
               {Platform.OS === "web" && <FaceBar mode={mode} onMode={(next) => setMode(activeId, next)} withPast />}
               {mode === "raw" ? (
-                <DocView uri={api.bytesUrl(face.block)} name={`${pane.key}.html`} reading="code" />
+                // §12.2: the door's source face — a blob's bytes and an
+                // immediate screen's words read the same way.
+                <DocView uri={api.screenSourceUrl(face.block)} name={`${pane.key}.html`} reading="code" />
               ) : mode === "past" ? (
                 <PastFaces
                   api={api}
@@ -312,7 +314,7 @@ export const AuxDock = ({
                       meta: "past face",
                       mediaType: "text/html",
                       uri: api.screenUrl(block),
-                      open: api.bytesUrl(block),
+                      open: api.screenSourceUrl(block),
                       block,
                     })
                   }

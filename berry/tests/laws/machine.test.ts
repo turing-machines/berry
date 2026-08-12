@@ -396,11 +396,12 @@ test("§10.3/§10.5 the continued sys_load of accepted binary bytes rides as med
   assert.deepEqual(carried, [{ kind: "media", mediaType: "image/jpeg", data: bytesToBase64(bytes), name: "photo.jpg" }])
 })
 
-test("§7.7/§16.3 a bare interrupt cancels without scheduling: nothing restarts, the debt stays queued, ingress re-arms", async () => {
-  // the live glass: the stop button aborted the pass, the loop read the
-  // still-queued input as fresh work and restarted the very generation
-  // the user had just cancelled — busy never dropped, the button never
-  // changed
+test("§7.7/§16.3 a bare interrupt cancels the WHOLE debt: the queue flushes, nothing restarts, new ingress runs only the new input", async () => {
+  // the live glass, twice: the stop button once restarted the very
+  // generation the user had just cancelled; fixed, it then left the
+  // cancelled input queued forever — the glass spun on the count, and
+  // the next ingress (or boot) fired the cancelled question and burned
+  // a pass the user never asked for
   const { machine, model, state, sendUser, landedInputs } = await rig([
     { delayMs: 150, events: [text("too late"), end] },
     { events: [text("answered at last"), end] },
@@ -410,7 +411,7 @@ test("§7.7/§16.3 a bare interrupt cancels without scheduling: nothing restarts
   await machine.interrupt(main) // the stop button: no cause
   await machine.quiesce() // resolves BECAUSE the head idles instead of re-running the pass
   const rested = await state()
-  assert.equal(rested.inputQueue.length, 1) // §7.4: interruption leaves the input queued and readable
+  assert.deepEqual(rested.inputQueue, []) // §7.7: the cancel flushed the debt — nothing left to fire later
   assert.equal(model.contexts.length, 1) // the cancelled generation was not restarted
   await sendUser("continue")
   await machine.quiesce()
@@ -418,8 +419,50 @@ test("§7.7/§16.3 a bare interrupt cancels without scheduling: nothing restarts
   const texts = landed
     .filter(isJsonObject)
     .map((p) => (Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) ? p["parts"][0]["text"] : undefined))
-  assert.ok(texts.includes("start") && texts.includes("continue")) // input is never silently dropped (§7.1)
-  assert.deepEqual((await state()).inputQueue, []) // the re-armed pass consumed the whole debt
+  assert.ok(texts.includes("continue")) // the new question is answered input (§7.6)
+  assert.ok(!texts.includes("start")) // the cancelled one never lands — the flush was the user's own loud act
+  assert.deepEqual((await state()).inputQueue, [])
+})
+
+test("§7.7/§5.12 a stop survives restart: boot re-arms nothing the cancel flushed or terminalized", async () => {
+  // the leak the flush exists to kill: a stopped head with a queued
+  // debt — or a cancelled strand at its tip, which the §16.5 walk once
+  // read as a continuation owed — woke at the next boot and burned a
+  // pass with nobody watching
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let entered: () => void = () => {}
+  const running = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const inner = SYSTOOL_HANDLERS["sys_store"]
+  assert.ok(inner !== undefined)
+  const slow: SystoolHandler = async (ctx) => {
+    entered()
+    await gate
+    return inner(ctx)
+  }
+  const { records, blobs, machine, model, sendUser } = await rig(
+    [{ events: [text("working"), call(0, "sys_store", { key: "memory/cut", value: 1 }), end] }],
+    undefined,
+    { handlers: { ...SYSTOOL_HANDLERS, sys_store: slow } },
+  )
+  await sendUser("go")
+  await running // the settlement committed; the call is executing
+  await machine.interrupt(main) // the stop button: no cause
+  release()
+  await machine.quiesce() // the strand settles call_interrupted; the queue flushed with the fence
+  const calls = model.contexts.length
+  // a fresh machine over the same record — the §5.12 boot path
+  const reborn = new Machine({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10 })
+  await reborn.start()
+  await reborn.quiesce()
+  assert.equal(model.contexts.length, calls) // boot scheduled no pass: the record itself carries the cancel
+  const after = (await records.snapshot()).head(main)
+  assert.ok(after !== undefined)
+  assert.deepEqual(after.inputQueue, [])
 })
 
 test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result never lands, the strand settles cancelled, the head rests", async () => {
@@ -652,7 +695,7 @@ test("§7.7 an interrupt landing between loop entry and Step start prevents the 
   await machine.quiesce() // resolves BECAUSE the re-check rests the head instead of running the cancelled pass
   assert.equal(armed, undefined) // the interrupt fired inside the window
   assert.equal(model.contexts.length, 0) // the cancelled pass never started — no provider spend, no settled assistant
-  assert.equal((await state()).inputQueue.length, 1) // §7.4: the debt stays queued and readable
+  assert.deepEqual((await state()).inputQueue, []) // §7.7: the cancel flushed the debt with its own fence
 })
 
 test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out the backoff", async () => {

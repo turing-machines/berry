@@ -68,8 +68,12 @@ export class Head {
   }
 
   /** Interrupt fence (§7.7): the epoch increments so the active Step's
-   * settlement loses its CAS; an optional cause enqueues atomically with
-   * the fence. No cause cancels without scheduling. */
+   * settlement loses its CAS. A bare interrupt is the user's cancel and
+   * cancels the WHOLE debt — the queue flushes in this same fence
+   * commit, so no cancelled input fires later at the next ingress or at
+   * boot; the flushed blocks stay readable in the store. A caused
+   * interrupt is a drive gesture: the queue stands and the cause
+   * enqueues atomically — the interrupter wants the pass that reads it. */
   interrupt(cause?: BlockId): HeadChange {
     this.mustBeOpen()
     return {
@@ -78,7 +82,7 @@ export class Head {
       tip: this.captured.tip,
       epoch: this.nextEpoch(),
       status: "open",
-      dequeued: 0,
+      dequeued: cause === undefined ? this.captured.inputQueue.length : 0,
       enqueued: cause === undefined ? [] : [cause],
     }
   }

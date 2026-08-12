@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { buildFeed, faceHistoryOf } from "../../app/src/feed.ts"
+import { buildFeed, faceHistoryOf, groupRuns, isAssistantBubble } from "../../app/src/feed.ts"
 import type { BlockView, RecordPage } from "../../server/wire.ts"
 
 /** §12.4 on the glass: landing is evidence, showing is naming. The
@@ -13,8 +13,8 @@ const msg = (id: string, payload: unknown, provenance: unknown = { kind: "model"
 const blob = (id: string, mediaType: string, size: number): BlockView =>
   ({ id, type: "blob", payload: { blob: `sha256:${"b".repeat(64)}`, mediaType, size }, provenance: { kind: "process", data: null } }) as unknown as BlockView
 
-const pageOf = (record: readonly BlockView[], referenced: Readonly<{ [id: string]: BlockView }> = {}): RecordPage =>
-  ({ head: "main", status: "resting", queued: 0, record, referenced }) as unknown as RecordPage
+const pageOf = (record: readonly BlockView[], referenced: Readonly<{ [id: string]: BlockView }> = {}, queue: readonly BlockView[] = []): RecordPage =>
+  ({ head: "main", status: "resting", record, queue, referenced }) as unknown as RecordPage
 
 test("§12.4 landing is evidence — minted files stand as artifact chips, EVERY media type alike, never a running frame", () => {
   const call = msg("id-call", { role: "tool_call", tool: "write_file", input: { file: "page.html" } })
@@ -68,6 +68,41 @@ test("§12.1 an unreadable spec stays the code it shows — the words untouched,
   const bubble = items.find((item) => item.kind === "bubble")
   assert.ok(bubble !== undefined && bubble.kind === "bubble")
   assert.deepEqual(bubble.parts, [{ kind: "words", text }])
+})
+
+test("§7.4 the served queue folds to pending rows at the tail — the machine's own truth of what is accepted and not yet landed", () => {
+  // a glass once kept an optimistic pending mirror: it lost the user's
+  // words on reload and spun forever on a count after a cancel
+  const landed = msg("id-old", { role: "assistant", parts: [{ kind: "text", text: "answered" }] })
+  const queued = msg("id-q", { role: "user", parts: [{ kind: "text", text: "not yet landed" }, { kind: "block", block: "id-pic" }] }, { kind: "user", data: null })
+  const items = buildFeed(pageOf([landed], { "id-pic": blob("id-pic", "image/png", 9) }, [queued]))
+  const tail = items[items.length - 1]
+  assert.ok(tail !== undefined && tail.kind === "bubble" && tail.side === "user")
+  assert.equal(tail.pending, true) // pending by the machine's word, not a glass echo
+  assert.deepEqual(tail.parts, [{ kind: "words", text: "not yet landed" }])
+  assert.ok(tail.attachments !== undefined && tail.attachments[0]?.kind === "media") // the queued send renders whole
+  // an empty queue leaves no pending rows — a §7.7 flush takes them down
+  assert.ok(buildFeed(pageOf([landed])).every((item) => item.kind !== "bubble" || item.pending === undefined))
+})
+
+test("the turn-break predicate names adjacent assistant documents — the record keeps turns distinct and the surface parts them", () => {
+  // two consecutive assistant answers once read as ONE canvas: flat
+  // prose carries no bubble edge, and nothing marked where one answer
+  // ended and the next began
+  const runs = groupRuns(
+    buildFeed(
+      pageOf([
+        msg("id-1", { role: "assistant", parts: [{ kind: "text", text: "first answer" }] }),
+        msg("id-2", { role: "assistant", parts: [{ kind: "text", text: "second answer" }] }),
+      ]),
+    ),
+  )
+  assert.equal(runs.length, 2) // two turns, never merged
+  assert.ok(isAssistantBubble(runs[0]) && isAssistantBubble(runs[1]))
+  assert.ok(!isAssistantBubble(undefined)) // the first turn takes no rule
+  // a user reply is its own edge — the rule never parts different speakers
+  const user = groupRuns(buildFeed(pageOf([msg("id-u", { role: "user", parts: [{ kind: "text", text: "hi" }] }, { kind: "user", data: null })])))
+  assert.ok(!isAssistantBubble(user[0]))
 })
 
 test("§12.4 a name's face history derives from the record's presentation facts — oldest first, takedown marked, other keys silent", () => {

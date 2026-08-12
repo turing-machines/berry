@@ -97,6 +97,7 @@ export const DocView = ({ uri, name, reading }: { uri: string; name: string; rea
 
   // Prose flows; SOURCE gets the editor treatment — line numbers and
   // no wrapping, code and raw markdown alike.
+  const editor = reading === "code" || (reading === "markdown" && raw)
   const body =
     reading === "markdown" && !raw
       ? createElement("div", { className: "doc", dangerouslySetInnerHTML: { __html: renderMarkdown(fetched.text) } })
@@ -118,7 +119,7 @@ export const DocView = ({ uri, name, reading }: { uri: string; name: string; rea
           </View>
         </View>
       )}
-      <ScrollView style={styles.fill} contentContainerStyle={styles.page}>
+      <ScrollView style={styles.fill} contentContainerStyle={editor ? styles.editorPage : styles.page}>
         {body}
         {fetched.capped && <Text style={styles.note}>{`showing the first ${Math.round(READ_CAP / 1024 / 1024)} MB — the whole file stands at its address`}</Text>}
       </ScrollView>
@@ -137,4 +138,9 @@ const styles = StyleSheet.create({
   modeText: { fontSize: 12, color: color.inkSecondary },
   modeTextOn: { color: color.ink, fontWeight: "600" },
   page: { padding: 16, maxWidth: 760, width: "100%", alignSelf: "center" },
+  /** SOURCE is an editor pane, not a reading column: the gutter and
+   * the code hug the leading edge at the pane's full width — a
+   * centered capped column only buys dead gaps on both sides when the
+   * pane widens (code never wraps; it scrolls). */
+  editorPage: { padding: 16, width: "100%", alignSelf: "stretch" },
 })

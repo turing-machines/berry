@@ -23,7 +23,7 @@ import type { BlobIngress, ClosureIngress, IngressDeps, SendIngress } from "./in
 import { ingressBlob, ingressClosure, ingressSend } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
-import { recoverHead } from "./recovery.ts"
+import { INTERRUPT_CAUSE, recoverHead, SEVERED_CAUSE } from "./recovery.ts"
 
 export type MachineParts = Omit<StepParts, "signal"> &
   Readonly<{
@@ -46,17 +46,6 @@ type LadderState = { delayMs: number; strikes: number; fingerprint: string }
 /** The doubling stops here: past ~21 unbounded doublings the host timer
  * clamps to milliseconds and the silent rung becomes a hot loop. */
 const MAX_RETRY_DELAY_MS = 60_000
-
-/** §7.9: what severed a committed call flavors its terminal fault — the
- * status still comes from the one terminal table (§14.6). */
-const INTERRUPT_CAUSE: Fault = {
-  code: "call_interrupted",
-  detail: { mend: "an interrupt severed this call before it settled; verify any external effect before repeating" },
-}
-const SEVERED_CAUSE: Fault = {
-  code: "call_unsettled",
-  detail: { mend: "the settling step ended before this call settled; verify any external effect before repeating" },
-}
 
 /**
  * Machine — scheduling and Step coordination (§20). One instance runs at
@@ -166,8 +155,9 @@ export class Machine {
   }
 
   /** §7.7: interrupt is Machine ingress — the epoch increments, the
-   * active Step's AbortSignal fires, an optional cause enqueues
-   * atomically with the fence. */
+   * active Step's AbortSignal fires; a bare interrupt flushes the queue
+   * in the same fence commit (cancel cancels the whole debt), a caused
+   * one keeps it and enqueues the cause atomically. */
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
     await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).interrupt(cause))
     this.log.info("interrupt", { head, cause: cause ?? null })
@@ -245,13 +235,16 @@ export class Machine {
         interrupted ? { cause: INTERRUPT_CAUSE, terminalize: true } : { cause: SEVERED_CAUSE },
       )
       if (recovered.continuation) this.continuation.add(head)
-      // §7.7/§16.3: a bare interrupt cancels without scheduling — the
-      // strand terminalized above, the queued debt stays readable, and
-      // the head idles until new ingress re-arms it. A stop must stop:
-      // a live glass watched its stop button restart the very
-      // generation it had just cancelled, because the aborted pass left
-      // its input queued and the loop read that debt as work.
+      // §7.7/§16.3: a bare interrupt cancels the WHOLE debt — the queue
+      // flushed in the interrupt's own fence commit, the strand
+      // terminalized above (its interrupt terminals stop the §16.5 walk,
+      // so a restart re-arms nothing either), and this clears the
+      // runtime memory of a continuation the user cut before it
+      // committed anything. A stop must stop: a live glass watched its
+      // stop button restart the very generation it had just cancelled,
+      // and a later one spun forever on a debt the cancel left standing.
       if (stopped) {
+        this.continuation.delete(head)
         this.log.info("stopped", { head })
         return
       }

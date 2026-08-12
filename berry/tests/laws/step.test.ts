@@ -288,13 +288,16 @@ test("§11.16 the composed context passes the redactor: a block a value leaked i
 test("§16.2 the fence: an interrupt during generation makes the settlement stop silently", async () => {
   const { records, step, model, state, enqueueUser } = await rig([text("too late"), end])
   const input = await enqueueUser("hi")
+  // a caused interrupt: the epoch fence bumps while the queue stands
+  // (§7.7 — a bare one would flush it as the user's cancel)
+  const cause = msg({ role: "user", parts: [{ kind: "text", text: "meanwhile" }] })
   model.onGenerate = async () => {
-    await records.commit({ blocks: [], headChanges: [new Head(await state()).interrupt()] })
+    await records.commit({ blocks: [cause], headChanges: [new Head(await state()).interrupt(cause.id)] })
   }
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "fence-lost")
   const after = await state()
-  assert.deepEqual(after.inputQueue, [input.id]) // nothing consumed
+  assert.deepEqual(after.inputQueue, [input.id, cause.id]) // the step consumed nothing
 })
 
 class SeeingModel implements Model {

@@ -469,8 +469,11 @@ interrupt(head: HeadName, cause?: BlockId)
    block before enqueue.
 4. Landing blocks are prepared before the provider call; only the
    settlement commit that appends them with the decoded output dequeues
-   them and advances the Head. Provider failure, interruption or a crash
-   leaves them queued.
+   them and advances the Head. Provider failure or a crash leaves them
+   queued; a bare interrupt flushes them (§7.7) — the cancel is the
+   user's own loud answer to the accepted input. The queue is served
+   truth: the record door carries it as blocks, so no surface invents
+   a pending mirror.
 5. A successful `sys_send` commits its source result and the target
    enqueue atomically. An idle target becomes runnable; a busy one
    includes the message next Step. The contract is ordered asynchronous
@@ -482,16 +485,22 @@ interrupt(head: HeadName, cause?: BlockId)
 7. `interrupt` is Machine ingress, not a systool: epoch increments, the
    active Step's AbortSignal fires, an optional cause enqueues —
    atomically with the fence when the cause block already exists. A
-   bare interrupt cancels without scheduling: stranded calls still
-   terminalize (§7.9), the queued debt stays readable, and the head
-   idles until new ingress re-arms it — a stop must stop, and a live
-   glass watched its stop button restart the very generation it had
-   just cancelled because the loop read the still-queued input as
-   fresh work. A cause enters the next Step through the landing path,
-   so a caused interrupt schedules the pass that reads it. Every
-   source — user cancel, new message, voice barge-in, external
-   adapter — uses this one operation; voice onset may preempt before
-   its transcript block exists.
+   bare interrupt is the user's cancel and cancels the WHOLE debt:
+   stranded calls terminalize (§7.9), the input queue flushes in the
+   same fence commit (the flushed blocks stay readable in the store,
+   and the served queue empties with them), and the strand's interrupt
+   terminals stop the §16.5 continuation walk — so nothing re-arms at
+   the next ingress or at boot, because a cancelled question must
+   never fire later on its own. The head rests until NEW ingress
+   arrives — a stop must stop: a live glass watched its stop button
+   restart the very generation it had just cancelled because the loop
+   read the still-queued input as fresh work, and a later one spun
+   forever on a debt the cancel had left standing, primed to burn a
+   pass at the next boot. A cause enters the next Step through the
+   landing path, so a caused interrupt keeps the queue and schedules
+   the pass that reads it. Every source — user cancel, new message,
+   voice barge-in, external adapter — uses this one operation; voice
+   onset may preempt before its transcript block exists.
 8. Repeated interrupts safely fence older work; queue order stays
    stable; every non-null cause is a distinct delivery and deduplication
    belongs to the source.
@@ -1170,6 +1179,10 @@ A generated interface is content, not a machine concept.
    surfaces render it live in a sandbox where absolute blob addresses
    resolve through byte egress (§10.6); it carries no workspace, so its
    assets are addressed blocks, inlined bytes or data URLs. A message
+   whose words read as an html document is the same screen stored
+   IMMEDIATE — value and pointer are two writes into one register,
+   and the reader honors both (§17 Priors: a model that stored the
+   page's own text named the page, not a note about one). A message
    carrying a fenced component spec is a screen too, drawn as a card
    at the fence's own place IN the words — the message stays ordered
    prose-card-prose, never words with cards gathered after — from the
@@ -1193,12 +1206,19 @@ A generated interface is content, not a machine concept.
    in a user's console teaches its author nothing, and a live model
    rewrote one white page byte-for-byte after a silent failure. The
    frame door is ONE address for any presentable block and the DOOR
-   decides the road: an html blob projects, a §11.10 manifest
+   decides the road: an html blob projects, a message whose words are
+   an html document projects the same way (the §12.1 immediate form,
+   one wrapping fence unwrapped), a §11.10 manifest
    redirects to its tree origin (relative paths must resolve there),
    and a block that is no page answers a small readable note — the
    door's one consumer is a frame, raw JSON inside an iframe teaches
    nobody, and no surface re-decides the road from a guessed manifest
-   shape (a dock once did). Byte egress stays verbatim; the projection
+   shape (a dock once did). The door also serves the page's SOURCE at
+   the same address (`face=source`) — a blob's text and an immediate
+   screen's words alike, a tree stating it has no single source — so
+   no surface hardwires a source to byte egress (a Raw face once asked
+   /bytes for a message and read a bare 400). Byte egress stays
+   verbatim; the projection
    lives at its own door, and the address pins the bytes, never the
    projection. The prelude also carries the surface's appearance ear:
    host tokens land as custom properties on the page's root, live
@@ -1690,7 +1710,9 @@ are its own.
    notification — never swallowed as apparent work.
 5. Recovery schedules an open Head whose last committed result answers
    a Model-emitted call, so a crash cannot strand a required
-   continuation.
+   continuation — unless that result is an interrupt terminal (§7.7):
+   the cancel is the user's own answer, carried by the record itself,
+   and a restart never resurrects a cancelled strand.
 6. Only Head advancement moves a tip; record commit and CAS are one
    transaction; no adapter mutates graph or heads.
 7. Sampling is nondeterministic and the committed output is the fact;

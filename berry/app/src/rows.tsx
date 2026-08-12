@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useEffect, useState } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native"
 
-import type { Activity, JsonValue } from "./api"
+import type { JsonValue } from "./api"
 import type { FeedItem } from "./feed"
 import { AttachmentGallery, type GalleryEntry } from "./attachments"
 import { readCardsLive } from "./card-spec"
@@ -150,6 +150,21 @@ export const HeadChipView = ({ item, open, onToggle }: { item: Extract<FeedItem,
   />
 )
 
+/** THE TURN BREAK: two adjacent assistant documents are two TURNS,
+ * not one canvas — flat prose carries no bubble edge. The seam is the
+ * typographer's SCENE BREAK — three small dots, centered — because a
+ * full-width rule is the author's own vocabulary (a markdown `---`
+ * draws exactly that inside a message) and the surface must never
+ * speak in content's voice: the reader always knows whether the
+ * author paused or the turn ended. */
+export const TurnBreak = () => (
+  <View style={styles.turnBreak}>
+    <View style={styles.turnDot} />
+    <View style={styles.turnDot} />
+    <View style={styles.turnDot} />
+  </View>
+)
+
 /** The streaming transient reads as the document too — the words
  * settle into the same flat face they streamed in, and card fences
  * lift LIVE (§12.1): a closed fence stands as its card the moment it
@@ -161,7 +176,7 @@ export const TransientBubble = ({ text }: { text: string }) => (
   <View style={styles.stackAssistant}>
     {readCardsLive(text).map((segment, at) =>
       segment.kind === "card" ? (
-        <View key={`card·${at}`} pointerEvents="none">
+        <View key={`card·${at}`} style={styles.inert}>
           <CardFaceView face={{ block: "", spec: segment.spec, answers: {} }} />
         </View>
       ) : Platform.OS === "web" ? (
@@ -174,29 +189,6 @@ export const TransientBubble = ({ text }: { text: string }) => (
     )}
   </View>
 )
-
-/** §10.10: progress speaks tokens — the live tick is the stream-side
- * estimate and wears the `~`; the in/out pair is the provider's word. */
-const tok = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`)
-
-/** §10.7: the label names the machine's actual state — a resting head,
- * a working one and a climbing ladder must never look alike. The
- * register's phases speak first; a head not yet busy still states why
- * work is coming: a send in flight, input waiting in the queue. */
-export const activityLabel = (activity: Activity, sending: boolean, queued = 0): string => {
-  if (activity.busy) {
-    if (activity.phase === "retrying")
-      return `retrying · ${activity.fault?.code ?? "wire fault"} · next try in ${Math.max(1, Math.round((activity.retryDelayMs ?? 0) / 1000))}s`
-    if (activity.phase === "reasoning") return `reasoning · ~${tok(activity.reasoningTokens)} tok`
-    if (activity.phase === "tool")
-      return activity.usage === null ? "running tools" : `running tools · ${tok(activity.usage.input)} in · ${tok(activity.usage.output)} out`
-    if (activity.phase === "generating") return activity.callTokens > 0 ? `writing a call · ~${tok(activity.callTokens)} tok` : "generating"
-    return "working"
-  }
-  if (sending) return "sending"
-  if (queued > 0) return `queued · ${queued}`
-  return "working"
-}
 
 /** The line counts its own visible age: a quick pass shows no clock, a
  * long silent one states how long the user has been waiting. */
@@ -218,6 +210,9 @@ export const ProgressLine = ({ label }: { label: string }) => {
 const styles = StyleSheet.create({
   stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
+  inert: { pointerEvents: "none" },
+  turnBreak: { flexDirection: "row", alignSelf: "center", gap: 7, marginVertical: 7 },
+  turnDot: { width: 3.5, height: 3.5, borderRadius: 2, backgroundColor: color.grip },
   bubbleUser: {
     borderRadius: 16,
     borderBottomRightRadius: 4,

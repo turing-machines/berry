@@ -138,7 +138,10 @@ and the naming cannot share one output, and a path stored instead
 stands as one line of literal text under the name (a path is the
 bench's name, never the machine's). A multi-file page presents the
 same way: store the tree manifest id under the name — the frame
-opens it at its origin and its relative paths resolve.
+opens it at its origin and its relative paths resolve. Storing the
+page's own TEXT as the `value` also presents: words that read as an
+html document ARE the page — value and pointer are two writes into
+one register; the pin stays the road for binary bytes and trees.
 
 The page reaches the world like any program: external scripts,
 styles and data load normally. Graph content addresses by absolute
@@ -149,8 +152,9 @@ answering exactly this envelope:
 - `/heads` → `{"line", "heads": [{"name", "tip", "epoch", "status",
   "queued"}]}` — `line` is the record line's one identity, fresh after
   a reset
-- `/record?head=<name>` → `{"head", "status", "queued", "record":
-  [<block>], "referenced": {<id>: <block>}}` — the visible trajectory
+- `/record?head=<name>` → `{"head", "status", "record": [<block>],
+  "queue": [<block>], "referenced": {<id>: <block>}}` — the visible
+  trajectory; `queue` is accepted input not yet landed
 - `/activity?head=<name>` → `{"busy", "phase", "reasoningTokens",
   "callTokens", "usage", "fault", "retryDelayMs", "text"}`
 - `/processes?head=<name>` → `{"head", "processes": ["<process id>"]}`
