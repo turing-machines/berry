@@ -50,6 +50,14 @@ export type BlockView = Readonly<{
 /** GET /block — the full envelope, parents included. */
 export type BlockEnvelopeView = BlockView & Readonly<{ parents: readonly string[] }>
 
+/** GET /graph — the WHOLE committed record as pages of block
+ * envelopes: append-only (§5.11) makes the commit index a stable
+ * cursor, `at` is that index, and `before` pages toward genesis.
+ * Newest first within a page. The record surface's one source — no
+ * glass re-walks parents to enumerate history. */
+export type GraphBlockView = BlockEnvelopeView & Readonly<{ at: number }>
+export type GraphPage = Readonly<{ total: number; blocks: readonly GraphBlockView[] }>
+
 /** GET /record — the head's VISIBLE trajectory: its first-parent
  * history back to the exclusive `window/after` boundary (§9.4, the same
  * derivation composition uses — a spawned head never shows its

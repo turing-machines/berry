@@ -19,7 +19,7 @@ import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
-import type { Activity, BlockView, ClosureAnswer, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
+import type { Activity, BlockView, ClosureAnswer, GraphBlockView, GraphPage, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
 import { HOST_TOKEN_PREFIX } from "./wire.ts"
 
 /**
@@ -303,6 +303,31 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const block = at.block(id)
     if (block === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
     return json(res, 200, blockEnvelope(block))
+  }
+
+  // §10.6: the record surface — the WHOLE committed graph, paged
+  // newest-first by the stable commit index (append-only, §5.11: an
+  // index never moves, so a cursor never tears across pages).
+  if (route === "GET /graph") {
+    const at = await deps.records.snapshot()
+    const ids = [...at.blockIds()]
+    const beforeRaw = url.searchParams.get("before")
+    const before = beforeRaw === null ? ids.length : Number(beforeRaw)
+    if (!Number.isInteger(before) || before < 0 || before > ids.length) {
+      return json(res, 400, { fault: { code: "address_invalid", detail: { expected: `?before=<0..${ids.length}>` } } })
+    }
+    const limitRaw = url.searchParams.get("limit")
+    const limit = limitRaw === null ? 120 : Number(limitRaw)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "?limit=<1..500>" } } })
+    }
+    const blocks: GraphBlockView[] = []
+    for (let i = before - 1; i >= Math.max(0, before - limit); i -= 1) {
+      const held = at.block(ids[i] as BlockId)
+      if (held !== undefined) blocks.push({ ...(blockEnvelope(held) as unknown as Omit<GraphBlockView, "at">), at: i })
+    }
+    const page: GraphPage = { total: ids.length, blocks }
+    return json(res, 200, page as unknown as JsonValue)
   }
 
   // §10.6/§12.1: byte egress — a blob descriptor serves its bytes under

@@ -101,6 +101,7 @@ export const Navigator = ({
   screens,
   busyHeads,
   center,
+  view,
   besideIds,
   activePaneId,
   folded,
@@ -113,6 +114,8 @@ export const Navigator = ({
   screens: readonly ScreenName[]
   busyHeads: ReadonlySet<string>
   center: string
+  /** What the center shows — a head's conversation or the record. */
+  view: "head" | "graph"
   besideIds: ReadonlySet<string>
   /** The pane the aux dock is SHOWING — the one row the fill may mark. */
   activePaneId: string
@@ -133,7 +136,7 @@ export const Navigator = ({
           <HeadRow
             key={entry.name}
             entry={entry}
-            selected={entry.name === center}
+            selected={view === "head" && entry.name === center}
             beside={besideIds.has(`head:${entry.name}`)}
             busy={busyHeads.has(entry.name)}
             onSelect={() => onSelectHead(entry.name)}

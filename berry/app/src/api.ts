@@ -3,9 +3,9 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, BlockEnvelopeView, HeadsPage, JsonValue, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
+import type { Activity, BlockEnvelopeView, GraphPage, HeadsPage, JsonValue, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
 import { isObject } from "../../server/wire"
-export type { Activity, ActivityState, BlockEnvelopeView, BlockView, Fault, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
+export type { Activity, ActivityState, BlockEnvelopeView, BlockView, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
 export { isObject } from "../../server/wire"
 
 /** §14.10: a refusal teaches — surface the fault's own code and mend,
@@ -55,6 +55,13 @@ export class BerryApi {
   /** GET /block — one stored envelope, parents included. */
   block(id: string): Promise<BlockEnvelopeView> {
     return this.json(`/block?block=${encodeURIComponent(id)}`)
+  }
+
+  /** §10.6: the record surface — the whole graph newest first, paged
+   * by the stable commit index. */
+  graph(before?: number, limit?: number): Promise<GraphPage> {
+    const params = [...(before === undefined ? [] : [`before=${before}`]), ...(limit === undefined ? [] : [`limit=${limit}`])].join("&")
+    return this.json(`/graph${params === "" ? "" : `?${params}`}`)
   }
 
   /** One send: text, attachments or both — the door composes the message

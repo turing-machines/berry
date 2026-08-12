@@ -156,6 +156,10 @@ answering exactly this envelope:
 - `/processes?head=<name>` → `{"head", "processes": ["<process id>"]}`
   — identities only; the launch facts live in the record
 - `/store?head=<name>` → `{"head", "entries": [{"key", "block"}]}`
+- `/graph?before=<index>&limit=<n>` → `{"total", "blocks": [{"id",
+  "type", "payload", "provenance", "parents", "at"}]}` — the whole
+  record newest first; `at` is the stable commit index, `before`
+  pages toward genesis
 - `/events` → SSE; each `data:` line is one notice `{"kind": "state" |
   "delta" | "settled" | "fault", "head", ...}` — an EventSource keeps
   a page live

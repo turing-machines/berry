@@ -911,8 +911,11 @@ map faults to statuses. The door list is law, not accretion.
    without a server; `GET /store` serves one Head's folded StoreView —
    identities in canonical key order, the machine's one fold (§8.4),
    so no surface ever re-folds the chain and two folds can never
-   disagree; `GET /closure` serves a
-   bundle (§5.6); `GET /heads` lists HeadStates and names the record
+   disagree; `GET /graph` serves the WHOLE committed record as pages
+   of block envelopes newest-first — append-only (§5.11) makes the
+   commit index a stable cursor, so the record surface reads one door
+   and never re-walks parents to enumerate history; `GET /closure`
+   serves a bundle (§5.6); `GET /heads` lists HeadStates and names the record
    line (§5.13) — the identity a surface scopes its glass-local
    memory to; `GET /activity`
    answers one Head's register; `GET /processes` answers one Head's

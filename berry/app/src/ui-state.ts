@@ -27,6 +27,9 @@ export type UiState = Readonly<{
   folded: readonly string[]
   /** The head standing in the center surface. */
   center: string
+  /** What the center SHOWS: the selected head's conversation, or the
+   * machine's whole record (§10.6 — the graph door's surface). */
+  view: "head" | "graph"
   /** The aux dock's panes as plain JSON — panes.ts reads them
    * charitably, so a foreign pane drops alone. */
   panes: readonly JsonValue[]
@@ -56,6 +59,7 @@ export const DEFAULT_UI_STATE: UiState = {
   aux: { open: false, width: 400 },
   folded: [],
   center: "main",
+  view: "head",
   panes: [],
   active: "",
   work: true,
@@ -110,6 +114,7 @@ export const readUiState = (text: string | null): UiState => {
     aux: readDock(parsed["aux"], DEFAULT_UI_STATE.aux),
     folded: Array.isArray(folded) ? folded.filter((name): name is string => typeof name === "string") : DEFAULT_UI_STATE.folded,
     center: typeof parsed["center"] === "string" && parsed["center"] !== "" ? parsed["center"] : DEFAULT_UI_STATE.center,
+    view: parsed["view"] === "graph" ? "graph" : DEFAULT_UI_STATE.view,
     panes: Array.isArray(panes) ? panes.filter(isObject) : DEFAULT_UI_STATE.panes,
     active: typeof parsed["active"] === "string" ? parsed["active"] : DEFAULT_UI_STATE.active,
     work: typeof parsed["work"] === "boolean" ? parsed["work"] : DEFAULT_UI_STATE.work,

@@ -12,7 +12,7 @@ import { color } from "./theme"
  * with a face of its own (an image, a video frame) stays a tile; every
  * faceless object is a chip.
  */
-export const CHIP_ICON: Readonly<Record<"image" | "video" | "audio" | "file" | "screen" | "closure" | "head", keyof typeof Ionicons.glyphMap>> = {
+export const CHIP_ICON: Readonly<Record<"image" | "video" | "audio" | "file" | "screen" | "closure" | "head" | "block", keyof typeof Ionicons.glyphMap>> = {
   image: "image-outline",
   video: "play-circle",
   audio: "musical-notes",
@@ -20,6 +20,7 @@ export const CHIP_ICON: Readonly<Record<"image" | "video" | "audio" | "file" | "
   screen: "globe-outline",
   closure: "cube-outline",
   head: "git-branch-outline",
+  block: "git-commit-outline",
 }
 
 /** plain — an inert object; accent — a live or open one (a presented

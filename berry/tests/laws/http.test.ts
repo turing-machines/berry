@@ -457,7 +457,7 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
-    for (const door of ["/heads", "/record?head=main", "/activity?head=main", "/processes?head=main", "/store?head=main"]) {
+    for (const door of ["/heads", "/record?head=main", "/activity?head=main", "/processes?head=main", "/store?head=main", "/graph"]) {
       const answer = (await (await fetch(`http://127.0.0.1:${http.port}${door}`)).json()) as JsonValue
       assert.ok(isJsonObject(answer))
       for (const key of Object.keys(answer)) {
@@ -471,9 +471,72 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
     for (const key of Object.keys(entry)) {
       assert.ok(teaching.includes(`"${key}"`), `a head entry carries "${key}" — the teaching must name it`)
     }
+    const graph = (await (await fetch(`http://127.0.0.1:${http.port}/graph`)).json()) as JsonValue
+    const graphEntry = isJsonObject(graph) && Array.isArray(graph["blocks"]) ? graph["blocks"][0] : undefined
+    assert.ok(isJsonObject(graphEntry))
+    for (const key of Object.keys(graphEntry)) {
+      assert.ok(teaching.includes(`"${key}"`), `a graph block carries "${key}" — the teaching must name it`)
+    }
     for (const kind of ["state", "delta", "settled", "fault"]) {
       assert.ok(teaching.includes(`"${kind}"`), `a notice kind "${kind}" — the teaching must name it`)
     }
+  } finally {
+    await http.close()
+  }
+})
+
+test("§10.6 GET /graph pages the whole record newest-first by the stable commit index", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const first = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "one" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const second = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "two" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [first.id],
+  })
+  const third = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "three" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [second.id],
+  })
+  await records.commit({ blocks: [first, second, third], headChanges: [Head.create(main, third.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const whole = (await (await fetch(`http://127.0.0.1:${http.port}/graph`)).json()) as JsonValue
+    assert.ok(isJsonObject(whole) && whole["total"] === 3 && Array.isArray(whole["blocks"]))
+    // newest first, each block wearing its stable commit index
+    assert.deepEqual(
+      (whole["blocks"] as JsonValue[]).map((b) => (isJsonObject(b) ? [b["id"], b["at"]] : [])),
+      [
+        [third.id, 2],
+        [second.id, 1],
+        [first.id, 0],
+      ],
+    )
+    const envelope = (whole["blocks"] as JsonValue[])[0]
+    assert.ok(isJsonObject(envelope) && Array.isArray(envelope["parents"]) && envelope["parents"][0] === second.id)
+
+    // the cursor pages toward genesis without tearing: before=1 serves index 0 alone
+    const older = (await (await fetch(`http://127.0.0.1:${http.port}/graph?before=1&limit=2`)).json()) as JsonValue
+    assert.ok(isJsonObject(older) && Array.isArray(older["blocks"]))
+    assert.deepEqual(
+      (older["blocks"] as JsonValue[]).map((b) => (isJsonObject(b) ? b["at"] : undefined)),
+      [0],
+    )
+
+    // a malformed cursor is the caller's 400, named
+    const broken = await fetch(`http://127.0.0.1:${http.port}/graph?before=oops`)
+    assert.equal(broken.status, 400)
+    const overLimit = await fetch(`http://127.0.0.1:${http.port}/graph?limit=100000`)
+    assert.equal(overLimit.status, 400)
   } finally {
     await http.close()
   }

@@ -13,6 +13,8 @@ import { isObject, type JsonValue, type StoreEntryView } from "../../server/wire
  * - `file` — an addressed artifact opened beside: the entry carries
  *   its display identity, `head` names the surface it was opened
  *   from, so a page's acts have their road.
+ * - `block` — one committed block's envelope, opened from the record
+ *   surface (§10.6): machine-wide, no head — ids are universal.
  *
  * The arrangement (ordered panes, one active) folds with pure moves —
  * opening an already-open pane activates it, closing the active pane
@@ -34,13 +36,26 @@ export type Pane =
   | Readonly<{ kind: "head"; head: string }>
   | Readonly<{ kind: "name"; head: string; key: string }>
   | Readonly<{ kind: "file"; head: string; entry: FileEntry }>
+  | Readonly<{ kind: "block"; block: string }>
 
 export const paneId = (pane: Pane): string =>
-  pane.kind === "head" ? `head:${pane.head}` : pane.kind === "name" ? `name:${pane.head}/${pane.key}` : `file:${pane.entry.block ?? pane.entry.key}`
+  pane.kind === "head"
+    ? `head:${pane.head}`
+    : pane.kind === "name"
+      ? `name:${pane.head}/${pane.key}`
+      : pane.kind === "block"
+        ? `block:${pane.block}`
+        : `file:${pane.entry.block ?? pane.entry.key}`
 
 /** The short label a pane wears on its strip chip. */
 export const paneLabel = (pane: Pane): string =>
-  pane.kind === "head" ? pane.head : pane.kind === "name" ? pane.key.slice("screen/".length) : pane.entry.name
+  pane.kind === "head"
+    ? pane.head
+    : pane.kind === "name"
+      ? pane.key.slice("screen/".length)
+      : pane.kind === "block"
+        ? `#${pane.block.slice("sha256:".length, "sha256:".length + 8)}`
+        : pane.entry.name
 
 export type PaneArrangement = Readonly<{ panes: readonly Pane[]; active: string }>
 
@@ -52,6 +67,20 @@ export const openPane = (arrangement: PaneArrangement, pane: Pane): PaneArrangem
   const id = paneId(pane)
   if (arrangement.panes.some((held) => paneId(held) === id)) return { panes: arrangement.panes, active: id }
   return { panes: [...arrangement.panes, pane], active: id }
+}
+
+/** THE ONE INSPECTOR: a block pane NAVIGATES in place — opening a
+ * block REPLACES the standing block pane at its position instead of
+ * stacking one-shot panes (a parent walk once left a pile of digest
+ * chips); without one standing it joins like any pane. The dock keeps
+ * at most one inspector: the master–detail's detail follows the
+ * selection, and leaving the record leaves one chip, not a trail. */
+export const openBlockPane = (arrangement: PaneArrangement, block: string): PaneArrangement => {
+  const pane: Pane = { kind: "block", block }
+  const at = arrangement.panes.findIndex((held) => held.kind === "block")
+  if (at === -1) return openPane(arrangement, pane)
+  const id = paneId(pane)
+  return { panes: arrangement.panes.map((held, index) => (index === at ? pane : held)), active: id }
 }
 
 /** Closing the active pane hands focus to the neighbor after it, else
@@ -97,6 +126,9 @@ export const paneOfJson = (value: JsonValue): Pane | undefined => {
   }
   if (value["kind"] === "name" && typeof value["head"] === "string" && typeof value["key"] === "string" && value["key"].startsWith("screen/")) {
     return { kind: "name", head: value["head"], key: value["key"] }
+  }
+  if (value["kind"] === "block" && typeof value["block"] === "string" && value["block"].startsWith("sha256:")) {
+    return { kind: "block", block: value["block"] }
   }
   if (value["kind"] === "file" && typeof value["head"] === "string" && isObject(value["entry"])) {
     const entry = value["entry"]

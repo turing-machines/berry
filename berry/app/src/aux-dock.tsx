@@ -4,6 +4,7 @@ import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 
 import { BerryApi } from "./api"
 import { DomMedia, type GalleryEntry } from "./attachments"
+import { BlockPane } from "./block-pane"
 import { CHIP_ICON } from "./chip"
 import { DocView } from "./doc-view"
 import { faceHistoryOf, type FaceFact } from "./feed"
@@ -25,7 +26,7 @@ import { color } from "./theme"
  * dock re-decides nothing.
  */
 const paneIcon = (pane: Pane): keyof typeof Ionicons.glyphMap =>
-  pane.kind === "head" ? CHIP_ICON.head : pane.kind === "name" ? CHIP_ICON.screen : CHIP_ICON[pane.entry.kind]
+  pane.kind === "head" ? CHIP_ICON.head : pane.kind === "name" ? CHIP_ICON.screen : pane.kind === "block" ? CHIP_ICON.block : CHIP_ICON[pane.entry.kind]
 
 /** A face's readings: its live page, its SOURCE (the reader's Doc|Raw
  * gesture), and — for a NAME — its History: the record's past namings.
@@ -182,6 +183,7 @@ export const AuxDock = ({
   openHeads,
   onOpenBeside,
   onOpenName,
+  onOpenBlock,
   work,
   onToggleWork,
 }: {
@@ -195,6 +197,9 @@ export const AuxDock = ({
   openHeads: ReadonlySet<string>
   onOpenBeside: (head: string, entry: GalleryEntry) => void
   onOpenName: (head: string, key: string) => void
+  /** The record's master–detail: a block's parents and part references
+   * open their own inspectors beside. */
+  onOpenBlock: (block: string) => void
   work: boolean
   onToggleWork: () => void
 }) => {
@@ -270,6 +275,8 @@ export const AuxDock = ({
           work={work}
           onToggleWork={onToggleWork}
         />
+      ) : pane.kind === "block" ? (
+        <BlockPane serverUrl={serverUrl} block={pane.block} onOpenBlock={onOpenBlock} />
       ) : pane.kind === "name" ? (
         (() => {
           const face = screens.find((screen) => screen.head === pane.head && screen.key === pane.key)

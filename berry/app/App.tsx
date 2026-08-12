@@ -7,6 +7,7 @@ import { serverUrl } from "./src/server-url"
 import { AuxDock } from "./src/aux-dock"
 import type { GalleryEntry } from "./src/attachments"
 import { bindDraftsLine } from "./src/drafts"
+import { GraphSurface } from "./src/graph-surface"
 import { HeadSurface } from "./src/head-surface"
 import { Navigator } from "./src/navigator"
 import {
@@ -14,6 +15,7 @@ import {
   facesOf,
   freshFaces,
   jsonOfPane,
+  openBlockPane,
   openPane as foldOpen,
   paneId,
   paneOfJson,
@@ -168,9 +170,16 @@ export default function App() {
   // In the narrow overlay, choosing content dismisses the navigator —
   // the drill-to-content grammar; on a wide glass the list stands.
   const selectHead = useCallback(
-    (head: string) => setUi((prior) => ({ ...prior, center: head, ...(narrow ? { nav: { ...prior.nav, open: false } } : {}) })),
+    (head: string) => setUi((prior) => ({ ...prior, center: head, view: "head" as const, ...(narrow ? { nav: { ...prior.nav, open: false } } : {}) })),
     [narrow],
   )
+  // The record is a tool, not navigation — it lives in the header and
+  // TOGGLES: once in, the same press returns to the conversation.
+  const toggleGraph = useCallback(() => setUi((prior) => ({ ...prior, view: prior.view === "graph" ? ("head" as const) : ("graph" as const) })), [])
+  // The record's master–detail: a row (or a parent inside the
+  // inspector) opens the block's envelope beside — the ONE inspector
+  // navigates in place, never a trail of digest chips.
+  const openBlock = useCallback((block: string) => arrange((arrangement) => openBlockPane(arrangement, block)), [arrange])
   const openScreen = useCallback(
     (screen: ScreenName) => {
       openBeside({ kind: "name", head: screen.head, key: screen.key })
@@ -207,6 +216,7 @@ export default function App() {
       screens={index.screens}
       busyHeads={index.busyHeads}
       center={ui.center}
+      view={ui.view}
       besideIds={paneIds}
       activePaneId={ui.aux.open ? activePaneId : ""}
       folded={ui.folded}
@@ -231,6 +241,7 @@ export default function App() {
       openHeads={openHeads}
       onOpenBeside={openFileBeside}
       onOpenName={openName}
+      onOpenBlock={openBlock}
       work={ui.work}
       onToggleWork={toggleWork}
     />
@@ -255,6 +266,9 @@ export default function App() {
           </Pressable>
           <Text style={styles.titleBrand}>Berry</Text>
           <View style={styles.headerActions}>
+            <Pressable accessibilityLabel={ui.view === "graph" ? "back to the conversation" : "open the record"} onPress={toggleGraph} hitSlop={8}>
+              <Ionicons name="git-network-outline" size={17} color={ui.view === "graph" ? color.accent : color.inkSecondary} />
+            </Pressable>
             <Pressable accessibilityLabel="open settings" onPress={() => setSettingsOpen(true)} hitSlop={8}>
               <Ionicons name="settings-outline" size={17} color={color.inkSecondary} />
             </Pressable>
@@ -296,17 +310,26 @@ export default function App() {
             {/* Keyed by line AND head: a reset machine remounts the
                 surface whole — the composer re-reads the (rebound)
                 drafts, viewers and echoes die with the dead line. */}
-            <HeadSurface
-              key={`${ui.line}·${ui.center}`}
-              serverUrl={serverUrl}
-              head={ui.center}
-              onToggleHead={toggleHead}
-              openHeads={openHeads}
-              onOpenBeside={openFileBeside}
-              onOpenName={openName}
-              work={ui.work}
-              onToggleWork={toggleWork}
-            />
+            {ui.view === "graph" ? (
+              <GraphSurface
+                key={`graph·${ui.line}`}
+                serverUrl={serverUrl}
+                activeBlock={ui.aux.open && activePaneId.startsWith("block:") ? activePaneId.slice("block:".length) : undefined}
+                onOpenBlock={openBlock}
+              />
+            ) : (
+              <HeadSurface
+                key={`${ui.line}·${ui.center}`}
+                serverUrl={serverUrl}
+                head={ui.center}
+                onToggleHead={toggleHead}
+                openHeads={openHeads}
+                onOpenBeside={openFileBeside}
+                onOpenName={openName}
+                work={ui.work}
+                onToggleWork={toggleWork}
+              />
+            )}
           </View>
           {!narrow && ui.aux.open && (
             <>

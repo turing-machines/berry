@@ -6,6 +6,7 @@ import {
   facesOf,
   freshFaces,
   jsonOfPane,
+  openBlockPane,
   openPane,
   paneId,
   paneOfJson,
@@ -77,12 +78,36 @@ test("machine.md's promise: a LIVE naming raises — and a revision raises again
   assert.deepEqual(freshFaces(baseline, [revised]), [revised])
 })
 
+test("the one inspector: a block pane navigates in place at its position — never a trail; without one it joins", () => {
+  const one = `sha256:${"1".repeat(64)}`
+  const two = `sha256:${"2".repeat(64)}`
+  // without an inspector standing, a block joins like any pane
+  const opened = openBlockPane(openPane(EMPTY_ARRANGEMENT, headPane), one)
+  assert.equal(opened.panes.length, 2)
+  assert.equal(opened.active, `block:${one}`)
+  // a later file pane stands AFTER the inspector; navigating replaces
+  // the inspector at ITS position and never touches the neighbors
+  const withFile = openPane(opened, filePane)
+  const walked = openBlockPane(withFile, two)
+  assert.equal(walked.panes.length, 3)
+  assert.deepEqual(walked.panes[1], { kind: "block", block: two })
+  assert.equal(walked.panes[0]?.kind, "head")
+  assert.equal(walked.panes[2]?.kind, "file")
+  assert.equal(walked.active, `block:${two}`)
+  // re-opening the shown block only activates
+  const same = openBlockPane(walked, two)
+  assert.equal(same.panes.length, 3)
+  assert.equal(same.active, `block:${two}`)
+})
+
 test("panes round-trip through JSON; a foreign shape drops the pane alone", () => {
-  for (const pane of [headPane, namePane, filePane]) {
+  const blockPane: Pane = { kind: "block", block: `sha256:${"a".repeat(64)}` }
+  for (const pane of [headPane, namePane, filePane, blockPane]) {
     assert.deepEqual(paneOfJson(jsonOfPane(pane)), pane)
   }
   assert.equal(paneOfJson({ kind: "head", head: "" }), undefined)
   assert.equal(paneOfJson({ kind: "name", head: "main", key: "notes/plan" }), undefined)
   assert.equal(paneOfJson({ kind: "file", head: "main", entry: { kind: "wat", key: "k", name: "n", meta: "m" } }), undefined)
+  assert.equal(paneOfJson({ kind: "block", block: "a-path-not-a-digest" }), undefined) // a block pane holds an id, never a path
   assert.equal(paneOfJson("garbage"), undefined)
 })
