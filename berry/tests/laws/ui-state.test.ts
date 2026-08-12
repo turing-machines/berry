@@ -23,7 +23,6 @@ test("a written state reads back whole", () => {
     view: "graph" as const,
     panes: [{ kind: "head", head: "workers/a" }],
     active: "head:workers/a",
-    work: false,
     theme: "dark" as const,
     line: "l1",
   }
@@ -42,7 +41,6 @@ test("§5.13 the arrangement binds to its record line — binding NEVER adopts r
     view: "graph" as const,
     panes: [{ kind: "head", head: "workers/a" }],
     active: "head:workers/a",
-    work: false,
     theme: "dark" as const,
   }
   assert.equal(rebindLine(arranged, "l1"), arranged) // the same line keeps the arrangement
@@ -57,7 +55,6 @@ test("§5.13 the arrangement binds to its record line — binding NEVER adopts r
   // the eye's own preferences are nobody's record and stand
   assert.equal(reset.aux.width, 480)
   assert.equal(reset.theme, "dark")
-  assert.equal(reset.work, false)
   assert.deepEqual(reset.folded, ["screens"])
   assert.deepEqual(reset.nav, { open: false, width: 320 })
   // an arrangement that cannot prove its line ("" — pre-line storage)

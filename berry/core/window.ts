@@ -37,14 +37,18 @@ export const windowBoundaryOf = (store: StoreView): WindowBoundary | undefined =
   return { block: standing.block, establishedBy: standing.result }
 }
 
-/** The composition-fixed size budget (§9.5): the measure, the fallback
- * ceiling and the token conversion are composition's; Machine only
- * bounds. `perToken` states how many of `sizeOf`'s units one model
- * token is worth — deliberately conservative, so the derived ceiling
- * also reserves generation room. */
+/** The composition-fixed size budget (§9.5): the measure, its NAME,
+ * the fallback ceiling and the token conversion are composition's;
+ * Machine only bounds. `unit` names what `sizeOf` counts and is
+ * required — a bare number invites the natural unit, and a live model
+ * taught its user "tokens" for chars off an unnamed gauge. `perToken`
+ * states how many of `sizeOf`'s units one model token is worth —
+ * deliberately conservative, so the derived ceiling also reserves
+ * generation room. */
 export type WindowBudget = Readonly<{
   max: number
   sizeOf: (block: Block) => number
+  unit: string
   perToken?: number
 }>
 
@@ -58,14 +62,15 @@ export const effectiveBudget = (budget: WindowBudget, contextTokens: number | un
     : { ...budget, max: Math.min(budget.max, Math.floor(contextTokens * budget.perToken)) }
 
 /** §10.14: the window gauge's reading — how much of the §9.5 budget
- * the composed window holds, in the budget's own measure. The size
- * boundary cuts silently, so proactive compaction is blind without
- * the fill stated where the model looks. */
-export type WindowFill = Readonly<{ size: number; max: number }>
+ * the composed window holds, in the budget's own NAMED measure. The
+ * size boundary cuts silently, so proactive compaction is blind
+ * without the fill stated where the model looks. */
+export type WindowFill = Readonly<{ size: number; max: number; unit: string }>
 
 export const measureWindow = (blocks: readonly Block[], budget: WindowBudget): WindowFill => ({
   size: blocks.reduce((sum, block) => sum + budget.sizeOf(block), 0),
   max: budget.max,
+  unit: budget.unit,
 })
 
 /**

@@ -1137,7 +1137,7 @@ test("§10.14/§9.5 the window gauge rides the brief, measured by the window's o
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
-    budget: { max: 1000, sizeOf: () => 10 }, // §9.5: the one measure cuts AND gauges
+    budget: { max: 1000, sizeOf: () => 10, unit: "units" }, // §9.5: the one measure cuts AND gauges
   })
   const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
   const state = (await records.snapshot()).head(main)
@@ -1146,7 +1146,7 @@ test("§10.14/§9.5 the window gauge rides the brief, measured by the window's o
   assert.equal((await step.run(main)).kind, "settled")
   assert.ok(seen !== undefined)
   // root + the prepared landing, 10 each — the gauge states the fold's own sum
-  assert.ok(seen.brief.includes("Window: 20 of 1000 (2%)."), seen.brief)
+  assert.ok(seen.brief.includes("Window: 20 of 1000 units (2%)."), seen.brief)
 })
 
 test("§9.5 the wall follows the resolved model: a declared context length tightens the gauge's max through composition's conversion", async () => {
@@ -1172,7 +1172,7 @@ test("§9.5 the wall follows the resolved model: a declared context length tight
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
-    budget: { max: 1000, sizeOf: () => 10, perToken: 3 }, // 20 × 3 = 60 beats the 1000 fallback
+    budget: { max: 1000, sizeOf: () => 10, unit: "units", perToken: 3 }, // 20 × 3 = 60 beats the 1000 fallback
   })
   const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
   const state = (await records.snapshot()).head(main)
@@ -1180,5 +1180,5 @@ test("§9.5 the wall follows the resolved model: a declared context length tight
   await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   assert.ok(seen !== undefined)
-  assert.ok(seen.brief.includes("Window: 20 of 60 (33%)."), seen.brief)
+  assert.ok(seen.brief.includes("Window: 20 of 60 units (33%)."), seen.brief)
 })

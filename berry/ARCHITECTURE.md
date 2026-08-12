@@ -903,7 +903,11 @@ are not one shared execution abstraction.
     blocks by the same measure that cuts, so the gauge and the
     boundary can never disagree — the size boundary cuts silently, and
     proactive compaction (§21) is blind without the fill; an
-    unbudgeted window states no fill. The split is fixed: bounding is
+    unbudgeted window states no fill. Every gauge NAMES its measure —
+    the budget's `unit` is required, because a bare number invites the
+    natural unit: a live model read an unnamed fill and taught its
+    user "tokens" for chars, a false fact off the machine's own
+    instrument. The split is fixed: bounding is
     the machine's and automatic (§9.5), condensing is content's — the
     machine judges no prose, so no gauge ever becomes an automatic
     summary.

@@ -74,7 +74,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
   const fill =
     window === undefined
       ? ""
-      : `Window: ${window.size} of ${window.max} (${Math.round((window.size / window.max) * 100)}%). `
+      : `Window: ${window.size} of ${window.max} ${window.unit} (${Math.round((window.size / window.max) * 100)}%). `
   const answering =
     question === "input"
       ? "This pass answers the input that just landed above."

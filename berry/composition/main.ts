@@ -113,7 +113,7 @@ export const run = async (): Promise<void> => {
     // conversion — 3 chars per token is deliberately conservative
     // against real prose (~4), so the model-derived ceiling also
     // reserves generation room.
-    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length, perToken: 3 },
+    budget: { max: 400_000, sizeOf: (block: Block) => CODEC.text(block.payload).length, unit: "chars", perToken: 3 },
     mediaBudgetBytes: 20 * 1024 * 1024, // §10.5: one materialized media unit's ceiling
     baseDelayMs: 1000, // §10.13: the failure ladder's base silent delay
     graceMs: 2000, // §11.4: the stop sequence's grace before escalation

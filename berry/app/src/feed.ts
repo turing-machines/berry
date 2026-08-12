@@ -358,11 +358,26 @@ const resultSummary = (
   return { line: [`${status} · ${code}${detail}`, ...evidence].join("\n"), tone: "bad" }
 }
 
-/** The chat reading of the feed: messages and evidence only — bubbles,
- * head chips, artifact chips and presentation facts stand; work cards
- * fold away, EXCEPT a failed one — a problem never hides (§14.10). */
-export const chatFeed = (items: readonly FeedItem[]): readonly FeedItem[] =>
-  items.filter((item) => item.kind !== "card" || item.tone === "bad")
+/** The chat reading of a work run: ONE collapsed trace line AT THE
+ * RUN'S PLACE that NAMES what it folds — counts and tools, never a
+ * bare mark. This is the elision law the record plane already obeys
+ * (a redaction mark counts the chars it scrubbed): the first cut
+ * FILTERED work out of the chat reading, two fragments of one working
+ * turn became neighbours, and the scene-break dots between them told
+ * the user the author paused where the machine had in fact acted —
+ * with the announcing colon left pointing at nothing. The tone is the
+ * run's worst: a problem never hides (§14.10). */
+export const stackFaceOf = (
+  cards: readonly Extract<FeedItem, { kind: "card" }>[],
+): Readonly<{ label: string; tone: "ok" | "bad" | "pending" | "info" }> => {
+  const counts = new Map<string, number>()
+  for (const card of cards) counts.set(card.title, (counts.get(card.title) ?? 0) + 1)
+  // Names alone, each with its count — a total would restate what the
+  // list already says; the fold still hides nothing it does not name.
+  const label = [...counts.entries()].map(([title, n]) => (n > 1 ? `${title} ×${n}` : title)).join(", ")
+  const tone = cards.some((c) => c.tone === "bad") ? "bad" : cards.some((c) => c.tone === "pending") ? "pending" : "ok"
+  return { label, tone }
+}
 
 /** Consecutive work steps fold into ONE group — a single bounded
  * object in the feed, not a scatter of full-width lines. Anything
@@ -371,12 +386,18 @@ export const chatFeed = (items: readonly FeedItem[]): readonly FeedItem[] =>
 export type StepsRun = Readonly<{ kind: "steps"; id: string; cards: readonly Extract<FeedItem, { kind: "card" }>[] }>
 export type FeedRun = Exclude<FeedItem, { kind: "card" }> | StepsRun
 
-/** The turn-break predicate: an assistant document — flat prose with
- * no bubble edge of its own, so two adjacent ones need the surface's
- * quiet rule between them (a user chip and a step group are their own
- * edges). */
-export const isAssistantBubble = (run: FeedRun | undefined): boolean =>
-  run !== undefined && run.kind === "bubble" && run.side === "assistant"
+/** The inline join (the ":" law): a work run standing DIRECTLY after
+ * the same turn's assistant document is that document's own tail —
+ * its trace flows inline after the words that announced it. A run
+ * with no preceding assistant prose (a call-only turn opening, a run
+ * after the user's words, after a chip) stands alone as a block
+ * trace. Pure over the runs, so the pairing is witnessed without a
+ * browser. */
+export const joinsPrecedingBubble = (runs: readonly FeedRun[], at: number): boolean => {
+  const run = runs[at]
+  const prior = runs[at - 1]
+  return run !== undefined && run.kind === "steps" && prior !== undefined && prior.kind === "bubble" && prior.side === "assistant"
+}
 
 export const groupRuns = (items: readonly FeedItem[]): readonly FeedRun[] => {
   const runs: FeedRun[] = []

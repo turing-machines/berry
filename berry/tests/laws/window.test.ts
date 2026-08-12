@@ -18,7 +18,7 @@ const rig = () => {
   return { add, reader: (id: BlockId) => blocks.get(id) }
 }
 
-const one = { max: Number.MAX_SAFE_INTEGER, sizeOf: () => 1 }
+const one = { max: Number.MAX_SAFE_INTEGER, sizeOf: () => 1, unit: "units" }
 
 test("§9.5 without boundary or budget the Window is the whole first-parent history, oldest first", () => {
   const { add, reader } = rig()
@@ -89,7 +89,7 @@ test("§9.6 one exchange that cannot fit faults composition and demands compacti
   const call = add({ role: "tool_call", tool: "search", input: {}, targets: {} }, [])
   const result = add({ role: "tool_result", call: call.id, status: "ok" }, [call.id])
   assert.throws(
-    () => foldWindow(reader, result.id, undefined, { max: 5, sizeOf: () => 10 }),
+    () => foldWindow(reader, result.id, undefined, { max: 5, sizeOf: () => 10, unit: "units" }),
     (e: unknown) => isFault(e) && e.fault.code === "window_exchange_oversized",
   )
 })
@@ -103,7 +103,7 @@ test("§9.6 an irreducible multi-call settlement batch over budget faults instea
   const resultA = add({ role: "tool_result", call: callA.id, status: "ok" }, [callB.id])
   const resultB = add({ role: "tool_result", call: callB.id, status: "ok" }, [resultA.id])
   assert.throws(
-    () => foldWindow(reader, resultB.id, undefined, { max: 5, sizeOf: () => 10 }),
+    () => foldWindow(reader, resultB.id, undefined, { max: 5, sizeOf: () => 10, unit: "units" }),
     (e: unknown) => {
       if (!isFault(e) || e.fault.code !== "window_exchange_oversized") return false
       // the fault names what could not fit
@@ -125,7 +125,7 @@ test("§9.4 one boundary derivation: the standing entry's block is the boundary;
 })
 
 test("§9.5 the wall follows the resolved model: the effective ceiling is the lesser, converted by composition's measure; no declaration or no conversion leaves the fallback", () => {
-  const budget = { max: 1000, sizeOf: () => 10, perToken: 3 }
+  const budget = { max: 1000, sizeOf: () => 10, perToken: 3, unit: "units" }
   // 100 declared tokens × 3 units each = 300 — tighter than the fallback
   assert.deepEqual(effectiveBudget(budget, 100), { ...budget, max: 300 })
   // a roomier model than the fallback never widens it — the lesser cuts
@@ -133,6 +133,6 @@ test("§9.5 the wall follows the resolved model: the effective ceiling is the le
   // silence and nonsense leave the fallback standing
   assert.deepEqual(effectiveBudget(budget, undefined), budget)
   assert.deepEqual(effectiveBudget(budget, 0), budget)
-  const unconverted = { max: 1000, sizeOf: () => 10 }
+  const unconverted = { max: 1000, sizeOf: () => 10, unit: "units" }
   assert.equal(effectiveBudget(unconverted, 100), unconverted, "no conversion — the adapter's tokens are unreadable in composition's measure")
 })

@@ -12,10 +12,10 @@ import {
 } from "react-native"
 
 import { useBerry } from "./use-berry"
-import { chatFeed, groupRuns, isAssistantBubble } from "./feed"
+import { groupRuns, joinsPrecedingBubble } from "./feed"
 import { readingOf } from "./reading"
 import { Composer } from "./composer"
-import { BubbleView, HeadChipView, ProgressLine, StepGroup, TransientBubble, TurnBreak } from "./rows"
+import { BubbleView, BubbleWithTrace, HeadChipView, ProgressLine, StepsStack, TransientBubble } from "./rows"
 import { activityLabel, pulseOf } from "./pulse"
 import { CHIP_ICON, ObjectChip } from "./chip"
 import { Ionicons } from "@expo/vector-icons"
@@ -49,8 +49,6 @@ export const HeadSurface = ({
   openHeads,
   onOpenBeside,
   onOpenName,
-  work = true,
-  onToggleWork,
 }: {
   serverUrl: string
   head: string
@@ -144,10 +142,13 @@ export const HeadSurface = ({
   const { pill, spins } = pulseOf({ online: berry.online, closed: berry.closed, activity: berry.activity, queued })
   const showProgress = spins
 
-  const visible = work ? berry.items : chatFeed(berry.items)
-  // Consecutive steps stand as one bounded group — the feed holds
-  // objects, never a scatter of full-width lines.
-  const runs = useMemo(() => groupRuns(visible), [visible])
+  // Both readings hold EVERY item — hiding work bred a false seam:
+  // the chat filter once erased the acts between two fragments of one
+  // working turn, the scene-break dots claimed a turn ended where the
+  // machine had acted, and the announcing colon pointed at nothing.
+  // The reading differs only in the run's face: work fans out, chat
+  // folds to the named trace row (StepsStack).
+  const runs = useMemo(() => groupRuns(berry.items), [berry.items])
 
   return (
     <View style={embedded ? styles.embedded : styles.fill}>
@@ -176,7 +177,7 @@ export const HeadSurface = ({
             <ActivityIndicator color={color.accent} />
             <Text style={styles.emptyText}>{berry.online ? "Loading the record" : "Connecting to berry"}</Text>
           </View>
-        ) : visible.length === 0 && !showTransient && !showProgress ? (
+        ) : runs.length === 0 && !showTransient && !showProgress ? (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>No messages yet — say hello.</Text>
           </View>
@@ -185,14 +186,28 @@ export const HeadSurface = ({
             {runs.map((item, at) => {
               if (item.kind === "bubble") {
                 const entries = galleries.get(item.id)
+                // The ":" law: the run standing directly after this
+                // document is its own tail — the trace flows inline
+                // after the words that announced it (BubbleWithTrace
+                // owns the one disclosure for pill and fan-out).
+                const next = runs[at + 1]
+                const trailing = joinsPrecedingBubble(runs, at + 1) && next?.kind === "steps" ? next : undefined
+                if (trailing !== undefined) {
+                  return (
+                    <BubbleWithTrace
+                      key={item.id}
+                      item={item}
+                      cards={trailing.cards}
+                      onExport={(id) => void Linking.openURL(closureUrl([id]))}
+                      isPending={item.pending}
+                      attachments={entries}
+                      onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
+                      onCardAct={(block, event) => void berry.act(block, { event })}
+                    />
+                  )
+                }
                 return (
                   <Fragment key={item.id}>
-                    {/* The turn break (rows.tsx): a scene break parts
-                        adjacent assistant documents — never between
-                        different speakers (a user chip is its own
-                        edge), and never a rule (a full-width line is
-                        the author's own `---`). */}
-                    {item.side === "assistant" && isAssistantBubble(runs[at - 1]) && <TurnBreak />}
                     <BubbleView
                       item={item}
                       // §7.4: a queued block is pending by the machine's own
@@ -233,13 +248,14 @@ export const HeadSurface = ({
                   />
                 )
               }
-              return <StepGroup key={item.id} cards={item.cards} onExport={(id) => void Linking.openURL(closureUrl([id]))} />
+              // A joined run was consumed by the document before it;
+              // the rest stand as their own block trace — disclosure
+              // per run, no global toggle.
+              if (joinsPrecedingBubble(runs, at)) return null
+              return <StepsStack key={item.id} cards={item.cards} onExport={(id) => void Linking.openURL(closureUrl([id]))} />
             })}
           </>
         )}
-          {/* The streaming answer is the NEXT turn — the same scene
-              break parts it from a settled assistant document. */}
-          {showTransient && isAssistantBubble(runs[runs.length - 1]) && <TurnBreak />}
           {showTransient && <TransientBubble text={berry.transient} />}
           {showProgress && <ProgressLine label={activityLabel(berry.activity, queued)} />}
         </ScrollView>
@@ -268,11 +284,6 @@ export const HeadSurface = ({
                   : `${head} · ${berry.page.status}${queued > 0 ? ` · ${queued} queued` : ""} · ${pill}`}
               </Text>
             </View>
-            {onToggleWork !== undefined && (
-              <Pressable accessibilityLabel={work ? "hide work" : "show work"} onPress={onToggleWork} hitSlop={8} style={styles.statusChip}>
-                <Ionicons name="construct-outline" size={15} color={work ? color.accent : color.grip} />
-              </Pressable>
-            )}
           </View>
         </View>
 
@@ -337,22 +348,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
     pointerEvents: "box-none",
-  },
-  statusChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexShrink: 1,
-    backgroundColor: color.surface,
-    borderWidth: 1,
-    borderColor: color.border,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    // The composer card's soft lift, smaller — the same sky-following
-    // shadowSoft (alpha in the token), no `elevation` (it doubles the
-    // shadow on the web).
-    boxShadow: `0 3px 10px ${color.shadowSoft}`,
   },
   /** The passive label: the capsule without the lift — no shadow, so
    * nothing suggests a press. */

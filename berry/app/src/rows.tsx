@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "
 
 import type { JsonValue } from "./api"
 import type { FeedItem } from "./feed"
+import { stackFaceOf } from "./feed"
 import { AttachmentGallery, type GalleryEntry } from "./attachments"
 import { readCardsLive } from "./card-spec"
 import { CardFaceView } from "./cards"
@@ -30,20 +31,46 @@ const MarkdownBody = ({ text }: { text: string }) =>
  * and the message draws as its ordered parts (§12.1) — a lifted card
  * face stands at its fence's own place IN the prose, never gathered
  * after the words (cards once pooled under the answer whole). */
+/** The inline trace a joined turn hands its bubble (BubbleWithTrace):
+ * the compact face of the acts that follow this document — flowed
+ * INTO the last paragraph's own line on the web glass, because the
+ * prose that ends "…:" is pointing at exactly this. A FACT, not a
+ * control: it names the acts and opens nothing — deep inspection of
+ * work lives on the record surface, and only a fault fans its own
+ * rows out below (a problem never hides). */
+export type InlineTrace = Readonly<{ label: string; tone: "ok" | "bad" | "pending" | "info" }>
+
+/** ONE glyph vocabulary: the inline pill wears the same StepGlyph as
+ * the block pill and the fault rows — a second iconography for the
+ * same concept read as noise on a live glass (a gear inline, a check
+ * in the rows). The spinner's motion already says "running". */
+const tracePill = (trace: InlineTrace) =>
+  createElement(
+    "span",
+    { className: `trace-pill${trace.tone === "bad" ? " bad" : ""}` },
+    <StepGlyph key="glyph" tone={trace.tone} />,
+    trace.label,
+  )
+
 export const BubbleView = ({
   item,
   isPending,
   attachments,
   onOpenAttachment,
   onCardAct,
+  trace,
 }: {
   item: Extract<FeedItem, { kind: "bubble" }>
   isPending?: boolean
   attachments?: readonly GalleryEntry[]
   onOpenAttachment?: (index: number) => void
   onCardAct?: (block: string, event: JsonValue) => void
+  /** Present only when the caller joined a trailing work run into
+   * this document's flow (web, assistant, words tail). */
+  trace?: InlineTrace
 }) => {
   const gallery = attachments !== undefined && attachments.length > 0
+  const tail = item.parts.length - 1
   return (
     <View style={[item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
       {gallery && <AttachmentGallery entries={attachments} onOpen={onOpenAttachment} />}
@@ -55,7 +82,19 @@ export const BubbleView = ({
             <Text style={styles.bubbleUserText}>{part.text}</Text>
           </View>
         ) : Platform.OS === "web" ? (
-          <MarkdownBody key={`words·${at}`} text={part.text} />
+          trace !== undefined && at === tail ? (
+            // The join: the wrapper dissolves into the parent flow
+            // (display: contents), the LAST paragraph turns inline, and
+            // the pill continues its very line — "Проверим: ⚙ bash".
+            createElement(
+              "div",
+              { key: `words·${at}` },
+              createElement("div", { className: "doc chat join", dangerouslySetInnerHTML: { __html: renderMarkdown(part.text) } }),
+              tracePill(trace),
+            )
+          ) : (
+            <MarkdownBody key={`words·${at}`} text={part.text} />
+          )
         ) : (
           <Text key={`words·${at}`} style={styles.assistantText}>
             {part.text}
@@ -63,6 +102,55 @@ export const BubbleView = ({
         ),
       )}
     </View>
+  )
+}
+
+/** A turn whose acts follow its words: the trace flows inline after
+ * the last paragraph (web, an assistant document, a words tail);
+ * everywhere else the run stands as its block trace (StepsStack).
+ * Stateless — the trace is a fact, not a control; only a fault brings
+ * its rows out, always. */
+export const BubbleWithTrace = ({
+  item,
+  cards,
+  onExport,
+  isPending,
+  attachments,
+  onOpenAttachment,
+  onCardAct,
+}: {
+  item: Extract<FeedItem, { kind: "bubble" }>
+  cards: readonly CardItem[]
+  onExport?: (id: string) => void
+  isPending?: boolean
+  attachments?: readonly GalleryEntry[]
+  onOpenAttachment?: (index: number) => void
+  onCardAct?: (block: string, event: JsonValue) => void
+}) => {
+  const tail = item.parts[item.parts.length - 1]
+  const joins = Platform.OS === "web" && item.side === "assistant" && tail !== undefined && tail.kind === "words"
+  if (!joins) {
+    return (
+      <>
+        <BubbleView item={item} isPending={isPending} attachments={attachments} onOpenAttachment={onOpenAttachment} onCardAct={onCardAct} />
+        <StepsStack cards={cards} onExport={onExport} />
+      </>
+    )
+  }
+  const face = stackFaceOf(cards)
+  const faults = cards.filter((c) => c.tone === "bad")
+  return (
+    <>
+      <BubbleView
+        item={item}
+        isPending={isPending}
+        attachments={attachments}
+        onOpenAttachment={onOpenAttachment}
+        onCardAct={onCardAct}
+        trace={{ label: face.label, tone: face.tone }}
+      />
+      {faults.length > 0 && <StepGroup cards={faults} onExport={onExport} />}
+    </>
   )
 }
 
@@ -78,9 +166,13 @@ export const BubbleView = ({
  * collapsed row. */
 type CardItem = Extract<FeedItem, { kind: "card" }>
 
+/** Color is information, never decoration: only a fault wears color —
+ * ok, pending and info stay greyscale (a green check on every routine
+ * step celebrated nothing and pulled the eye from the words; the
+ * pending spinner's MOTION is its signal, not its tint). */
 const StepGlyph = ({ tone }: { tone: CardItem["tone"] }) => {
-  if (tone === "pending") return <ActivityIndicator size={12} color={color.accent} />
-  if (tone === "ok") return <Ionicons name="checkmark-circle" size={14} color={color.okDot} />
+  if (tone === "pending") return <ActivityIndicator size={12} color={color.grip} />
+  if (tone === "ok") return <Ionicons name="checkmark-circle" size={14} color={color.grip} />
   if (tone === "bad") return <Ionicons name="alert-circle" size={14} color={color.danger} />
   return <Ionicons name="ellipse-outline" size={11} color={color.grip} />
 }
@@ -134,6 +226,28 @@ export const StepGroup = ({ cards, onExport }: { cards: readonly CardItem[]; onE
   </View>
 )
 
+/** The block trace of a work run — ONE compact line at the acts' own
+ * place: the glyph and the tool names, exactly what the fold hides
+ * (stackFaceOf — the elision law: the trace names, never a bare
+ * mark). A FACT, not a control: nothing expands — deep inspection of
+ * work lives on the record surface. Only a fault brings its own rows
+ * out, always and untoggled: a problem never hides. */
+export const StepsStack = ({ cards, onExport }: { cards: readonly CardItem[]; onExport?: (id: string) => void }) => {
+  const face = stackFaceOf(cards)
+  const faults = cards.filter((c) => c.tone === "bad")
+  return (
+    <View style={styles.steps}>
+      <View style={styles.stackFace}>
+        <StepGlyph tone={face.tone} />
+        <Text style={[styles.stackLabel, face.tone === "bad" && styles.stepNoteBad]} numberOfLines={1}>
+          {face.label}
+        </Text>
+      </View>
+      {faults.length > 0 && <StepGroup cards={faults} onExport={onExport} />}
+    </View>
+  )
+}
+
 /** §13.3: the spawned head's chip — the one object chip, head-tinted:
  * tap opens the head's own surface beside, tap again closes. The chip
  * only names the head; everything it shows lives in the surface the
@@ -148,21 +262,6 @@ export const HeadChipView = ({ item, open, onToggle }: { item: Extract<FeedItem,
     onPress={onToggle}
     accessibilityLabel={`head ${item.head}`}
   />
-)
-
-/** THE TURN BREAK: two adjacent assistant documents are two TURNS,
- * not one canvas — flat prose carries no bubble edge. The seam is the
- * typographer's SCENE BREAK — three small dots, centered — because a
- * full-width rule is the author's own vocabulary (a markdown `---`
- * draws exactly that inside a message) and the surface must never
- * speak in content's voice: the reader always knows whether the
- * author paused or the turn ended. */
-export const TurnBreak = () => (
-  <View style={styles.turnBreak}>
-    <View style={styles.turnDot} />
-    <View style={styles.turnDot} />
-    <View style={styles.turnDot} />
-  </View>
 )
 
 /** The streaming transient reads as the document too — the words
@@ -211,8 +310,6 @@ const styles = StyleSheet.create({
   stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
   inert: { pointerEvents: "none" },
-  turnBreak: { flexDirection: "row", alignSelf: "center", gap: 7, marginVertical: 7 },
-  turnDot: { width: 3.5, height: 3.5, borderRadius: 2, backgroundColor: color.grip },
   bubbleUser: {
     borderRadius: 16,
     borderBottomRightRadius: 4,
@@ -224,6 +321,8 @@ const styles = StyleSheet.create({
   bubbleUserText: { color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
   pending: { opacity: 0.6 },
   steps: { alignSelf: "stretch" },
+  stackFace: { flexDirection: "row", alignItems: "center", gap: 7, alignSelf: "flex-start", minHeight: 22, paddingVertical: 2 },
+  stackLabel: { fontFamily: font.mono, fontSize: 12, color: color.inkMuted },
   stepCell: { paddingVertical: 5, gap: 4 },
   stepHead: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 22 },
   stepTitle: { fontFamily: font.mono, fontSize: 12, color: color.inkSecondary, fontWeight: "600" },

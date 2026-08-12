@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { buildFeed, faceHistoryOf, groupRuns, isAssistantBubble } from "../../app/src/feed.ts"
+import { buildFeed, faceHistoryOf, groupRuns } from "../../app/src/feed.ts"
 import type { BlockView, RecordPage } from "../../server/wire.ts"
 
 /** §12.4 on the glass: landing is evidence, showing is naming. The
@@ -85,10 +85,12 @@ test("§7.4 the served queue folds to pending rows at the tail — the machine's
   assert.ok(buildFeed(pageOf([landed])).every((item) => item.kind !== "bubble" || item.pending === undefined))
 })
 
-test("the turn-break predicate names adjacent assistant documents — the record keeps turns distinct and the surface parts them", () => {
-  // two consecutive assistant answers once read as ONE canvas: flat
-  // prose carries no bubble edge, and nothing marked where one answer
-  // ended and the next began
+test("adjacent assistant documents stay two bubbles — the record keeps them distinct and no reading merges or filters them", () => {
+  // the scene-break dots died with the chat filter that bred them: the
+  // filter erased the acts between two fragments of one working turn,
+  // and the dots claimed a pause where the machine had acted — now the
+  // acts stand at their place as a named trace row, so the fragments
+  // never become false neighbours in the first place
   const runs = groupRuns(
     buildFeed(
       pageOf([
@@ -97,12 +99,8 @@ test("the turn-break predicate names adjacent assistant documents — the record
       ]),
     ),
   )
-  assert.equal(runs.length, 2) // two turns, never merged
-  assert.ok(isAssistantBubble(runs[0]) && isAssistantBubble(runs[1]))
-  assert.ok(!isAssistantBubble(undefined)) // the first turn takes no rule
-  // a user reply is its own edge — the rule never parts different speakers
-  const user = groupRuns(buildFeed(pageOf([msg("id-u", { role: "user", parts: [{ kind: "text", text: "hi" }] }, { kind: "user", data: null })])))
-  assert.ok(!isAssistantBubble(user[0]))
+  assert.equal(runs.length, 2)
+  assert.ok(runs.every((run) => run.kind === "bubble" && run.side === "assistant"))
 })
 
 test("§12.4 a name's face history derives from the record's presentation facts — oldest first, takedown marked, other keys silent", () => {

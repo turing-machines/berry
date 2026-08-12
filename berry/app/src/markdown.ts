@@ -62,6 +62,10 @@ export const DOC_CSS = `
 .doc hr { border: none; border-top: 1px solid ${color.border}; margin: 1em 0; }
 .doc.chat > :first-child { margin-top: 0; }
 .doc.chat > :last-child { margin-bottom: 0; }
+.doc.chat.join { display: contents; }
+.doc.chat.join > p:last-child { display: inline; }
+.trace-pill { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; font-family: ${MONO}; font-size: 12px; color: ${color.inkMuted}; margin-left: 0.5em; white-space: nowrap; }
+.trace-pill.bad { color: ${color.danger}; font-weight: 600; }
 .code { font-family: ${MONO}; font-size: 12.5px; line-height: 1.55; color: ${color.ink}; white-space: pre; }
 .codewrap { display: flex; align-items: flex-start; }
 .gutter { font-family: ${MONO}; font-size: 12.5px; line-height: 1.55; color: ${color.inkFaint}; text-align: right; white-space: pre; user-select: none; padding-right: 10px; margin-right: 12px; border-right: 1px solid ${color.border}; flex-shrink: 0; }

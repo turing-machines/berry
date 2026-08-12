@@ -203,7 +203,6 @@ export default function App() {
       })),
     [],
   )
-  const toggleWork = useCallback(() => setUi((prior) => ({ ...prior, work: !prior.work })), [])
 
   const navWidth = container > 0 ? settleWidth(ui.nav.width, container) : ui.nav.width
   const auxWidth = container > 0 ? settleWidth(ui.aux.width, container) : ui.aux.width
@@ -242,8 +241,6 @@ export default function App() {
       onOpenBeside={openFileBeside}
       onOpenName={openName}
       onOpenBlock={openBlock}
-      work={ui.work}
-      onToggleWork={toggleWork}
     />
   )
 
@@ -326,8 +323,6 @@ export default function App() {
                 openHeads={openHeads}
                 onOpenBeside={openFileBeside}
                 onOpenName={openName}
-                work={ui.work}
-                onToggleWork={toggleWork}
               />
             )}
           </View>

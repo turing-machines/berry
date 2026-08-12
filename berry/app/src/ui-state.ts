@@ -13,7 +13,7 @@ import { isObject, type JsonValue } from "../../server/wire.ts"
  * The machine is the SSOT of what is shown (§5.13): the arrangement's
  * machine-referencing half — the center head, the panes — belongs to
  * ONE record line and dies with it (`rebindLine`); only the eye's own
- * preferences (theme, widths, folds, the work reading) outlive a
+ * preferences (theme, widths, folds) outlive a
  * reset.
  */
 export type DockUiState = Readonly<{ open: boolean; width: number }>
@@ -35,9 +35,6 @@ export type UiState = Readonly<{
   panes: readonly JsonValue[]
   /** The active pane's id, "" when none. */
   active: string
-  /** The feed's reading: true shows the work (tool steps); false folds
-   * it to messages and evidence — failures stay visible either way. */
-  work: boolean
   /** The appearance: follow the system, or pin one sky. */
   theme: "system" | "light" | "dark"
   /** §5.13: the record line this arrangement references — "" until the
@@ -62,7 +59,6 @@ export const DEFAULT_UI_STATE: UiState = {
   view: "head",
   panes: [],
   active: "",
-  work: true,
   theme: "system",
   line: "",
 }
@@ -75,7 +71,7 @@ export const DEFAULT_UI_STATE: UiState = {
  * prove its line ("" too) holds nobody's references (a glass once
  * adopted a pre-line arrangement whole and a reset machine wore the
  * dead line's panes). The eye's own preferences (theme, dock widths,
- * folds, the work reading) are nobody's record and stand. */
+ * folds) are nobody's record and stand. */
 export const rebindLine = (state: UiState, line: string): UiState => {
   if (line === "" || state.line === line) return state
   return {
@@ -117,7 +113,6 @@ export const readUiState = (text: string | null): UiState => {
     view: parsed["view"] === "graph" ? "graph" : DEFAULT_UI_STATE.view,
     panes: Array.isArray(panes) ? panes.filter(isObject) : DEFAULT_UI_STATE.panes,
     active: typeof parsed["active"] === "string" ? parsed["active"] : DEFAULT_UI_STATE.active,
-    work: typeof parsed["work"] === "boolean" ? parsed["work"] : DEFAULT_UI_STATE.work,
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
     line: typeof parsed["line"] === "string" ? parsed["line"] : DEFAULT_UI_STATE.line,
   }

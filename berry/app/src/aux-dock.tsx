@@ -184,8 +184,6 @@ export const AuxDock = ({
   onOpenBeside,
   onOpenName,
   onOpenBlock,
-  work,
-  onToggleWork,
 }: {
   serverUrl: string
   panes: readonly Pane[]
@@ -200,8 +198,6 @@ export const AuxDock = ({
   /** The record's master–detail: a block's parents and part references
    * open their own inspectors beside. */
   onOpenBlock: (block: string) => void
-  work: boolean
-  onToggleWork: () => void
 }) => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   // §14.10: a refused act is stated, never swallowed.
@@ -272,8 +268,6 @@ export const AuxDock = ({
           openHeads={openHeads}
           onOpenBeside={onOpenBeside}
           onOpenName={onOpenName}
-          work={work}
-          onToggleWork={onToggleWork}
         />
       ) : pane.kind === "block" ? (
         <BlockPane serverUrl={serverUrl} block={pane.block} onOpenBlock={onOpenBlock} />
