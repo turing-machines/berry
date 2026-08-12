@@ -65,6 +65,18 @@ if [[ ! -d app/node_modules ]]; then
   (cd app && npm install)
 fi
 
+# The recall embedder: self-hosted TEI declared in infra/docker-compose.yml.
+# The preflight probes it, raises what is down, waits bounded — and
+# answers on stdout the URL recall should use; empty means the built-in
+# trigram card. An explicitly empty BERRY_EMBED_URL opts out of the
+# container entirely; a caller-set URL is honored and never fought over.
+BERRY_EMBED_URL="$(node scripts/infra.ts || true)"
+if [[ -n "${BERRY_EMBED_URL}" ]]; then
+  export BERRY_EMBED_URL
+else
+  unset BERRY_EMBED_URL
+fi
+
 # TERM (then KILL) a child and its whole descendant tree — `kill 0`
 # once took this script with the group, so the terminal restore below
 # raced its own death and a late Metro line scribbled past the prompt.

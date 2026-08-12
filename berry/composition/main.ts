@@ -24,6 +24,7 @@ import { boot } from "./boot.ts"
 import { identitySigners, loadOrMintIdentity, parsePeers } from "./identity.ts"
 import { startHttp } from "../server/http.ts"
 import { startFederationDoor } from "../server/federation.ts"
+import { startRecall } from "../indexer/serve.ts"
 
 /**
  * The composition entrypoint (§19.3): adapters, secrets, authority and
@@ -35,7 +36,13 @@ import { startFederationDoor } from "../server/federation.ts"
  * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT,
  * BERRY_ORIGINS (extra browser origins the HTTP door grants),
  * BERRY_FEDERATION_PORT (binds the outward closure door; closed absent),
- * BERRY_PEERS (the admitted peer keys, label:<hex>), LOG, LOG_FORMAT.
+ * BERRY_PEERS (the admitted peer keys, label:<hex>),
+ * BERRY_RECALL_PORT (the recall projection's port, default 7787, "off"
+ * leaves recall unseated), BERRY_EMBED_URL (a self-hosted embedding
+ * server; absent seats the free trigram card), LOG, LOG_FORMAT.
+ * RECALL_URL is the PROGRAM-facing seam, not a machine knob: set by the
+ * operator it names an external indexer and the composition raises
+ * none; otherwise the composition injects it for the in-process one.
  */
 
 /** §11.3: the seal covers the environment — a spawned program receives
@@ -48,7 +55,7 @@ import { startFederationDoor } from "../server/federation.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -130,6 +137,14 @@ export const run = async (): Promise<void> => {
   }
   const { graceMs, launchWindowMs, inlineFrameBytes, ...machineLimits } = limits
 
+  // §21 Recall: the projection's seat, decided BEFORE the Computer
+  // seals the program environment. An operator-run indexer (RECALL_URL
+  // already exported) wins and the composition raises none; otherwise
+  // the port is fixed here (default 7787, "off" unseats recall) so the
+  // programs' RECALL_URL and the service bind cannot disagree.
+  const recallKnob = process.env["BERRY_RECALL_PORT"]
+  const recallPort = process.env["RECALL_URL"] !== undefined || recallKnob === "off" ? undefined : Number(recallKnob ?? 7787)
+
   // §11.3: the host Computer operates inside a configured workspace;
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
   let machine: Machine
@@ -140,7 +155,10 @@ export const run = async (): Promise<void> => {
     // .berry, so the machine's own record store is never one hop from a
     // spawned program's cwd (the industry floor: orchestrator state never
     // lives next to the bench).
-    computer: new HostComputer({ workspace: join(dir, "workspace"), env: programEnv(process.env) }),
+    computer: new HostComputer({
+      workspace: join(dir, "workspace"),
+      env: { ...programEnv(process.env), ...(recallPort === undefined ? {} : { RECALL_URL: `http://127.0.0.1:${recallPort}` }) },
+    }),
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs,
     launchWindowMs,
@@ -203,6 +221,25 @@ export const run = async (): Promise<void> => {
     berryLog.info("federation listening", { port: federation.port })
   }
 
+  // §21 Recall: the projection beside the record — it reads the door
+  // this composition just opened, never the store's private log; a
+  // failed seat degrades recall (the tool teaches the road), never the
+  // machine.
+  let recall: Awaited<ReturnType<typeof startRecall>> | undefined
+  if (recallPort !== undefined) {
+    const embedUrl = process.env["BERRY_EMBED_URL"]
+    recall = await startRecall({
+      door: `http://127.0.0.1:${http.port}`,
+      dir: join(dir, ".berry", "recall"),
+      port: recallPort,
+      ...(embedUrl === undefined ? {} : { embedUrl }),
+      log: hub.channel("indexer.recall"),
+    }).catch((error: Error) => {
+      berryLog.error("recall failed to seat", { error: String(error.message ?? error) })
+      return undefined
+    })
+  }
+
   // §18.3 shutdown: SCHEDULING ENDS FIRST — a suspend drained under a
   // live scheduler once livelocked (its delivery fence-retried against
   // passes that kept winning, and a fresh model call started after the
@@ -221,6 +258,7 @@ export const run = async (): Promise<void> => {
       process.exit(1)
     }, 8000)
     await machine.stop().catch(() => undefined)
+    await recall?.close().catch(() => undefined)
     await http.close().catch(() => undefined)
     await federation?.close().catch(() => undefined)
     // §11.13: live sessions SUSPEND — their terminal records land durably

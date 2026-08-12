@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Recall by meaning over the whole record. Input on stdin: one JSON
+// document {"query": "...", "k"?: n, "before"?: n}. Queries the recall
+// indexer — a projection service reading this machine's record door
+// (RECALL_URL, default http://127.0.0.1:7787). Prints a page of
+// ADDRESSES with glimpses: recall returns addresses, the record
+// returns content — follow with sys_load on the hits that matter.
+
+const chunks = []
+for await (const chunk of process.stdin) chunks.push(chunk)
+let input
+try {
+  input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+} catch {
+  fail('input must be one JSON object')
+}
+const query = typeof input.query === 'string' ? input.query.trim() : ''
+if (query === '') fail('recall needs "query" — what to find, by meaning')
+
+const url = (process.env.RECALL_URL ?? 'http://127.0.0.1:7787').replace(/\/$/, '')
+const params = new URLSearchParams({ q: query })
+if (input.k !== undefined) params.set('k', String(input.k))
+if (input.before !== undefined) params.set('before', String(input.before))
+
+let answer
+try {
+  answer = await fetch(`${url}/search?${params}`, { signal: AbortSignal.timeout(20_000) })
+} catch (error) {
+  // The fault states the true cause, read off the error's shape: a
+  // refused connection means nobody listens; a timeout means the
+  // service lives but answers slowly (a busy embedder) — collapsing
+  // the two once sent the reader fixing a service that was running.
+  const cause = error?.cause ?? error
+  if (error?.name === 'TimeoutError' || cause?.name === 'TimeoutError') {
+    fail(
+      `the recall index at ${url} is answering too slowly (timed out) — the embedder behind it is likely busy; ask again in a moment, or sys_load by address meanwhile`,
+    )
+  }
+  if (cause?.code === 'ECONNREFUSED') {
+    fail(
+      `nothing listens at ${url} — the recall indexer is not running beside this machine; recall degrades to sys_load by address until it is`,
+    )
+  }
+  fail(`the recall index at ${url} failed (${cause?.message ?? cause}) — recall degrades to sys_load by address`)
+}
+
+const data = await answer.json().catch(() => ({}))
+if (!answer.ok || data.error) fail(`recall failed: ${data.error ?? `${answer.status}`}`)
+
+const hits = Array.isArray(data.hits) ? data.hits : []
+if (hits.length === 0) {
+  console.log('no hits — the record holds nothing near this meaning (or the index is young; /health states coverage)')
+}
+for (const hit of hits) {
+  console.log(`[${hit.block}] ${hit.kind} #${hit.at} (${hit.score.toFixed(2)}) — ${hit.glimpse}`)
+}
+console.log(
+  `\n(index: ${data.indexed ?? 0} chunks over ${data.total ?? 0} blocks, embedder ${data.embedder ?? '?'}; sys_load a hit's id for the full content)`,
+)
+
+function fail(message) {
+  process.stderr.write(message + '\n')
+  process.exit(1)
+}

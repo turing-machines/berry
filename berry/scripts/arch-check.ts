@@ -55,7 +55,12 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   machine: { may: ["core", "ports", "mmi", "machine"], platform: [], npm: false },
   adapters: { may: ["core", "ports", "adapters"], platform: "any", npm: true },
   server: { may: ["core", "ports", "machine", "server"], platform: "any", npm: false },
-  composition: { may: ["core", "ports", "mmi", "machine", "adapters", "server", "composition"], platform: "any", npm: false },
+  // §21 Recall: the projection is a CLIENT of the machine's doors — it
+  // reads their documented JSON envelopes and NOTHING from inside the
+  // walls, so it works over any records adapter or a remote machine
+  // unchanged; the wall makes that decoupling executable.
+  indexer: { may: ["indexer"], platform: "any", npm: false },
+  composition: { may: ["core", "ports", "mmi", "machine", "adapters", "server", "indexer", "composition"], platform: "any", npm: false },
   app: { may: ["app"], platform: [], npm: true },
 }
 

@@ -2186,6 +2186,31 @@ adapter — session ID ↔ HeadName, `session/prompt` → FIFO,
 `session/cancel` → `interrupt`, output rendered from committed and
 transient state. Several sessions are several Heads; no session entity.
 
+**Recall** — content search backward is a PROJECTION beside the
+record plus an INSTRUMENT in the seed; the waist gains nothing. The
+record recalls by ADDRESS (a key, a digest); finding by MEANING is an
+indexer that reads the machine's own doors — `GET /graph` is the feed
+(append-only makes the commit index a durable checkpoint), `GET
+/bytes` the text of blobs, never the store adapter's private log — so
+the projection works over any adapter or a remote machine unchanged
+and inherits the landing redaction by construction. It LISTENS, never
+spins: the wake is the notice stream (`GET /events`, §10.7), and the
+interval poll is only the slow safety net for what no notice
+announces — a silent closure landing — and for the stream's own
+death. Its sidecar is
+derived state scoped to embedder card × record line (§5.13): either
+changing wipes it, so a reset record can never serve stale hits, and
+deleting it loses nothing but time. The model asks through an
+ordinary seed tool: recall returns ADDRESSES with glimpses, the
+record returns content — the answer is followed with `sys_load`, and
+the tool fails honestly when no indexer is seated. What is indexed is
+the card's tuning, never law; coverage is stated, never assumed
+(/health), and no hit auto-enters a window — relevance-shaped
+composition is a policy above, one that may call recall, never
+electronics inside. A search systool (`sys_find`) stays outside the
+waist unless evals prove this construction insufficient — the §22
+interrogation, the same bar `sys_head` stands behind.
+
 **Federation** — machines speak machine-to-machine with no platform
 between; every piece is the waist's own. A letter is a block with a
 SMALL closure — literal parts, a descriptor, a tree manifest — built
