@@ -12,8 +12,10 @@ import ts from "typescript"
  * Three laws:
  *
  * 1. DIRECTION — each layer names exactly what it may reach, and the
- *    table is the whole grant: core is pure (hashing is its one host
- *    import), ports state boundaries above core, MMI composes over core
+ *    table is the whole grant: core is pure (its one host import is
+ *    node:crypto, for the deterministic primitives §2.3 names — sha256
+ *    identity and the Ed25519 seal; secrets are minted in composition),
+ *    ports state boundaries above core, MMI composes over core
  *    and ports without ever resolving into the dispatcher, machine
  *    orchestrates below the adapters, adapters speak platform and
  *    vendor wire without touching machine, the server is transport over
@@ -41,7 +43,8 @@ type Layer = Readonly<{
   /** The layers this one may import — the whole grant (§17.2). */
   may: readonly string[]
   /** Allowed `node:*` imports: an exact list, or "any" for layers that
-   * own transport and platform (§20: core's sole host need is hashing). */
+   * own transport and platform (§2.3/§20: core's sole host need is the
+   * deterministic crypto — identity hashing and the §15 seal). */
   platform: readonly string[] | "any"
   /** May this layer import vendor packages? Quirks stop at adapters
    * (§17.1); the app owns its own surface stack. */

@@ -2,7 +2,8 @@ import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useMemo, useState } from "react"
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
-import { BerryApi, isObject, type BlockEnvelopeView, type JsonValue } from "./api"
+import { BerryApi, isObject, type BlockEnvelopeView, type ClosureMeasure, type JsonValue, type StandingRole } from "./api"
+import { formatSize } from "./attachments"
 import { color, font } from "./theme"
 
 /**
@@ -57,15 +58,44 @@ const MessageParts = ({ payload, onOpen }: { payload: { readonly [key: string]: 
   )
 }
 
-export const BlockPane = ({ serverUrl, block, onOpenBlock }: { serverUrl: string; block: string; onOpenBlock: (block: string) => void }) => {
+export const BlockPane = ({
+  serverUrl,
+  block,
+  onOpenBlock,
+  exportRoots,
+  onToggleExport,
+}: {
+  serverUrl: string
+  block: string
+  onOpenBlock: (block: string) => void
+  /** §10.6: the export tray's gathered roots — the inspector offers this
+   * block into the one multi-root bundle the tray downloads. */
+  exportRoots?: readonly string[]
+  onToggleExport?: (block: string) => void
+}) => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   const [held, setHeld] = useState<BlockEnvelopeView>()
   const [note, setNote] = useState<string>()
+  // §10.6: the closure's gauge is a FACT of the block, stated in place —
+  // the inspector shows what an export of this root would weigh before
+  // any download exists as a gesture (a root on a trajectory line
+  // measures the whole line, and the number says so).
+  const [gauge, setGauge] = useState<ClosureMeasure>()
+  const [gaugeNote, setGaugeNote] = useState<string>()
+  // §8.4: the block's STANDING roles — which keys name it, which
+  // standing tools it bodies. The exporter's root-choosing fact: a live
+  // export once gathered the bodies and the contracts stayed home.
+  const [standing, setStanding] = useState<readonly StandingRole[]>()
+  const [standingNote, setStandingNote] = useState<string>()
 
   useEffect(() => {
     let alive = true
     setHeld(undefined)
     setNote(undefined)
+    setGauge(undefined)
+    setGaugeNote(undefined)
+    setStanding(undefined)
+    setStandingNote(undefined)
     api
       .block(block)
       .then((envelope) => {
@@ -73,6 +103,22 @@ export const BlockPane = ({ serverUrl, block, onOpenBlock }: { serverUrl: string
       })
       .catch((cause: unknown) => {
         if (alive) setNote(cause instanceof Error ? cause.message : String(cause))
+      })
+    api
+      .closureMeasure([block])
+      .then((measured) => {
+        if (alive) setGauge(measured)
+      })
+      .catch((cause: unknown) => {
+        if (alive) setGaugeNote(cause instanceof Error ? cause.message : String(cause))
+      })
+    api
+      .standing(block)
+      .then((page) => {
+        if (alive) setStanding(page.roles)
+      })
+      .catch((cause: unknown) => {
+        if (alive) setStandingNote(cause instanceof Error ? cause.message : String(cause))
       })
     return () => {
       alive = false
@@ -108,6 +154,41 @@ export const BlockPane = ({ serverUrl, block, onOpenBlock }: { serverUrl: string
         </Text>
       </View>
 
+      {((standing !== undefined && standing.length > 0) || standingNote !== undefined) && (
+        <>
+          <SectionTitle title="standing" />
+          {standingNote !== undefined && <Text style={styles.emptyText}>{`could not read the standing · ${standingNote}`}</Text>}
+          {(standing ?? []).map((role, at) =>
+            role.role === "named" ? (
+              <Text key={at} style={styles.mono}>{`named by ${role.key} · ${role.head}`}</Text>
+            ) : (
+              <View key={at} style={styles.parts}>
+                <Text style={styles.mono}>{`body of ${role.key} · ${role.head} — the descriptor above is the whole tool`}</Text>
+                <IdRow id={role.descriptor} note={role.key} onOpen={onOpenBlock} />
+                {onToggleExport !== undefined && (
+                  <Pressable
+                    accessibilityLabel={
+                      exportRoots?.includes(role.descriptor) === true ? "remove descriptor from export" : "add descriptor to export"
+                    }
+                    style={styles.open}
+                    onPress={() => onToggleExport(role.descriptor)}
+                  >
+                    <Ionicons
+                      name={exportRoots?.includes(role.descriptor) === true ? "checkmark-circle" : "add-circle-outline"}
+                      size={14}
+                      color={color.accent}
+                    />
+                    <Text style={styles.openText}>
+                      {exportRoots?.includes(role.descriptor) === true ? "Descriptor in export — remove" : "Add descriptor to export"}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            ),
+          )}
+        </>
+      )}
+
       <SectionTitle title="provenance" />
       <Text style={styles.mono}>{`${held.provenance.kind}${held.provenance.data === null ? "" : `\n${pretty(held.provenance.data)}`}`}</Text>
 
@@ -131,10 +212,47 @@ export const BlockPane = ({ serverUrl, block, onOpenBlock }: { serverUrl: string
       )}
 
       <SectionTitle title={`parents · ${held.parents.length}`} />
+      {/* The one reading that unconfuses the word: a parent is not the
+          creator — it is what this block REFERENCES, and the block's
+          identity descends from theirs (id hashes the parent list). */}
+      <Text style={styles.sectionNote}>blocks this one references — its identity descends from theirs; parents never point back</Text>
       {held.parents.length === 0 ? (
         <Text style={styles.emptyText}>genesis — no parents</Text>
       ) : (
         held.parents.map((parent) => <IdRow key={parent} id={parent} onOpen={onOpenBlock} />)
+      )}
+
+      <SectionTitle title="closure" />
+      {gauge !== undefined ? (
+        <>
+          <Text style={styles.mono}>
+            {`${gauge.blocks} ${gauge.blocks === 1 ? "block" : "blocks"} · ${gauge.blobs} ${gauge.blobs === 1 ? "blob" : "blobs"} · ${formatSize(gauge.bytes)}`}
+          </Text>
+          <View style={styles.actions}>
+            <Pressable accessibilityLabel="export closure" style={styles.open} onPress={() => void Linking.openURL(api.closureUrl([held.id]))}>
+              <Ionicons name="download-outline" size={14} color={color.accent} />
+              <Text style={styles.openText}>Export bundle</Text>
+            </Pressable>
+            {onToggleExport !== undefined && (
+              <Pressable
+                accessibilityLabel={exportRoots?.includes(held.id) === true ? "remove from export" : "add to export"}
+                style={styles.open}
+                onPress={() => onToggleExport(held.id)}
+              >
+                <Ionicons
+                  name={exportRoots?.includes(held.id) === true ? "checkmark-circle" : "add-circle-outline"}
+                  size={14}
+                  color={color.accent}
+                />
+                <Text style={styles.openText}>{exportRoots?.includes(held.id) === true ? "In export — remove" : "Add to export"}</Text>
+              </Pressable>
+            )}
+          </View>
+        </>
+      ) : gaugeNote !== undefined ? (
+        <Text style={styles.emptyText}>{`could not measure the closure · ${gaugeNote}`}</Text>
+      ) : (
+        <Text style={styles.emptyText}>Measuring the closure</Text>
       )}
     </ScrollView>
   )
@@ -149,6 +267,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: "700", color: color.ink },
   id: { fontSize: 11, color: color.inkMuted, fontFamily: font.mono },
   section: { fontSize: 11, fontWeight: "600", color: color.inkSection, letterSpacing: 0.8, paddingTop: 8 },
+  sectionNote: { fontSize: 11, lineHeight: 15, color: color.inkMuted },
   mono: { fontFamily: font.mono, fontSize: 12, lineHeight: 17, color: color.inkSecondary },
   prose: { fontSize: 13, lineHeight: 19, color: color.ink },
   parts: { gap: 8 },
@@ -168,4 +287,5 @@ const styles = StyleSheet.create({
   preview: { alignSelf: "stretch", height: 220, borderRadius: 10, backgroundColor: color.fill },
   open: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", paddingVertical: 2 },
   openText: { color: color.accent, fontSize: 12, fontWeight: "600" },
+  actions: { flexDirection: "row", alignItems: "center", gap: 16, flexWrap: "wrap" },
 })

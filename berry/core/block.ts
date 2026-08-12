@@ -103,10 +103,11 @@ export class Block {
   private constructor(id: BlockId, input: BlockInput) {
     this.id = id
     this.type = input.type
-    // §4.6: the payload is immutable in fact, not by convention — a later
-    // mutation would silently diverge from the already-minted id.
+    // §4.6: the hashed fields are immutable in fact, not by convention —
+    // a later mutation of the payload OR of provenance.data would
+    // silently diverge from the already-minted id, so both freeze.
     this.payload = deepFreeze(input.payload)
-    this.provenance = input.provenance
+    this.provenance = deepFreeze(input.provenance)
     this.parents = Object.freeze([...input.parents])
     Object.freeze(this)
   }

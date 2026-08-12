@@ -5,6 +5,7 @@ import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 import { BerryApi } from "./api"
 import { DomMedia, type GalleryEntry } from "./attachments"
 import { BlockPane } from "./block-pane"
+import { ExportTray } from "./export-tray"
 import { CHIP_ICON } from "./chip"
 import { DocView } from "./doc-view"
 import { faceHistoryOf, type FaceFact } from "./feed"
@@ -184,6 +185,9 @@ export const AuxDock = ({
   onOpenBeside,
   onOpenName,
   onOpenBlock,
+  exportRoots,
+  onToggleExport,
+  onClearExport,
 }: {
   serverUrl: string
   panes: readonly Pane[]
@@ -198,6 +202,12 @@ export const AuxDock = ({
   /** The record's master–detail: a block's parents and part references
    * open their own inspectors beside. */
   onOpenBlock: (block: string) => void
+  /** §10.6: the export tray — roots gathered across inspectors for one
+   * multi-root bundle; state lives above the dock so a dock toggle
+   * never drops the gathering. */
+  exportRoots: readonly string[]
+  onToggleExport: (block: string) => void
+  onClearExport: () => void
 }) => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   // §14.10: a refused act is stated, never swallowed.
@@ -270,7 +280,7 @@ export const AuxDock = ({
           onOpenName={onOpenName}
         />
       ) : pane.kind === "block" ? (
-        <BlockPane serverUrl={serverUrl} block={pane.block} onOpenBlock={onOpenBlock} />
+        <BlockPane serverUrl={serverUrl} block={pane.block} onOpenBlock={onOpenBlock} exportRoots={exportRoots} onToggleExport={onToggleExport} />
       ) : pane.kind === "name" ? (
         (() => {
           const face = screens.find((screen) => screen.head === pane.head && screen.key === pane.key)
@@ -322,6 +332,8 @@ export const AuxDock = ({
       ) : (
         <FilePaneBody head={pane.head} entry={pane.entry} onAct={act} raw={modeOf(activeId) === "raw"} onRaw={(next) => setMode(activeId, next ? "raw" : "live")} />
       )}
+
+      <ExportTray api={api} roots={exportRoots} onRemove={onToggleExport} onClear={onClearExport} />
     </View>
   )
 }

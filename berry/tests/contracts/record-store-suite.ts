@@ -168,6 +168,41 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       assert.equal(at.head(headNameFrom("main"))?.tip, next.id)
     }))
 
+  test(`${adapter}: §4.1 the line never severs — an advance whose tip does not first-parent-chain to the expected tip refuses`, () =>
+    withRig(async ({ records }) => {
+      // Every fold (§8.4 store, §6.7 last word, §9.4 window, §5.7 result
+      // claim) walks the first-parent chain; before this gate a producer
+      // bug could sever the line silently and every derived reading
+      // would truncate without a fault.
+      const root = user("line")
+      const stray = user("off-line") // committed, but no chain to root
+      await records.commit({ blocks: [root, stray], headChanges: [createHead("main", root.id)] })
+      const severed: HeadChange = {
+        name: headNameFrom("main"),
+        expect: { tip: root.id, epoch: 0 },
+        tip: stray.id,
+        epoch: 1,
+        status: "open",
+        dequeued: 0,
+        enqueued: [],
+      }
+      await assert.rejects(
+        records.commit({ blocks: [], headChanges: [severed] }),
+        (e: unknown) => isFault(e) && e.fault.code === "head_advance_disconnected",
+      )
+      // the lawful shape passes: a multi-block segment chaining to the tip
+      const a = user("a", [root.id])
+      const b = user("b", [a.id])
+      await records.commit({
+        blocks: [a, b],
+        headChanges: [
+          { name: headNameFrom("main"), expect: { tip: root.id, epoch: 0 }, tip: b.id, epoch: 1, status: "open", dequeued: 0, enqueued: [] },
+        ],
+      })
+      const at = await records.snapshot()
+      assert.equal(at.head(headNameFrom("main"))?.tip, b.id)
+    }))
+
   test(`${adapter}: §6.6 head names are never reused, even after close`, () =>
     withRig(async ({ records }) => {
       const root = user("reuse")

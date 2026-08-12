@@ -63,6 +63,11 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
     if (record.event === "stdout" || record.event === "stderr") {
       if (record.part.kind === "block") push(record.part.block)
     }
+    // §4.7/§11.13: the revival's program pin — exposed, so the closure
+    // of a revival carries its program LOCALLY; before this, the claim
+    // "a chain of revivals stays self-sufficient" held only transitively
+    // through the anchor chain, and every other pin has a local guarantee.
+    if (record.event === "revived") push(record.program)
     return out
   }
   if (type === BLOB_TYPE) return out

@@ -289,7 +289,12 @@ raw bundle bytes — POST them to the peer's `/closure` door with the
 signature value as JSON in the `x-berry-signature` header. Sign the
 SAME id you send as the root: one letter, one seal. A 200 answers the
 receipt — the evidence block's id on the far machine; any refusal
-names its fault and the mending act. The peer's address is content —
+names its fault and the mending act. The call's result states the
+measure of what left — `payload.closure: { blocks, blobs, bytes }`
+(on a process exit, inside the fault's detail). Read it: a letter is
+a few blocks, and one measuring thousands means you rooted at a
+block of your own line — its closure is your entire history; build
+the letter as content and send that root instead. The peer's address is content —
 keep your address book as store entries or take it from the user's
 words.
 

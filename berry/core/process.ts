@@ -1,6 +1,8 @@
 import type { JsonValue } from "./json.ts"
 import { isJsonObject } from "./json.ts"
 import { fault } from "./fault.ts"
+import type { BlockId } from "./codec.ts"
+import { blockIdFromText } from "./codec.ts"
 import type { ProcessId } from "./names.ts"
 import { processIdFrom } from "./names.ts"
 import type { MessagePart } from "./message.ts"
@@ -13,15 +15,18 @@ import { decodeMessagePart } from "./message.ts"
  * termination; `suspended` is the terminal a LIVE session receives at
  * machine shutdown — a deliberate pause, not a death — and `revived`
  * names its continuation: the successor ProcessId derives from the
- * revival block's own id, and the record carries the program pin and
- * args so a chain of revivals stays self-sufficient (§11.13).
+ * revival block's own id, and the record carries the program PIN — a
+ * typed BlockId the codec exposes (§4.7), so the pin is a direct
+ * parent and a revival's closure carries its program LOCALLY, never
+ * only through the anchor chain — plus args, so a chain of revivals
+ * stays self-sufficient (§11.13).
  */
 export type ProcessRecord =
   | Readonly<{ process: ProcessId; event: "stdout" | "stderr"; part: MessagePart; path?: string }>
   | Readonly<{ process: ProcessId; event: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ process: ProcessId; event: "lost" }>
   | Readonly<{ process: ProcessId; event: "suspended" }>
-  | Readonly<{ process: ProcessId; event: "revived"; program: string; args: readonly string[] }>
+  | Readonly<{ process: ProcessId; event: "revived"; program: BlockId; args: readonly string[] }>
 
 export const decodeProcessRecord = (payload: JsonValue): ProcessRecord => {
   if (!isJsonObject(payload)) {
@@ -54,9 +59,12 @@ export const decodeProcessRecord = (payload: JsonValue): ProcessRecord => {
     return { process, event: "suspended" }
   }
   if (event === "revived" && keys.join(",") === "args,event,process,program") {
-    const program = payload["program"]
     const args = payload["args"]
-    if (typeof program === "string" && Array.isArray(args) && args.every((a) => typeof a === "string")) {
+    if (Array.isArray(args) && args.every((a) => typeof a === "string")) {
+      // §4.7: the program is a typed pin — the codec exposes it, so
+      // admission requires it among the parents and a revival's closure
+      // carries its program locally.
+      const program = blockIdFromText(typeof payload["program"] === "string" ? payload["program"] : "")
       return { process, event: "revived", program, args: args as readonly string[] }
     }
   }

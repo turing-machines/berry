@@ -3,9 +3,9 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, BlockEnvelopeView, GraphPage, HeadsPage, JsonValue, RecordPage, SendInput, StorePage, UploadAnswer } from "../../server/wire"
+import type { Activity, BlockEnvelopeView, ClosureMeasure, GraphPage, HeadsPage, JsonValue, RecordPage, SendInput, StandingPage, StorePage, UploadAnswer } from "../../server/wire"
 import { isObject } from "../../server/wire"
-export type { Activity, ActivityState, BlockEnvelopeView, BlockView, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
+export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, StoreEntryView, StorePage, UploadAnswer } from "../../server/wire"
 export { isObject } from "../../server/wire"
 
 /** §14.10: a refusal teaches — surface the fault's own code and mend,
@@ -55,6 +55,13 @@ export class BerryApi {
   /** GET /block — one stored envelope, parents included. */
   block(id: string): Promise<BlockEnvelopeView> {
     return this.json(`/block?block=${encodeURIComponent(id)}`)
+  }
+
+  /** §8.4: the block's standing roles across heads — which keys name it
+   * and which standing tools it bodies; the exporter's root-choosing
+   * fact (the descriptor above a body is the whole tool, §5.6). */
+  standing(id: string): Promise<StandingPage> {
+    return this.json(`/standing?block=${encodeURIComponent(id)}`)
   }
 
   /** §10.6: the record surface — the whole graph newest first, paged
@@ -151,5 +158,12 @@ export class BerryApi {
   /** §10.6/§5.6: byte egress — a closure bundle addressed by its roots. */
   closureUrl(roots: readonly string[]): string {
     return `${this.serverUrl}/closure?${roots.map((root) => `root=${encodeURIComponent(root)}`).join("&")}`
+  }
+
+  /** §10.6: the export's gauge — what the bundle for these roots would
+   * weigh, stated before any byte leaves. The glass shows the measure
+   * first; the download is the second gesture. */
+  closureMeasure(roots: readonly string[]): Promise<ClosureMeasure> {
+    return this.json(`/closure?${roots.map((root) => `root=${encodeURIComponent(root)}`).join("&")}&measure`)
   }
 }

@@ -155,6 +155,20 @@ export default function App() {
     for (const screen of fresh) openBeside({ kind: "name", head: screen.head, key: screen.key })
   }, [index.heads, index.screens, openBeside])
 
+  // §10.6: the export tray's gathered roots — a selection, pure glass
+  // state above the dock (a dock toggle never drops the gathering); it
+  // references blocks of THIS line, so a reset machine clears it with
+  // everything else that names the dead line.
+  const [exportRoots, setExportRoots] = useState<readonly string[]>([])
+  useEffect(() => {
+    setExportRoots([])
+  }, [index.line])
+  const toggleExportRoot = useCallback(
+    (block: string) => setExportRoots((prior) => (prior.includes(block) ? prior.filter((held) => held !== block) : [...prior, block])),
+    [],
+  )
+  const clearExportRoots = useCallback(() => setExportRoots([]), [])
+
   /** A head chip's toggle: standing beside → take it down; else open beside. */
   const toggleHead = useCallback(
     (head: string) => {
@@ -213,6 +227,7 @@ export default function App() {
     <Navigator
       heads={index.heads}
       screens={index.screens}
+      stores={index.stores}
       busyHeads={index.busyHeads}
       center={ui.center}
       view={ui.view}
@@ -223,6 +238,10 @@ export default function App() {
       onSelectHead={selectHead}
       onOpenHeadBeside={toggleHead}
       onOpenScreen={openScreen}
+      onOpenStoreBlock={(block) => {
+        openBlock(block)
+        if (narrow) setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: false } }))
+      }}
     />
   )
   const auxPane = (
@@ -241,6 +260,9 @@ export default function App() {
       onOpenBeside={openFileBeside}
       onOpenName={openName}
       onOpenBlock={openBlock}
+      exportRoots={exportRoots}
+      onToggleExport={toggleExportRoot}
+      onClearExport={clearExportRoots}
     />
   )
 

@@ -119,7 +119,7 @@ export class StoreModel implements RecordSnapshot {
         throw fault("commit_head_repeated", { head: change.name }) // §5.2
       }
       headsThisCommit.add(change.name)
-      heads.set(change.name, this.applyHeadChange(change, blocks, heads))
+      heads.set(change.name, this.applyHeadChange(change, blocks, heads, commit.blocks.length))
     }
 
     return new StoreModel(blocks, heads)
@@ -215,10 +215,36 @@ export class StoreModel implements RecordSnapshot {
     throw fault("tool_result_call_unreachable", { block: block.id, call: result.call })
   }
 
+  /**
+   * §4.1 at the gate: an advance's new tip must reach the expected tip
+   * along first parents. Every fold — the store (§8.4), the last word
+   * (§6.7), the window boundary (§9.4), the result claim (§5.7) — walks
+   * this chain; producers construct it correctly, and the gate makes a
+   * severed line unrepresentable instead of silently truncating every
+   * derived reading forever. The walk is bounded by the commit's own
+   * block count: a lawful advance's segment consists of this commit's
+   * blocks (identical re-minted links count toward the same budget), so
+   * the check is O(commit), never O(line).
+   */
+  private checkAdvanceChain(
+    change: HeadChange,
+    expected: BlockId,
+    blocks: ReadonlyMap<string, Block>,
+    budget: number,
+  ): void {
+    let cursor: BlockId | undefined = change.tip
+    for (let hops = 0; cursor !== undefined && hops <= budget; hops += 1) {
+      if (cursor === expected) return
+      cursor = blocks.get(cursor)?.parents[0]
+    }
+    throw fault("head_advance_disconnected", { head: change.name, tip: change.tip, expected })
+  }
+
   private applyHeadChange(
     change: HeadChange,
     blocks: ReadonlyMap<string, Block>,
     heads: ReadonlyMap<string, HeadState>,
+    commitBlocks: number,
   ): HeadState {
     if (!isLawfulEpoch(change.epoch)) throw fault("head_epoch_invalid", { epoch: change.epoch }) // §6.2
     if (!blocks.has(change.tip)) throw fault("head_tip_unknown", { head: change.name, tip: change.tip })
@@ -250,6 +276,7 @@ export class StoreModel implements RecordSnapshot {
     if (change.dequeued < 0 || change.dequeued > current.inputQueue.length) {
       throw fault("head_dequeue_invalid", { head: change.name, dequeued: change.dequeued })
     }
+    this.checkAdvanceChain(change, change.expect.tip, blocks, commitBlocks) // §4.1: the line never severs
     return Object.freeze({
       name: change.name,
       tip: change.tip,

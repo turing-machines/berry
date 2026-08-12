@@ -5,7 +5,7 @@ import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlobId, BlockId, Bytes } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
 import { isFault } from "../../core/fault.ts"
-import { encodeBundle, decodeBundle } from "../../core/bundle.ts"
+import { encodeBundle, decodeBundle, measureBundle } from "../../core/bundle.ts"
 
 const utf8 = new TextEncoder()
 const provenance = { kind: "machine", data: null }
@@ -90,6 +90,31 @@ test("§5.6 a hole or a reorder is not a smaller bundle", async () => {
   const rebuild = (edited: readonly string[]): Bytes => utf8.encode(edited.join("\n") + "\n\n" + blobRegion)
   assert.throws(() => decodeBundle(rebuild([lines[0]!, lines[1]!, lines[3]!])), undecodable) // dY removed: root's parent has a hole
   assert.throws(() => decodeBundle(rebuild([lines[3]!, lines[1]!, lines[2]!, lines[0]!])), undecodable) // root first: order broken
+})
+
+test("§5.6/§10.14 the export's gauge: the measure states exactly what the encoder emits, without reading a blob byte", async () => {
+  const bytes = await encodeBundle(read, blobBytes, [root.id])
+  const measured = measureBundle(read, [root.id])
+  assert.equal(measured.bytes, bytes.byteLength) // one plan — the gauge and the download cannot disagree
+  assert.equal(measured.blocks, 4)
+  assert.equal(measured.blobs, 2) // distinct blobs, not descriptors
+  // the gauge is cheap by construction: a closure whose blob bytes are
+  // absent still measures, while the encoder faults on the same store
+  assert.deepEqual(measureBundle(read, [root.id]), measured)
+  await assert.rejects(
+    () => encodeBundle(read, async () => undefined, [root.id]),
+    (e: unknown) => isFault(e) && e.fault.code === "blob_bytes_missing",
+  )
+  // the measure walks the same closure law: an unknown root is no
+  // smaller measure, and an empty root list carries nothing
+  assert.throws(
+    () => measureBundle(() => undefined, [root.id]),
+    (e: unknown) => isFault(e) && e.fault.code === "block_unknown",
+  )
+  assert.throws(
+    () => measureBundle(read, []),
+    (e: unknown) => isFault(e) && e.fault.code === "bundle_empty",
+  )
 })
 
 test("§5.6 a bundle exists to carry a closure: empty is refused on both sides", async () => {

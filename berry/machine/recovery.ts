@@ -316,9 +316,12 @@ const revive = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState
   } else return
   const revival = Block.create({
     type: PROCESS_TYPE,
+    // §4.7: the program pin rides as a parent — the codec exposes it,
+    // so a revival's closure carries its program locally (§11.13
+    // self-sufficiency is a graph fact, never an ancestry accident).
     payload: { process: id, event: "revived", program, args: [...args] },
     provenance: machineProvenance("revival"),
-    parents: [anchor.id],
+    parents: [anchor.id, program],
   })
   // The record lands with its enqueue BEFORE the launch: the successor's
   // ProcessId derives from this block, so its own records need the

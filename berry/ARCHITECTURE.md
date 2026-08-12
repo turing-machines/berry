@@ -75,9 +75,12 @@ type JsonValue =
    one object-key order — keys sort by Unicode code point, equivalently
    UTF-8 byte order; host iteration never affects an ID. Its version
    bounds the maximum encoded block size and the maximum nesting depth —
-   larger payloads are blobs. There is no second serializer. The hash
-   primitive — sha256 through the host crypto — is Core's sole
-   permitted host import.
+   larger payloads are blobs. There is no second serializer. The
+   cryptographic primitives — sha256 for identity, and the Ed25519
+   sign/verify behind the §15 seal — through the host crypto are
+   Core's sole permitted host imports; both are deterministic
+   functions of their inputs. Key generation and randomness stay
+   composition's (§19.3) — Core never mints a secret.
 4. `Block.id` is computed by the one Block constructor — a verified
    derived value, never caller-supplied.
 5. All name types are opaque; conversion happens only in validating
@@ -157,6 +160,9 @@ type ProcessRecord =
   | Readonly<{ process: ProcessId; event: "exit"
                code: number | null; signal: string | null }>
   | Readonly<{ process: ProcessId; event: "lost" }>
+  | Readonly<{ process: ProcessId; event: "suspended" }>
+  | Readonly<{ process: ProcessId; event: "revived"
+               program: BlockId; args: readonly string[] }>
 ```
 
 1. Initial BlockTypes: `message`, `blob`, `process`. The set is open;
@@ -198,7 +204,12 @@ type ProcessRecord =
    tip at `parents[0]`; a `process` block has its launching `tool_call`
    there.
 2. `parents[1..]` are operation-required attachments in contract order,
-   then payload-codec-ordered references.
+   then payload-codec-ordered references. That order is DETERMINISTIC
+   because it enters the id — two producers of one fact must mint one
+   block — and it carries no reading: no fold or projection consumes
+   relative order past `parents[0]` today, and a consumer that needs
+   one must state its law here first, because an order relied upon
+   without a law is drift bait.
 3. Ordered parents are distinct; the constructor skips exact duplicate
    IDs only — no reachability search, no transitive minimization, and
    admission validates but never rewrites the list.
@@ -211,8 +222,11 @@ type ProcessRecord =
 6. Stored blocks and blobs are immutable.
 7. Every typed BlockId a known payload codec exposes —
    `MessagePart.block`, `ToolResult.call`, non-null `ToolCall.targets`
-   values, `StoreRecord.block`, a signature value's `over` (§15) — is a
-   direct parent unless that ID is already present.
+   values, `StoreRecord.block`, a signature value's `over` (§15), a
+   revived process record's `program` (§11.13) — is a direct parent
+   unless that ID is already present. Every pin's reachability
+   guarantee is LOCAL — exposure or a §5.7 gate rule — never an
+   ancestry accident a recomposition could sever.
 8. A merge is a Head advance whose block carries another trajectory's
    tip as an additional parent; that tip commits to its whole fragment
    through its own parents, and the other head is unchanged. Content
@@ -273,7 +287,10 @@ interface BlobStore {
    appends `enqueued`; the store applies it whole or fails the commit,
    and transition legality stays the Head aggregate's (§6.1).
 3. A repeated BlockId or BlobId is accepted only for identical canonical
-   bytes; a mismatch is a collision fault; re-admission is idempotent
+   bytes — through the one verifying constructor a mismatched repeat is
+   UNREPRESENTABLE rather than checked (every admitted id is a
+   recomputation, §2.2, so presenting two contents under one id needs a
+   hash collision, not a bug); re-admission is idempotent
    and creates no second occurrence; stores retain and return no mutable
    aliases. Reads re-decide identity: bytes that no longer hash to the
    requested id are a storage fault — distinct from missing, never
@@ -1039,11 +1056,24 @@ map faults to statuses. The door list is law, not accretion.
    without a server; `GET /store` serves one Head's folded StoreView —
    identities in canonical key order, the machine's one fold (§8.4),
    so no surface ever re-folds the chain and two folds can never
-   disagree; `GET /graph` serves the WHOLE committed record as pages
+   disagree; `GET /standing` answers one block's standing roles across
+   heads — the entries that name it and the standing tools whose
+   descriptor's body it is — the exporter's root-choosing fact (§5.6:
+   the descriptor above a body is the whole tool; a live export once
+   gathered the bodies and the contracts stayed home), derived from
+   the same fold, never stored; `GET /graph` serves the WHOLE committed record as pages
    of block envelopes newest-first — append-only (§5.11) makes the
    commit index a stable cursor, so the record surface reads one door
    and never re-walks parents to enumerate history; `GET /closure`
-   serves a bundle (§5.6); `GET /heads` lists HeadStates and names the record
+   serves a bundle (§5.6), and `?measure` answers the export's gauge
+   instead of the bytes — block count, distinct blobs, exact byte size,
+   derived from the same plan the encoder walks so the gauge and the
+   download can never disagree (§10.14: every gauge names its measure);
+   the gauge exists because the cost of a root must stand STATED before
+   anything leaves: a root on a trajectory line measures the whole line
+   (§5.6 — a tip's closure is the line's whole history), the number
+   says so, and no door forbids the export — a stated fact, never a
+   policy; `GET /heads` lists HeadStates and names the record
    line (§5.13) — the identity a surface scopes its glass-local
    memory to; `GET /activity`
    answers one Head's register; `GET /processes` answers one Head's
@@ -1646,7 +1676,15 @@ type ToolEntry =
     author's declaration, never sniffing; the declaration is explicit
     intent, so a payload naming no block refuses toward the pointer —
     a literal can never be a closure, and a silent degrade would feed
-    a peer garbage.
+    a peer garbage. What the pipe carried is a stated fact: a call
+    under the closure form settles with the §5.6 measure of the bundle
+    that left — block count and exact byte size — in the ok result's
+    `payload.closure`, and a process exit restates it inside the
+    fault's detail (the failed-result shape is closed, §14.9, and the
+    refusal is exactly where the sender must read the cost of its
+    root: a letter measuring the sender's whole line means it rooted
+    at its tip, §5.6). The gauge wears the same numbers as the closure
+    door's `?measure` — one plan, one measure, no second arithmetic.
     A program is graph-blind, so the machine's address vocabulary ends
     at its input document — the ONE insertion seam: an input string
     field that is exactly a bare `sha256:<64 hex>` digest,

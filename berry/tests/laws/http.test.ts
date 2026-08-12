@@ -90,7 +90,10 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`)
     assert.equal(served.status, 200)
-    assert.equal(served.headers.get("content-type"), "text/html") // §11.7: the declared type, never sniffed
+    // §11.7/§10.6: the declared type, never sniffed — and a textual type
+    // leaves the door with its charset STATED (the machine's byte plane
+    // is UTF-8; a bare text/* once rendered a UTF-8 prompt as mojibake).
+    assert.equal(served.headers.get("content-type"), "text/html; charset=utf-8")
     assert.ok((served.headers.get("cache-control") ?? "").includes("immutable")) // the address is the content hash
     // §12.5: no screen-only wall — a page reaches the world exactly as
     // a program does; containment, when a composition needs it, lives
@@ -111,6 +114,28 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
 
     const notBlob = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${"sha256:" + "1".repeat(64)}`)
     assert.equal(notBlob.status, 404) // an unknown address is named, never guessed
+
+    // §10.6: the one served-content-type decider — a binary type passes
+    // untouched, and a descriptor that declares its own charset keeps
+    // its word; the door adds the missing fact, never rewrites a stated one.
+    const png = Block.create({
+      type: BLOB_TYPE,
+      payload: { blob: await blobs.put(new Uint8Array([1, 2, 3])), mediaType: "image/png", size: 3 },
+      provenance: { kind: "machine", data: null },
+      parents: [],
+    })
+    const worded = new TextEncoder().encode("slova v koi8")
+    const declared = Block.create({
+      type: BLOB_TYPE,
+      payload: { blob: await blobs.put(worded), mediaType: "text/plain; charset=koi8-r", size: worded.byteLength },
+      provenance: { kind: "machine", data: null },
+      parents: [],
+    })
+    await records.commit({ blocks: [png, declared], headChanges: [] })
+    const binary = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${png.id}`)
+    assert.equal(binary.headers.get("content-type"), "image/png")
+    const kept = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${declared.id}`)
+    assert.equal(kept.headers.get("content-type"), "text/plain; charset=koi8-r")
   } finally {
     await http.close()
   }
@@ -654,6 +679,54 @@ test("§8.4 GET /store serves the head's folded view — identities in canonical
   }
 })
 
+test("§10.6/§8.4 GET /standing answers a block's roles: named by keys, body of standing tools — the exporter's root-choosing fact", async () => {
+  // The live class: an export gathered the BODIES (a prompt, a program)
+  // and the tool contracts stayed home; nothing on the glass stated
+  // that the descriptor above a body is the whole tool (§5.6).
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const raw = new TextEncoder().encode("print('calc')")
+  const blob = await blobs.put(raw)
+  const body = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob, mediaType: "text/x-python", size: raw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const descriptor = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "json", value: { description: "a calculator", body: body.id } }] },
+    provenance: { kind: "machine", data: null },
+    parents: [body.id],
+  })
+  const pair = machineStorePair(
+    descriptor.id,
+    "test",
+    { key: "tools/calc", value: descriptor.id },
+    { block: descriptor.id },
+    { key: "tools/calc", block: descriptor.id },
+  )
+  await records.commit({ blocks: [body, descriptor, pair.call, pair.result], headChanges: [Head.create(main, pair.tip)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const ofBody = (await (await fetch(`http://127.0.0.1:${http.port}/standing?block=${body.id}`)).json()) as JsonValue
+    assert.ok(isJsonObject(ofBody))
+    assert.deepEqual(ofBody["roles"], [{ head: "main", key: "tools/calc", role: "body", descriptor: descriptor.id }])
+    const ofDescriptor = (await (await fetch(`http://127.0.0.1:${http.port}/standing?block=${descriptor.id}`)).json()) as JsonValue
+    assert.ok(isJsonObject(ofDescriptor))
+    assert.deepEqual(ofDescriptor["roles"], [{ head: "main", key: "tools/calc", role: "named" }])
+    // a committed block nothing names stands with zero roles — a fact, not a fault
+    const loose = (await (await fetch(`http://127.0.0.1:${http.port}/standing?block=${pair.call.id}`)).json()) as JsonValue
+    assert.ok(isJsonObject(loose))
+    assert.deepEqual(loose["roles"], [])
+    const unknown = await fetch(`http://127.0.0.1:${http.port}/standing?block=${"sha256:" + "4".repeat(64)}`)
+    assert.equal(unknown.status, 404)
+  } finally {
+    await http.close()
+  }
+})
+
 test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the chosen root's closure, and only it", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
@@ -684,7 +757,8 @@ test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the
     const served = await fetch(`http://127.0.0.1:${http.port}/closure?root=${tool.id}`)
     assert.equal(served.status, 200)
     assert.equal(served.headers.get("content-type"), "application/octet-stream")
-    const bundle = decodeBundle(new Uint8Array(await served.arrayBuffer()))
+    const raw2 = new Uint8Array(await served.arrayBuffer())
+    const bundle = decodeBundle(raw2)
     assert.deepEqual(
       bundle.blocks.map((b) => b.id),
       [descriptor.id, tool.id], // parents first; the private block never leaves
@@ -692,8 +766,21 @@ test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the
     assert.deepEqual(bundle.blobs.map((e) => e.blob), [blob])
     assert.deepEqual(bundle.blobs[0]?.bytes, raw)
 
+    // §10.14: the export's gauge — `?measure` answers what the download
+    // weighs, stated before any byte leaves, from the same plan.
+    const measured = await fetch(`http://127.0.0.1:${http.port}/closure?root=${tool.id}&measure`)
+    assert.equal(measured.status, 200)
+    const gauge = (await measured.json()) as { roots: string[]; blocks: number; blobs: number; bytes: number }
+    assert.deepEqual(gauge.roots, [tool.id])
+    assert.equal(gauge.blocks, 2)
+    assert.equal(gauge.blobs, 1)
+    assert.equal(gauge.bytes, raw2.byteLength) // the gauge and the download cannot disagree
+
     const unknown = await fetch(`http://127.0.0.1:${http.port}/closure?root=${"sha256:" + "3".repeat(64)}`)
     assert.equal(unknown.status, 404) // a hole is named, never a smaller bundle
+
+    const unknownMeasure = await fetch(`http://127.0.0.1:${http.port}/closure?root=${"sha256:" + "3".repeat(64)}&measure`)
+    assert.equal(unknownMeasure.status, 404) // the gauge walks the same closure law
 
     const unaddressed = await fetch(`http://127.0.0.1:${http.port}/closure`)
     assert.equal(unaddressed.status, 400)

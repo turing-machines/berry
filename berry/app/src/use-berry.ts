@@ -201,5 +201,8 @@ export const useBerry = (serverUrl: string, head = "main") => {
     screenUrl: useCallback((block: string) => api.screenUrl(block), [api]),
     screenSourceUrl: useCallback((block: string) => api.screenSourceUrl(block), [api]),
     closureUrl: useCallback((roots: readonly string[]) => api.closureUrl(roots), [api]),
+    // §10.6: the export's gauge — the measure the glass states before
+    // any download starts, so the cost of a root is never a surprise.
+    closureMeasure: useCallback((roots: readonly string[]) => api.closureMeasure(roots), [api]),
   }
 }

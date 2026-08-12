@@ -90,6 +90,17 @@ export type HeadsPage = Readonly<{ line: string; heads: readonly HeadEntry[] }>
 export type StoreEntryView = Readonly<{ key: string; block: string }>
 export type StorePage = Readonly<{ head: string; entries: readonly StoreEntryView[] }>
 
+/** GET /standing?block= — the block's standing roles across heads
+ * (§8.4): every store entry that NAMES it, and every standing tool
+ * whose descriptor's body it is. The fact an exporter reads at the
+ * moment of choosing a root: the descriptor above a body is the whole
+ * tool (§5.6) — a live export once carried the bodies and left the
+ * contracts home. */
+export type StandingRole =
+  | Readonly<{ head: string; key: string; role: "named" }>
+  | Readonly<{ head: string; key: string; role: "body"; descriptor: string }>
+export type StandingPage = Readonly<{ block: string; roles: readonly StandingRole[] }>
+
 /** GET /processes — the head's LIVE processes (§10.9): the same one
  * registry lookup that feeds the PROCESSES region, so a page drawing
  * the machine sees what the model sees. Identities only; the launch
@@ -172,3 +183,9 @@ export type ClosureAnswer = Readonly<{
   roots: readonly string[]
   delivered?: Readonly<{ head: string; block: string }>
 }>
+
+/** GET /closure?measure — the export's gauge (§10.6): what the bundle
+ * for these roots would weigh, stated before any byte leaves. The
+ * numbers are the teaching: a root on a trajectory line measures the
+ * whole line. */
+export type ClosureMeasure = Readonly<{ roots: readonly string[]; blocks: number; blobs: number; bytes: number }>

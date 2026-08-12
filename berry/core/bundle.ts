@@ -47,27 +47,66 @@ const blobPlan = (blocks: readonly Block[]): readonly Readonly<{ blob: BlobId; s
 
 const lineOf = (block: Block): string => CODEC.text(blockEnvelope(block))
 
+/** The one plan both the encoder and the measure read: the closure, its
+ * encoded block lines, the blob region and the total byte size — so the
+ * measure and the emitted bundle can never disagree. Blob sizes come
+ * from the descriptors (§3.7: the descriptor claims, the bytes decide —
+ * and decide the same), so planning reads no blob bytes. */
+type BundlePlan = Readonly<{
+  blocks: readonly Block[]
+  lines: readonly Bytes[]
+  blobs: readonly Readonly<{ blob: BlobId; size: number }>[]
+  bytes: number
+}>
+
+const planBundle = (read: (id: BlockId) => Block | undefined, roots: readonly BlockId[]): BundlePlan => {
+  const blocks = closureOf(read, roots)
+  if (blocks.length === 0) {
+    throw fault("bundle_empty", { expected: "at least one root", mend: "a bundle exists to carry a closure" })
+  }
+  const lines = blocks.map((block) => utf8.encode(lineOf(block) + "\n"))
+  const blobs = blobPlan(blocks)
+  const bytes = lines.reduce((total, line) => total + line.byteLength, 1) + blobs.reduce((total, entry) => total + entry.size, 0)
+  return { blocks, lines, blobs, bytes }
+}
+
+/** The gauge of an export (§5.6): what encodeBundle would emit for these
+ * roots, stated without emitting it — block count, distinct blobs, exact
+ * byte size. Cheap by construction: no blob bytes are read, so a closure
+ * whose blob bytes are elsewhere still measures. The measure is the
+ * teaching: a root on a trajectory line measures the whole line, and the
+ * number says so before anything leaves. */
+export type BundleMeasure = Readonly<{ blocks: number; blobs: number; bytes: number }>
+
+export const measureBundle = (read: (id: BlockId) => Block | undefined, roots: readonly BlockId[]): BundleMeasure => {
+  const plan = planBundle(read, roots)
+  return { blocks: plan.blocks.length, blobs: plan.blobs.length, bytes: plan.bytes }
+}
+
 export const encodeBundle = async (
   read: (id: BlockId) => Block | undefined,
   blobBytes: (id: BlobId) => Promise<Bytes | undefined>,
   roots: readonly BlockId[],
 ): Promise<Bytes> => {
-  const blocks = closureOf(read, roots)
-  if (blocks.length === 0) {
-    throw fault("bundle_empty", { expected: "at least one root", mend: "a bundle exists to carry a closure" })
+  const plan = planBundle(read, roots)
+  const out = new Uint8Array(plan.bytes)
+  let offset = 0
+  for (const line of plan.lines) {
+    out.set(line, offset)
+    offset += line.byteLength
   }
-  const parts: Bytes[] = blocks.map((block) => utf8.encode(lineOf(block) + "\n"))
-  parts.push(utf8.encode("\n"))
-  for (const entry of blobPlan(blocks)) {
+  out[offset] = NEWLINE
+  offset += 1
+  for (const entry of plan.blobs) {
     const bytes = await blobBytes(entry.blob)
     if (bytes === undefined) throw fault("blob_bytes_missing", { blob: entry.blob })
-    parts.push(bytes)
-  }
-  const out = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0))
-  let offset = 0
-  for (const part of parts) {
-    out.set(part, offset)
-    offset += part.byteLength
+    if (bytes.byteLength !== entry.size) {
+      // §3.7: the descriptor claims, the bytes decide — a store answering
+      // different bytes than the descriptor sized is undecodable framing.
+      throw fault("bundle_undecodable", { expected: `${entry.size} bytes for ${entry.blob}`, observed: bytes.byteLength })
+    }
+    out.set(bytes, offset)
+    offset += bytes.byteLength
   }
   return out
 }

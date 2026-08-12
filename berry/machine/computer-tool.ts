@@ -4,7 +4,8 @@ import type { Fault } from "../core/fault.ts"
 import { asFault, fault } from "../core/fault.ts"
 import type { BlockId, Bytes } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
-import { encodeBundle } from "../core/bundle.ts"
+import type { BundleMeasure } from "../core/bundle.ts"
+import { encodeBundle, measureBundle } from "../core/bundle.ts"
 import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -43,6 +44,20 @@ export type ComputerToolDeps = Readonly<{
  * block last), so evidence never vanishes. */
 type Collected = Readonly<{ parts: readonly JsonValue[]; parents: readonly BlockId[] }>
 
+/** §14.13: what the stdin payload actually carried — under the closure
+ * form, the §5.6 measure of the bundle that left through the pipe. On
+ * success it rides the result's extension; on a process exit it rides
+ * the fault's detail (§14.10 — the refusal is where the teaching
+ * matters most: a letter measuring the sender's whole line means the
+ * sender rooted at its tip). The failed-result shape is closed (§14.9),
+ * so the fault detail is the fact's one lawful seat there. */
+type PayloadFact = Readonly<{ payload?: Readonly<{ closure: BundleMeasure }> }>
+
+/** §14.13: the insertions the machine performed on the input document —
+ * the ack's WORLD: which text actually reached the program. Rides ok
+ * results; a process exit restates it inside the fault detail. */
+type InsertionFact = Readonly<{ materialized?: Readonly<{ [field: string]: MaterializedInsertion }> }>
+
 /** §11.11: a framed success — `files` pairs every path with its block;
  * `tree` carries the one minted manifest, its id the one address. A tree
  * without its manifest block is unrepresentable. */
@@ -55,7 +70,7 @@ export type Framed =
  * fault (§14.9) — so a failed, cancelled or detached call can only keep
  * the loose parts (§11.11). */
 export type ComputerToolOutcome =
-  | (Collected & Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }>; framed?: Framed }>)
+  | (Collected & PayloadFact & InsertionFact & Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }>; framed?: Framed }>)
   | (Collected & Readonly<{ status: "fault" | "cancelled" | "indeterminate"; fault: Fault }>)
 
 /** §11.7: the launch boundary read charitably from the descriptor —
@@ -82,6 +97,15 @@ const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary =
 const utf8Strict = new TextDecoder("utf-8", { fatal: true })
 const utf8 = new TextEncoder()
 
+/** §14.13: one insertion the machine performed on the input document,
+ * stated as a fact wherever the caller reads — the pointer the field
+ * carried and the size of the text it became. A live model passed a
+ * digest in a PATH field, the insertion silently rewrote it into 1587
+ * chars of source, and only the program's own ENOENT teaching rescued
+ * the pass: the machine states its own act instead of relying on luck. */
+export type MaterializedInsertion = Readonly<{ pointer: string; chars: number }>
+type MaterializedLog = { [field: string]: MaterializedInsertion }
+
 /**
  * §14.13: the ONE insertion seam. A program is graph-blind, so the
  * machine's address vocabulary used to die at its input document: a
@@ -89,21 +113,26 @@ const utf8 = new TextEncoder()
  * the bench received 71 bytes of text. Here — and only here — a string
  * field that IS a `graph:` pointer materializes through the one §11.15
  * pipe reading into the text the program receives; the call block keeps
- * the pointer, so nothing is retyped into the record. Binary bytes
- * cannot ride a JSON string — the fault names the bytes road instead of
- * minting mojibake. Every other value passes verbatim.
+ * the pointer, so nothing is retyped into the record, and every firing
+ * lands in the log the result states. Binary bytes cannot ride a JSON
+ * string — the fault names the bytes road instead of minting mojibake.
+ * Every other value passes verbatim.
  */
 const materializeInput = async (
   input: JsonValue,
   pointer: (text: string) => BlockId | undefined,
   source: MaterializeSource,
+  log: MaterializedLog,
+  path: string,
 ): Promise<JsonValue> => {
   if (typeof input === "string") {
     const block = pointer(input)
     if (block === undefined) return input
     const bytes = await materializePipe(source, block)
     try {
-      return utf8Strict.decode(bytes)
+      const text = utf8Strict.decode(bytes)
+      log[path.length === 0 ? "$" : path] = { pointer: input, chars: text.length }
+      return text
     } catch {
       throw fault("graph_pointer_not_text", {
         pointer: input,
@@ -113,11 +142,13 @@ const materializeInput = async (
     }
   }
   if (Array.isArray(input)) {
-    return Promise.all(input.map((item) => materializeInput(item, pointer, source)))
+    return Promise.all(input.map((item, at) => materializeInput(item, pointer, source, log, `${path}[${at}]`)))
   }
   if (isJsonObject(input)) {
     const out: { [key: string]: JsonValue } = {}
-    for (const [key, value] of Object.entries(input)) out[key] = await materializeInput(value, pointer, source)
+    for (const [key, value] of Object.entries(input)) {
+      out[key] = await materializeInput(value, pointer, source, log, path.length === 0 ? key : `${path}.${key}`)
+    }
     return out
   }
   return input
@@ -159,19 +190,24 @@ const composeStdin = async (
   descriptor: JsonValue,
   pointer: (text: string) => BlockId | undefined,
   source: MaterializeSource,
-): Promise<Bytes> => {
+): Promise<Readonly<{ bytes: Bytes; closure?: BundleMeasure; materialized: Readonly<MaterializedLog> }>> => {
   const declared = readPayloadDeclaration(descriptor)
+  // §14.13: the log covers the input DOCUMENT's insertion seam; the
+  // declared payload field is the author's explicit lane and states its
+  // own facts (the closure measure) — never mixed into this log.
+  const log: MaterializedLog = {}
   if (declared === undefined || !isJsonObject(input)) {
-    return CODEC.bytes(await materializeInput(input, pointer, source))
+    return { bytes: CODEC.bytes(await materializeInput(input, pointer, source, log, "")), materialized: log }
   }
   const { [declared.field]: payload, ...rest } = input as { [key: string]: JsonValue }
-  const doc = CODEC.bytes(await materializeInput(rest, pointer, source))
-  const bytes = declared.form === "closure" ? await closurePayloadBytes(payload, pointer, source) : await payloadBytes(payload, pointer, source)
-  const framed = new Uint8Array(doc.byteLength + 1 + bytes.byteLength)
+  const doc = CODEC.bytes(await materializeInput(rest, pointer, source, log, ""))
+  const carried: Readonly<{ bytes: Bytes; closure?: BundleMeasure }> =
+    declared.form === "closure" ? await closurePayloadBytes(payload, pointer, source) : { bytes: await payloadBytes(payload, pointer, source) }
+  const framed = new Uint8Array(doc.byteLength + 1 + carried.bytes.byteLength)
   framed.set(doc, 0)
   framed[doc.byteLength] = 0x0a
-  framed.set(bytes, doc.byteLength + 1)
-  return framed
+  framed.set(carried.bytes, doc.byteLength + 1)
+  return { bytes: framed, ...(carried.closure === undefined ? {} : { closure: carried.closure }), materialized: log }
 }
 
 /** The payload reading is TOTAL: absent — empty bytes; a pointer — the
@@ -193,12 +229,14 @@ const payloadBytes = async (
 
 /** §14.13 the closure form: the declaration is explicit intent, so a
  * value that names no block refuses toward the pointer — a literal can
- * never be a closure, and a silent degrade would feed a peer garbage. */
+ * never be a closure, and a silent degrade would feed a peer garbage.
+ * The §5.6 measure of what left rides back beside the bytes, because
+ * the sender's one chance to see the cost of its root is this result. */
 const closurePayloadBytes = async (
   payload: JsonValue | undefined,
   pointer: (text: string) => BlockId | undefined,
   source: MaterializeSource,
-): Promise<Bytes> => {
+): Promise<Readonly<{ bytes: Bytes; closure: BundleMeasure }>> => {
   const block = typeof payload === "string" ? pointer(payload) : undefined
   if (block === undefined) {
     throw fault("payload_not_closure", {
@@ -207,7 +245,10 @@ const closurePayloadBytes = async (
       mend: "send the root's sha256:… id (or graph:<standing key>) in the payload field; the bundle bytes follow the input line raw",
     })
   }
-  return encodeBundle((id) => source.block(id), (blob) => source.blobBytes(blob), [block])
+  return {
+    bytes: await encodeBundle((id) => source.block(id), (blob) => source.blobBytes(blob), [block]),
+    closure: measureBundle((id) => source.block(id), [block]),
+  }
 }
 
 /**
@@ -226,18 +267,26 @@ const closurePayloadBytes = async (
 export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerToolOutcome> => {
   const boundary = readBoundary(deps.descriptor, deps.input)
   let run
-  let stdinBytes: Bytes
+  let stdin: Awaited<ReturnType<typeof composeStdin>>
   try {
     const at = await deps.records.snapshot()
     const source: MaterializeSource = { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) }
     const program = await projectProgram(source, deps.implementation)
     // §14.13: pointers materialize BEFORE the launch — a bad address
     // faults the call with no process ever spawned.
-    stdinBytes = await composeStdin(deps.input, deps.descriptor, deps.pointer, source)
+    stdin = await composeStdin(deps.input, deps.descriptor, deps.pointer, source)
     run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, boundary)
   } catch (error) {
     return { status: "fault", parts: [], parents: [], fault: asFault(error, "exec_failed") }
   }
+  // §14.13: the payload fact the ok arms below wear — what the pipe
+  // actually carried, stated where the sender reads; the process-exit
+  // arm restates it inside its fault detail instead (closed shape).
+  const carried: PayloadFact = stdin.closure === undefined ? {} : { payload: { closure: stdin.closure } }
+  // §14.13: the insertions performed on the input document — the same
+  // seat, the same law: the caller reads what the machine did to its
+  // fields, on success and on the program's refusal alike.
+  const inserted: InsertionFact = Object.keys(stdin.materialized).length === 0 ? {} : { materialized: stdin.materialized }
 
   // §14.13: written once, then EOF; the recorded exit is the one verdict,
   // so a torn pipe is not — the program may still succeed without input.
@@ -245,7 +294,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
   // program that never reads its stdin can detach or cancel, never
   // wedge the Step (§7.10).
   const feed = run
-    .write(stdinBytes, deps.signal)
+    .write(stdin.bytes, deps.signal)
     .then(
       () => run.closeStdin(),
       () => run.closeStdin(),
@@ -261,7 +310,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
     // launching Head, sys_stop ends the stream.
     await run.detach()
     const { parts, parents } = looseParts(run.collected())
-    return { status: "ok", parts, parents, detached: { process: run.id } }
+    return { status: "ok", parts, parents, detached: { process: run.id }, ...carried, ...inserted }
   }
   const settled = run.collected()
   const { parts, parents } = looseParts(settled)
@@ -289,7 +338,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
     }
   }
   if (verdict.exit.code === 0 && verdict.exit.signal === null) {
-    if (boundary.framing === undefined) return { status: "ok", parts, parents }
+    if (boundary.framing === undefined) return { status: "ok", parts, parents, ...carried, ...inserted }
     // §11.7/§11.11: the later unit wins its path — a program may rewrite
     // a file — while first appearance keeps the order and the record
     // keeps every frame.
@@ -298,7 +347,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       if (unit.path !== undefined && unit.part !== undefined) files.set(unit.path, unit.part)
     }
     if (boundary.framing === "files") {
-      return { status: "ok", parts, parents, framed: { kind: "files", files: Object.fromEntries(files) } }
+      return { status: "ok", parts, parents, framed: { kind: "files", files: Object.fromEntries(files) }, ...carried, ...inserted }
     }
     // §11.10-11: a directory is one address, never N loose parts — the
     // manifest is the one file reference; non-file units (a stderr line,
@@ -313,13 +362,27 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       parts: [...diagnostics, { kind: "block", block: manifest.id }],
       parents: [...parents, manifest.id],
       framed: { kind: "tree", manifest },
+      ...carried,
+      ...inserted,
     }
   }
   return {
     status: "fault",
     parts,
     parents,
-    fault: { code: "process_exit", detail: { code: verdict.exit.code, signal: verdict.exit.signal } },
+    // §14.13/§14.10: the program judged the payload and refused — the
+    // measure of what it received rides the fault's detail, because the
+    // failed-result shape is closed and the refusal is exactly where the
+    // sender must read the cost of its root.
+    fault: {
+      code: "process_exit",
+      detail: {
+        code: verdict.exit.code,
+        signal: verdict.exit.signal,
+        ...(stdin.closure === undefined ? {} : { payload: { closure: { ...stdin.closure } } }),
+        ...(Object.keys(stdin.materialized).length === 0 ? {} : { materialized: { ...stdin.materialized } }),
+      },
+    },
   }
 }
 

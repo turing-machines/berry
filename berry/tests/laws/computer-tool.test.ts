@@ -487,6 +487,26 @@ test("§14.13 a whole-field graph: pointer materializes into the program's stdin
   const callPayload = await r.payloadOf(first)
   assert.ok(isJsonObject(callPayload) && isJsonObject(callPayload["input"]))
   assert.equal(callPayload["input"]["word"], pointer)
+  // §14.13: the insertion is a STATED act — the result names the field,
+  // the pointer it carried and the size of the text it became.
+  assert.deepEqual(message.extension["materialized"], { word: { pointer, chars: "the inserted content".length } })
+})
+
+test("§14.13 an insertion into a path-shaped field is a stated act: the process-exit fault names what the machine did", async () => {
+  // The live class: read_file(file: "sha256:…") — the insertion silently
+  // rewrote the path field into 1587 chars of source, the program saw a
+  // garbage path, and only its own ENOENT teaching rescued the pass.
+  const content = msg({ role: "assistant", parts: [{ kind: "text", text: "def add(a, b): return a + b" }] })
+  const r = await rig({ passes: [[call(0, "run", { file: content.id as string }), end]] })
+  await r.records.commit({ blocks: [content], headChanges: [] })
+  r.computer.process.exitOnClose = { code: 1, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "process_exit")
+  const detail = message.fault.detail as { [key: string]: unknown }
+  assert.deepEqual(detail["materialized"], { file: { pointer: content.id, chars: "def add(a, b): return a + b".length } })
 })
 
 test("§14.13 a dangling graph: pointer faults the call before any process spawns", async () => {
@@ -637,6 +657,37 @@ test("§14.13 the closure payload form: the declared pointer materializes as the
   // this closure is exactly the one root)
   const decoded = decodeBundle(written.subarray(doc.byteLength + 1))
   assert.deepEqual(decoded.blocks.map((b) => b.id), [descriptorBlock.id])
+  // §14.13/§10.14: the result states the measure of what left — the
+  // same numbers the closure door's ?measure answers for this root, so
+  // the sender reads the cost of its root where it reads the receipt.
+  assert.deepEqual(message.extension["payload"], { closure: { blocks: 1, blobs: 0, bytes: bundle.byteLength } })
+})
+
+test("§14.13/§14.10 a refused letter still states its measure — the fault detail carries what the pipe fed the program", async () => {
+  // the refusal is where the teaching matters most: a letter measuring
+  // the sender's whole line means the sender rooted at its tip.
+  const letter = msg({ role: "assistant", parts: [{ kind: "text", text: "a letter refused afar" }] })
+  const stdinDecl = { stdin: { field: "bundle", form: "closure" } } as const
+  const r = await rig({
+    passes: [[call(0, "run", { bundle: letter.id as string }), end]],
+    descriptor: stdinDecl,
+  })
+  await r.records.commit({ blocks: [letter], headChanges: [] })
+  r.computer.process.exitOnClose = { code: 22, signal: null }
+  await r.enqueueUser("deliver")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "process_exit")
+  const at = await r.records.snapshot()
+  const bundle = await encodeBundle(
+    (id) => at.block(id),
+    (blob) => r.blobs.get(blob),
+    [letter.id],
+  )
+  const detail = message.fault.detail as { [key: string]: unknown }
+  assert.deepEqual(detail["payload"], { closure: { blocks: 1, blobs: 0, bytes: bundle.byteLength } })
 })
 
 test("§14.13 the closure form is explicit intent: a payload naming no block refuses toward the pointer, no process spawned", async () => {

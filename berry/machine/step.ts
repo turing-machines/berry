@@ -706,6 +706,16 @@ export class Step {
                 ...(outcome.detached === undefined ? {} : { process: outcome.detached.process, detached: true }),
                 ...(outcome.framed?.kind === "files" ? { files: outcome.framed.files } : {}),
                 ...(outcome.framed?.kind === "tree" ? { tree: outcome.framed.manifest.id } : {}),
+                // §14.13: what the stdin pipe carried — the closure
+                // measure under the closure form; a failed call carries
+                // the same fact inside its fault detail instead, because
+                // the failed-result shape is closed (§14.9).
+                ...(outcome.payload === undefined ? {} : { payload: { closure: { ...outcome.payload.closure } } }),
+                // §14.13: the insertions the machine performed on the
+                // input document — the ack's WORLD: which text actually
+                // reached the program (a digest in a path field once
+                // silently became 1587 chars of source).
+                ...(outcome.materialized === undefined ? {} : { materialized: outcome.materialized as unknown as JsonValue }),
               }
             : {
                 role: "tool_result",

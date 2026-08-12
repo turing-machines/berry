@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { BerryApi, type HeadEntry } from "./api"
+import { BerryApi, type HeadEntry, type StoreEntryView } from "./api"
 import { subscribeNotices } from "./notices"
 import { screensOf, type ScreenName } from "./panes"
 
@@ -19,6 +19,10 @@ const FALLBACK_POLL_MS = 5000
 export type MachineIndex = Readonly<{
   heads: readonly HeadEntry[] | undefined
   screens: readonly ScreenName[]
+  /** §8.4: each head's folded store, the door's own canonical order —
+   * the navigator's STORE region lists the center head's entries, so a
+   * standing thing is one tap from its inspector (and its export). */
+  stores: ReadonlyMap<string, readonly StoreEntryView[]>
   busyHeads: ReadonlySet<string>
   /** §5.13: the record line /heads names — the identity the shell
    * scopes its glass-local memory to; undefined until the door answers. */
@@ -29,6 +33,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   const [heads, setHeads] = useState<readonly HeadEntry[]>()
   const [screens, setScreens] = useState<readonly ScreenName[]>([])
+  const [stores, setStores] = useState<ReadonlyMap<string, readonly StoreEntryView[]>>(new Map())
   const [busyHeads, setBusyHeads] = useState<ReadonlySet<string>>(new Set())
   const [line, setLine] = useState<string>()
   const alive = useRef(true)
@@ -42,18 +47,19 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
       const seq = (refreshSeq.current += 1)
       try {
         const page = await api.heads()
-        const stores = await Promise.all(
-          page.heads.map(async (entry) => {
+        const folds = await Promise.all(
+          page.heads.map(async (entry): Promise<readonly [string, readonly StoreEntryView[]]> => {
             try {
-              return screensOf(entry.name, (await api.store(entry.name)).entries)
+              return [entry.name, (await api.store(entry.name)).entries]
             } catch {
-              return [] // a closed head's store may refuse; the head row stands
+              return [entry.name, []] // a closed head's store may refuse; the head row stands
             }
           }),
         )
         if (!alive.current || seq !== refreshSeq.current) return
         setHeads(page.heads)
-        setScreens(stores.flat())
+        setScreens(folds.flatMap(([name, entries]) => screensOf(name, entries)))
+        setStores(new Map(folds))
         setLine(page.line)
       } catch {
         // the next notice or tick re-asks; the machine stays the truth
@@ -86,5 +92,5 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
     }
   }, [api, serverUrl])
 
-  return { heads, screens, busyHeads, line }
+  return { heads, screens, stores, busyHeads, line }
 }

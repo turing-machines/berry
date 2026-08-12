@@ -82,6 +82,23 @@ test("§4.6 stored blocks are immutable: instances are frozen", () => {
   assert.throws(() => (block.parents as unknown as string[]).push("x"))
 })
 
+test("§4.6 every hashed field is immutable IN FACT: payload and provenance.data interiors freeze at minting", () => {
+  // A later mutation of any hashed interior would silently diverge from
+  // the already-minted id — the payload froze from day one; provenance
+  // once rode raw, the same divergence one field over.
+  const payload = { role: "user", parts: [{ kind: "text", text: "held" }] }
+  const data = { via: "http", name: "letter.txt" }
+  const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: { kind: "adapter", data }, parents: [] })
+  const parts = (block.payload as { parts: { text: string }[] }).parts
+  assert.throws(() => {
+    parts[0]!.text = "moved"
+  })
+  const held = block.provenance.data as { via: string }
+  assert.throws(() => {
+    held.via = "smuggled"
+  })
+})
+
 test("§3.4 the provenance constructors mint the canonical kinds — no free literal anywhere", () => {
   assert.deepEqual(machineProvenance("seed"), { kind: "machine", data: { op: "seed" } })
   assert.deepEqual(modelProvenance, { kind: "model", data: null })

@@ -115,6 +115,7 @@ export const HeadSurface = ({
   const screenUrl = berry.screenUrl
   const screenSourceUrl = berry.screenSourceUrl
   const closureUrl = berry.closureUrl
+  const closureMeasure = berry.closureMeasure
   const galleries = useMemo(() => {
     const map = new Map<string, readonly GalleryEntry[]>()
     for (const item of berry.items) {
@@ -199,6 +200,7 @@ export const HeadSurface = ({
                       item={item}
                       cards={trailing.cards}
                       onExport={(id) => void Linking.openURL(closureUrl([id]))}
+                      onMeasure={(id) => closureMeasure([id])}
                       isPending={item.pending}
                       attachments={entries}
                       onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
@@ -252,7 +254,14 @@ export const HeadSurface = ({
               // the rest stand as their own block trace — disclosure
               // per run, no global toggle.
               if (joinsPrecedingBubble(runs, at)) return null
-              return <StepsStack key={item.id} cards={item.cards} onExport={(id) => void Linking.openURL(closureUrl([id]))} />
+              return (
+                <StepsStack
+                  key={item.id}
+                  cards={item.cards}
+                  onExport={(id) => void Linking.openURL(closureUrl([id]))}
+                  onMeasure={(id) => closureMeasure([id])}
+                />
+              )
             })}
           </>
         )}

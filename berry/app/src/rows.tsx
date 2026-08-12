@@ -2,10 +2,10 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useEffect, useState } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native"
 
-import type { JsonValue } from "./api"
+import type { ClosureMeasure, JsonValue } from "./api"
 import type { FeedItem } from "./feed"
 import { stackFaceOf } from "./feed"
-import { AttachmentGallery, type GalleryEntry } from "./attachments"
+import { AttachmentGallery, formatSize, type GalleryEntry } from "./attachments"
 import { readCardsLive } from "./card-spec"
 import { CardFaceView } from "./cards"
 import { CHIP_ICON, ObjectChip } from "./chip"
@@ -114,6 +114,7 @@ export const BubbleWithTrace = ({
   item,
   cards,
   onExport,
+  onMeasure,
   isPending,
   attachments,
   onOpenAttachment,
@@ -122,6 +123,7 @@ export const BubbleWithTrace = ({
   item: Extract<FeedItem, { kind: "bubble" }>
   cards: readonly CardItem[]
   onExport?: (id: string) => void
+  onMeasure?: (id: string) => Promise<ClosureMeasure>
   isPending?: boolean
   attachments?: readonly GalleryEntry[]
   onOpenAttachment?: (index: number) => void
@@ -133,7 +135,7 @@ export const BubbleWithTrace = ({
     return (
       <>
         <BubbleView item={item} isPending={isPending} attachments={attachments} onOpenAttachment={onOpenAttachment} onCardAct={onCardAct} />
-        <StepsStack cards={cards} onExport={onExport} />
+        <StepsStack cards={cards} onExport={onExport} onMeasure={onMeasure} />
       </>
     )
   }
@@ -149,7 +151,7 @@ export const BubbleWithTrace = ({
         onCardAct={onCardAct}
         trace={{ label: face.label, tone: face.tone }}
       />
-      {faults.length > 0 && <StepGroup cards={faults} onExport={onExport} />}
+      {faults.length > 0 && <StepGroup cards={faults} onExport={onExport} onMeasure={onMeasure} />}
     </>
   )
 }
@@ -177,7 +179,69 @@ const StepGlyph = ({ tone }: { tone: CardItem["tone"] }) => {
   return <Ionicons name="ellipse-outline" size={11} color={color.grip} />
 }
 
-const StepRow = ({ item, onExport }: { item: CardItem; onExport?: (id: string) => void }) => {
+/** §10.6: the export's two gestures — the first tap states the gauge
+ * the door answers (blocks · exact size), the second downloads. The
+ * number IS the teaching: a step block is a block on the head's line,
+ * its closure is the whole history up to it, and "12041 blocks" says so
+ * before a byte leaves — a fact stated in place, never a warning modal.
+ * Without a measure seam the single tap exports directly, as before. */
+const ExportGauge = ({
+  id,
+  title,
+  onExport,
+  onMeasure,
+}: {
+  id: string
+  title: string
+  onExport: (id: string) => void
+  onMeasure?: (id: string) => Promise<ClosureMeasure>
+}) => {
+  const [gauge, setGauge] = useState<ClosureMeasure | "pending" | Readonly<{ fault: string }> | undefined>(undefined)
+  if (onMeasure === undefined || (gauge !== undefined && gauge !== "pending" && "fault" in gauge)) {
+    return (
+      <>
+        {gauge !== undefined && gauge !== "pending" && "fault" in gauge && (
+          <Text style={[styles.stepNote, styles.stepNoteBad]}>{gauge.fault}</Text>
+        )}
+        <Pressable accessibilityLabel={`Export ${title}`} style={styles.stepExport} onPress={() => onExport(id)} hitSlop={6}>
+          <Ionicons name="share-outline" size={13} color={color.accent} />
+          <Text style={styles.stepExportText}>Export</Text>
+        </Pressable>
+      </>
+    )
+  }
+  if (gauge === undefined || gauge === "pending") {
+    return (
+      <Pressable
+        accessibilityLabel={`Measure export of ${title}`}
+        style={styles.stepExport}
+        disabled={gauge === "pending"}
+        onPress={() => {
+          setGauge("pending")
+          onMeasure(id).then(
+            (measured) => setGauge(measured),
+            (cause) => setGauge({ fault: cause instanceof Error ? cause.message : String(cause) }),
+          )
+        }}
+        hitSlop={6}
+      >
+        {gauge === "pending" ? <ActivityIndicator size={12} color={color.grip} /> : <Ionicons name="share-outline" size={13} color={color.accent} />}
+        <Text style={styles.stepExportText}>Export</Text>
+      </Pressable>
+    )
+  }
+  return (
+    <View style={styles.exportGauge}>
+      <Text style={styles.exportGaugeText}>{`${gauge.blocks} ${gauge.blocks === 1 ? "block" : "blocks"} · ${formatSize(gauge.bytes)}`}</Text>
+      <Pressable accessibilityLabel={`Download ${title}`} style={styles.stepExport} onPress={() => onExport(id)} hitSlop={6}>
+        <Ionicons name="download-outline" size={13} color={color.accent} />
+        <Text style={styles.stepExportText}>Download</Text>
+      </Pressable>
+    </View>
+  )
+}
+
+const StepRow = ({ item, onExport, onMeasure }: { item: CardItem; onExport?: (id: string) => void; onMeasure?: (id: string) => Promise<ClosureMeasure> }) => {
   const [expanded, setExpanded] = useState(false)
   const expandable = item.body !== "" && item.body !== item.preview
   const toggle = expandable ? () => setExpanded((now) => !now) : undefined
@@ -206,22 +270,25 @@ const StepRow = ({ item, onExport }: { item: CardItem; onExport?: (id: string) =
           <Pressable onPress={toggle}>
             <Text style={styles.mono}>{item.body}</Text>
           </Pressable>
-          {onExport !== undefined && (
-            <Pressable accessibilityLabel={`Export ${item.title}`} style={styles.stepExport} onPress={() => onExport(item.id)} hitSlop={6}>
-              <Ionicons name="share-outline" size={13} color={color.accent} />
-              <Text style={styles.stepExportText}>Export</Text>
-            </Pressable>
-          )}
+          {onExport !== undefined && <ExportGauge id={item.id} title={item.title} onExport={onExport} onMeasure={onMeasure} />}
         </View>
       )}
     </View>
   )
 }
 
-export const StepGroup = ({ cards, onExport }: { cards: readonly CardItem[]; onExport?: (id: string) => void }) => (
+export const StepGroup = ({
+  cards,
+  onExport,
+  onMeasure,
+}: {
+  cards: readonly CardItem[]
+  onExport?: (id: string) => void
+  onMeasure?: (id: string) => Promise<ClosureMeasure>
+}) => (
   <View style={styles.steps}>
     {cards.map((item) => (
-      <StepRow key={item.id} item={item} onExport={onExport} />
+      <StepRow key={item.id} item={item} onExport={onExport} onMeasure={onMeasure} />
     ))}
   </View>
 )
@@ -232,7 +299,15 @@ export const StepGroup = ({ cards, onExport }: { cards: readonly CardItem[]; onE
  * mark). A FACT, not a control: nothing expands — deep inspection of
  * work lives on the record surface. Only a fault brings its own rows
  * out, always and untoggled: a problem never hides. */
-export const StepsStack = ({ cards, onExport }: { cards: readonly CardItem[]; onExport?: (id: string) => void }) => {
+export const StepsStack = ({
+  cards,
+  onExport,
+  onMeasure,
+}: {
+  cards: readonly CardItem[]
+  onExport?: (id: string) => void
+  onMeasure?: (id: string) => Promise<ClosureMeasure>
+}) => {
   const face = stackFaceOf(cards)
   const faults = cards.filter((c) => c.tone === "bad")
   return (
@@ -243,7 +318,7 @@ export const StepsStack = ({ cards, onExport }: { cards: readonly CardItem[]; on
           {face.label}
         </Text>
       </View>
-      {faults.length > 0 && <StepGroup cards={faults} onExport={onExport} />}
+      {faults.length > 0 && <StepGroup cards={faults} onExport={onExport} onMeasure={onMeasure} />}
     </View>
   )
 }
@@ -340,6 +415,8 @@ const styles = StyleSheet.create({
   },
   stepExport: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", paddingVertical: 2 },
   stepExportText: { color: color.accent, fontSize: 12, fontWeight: "600" },
+  exportGauge: { flexDirection: "row", alignItems: "center", gap: 10, alignSelf: "flex-start" },
+  exportGaugeText: { fontFamily: font.mono, fontSize: 11, color: color.inkMuted },
   mono: { fontFamily: font.mono, fontSize: 12, lineHeight: 17, color: color.inkSecondary },
   progress: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   progressText: { color: color.inkMuted, fontSize: 12, fontFamily: font.mono },

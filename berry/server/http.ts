@@ -6,13 +6,13 @@ import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { blockIdFromText } from "../core/codec.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
-import { decodeBundle, encodeBundle } from "../core/bundle.ts"
+import { decodeBundle, encodeBundle, measureBundle } from "../core/bundle.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, blockEnvelope, MESSAGE_TYPE } from "../core/block.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
-import { foldStoreView, inCanonicalKeyOrder } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, foldStoreView, inCanonicalKeyOrder } from "../core/store.ts"
 import { decodeTree } from "../core/tree.ts"
 import { foldRecordUsage, foldTrajectoryUsage } from "../core/usage.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
@@ -22,7 +22,7 @@ import type { BlobStore } from "../ports/blob-store.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
-import type { Activity, BlockView, ClosureAnswer, GraphBlockView, GraphPage, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
+import type { Activity, BlockView, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer } from "./wire.ts"
 import { HOST_TOKEN_PREFIX } from "./wire.ts"
 
 /**
@@ -83,8 +83,30 @@ const contentDisposition = (name: string): string => {
 /** One answerer for every door — the loopback surface and the outward
  * listener speak the same JSON envelope. */
 export const json = (res: ServerResponse, status: number, body: JsonValue): void => {
-  res.writeHead(status, { "content-type": "application/json" })
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" })
   res.end(JSON.stringify(body))
+}
+
+/** §10.6: the ONE decider of a served content-type — a stored media
+ * type leaves the door with its charset STATED when the type is
+ * textual and carries none. The machine's byte plane is UTF-8
+ * throughout (§2: canonical JSON, UTF-8 text), but a bare `text/plain`
+ * makes the reader guess, and a live browser guessed latin-1 over a
+ * UTF-8 prompt and rendered mojibake. A descriptor that declares its
+ * own charset keeps its word — the door adds the missing fact, never
+ * rewrites a stated one; binary types pass untouched. */
+const textualType = (bare: string): boolean =>
+  bare.startsWith("text/") ||
+  bare === "application/json" ||
+  bare === "application/javascript" ||
+  bare === "application/xml" ||
+  bare.endsWith("+json") ||
+  bare.endsWith("+xml")
+
+const servedContentType = (mediaType: string): string => {
+  if (/;[^;]*charset=/i.test(mediaType)) return mediaType
+  const bare = (mediaType.split(";")[0] ?? "").trim().toLowerCase()
+  return textualType(bare) ? `${mediaType}; charset=utf-8` : mediaType
 }
 
 /** The frame door's notes interpolate machine identities into html. */
@@ -376,7 +398,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // cacheable forever; Range answers the slice so media surfaces can
     // seek without refetching the whole blob.
     const headers = {
-      "content-type": record.mediaType,
+      "content-type": servedContentType(record.mediaType),
       // §11.7 at the browser boundary: the declared type, never sniffed.
       "x-content-type-options": "nosniff",
       "cache-control": "public, max-age=31536000, immutable",
@@ -465,7 +487,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
     if (source) return text(Buffer.from(bytes).toString("utf8"))
     const page = injectPrelude(Buffer.from(bytes).toString("utf8"))
-    res.writeHead(200, { "content-type": record.mediaType, "x-content-type-options": "nosniff", "cache-control": "no-cache" })
+    res.writeHead(200, { "content-type": servedContentType(record.mediaType), "x-content-type-options": "nosniff", "cache-control": "no-cache" })
     res.end(page)
     return
   }
@@ -514,12 +536,12 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const bytes = await deps.blobs.get(record.blob)
     if (bytes === undefined) return json(res, 404, { fault: { code: "blob_bytes_missing", detail: { blob: record.blob } } })
     if (record.mediaType === "text/html" || record.mediaType.startsWith("text/html;")) {
-      res.writeHead(200, { "content-type": record.mediaType, "x-content-type-options": "nosniff", "cache-control": "no-cache" })
+      res.writeHead(200, { "content-type": servedContentType(record.mediaType), "x-content-type-options": "nosniff", "cache-control": "no-cache" })
       res.end(injectPrelude(Buffer.from(bytes).toString("utf8")))
       return
     }
     res.writeHead(200, {
-      "content-type": record.mediaType,
+      "content-type": servedContentType(record.mediaType),
       "x-content-type-options": "nosniff",
       "cache-control": "public, max-age=31536000, immutable",
       "content-length": bytes.byteLength,
@@ -556,6 +578,44 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     return json(res, 200, page as unknown as JsonValue)
   }
 
+  // §10.6/§8.4: a block's STANDING — every store entry that names it and
+  // every standing tool whose descriptor's body it is, across heads.
+  // The fact an exporter needs at the moment of choosing a root (§5.6:
+  // a descriptor's closure carries the whole tool): a live export once
+  // gathered the BODIES — the prompt and the code — and the contracts
+  // stayed home, so the receiving model reconstructed the schema by
+  // guessing and half the skill was never adopted. Derived per request
+  // from the machine's one fold; nothing is stored.
+  if (route === "GET /standing") {
+    const id = readBlockId(url.searchParams.get("block"))
+    if (id === undefined) {
+      return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "?block=sha256:<hex>" } } })
+    }
+    const at = await deps.records.snapshot()
+    if (at.block(id) === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
+    const roles: StandingRole[] = []
+    for (const head of at.headsInNameOrder()) {
+      const view = foldStoreView((b: BlockId) => at.block(b), head.tip)
+      for (const entry of inCanonicalKeyOrder(view)) {
+        if ((entry.block as string) === (id as string)) {
+          roles.push({ head: head.name as string, key: entry.key as string, role: "named" })
+        } else if (classifyKey(entry.key).kind === "tool") {
+          const held = at.block(entry.block)
+          if (held === undefined) continue
+          try {
+            if ((decodeToolDescriptor(held).body as string) === (id as string)) {
+              roles.push({ head: head.name as string, key: entry.key as string, role: "body", descriptor: entry.block as string })
+            }
+          } catch {
+            // a dial or an imported malformation — not a descriptor, no role
+          }
+        }
+      }
+    }
+    const page: StandingPage = { block: id as string, roles }
+    return json(res, 200, page as unknown as JsonValue)
+  }
+
   // §10.6/§5.6: byte egress — an addressed closure as its bundle bytes.
   // The same read-only door: no writes, no authority, no Head involved.
   if (route === "GET /closure") {
@@ -572,6 +632,24 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       return json(res, 400, { fault: { code: "address_invalid", detail: { expected: "at least one ?root=sha256:<hex>" } } })
     }
     const at = await deps.records.snapshot()
+    // §10.6: the export's gauge — `?measure` (presence is the ask: the
+    // flag names no thing, so the head door's empty-value prior does not
+    // apply) answers what the bundle would weigh instead of the bytes,
+    // from the same plan the encoder walks, so the measure and the
+    // download can never disagree. The gauge exists so the cost of a
+    // root stands stated BEFORE anything leaves: a root on a trajectory
+    // line measures the whole line, and the number says so.
+    if (url.searchParams.has("measure")) {
+      try {
+        const measured = measureBundle((id) => at.block(id), roots)
+        const answer: ClosureMeasure = { roots: roots.map((root) => root as string), ...measured }
+        return json(res, 200, answer as unknown as JsonValue)
+      } catch (error) {
+        const failure = asFault(error, "server_failed")
+        if (failure.code !== "block_unknown") throw error
+        return json(res, 404, { fault: failure as unknown as JsonValue })
+      }
+    }
     let bytes: Uint8Array
     try {
       bytes = await encodeBundle(

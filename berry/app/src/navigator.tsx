@@ -2,9 +2,9 @@ import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
-import type { HeadEntry } from "./api"
+import type { HeadEntry, StoreEntryView } from "./api"
 import type { ScreenName } from "./panes"
-import { color } from "./theme"
+import { color, font } from "./theme"
 
 /**
  * THE NAVIGATOR: lists, never content. Two sections with distinct
@@ -19,6 +19,7 @@ import { color } from "./theme"
  */
 export const NAV_SECTION_HEADS = "heads"
 export const NAV_SECTION_SCREENS = "screens"
+export const NAV_SECTION_STORE = "store"
 
 const Section = ({
   title,
@@ -98,6 +99,7 @@ const ScreenRow = ({ screen, active, open, onOpen }: { screen: ScreenName; activ
 export const Navigator = ({
   heads,
   screens,
+  stores,
   busyHeads,
   center,
   view,
@@ -108,9 +110,13 @@ export const Navigator = ({
   onSelectHead,
   onOpenHeadBeside,
   onOpenScreen,
+  onOpenStoreBlock,
 }: {
   heads: readonly HeadEntry[] | undefined
   screens: readonly ScreenName[]
+  /** §8.4: each head's folded store — the STORE section lists the
+   * center head's entries, canonical key order, the door's own fold. */
+  stores: ReadonlyMap<string, readonly StoreEntryView[]>
   busyHeads: ReadonlySet<string>
   center: string
   /** What the center shows — a head's conversation or the record. */
@@ -123,6 +129,9 @@ export const Navigator = ({
   onSelectHead: (head: string) => void
   onOpenHeadBeside: (head: string) => void
   onOpenScreen: (screen: ScreenName) => void
+  /** A store row opens the named block's inspector beside — the road to
+   * the standing thing itself, its roles and its export. */
+  onOpenStoreBlock: (block: string) => void
 }) => {
   // The sidebar lists LIVE lines only: a closed head leaves the list
   // the moment it ends — spawned one-shots would otherwise silt the
@@ -166,6 +175,33 @@ export const Navigator = ({
         ))
       )}
     </Section>
+    {/* §8.4: the center head's standing store — key → named block, the
+        door's own fold. A row opens the block's inspector beside, where
+        its standing roles, its closure gauge and its export live: the
+        skill you would share stands HERE, under its key — never fish a
+        body block out of the feed. */}
+    <Section title={NAV_SECTION_STORE} folded={folded.includes(NAV_SECTION_STORE)} onToggle={() => onToggleFolded(NAV_SECTION_STORE)}>
+      {(stores.get(center) ?? []).length === 0 ? (
+        <Text style={styles.hint}>Nothing standing yet</Text>
+      ) : (
+        (stores.get(center) ?? []).map((entry) => (
+          <Pressable
+            key={entry.key}
+            accessibilityLabel={`store entry ${entry.key}`}
+            style={[styles.row, activePaneId === `block:${entry.block}` && styles.rowSelected]}
+            onPress={() => onOpenStoreBlock(entry.block)}
+          >
+            <Ionicons name="cube-outline" size={13} color={besideIds.has(`block:${entry.block}`) ? color.accent : color.inkMuted} />
+            <Text style={styles.rowName} numberOfLines={1}>
+              {entry.key}
+            </Text>
+            <Text style={styles.rowId} numberOfLines={1}>
+              {entry.block.slice("sha256:".length, "sha256:".length + 8)}
+            </Text>
+          </Pressable>
+        ))
+      )}
+    </Section>
   </ScrollView>
   )
 }
@@ -189,6 +225,7 @@ const styles = StyleSheet.create({
   rowSelected: { backgroundColor: color.accentFill },
   rowName: { flex: 1, fontSize: 13, color: color.ink },
   rowNote: { fontSize: 11, color: color.inkMuted },
+  rowId: { fontSize: 11, color: color.inkMuted, fontFamily: font.mono },
   rowBadge: {
     fontSize: 11,
     color: color.amber,

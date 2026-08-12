@@ -27,19 +27,23 @@ const rig = () => {
     type: PROCESS_TYPE,
     payload: { process: processIdFor(head, call.id), event: "revived", program: root.id, args: [] },
     provenance: machine,
-    parents: [call.id],
+    // §4.7: the program pin is a parent — a revival's closure carries
+    // its program locally, exactly as recovery mints it.
+    parents: [call.id, root.id],
   })
   const model = StoreModel.empty().apply({ blocks: [root, call, revival], headChanges: [Head.create(head, root.id)] }, new Map())
   return { root, call, revival, model }
 }
 
 test("§11.13: a second-generation revival anchors at the prior revival record and ADMITS", () => {
-  const { revival, model } = rig()
+  const { root, revival, model } = rig()
+  // The successor derives its program from the prior revival's own pin
+  // (recovery.ts) — same program, new anchor, both as parents.
   const second = Block.create({
     type: PROCESS_TYPE,
-    payload: { process: processIdFor(head, revival.id), event: "revived", program: revival.id, args: [] },
+    payload: { process: processIdFor(head, revival.id), event: "revived", program: root.id, args: [] },
     provenance: machine,
-    parents: [revival.id],
+    parents: [revival.id, root.id],
   })
   const next = model.apply({ blocks: [second], headChanges: [] }, new Map())
   assert.ok(next.block(second.id) !== undefined)

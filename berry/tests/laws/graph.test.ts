@@ -58,6 +58,20 @@ test("§4.7 process output parts expose; blob descriptors and unknown types are 
   assert.deepEqual(exposedBlockIds(blockTypeFrom("custom"), { anything: [idA] }), [])
 })
 
+test("§4.7/§11.13 a revival's program pin exposes — self-sufficiency is a graph fact, never an ancestry accident", () => {
+  // The pin once rode as a plain string: a revival's closure carried its
+  // program only transitively through the anchor chain, the one pin in
+  // the machine without a LOCAL reachability guarantee.
+  assert.deepEqual(
+    exposedBlockIds(PROCESS_TYPE, { process: someProcess, event: "revived", program: idB, args: ["--serve"] }),
+    [idB],
+  )
+  assert.throws(
+    () => checkExposedParents(PROCESS_TYPE, { process: someProcess, event: "revived", program: idB, args: [] }, [idA]),
+    (e: unknown) => isFault(e) && e.fault.code === "graph_parent_missing",
+  )
+})
+
 test("§4.7 every exposed ID must be a direct parent", () => {
   const payload = { role: "user", parts: [{ kind: "block", block: idA }] }
   checkExposedParents(MESSAGE_TYPE, payload, [idA, idB])
