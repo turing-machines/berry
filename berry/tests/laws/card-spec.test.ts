@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { CARD_STATEMENT, cardOf, foldAnswers, readCards } from "../../app/src/card-spec.ts"
+import { CARD_STATEMENT, cardOf, foldAnswers, readCards, readCardsLive } from "../../app/src/card-spec.ts"
 
 /** §12.1 THE CARD LANE: the fence reading, the charitable spec
  * readers and the state fold — pure, witnessed without a browser. The
@@ -67,6 +67,27 @@ test("§12.1 state is a fold of the acts landed for the block — later shadows 
     foldAnswers([{ choice: "a" }, "noise", null, { choice: "b" }, { form: { host: "x" } }, { form: { host: "y" } }]),
     { choice: "b", form: { host: "y" } },
   )
+})
+
+test("§12.1 the streaming reading never shows a half-streamed spec — an open fence stays unseen, a closed one lifts at once", () => {
+  // mid-fence: the spec is still arriving — only the words before it stand
+  const open = readCardsLive('Pick one.\n\n```card\n{"card": "choice", "opt')
+  assert.deepEqual(open, [{ kind: "words", text: "Pick one." }])
+  // the fence closed mid-stream: the card lifts and the words keep streaming after
+  const closed = readCardsLive('Pick one.\n\n```card\n{"card": "choice", "options": ["a"]}\n```\nand then')
+  assert.equal(closed.length, 3)
+  assert.equal(closed[1]?.kind, "card")
+  assert.deepEqual(closed[2], { kind: "words", text: "and then" })
+})
+
+test("§12.1 the streaming reading hides a fence still typing its opener, and keeps the settled honest degrade", () => {
+  // a tail line that is a prefix of the opener never flashes as words
+  assert.deepEqual(readCardsLive("Here:\n```car"), [{ kind: "words", text: "Here:" }])
+  assert.deepEqual(readCardsLive("Here:\n```card"), [{ kind: "words", text: "Here:" }])
+  // an ordinary tail streams as the words it is
+  assert.deepEqual(readCardsLive("Here: plain words"), [{ kind: "words", text: "Here: plain words" }])
+  // a fence that closed unreadable shows as the code it is — no special live degrade
+  assert.deepEqual(readCardsLive("Look:\n```card\n{broken\n```"), [{ kind: "words", text: "Look:\n```card\n{broken\n```" }])
 })
 
 test("§10.8 the statement promises what the readers read — the announced vocabulary cannot drift", () => {

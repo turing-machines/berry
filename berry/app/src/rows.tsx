@@ -5,6 +5,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "
 import type { Activity, JsonValue } from "./api"
 import type { FeedItem } from "./feed"
 import { AttachmentGallery, type GalleryEntry } from "./attachments"
+import { readCardsLive } from "./card-spec"
 import { CardFaceView } from "./cards"
 import { CHIP_ICON, ObjectChip } from "./chip"
 import { renderMarkdown } from "./prose"
@@ -150,11 +151,27 @@ export const HeadChipView = ({ item, open, onToggle }: { item: Extract<FeedItem,
 )
 
 /** The streaming transient reads as the document too — the words
- * settle into the same flat face they streamed in, and a half-open
- * fence briefly showing as code is the honest live reading. */
+ * settle into the same flat face they streamed in, and card fences
+ * lift LIVE (§12.1): a closed fence stands as its card the moment it
+ * closes, an open one stays unseen until it does — the user meets the
+ * control, never the streaming spec. The live face is inert: the
+ * message has no block yet, so no act can name it — the landed face
+ * replaces it and answers. */
 export const TransientBubble = ({ text }: { text: string }) => (
   <View style={styles.stackAssistant}>
-    {Platform.OS === "web" ? <MarkdownBody text={text} /> : <Text style={styles.assistantText}>{text}</Text>}
+    {readCardsLive(text).map((segment, at) =>
+      segment.kind === "card" ? (
+        <View key={`card·${at}`} pointerEvents="none">
+          <CardFaceView face={{ block: "", spec: segment.spec, answers: {} }} />
+        </View>
+      ) : Platform.OS === "web" ? (
+        <MarkdownBody key={`words·${at}`} text={segment.text} />
+      ) : (
+        <Text key={`words·${at}`} style={styles.assistantText}>
+          {segment.text}
+        </Text>
+      ),
+    )}
   </View>
 )
 

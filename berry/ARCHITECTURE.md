@@ -1178,7 +1178,10 @@ A generated interface is content, not a machine concept.
    model has no json-part road, and the machine gains no vocabulary
    either way), so an unreadable spec stays the code it shows; its
    identity is its message's block and its state is a fold of the
-   acts landed for it — never surface state.
+   acts landed for it — never surface state. The streaming transient
+   reads the same way: a closed fence lifts the moment it closes,
+   an open one stays unseen until it does — the user meets the
+   control, never the streaming spec.
 2. A user act returns through ordinary ingress as one `user` message
    with one JSON part — `screen` naming the source block, `event`
    carrying the page's report — scrubbed at the door and refused rather

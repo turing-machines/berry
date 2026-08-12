@@ -136,6 +136,37 @@ export const readCards = (text: string): readonly CardSegment[] => {
   return segments
 }
 
+const OPENER = /^[ \t]*```card[ \t]*(?:\r?\n|$)/gm
+const CLOSER = /^[ \t]*```/m
+
+/** The STREAMING reading (§12.1): the user meets the control, never
+ * the streaming spec. A closed fence lifts the moment it closes —
+ * mid-stream, with words free to keep streaming after — while an open
+ * fence (and a tail line still typing its way into the opener) stays
+ * unseen until it closes. A fence that closes unreadable shows as the
+ * code it is — the settled honest degrade, not a special live one. */
+/** Where the still-open fence begins, if the text ends inside one:
+ * the last opener with no closing line after it. */
+const openFenceAt = (text: string): number | undefined => {
+  const opens = [...text.matchAll(OPENER)]
+  const last = opens[opens.length - 1]
+  return last !== undefined && !CLOSER.test(text.slice(last.index + last[0].length)) ? last.index : undefined
+}
+
+export const readCardsLive = (text: string): readonly CardSegment[] => {
+  const open = openFenceAt(text)
+  if (open !== undefined) return readCards(text.slice(0, open))
+  // A tail line still typing its way into an opener hides too — but
+  // only OUTSIDE a fence: the same backticks ending an open fence are
+  // its closer arriving, and the fence just closed whole.
+  const lineFrom = text.lastIndexOf("\n") + 1
+  const tail = text.slice(lineFrom).trimStart()
+  if (tail !== "" && "```card".startsWith(tail) && openFenceAt(text.slice(0, lineFrom)) === undefined) {
+    return readCards(text.slice(0, lineFrom))
+  }
+  return readCards(text)
+}
+
 /** §12.1: the fold — later acts shadow earlier ones per kind; the
  * surface holds none of it, a re-mounted card re-reads the record. */
 export const foldAnswers = (events: readonly JsonValue[]): CardAnswers => {
