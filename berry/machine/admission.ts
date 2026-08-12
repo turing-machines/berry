@@ -17,7 +17,7 @@ import type { ModelConfig } from "../ports/model.ts"
 import { VALUE_DESCRIPTION } from "../core/contracts.ts"
 import { PREFIX_ENTRY_INVALID } from "../mmi/context.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
-import { SYS_CLOSE, SYS_RUN, SYS_SEND, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
+import { SYS_CLOSE, SYS_RUN, SYS_SEND, SYS_SIGN, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
 import type { StepView } from "./step-view.ts"
 import { KEY_UNKNOWN } from "./step-view.ts"
 
@@ -627,10 +627,12 @@ const TOOL_STORE_EXAMPLE = {
   },
 }
 
-/** The Machine facts admission consults beyond the StepView (§10.18):
- * the composition-admitted provider names; absent means unfenced. */
+/** The Machine facts admission consults beyond the StepView (§10.18,
+ * §15 sys_sign): the composition-admitted provider names and the
+ * granted signer names; absent means unfenced. */
 export type AdmissionFacts = Readonly<{
   providers?: readonly string[]
+  signers?: readonly string[]
 }>
 
 type Admit = (
@@ -761,6 +763,26 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   [SYS_STOP]: (_view, input) => {
     processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
     return { targets: {} }
+  },
+
+  /** §15 sys_sign: the signed content through the one value reader — a
+   * link signs the named block, a literal signs the block it mints; the
+   * pin IS what was signed, forever. An unknown signer refuses at
+   * admission, before any call commits as admissible. */
+  [SYS_SIGN]: (view, input, facts) => {
+    const signer = input["signer"]
+    if (signer !== undefined && typeof signer !== "string") {
+      throw fault("tool_input_invalid", { path: "$.signer", expected: "a composition signer name, or absent for the identity key", observed: typeof signer })
+    }
+    if (typeof signer === "string" && facts.signers !== undefined && !facts.signers.includes(signer)) {
+      throw fault("signer_unknown", {
+        observed: signer.slice(0, 80),
+        granted: [...facts.signers].sort(),
+        mend: "name a granted signer, or omit signer to use the machine's identity key",
+      })
+    }
+    const operand = contentOperand(view, input, "the signed content")
+    return { targets: { block: operand.block }, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }
   },
 }
 

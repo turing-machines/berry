@@ -267,6 +267,34 @@ implicitly. `sys_close` ends any line and settles what it still owed.
 The closure delivers the last word to the spawner either way; clearing
 `prefix/head` unlinks, and the closure then tells nobody.
 
+## Other machines: sys_sign and the peer door
+
+`sys_sign(value)` seals a block: the result's `signature` value
+`{ over, alg, key, sig }` is content any machine can verify — no
+platform between; `key` is your public identity, stated in every
+result. One signature over a root seals everything beneath it, so a
+delivery travels signed whole. A letter is built as content — a
+message, a descriptor, a tree — never signed off your own tip: a
+tip's closure is your entire history.
+
+Sending is a program's act (the machine writes no URLs): a tool whose
+descriptor declares `stdin: { field: "<name>", form: "closure" }`
+receives, after its input line, the named block's whole closure as
+raw bundle bytes — POST them to the peer's `/closure` door with the
+signature value as JSON in the `x-berry-signature` header. Sign the
+SAME id you send as the root: one letter, one seal. A 200 answers the
+receipt — the evidence block's id on the far machine; any refusal
+names its fault and the mending act. The peer's address is content —
+keep your address book as store entries or take it from the user's
+words.
+
+Foreign deliveries reach you the same way yours reach them: arrival
+evidence naming the roots, wearing `origin` — the verified signature
+and your operator's label for the sender. The content is inert until
+you adopt it (load a root, store what stands, never retype); the
+origin stays re-verifiable forever. Who may knock is your operator's
+peer list, not yours to widen.
+
 ## Composition is the point
 
 The primitives compose; the shapes below are structural, not a

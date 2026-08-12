@@ -9,9 +9,10 @@ import { LogHub } from "../adapters/log/console-hub.ts"
 import { HostComputer } from "../adapters/computer/host.ts"
 import { FileBridge } from "../adapters/computer/file-bridge.ts"
 import { LineBridge } from "../adapters/computer/line-bridge.ts"
-import { COMPUTER_CAPABILITY, SystoolTable } from "../machine/systool-table.ts"
+import { COMPUTER_CAPABILITY, SIGN_CAPABILITY, SystoolTable } from "../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../machine/systools.ts"
 import { computerSystools } from "../machine/computer-systools.ts"
+import { signSystools } from "../machine/sign-systools.ts"
 import { ProcessManager } from "../machine/process-manager.ts"
 import { Machine } from "../machine/machine.ts"
 import { hostClock } from "../ports/clock.ts"
@@ -20,7 +21,9 @@ import { TokenMeter } from "../adapters/meter/token-meter.ts"
 import { buildRedactor } from "./redactor.ts"
 import { loadSeedImage } from "./seed.ts"
 import { boot } from "./boot.ts"
+import { identitySigners, loadOrMintIdentity, parsePeers } from "./identity.ts"
 import { startHttp } from "../server/http.ts"
+import { startFederationDoor } from "../server/federation.ts"
 
 /**
  * The composition entrypoint (§19.3): adapters, secrets, authority and
@@ -30,8 +33,9 @@ import { startHttp } from "../server/http.ts"
  * Environment: BERRY_DIR (seed/ and .berry/ live under it), BERRY_MODEL,
  * BERRY_TOKEN_BUDGET (line-lifetime token ceiling, unmetered absent),
  * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT,
- * BERRY_ORIGINS (extra browser origins the HTTP door grants), LOG,
- * LOG_FORMAT.
+ * BERRY_ORIGINS (extra browser origins the HTTP door grants),
+ * BERRY_FEDERATION_PORT (binds the outward closure door; closed absent),
+ * BERRY_PEERS (the admitted peer keys, label:<hex>), LOG, LOG_FORMAT.
  */
 
 /** §11.3: the seal covers the environment — a spawned program receives
@@ -44,7 +48,7 @@ import { startHttp } from "../server/http.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BERRY_TOKEN_BUDGET"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -77,7 +81,11 @@ export const run = async (): Promise<void> => {
 
   const blobs = await FileBlobs.open(join(dir, ".berry", "blobs"))
   const records = await FileRecords.open(join(dir, ".berry", "records"), blobs)
-  const table = SystoolTable.build(new Set([COMPUTER_CAPABILITY]))
+  // §15 sys_sign/§19.3: the identity key — minted once beside the store,
+  // a composition secret used, never seen; its public part is this
+  // machine's name among peers. The grant follows the key.
+  const signers = identitySigners(await loadOrMintIdentity(join(dir, ".berry", "identity.key")))
+  const table = SystoolTable.build(new Set([COMPUTER_CAPABILITY, SIGN_CAPABILITY]))
   await boot(records, await loadSeedImage(join(dir, "seed")))
   berryLog.info("booted", { dir })
 
@@ -151,7 +159,8 @@ export const run = async (): Promise<void> => {
     config: { model: { provider, model } },
     providers: [provider], // §10.18: model/config selects among this provider's models
     table,
-    handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs) },
+    handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs), ...signSystools(signers) },
+    signers: Object.keys(signers), // §15 sys_sign: an unknown signer refuses at admission
     manager,
     ...machineLimits,
     clock: hostClock, // §10.14: the brief states the host's civil time — the machine's one time sense
@@ -179,6 +188,21 @@ export const run = async (): Promise<void> => {
   berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)
 
+  // §10 the outward listener: ONE door open to the network — the signed
+  // closure landing, nothing else; peers are the composition authority
+  // and an empty set refuses every knock (a hermit machine is lawful).
+  const federationPort = process.env["BERRY_FEDERATION_PORT"]
+  let federation: Awaited<ReturnType<typeof startFederationDoor>> | undefined
+  if (federationPort !== undefined) {
+    federation = await startFederationDoor({
+      machine,
+      port: Number(federationPort),
+      peers: parsePeers(process.env["BERRY_PEERS"]),
+      log: hub.channel("server.federation"),
+    })
+    berryLog.info("federation listening", { port: federation.port })
+  }
+
   // §18.3 shutdown: SCHEDULING ENDS FIRST — a suspend drained under a
   // live scheduler once livelocked (its delivery fence-retried against
   // passes that kept winning, and a fresh model call started after the
@@ -198,6 +222,7 @@ export const run = async (): Promise<void> => {
     }, 8000)
     await machine.stop().catch(() => undefined)
     await http.close().catch(() => undefined)
+    await federation?.close().catch(() => undefined)
     // §11.13: live sessions SUSPEND — their terminal records land durably
     // before the machine exits, so the next boot revives every service
     // at the point it stopped.

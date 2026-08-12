@@ -63,10 +63,12 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
  * contract, itself held to zero imports below. */
 const APP_WIRE_EXCEPTION = "server/wire.ts"
 const WIRE = "server/wire.ts"
-const HTTP_DOOR = "server/http.ts"
+const DOORS = ["server/http.ts", "server/federation.ts"] as const
 
-/** §11.14: the door is transport — no store commit, no blob write, no
- * block minted; machine/ingress.ts owns the landing. */
+/** §11.14: a door is transport — no store commit, no blob write, no
+ * block minted; machine/ingress.ts owns the landing. Both listeners —
+ * the loopback surface and the outward federation door — stand under
+ * the same seal. */
 const DOOR_FORBIDDEN: readonly Readonly<{ text: string; law: string }>[] = [
   { text: ".commit(", law: "no RecordStore commit at the door" },
   { text: "blobs.put(", law: "no blob write at the door" },
@@ -228,10 +230,12 @@ export const checkArchitecture = (): readonly Violation[] => {
   if (wire !== undefined && (wire.edges.length > 0 || wire.externals.length > 0)) {
     violations.push({ rule: "wire", file: WIRE, detail: "the wire contract is self-contained — zero imports, so the app bundle stays core-free (§17.2)" })
   }
-  const door = readFileSync(join(ROOT, HTTP_DOOR), "utf8")
-  for (const { text, law } of DOOR_FORBIDDEN) {
-    if (door.includes(text)) {
-      violations.push({ rule: "door", file: HTTP_DOOR, detail: `${law} (§11.14) — found ${JSON.stringify(text)}; machine/ingress.ts owns the landing` })
+  for (const doorFile of DOORS) {
+    const door = readFileSync(join(ROOT, doorFile), "utf8")
+    for (const { text, law } of DOOR_FORBIDDEN) {
+      if (door.includes(text)) {
+        violations.push({ rule: "door", file: doorFile, detail: `${law} (§11.14) — found ${JSON.stringify(text)}; machine/ingress.ts owns the landing` })
+      }
     }
   }
 

@@ -5,6 +5,7 @@ import type { BlockType } from "./names.ts"
 import type { MessagePart } from "./message.ts"
 import { decodeMessage, decodeMessagePart } from "./message.ts"
 import { decodeProcessRecord } from "./process.ts"
+import { decodeSignatureValue } from "./sign.ts"
 import { decodeStoreRecord } from "./store.ts"
 import type { Block } from "./block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
@@ -12,9 +13,9 @@ import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
 /**
  * The exposure law (§4.7): every typed BlockId a known payload codec
  * exposes — `MessagePart.block`, `ToolResult.call`, non-null
- * `ToolCall.targets` values, `StoreRecord.block` — is a direct parent
- * unless that ID is already present. Unknown types are inert (§3.1) and
- * expose nothing.
+ * `ToolCall.targets` values, `StoreRecord.block`, a signature's `over` —
+ * is a direct parent unless that ID is already present. Unknown types
+ * are inert (§3.1) and expose nothing.
  */
 export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly BlockId[] => {
   const out: BlockId[] = []
@@ -38,11 +39,14 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
       case "tool_result": {
         push(message.call)
         if (message.status === "ok") {
-          const { store, parts } = message.extension
+          const { store, parts, signature } = message.extension
           if (store !== undefined) {
             const record = decodeStoreRecord(store)
             if (record.block !== null) push(record.block)
           }
+          // §15 sys_sign law 3: what was signed is pinned forever — the
+          // signed block attaches as a parent of the result by graph law.
+          if (signature !== undefined) push(decodeSignatureValue(signature).over)
           if (Array.isArray(parts)) {
             pushParts(parts.map((p, i) => decodeMessagePart(p as JsonValue, `$.parts[${i}]`)))
           }

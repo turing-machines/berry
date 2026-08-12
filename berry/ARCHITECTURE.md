@@ -211,8 +211,8 @@ type ProcessRecord =
 6. Stored blocks and blobs are immutable.
 7. Every typed BlockId a known payload codec exposes —
    `MessagePart.block`, `ToolResult.call`, non-null `ToolCall.targets`
-   values, `StoreRecord.block` — is a direct
-   parent unless that ID is already present.
+   values, `StoreRecord.block`, a signature value's `over` (§15) — is a
+   direct parent unless that ID is already present.
 8. A merge is a Head advance whose block carries another trajectory's
    tip as an additional parent; that tip commits to its whole fragment
    through its own parents, and the other head is unchanged. Content
@@ -334,7 +334,16 @@ interface BlobStore {
    language. Whichever
    door lands the closure composes the same arrival evidence — a chat
    send carrying a bundle attachment lands the same closure with its
-   own message as the delivery block; one mechanism, never two. The
+   own message as the delivery block; one mechanism, never two. A
+   delivery through the outward door (§10) additionally lands its
+   ORIGIN in the evidence: the §15 signature value the sender's
+   machine minted and the composition's own label for the admitted
+   key. Presence is the verdict — the door verified BEFORE admission,
+   the evidence wears the door's provenance, and the stored value
+   stays re-verifiable by the one §15 pure reader forever, so a false
+   "verified" is unrepresentable, not discouraged; a hash proves
+   integrity, never real-world identity (§3.4) — the label is the
+   composition's word, and naming stays content's business. The
    ingress commit carries only blocks the
    store has not seen — §5.3 makes re-admission idempotent, so the
    filter is log hygiene, not law.
@@ -1015,14 +1024,35 @@ map faults to statuses. The door list is law, not accretion.
 2. Write doors — all through Machine ingress (§11.14, §7.2):
    `POST /send`, `/blob`, `/closure`, `/interrupt`, `/surface`. No
    store commit and no block minting happens in the server.
-3. The server binds loopback only. A browser page speaks from a
-   loopback origin or one composition granted (`BERRY_ORIGINS`); every
-   other origin is refused whole — reads and writes alike.
+3. The surface listener binds loopback only. A browser page speaks
+   from a loopback origin or one composition granted (`BERRY_ORIGINS`);
+   every other origin is refused whole — reads and writes alike.
 4. Every ingress body buffers under a stated cap; overflow answers 413
    naming the cap and the mend; a malformed body or address is the
    caller's 400; an unknown block or head is 404; a landing whose
    delivery failed answers 409 carrying both facts separately (§5.6) —
    the blanket 500 stays reserved for the machine's genuine defects.
+5. The outward listener: composition may bind ONE more listener, open
+   to the network, carrying exactly one door — `POST /closure` under a
+   narrowed contract — and none of the surface's read or write doors.
+   The §5.6 bundle rides in the body under the same ingress cap; the
+   canonical §15 signature value rides the `x-berry-signature` header;
+   the bundle holds exactly ONE root and it IS the signature's `over`
+   — one letter, one seal (multi-root freedom stays at the surface
+   door); the key stands among the composition peers (§19.3), where an
+   empty set refuses every knock — a hermit machine is lawful; the
+   landing goes to the composition reception head, never a head of the
+   knocker's choosing. Order at the threshold: seal present → cap →
+   bundle decodes (§5.6 self-verification refuses any tamper, the
+   decoder's own pointed fault riding out) → one root equal to `over`
+   → key admitted → seal verifies → the one Machine ingress — the same
+   landing as every door, never a second, the origin fact riding in
+   the evidence (§5.6). Refusals are model-facing teachings (§14.10)
+   with exact codes and mends, because a foreign MODEL reads them
+   through its courier's pipes; the success ack is the arrival
+   evidence block's id — the delivery receipt the sender's courier
+   prints and the sending model reads as a durable claim. Receiving
+   needs no signing key: verification is the public half (§15).
 
 ## 11 Computer
 
@@ -1571,7 +1601,18 @@ type ToolEntry =
     text or binary alike. The JSON-string constraint stops at the
     line, so bytes need no encoding: base64 died unminted, and the
     `cat > "$1"` ritual died for files — an image writes by pointer in
-    one write_file call.
+    one write_file call. The declaration also carries the CLOSURE form
+    (`stdin: { field, form: "closure" }`): the declared payload
+    pointer materializes as the §5.6 bundle bytes of the pinned
+    block's closure — byte-identical to the closure door's answer for
+    the same root — so a program with network capability carries a
+    whole closure outward and Berry gains no URL writer (§10.6: a
+    program receives bytes only through its own pipes, and this is the
+    pipe's one lawful closure reading). Discrimination is the tool
+    author's declaration, never sniffing; the declaration is explicit
+    intent, so a payload naming no block refuses toward the pointer —
+    a literal can never be a closure, and a silent degrade would feed
+    a peer garbage.
     A program is graph-blind, so the machine's address vocabulary ends
     at its input document — the ONE insertion seam: an input string
     field that is exactly a bare `sha256:<64 hex>` digest,
@@ -1616,10 +1657,12 @@ or orchestration. `sys_head` (inspect another Head) stays deliberately
 outside the waist unless evals prove request/reply through `sys_send`
 insufficient — Machine's own API already serves coordination and UI, and
 that justifies nothing model-facing. `sys_sign` passes the same bar — a
-valid signature is an effect model output cannot perform — and stays
-outside the initial waist until an economy (§21) needs it; its contract
-is held at the end of this section, so admission is a capability grant,
-not a design act.
+valid signature is an effect model output cannot perform. Its contract
+was fixed here long before its grant, and the day federation (§21)
+needed it the grant changed, not the design: composition supplying
+signers (§19.3) exposes the entry through the sign capability, and a
+composition without signing keys simply lacks it — a machine that
+cannot sign is a lawful machine, and a lawful receiver (§10).
 
 ```ts
 type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
@@ -1635,6 +1678,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 | `sys_stdin(process, value, end?)` | Write bytes to a process stdin | `written` |
 | `sys_close(head)` | Close a Head | `closed` |
 | `sys_stop(process)` | Stop a Computer process | `stopped` |
+| `sys_sign(value, signer?)` | Sign a pinned block with a composition key | `signature` |
 
 1. Success fields are canonical domain values, never prose: `parts` an
    ordered MessagePart list, `head`/`closed` HeadNames,
@@ -1710,11 +1754,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
     file, device or URL is Computer program behaviour — the waist has no
     universal source resolver.
 
-### Held contract: `sys_sign`
-
-Outside the initial waist; admitted by recomposition the day an economy
-needs it. The contract is fixed here so that day changes a grant, never
-a design.
+### `sys_sign`
 
 ```text
 sys_sign(value: string, signer?: string)
@@ -1722,9 +1762,11 @@ sys_sign(value: string, signer?: string)
 ```
 
 1. `signer` names a composition-granted signing capability; omitted, it
-   names the machine's identity key. The key material is a composition
-   secret — used, never seen: no result, fault or log carries anything
-   beyond the public part.
+   names the machine's identity key — an unknown name refuses at
+   admission, teaching the granted names. The key material is a
+   composition secret — used, never seen: no result, fault or log
+   carries anything beyond the public part, and the model learns its
+   own public identity from the `key` every result states.
 2. A key carries its discipline at composition; there is no per-call
    algorithm switch. An attestation key signs the domain-tagged pinned
    BlockId — and because a BlockId hashes its parents, one signature
@@ -1743,8 +1785,13 @@ sys_sign(value: string, signer?: string)
    public part, and settlement verifies the signature before commit —
    an unverifiable signature is unrepresentable in a committed result.
    There is no signature block type: a foreign signature arrives as
-   ordinary content carrying the same value, and one pure reader
-   verifies it wherever it stands.
+   ordinary content carrying the same value, and ONE pure reader
+   verifies it wherever it stands — settlement before commit, the
+   outward door at its threshold (§10), any later reader over the
+   record; two verifiers of one question would one day disagree, so
+   the predicate is one, and it is total — hostile material answers
+   false, never a throw, because a verifier that crashes is a door
+   held open.
 5. Signing crosses no external boundary: recovery recomputes instead of
    recording `indeterminate`, and interruption cancels cleanly. A
    composition without signing keys simply lacks the entry — a machine
@@ -1988,7 +2035,14 @@ no layer speaks.
    acts — moving the boundary to hide them would erase the user history
    beneath it.
 3. Composition supplies external adapters, secrets, authority and fixed
-   operational limits; none is portable graph state.
+   operational limits; none is portable graph state. The machine's
+   identity key is such a secret — minted once beside the store,
+   stable across reopen, its public part the machine's name among
+   peers (§21 Federation); the admitted peer set is such an authority
+   — who may knock at the outward door (§10), each key wearing the
+   composition's own label, an empty set a lawful hermit, and a
+   malformed set refusing boot loudly because a silently dropped peer
+   is a door that lies.
 4. Seeds: a user tool is one immutable implementation message plus one
    ordinary `tools/*` store record. On reopening, composition adds a missing
    seed or replaces one whose latest valid store call is still
@@ -2132,10 +2186,32 @@ adapter — session ID ↔ HeadName, `session/prompt` → FIFO,
 `session/cancel` → `interrupt`, output rendered from committed and
 transient state. Several sessions are several Heads; no session entity.
 
+**Federation** — machines speak machine-to-machine with no platform
+between; every piece is the waist's own. A letter is a block with a
+SMALL closure — literal parts, a descriptor, a tree manifest — built
+as content, never a trajectory tip (a tip's closure is the line's
+whole history, §5.6). `sys_sign` seals the letter's root, and one
+signature attests the whole closure beneath it because a BlockId
+hashes its parents (§15). Delivery is a Computer program with network
+capability — the courier, symmetric to the MCP law below: Berry gains
+no URL writer — fed the letter through the §14.13 closure payload
+form and knocking at the peer's outward door (§10) with the seal in
+the header; the receipt it prints is the arrival evidence block's id
+on the far machine. Receiving is already law: verified at the
+threshold, landed by the one §5.6 ingress, inert evidence wearing the
+re-verifiable origin fact, read by the peer's model at its next pass;
+the reply rides the same road back. Authority and addresses are dual:
+who may ENTER is composition (the peer set, §19.3); where to SEND is
+content (a store entry, the user's words) — a key is not a name
+(§3.4). Replay is a duplicate letter, and deduplication belongs to
+the source (§7.8): the store is idempotent, so a replay lands a
+second evidence and never a second content block. No federation type,
+no envelope type, no inbox entity — the core gains nothing.
+
 **Economy** — identity is a signature, and a signature is content. The
 machine's keypair is a composition capability (a secret, never a
 block); a public key is a block. `sys_sign` (§15) mints the one
-canonical signature value into its result; the held contract owns its
+canonical signature value into its result; its contract owns its
 shape, its trajectory-attesting reach and the foreign-signature
 reading, and an imported signature is inert evidence like every
 import. A contract is a signed block whose acceptance pins it as a

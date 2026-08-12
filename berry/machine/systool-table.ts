@@ -15,6 +15,11 @@ import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
  * needs; composition exposes only entries whose requirements it supplies. */
 export const COMPUTER_CAPABILITY = "computer"
 
+/** The signing capability (§15 sys_sign): granted when composition
+ * supplies signers (ports/signer.ts) — the day federation needed it,
+ * the grant changed, not the design. */
+export const SIGN_CAPABILITY = "sign"
+
 /** The Machine-owned systool names (§17.5): core owns SYS_STORE/SYS_LOAD;
  * every other canonical ToolName mints here — tables, handlers and
  * dispatch key on these, never a re-typed literal. */
@@ -24,6 +29,7 @@ export const SYS_SEND = toolNameFrom("sys_send")
 export const SYS_STDIN = toolNameFrom("sys_stdin")
 export const SYS_CLOSE = toolNameFrom("sys_close")
 export const SYS_STOP = toolNameFrom("sys_stop")
+export const SYS_SIGN = toolNameFrom("sys_sign")
 
 const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
@@ -109,6 +115,22 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     success: "stopped",
     requires: COMPUTER_CAPABILITY,
   },
+  {
+    name: SYS_SIGN,
+    description:
+      "Sign a block with this machine's key: the signature attests the pinned block and, through its parents, everything beneath it — one signature over a root seals its whole closure. The success field carries { over, alg, key, sig }: content any machine can verify, no shared platform needed; key is this machine's public identity.",
+    input: {
+      type: "object",
+      properties: {
+        value: { description: `the signed content — ${VALUE_DESCRIPTION}` },
+        signer: { type: "string", description: "optional composition key name; absent names the machine's identity key" },
+      },
+      required: ["value"],
+    },
+    pins: ["block"],
+    success: "signature",
+    requires: SIGN_CAPABILITY,
+  },
 ]
 
 /** §17.3: the one complete contract list — admission's pin coherence,
@@ -120,8 +142,9 @@ export const SYSTOOL_CONTRACTS: readonly SystoolContract[] = [SYS_STORE_CONTRACT
  * Computer boundary — between effect and result the effect is unknown,
  * so their unfinished calls settle `indeterminate`, never repeat.
  * Exactly those requiring the Computer capability: the boundary and the
- * capability are one fact, never two lists; the held `sys_sign` stays
- * out by law — it recomputes instead (§15 held contract). */
+ * capability are one fact, never two lists; `sys_sign` stays out by law
+ * — signing crosses no external boundary, so recovery recomputes it
+ * through the handler instead of recording `indeterminate` (§15). */
 export const BOUNDARY_TOOLS: ReadonlySet<string> = new Set(
   SYSTOOL_CONTRACTS.filter((c) => c.requires === COMPUTER_CAPABILITY).map((c) => c.name as string),
 )

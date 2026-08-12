@@ -4,6 +4,7 @@ import type { Fault } from "../core/fault.ts"
 import { asFault, fault } from "../core/fault.ts"
 import type { BlockId, Bytes } from "../core/codec.ts"
 import { CODEC } from "../core/codec.ts"
+import { encodeBundle } from "../core/bundle.ts"
 import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -122,6 +123,25 @@ const materializeInput = async (
   return input
 }
 
+/** §14.13: the payload declaration read charitably — `stdin: "<field>"`
+ * is the byte form (the §11.15 materialization); the object form
+ * `stdin: { field, form: "closure" }` declares that the field's pointer
+ * materializes as the §5.6 bundle bytes of the pinned block, so a
+ * program with network capability can carry a whole closure outward
+ * without Berry gaining a URL writer — programs receive bytes only
+ * through their own pipes (§10.6), and this is the pipe's one lawful
+ * closure reading. */
+type PayloadDeclaration = Readonly<{ field: string; form: "bytes" | "closure" }>
+
+const readPayloadDeclaration = (descriptor: JsonValue): PayloadDeclaration | undefined => {
+  const declared = isJsonObject(descriptor) ? descriptor["stdin"] : undefined
+  if (typeof declared === "string") return { field: declared, form: "bytes" }
+  if (isJsonObject(declared) && typeof declared["field"] === "string") {
+    return { field: declared["field"], form: declared["form"] === "closure" ? "closure" : "bytes" }
+  }
+  return undefined
+}
+
 /**
  * §14.13: the stdin frame. Without a payload declaration the input IS
  * one canonical JSON document. A descriptor may declare ONE payload
@@ -130,7 +150,9 @@ const materializeInput = async (
  * bytes follow RAW: a literal string as UTF-8, a pointer as the §11.15
  * materialization, text or binary alike. The JSON-string constraint
  * stops at the line, so bytes need no encoding — base64 died unminted,
- * and the cat > "$1" ritual died for files.
+ * and the cat > "$1" ritual died for files. Under the closure form the
+ * payload pointer materializes as the pinned block's §5.6 bundle —
+ * byte-identical to the closure door's own answer for the same root.
  */
 const composeStdin = async (
   input: JsonValue,
@@ -138,13 +160,13 @@ const composeStdin = async (
   pointer: (text: string) => BlockId | undefined,
   source: MaterializeSource,
 ): Promise<Bytes> => {
-  const payloadField = isJsonObject(descriptor) && typeof descriptor["stdin"] === "string" ? descriptor["stdin"] : undefined
-  if (payloadField === undefined || !isJsonObject(input)) {
+  const declared = readPayloadDeclaration(descriptor)
+  if (declared === undefined || !isJsonObject(input)) {
     return CODEC.bytes(await materializeInput(input, pointer, source))
   }
-  const { [payloadField]: payload, ...rest } = input as { [key: string]: JsonValue }
+  const { [declared.field]: payload, ...rest } = input as { [key: string]: JsonValue }
   const doc = CODEC.bytes(await materializeInput(rest, pointer, source))
-  const bytes = await payloadBytes(payload, pointer, source)
+  const bytes = declared.form === "closure" ? await closurePayloadBytes(payload, pointer, source) : await payloadBytes(payload, pointer, source)
   const framed = new Uint8Array(doc.byteLength + 1 + bytes.byteLength)
   framed.set(doc, 0)
   framed[doc.byteLength] = 0x0a
@@ -167,6 +189,25 @@ const payloadBytes = async (
     return utf8.encode(payload)
   }
   return CODEC.bytes(payload)
+}
+
+/** §14.13 the closure form: the declaration is explicit intent, so a
+ * value that names no block refuses toward the pointer — a literal can
+ * never be a closure, and a silent degrade would feed a peer garbage. */
+const closurePayloadBytes = async (
+  payload: JsonValue | undefined,
+  pointer: (text: string) => BlockId | undefined,
+  source: MaterializeSource,
+): Promise<Bytes> => {
+  const block = typeof payload === "string" ? pointer(payload) : undefined
+  if (block === undefined) {
+    throw fault("payload_not_closure", {
+      observed: typeof payload,
+      expected: "the tool declares a closure payload: the field names the root block",
+      mend: "send the root's sha256:… id (or graph:<standing key>) in the payload field; the bundle bytes follow the input line raw",
+    })
+  }
+  return encodeBundle((id) => source.block(id), (blob) => source.blobBytes(blob), [block])
 }
 
 /**

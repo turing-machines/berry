@@ -9,6 +9,7 @@ import { CODEC, blobIdFromText } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import type { HeadName } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
+import { decodeBundle, encodeBundle } from "../../core/bundle.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import type { Process, ProcessEvent, Computer, Program } from "../../ports/computer.ts"
@@ -591,4 +592,61 @@ test("§14.13 a declared payload field rides RAW after the input line — binary
   assert.ok(framed !== undefined)
   const cut = framed.indexOf(0x0a)
   assert.equal(new TextDecoder().decode(framed.subarray(cut + 1)), "plain words\nwith a newline")
+})
+
+test("§14.13 the closure payload form: the declared pointer materializes as the §5.6 bundle — byte-identical to the closure door's answer", async () => {
+  // the rig's blocks are content-addressed, so the descriptor block's id
+  // is knowable before the rig exists — the pass can name it
+  const implementation = msg({ role: "user", parts: [{ kind: "text", text: "#!/bin/fake\nbody" }] })
+  const stdinDecl = { stdin: { field: "bundle", form: "closure" } } as const
+  const descriptor = { description: "run the fake program", input: { type: "object" }, ...stdinDecl, body: implementation.id as string }
+  const descriptorBlock = msg({ role: "assistant", parts: [{ kind: "json", value: descriptor }] })
+  const r = await rig({
+    passes: [[call(0, "run", { peer: "http://far.example", bundle: descriptorBlock.id as string }), end]],
+    descriptor: stdinDecl,
+  })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("deliver")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  // stdin = the input document (payload field stripped) + newline + the
+  // whole bundle: the descriptor root carries its implementation parent,
+  // and the bytes equal what GET /closure would serve for the same root.
+  const at = await r.records.snapshot()
+  const bundle = await encodeBundle(
+    (id) => at.block(id),
+    (blob) => r.blobs.get(blob),
+    [descriptorBlock.id],
+  )
+  const written = r.computer.process.writes.reduce((all, w) => {
+    const next = new Uint8Array(all.byteLength + w.byteLength)
+    next.set(all, 0)
+    next.set(w, all.byteLength)
+    return next
+  }, new Uint8Array(0))
+  const doc = CODEC.bytes({ peer: "http://far.example" })
+  const expected = new Uint8Array(doc.byteLength + 1 + bundle.byteLength)
+  expected.set(doc, 0)
+  expected[doc.byteLength] = 0x0a
+  expected.set(bundle, doc.byteLength + 1)
+  assert.deepEqual(written, expected)
+  // the bundle round-trips whole on the far side — self-verifying §5.6
+  // (the rig mints its descriptor without the door's body parent, so
+  // this closure is exactly the one root)
+  const decoded = decodeBundle(written.subarray(doc.byteLength + 1))
+  assert.deepEqual(decoded.blocks.map((b) => b.id), [descriptorBlock.id])
+})
+
+test("§14.13 the closure form is explicit intent: a payload naming no block refuses toward the pointer, no process spawned", async () => {
+  const stdinDecl = { stdin: { field: "bundle", form: "closure" } } as const
+  const r = await rig({ passes: [[call(0, "run", { bundle: "just words" }), end]], descriptor: stdinDecl })
+  await r.enqueueUser("deliver")
+  const outcome = await r.step.run(main)
+  assert.equal(outcome.kind, "settled")
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "payload_not_closure")
+  assert.equal(r.computer.launches.length, 0) // faulted before any launch (§14.13: pointers materialize BEFORE the spawn)
 })

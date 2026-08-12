@@ -80,7 +80,9 @@ const contentDisposition = (name: string): string => {
   return `inline; filename="${fallback}"; filename*=UTF-8''${encoded}`
 }
 
-const json = (res: ServerResponse, status: number, body: JsonValue): void => {
+/** One answerer for every door — the loopback surface and the outward
+ * listener speak the same JSON envelope. */
+export const json = (res: ServerResponse, status: number, body: JsonValue): void => {
   res.writeHead(status, { "content-type": "application/json" })
   res.end(JSON.stringify(body))
 }
@@ -97,13 +99,13 @@ const JSON_BODY_CAP = 1024 * 1024
  * /events subscriber never hold more than this in process memory. */
 const SSE_BUFFER_CAP = 1024 * 1024
 
-type BodyCap = Readonly<{ bytes: number; code: string; mend: string }>
+export type BodyCap = Readonly<{ bytes: number; code: string; mend: string }>
 
 const BLOB_BODY: BodyCap = { bytes: BLOB_CAP, code: "blob_too_large", mend: "split the content, or move it as a closure of smaller blobs" }
-const BUNDLE_BODY: BodyCap = { bytes: BLOB_CAP, code: "bundle_too_large", mend: "the bundle exceeds the door's cap; export fewer roots per closure" }
+export const BUNDLE_BODY: BodyCap = { bytes: BLOB_CAP, code: "bundle_too_large", mend: "the bundle exceeds the door's cap; export fewer roots per closure" }
 const JSON_BODY: BodyCap = { bytes: JSON_BODY_CAP, code: "body_too_large", mend: "the JSON body exceeds the door's cap; move large content through POST /blob" }
 
-const readBytes = async (req: IncomingMessage, cap: BodyCap): Promise<Uint8Array> => {
+export const readBytes = async (req: IncomingMessage, cap: BodyCap): Promise<Uint8Array> => {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {

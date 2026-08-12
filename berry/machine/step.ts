@@ -64,6 +64,9 @@ export type StepParts = Readonly<{
    * selects among their models; the write refuses a foreign provider.
    * Absent means unfenced (embedded rigs). */
   providers?: readonly string[]
+  /** §15 sys_sign: the granted signer names — an unknown `signer`
+   * refuses at admission. Absent means unfenced. */
+  signers?: readonly string[]
   /** §10.8: the surface statements at composition time — a thunk,
    * because surfaces announce and vanish at runtime while the Step
    * stands. */
@@ -305,7 +308,10 @@ export class Step {
     // rides §14.7 as its barrier's dependent.
     const preparedCalls: { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> }[] = []
     const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> } => {
-      const facts = this.parts.providers === undefined ? {} : { providers: this.parts.providers }
+      const facts = {
+        ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
+        ...(this.parts.signers === undefined ? {} : { signers: this.parts.signers }),
+      }
       try {
         const tool = toolNameFrom(decoded.tool)
         if (this.parts.table.contract(tool) !== undefined) {

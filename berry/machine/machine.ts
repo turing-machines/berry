@@ -20,7 +20,7 @@ import type { StepParts } from "./step.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
-import type { BlobIngress, ClosureIngress, IngressDeps, SendIngress } from "./ingress.ts"
+import type { BlobIngress, ClosureIngress, ClosureOrigin, IngressDeps, SendIngress } from "./ingress.ts"
 import { ingressBlob, ingressClosure, ingressSend } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
@@ -420,9 +420,10 @@ export class Machine {
     return ingressSend(this.ingressDeps(), head, body)
   }
 
-  /** §5.6: closure ingress — the landing with optional delivery. */
-  ingressClosure(bundle: ReturnType<typeof decodeBundle>, head?: HeadName): Promise<ClosureIngress> {
-    return ingressClosure(this.ingressDeps(), bundle, head)
+  /** §5.6: closure ingress — the landing with optional delivery; an
+   * outward door passes the origin it verified at its threshold. */
+  ingressClosure(bundle: ReturnType<typeof decodeBundle>, head?: HeadName, origin?: ClosureOrigin): Promise<ClosureIngress> {
+    return ingressClosure(this.ingressDeps(), bundle, head, origin)
   }
 
   /** §5.9/§11.14: blob-first byte ingress. */

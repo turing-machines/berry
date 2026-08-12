@@ -7,6 +7,7 @@ import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
 import { MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { adapterProvenance, BLOB_TYPE, Block, MESSAGE_TYPE } from "../core/block.ts"
+import type { SignatureValue } from "../core/sign.ts"
 import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
@@ -158,6 +159,22 @@ export type ClosureIngress = Readonly<{
 }>
 
 /**
+ * §5.6/§10 the outward door: the origin fact a verified foreign delivery
+ * lands in its arrival evidence — the signature value the sender's
+ * machine minted and the composition's own label for the admitted key.
+ * PRESENCE IS THE VERDICT: the door verified before admission, the
+ * evidence wears the door's provenance, and the stored value stays
+ * re-verifiable by the one §15 pure reader forever — a false "verified"
+ * is unrepresentable, not discouraged. A hash proves integrity, not
+ * real-world identity (§3.4): the label is the composition's word,
+ * naming is content's business.
+ */
+export type ClosureOrigin = Readonly<{
+  signature: SignatureValue
+  peer?: string
+}>
+
+/**
  * §5.6/§5.9: bundle ingress — a closure lands as one blocks-only commit,
  * blob bytes durable first. Inert by law: no Head, no name, no scheduled
  * work; the commit carries only blocks the store has not seen (§5.3
@@ -169,18 +186,35 @@ export const ingressClosure = async (
   deps: IngressDeps,
   bundle: ReturnType<typeof decodeBundle>,
   head?: HeadName,
+  origin?: ClosureOrigin,
 ): Promise<ClosureIngress> => {
   const roots = rootsOf(bundle.blocks)
   const at = await deps.records.snapshot()
   const fresh = bundle.blocks.filter((block) => at.block(block.id) === undefined)
   let notice: Block | undefined
   if (head !== undefined) {
+    const parts = closureArrivalParts(bundle.blocks, fresh, roots, standingViewOf(at, head))
+    if (origin !== undefined && isJsonObject(parts[0]) && isJsonObject(parts[0]["value"])) {
+      // §5.6: the origin fact rides IN the evidence — stated where the
+      // model looks (§9.1), re-verifiable from the stored value alone.
+      parts[0] = {
+        ...parts[0],
+        value: {
+          ...parts[0]["value"],
+          origin: {
+            ...(origin.peer === undefined ? {} : { peer: origin.peer }),
+            signature: { alg: origin.signature.alg, key: origin.signature.key, over: origin.signature.over, sig: origin.signature.sig },
+          },
+        },
+      }
+    }
     notice = Block.create({
       type: MESSAGE_TYPE,
       // §5.6/§7.1: the one arrival-evidence composer — the same parts a
       // send carrying a bundle attachment lands, never a second shape.
-      payload: { role: "user", parts: closureArrivalParts(bundle.blocks, fresh, roots, standingViewOf(at, head)) },
-      provenance: viaHttp(),
+      // The provenance names the door the delivery came through (§3.4).
+      payload: { role: "user", parts },
+      provenance: origin === undefined ? viaHttp() : adapterProvenance({ via: "federation" }),
       parents: [...roots],
     })
   }
