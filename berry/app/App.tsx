@@ -6,6 +6,7 @@ import { KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Te
 import { serverUrl } from "./src/server-url"
 import { AuxDock } from "./src/aux-dock"
 import type { GalleryEntry } from "./src/attachments"
+import { bindDraftsLine } from "./src/drafts"
 import { HeadSurface } from "./src/head-surface"
 import { Navigator } from "./src/navigator"
 import {
@@ -21,9 +22,10 @@ import {
 } from "./src/panes"
 import { Splitter } from "./src/splitter-view"
 import { settleWidth } from "./src/splitter"
+import { CODE_THEME_CSS, DOC_CSS } from "./src/markdown"
 import { color, THEME_CSS } from "./src/theme"
 import { SettingsSheet } from "./src/settings"
-import { loadUiState, saveUiState, DEFAULT_UI_STATE, type UiState } from "./src/ui-state"
+import { loadUiState, rebindLine, saveUiState, DEFAULT_UI_STATE, type UiState } from "./src/ui-state"
 import { useMachineIndex } from "./src/use-machine-index"
 
 /**
@@ -117,13 +119,29 @@ export default function App() {
   const openBeside = useCallback((pane: Pane) => arrange((arrangement) => foldOpen(arrangement, pane)), [arrange])
   const closePane = useCallback((id: string) => arrange((arrangement) => foldClose(arrangement, id)), [arrange])
 
+  // §5.13: the machine is the SSOT of what is shown — the first /heads
+  // answer binds the arrangement and the drafts to its record line; a
+  // DIFFERENT line later means the machine was reset, and everything
+  // that references the dead line (panes, center, drafts, the faces
+  // baseline) drops. The eye's own preferences stand.
+  const seenFaces = useRef<ReadonlyMap<string, string> | undefined>(undefined)
+  const boundLine = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (index.line === undefined) return
+    if (boundLine.current !== index.line) {
+      if (boundLine.current !== undefined) seenFaces.current = undefined // the fresh line's first snapshot is a new baseline
+      boundLine.current = index.line
+    }
+    bindDraftsLine(index.line)
+    setUi((prior) => rebindLine(prior, index.line as string))
+  }, [index.line])
+
   // §12.4 + machine.md's promise, kept: SHOWING is the model's
   // deliberate act, and the glass honors it — a LIVE naming (or
   // re-naming: a revision presents again) raises the face beside the
   // conversation. The first index snapshot is the baseline: history
   // stands in the navigator and never storms the dock; the center
   // stays the conversation's.
-  const seenFaces = useRef<ReadonlyMap<string, string> | undefined>(undefined)
   useEffect(() => {
     if (index.heads === undefined) return
     if (seenFaces.current === undefined) {
@@ -199,7 +217,10 @@ export default function App() {
     />
   )
   const auxPane = (
+    // Keyed by the line: a reset machine remounts the dock, so no
+    // session-local echo (pane modes, an act note) outlives the line.
     <AuxDock
+      key={`aux·${ui.line}`}
       serverUrl={serverUrl}
       panes={panes}
       active={ui.active}
@@ -218,8 +239,10 @@ export default function App() {
   return (
     <SafeAreaView style={styles.screen}>
       {/* The one root stylesheet: tokens resolve by the system
-          appearance — light and dark are the same components. */}
-      {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
+          appearance — light and dark are the same components — and the
+          markdown/code typography rides it, injected once for every
+          prose surface (bubbles, the document reader). */}
+      {Platform.OS === "web" && createElement("style", null, `${THEME_CSS}\n${DOC_CSS}\n${CODE_THEME_CSS}`)}
       <StatusBar style="auto" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
@@ -270,8 +293,11 @@ export default function App() {
             </>
           )}
           <View style={styles.center}>
+            {/* Keyed by line AND head: a reset machine remounts the
+                surface whole — the composer re-reads the (rebound)
+                drafts, viewers and echoes die with the dead line. */}
             <HeadSurface
-              key={ui.center}
+              key={`${ui.line}·${ui.center}`}
               serverUrl={serverUrl}
               head={ui.center}
               onToggleHead={toggleHead}

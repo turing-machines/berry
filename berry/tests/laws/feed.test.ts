@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { buildFeed } from "../../app/src/feed.ts"
+import { buildFeed, faceHistoryOf } from "../../app/src/feed.ts"
 import type { BlockView, RecordPage } from "../../server/wire.ts"
 
 /** §12.4 on the glass: landing is evidence, showing is naming. The
@@ -43,6 +43,46 @@ test("§12.4 a tree-framed result stands as ONE site chip — one address, the f
   const artifacts = items.find((item) => item.kind === "artifacts")
   assert.ok(artifacts !== undefined && artifacts.kind === "artifacts")
   assert.deepEqual(artifacts.views, [{ kind: "tree", block: "id-tree", name: "site", files: 2 }])
+})
+
+test("§12.1 a fenced component spec lifts into a card at its message's place — state folds from the acts landed for the block", () => {
+  const spec = '```card\n{"card": "choice", "ask": "Deploy?", "options": ["yes", "no"]}\n```'
+  const message = msg("id-a", { role: "assistant", parts: [{ kind: "text", text: `Ready.\n\n${spec}` }] })
+  const act = msg("id-act", { role: "user", parts: [{ kind: "json", value: { screen: "id-a", event: { choice: "yes" } } }] }, { kind: "machine", data: null })
+  const items = buildFeed(pageOf([message, act]))
+  const bubble = items.find((item) => item.kind === "bubble" && item.side === "assistant")
+  assert.ok(bubble !== undefined && bubble.kind === "bubble")
+  assert.equal(bubble.text, "Ready.") // the fence lifted out of the words
+  assert.equal(bubble.cards?.length, 1)
+  assert.equal(bubble.cards?.[0]?.block, "id-a") // identity is the message's block — the act road
+  assert.deepEqual(bubble.cards?.[0]?.answers, { choice: "yes" }) // §12.1: state is a fold of the acts
+  // the act itself still stands as evidence at its place
+  assert.ok(items.some((item) => item.kind === "card" && item.title === "screen act"))
+})
+
+test("§12.1 an unreadable spec stays the code it shows — the words untouched, no card, nothing wedged", () => {
+  const text = "Look:\n```card\n{broken\n```"
+  const items = buildFeed(pageOf([msg("id-a", { role: "assistant", parts: [{ kind: "text", text }] })]))
+  const bubble = items.find((item) => item.kind === "bubble")
+  assert.ok(bubble !== undefined && bubble.kind === "bubble")
+  assert.equal(bubble.text, text)
+  assert.equal(bubble.cards, undefined)
+})
+
+test("§12.4 a name's face history derives from the record's presentation facts — oldest first, takedown marked, other keys silent", () => {
+  const prov = { kind: "machine", data: { op: "result" } }
+  const record = [
+    msg("id-1", { role: "tool_result", call: "c1", status: "ok", store: { key: "screen/dash", block: "id-a" } }, prov),
+    msg("id-2", { role: "tool_result", call: "c2", status: "ok", store: { key: "notes/plan", block: "id-x" } }, prov),
+    msg("id-3", { role: "tool_result", call: "c3", status: "fault", store: { key: "screen/dash", block: "id-broken" } }, prov),
+    msg("id-4", { role: "tool_result", call: "c4", status: "ok", store: { key: "screen/dash", block: "id-b" } }, prov),
+    msg("id-5", { role: "tool_result", call: "c5", status: "ok", store: { key: "screen/dash", block: null } }, prov),
+  ]
+  assert.deepEqual(faceHistoryOf(pageOf(record), "screen/dash"), [
+    { block: "id-a", at: "id-1" },
+    { block: "id-b", at: "id-4" },
+    { block: null, at: "id-5" },
+  ])
 })
 
 test("§12.4 showing is naming — a screen/<name> store records the presentation; a clear records the takedown; other keys stay silent", () => {

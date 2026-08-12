@@ -52,6 +52,13 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
     const heads = (await (await fetch(`http://127.0.0.1:${http.port}/heads`)).json()) as JsonValue
     assert.ok(isJsonObject(heads) && Array.isArray(heads["heads"]) && isJsonObject(heads["heads"][0]))
     assert.equal(heads["heads"][0]["name"], "main")
+    // §5.13: the index door names the record line — the identity the
+    // glass scopes its local memory to, stable while the store lives
+    assert.equal(heads["line"], records.line)
+    assert.ok(typeof heads["line"] === "string" && heads["line"] !== "")
+    const again = (await (await fetch(`http://127.0.0.1:${http.port}/heads`)).json()) as JsonValue
+    assert.ok(isJsonObject(again) && again["line"] === heads["line"])
+    assert.notEqual(new MemoryRecords(blobs).line, records.line) // a fresh store is a fresh line
 
     const record = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
     assert.ok(isJsonObject(record) && Array.isArray(record["record"]))
@@ -120,6 +127,14 @@ test("§12.2 the frame door projects html with the report prelude — /bytes sta
     provenance: { kind: "machine", data: null },
     parents: [],
   })
+  const bareBytes = new TextEncoder().encode("<html><body>no doctype</body></html>")
+  const bareBlob = await blobs.put(bareBytes)
+  const bare = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: bareBlob, mediaType: "text/html", size: bareBytes.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
   const plainBytes = new TextEncoder().encode("not a page")
   const plainBlob = await blobs.put(plainBytes)
   const plain = Block.create({
@@ -128,7 +143,7 @@ test("§12.2 the frame door projects html with the report prelude — /bytes sta
     provenance: { kind: "machine", data: null },
     parents: [],
   })
-  await records.commit({ blocks: [page, plain], headChanges: [Head.create(main, plain.id)] })
+  await records.commit({ blocks: [page, bare, plain], headChanges: [Head.create(main, plain.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
@@ -139,8 +154,25 @@ test("§12.2 the frame door projects html with the report prelude — /bytes sta
     // the page's own content rides untouched behind it
     assert.ok(body.startsWith("<!DOCTYPE html>"))
     assert.ok(body.includes("securitypolicyviolation")) // any policy refusal reports back
+    // every ear stands, and the storm cap bounds the echoes at eight
+    assert.ok(body.includes("page_error"))
+    assert.ok(body.includes("page_resource"))
+    assert.ok(body.includes("page_rejection"))
+    assert.ok(body.includes("let left=8"))
+    // §12.5: the appearance ear — host tokens land as --host-* custom
+    // properties and a data-host-theme attribute; the page opts in
+    assert.ok(body.includes("--host-"))
+    assert.ok(body.includes("data-host-theme"))
     assert.ok(body.includes("a page"))
     assert.equal(framed.headers.get("content-security-policy"), null) // §12.5: no screen-only wall
+
+    // a page without a doctype takes the prelude FIRST — the ears must
+    // stand before any of the page's own script can die unheard
+    const bareFramed = await fetch(`http://127.0.0.1:${http.port}/screen?block=${bare.id}`)
+    assert.equal(bareFramed.status, 200)
+    const bareBody = await bareFramed.text()
+    assert.ok(bareBody.startsWith("<script>"))
+    assert.ok(bareBody.endsWith("<html><body>no doctype</body></html>"))
 
     // /bytes answers the exact stored bytes — the projection never leaks
     const verbatim = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${page.id}`)

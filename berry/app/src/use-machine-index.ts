@@ -20,6 +20,9 @@ export type MachineIndex = Readonly<{
   heads: readonly HeadEntry[] | undefined
   screens: readonly ScreenName[]
   busyHeads: ReadonlySet<string>
+  /** §5.13: the record line /heads names — the identity the shell
+   * scopes its glass-local memory to; undefined until the door answers. */
+  line: string | undefined
 }>
 
 export const useMachineIndex = (serverUrl: string): MachineIndex => {
@@ -27,6 +30,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   const [heads, setHeads] = useState<readonly HeadEntry[]>()
   const [screens, setScreens] = useState<readonly ScreenName[]>([])
   const [busyHeads, setBusyHeads] = useState<ReadonlySet<string>>(new Set())
+  const [line, setLine] = useState<string>()
   const alive = useRef(true)
   const refreshSeq = useRef(0)
 
@@ -50,6 +54,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
         if (!alive.current || seq !== refreshSeq.current) return
         setHeads(page.heads)
         setScreens(stores.flat())
+        setLine(page.line)
       } catch {
         // the next notice or tick re-asks; the machine stays the truth
       }
@@ -81,5 +86,5 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
     }
   }, [api, serverUrl])
 
-  return { heads, screens, busyHeads }
+  return { heads, screens, busyHeads, line }
 }

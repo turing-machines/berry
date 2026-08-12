@@ -19,6 +19,13 @@ export type { RecordSnapshot } from "../core/store-model.ts"
  * `detail.head`.
  */
 export interface RecordStore {
+  /** §5.13: the record LINE's identity — minted once when the store's
+   * life begins, stable across reopen, gone with the store: a fresh
+   * store is a fresh line. It names the store's LIFE, never any
+   * content (no block id derives from it); surfaces scope their
+   * glass-local memory to it, so an arrangement never outlives the
+   * line whose entities it references. */
+  readonly line: string
   snapshot(): Promise<RecordSnapshot>
   commit(change: RecordCommit): Promise<void>
 }

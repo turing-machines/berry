@@ -9,6 +9,7 @@ import {
   type JsonValue,
   type RecordPage,
 } from "../../server/wire.ts"
+import { foldAnswers, readCards, type CardFace } from "./card-spec.ts"
 
 /**
  * The fold from the head's record to feed rows. The record is the truth;
@@ -29,7 +30,10 @@ export type AttachmentView =
   | Readonly<{ kind: "closure"; blocks: number; present: number; roots: readonly ClosureRootView[] }>
 
 export type FeedItem =
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; attachments?: readonly AttachmentView[] }>
+  /** §12.1: an assistant message's fenced component specs lift into
+   * `cards` — drawn at the message's place, their state folded from
+   * the acts landed for the block (card-spec.ts owns the reading). */
+  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; attachments?: readonly AttachmentView[]; cards?: readonly CardFace[] }>
   /** `preview` is the collapsed face — one compact line built by value,
    * never a raw slice through the middle of a JSON token; `body` is the
    * full record, one tap away. */
@@ -290,6 +294,25 @@ const presentationOf = (resultId: string, payload: { readonly [key: string]: Jso
   return { kind: "screen", id: `${resultId}·screen`, name, block }
 }
 
+/** §12.4: every naming is a fact on the record — a name's face history
+ * derives from the same presentation facts the feed draws, oldest
+ * first, `null` marking a takedown; the fold's present face is the
+ * last standing entry. The record is the VISIBLE trajectory, so the
+ * history reaches exactly as deep as the window does. */
+export type FaceFact = Readonly<{ block: string | null; at: string }>
+
+export const faceHistoryOf = (page: RecordPage, key: string): readonly FaceFact[] => {
+  const facts: FaceFact[] = []
+  for (const block of page.record) {
+    if (block.type !== BLOCK_MESSAGE || !isObject(block.payload) || roleOf(block) !== "tool_result") continue
+    if (block.payload["status"] !== "ok") continue
+    const store = block.payload["store"]
+    if (!isObject(store) || store["key"] !== key) continue
+    facts.push({ block: typeof store["block"] === "string" ? store["block"] : null, at: block.id })
+  }
+  return facts
+}
+
 /** A non-success shows everything it holds: the fault's code and detail,
  * and every diagnostic part's own text — a card that hides the evidence
  * sends the reader to the raw record for what the result already carries. */
@@ -354,8 +377,25 @@ export const groupRuns = (items: readonly FeedItem[]): readonly FeedRun[] => {
   return runs
 }
 
+/** §12.1: the acts landed for each block — one pre-pass, so a card's
+ * state folds from the same record its face stands in. Only `event`
+ * acts feed a card; a `fault` act is the frame's report, not an answer. */
+const actsOf = (page: RecordPage): ReadonlyMap<string, readonly JsonValue[]> => {
+  const acts = new Map<string, JsonValue[]>()
+  for (const block of page.record) {
+    if (block.type !== BLOCK_MESSAGE || !isObject(block.payload) || roleOf(block) !== "user") continue
+    const value = jsonPartOf(block.payload)
+    if (!isObject(value) || typeof value["screen"] !== "string" || value["event"] === undefined) continue
+    const held = acts.get(value["screen"]) ?? []
+    held.push(value["event"])
+    acts.set(value["screen"], held)
+  }
+  return acts
+}
+
 export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
   const items: FeedItem[] = []
+  const acts = actsOf(page)
   const cards = new Map<string, { item: FeedItem & { kind: "card" }; at: number; shown: boolean; tool: string }>()
 
   for (const block of page.record) {
@@ -382,12 +422,22 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     }
 
     if (role === "assistant") {
-      const text = textOf(block.payload)
+      // §12.1: fenced component specs lift out of the words into cards
+      // at the message's place; an unreadable fence stays in the text.
+      const reading = readCards(textOf(block.payload))
+      const faces = reading.cards.map((spec): CardFace => ({ block: block.id, spec, answers: foldAnswers(acts.get(block.id) ?? []) }))
       // §3.6: an assistant pass that produced media references its own
       // descriptors — the same one attachment reading as user landings.
       const attachments = attachmentsOf(block.payload, page.referenced)
-      if (text !== "" || attachments.length > 0) {
-        items.push({ kind: "bubble", id: block.id, side: "assistant", text, ...(attachments.length === 0 ? {} : { attachments }) })
+      if (reading.text !== "" || attachments.length > 0 || faces.length > 0) {
+        items.push({
+          kind: "bubble",
+          id: block.id,
+          side: "assistant",
+          text: reading.text,
+          ...(attachments.length === 0 ? {} : { attachments }),
+          ...(faces.length === 0 ? {} : { cards: faces }),
+        })
       }
       continue
     }

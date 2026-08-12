@@ -9,6 +9,12 @@ import { isObject, type JsonValue } from "../../server/wire.ts"
  * arrangement, never a fact. The reader is charitable (§17 in
  * spirit): garbage, a stale version or a foreign shape falls back to
  * defaults field by field — the reader mends, the writer stays plain.
+ *
+ * The machine is the SSOT of what is shown (§5.13): the arrangement's
+ * machine-referencing half — the center head, the panes — belongs to
+ * ONE record line and dies with it (`rebindLine`); only the eye's own
+ * preferences (theme, widths, folds, the work reading) outlive a
+ * reset.
  */
 export type DockUiState = Readonly<{ open: boolean; width: number }>
 
@@ -31,6 +37,9 @@ export type UiState = Readonly<{
   work: boolean
   /** The appearance: follow the system, or pin one sky. */
   theme: "system" | "light" | "dark"
+  /** §5.13: the record line this arrangement references — "" until the
+   * first /heads answer binds it. */
+  line: string
 }>
 
 /** Dock width bounds for STORAGE sanity: a persisted width outside
@@ -51,6 +60,28 @@ export const DEFAULT_UI_STATE: UiState = {
   active: "",
   work: true,
   theme: "system",
+  line: "",
+}
+
+/** §5.13: the machine is the SSOT of what is shown. The /heads answer
+ * BINDS the arrangement to its record line, and binding NEVER adopts
+ * references: the machine-referencing half (the center head, the
+ * panes) stands only under the exact line that made it — a different
+ * line means the machine was reset, and an arrangement that cannot
+ * prove its line ("" too) holds nobody's references (a glass once
+ * adopted a pre-line arrangement whole and a reset machine wore the
+ * dead line's panes). The eye's own preferences (theme, dock widths,
+ * folds, the work reading) are nobody's record and stand. */
+export const rebindLine = (state: UiState, line: string): UiState => {
+  if (line === "" || state.line === line) return state
+  return {
+    ...state,
+    line,
+    center: DEFAULT_UI_STATE.center,
+    panes: DEFAULT_UI_STATE.panes,
+    active: DEFAULT_UI_STATE.active,
+    aux: { ...state.aux, open: false },
+  }
 }
 
 const readDock = (value: JsonValue | undefined, fallback: DockUiState): DockUiState => {
@@ -83,6 +114,7 @@ export const readUiState = (text: string | null): UiState => {
     active: typeof parsed["active"] === "string" ? parsed["active"] : DEFAULT_UI_STATE.active,
     work: typeof parsed["work"] === "boolean" ? parsed["work"] : DEFAULT_UI_STATE.work,
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
+    line: typeof parsed["line"] === "string" ? parsed["line"] : DEFAULT_UI_STATE.line,
   }
 }
 

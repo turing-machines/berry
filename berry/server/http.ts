@@ -20,6 +20,7 @@ import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Activity, BlockView, ClosureAnswer, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StorePage, UploadAnswer } from "./wire.ts"
+import { HOST_TOKEN_PREFIX } from "./wire.ts"
 
 /**
  * The HTTP surface — transport only (§11.14): parse bytes and JSON, call
@@ -221,12 +222,22 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
  * resource loads post `{fault}` to the hosting frame, which wraps the
  * `{screen, fault}` act; a cap bounds the storm. Without this, a page
  * dies in the user's console: a live model rewrote one white page
- * byte-for-byte because nothing told it what had failed. */
+ * byte-for-byte because nothing told it what had failed.
+ *
+ * The prelude also carries the appearance ear (§12.5): a HostAppearance
+ * message from the hosting surface lands as `--host-*` custom
+ * properties and a `data-host-theme` attribute on the page's root —
+ * the page opts in by referencing them; nothing is restyled unasked.
+ * Names are gated to lowercase-kebab and values to short strings, so a
+ * foreign message can never plant arbitrary style. */
 const SCREEN_PRELUDE =
   '<script>(()=>{let left=8;const post=(fault)=>{if(left-->0)try{parent.postMessage({fault},"*")}catch{}};' +
   'addEventListener("error",(e)=>{if(e&&typeof e.message==="string"&&e.message!==""){post({code:"page_error",detail:{message:String(e.message),source:String(e.filename||""),line:e.lineno||0}})}else{const t=e&&e.target;const s=t&&(t.src||t.href);if(s)post({code:"page_resource",detail:{source:String(s)}})}},true);' +
   'addEventListener("unhandledrejection",(e)=>post({code:"page_rejection",detail:{message:String((e&&e.reason&&(e.reason.message||e.reason))||"")}}));' +
-  'addEventListener("securitypolicyviolation",(e)=>post({code:"screen_wall",detail:{blocked:String((e&&e.blockedURI)||""),directive:String((e&&e.violatedDirective)||"")}}))})()</script>'
+  'addEventListener("securitypolicyviolation",(e)=>post({code:"screen_wall",detail:{blocked:String((e&&e.blockedURI)||""),directive:String((e&&e.violatedDirective)||"")}}));' +
+  'addEventListener("message",(e)=>{const h=e&&e.data&&e.data.host;if(!h||typeof h!=="object")return;const r=document.documentElement;if(!r)return;' +
+  'if(h.theme==="light"||h.theme==="dark")r.setAttribute("data-host-theme",h.theme);const t=h.tokens;' +
+  `if(t&&typeof t==="object")for(const k in t){if(/^[a-z][a-z-]*$/.test(k)&&typeof t[k]==="string"&&t[k].length<64)r.style.setProperty("${HOST_TOKEN_PREFIX}"+k,t[k])}})})()</script>`
 
 /** The prelude lands after the doctype so standards mode holds; a page
  * without one takes it first. The bytes themselves are never touched —
@@ -578,7 +589,9 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const heads: HeadEntry[] = at
       .headsInNameOrder()
       .map((head) => ({ name: head.name, tip: head.tip, epoch: head.epoch, status: head.status, queued: head.inputQueue.length }))
-    const page: HeadsPage = { heads }
+    // §5.13: the record line rides the one index door — the identity a
+    // surface scopes its glass-local memory to.
+    const page: HeadsPage = { line: deps.records.line, heads }
     return json(res, 200, page as unknown as JsonValue)
   }
 

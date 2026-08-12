@@ -8,25 +8,50 @@ import { isObject, type JsonValue } from "../../server/wire.ts"
  * charitable: garbage falls back to nothing, a foreign entry drops
  * alone; losing a draft loses typing, never a fact — the machine
  * records nothing until the send lands.
+ *
+ * §5.13: drafts were typed TOWARD a record line — a head name is only
+ * meaningful on the line it lived on, and a fresh line re-mints the
+ * same names. The record carries its line; the shell binds it when
+ * /heads answers, and a differing line drops every draft.
  */
 const STORAGE_KEY = "berry.drafts"
 
 export type Drafts = Readonly<{ [head: string]: string }>
 
-/** The charitable reader: any text in, a drafts map out. */
-export const readDrafts = (text: string | null): Drafts => {
-  if (text === null) return {}
+/** The stored record: the drafts and the line they were typed toward
+ * ("" until a shell ever bound one). */
+export type DraftsRecord = Readonly<{ line: string; drafts: Drafts }>
+
+const NO_DRAFTS: DraftsRecord = { line: "", drafts: {} }
+
+/** The charitable reader: any text in, a whole record out. */
+export const readDrafts = (text: string | null): DraftsRecord => {
+  if (text === null) return NO_DRAFTS
   let parsed: JsonValue
   try {
     parsed = JSON.parse(text) as JsonValue
   } catch {
-    return {}
+    return NO_DRAFTS
   }
-  if (!isObject(parsed) || parsed["v"] !== 1 || !isObject(parsed["drafts"])) return {}
-  return Object.fromEntries(Object.entries(parsed["drafts"]).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""))
+  if (!isObject(parsed) || parsed["v"] !== 1 || !isObject(parsed["drafts"])) return NO_DRAFTS
+  return {
+    line: typeof parsed["line"] === "string" ? parsed["line"] : "",
+    drafts: Object.fromEntries(
+      Object.entries(parsed["drafts"]).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""),
+    ),
+  }
 }
 
-export const writeDrafts = (drafts: Drafts): string => JSON.stringify({ v: 1, drafts })
+export const writeDrafts = (record: DraftsRecord): string => JSON.stringify({ v: 1, line: record.line, drafts: record.drafts })
+
+/** §5.13: the pure decision — the first sighting binds the record to
+ * its line, the same line keeps it, a DIFFERENT line drops every
+ * draft: they addressed a dead line's conversations. */
+export const rebindDrafts = (record: DraftsRecord, line: string): DraftsRecord => {
+  if (line === "" || record.line === line) return record
+  if (record.line === "") return { line, drafts: record.drafts }
+  return { line, drafts: {} }
+}
 
 type TextStore = Readonly<{ read: () => string | null; write: (text: string) => void }>
 
@@ -65,17 +90,28 @@ const store = textStore()
 const SAVE_DELAY_MS = 400
 
 let pending: ReturnType<typeof setTimeout> | undefined
-let latest: Drafts | undefined
+let latest: DraftsRecord | undefined
 
-export const loadDraft = (head: string): string => (latest ?? readDrafts(store.read()))[head] ?? ""
+const held = (): DraftsRecord => latest ?? readDrafts(store.read())
+
+/** §5.13: the shell binds the drafts to the line the machine names —
+ * a differing line drops them at once, before any composer reads. */
+export const bindDraftsLine = (line: string): void => {
+  const next = rebindDrafts(held(), line)
+  if (next === latest) return
+  latest = next
+  store.write(writeDrafts(next))
+}
+
+export const loadDraft = (head: string): string => held().drafts[head] ?? ""
 
 /** Writes coalesce per keystroke burst; an empty text clears the entry. */
 export const saveDraft = (head: string, text: string): void => {
-  const held = latest ?? readDrafts(store.read())
-  const next: { [head: string]: string } = { ...held }
-  if (text === "") delete next[head]
-  else next[head] = text
-  latest = next
+  const record = held()
+  const drafts: { [head: string]: string } = { ...record.drafts }
+  if (text === "") delete drafts[head]
+  else drafts[head] = text
+  latest = { line: record.line, drafts }
   if (pending !== undefined) return
   pending = setTimeout(() => {
     pending = undefined

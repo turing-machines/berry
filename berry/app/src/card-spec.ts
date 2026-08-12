@@ -1,0 +1,138 @@
+import { isObject, type JsonValue } from "../../server/wire.ts"
+
+/**
+ * THE CARD LANE (§12.1): a message carrying a fenced component spec is
+ * a screen too, drawn as a card at that message's place from the
+ * surface's own catalog. The lift is the SURFACE's reading of the
+ * words — as all rendering is — so the machine holds no vocabulary
+ * (§12.3, §10.8) and an unreadable spec simply stays the code it
+ * shows. Identity is the message's block: an answer returns through
+ * the one act door as `{screen: <block>, event}` (§12.2), and the
+ * card's state is a fold of the acts landed for it — never surface
+ * state. React-free: the reading and the fold witness without a
+ * browser; cards.tsx draws.
+ *
+ * The catalog is deliberately small and abstract — a choice and a
+ * form close the bounded-ask class; anything standing or freeform is
+ * the html lane's.
+ */
+
+export type ChoiceOption = Readonly<{ label: string; value: string }>
+export type ChoiceSpec = Readonly<{ card: "choice"; ask: string; options: readonly ChoiceOption[] }>
+
+export type FormField = Readonly<{ name: string; label: string; kind: "text" | "number" | "secret"; value: string; lines: number }>
+export type FormSpec = Readonly<{ card: "form"; ask: string; fields: readonly FormField[]; submit: string }>
+
+export type CardSpec = ChoiceSpec | FormSpec
+
+/** §12.1: state is a fold of the acts landed for the block — the
+ * latest answer of each kind stands. */
+export type CardAnswers = Readonly<{ choice?: JsonValue; form?: Readonly<{ [name: string]: JsonValue }> }>
+
+/** One card as the feed carries it: the spec, its block identity (the
+ * act road), and the fold of its landed answers. */
+export type CardFace = Readonly<{ block: string; spec: CardSpec; answers: CardAnswers }>
+
+/** §10.8: the statement lives beside the reader it promises, so the
+ * announced vocabulary and the charitable readers cannot drift. */
+export const CARD_STATEMENT =
+  'a fenced ```card block in an assistant message draws as a live control at its place (the fence lifts into the card): ' +
+  '{"card":"choice","ask":"…","options":["…" | {"label":"…","value":"…"}]} or ' +
+  '{"card":"form","ask":"…","fields":["name" | {"name":"…","label":"…","kind":"text|number|secret","value":"…","lines":1}],"submit":"…"}; ' +
+  "the answer returns as a {screen, event} act naming the message block — {\"choice\": value} or {\"form\": {name: value, …}} — and the landed answer stands on the card; " +
+  "an unreadable spec stays visible as code"
+
+const askOf = (value: { readonly [key: string]: JsonValue }): string => (typeof value["ask"] === "string" ? value["ask"] : "")
+
+const optionOf = (member: JsonValue): ChoiceOption | undefined => {
+  if (typeof member === "string" && member !== "") return { label: member, value: member }
+  if (typeof member === "number") return { label: String(member), value: String(member) }
+  if (isObject(member)) {
+    const label = typeof member["label"] === "string" && member["label"] !== "" ? member["label"] : undefined
+    const held = typeof member["value"] === "string" && member["value"] !== "" ? member["value"] : undefined
+    if (label !== undefined || held !== undefined) return { label: label ?? (held as string), value: held ?? (label as string) }
+  }
+  return undefined
+}
+
+const fieldOf = (member: JsonValue): FormField | undefined => {
+  if (typeof member === "string" && member !== "") return { name: member, label: member, kind: "text", value: "", lines: 1 }
+  if (!isObject(member) || typeof member["name"] !== "string" || member["name"] === "") return undefined
+  const kind = member["kind"] === "number" || member["kind"] === "secret" ? member["kind"] : "text"
+  const lines = typeof member["lines"] === "number" && member["lines"] > 1 ? Math.min(Math.floor(member["lines"]), 12) : 1
+  return {
+    name: member["name"],
+    label: typeof member["label"] === "string" && member["label"] !== "" ? member["label"] : member["name"],
+    kind,
+    value: typeof member["value"] === "string" ? member["value"] : typeof member["value"] === "number" ? String(member["value"]) : "",
+    lines: kind === "text" ? lines : 1,
+  }
+}
+
+/** The charitable spec reader (§17 Priors): strings stand in for
+ * option and field objects, unknown fields fall away, defaults fill
+ * what is missing — and a spec with nothing to draw reads as nothing
+ * rather than a wedged card. */
+export const cardOf = (value: JsonValue): CardSpec | undefined => {
+  if (!isObject(value)) return undefined
+  if (value["card"] === "choice" && Array.isArray(value["options"])) {
+    const options = value["options"].flatMap((member) => {
+      const option = optionOf(member as JsonValue)
+      return option === undefined ? [] : [option]
+    })
+    if (options.length === 0) return undefined
+    return { card: "choice", ask: askOf(value), options }
+  }
+  if (value["card"] === "form" && Array.isArray(value["fields"])) {
+    const fields = value["fields"].flatMap((member) => {
+      const field = fieldOf(member as JsonValue)
+      return field === undefined ? [] : [field]
+    })
+    if (fields.length === 0) return undefined
+    return {
+      card: "form",
+      ask: askOf(value),
+      fields,
+      submit: typeof value["submit"] === "string" && value["submit"] !== "" ? value["submit"] : "Submit",
+    }
+  }
+  return undefined
+}
+
+const FENCE = /^[ \t]*```card[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm
+
+export type CardReading = Readonly<{ text: string; cards: readonly CardSpec[] }>
+
+/** The fence reading: every ```card fence whose body reads as a known
+ * component lifts out of the words and into a card; a fence that does
+ * not read stays in the text — the code face is the honest degrade. */
+export const readCards = (text: string): CardReading => {
+  const cards: CardSpec[] = []
+  const kept = text.replace(FENCE, (fence, body: string) => {
+    let value: JsonValue
+    try {
+      value = JSON.parse(body) as JsonValue
+    } catch {
+      return fence
+    }
+    const spec = cardOf(value)
+    if (spec === undefined) return fence
+    cards.push(spec)
+    return ""
+  })
+  if (cards.length === 0) return { text, cards }
+  return { text: kept.replace(/\n{3,}/g, "\n\n").trim(), cards }
+}
+
+/** §12.1: the fold — later acts shadow earlier ones per kind; the
+ * surface holds none of it, a re-mounted card re-reads the record. */
+export const foldAnswers = (events: readonly JsonValue[]): CardAnswers => {
+  let choice: JsonValue | undefined
+  let form: Readonly<{ [name: string]: JsonValue }> | undefined
+  for (const event of events) {
+    if (!isObject(event)) continue
+    if (event["choice"] !== undefined) choice = event["choice"]
+    if (isObject(event["form"])) form = event["form"]
+  }
+  return { ...(choice === undefined ? {} : { choice }), ...(form === undefined ? {} : { form }) }
+}

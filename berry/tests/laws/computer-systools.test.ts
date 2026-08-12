@@ -141,6 +141,7 @@ const rig = async () => {
   const inner = new MemoryRecords(blobs)
   const commits: RecordCommit[] = []
   const records: RecordStore = {
+    line: inner.line,
     snapshot: () => inner.snapshot(),
     commit: (change) => {
       commits.push(change)

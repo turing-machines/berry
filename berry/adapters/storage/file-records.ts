@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdir, open, readFile, realpath, truncate, unlink, writeFile } from "node:fs/promises"
 import type { FileHandle } from "node:fs/promises"
 import { join } from "node:path"
@@ -32,6 +33,7 @@ import { gatherBlobSizes } from "./memory-records.ts"
  * under the same fence and corrupt the log forever.
  */
 export class FileRecords implements RecordStore {
+  readonly line: string
   private model: StoreModel
   private readonly log: FileHandle
   private readonly blobs: BlobStore
@@ -39,7 +41,8 @@ export class FileRecords implements RecordStore {
   private broken: Fault | undefined
   private queue: Promise<void> = Promise.resolve()
 
-  private constructor(model: StoreModel, log: FileHandle, blobs: BlobStore, lockPath: string) {
+  private constructor(line: string, model: StoreModel, log: FileHandle, blobs: BlobStore, lockPath: string) {
+    this.line = line
     this.model = model
     this.log = log
     this.blobs = blobs
@@ -49,6 +52,17 @@ export class FileRecords implements RecordStore {
   static async open(dir: string, blobs: BlobStore): Promise<FileRecords> {
     await mkdir(dir, { recursive: true })
     const lockPath = await acquireLock(dir)
+    // §5.13: the line file names the store's LIFE — minted once when
+    // the directory is born, read back on every reopen, wiped with it.
+    // Content-derived ids cannot serve here: two fresh boots of one
+    // seed are byte-identical, and a glass scoping its memory to such
+    // an id would survive the very reset it must not.
+    const linePath = join(dir, "line")
+    let line = (await readFile(linePath, "utf8").catch(() => "")).trim()
+    if (line === "") {
+      line = randomUUID()
+      await writeFile(linePath, `${line}\n`, "utf8")
+    }
     const path = join(dir, "log.ndjson")
     const raw = await readFile(path).catch(() => Buffer.alloc(0))
     // JSON escapes every control character, so the only newline bytes in
@@ -74,7 +88,7 @@ export class FileRecords implements RecordStore {
       model = model.apply(commit, await gatherBlobSizes(commit.blocks, blobs))
     }
     const log = await open(path, "a")
-    return new FileRecords(model, log, blobs, lockPath)
+    return new FileRecords(line, model, log, blobs, lockPath)
   }
 
   async close(): Promise<void> {

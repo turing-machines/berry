@@ -146,7 +146,9 @@ path — an image as `/bytes?block=<its descriptor id>`. The machine's
 own state serves at read doors the page fetches same-origin, each
 answering exactly this envelope:
 
-- `/heads` → `{"heads": [{"name", "tip", "epoch", "status", "queued"}]}`
+- `/heads` → `{"line", "heads": [{"name", "tip", "epoch", "status",
+  "queued"}]}` — `line` is the record line's one identity, fresh after
+  a reset
 - `/record?head=<name>` → `{"head", "status", "queued", "record":
   [<block>], "referenced": {<id>: <block>}}` — the visible trajectory
 - `/activity?head=<name>` → `{"busy", "phase", "reasoningTokens",
@@ -168,6 +170,21 @@ shape guessed into a page dies at runtime. A page that needs its own
 live backend is a program's site (`sys_spawn` a server), not a
 screen.
 
+Changing data rides BESIDE the face, never inside it: a re-store of
+the name swaps the face whole — a fresh mount, the page's local state
+gone. Store data under its own plain key; the page reads
+`/store?head=<name>` for that key's present block and `/bytes` for
+the bytes, and its EventSource says when to re-read (a `settled`
+notice). Re-store the NAME only when the page itself changes.
+
+The glass hands its appearance into the frame: `--host-*` custom
+properties and a `data-host-theme` attribute land on the page's
+root, live across a theme flip. Style with them and the page follows
+the glass's sky — `background: var(--host-background, #fff); color:
+var(--host-ink, #111)`; the names: background, panel, ink, ink-muted,
+border, accent, on-accent, ok, warn, danger. A page that ignores
+them keeps its own look.
+
 The page reports with `parent.postMessage(event)`: the report lands
 on your head as a user message whose JSON names the `screen` block
 and carries the `event`. The frame also reports what kills a page — a
@@ -184,6 +201,23 @@ answered leaves you nothing to do but echo it. Do not swallow a
 door's failure into a silent error label: report it as a fault or
 let it throw (the frame reports what you leave unhandled) — a
 section that only says "error" teaches its author nothing.
+
+## Cards
+
+A bounded ask — one choice, a few short fields — needs no page:
+fence a spec in your message and the glass draws a live control at
+that place (SURFACES states the exact vocabulary the connected glass
+renders):
+
+```card
+{"card": "choice", "ask": "Proceed?", "options": ["yes", "no"]}
+```
+
+The answer returns as a user act naming your message's block — data
+to act on, like any screen event. The landed answer stands ON the
+card, so the record is its state; one ask per message reads best. A
+card is an ask at its place; a STANDING surface is a screen, and
+anything freeform is a page.
 
 ## Other heads: sys_run / sys_send / sys_close
 

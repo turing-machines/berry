@@ -37,6 +37,26 @@ runBlobStoreSuite("file", async () => {
   }
 })
 
+test("§5.13 the record line names the store's LIFE — stable across reopen, fresh with a fresh directory", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "berry-store-"))
+  try {
+    const blobs = await FileBlobs.open(join(dir, "blobs"))
+    const records = await FileRecords.open(join(dir, "records"), blobs)
+    const line = records.line
+    assert.ok(line !== "")
+    await records.close()
+    const reopened = await FileRecords.open(join(dir, "records"), blobs)
+    assert.equal(reopened.line, line) // a restart continues the same line
+    await reopened.close()
+    await rm(join(dir, "records"), { recursive: true, force: true })
+    const fresh = await FileRecords.open(join(dir, "records"), blobs)
+    assert.notEqual(fresh.line, line) // a wiped store is a fresh line
+    await fresh.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("§5.3 bytes that no longer hash to the requested id are a storage fault, distinct from missing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "berry-blobs-"))
   try {

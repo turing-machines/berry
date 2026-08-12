@@ -98,6 +98,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     opts?.wrapCommit === undefined && opts?.wrapSnapshot === undefined
       ? records
       : {
+          line: records.line,
           snapshot: opts?.wrapSnapshot === undefined ? () => records.snapshot() : opts.wrapSnapshot(records),
           commit: opts?.wrapCommit === undefined ? (change) => records.commit(change) : opts.wrapCommit(records),
         }
@@ -684,6 +685,7 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   const records = new MemoryRecords(blobs)
   let explode = false
   const door: RecordStore = {
+    line: records.line,
     snapshot: async () => {
       if (explode) {
         explode = false

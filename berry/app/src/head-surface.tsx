@@ -212,6 +212,9 @@ export const HeadSurface = ({
                     item={item}
                     attachments={entries}
                     onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
+                    // §12.1: a card's answer is an act naming the message
+                    // block — the same one act road every screen rides.
+                    onCardAct={(block, event) => void berry.act(block, { event })}
                   />
                 )
               }

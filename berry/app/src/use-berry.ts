@@ -5,6 +5,7 @@ import { BerryApi, type Activity, type JsonValue, type RecordPage, type SendAtta
 import { subscribeNotices } from "./notices"
 import { buildFeed, type FeedItem } from "./feed"
 import type { StagedAttachment } from "./attachments"
+import { CARD_STATEMENT } from "./card-spec"
 import { SCREEN_STATEMENT, type ScreenReport } from "./screen"
 
 /**
@@ -22,7 +23,7 @@ const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoning
  * cannot drift. */
 const GLASS_STATEMENT = `berry glass (${Platform.OS}): renders the record as a chat feed with tool cards and head chips; images inline; ${
   Platform.OS === "web" ? "video and audio play in place" : "video and audio open externally"
-}; files and closure bundles as tiles; ${SCREEN_STATEMENT}`
+}; files and closure bundles as tiles; ${SCREEN_STATEMENT}; ${CARD_STATEMENT}`
 
 export type PendingInput = Readonly<{ id: string; text: string; attachments: readonly StagedAttachment[] }>
 

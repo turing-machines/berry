@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
 import { BerryApi } from "./api"
 import { DomMedia, type GalleryEntry } from "./attachments"
 import { CHIP_ICON } from "./chip"
 import { DocView } from "./doc-view"
+import { faceHistoryOf, type FaceFact } from "./feed"
 import { readingOf } from "./reading"
 import { HeadSurface } from "./head-surface"
 import { paneId, paneLabel, type Pane, type ScreenName } from "./panes"
@@ -26,20 +27,85 @@ import { color } from "./theme"
 const paneIcon = (pane: Pane): keyof typeof Ionicons.glyphMap =>
   pane.kind === "head" ? CHIP_ICON.head : pane.kind === "name" ? CHIP_ICON.screen : CHIP_ICON[pane.entry.kind]
 
-/** A live page's second face is its SOURCE: the same segmented gesture
- * as the reader's Doc|Raw, standing above the frame. */
-const LiveRawBar = ({ raw, onMode }: { raw: boolean; onMode: (raw: boolean) => void }) => (
-  <View style={styles.bar}>
-    <View style={styles.modes}>
-      <Pressable accessibilityLabel="live page" style={[styles.mode, !raw && styles.modeOn]} onPress={() => onMode(false)}>
-        <Text style={[styles.modeText, !raw && styles.modeTextOn]}>Live</Text>
-      </Pressable>
-      <Pressable accessibilityLabel="page source" style={[styles.mode, raw && styles.modeOn]} onPress={() => onMode(true)}>
-        <Text style={[styles.modeText, raw && styles.modeTextOn]}>Raw</Text>
-      </Pressable>
+/** A face's readings: its live page, its SOURCE (the reader's Doc|Raw
+ * gesture), and — for a NAME — its History: the record's past namings.
+ * One segmented bar above the face. */
+type FaceMode = "live" | "raw" | "past"
+
+const FaceBar = ({ mode, onMode, withPast = false }: { mode: FaceMode; onMode: (mode: FaceMode) => void; withPast?: boolean }) => {
+  const segment = (value: FaceMode, label: string) => (
+    <Pressable accessibilityLabel={`${label} face`} style={[styles.mode, mode === value && styles.modeOn]} onPress={() => onMode(value)}>
+      <Text style={[styles.modeText, mode === value && styles.modeTextOn]}>{label}</Text>
+    </Pressable>
+  )
+  return (
+    <View style={styles.bar}>
+      <View style={styles.modes}>
+        {segment("live", "Live")}
+        {segment("raw", "Raw")}
+        {withPast && segment("past", "History")}
+      </View>
     </View>
-  </View>
-)
+  )
+}
+
+/** §12.4: the record already holds every naming — History lists them
+ * (window-deep, newest first); a tap opens that past face read-only
+ * beside. The glass never re-stores a name, so a revert stays the
+ * model's act to perform. */
+const PastFaces = ({ api, head, name, onOpen }: { api: BerryApi; head: string; name: string; onOpen: (block: string) => void }) => {
+  const [facts, setFacts] = useState<readonly FaceFact[]>()
+  const [note, setNote] = useState<string>()
+  useEffect(() => {
+    let alive = true
+    api
+      .record(head)
+      .then((page) => {
+        if (alive) setFacts(faceHistoryOf(page, name))
+      })
+      .catch((cause: unknown) => {
+        if (alive) setNote(cause instanceof Error ? cause.message : String(cause))
+      })
+    return () => {
+      alive = false
+    }
+  }, [api, head, name])
+  if (note !== undefined) return <Text style={styles.actNote}>{note}</Text>
+  if (facts === undefined || facts.length === 0) {
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyText}>{facts === undefined ? "Reading the record" : "No namings in the visible record"}</Text>
+      </View>
+    )
+  }
+  return (
+    <ScrollView style={styles.fill}>
+      {facts
+        .map((fact, at) => (
+          <Pressable
+            key={fact.at}
+            accessibilityLabel={fact.block === null ? `face ${at + 1} taken down` : `open face ${at + 1}`}
+            style={styles.pastRow}
+            disabled={fact.block === null}
+            onPress={() => {
+              if (fact.block !== null) onOpen(fact.block)
+            }}
+          >
+            <Ionicons
+              name={fact.block === null ? "close-circle-outline" : CHIP_ICON.screen}
+              size={14}
+              color={fact.block === null ? color.inkMuted : color.accent}
+            />
+            <Text style={styles.pastText}>{`face ${at + 1}${at === facts.length - 1 ? " · present" : ""}`}</Text>
+            <Text style={styles.pastMeta} numberOfLines={1}>
+              {fact.block === null ? "taken down" : fact.block.slice("sha256:".length, "sha256:".length + 12)}
+            </Text>
+          </Pressable>
+        ))
+        .reverse()}
+    </ScrollView>
+  )
+}
 
 const FilePaneBody = ({
   head,
@@ -73,7 +139,7 @@ const FilePaneBody = ({
     const source = entry.open
     return (
       <View style={styles.fill}>
-        {source !== undefined && Platform.OS === "web" && <LiveRawBar raw={raw} onMode={onRaw} />}
+        {source !== undefined && Platform.OS === "web" && <FaceBar mode={raw ? "raw" : "live"} onMode={(mode) => onRaw(mode === "raw")} />}
         {raw && source !== undefined && Platform.OS === "web" ? (
           <DocView uri={source} name={entry.name} reading="code" />
         ) : (
@@ -135,15 +201,12 @@ export const AuxDock = ({
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   // §14.10: a refused act is stated, never swallowed.
   const [actNote, setActNote] = useState<string>()
-  // Which panes show their SOURCE instead of their live face.
-  const [rawPanes, setRawPanes] = useState<ReadonlySet<string>>(new Set())
-  const setRaw = (id: string, raw: boolean): void => {
-    setRawPanes((prior) => {
-      const next = new Set(prior)
-      if (raw) next.add(id)
-      else next.delete(id)
-      return next
-    })
+  // Which face each pane shows: live (the default), its source, or —
+  // for a name — the record's naming history.
+  const [paneModes, setPaneModes] = useState<ReadonlyMap<string, FaceMode>>(new Map())
+  const modeOf = (id: string): FaceMode => paneModes.get(id) ?? "live"
+  const setMode = (id: string, mode: FaceMode): void => {
+    setPaneModes((prior) => new Map(prior).set(id, mode))
   }
 
   const act = (head: string, block: string, report: Readonly<{ event: unknown }> | Readonly<{ fault: unknown }>): void => {
@@ -219,13 +282,34 @@ export const AuxDock = ({
           }
           // The name's PRESENT face, live by default — its source one
           // toggle away (a manifest-named face has no single source;
-          // the reader then states what it could not fetch).
-          const raw = rawPanes.has(activeId)
+          // the reader then states what it could not fetch), and its
+          // naming History a second toggle away (§12.4: the record
+          // holds every presentation fact; a past face opens beside,
+          // read-only — the glass never re-stores).
+          const mode = modeOf(activeId)
           return (
             <View style={styles.fill}>
-              {Platform.OS === "web" && <LiveRawBar raw={raw} onMode={(next) => setRaw(activeId, next)} />}
-              {raw ? (
+              {Platform.OS === "web" && <FaceBar mode={mode} onMode={(next) => setMode(activeId, next)} withPast />}
+              {mode === "raw" ? (
                 <DocView uri={api.bytesUrl(face.block)} name={`${pane.key}.html`} reading="code" />
+              ) : mode === "past" ? (
+                <PastFaces
+                  api={api}
+                  head={pane.head}
+                  name={pane.key}
+                  onOpen={(block) =>
+                    onOpenBeside(pane.head, {
+                      kind: "screen",
+                      key: block,
+                      name: `${pane.key.slice("screen/".length)} · ${block.slice("sha256:".length, "sha256:".length + 8)}`,
+                      meta: "past face",
+                      mediaType: "text/html",
+                      uri: api.screenUrl(block),
+                      open: api.bytesUrl(block),
+                      block,
+                    })
+                  }
+                />
               ) : (
                 <ScreenFrame fill uri={api.screenUrl(face.block)} title={pane.key} onReport={(report) => act(pane.head, face.block, report)} />
               )}
@@ -233,7 +317,7 @@ export const AuxDock = ({
           )
         })()
       ) : (
-        <FilePaneBody head={pane.head} entry={pane.entry} onAct={act} raw={rawPanes.has(activeId)} onRaw={(next) => setRaw(activeId, next)} />
+        <FilePaneBody head={pane.head} entry={pane.entry} onAct={act} raw={modeOf(activeId) === "raw"} onRaw={(next) => setMode(activeId, next ? "raw" : "live")} />
       )}
     </View>
   )
@@ -259,6 +343,17 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, color: color.inkSecondary, flexShrink: 1 },
   chipTextActive: { color: color.accentDeep },
   actNote: { color: color.noticeText, fontSize: 12, backgroundColor: color.noticeBg, paddingHorizontal: 10, paddingVertical: 8 },
+  pastRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: color.border,
+  },
+  pastText: { color: color.ink, fontSize: 13, fontWeight: "600" },
+  pastMeta: { flex: 1, color: color.inkMuted, fontSize: 12, textAlign: "right" },
   bar: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 10, paddingTop: 8, backgroundColor: color.surface },
   modes: { flexDirection: "row", backgroundColor: color.fill, borderRadius: 8, padding: 2, gap: 2 },
   mode: { borderRadius: 6, paddingHorizontal: 10, paddingVertical: 3 },

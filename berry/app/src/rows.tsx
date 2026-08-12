@@ -1,51 +1,75 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useEffect, useState } from "react"
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
+import { createElement, useEffect, useState } from "react"
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native"
 
-import type { Activity } from "./api"
+import type { Activity, JsonValue } from "./api"
 import type { FeedItem } from "./feed"
 import { AttachmentGallery, type GalleryEntry } from "./attachments"
+import { CardFaceView } from "./cards"
 import { CHIP_ICON, ObjectChip } from "./chip"
+import { renderMarkdown } from "./prose"
 import { color, font } from "./theme"
 
 /** How a row draws, and nothing else — what a row IS lives in feed.ts. */
 
-/** One bubble for every role and the pending echo: the gallery rides
- * above the text, and an attachments-only message stands as its gallery
- * alone — no empty bubble chrome around it. */
+/** An assistant's words read as MARKDOWN on the web glass — the same
+ * one pipeline the document reader draws through (markdown.ts: raw
+ * HTML escapes, links open beside, fences highlight; the shell injects
+ * the one stylesheet). A user's words stay the words they typed, and a
+ * platform without a DOM keeps plain text. */
+const MarkdownBody = ({ text }: { text: string }) =>
+  createElement("div", { className: "doc chat", dangerouslySetInnerHTML: { __html: renderMarkdown(text) } })
+
+/** THE DOCUMENT GRAMMAR: the assistant's words ARE the document —
+ * flat markdown on the feed's ground, the full column's width, no
+ * bubble chrome (a bubble once framed every answer and the feed's
+ * weight fell on the wrong side); the user's words are a quiet
+ * compact reply on the trailing margin. The gallery rides above the
+ * words, an attachments-only message stands as its gallery alone,
+ * and the message's lifted card faces (§12.1) stand under the words
+ * at their place. */
 export const BubbleView = ({
   item,
   isPending,
   attachments,
   onOpenAttachment,
+  onCardAct,
 }: {
   item: Extract<FeedItem, { kind: "bubble" }>
   isPending?: boolean
   attachments?: readonly GalleryEntry[]
   onOpenAttachment?: (index: number) => void
+  onCardAct?: (block: string, event: JsonValue) => void
 }) => {
   const gallery = attachments !== undefined && attachments.length > 0
   return (
-    <View style={[styles.stack, item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
+    <View style={[item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
       {gallery && <AttachmentGallery entries={attachments} onOpen={onOpenAttachment} />}
-      {item.text !== "" && (
-        <View style={[styles.bubble, item.side === "user" ? styles.bubbleUser : styles.bubbleAssistant]}>
-          <Text style={item.side === "user" ? styles.bubbleUserText : styles.bubbleText}>{item.text}</Text>
-        </View>
-      )}
+      {item.text !== "" &&
+        (item.side === "user" ? (
+          <View style={styles.bubbleUser}>
+            <Text style={styles.bubbleUserText}>{item.text}</Text>
+          </View>
+        ) : Platform.OS === "web" ? (
+          <MarkdownBody text={item.text} />
+        ) : (
+          <Text style={styles.assistantText}>{item.text}</Text>
+        ))}
+      {item.cards?.map((face, at) => <CardFaceView key={`${face.block}·${at}`} face={face} onAct={onCardAct} />)}
     </View>
   )
 }
 
-/** THE STEP GROUP: consecutive work steps stand as ONE bounded object
- * — a grouped inset list (the Settings grammar), hairline-divided,
- * whose frame gives every row the same right edge, so nothing floats
- * across the column. Each row is one quiet line — status glyph, name,
- * the step's one human line (built by value in feed.ts) — with the
- * disclosure chevron at the group's edge and the full record one tap
- * away in an inset. A failure shows its code right under its line
- * (§14.10: a problem is never one tap away); the rare export action
- * lives inside the expansion, not on every collapsed row. */
+/** THE STEP GROUP: consecutive work steps stand as quiet lines
+ * DIRECTLY on the feed's ground — no card, no frame, no dividers (a
+ * bounded Settings-style inset once framed every run and the chrome
+ * outweighed the words). Each row is one quiet line — status glyph,
+ * name, the step's one human line (built by value in feed.ts) — with
+ * the full record one tap away in an inset that keeps its own
+ * surface, because a code record needs one. A failure shows its code
+ * right under its line (§14.10: a problem is never one tap away); the
+ * rare export action lives inside the expansion, not on every
+ * collapsed row. */
 type CardItem = Extract<FeedItem, { kind: "card" }>
 
 const StepGlyph = ({ tone }: { tone: CardItem["tone"] }) => {
@@ -55,13 +79,13 @@ const StepGlyph = ({ tone }: { tone: CardItem["tone"] }) => {
   return <Ionicons name="ellipse-outline" size={11} color={color.grip} />
 }
 
-const StepRow = ({ item, last, onExport }: { item: CardItem; last: boolean; onExport?: (id: string) => void }) => {
+const StepRow = ({ item, onExport }: { item: CardItem; onExport?: (id: string) => void }) => {
   const [expanded, setExpanded] = useState(false)
   const expandable = item.body !== "" && item.body !== item.preview
   const toggle = expandable ? () => setExpanded((now) => !now) : undefined
   const [line, ...tail] = item.preview.split("\n")
   return (
-    <View style={[styles.stepCell, !last && styles.stepDivided]}>
+    <View style={styles.stepCell}>
       <Pressable style={styles.stepHead} onPress={toggle} accessibilityLabel={expandable ? (expanded ? "collapse" : "expand") : undefined}>
         <StepGlyph tone={item.tone} />
         <Text style={styles.stepTitle} numberOfLines={1}>
@@ -98,8 +122,8 @@ const StepRow = ({ item, last, onExport }: { item: CardItem; last: boolean; onEx
 
 export const StepGroup = ({ cards, onExport }: { cards: readonly CardItem[]; onExport?: (id: string) => void }) => (
   <View style={styles.steps}>
-    {cards.map((item, at) => (
-      <StepRow key={item.id} item={item} last={at === cards.length - 1} onExport={onExport} />
+    {cards.map((item) => (
+      <StepRow key={item.id} item={item} onExport={onExport} />
     ))}
   </View>
 )
@@ -120,11 +144,12 @@ export const HeadChipView = ({ item, open, onToggle }: { item: Extract<FeedItem,
   />
 )
 
+/** The streaming transient reads as the document too — the words
+ * settle into the same flat face they streamed in, and a half-open
+ * fence briefly showing as code is the honest live reading. */
 export const TransientBubble = ({ text }: { text: string }) => (
-  <View style={[styles.stack, styles.stackAssistant]}>
-    <View style={[styles.bubble, styles.bubbleAssistant]}>
-      <Text style={styles.bubbleText}>{text}</Text>
-    </View>
+  <View style={styles.stackAssistant}>
+    {Platform.OS === "web" ? <MarkdownBody text={text} /> : <Text style={styles.assistantText}>{text}</Text>}
   </View>
 )
 
@@ -169,35 +194,20 @@ export const ProgressLine = ({ label }: { label: string }) => {
 }
 
 const styles = StyleSheet.create({
-  stack: { maxWidth: "86%", gap: 6 },
-  stackUser: { alignSelf: "flex-end", alignItems: "flex-end" },
-  stackAssistant: { alignSelf: "flex-start", alignItems: "flex-start" },
-  bubble: {
+  stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
+  stackAssistant: { alignSelf: "stretch", gap: 6 },
+  bubbleUser: {
     borderRadius: 16,
+    borderBottomRightRadius: 4,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    backgroundColor: color.accentGround,
   },
-  bubbleUser: { alignSelf: "flex-end", backgroundColor: color.accentGround, borderBottomRightRadius: 4 },
-  bubbleAssistant: {
-    alignSelf: "flex-start",
-    backgroundColor: color.surface,
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
-    borderColor: color.border,
-  },
-  bubbleText: { color: color.ink, fontSize: 15, lineHeight: 21 },
-  bubbleUserText: { color: color.surface, fontSize: 15, lineHeight: 21 },
+  assistantText: { color: color.ink, fontSize: 15, lineHeight: 21 },
+  bubbleUserText: { color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
   pending: { opacity: 0.6 },
-  steps: {
-    alignSelf: "stretch",
-    backgroundColor: color.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: color.border,
-    overflow: "hidden",
-  },
-  stepCell: { paddingHorizontal: 12, paddingVertical: 7, gap: 4 },
-  stepDivided: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  steps: { alignSelf: "stretch" },
+  stepCell: { paddingVertical: 5, gap: 4 },
   stepHead: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 22 },
   stepTitle: { fontFamily: font.mono, fontSize: 12, color: color.inkSecondary, fontWeight: "600" },
   stepLine: { flex: 1, fontFamily: font.mono, fontSize: 12, color: color.inkMuted },

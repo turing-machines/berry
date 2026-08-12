@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { DEFAULT_UI_STATE, DOCK_MAX_WIDTH, DOCK_MIN_WIDTH, readUiState, writeUiState } from "../../app/src/ui-state.ts"
+import { DEFAULT_UI_STATE, DOCK_MAX_WIDTH, DOCK_MIN_WIDTH, readUiState, rebindLine, writeUiState } from "../../app/src/ui-state.ts"
 
 /** Glass-local UI state: the reader is charitable — any text in, a
  * whole UiState out. Losing the stored arrangement loses a
@@ -24,8 +24,50 @@ test("a written state reads back whole", () => {
     active: "head:workers/a",
     work: false,
     theme: "dark" as const,
+    line: "l1",
   }
   assert.deepEqual(readUiState(writeUiState(arranged)), arranged)
+})
+
+test("§5.13 the arrangement binds to its record line — binding NEVER adopts references, a reset drops them, preferences stand", () => {
+  const bound = rebindLine(DEFAULT_UI_STATE, "l1")
+  assert.deepEqual(bound, { ...DEFAULT_UI_STATE, line: "l1" }) // an empty arrangement binds clean
+  const arranged = {
+    ...bound,
+    nav: { open: false, width: 320 },
+    aux: { open: true, width: 480 },
+    folded: ["screens"],
+    center: "workers/a",
+    panes: [{ kind: "head", head: "workers/a" }],
+    active: "head:workers/a",
+    work: false,
+    theme: "dark" as const,
+  }
+  assert.equal(rebindLine(arranged, "l1"), arranged) // the same line keeps the arrangement
+  assert.equal(rebindLine(arranged, ""), arranged) // an unnamed line never rebinds
+  const reset = rebindLine(arranged, "l2")
+  assert.equal(reset.line, "l2")
+  // the machine-referencing half drops: those names lived on a dead line
+  assert.equal(reset.center, "main")
+  assert.deepEqual(reset.panes, [])
+  assert.equal(reset.active, "")
+  assert.equal(reset.aux.open, false) // no panes — the dock closes
+  // the eye's own preferences are nobody's record and stand
+  assert.equal(reset.aux.width, 480)
+  assert.equal(reset.theme, "dark")
+  assert.equal(reset.work, false)
+  assert.deepEqual(reset.folded, ["screens"])
+  assert.deepEqual(reset.nav, { open: false, width: 320 })
+  // an arrangement that cannot prove its line ("" — pre-line storage)
+  // holds nobody's references: binding wipes them too, never adopts —
+  // a glass once adopted such an arrangement whole and a reset
+  // machine wore the dead line's panes
+  const unproven = { ...arranged, line: "" }
+  const claimed = rebindLine(unproven, "l3")
+  assert.equal(claimed.line, "l3")
+  assert.deepEqual(claimed.panes, [])
+  assert.equal(claimed.center, "main")
+  assert.equal(claimed.theme, "dark") // the eye's preferences still stand
 })
 
 test("each broken field falls back alone — the rest of the arrangement survives", () => {

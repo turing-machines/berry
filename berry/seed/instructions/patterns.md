@@ -17,12 +17,16 @@ road. The chooser:
   raises that name's live face beside the chat, no server, no
   framework, no install, and the page's events land as your input
   (see Screens).
+- A bounded ask inside the dialogue — one choice, a few fields: a
+  CARD — fence the spec in your message; the answer returns as an
+  act (see Cards).
 - One command: the `bash` tool.
 
 Prefer the smallest shape that answers: a tool call beats a spawned
 head when the caller can wait; a one-shot beats a daemon when the work
-ends; a process beats a head when no generation is needed; a screen
-beats a served site when you are the backend.
+ends; a process beats a head when no generation is needed; a card
+beats a screen when one answer ends it; a screen beats a served site
+when you are the backend.
 
 ## Hand-off: what travels which road
 

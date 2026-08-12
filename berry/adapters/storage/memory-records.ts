@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import type { Block } from "../../core/block.ts"
 import { BLOB_TYPE } from "../../core/block.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
@@ -26,6 +28,9 @@ export const gatherBlobSizes = async (blocks: readonly Block[], blobs: BlobStore
  * settled model — one atomic commit at a time (§5.1).
  */
 export class MemoryRecords implements RecordStore {
+  /** §5.13: a memory store's life IS the instance — each one is its
+   * own line. */
+  readonly line: string = randomUUID()
   private model = StoreModel.empty()
   private queue: Promise<void> = Promise.resolve()
   private readonly blobs: BlobStore

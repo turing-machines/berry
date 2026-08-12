@@ -63,9 +63,13 @@ export type RecordPage = Readonly<{
   referenced: Readonly<{ [id: string]: BlockView }>
 }>
 
-/** GET /heads. */
+/** GET /heads. `line` is the record line's one identity (§5.13):
+ * minted when the store's life begins, stable across reopen, gone
+ * with a reset — the machine is the SSOT of what is shown, and the
+ * glass scopes its local memory to the line so an arrangement never
+ * outlives the entities it references. */
 export type HeadEntry = Readonly<{ name: string; tip: string; epoch: number; status: string; queued: number }>
-export type HeadsPage = Readonly<{ heads: readonly HeadEntry[] }>
+export type HeadsPage = Readonly<{ line: string; heads: readonly HeadEntry[] }>
 
 /** GET /store — the head's folded StoreView (§8.4), identities only:
  * the machine's ONE fold served whole, canonical key order, so no
@@ -135,6 +139,17 @@ export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAtt
  * own report) and `fault` (the frame's report of the page's death —
  * a refused origin, a script error) carries the content. */
 export type ScreenAct = Readonly<{ screen: string; event: JsonValue }> | Readonly<{ screen: string; fault: JsonValue }>
+
+/** §12.2/§12.5: the appearance a hosting surface hands INTO a frame —
+ * one message the projection's prelude materializes as `--host-*`
+ * custom properties and a `data-host-theme` attribute on the page's
+ * root. The page opts in by referencing them; nothing is restyled
+ * unasked. Token names are the prelude's to prefix — they travel bare
+ * (`background`, `ink`, …), lowercase-kebab only. */
+export const HOST_TOKEN_PREFIX = "--host-"
+export type HostAppearance = Readonly<{
+  host: Readonly<{ theme: "light" | "dark"; tokens: Readonly<{ [name: string]: string }> }>
+}>
 
 /** POST /send 202. */
 export type SendAnswer = Readonly<{ block: string; head: string }>

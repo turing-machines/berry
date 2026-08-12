@@ -471,6 +471,7 @@ test("§14.7/§8.2 a failed barrier terminalizes its dependents without executio
   const inner = new MemoryRecords(blobs)
   let raced = false
   const records: RecordStore = {
+    line: inner.line,
     snapshot: () => inner.snapshot(),
     commit: async (change) => {
       // a competing instance wins the name between admission and settlement

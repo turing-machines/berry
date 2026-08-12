@@ -84,6 +84,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean; laun
   const inner = new MemoryRecords(blobs)
   const commits: RecordCommit[] = []
   const records: RecordStore = {
+    line: inner.line,
     snapshot: () => inner.snapshot(),
     commit: (change) => {
       commits.push(change)
@@ -331,6 +332,7 @@ test("§11.12 the detach flip serializes with the sink: a unit mid-commit at the
   const inner = new MemoryRecords(blobs)
   let gate: Promise<void> | undefined
   const records: RecordStore = {
+    line: inner.line,
     snapshot: () => inner.snapshot(),
     commit: async (change) => {
       if (gate !== undefined && change.headChanges.length === 0 && change.blocks.some((b) => b.type === PROCESS_TYPE)) {
@@ -385,6 +387,7 @@ test("§11.9 fence congestion never marks a live session lost: the delivery retr
   const inner = new MemoryRecords(blobs)
   let losses = 0
   const records: RecordStore = {
+    line: inner.line,
     snapshot: () => inner.snapshot(),
     commit: async (change) => {
       // twelve losses — past the old bound of eight that once buried a

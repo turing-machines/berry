@@ -8,10 +8,12 @@
  */
 export const LIGHT = {
   accent: "#1d6ef2",
-  /** The accent as a SURFACE (the user bubble): stays deep and
-   * saturated under both skies — the dark accent is lightened for
-   * text and icons, and a bubble filled with it reads washed out. */
+  /** The accent as a SURFACE (the user bubble) with its own ink:
+   * under the light sky a deep saturated blue with white ink; under
+   * the dark sky the family goes MONOCHROME (see DARK) and the bubble
+   * is a raised neutral with the ink ramp's own light ink. */
   accentGround: "#1d6ef2",
+  accentGroundInk: "#ffffff",
   accentSoft: "#e8f0fe",
   accentDeep: "#1d4fa8",
   accentFill: "#e7eefc",
@@ -27,6 +29,10 @@ export const LIGHT = {
   panel: "#f7f8fa",
   ground: "#f2f4f7",
   fill: "#eef1f5",
+  /** Code backgrounds (inline and fenced): visibly apart from BOTH the
+   * surface and the ground — flat prose now sits on the ground, where
+   * `fill` all but vanished. */
+  codeFill: "#e7eaef",
   border: "#e3e7ee",
   grip: "#c6ccd6",
 
@@ -67,15 +73,29 @@ export const LIGHT = {
 export type ColorTokens = { readonly [K in keyof typeof LIGHT]: string }
 
 /** What flips under the dark sky. Committed families (overlay*,
- * media*, scrim*, shadow, onAccent, the bundle tints drawn on the dark
- * viewer) are deliberately absent — same look under either scheme. */
+ * media*, scrim*, shadow, the bundle tints drawn on the dark viewer)
+ * are deliberately absent — same look under either scheme. `onAccent`
+ * is NOT committed: the dark accent is near-white, and white ink on
+ * it would vanish. */
 export const DARK: Readonly<Partial<ColorTokens>> = {
-  accent: "#4c8dff",
-  accentGround: "#1f5ed9",
-  accentSoft: "#182b4d",
-  accentDeep: "#a6c4ff",
-  accentFill: "#1d3054",
-  accentEdge: "#2e4a7d",
+  /** The dark accent family is MONOCHROME — a soft off-white, never a
+   * hue and never bright white: a blue accent on the slate surfaces
+   * rang false live under any saturation, so under the dark sky
+   * "active" reads as LIT (brighter than the resting ink ramp), and
+   * the user bubble becomes a raised neutral surface with the ink
+   * ramp's own light ink. The light sky keeps its blue. */
+  accent: "#d8dee8",
+  /** The user bubble under the dark sky is a QUIET raised neutral —
+   * the document (the assistant's flat prose) carries the feed's
+   * weight, and a lit or hued bubble beside it pulled the eye to the
+   * wrong side (both stood live: the blue rang false against the
+   * slate, the off-white stole the focus). */
+  accentGround: "#2a313d",
+  accentGroundInk: "#e7ebf2",
+  accentSoft: "#242a35",
+  accentDeep: "#e2e7ef",
+  accentFill: "#28303c",
+  accentEdge: "#3e4757",
 
   ink: "#e7ebf2",
   inkSecondary: "#aab3c0",
@@ -87,6 +107,7 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
   panel: "#151920",
   ground: "#0e1116",
   fill: "#242b36",
+  codeFill: "#1d232e",
   border: "#2d3542",
   grip: "#4b5563",
 
@@ -103,9 +124,37 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
 
   bundle: "#9d94f0",
   bundleFill: "#272348",
+
+  /** Ink on the near-white dark accent — dark, or the label vanishes. */
+  onAccent: "#171b22",
 }
 
 const varName = (key: string): string => `--berry-${key}`
+
+/** §12.5: what a page may borrow — the glass's appearance as a small
+ * page-facing vocabulary, resolved to literals per sky (a frame is its
+ * own document; var() references cannot cross it). The names are the
+ * contract the machine teaching states; a page opts in with
+ * `var(--host-<name>, fallback)` and follows the sky it is shown
+ * under. Names stay lowercase-kebab — the prelude's gate admits
+ * nothing else. */
+export const HOST_TOKENS: Readonly<{ [name: string]: keyof ColorTokens }> = {
+  background: "surface",
+  panel: "panel",
+  ink: "ink",
+  "ink-muted": "inkMuted",
+  border: "border",
+  accent: "accent",
+  "on-accent": "onAccent",
+  ok: "ok",
+  warn: "warn",
+  danger: "danger",
+}
+
+export const hostTokens = (theme: "light" | "dark"): Readonly<{ [name: string]: string }> => {
+  const sky: ColorTokens = theme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
+  return Object.fromEntries(Object.entries(HOST_TOKENS).map(([name, key]) => [name, sky[key]]))
+}
 
 /** The web palette: every token a var() reference, resolved by the
  * one root stylesheet — components never learn which sky is up. */
@@ -115,8 +164,10 @@ export const varTokens = (): ColorTokens =>
 /** The one root stylesheet: light values on :root, the dark overrides
  * under the system's own media query, and the scrollbars drawn from
  * the same tokens — a themed surface never wears the browser's stock
- * chrome. Screens (iframes) are their own documents and keep their
- * own; the machine never restyles a page. */
+ * chrome. Screens (iframes) are their own documents: the glass HANDS
+ * its appearance in (hostTokens, sent by the frame in screen.tsx) and
+ * a page opts in by referencing `--host-*` — nothing is restyled
+ * unasked. */
 export const themeCss = (): string => {
   const declarations = (tokens: Readonly<Partial<ColorTokens>>): string =>
     Object.entries(tokens)

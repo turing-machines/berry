@@ -355,6 +355,16 @@ interface BlobStore {
     are not erasure, and no adapter may report them as erasure.
 12. A snapshot yields captured HeadStates in canonical name order for
     boot and recovery; scheduling never rescans the store.
+13. The store carries its LINE identity: minted once when the store's
+    life begins, stable across reopen, gone with the store — a fresh
+    store is a fresh line. It names the store's LIFE, never any
+    content: no block id derives from it, and content-derived ids
+    cannot serve in its place — two fresh boots of one seed are
+    byte-identical. Surfaces scope their glass-local memory to it
+    (the machine is the SSOT of what is shown), so an arrangement
+    never outlives the line whose entities it references — a reset
+    machine once met a glass still holding the dead line's panes and
+    drafts.
 
 First adapters: `FileRecords` and `FileBlobs`; their log, locking and
 atomic-replacement strategy are private. Any successor implements the
@@ -902,7 +912,9 @@ map faults to statuses. The door list is law, not accretion.
    identities in canonical key order, the machine's one fold (§8.4),
    so no surface ever re-folds the chain and two folds can never
    disagree; `GET /closure` serves a
-   bundle (§5.6); `GET /heads` lists HeadStates; `GET /activity`
+   bundle (§5.6); `GET /heads` lists HeadStates and names the record
+   line (§5.13) — the identity a surface scopes its glass-local
+   memory to; `GET /activity`
    answers one Head's register; `GET /processes` answers one Head's
    live registry — the same §10.9 lookup the PROCESSES region reads,
    because a live page drawing the machine hunted the HOST's process
@@ -1148,11 +1160,14 @@ A generated interface is content, not a machine concept.
 1. Two lanes, one law. A `text/html` blob is a **screen**: capable
    surfaces render it live in a sandbox where absolute blob addresses
    resolve through byte egress (§10.6); it carries no workspace, so its
-   assets are addressed blocks, inlined bytes or data URLs. A message whose
-   JSON part is a component spec is a screen too, drawn as a card at
-   that message's place from the surface's own catalog; its identity is
-   its block and its state is a fold of the acts landed for it — never
-   surface state.
+   assets are addressed blocks, inlined bytes or data URLs. A message
+   carrying a fenced component spec is a screen too, drawn as a card
+   at that message's place from the surface's own catalog — the lift
+   is the surface's READING of the words, as all rendering is (the
+   model has no json-part road, and the machine gains no vocabulary
+   either way), so an unreadable spec stays the code it shows; its
+   identity is its message's block and its state is a fold of the
+   acts landed for it — never surface state.
 2. A user act returns through ordinary ingress as one `user` message
    with one JSON part — `screen` naming the source block, `event`
    carrying the page's report — scrubbed at the door and refused rather
@@ -1171,7 +1186,10 @@ A generated interface is content, not a machine concept.
    nobody, and no surface re-decides the road from a guessed manifest
    shape (a dock once did). Byte egress stays verbatim; the projection
    lives at its own door, and the address pins the bytes, never the
-   projection.
+   projection. The prelude also carries the surface's appearance ear:
+   host tokens land as custom properties on the page's root, live
+   across a theme flip, and a page opts in by referencing them —
+   nothing is restyled unasked.
 3. Core and Machine gain no UI entity. The whole contract is a media
    type on egress and a message shape on ingress; the machine stores no
    catalog and no component vocabulary (§10.8).
