@@ -76,6 +76,9 @@ export const HeadSurface = ({
   // height PLUS breathing room, so the last message never sits flush
   // against the card.
   const [composerHeight, setComposerHeight] = useState(76)
+  // The status floats the same way at the head: no bar, the feed
+  // scrolls beneath, and the head pads by the measured height.
+  const [statusHeight, setStatusHeight] = useState(40)
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -149,29 +152,6 @@ export const HeadSurface = ({
 
   return (
     <View style={embedded ? styles.embedded : styles.fill}>
-      <View style={styles.status}>
-        <Text style={styles.statusText} numberOfLines={1}>
-          {berry.page === undefined ? `${head} · connecting` : `${head} · ${berry.page.status}${berry.page.queued > 0 ? ` · ${berry.page.queued} queued` : ""}`}
-        </Text>
-        {onToggleWork !== undefined && (
-          <Pressable accessibilityLabel={work ? "hide work" : "show work"} onPress={onToggleWork} hitSlop={8}>
-            <Ionicons name="construct-outline" size={15} color={work ? color.accent : color.grip} />
-          </Pressable>
-        )}
-        <View style={styles.pill}>
-          <View
-            style={[
-              styles.dot,
-              pill === "offline" && styles.dotOffline,
-              pill === "stalled" && styles.dotStalled,
-              pill === "working" && styles.dotWorking,
-              pill === "resting" && styles.dotOnline,
-            ]}
-          />
-          <Text style={styles.pillText}>{pill}</Text>
-        </View>
-      </View>
-
       {berry.notice !== undefined && (
         <Pressable style={styles.notice} onPress={berry.dismissNotice}>
           <Text style={styles.noticeText} numberOfLines={2}>
@@ -184,7 +164,7 @@ export const HeadSurface = ({
         <ScrollView
           ref={scroll}
           style={styles.feed}
-          contentContainerStyle={[styles.feedContent, { paddingBottom: composerHeight + TAIL_GAP }]}
+          contentContainerStyle={[styles.feedContent, { paddingTop: statusHeight + 6, paddingBottom: composerHeight + TAIL_GAP }]}
           onScroll={onScroll}
           scrollEventThrottle={64}
           nestedScrollEnabled
@@ -264,6 +244,38 @@ export const HeadSurface = ({
           {showProgress && <ProgressLine label={activityLabel(berry.activity, berry.pending.length > 0, berry.page?.queued ?? 0)} />}
         </ScrollView>
 
+        {/* The status FLOATS — the same gesture as the composer: no
+            bar, no ground; the feed scrolls beneath and the chips are
+            the whole chrome. */}
+        <View style={styles.statusFloat} pointerEvents="box-none" onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)}>
+          <View style={styles.statusRow} pointerEvents="box-none">
+            {/* One LABEL, shadowless — a shadow reads as pressable, and
+                this is a fact, not a control: the head's name wears its
+                state (the dot and the word) in one quiet capsule. */}
+            <View style={styles.statusLabel}>
+              <View
+                style={[
+                  styles.dot,
+                  pill === "offline" && styles.dotOffline,
+                  pill === "stalled" && styles.dotStalled,
+                  pill === "working" && styles.dotWorking,
+                  pill === "resting" && styles.dotOnline,
+                ]}
+              />
+              <Text style={styles.statusText} numberOfLines={1}>
+                {berry.page === undefined
+                  ? `${head} · connecting`
+                  : `${head} · ${berry.page.status}${berry.page.queued > 0 ? ` · ${berry.page.queued} queued` : ""} · ${pill}`}
+              </Text>
+            </View>
+            {onToggleWork !== undefined && (
+              <Pressable accessibilityLabel={work ? "hide work" : "show work"} onPress={onToggleWork} hitSlop={8} style={styles.statusChip}>
+                <Ionicons name="construct-outline" size={15} color={work ? color.accent : color.grip} />
+              </Pressable>
+            )}
+          </View>
+        </View>
+
         <Composer
           ready={berry.online}
           closed={berry.closed}
@@ -303,33 +315,65 @@ const styles = StyleSheet.create({
   // An embedded surface fills whatever dock hosts it — same anatomy as
   // the root, its own instance, only the frame differs.
   embedded: { flex: 1, backgroundColor: color.panel },
-  status: {
+  /** The floating status: transparent host row, each element its own
+   * small card — the composer's chrome grammar at the head. */
+  statusFloat: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    zIndex: 20,
+  },
+  // The chips ride the surface's own edges, not the reading column —
+  // status is chrome, and chrome frames the glass, not the prose.
+  statusRow: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: color.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: color.border,
   },
-  statusText: { flex: 1, fontSize: 12, color: color.inkMuted },
-  pill: {
+  statusChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: color.fill,
+    flexShrink: 1,
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.border,
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
+    // The composer card's soft lift, smaller — the same sky-following
+    // shadowSoft, no `elevation` (it doubles the shadow on the web).
+    shadowColor: color.shadowSoft,
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
   },
+  /** The passive label: the capsule without the lift — no shadow, so
+   * nothing suggests a press. */
+  statusLabel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 1,
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  statusText: { fontSize: 12, color: color.inkMuted },
   dot: { width: 8, height: 8, borderRadius: 4 },
   dotOnline: { backgroundColor: color.okDot },
   dotOffline: { backgroundColor: color.danger },
   dotWorking: { backgroundColor: color.accent },
   dotStalled: { backgroundColor: color.warn },
-  pillText: { fontSize: 12, color: color.inkSecondary },
   notice: { backgroundColor: color.noticeBg, borderBottomWidth: 1, borderBottomColor: color.noticeEdge },
   noticeText: {
     width: "100%",

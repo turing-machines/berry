@@ -323,11 +323,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
     gap: 6,
-    shadowColor: color.shadow,
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
+    // A SOFT lift: the sky-following shadowSoft (pale slate on light,
+    // true dark on dark) — pure black read dirty at any opacity, and
+    // `elevation` doubled the shadow on the web until it died.
+    shadowColor: color.shadowSoft,
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 5 },
   },
   composerRow: {
     flexDirection: "row",

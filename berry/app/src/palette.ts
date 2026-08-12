@@ -64,6 +64,11 @@ export const LIGHT = {
   bundleGlow: "rgba(143,134,232,0.18)",
   scrim: "rgba(28,31,38,0.45)",
   shadow: "#000000",
+  /** The FLOATING chrome's shadow (composer card, status chips): a
+   * soft slate under the light sky — pure black read dirty at any
+   * opacity — and true dark under the dark one. `shadow` stays the
+   * overlays' committed black. */
+  shadowSoft: "#a9b1bf",
   scrimStrong: "rgba(28,31,38,0.72)",
   scrimDanger: "rgba(179,56,46,0.82)",
   mediaGround: "#1c1f26",
@@ -124,6 +129,8 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
 
   bundle: "#9d94f0",
   bundleFill: "#272348",
+
+  shadowSoft: "#000000",
 
   /** Ink on the near-white dark accent — dark, or the label vanishes. */
   onAccent: "#171b22",
