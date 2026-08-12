@@ -48,7 +48,7 @@ import { calleeNameFor, closureDelivery, LANDING_OP, spawnNoteOf } from "./unfin
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
-import { DEFAULT_MEDIA_BUDGET_BYTES, loadPrefixBlobText, materializeLandings, materializeTrailing, mediaReader, trailingExchange } from "./media.ts"
+import { DEFAULT_MEDIA_BUDGET_BYTES, materializeLandings, materializeTrailing, mediaReader, pricePrefix, trailingExchange } from "./media.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { Walls } from "./walls.ts"
 import { wallEvents } from "./walls.ts"
@@ -875,11 +875,6 @@ export class Step {
     // beside the composer per §16.2) consults that answer.
     const config = this.resolveConfig(standingStore, reader)
     const modalities = this.parts.model.modalities === undefined ? undefined : await this.parts.model.modalities(config.model)
-    const media = mediaReader({
-      modalities,
-      budgetBytes: this.parts.mediaBudgetBytes ?? DEFAULT_MEDIA_BUDGET_BYTES,
-      blobBytes: (blob) => this.parts.blobs.get(blob),
-    })
 
     // §9.4: the window/after boundary with its establishing pair — the
     // one shared derivation from the head's own store.
@@ -897,6 +892,117 @@ export class Step {
     const budget = this.parts.budget === undefined ? undefined : effectiveBudget(this.parts.budget, declaredContext)
 
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, budget), ...landings]
+
+    // §10.5: materialized text pays the WINDOW budget — one pool, the
+    // effective ceiling minus the composed blocks, drawn by every text
+    // lane below in standing-before-incidental order; the same measure
+    // that cut the window prices what the request will actually carry,
+    // so the provider's wall can never be met first (a 4.5 MB fetched
+    // page once rode past a 400k wall inside a 300-char envelope).
+    const fill = budget === undefined ? undefined : measureWindow(windowBlocks, budget)
+    const textPool = fill === undefined ? undefined : { remaining: Math.max(0, fill.max - fill.size) }
+    const poolStart = textPool?.remaining ?? 0
+    const media = mediaReader({
+      modalities,
+      budgetBytes: this.parts.mediaBudgetBytes ?? DEFAULT_MEDIA_BUDGET_BYTES,
+      ...(textPool === undefined ? {} : { textPool }),
+      blobBytes: (blob) => this.parts.blobs.get(blob),
+    })
+
+    // §10.4/§10.5: STANDING text draws the pool FIRST — prefix entries
+    // (blob or literal), then the user tool declarations, then the
+    // store listing: the head's own chosen control text; incidental
+    // output never starves it.
+    const priced = await pricePrefix(standingStore, reader, (blob) => this.parts.blobs.get(blob), textPool, budget?.sizeOf)
+
+    const projection = this.parts.table.project(standingStore, reader)
+    // Dispatch keeps the whole declared map, so a call against an
+    // omitted route still answers with its precise fault (§14.4).
+    const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
+      projection.tools.flatMap((t) => (t.entry.kind === "user" ? [[t.tool as string, t.entry]] : [])),
+    )
+    const computerGranted = this.parts.table.grants(COMPUTER_CAPABILITY)
+    // §14.4: projection omits an ungranted route — a computer-routed
+    // declaration never projects on a machine without the capability;
+    // the notice teaches instead of a dead tool. §13.1: composition
+    // holds the bytes, so the one reader answers truthfully here.
+    const notices: Fault[] = [...projection.notices, ...priced.notices]
+    const projectedTools: typeof projection.tools[number][] = []
+    for (const t of projection.tools) {
+      if (t.entry.kind === "user" && !computerGranted) {
+        let route: "model" | "computer" | undefined
+        try {
+          route = await routeOf({ block: reader, blobBytes: (blob) => this.parts.blobs.get(blob) }, t.entry.block)
+        } catch {
+          route = undefined // an unresolvable pin projects; its call answers precisely
+        }
+        if (route === "computer") {
+          notices.push({
+            code: TOOL_ROUTE_UNGRANTED,
+            detail: { tool: t.tool, route: "computer", mend: "this machine grants no Computer; the declaration stands but cannot run here" },
+          })
+          continue
+        }
+      }
+      // §10.5/§14.4: a user declaration prices into the pool — an
+      // over-window descriptor is omitted from projection with its
+      // notice while dispatch keeps the route; the kernel's own
+      // vectors (systools) never price, so the mending gestures
+      // always stand.
+      if (t.entry.kind === "user" && textPool !== undefined) {
+        const chars = JSON.stringify(t.entry.descriptor).length
+        if (chars > textPool.remaining) {
+          notices.push({
+            code: "tool_over_window",
+            detail: {
+              tool: t.tool as string,
+              chars,
+              window: textPool.remaining,
+              mend: `re-store tools/${t.tool as string} with a leaner description and schema; the route still answers its calls`,
+            },
+          })
+          continue
+        }
+        textPool.remaining -= chars
+      }
+      projectedTools.push(t)
+    }
+
+    // §10.9: the STORE region — every standing free key with its
+    // nature, canonical order: the head's own memory index, stated
+    // where the model looks so no call is ever burned re-discovering
+    // what it already holds. The entry's block id rides beside the
+    // nature — it is the linkable name a later value parameter speaks.
+    // §10.5: the listing prices line by line in canonical order; a dry
+    // pool elides the TAIL with a stated count, never a silently
+    // shorter index.
+    const listing = inCanonicalKeyOrder(standingStore)
+      .filter((entry) => classifyKey(entry.key).kind === "free")
+      .map((entry) => ({
+        key: entry.key as string,
+        nature: natureOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
+      }))
+    let storeListing = listing
+    if (textPool !== undefined) {
+      const shown: typeof listing = []
+      for (const line of listing) {
+        const chars = JSON.stringify(line).length
+        if (chars > textPool.remaining) break
+        textPool.remaining -= chars
+        shown.push(line)
+      }
+      if (shown.length < listing.length) {
+        notices.push({
+          code: "store_listing_elided",
+          detail: {
+            shown: shown.length,
+            elided: listing.length - shown.length,
+            mend: "the window is too full to state every standing key — compact (window/after) or clear stale keys; every key still stands in the record",
+          },
+        })
+        storeListing = shown
+      }
+    }
 
     // §10.3/§10.15: the trailing exchange — the pass the next generation
     // is continuing. Its sys_load blob targets materialize; its carry
@@ -927,59 +1033,13 @@ export class Step {
       return { id: block.id, message, projected: units === undefined ? projected : [...projected, ...units] }
     })
 
-    // §10.4: Machine loads selected bytes before composition.
-    const blobText = await loadPrefixBlobText(standingStore, reader, (blob) => this.parts.blobs.get(blob))
-
     const prefixEntries = projectPrefix(standingStore, {
       block: reader,
-      blobText: (id) => blobText.get(id),
+      blobText: (id) => priced.blobText.get(id),
+      skipped: (key) => priced.skipped.has(key),
     })
 
-    // §10.9: the STORE region — every standing free key with its
-    // nature, canonical order: the head's own memory index, stated
-    // where the model looks so no call is ever burned re-discovering
-    // what it already holds. The entry's block id rides beside the
-    // nature — it is the linkable name a later value parameter speaks.
-    const storeListing = inCanonicalKeyOrder(standingStore)
-      .filter((entry) => classifyKey(entry.key).kind === "free")
-      .map((entry) => ({
-        key: entry.key as string,
-        nature: natureOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
-      }))
-    const projection = this.parts.table.project(standingStore, reader)
-    // Dispatch keeps the whole declared map, so a call against an
-    // omitted route still answers with its precise fault (§14.4).
-    const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
-      projection.tools.flatMap((t) => (t.entry.kind === "user" ? [[t.tool as string, t.entry]] : [])),
-    )
-    const computerGranted = this.parts.table.grants(COMPUTER_CAPABILITY)
-    // §14.4: projection omits an ungranted route — a computer-routed
-    // declaration never projects on a machine without the capability;
-    // the notice teaches instead of a dead tool. §13.1: composition
-    // holds the bytes, so the one reader answers truthfully here.
-    const notices: Fault[] = [...projection.notices, ...media.notices()]
-    const projectedTools: typeof projection.tools[number][] = []
-    for (const t of projection.tools) {
-      if (t.entry.kind !== "user" || computerGranted) {
-        projectedTools.push(t)
-        continue
-      }
-      let route: "model" | "computer"
-      try {
-        route = await routeOf({ block: reader, blobBytes: (blob) => this.parts.blobs.get(blob) }, t.entry.block)
-      } catch {
-        projectedTools.push(t) // an unresolvable pin projects; its call answers precisely
-        continue
-      }
-      if (route !== "computer") {
-        projectedTools.push(t)
-        continue
-      }
-      notices.push({
-        code: TOOL_ROUTE_UNGRANTED,
-        detail: { tool: t.tool, route: "computer", mend: "this machine grants no Computer; the declaration stands but cannot run here" },
-      })
-    }
+    notices.push(...media.notices())
 
     // §11.16 at the provider door: the whole composed context — pure
     // JSON by its types — passes the composition redactor through one
@@ -998,10 +1058,11 @@ export class Step {
           clock: this.parts.clock?.(),
           meter: this.parts.meter?.reading(),
           // §10.14: the fill is measured over the same blocks and the
-          // same EFFECTIVE budget that cut the window (§9.5) — one
-          // measure, so the gauge and the boundary can never disagree
-          // and the stated max follows the resolved model.
-          window: budget === undefined ? undefined : measureWindow(windowBlocks, budget),
+          // same EFFECTIVE budget that cut the window (§9.5), PLUS the
+          // §10.5 text the pool actually granted — the gauge states
+          // what the request carries, so gauge, boundary and request
+          // can never disagree and the stated max follows the model.
+          window: fill === undefined ? undefined : { ...fill, size: fill.size + (poolStart - (textPool?.remaining ?? 0)) },
         }),
         tools: projectedTools,
         carry: this.parts.carries?.take(trailing.firstCall) ?? null, // §10.15

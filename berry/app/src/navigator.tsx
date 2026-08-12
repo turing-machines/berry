@@ -13,7 +13,7 @@ import { color } from "./theme"
  * dock (§12.4: the dock is the standing home; selecting a name opens
  * its face beside, NEVER inline in this list — a live frame between
  * navigation rows was the pile this layout killed). A head row's dot
- * states the machine's live word: busy, resting or closed — the whole
+ * states the machine's live word: busy or resting — the whole
  * machine's sign of life in one glance. Hover reveals the secondary
  * gesture on a head: open beside, without surrendering the center.
  */
@@ -56,7 +56,6 @@ const HeadRow = ({
   onOpenBeside: () => void
 }) => {
   const [hovered, setHovered] = useState(false)
-  const closed = entry.status !== "open"
   return (
     <Pressable
       accessibilityLabel={`head ${entry.name}`}
@@ -65,8 +64,8 @@ const HeadRow = ({
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
     >
-      <View style={[styles.dot, busy ? styles.dotBusy : closed ? styles.dotClosed : styles.dotResting]} />
-      <Text style={[styles.rowName, closed && styles.rowNameClosed]} numberOfLines={1}>
+      <View style={[styles.dot, busy ? styles.dotBusy : styles.dotResting]} />
+      <Text style={styles.rowName} numberOfLines={1}>
         {entry.name}
       </Text>
       {entry.queued > 0 && <Text style={styles.rowBadge}>{entry.queued}</Text>}
@@ -124,15 +123,22 @@ export const Navigator = ({
   onSelectHead: (head: string) => void
   onOpenHeadBeside: (head: string) => void
   onOpenScreen: (screen: ScreenName) => void
-}) => (
+}) => {
+  // The sidebar lists LIVE lines only: a closed head leaves the list
+  // the moment it ends — spawned one-shots would otherwise silt the
+  // navigator up forever. Nothing is lost: the record surface (the
+  // graph) is the audit road, and every closed line stays readable
+  // there.
+  const open = heads?.filter((entry) => entry.status === "open")
+  return (
   <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
     <Section title={NAV_SECTION_HEADS} folded={folded.includes(NAV_SECTION_HEADS)} onToggle={() => onToggleFolded(NAV_SECTION_HEADS)}>
-      {heads === undefined ? (
+      {open === undefined ? (
         <Text style={styles.hint}>Loading heads</Text>
-      ) : heads.length === 0 ? (
-        <Text style={styles.hint}>No heads yet</Text>
+      ) : open.length === 0 ? (
+        <Text style={styles.hint}>No open heads</Text>
       ) : (
-        heads.map((entry) => (
+        open.map((entry) => (
           <HeadRow
             key={entry.name}
             entry={entry}
@@ -161,7 +167,8 @@ export const Navigator = ({
       )}
     </Section>
   </ScrollView>
-)
+  )
+}
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
@@ -181,7 +188,6 @@ const styles = StyleSheet.create({
   },
   rowSelected: { backgroundColor: color.accentFill },
   rowName: { flex: 1, fontSize: 13, color: color.ink },
-  rowNameClosed: { color: color.inkMuted },
   rowNote: { fontSize: 11, color: color.inkMuted },
   rowBadge: {
     fontSize: 11,
@@ -191,5 +197,4 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   dotBusy: { backgroundColor: color.accent },
   dotResting: { backgroundColor: color.okDot },
-  dotClosed: { backgroundColor: color.grip },
 })

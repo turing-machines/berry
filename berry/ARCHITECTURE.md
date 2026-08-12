@@ -670,9 +670,11 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    construction — while composition owns the measure, the fallback
    ceiling and the token conversion (deliberately conservative, so the
    derived ceiling also reserves generation room); the effective
-   ceiling is the lesser of the two, the same one measure cuts and
-   fills the §10.14 gauge, and a silent adapter or absent conversion
-   leaves the fallback standing. Never a Core branch on model brand.
+   ceiling is the lesser of the two, the same one measure cuts, fills
+   the §10.14 gauge and prices every §10.5 text materialization from
+   the window's leftover pool, and a silent adapter or absent
+   conversion leaves the fallback standing. Never a Core branch on
+   model brand.
 6. Window never splits a tool exchange: a size boundary that would
     show a result without its call moves back to the call; an explicit
     boundary that splits the pair faults; an exchange that cannot fit —
@@ -771,7 +773,28 @@ are not one shared execution abstraction.
    a composition-fixed size budget whose skip is stated as a context
    notice; unmatched media stay compact descriptors — visible
    degradation, never a guess, and never a Core branch on model brand
-   or modality. The wire dialect encodes materialized media it can
+   or modality. The WHOLE IMAGE pays the WINDOW budget: one pool — the
+   effective ceiling minus the composed blocks — is drawn by every
+   text unit the request will carry, standing before incidental:
+   prefix entries first (blob text by its decoded chars, a literal by
+   the same measure that cuts the window), then user tool
+   declarations (an over-window descriptor is omitted from projection
+   while dispatch keeps the route, §14.4), then the store listing
+   (priced line by line in canonical order, a dry pool eliding the
+   TAIL with a stated count — never a silently shorter index), then
+   the §10.3 live materializations. A unit that does not fit stays
+   the compact descriptor — a standing prefix entry is skipped, never
+   a composition fault, because a head must keep its passes to mend
+   its own store — with a stated notice teaching the mend; the
+   kernel's own vectors (systools) and the brief never price, so the
+   mending gestures always stand; and the §10.14 gauge states blocks
+   PLUS granted text, so the gauge, the boundary and the REQUEST
+   measure one thing and the provider's wall can never be met first. A live child fetched a 4.5 MB page:
+   the bytes rode into the request through the media BYTE gate while
+   the §9.5 wall measured the result's 300-char envelope, the pass
+   burned at the provider's own wall, and the caller — taught only
+   provider prose — confabulated an inheritance diagnosis and cleared
+   its own seed instruction. The wire dialect encodes materialized media it can
    carry and refuses what it cannot with `model_media_unsupported`
    before any request — a deterministic compose-class teaching
    (§10.13), never a silent wire retry.

@@ -11,6 +11,7 @@ import { decodeMessage } from "../../core/message.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { bytesToBase64 } from "../../machine/media.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
+import type { WindowBudget } from "../../core/window.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
@@ -90,6 +91,8 @@ type RigOpts = Readonly<{
   worker?: boolean
   /** §10.5: what the scripted model reads as input. */
   modalities?: readonly string[]
+  /** §9.5/§10.5: the window budget behind the pool witnesses. */
+  budget?: WindowBudget
   /** §10.20: the composition meter behind the scheduler's gate. */
   meter?: Meter
 }>
@@ -124,6 +127,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
       sleeps.push(ms)
     },
     ...(walls === undefined ? {} : { walls }),
+    ...(opts?.budget === undefined ? {} : { budget: opts.budget }),
     ...(opts?.meter === undefined ? {} : { meter: opts.meter }),
   })
   const state = async () => {
@@ -825,4 +829,48 @@ test("§10.20 an exhausted budget rests the head BEFORE any spend; a topped-up c
   assert.deepEqual(after.inputQueue, [])
   assert.ok(after.epoch > rested.epoch)
   assert.equal(spent, 20) // 10 seeded + 7 in + 3 out
+})
+
+test("§10.5 the whole image prices from one pool: an over-window literal prefix skips, a fat tool omits, the listing elides — each with its stated notice", async () => {
+  const sizeOf = (block: Block): number => JSON.stringify(block.payload).length
+  const { records, machine, model, state, sendUser } = await rig([{ events: [text("ok"), end] }], undefined, {
+    budget: { max: 1_200, sizeOf, unit: "chars", perToken: 3 },
+  })
+  const before = await state()
+  // an already-standing store: one committed chain of call/result pairs
+  const blocks: Block[] = []
+  let cursor = before.tip
+  const pair = (key: string, target: Block): void => {
+    const call = msg({ role: "tool_call", tool: "sys_store", input: { key, value: target.id }, targets: { block: target.id } }, [cursor, target.id])
+    const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key, block: target.id } }, [call.id, target.id])
+    blocks.push(target, call, result)
+    cursor = result.id
+  }
+  pair("prefix/keep", msg({ role: "assistant", parts: [{ kind: "text", text: "keep this rule close" }] }))
+  pair("prefix/flood", msg({ role: "assistant", parts: [{ kind: "text", text: "flood ".repeat(1_000) }] })) // ~6k chars — over the whole pool
+  pair("tools/fat", msg({ role: "assistant", parts: [{ kind: "json", value: { description: "fat ".repeat(1_500), input: { type: "object" }, body: `sha256:${"ab".repeat(32)}` } }] }))
+  for (let i = 0; i < 12; i += 1) {
+    pair(`notes/${String(i).padStart(2, "0")}`, msg({ role: "assistant", parts: [{ kind: "text", text: `standing note number ${i} with enough words to carry a nature` }] }))
+  }
+  // §19.2-style boundary: composition starts past the setup, so the
+  // pairs above are store, not window — the pool is the wall's own
+  const bcall = msg({ role: "tool_call", tool: "sys_store", input: { key: "window/after", value: cursor }, targets: { block: cursor } }, [cursor])
+  const bresult = msg({ role: "tool_result", call: bcall.id, status: "ok", store: { key: "window/after", block: cursor } }, [bcall.id, cursor])
+  blocks.push(bcall, bresult)
+  await records.commit({ blocks, headChanges: [new Head(before).advance(bresult.id, 0)] })
+
+  await sendUser("hello")
+  await machine.quiesce()
+  const context = model.contexts[0] as Readonly<{ system: readonly JsonValue[]; tools: readonly { name: string }[]; brief: string }> | undefined
+  assert.ok(context !== undefined)
+  const system = JSON.stringify(context.system)
+  assert.ok(system.includes("keep this rule close")) // the fitting entry stands
+  assert.ok(!system.includes("flood flood")) // the over-window literal is out of the image
+  assert.ok(system.includes("prefix_over_window") && system.includes("prefix/flood")) // the skip is a stated notice naming the key
+  assert.ok(!context.tools.some((t) => t.name === "fat")) // the fat declaration is omitted from projection...
+  assert.ok(context.tools.some((t) => t.name === "sys_store")) // ...while the kernel's vectors never price
+  assert.ok(system.includes("tool_over_window"))
+  assert.ok((system.match(/notes\//g) ?? []).length < 12) // the listing's tail elided...
+  assert.ok(system.includes("store_listing_elided")) // ...with a stated count
+  assert.match(context.brief, /Window: \d+ of 1200 chars/) // the gauge states the same pool the lanes drew
 })

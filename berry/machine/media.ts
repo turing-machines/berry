@@ -25,6 +25,18 @@ const utf8Strict = new TextDecoder("utf-8", { fatal: true })
  * provider request ceiling; composition overrides via StepParts. */
 export const DEFAULT_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024
 
+/** §10.5: the window's LEFTOVER budget in the composition's own chars —
+ * ONE pool every text-materialization lane draws from (prefix blob
+ * text as standing content first, then the §10.3 live regions), priced
+ * by the same measure that cuts the window. Text the model receives is
+ * window content wherever it came from: a live child fetched a 4.5 MB
+ * page, the bytes rode into the request through the media BYTE gate
+ * while the §9.5 wall measured the result's 300-char envelope, and the
+ * pass burned at the provider's own wall — the caller read provider
+ * prose, confabulated an inheritance diagnosis and cleared its own
+ * seed instruction. The pool makes that request unrepresentable. */
+export type TextPool = { remaining: number }
+
 /** §10.5: do the declared modalities accept these bytes as model input?
  * No modalities means a text-only model — nothing materializes. */
 export const mediaAccepted = (modalities: readonly string[] | undefined, mediaType: string): boolean => {
@@ -86,6 +98,9 @@ export const mediaReader = (
   parts: Readonly<{
     modalities: readonly string[] | undefined
     budgetBytes: number
+    /** §10.5: the shared window pool text units draw from; absent
+     * reads unbounded (directly constructed test parts). */
+    textPool?: TextPool
     blobBytes: (blob: BlobId) => Promise<Bytes | undefined>
   }>,
 ): MediaReader => {
@@ -118,11 +133,30 @@ export const mediaReader = (
     if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
     const media = materializeMedia(descriptor, bytes)
     if (media !== undefined) return { media }
+    let text: string
     try {
-      return { text: utf8Strict.decode(bytes) }
+      text = utf8Strict.decode(bytes)
     } catch {
       return undefined
     }
+    // §10.5: materialized text pays the WINDOW budget — an over-pool
+    // unit stays the compact descriptor, and the notice teaches the
+    // paging road at the point of use.
+    if (parts.textPool !== undefined && text.length > parts.textPool.remaining) {
+      notices.push({
+        code: "text_over_window",
+        detail: {
+          block: descriptor.id,
+          mediaType: record.mediaType,
+          chars: text.length,
+          window: parts.textPool.remaining,
+          mend: "the bytes stand whole at this block — put them on the bench by pointer (write_file with content set to this block id), then read_file pages them; carry a distilled note forward, never the whole body",
+        },
+      })
+      return undefined
+    }
+    if (parts.textPool !== undefined) parts.textPool.remaining -= text.length
+    return { text }
   }
   return { materializeUnit, notices: () => [...notices] }
 }
@@ -201,27 +235,69 @@ export const materializeLandings = async (
   return units
 }
 
-/** §10.4: Machine loads Prefix-addressed blob bytes before composition —
- * UTF-8 text only; what stays undecodable stays unset, and projectPrefix
- * faults it as `prefix_blob_not_text` (§9.2). */
-export const loadPrefixBlobText = async (
+/** §10.4/§10.5: Machine loads Prefix-addressed blob bytes before
+ * composition (UTF-8 text only; what stays undecodable stays unset and
+ * projectPrefix faults it as `prefix_blob_not_text`, §9.2) — and
+ * PRICES every prefix entry into the window pool, blob text by its
+ * decoded chars, a literal entry by the composition's own measure of
+ * its block. Standing text draws the pool first — standing before
+ * incidental — and an entry that cannot fit is SKIPPED with a stated
+ * notice, never a composition fault: a head must keep its passes to
+ * mend its own store, and never carry an unmeasured megabyte to the
+ * provider's wall. */
+export const pricePrefix = async (
   store: StoreView,
   read: (id: BlockId) => Block | undefined,
   blobBytes: (blob: BlobId) => Promise<Bytes | undefined>,
-): Promise<ReadonlyMap<BlobId, string>> => {
+  textPool?: TextPool,
+  sizeOf?: (block: Block) => number,
+): Promise<Readonly<{ blobText: ReadonlyMap<BlobId, string>; skipped: ReadonlySet<string>; notices: readonly Fault[] }>> => {
   const blobText = new Map<BlobId, string>()
+  const skipped = new Set<string>()
+  const notices: Fault[] = []
+  const refuse = (key: string, block: BlockId, chars: number): void => {
+    skipped.add(key)
+    notices.push({
+      code: "prefix_over_window",
+      detail: {
+        key,
+        block,
+        chars,
+        window: textPool?.remaining ?? 0,
+        mend: "the standing entry exceeds the window — store a distilled note under the key (or clear it); the full content stays addressable at its block",
+      },
+    })
+  }
   for (const entry of inCanonicalKeyOrder(store)) {
     if (classifyKey(entry.key).kind !== "prefix") continue
     const block = read(entry.block)
-    if (block === undefined || block.type !== BLOB_TYPE) continue
-    const record = decodeBlobRecord(block.payload)
-    const bytes = await blobBytes(record.blob)
-    if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
-    try {
-      blobText.set(record.blob, utf8Strict.decode(bytes))
-    } catch {
-      // stays unset: projectPrefix faults it as prefix_blob_not_text (§9.2)
+    if (block === undefined) continue // projection faults block_unknown
+    if (block.type === BLOB_TYPE) {
+      const record = decodeBlobRecord(block.payload)
+      const bytes = await blobBytes(record.blob)
+      if (bytes === undefined) throw fault("blob_bytes_missing", { blob: record.blob })
+      let text: string
+      try {
+        text = utf8Strict.decode(bytes)
+      } catch {
+        continue // stays unset: projectPrefix faults it as prefix_blob_not_text (§9.2)
+      }
+      if (textPool !== undefined && text.length > textPool.remaining) {
+        refuse(entry.key as string, entry.block, text.length)
+        continue
+      }
+      if (textPool !== undefined) textPool.remaining -= text.length
+      blobText.set(record.blob, text)
+      continue
     }
+    // a literal entry projects its block's own parts — priced by the
+    // same measure that cuts the window (§9.5)
+    const chars = sizeOf?.(block) ?? 0
+    if (textPool !== undefined && chars > textPool.remaining) {
+      refuse(entry.key as string, entry.block, chars)
+      continue
+    }
+    if (textPool !== undefined) textPool.remaining -= chars
   }
-  return blobText
+  return { blobText, skipped, notices }
 }

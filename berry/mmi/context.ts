@@ -98,6 +98,9 @@ export type PrefixSources = Readonly<{
   /** Machine loads selected bytes before composition (§10.4); a missing
    * or mismatched blob faults before any provider call. */
   blobText: (id: BlobId) => string | undefined
+  /** §10.5: the pricing pass skipped this entry as over-window — it is
+   * omitted and the pricer's notice states it; absent skips nothing. */
+  skipped?: (key: string) => boolean
 }>
 
 /**
@@ -123,6 +126,10 @@ export const projectPrefix = (view: StoreView, sources: PrefixSources): readonly
   )
   for (const entry of ordered) {
     if (classifyKey(entry.key).kind !== "prefix") continue
+    // §10.5: an over-window standing entry was SKIPPED by the pricing
+    // pass and its notice states it — a size condition with a lawful
+    // degrade, never a §9.2 structural fault.
+    if (sources.skipped?.(entry.key as string) === true) continue
     const block = sources.block(entry.block)
     if (block === undefined) throw fault("block_unknown", { block: entry.block })
     if (block.type === MESSAGE_TYPE) {
