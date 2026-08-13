@@ -51,6 +51,12 @@ test("§14.13 write_file reads the payload frame — text and binary land as the
     assert.deepEqual(new Uint8Array(await readFile(join(dir, "img/bg.png"))), bytes)
     assert.ok(binary.stdout.includes('"base64"'), "a binary file rides a base64 envelope")
     assert.ok(binary.stdout.includes("image/png"), "the extension names the type")
+    // audio/video carry their true types — a written mp4 once re-entered
+    // the graph as application/octet-stream and its screen faced a bare
+    // artifact tile while the original block played
+    const clip = await call("write_file", { file: "clips/demo.mp4" }, dir, new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]))
+    assert.equal(clip.code, 0)
+    assert.ok(clip.stdout.includes("video/mp4"), "a media extension names its playable type")
     // the program plane never reads addresses: a bare id as PAYLOAD is
     // literal bytes — the pointer reading is the machine's, before the pipe
     const verbatim = await call("write_file", { file: "id.txt" }, dir, utf8.encode(BARE_ID))

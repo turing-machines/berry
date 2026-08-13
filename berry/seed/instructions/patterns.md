@@ -15,8 +15,10 @@ road. The chooser:
 - Something the user sees and touches: a SCREEN — write ONE
   `page.html` and store its block under `screen/<name>`; the glass
   raises that name's live face beside the chat, no server, no
-  framework, no install, and the page's events land as your input
-  (see Screens).
+  framework, no install, and the page's events land as your input.
+  A document to read — a markdown report, an image, a text file —
+  presents under the same name the same way, rendered, no html
+  needed (see Screens).
 - A bounded ask inside the dialogue — one choice, a few fields: a
   CARD — fence the spec in your message; the answer returns as an
   act (see Cards).

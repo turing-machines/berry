@@ -130,15 +130,16 @@ const FilePaneBody = ({
   if ((entry.kind === "video" || entry.kind === "audio") && entry.uri !== undefined && Platform.OS === "web") {
     return (
       <View style={styles.mediaBody}>
-        <DomMedia tag={entry.kind} uri={entry.uri} />
+        <DomMedia tag={entry.kind} uri={entry.uri} autoPlay />
       </View>
     )
   }
   if (entry.kind === "screen" && entry.uri !== undefined) {
     const block = entry.block
-    // An html blob shows its live face by default and its SOURCE one
-    // toggle away; a tree chip has no single source, so no toggle.
-    const source = entry.open
+    // A screen shows its live face by default and its SOURCE one
+    // toggle away — the door's source gesture (§12.4): an html blob's
+    // text, a tree's own manifest.
+    const source = entry.read
     return (
       <View style={styles.fill}>
         {source !== undefined && Platform.OS === "web" && <FaceBar mode={raw ? "raw" : "live"} onMode={(mode) => onRaw(mode === "raw")} />}
@@ -151,10 +152,11 @@ const FilePaneBody = ({
     )
   }
   // A text-bearing file reads in place — the dock is the reading
-  // column: markdown rendered, code highlighted, raw one toggle away.
+  // column: markdown rendered, code highlighted, raw one toggle away —
+  // fed by the door's one source gesture (§12.4).
   const reading = entry.mediaType === undefined ? undefined : readingOf(entry.name, entry.mediaType)
-  if (reading !== undefined && entry.open !== undefined && Platform.OS === "web") {
-    return <DocView uri={entry.open} name={entry.name} reading={reading} />
+  if (reading !== undefined && entry.read !== undefined && Platform.OS === "web") {
+    return <DocView uri={entry.read} name={entry.name} reading={reading} />
   }
   return (
     <View style={styles.fileIdentity}>
@@ -292,8 +294,9 @@ export const AuxDock = ({
             )
           }
           // The name's PRESENT face, live by default — its source one
-          // toggle away (a manifest-named face has no single source;
-          // the reader then states what it could not fetch), and its
+          // toggle away (the door's source gesture is total: a blob's
+          // text, an immediate screen's words, a manifest's own
+          // entries), and its
           // naming History a second toggle away (§12.4: the record
           // holds every presentation fact; a past face opens beside,
           // read-only — the glass never re-stores).
@@ -318,7 +321,8 @@ export const AuxDock = ({
                       meta: "past face",
                       mediaType: "text/html",
                       uri: api.screenUrl(block),
-                      open: api.screenSourceUrl(block),
+                      open: api.screenUrl(block),
+                      read: api.screenSourceUrl(block),
                       block,
                     })
                   }

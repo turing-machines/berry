@@ -92,6 +92,18 @@ test("§8.2/§14.13 one pointer vocabulary: graph:<address> in a value LINKS the
   assert.equal((prose.minted ?? []).length, 1)
 })
 
+test("§14.13 one pointer vocabulary holds in the KEY position too — sys_load reads graph:<id> and graph:<key>", () => {
+  const { root, view } = rig()
+  // the machine taught graph: everywhere and then refused its own
+  // spelling at sys_load on a live record ("a key is a path name")
+  // while the model was reading a block it lawfully held
+  const byId = admitted(admitSystoolCall(view, sys("sys_load"), { key: `graph:${root.id}` }))
+  assert.deepEqual(byId.targets, { block: root.id })
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "notes/prompt", value: root.id }))
+  const byKey = admitted(admitSystoolCall(view, sys("sys_load"), { key: "graph:notes/prompt" }))
+  assert.deepEqual(byKey.targets, { block: root.id })
+})
+
 test("§8.2 the value reader, reading two: a string equal to a STANDING key links that key's block", () => {
   const { root, view } = rig()
   admitted(admitSystoolCall(view, sys("sys_store"), { key: "notes/prompt", value: root.id }))

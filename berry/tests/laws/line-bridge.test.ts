@@ -14,7 +14,7 @@ test("§11.6 complete lines become text frames; the tail waits in the buffer", (
 
 test("§11.6 a line is a framing boundary, never an admission boundary — one event's text lines are one frame", () => {
   // The live record's witness: a 12-line interpreter crash arriving in
-  // one write landed as twelve commits and twelve landings on the
+  // one write landed as twelve commits and twelve deliveries on the
   // launching Head.
   const bridge = new LineBridge()
   const crash = "ReferenceError: require is not defined\n    at file:///x:2:14\n    at ModuleJob.run\nNode.js v24.13.1\n"

@@ -46,7 +46,7 @@ emitFile(params.file, payload, text)
 // Text rides a text envelope; binary rides base64 (the envelope is a
 // JSON line, where base64 is the lawful spelling of bytes).
 function emitFile(rel, bytes, decoded) {
-  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', pdf: 'application/pdf' }
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', pdf: 'application/pdf', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac' }
   const dot = rel.lastIndexOf('.')
   const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? (decoded !== undefined ? 'text/plain' : 'application/octet-stream')
   if (decoded !== undefined) {

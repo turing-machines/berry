@@ -306,7 +306,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
   if (verdict.kind === "budget") {
     // §11.12: the flip serializes with the sink — a unit mid-commit at
     // the wall finishes into the snapshot below, every later unit takes
-    // the persistent delivery path; records keep landing on the
+    // the persistent delivery path; records keep arriving on the
     // launching Head, sys_stop ends the stream.
     await run.detach()
     const { parts, parents } = looseParts(run.collected())

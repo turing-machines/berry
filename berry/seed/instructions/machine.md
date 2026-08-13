@@ -145,18 +145,42 @@ page's own TEXT as the `value` also presents: words that read as an
 html document ARE the page — value and pointer are two writes into
 one register; the pin stays the road for binary bytes and trees.
 
+Every block faces: html shows LIVE; markdown — a `text/markdown`
+file or a message's words — shows as the rendered document (the
+document face executes nothing: raw html inside markdown shows as
+text, so a page meant to RUN must be `text/html`); plain text shows
+readable; an image, video, audio or pdf shows as itself; any other
+bytes show as a named artifact with the byte road one tap away. So
+name what you have — a markdown report under `screen/<name>` is a
+finished, readable page; nothing needs hand-rendering to html first.
+And content that ALREADY stands in the graph — an attached file, a
+delivered block — is shown by naming ITS id directly: a bench
+round-trip re-mints the bytes under the path extension's type guess,
+so the copy can wear a poorer type than the original (a video
+re-written to the bench once faced as a bare artifact while the
+original block, declared video/mp4, played). An attachment is never
+a bench file — it rides the graph; naming its message shows the
+words WITH the media embedded, naming the descriptor itself shows
+the media alone.
+
 The page reaches the world like any program: external scripts,
 styles and data load normally. Graph content addresses by absolute
-path — an image as `/bytes?block=<its descriptor id>`. The machine's
-own state serves at read doors the page fetches same-origin, each
-answering exactly this envelope:
+path — an image as `/bytes?block=<its DESCRIPTOR id>`: the byte door
+serves blobs, so a media element's src names the attachment's own
+descriptor, never the message that carried it (a letter with exactly
+one enclosure forgives — it redirects — but several refuse). The
+machine's
+own state serves at read doors the page fetches same-origin — and a
+PROGRAM reads the same doors at the address its environment carries
+as `BERRY_URL`, never a guessed port — each door answering exactly
+this envelope:
 
 - `/heads` → `{"line", "heads": [{"name", "tip", "epoch", "status",
   "queued"}]}` — `line` is the record line's one identity, fresh after
   a reset
 - `/record?head=<name>` → `{"head", "status", "record": [<block>],
   "queue": [<block>], "referenced": {<id>: <block>}}` — the visible
-  trajectory; `queue` is accepted input not yet landed
+  trajectory; `queue` is accepted input not yet delivered
 - `/activity?head=<name>` → `{"busy", "phase", "reasoningTokens",
   "callTokens", "usage", "fault", "retryDelayMs", "text"}`
 - `/processes?head=<name>` → `{"head", "processes": ["<process id>"]}`

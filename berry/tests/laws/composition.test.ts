@@ -246,7 +246,7 @@ test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never 
     assert.equal((await step.run(main)).kind, "settled")
     const context = model.contexts[0]
     assert.ok(context !== undefined)
-    assert.equal(context.window.length, 1) // only the landing — no seed store pair replays as a message
+    assert.equal(context.window.length, 1) // only the delivery — no seed store pair replays as a message
     assert.ok(!JSON.stringify(context.window).includes("sys_store"))
     const system = JSON.stringify(context.system)
     assert.ok(system.includes("I am the seeded machine.")) // identity stands as prefix/identity (§19.5)

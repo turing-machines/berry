@@ -177,7 +177,7 @@ export const projectParts = (read: BlockReader, parts: readonly MessagePart[]): 
 
 /**
  * §10.3/§10.5: the blob descriptors a prepared input exposes — its own
- * block parts, and one message level deep through them (the landing
+ * block parts, and one message level deep through them (the delivery
  * wraps the sent message, whose parts pin the attachment descriptors,
  * §3.6). Exactly the depth the projection renders, so what the Machine
  * loads and what the context shows cannot drift. Order is part order;
@@ -359,7 +359,7 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
       // the output lived at that handle, and hunted it with
       // `block://<process-id>` reads; the invisible state says itself now.
       enriched["delivery"] =
-        "the success is the launch alone; records keep landing on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result"
+        "the success is the launch alone; records keep arriving on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result"
     }
     // §14.6/§17.6: the ONE road for an ack nature the success value
     // itself cannot carry — derived from the invoking call's pin at

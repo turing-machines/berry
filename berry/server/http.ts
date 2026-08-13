@@ -48,6 +48,10 @@ export type HttpDeps = Readonly<{
   /** §18.3: the `server.http` channel — method, path, status, ms;
    * unwired says nothing. */
   log?: Log
+  /** §12.2: the document reading behind the markdown face — vendor
+   * wire stops at adapters (§17.1), so composition hands it in; a door
+   * composed without one still faces text readable. */
+  markdown?: (text: string) => string
 }>
 
 /** §12/§18.1: the server binds loopback-only, and a browser page speaks
@@ -109,9 +113,6 @@ const servedContentType = (mediaType: string): string => {
   return textualType(bare) ? `${mediaType}; charset=utf-8` : mediaType
 }
 
-/** The frame door's notes interpolate machine identities into html. */
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string)
 
 /** §12.2: every ingress door buffers under a stated cap — an uncapped
  * body is an out-of-memory lever; overflow answers 413 naming the cap. */
@@ -279,21 +280,63 @@ const injectPrelude = (page: string): string => {
   return `${page.slice(0, end)}${SCREEN_PRELUDE}${page.slice(end)}`
 }
 
-/** §12.2 the immediate road's reading: a message's joined words, one
- * wrapping markdown fence unwrapped (a model often fences what it
- * stores — the same charity program projection extends), ARE the page
- * when they read as an html document; anything else reads as nothing
- * and the door states its note. */
-const messageHtmlOf = (payload: JsonValue): string | undefined => {
-  if (!isJsonObject(payload) || !Array.isArray(payload["parts"])) return undefined
-  const text = payload["parts"]
+/** The frame door's interpolations into html it mints itself. */
+const escapeHtml = (text: string): string =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string)
+
+const messageParts = (payload: JsonValue): readonly JsonValue[] =>
+  isJsonObject(payload) && Array.isArray(payload["parts"]) ? payload["parts"] : []
+
+/** §12.2 the immediate road's reading: a message's joined words. */
+const wordsOf = (payload: JsonValue): string =>
+  messageParts(payload)
     .flatMap((part) => (isJsonObject(part) && part["kind"] === "text" && typeof part["text"] === "string" ? [part["text"]] : []))
     .join("")
+
+/** Words ARE the page when they read as an html document — one
+ * wrapping markdown fence unwrapped (a model often fences what it
+ * stores); anything else reads as nothing and takes the document face. */
+const htmlDocumentOf = (text: string): string | undefined => {
   const fenced = /^\s*```[^\n]*\n([\s\S]*?)\n?\s*```\s*$/.exec(text)
   const words = (fenced?.[1] ?? text).trim()
   const head = words.slice(0, 16).toLowerCase()
   return head.startsWith("<!doctype") || head.startsWith("<html") ? words : undefined
 }
+
+/** §12.2: the one shell every DOCUMENT face wears — readable type, the
+ * glass's appearance honored through the prelude's `--host-*` ear with
+ * standalone fallbacks per sky; a face is a projection, never the bytes. */
+const FACE_STYLE =
+  ":root{--bg:#ffffff;--ink:#1c2128;--muted:#6a737d;--line:#e1e4e8;--panel:#f6f8fa}" +
+  "@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--ink:#e6e9ee;--muted:#8b949e;--line:#2b3138;--panel:#161b22}}" +
+  "body{margin:0;background:var(--host-background,var(--bg));color:var(--host-ink,var(--ink));font:15px/1.6 system-ui,sans-serif}" +
+  "main{max-width:760px;margin:0 auto;padding:24px 20px}h1,h2,h3,h4,h5,h6{line-height:1.3}" +
+  "pre{background:var(--host-panel,var(--panel));border:1px solid var(--host-border,var(--line));border-radius:6px;padding:12px;overflow-x:auto}" +
+  "code{font:13px/1.5 ui-monospace,monospace}p code,li code,td code{background:var(--host-panel,var(--panel));padding:1px 4px;border-radius:4px}" +
+  "blockquote{margin:0;padding:0 0 0 12px;border-left:3px solid var(--host-border,var(--line));color:var(--host-ink-muted,var(--muted))}" +
+  "table{border-collapse:collapse}th,td{border:1px solid var(--host-border,var(--line));padding:4px 10px;text-align:left}" +
+  "img,video{max-width:100%;border-radius:6px}audio{width:100%;max-width:480px}hr{border:0;border-top:1px solid var(--host-border,var(--line))}a{color:var(--host-accent,#0969da)}" +
+  ".meta{color:var(--host-ink-muted,var(--muted));font-size:13px}"
+
+const documentFace = (title: string, body: string): string =>
+  `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+  `<title>${escapeHtml(title)}</title><style>${FACE_STYLE}</style></head><body><main>${body}</main></body></html>`
+
+const shortId = (id: BlockId): string => `${(id as string).slice(0, 19)}…`
+
+/** §3.7: the name the bytes wore at their door — presentation only. */
+const provenanceName = (block: Block): string | undefined => {
+  const data = block.provenance.data
+  return isJsonObject(data) && typeof data["name"] === "string" && data["name"] !== "" ? data["name"] : undefined
+}
+
+/** §12.2: the face of last resort — any block shows as its own record. */
+const recordFace = (block: Block): string =>
+  documentFace(
+    `${block.type} ${shortId(block.id)}`,
+    `<p class="meta">${escapeHtml(block.type)} · ${escapeHtml(block.provenance.kind)}</p>` +
+      `<pre>${escapeHtml(JSON.stringify(block.payload, null, 1) ?? "")}</pre>`,
+  )
 
 const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
   const url = new URL(req.url ?? "/", "http://localhost")
@@ -385,6 +428,48 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const block = at.block(id)
     if (block === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
     if (block.type !== BLOB_TYPE) {
+      // §17 Priors at the byte door: a model addresses the LETTER
+      // meaning the enclosure — twice on live records (a screen named
+      // the delivery's message; then a page's <video> addressed the
+      // same id here and played nothing while the model narrated a
+      // loop). ONE enclosure is unambiguous and redirects to the
+      // descriptor; anything else refuses LISTING the enclosures, so
+      // the refusal hands the model the exact addresses it needs.
+      if (block.type === MESSAGE_TYPE) {
+        const enclosed: JsonValue[] = []
+        for (const part of messageParts(block.payload)) {
+          if (!isJsonObject(part) || part["kind"] !== "block" || typeof part["block"] !== "string") continue
+          const target = at.block(part["block"] as BlockId)
+          if (target === undefined || target.type !== BLOB_TYPE) continue
+          try {
+            const carried = decodeBlobRecord(target.payload)
+            const worn = provenanceName(target)
+            enclosed.push({ block: part["block"], mediaType: carried.mediaType, size: carried.size, ...(worn === undefined ? {} : { name: worn }) })
+          } catch {
+            continue
+          }
+        }
+        if (enclosed.length === 1) {
+          const one = enclosed[0] as { [k: string]: JsonValue }
+          res.writeHead(302, { location: `/bytes?block=${encodeURIComponent(one["block"] as string)}`, "cache-control": "public, max-age=31536000, immutable" })
+          res.end()
+          return
+        }
+        return json(res, 400, {
+          fault: {
+            code: "bytes_not_blob",
+            detail: {
+              block: id,
+              observed: block.type,
+              ...(enclosed.length === 0 ? {} : { enclosed }),
+              mend:
+                enclosed.length === 0
+                  ? "a message has no bytes — its face serves at /screen?block=<this id>"
+                  : "the message carries several enclosures — address one descriptor id from `enclosed`",
+            },
+          },
+        })
+      }
       return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: id, observed: block.type, mend: "address the blob descriptor block" } } })
     }
     const record = decodeBlobRecord(block.payload)
@@ -425,35 +510,47 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     return
   }
 
-  // §12.2: the frame door — ONE address opens any presentable block,
-  // and the DOOR decides the road: an html blob projects with the
-  // report prelude riding, a message whose words ARE an html document
-  // projects the same way (value and pointer are two writes into one
-  // register — a model that stored the page's text under the name
-  // named the page, not a note), a §11.10 manifest redirects to its
-  // tree origin (relative paths must resolve there), and a block that
-  // is no page states itself as a small readable note — the door's one
-  // consumer is a frame, and raw JSON inside an iframe teaches nobody
-  // (a dock once re-decided this road client-side from a guessed
-  // manifest shape; one decider lives here, beside the one tree
-  // reader). /bytes stays verbatim byte egress; the address pins the
+  // §12.2: the frame door — ONE address opens ANY existing block, and
+  // its face is TOTAL: the naming act (`screen/<name>`) already acked
+  // ok, so a face that refuses after the lawful act would be the §14.5
+  // write-then-brick class surfacing at the glass (a live model named
+  // a markdown document and read a 400 off its own screen). The DOOR
+  // decides the road from the declared media type and the block's own
+  // shape — never from a name, never by sniffing (§11.7): html
+  // projects LIVE with the report prelude riding; markdown and a
+  // message's words project as a rendered DOCUMENT that executes
+  // nothing (a reading is not a runtime — a model that wants a live
+  // page stores text/html); other text faces as the readable page it
+  // is; types the substrate itself draws — image, video, audio, pdf —
+  // redirect to byte egress, the raster the browser already owns; any
+  // other bytes wear the ARTIFACT face with the byte road one tap
+  // away; any other block faces as its own record. No surface
+  // re-decides the road (a dock once did, from a guessed manifest
+  // shape). /bytes stays verbatim byte egress; the address pins the
   // bytes, not the projection, so the answer revalidates.
   if (route === "GET /screen") {
     const note = (status: number, text: string): void => {
       res.writeHead(status, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
       res.end(`<!doctype html><meta charset="utf-8"><body style="font:13px system-ui;color:#5b6270;padding:16px">${escapeHtml(text)}</body>`)
     }
-    // §12.2: the SOURCE face — the same one decider serves the page's
-    // text (a blob's bytes, a message's words) for the reader's Raw
-    // gesture; a surface that hardwired sources to byte egress read a
-    // 400 off an immediate screen. /bytes stays blob byte egress.
+    const face = (html: string): void => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
+      res.end(injectPrelude(html))
+    }
+    // §12.2/§17.1: the document reading is composition's gift; without
+    // one the face stays total — readable text, never a refusal.
+    const renderDocument = deps.markdown ?? ((body: string) => `<pre>${escapeHtml(body)}</pre>`)
+    // §12.2: the SOURCE face — the same one decider serves the block's
+    // text (a message's words, a blob's decoded bytes, any other
+    // block's payload) for the reader's Raw gesture; only bytes that
+    // are not text refuse, naming the byte road.
     const source = url.searchParams.get("face") === "source"
     const text = (body: string): void => {
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
       res.end(body)
     }
     const id = readBlockId(url.searchParams.get("block"))
-    if (id === undefined) return note(400, "the frame door expects ?block=<id> — an html blob descriptor, a tree manifest, or a message holding an html document")
+    if (id === undefined) return note(400, "the frame door expects ?block=<id> — every stored block has a face here")
     const at = await deps.records.snapshot()
     const block = at.block(id)
     if (block === undefined) return note(404, `block ${id} is not on this machine`)
@@ -462,34 +559,108 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       try {
         entries = decodeTree(block.payload)
       } catch {
-        // §12.2: the IMMEDIATE road — the stored words are the page.
-        const html = messageHtmlOf(block.payload)
-        if (html !== undefined) {
-          if (source) return text(html)
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-cache" })
-          res.end(injectPrelude(html))
+        entries = undefined
+      }
+      if (entries !== undefined) {
+        if (source) return text(JSON.stringify(block.payload, null, 1) ?? "")
+        if (entries.some((entry) => entry.path === "index.html")) {
+          res.writeHead(302, { location: `/tree/${encodeURIComponent(id)}/index.html`, "cache-control": "no-cache" })
+          res.end()
           return
         }
-        return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs, tree manifests and messages whose words are an html document`)
+        // §11.10: a tree without an index still faces — its listing,
+        // each path at its own tree address.
+        const rows = entries
+          .map((entry) => {
+            const road = `/tree/${encodeURIComponent(id)}/${entry.path.split("/").map(encodeURIComponent).join("/")}`
+            return `<li><a href="${road}">${escapeHtml(entry.path)}</a></li>`
+          })
+          .join("")
+        return face(documentFace(`tree ${shortId(id)}`, `<p class="meta">${entries.length} files</p><ul>${rows}</ul>`))
       }
-      if (source) return note(400, "a tree has no single source — its files serve at the tree door")
-      if (!entries.some((entry) => entry.path === "index.html")) return note(404, "this tree holds no index.html to open")
-      res.writeHead(302, { location: `/tree/${encodeURIComponent(id)}/index.html`, "cache-control": "no-cache" })
-      res.end()
-      return
+      const words = wordsOf(block.payload)
+      if (source) return text(words !== "" ? words : (JSON.stringify(block.payload, null, 1) ?? ""))
+      // §12.2: the IMMEDIATE road — words that ARE an html document are
+      // the page; any other words are the document they already are.
+      const html = htmlDocumentOf(words)
+      if (html !== undefined) return face(html)
+      // §3.6 at the face: a message's attachments are part of its face —
+      // each block part resolving to a blob descriptor embeds by its
+      // declared type, so naming the LETTER shows the ENCLOSURE (a live
+      // model named an attachment's message under screen/<name> and the
+      // face showed the record while the model narrated a player).
+      const embeds: string[] = []
+      for (const part of messageParts(block.payload)) {
+        if (!isJsonObject(part) || part["kind"] !== "block" || typeof part["block"] !== "string") continue
+        const linked = part["block"] as BlockId
+        const target = at.block(linked)
+        if (target === undefined || target.type !== BLOB_TYPE) continue
+        let carried
+        try {
+          carried = decodeBlobRecord(target.payload)
+        } catch {
+          continue
+        }
+        const carriedBare = (carried.mediaType.split(";")[0] ?? "").trim().toLowerCase()
+        const road = `/bytes?block=${encodeURIComponent(linked as string)}`
+        const worn = provenanceName(target)
+        if (carriedBare.startsWith("image/")) embeds.push(`<p><img src="${road}" alt="${escapeHtml(worn ?? "")}"></p>`)
+        else if (carriedBare.startsWith("video/")) embeds.push(`<p><video controls playsinline src="${road}"></video></p>`)
+        else if (carriedBare.startsWith("audio/")) embeds.push(`<p><audio controls src="${road}"></audio></p>`)
+        else
+          embeds.push(
+            `<p class="meta"><a href="/screen?block=${encodeURIComponent(linked as string)}">${escapeHtml(worn ?? shortId(linked))} · ${escapeHtml(carried.mediaType)} · ${carried.size} bytes</a></p>`,
+          )
+      }
+      if (words.trim() !== "" || embeds.length > 0) {
+        return face(documentFace(`message ${shortId(id)}`, renderDocument(words) + embeds.join("")))
+      }
+      return face(recordFace(block))
     }
-    if (block.type !== BLOB_TYPE) return note(400, `this block is a ${block.type}, not a page — the frame draws html blobs, tree manifests and messages whose words are an html document`)
-    const record = decodeBlobRecord(block.payload)
-    if (record.mediaType !== "text/html" && !record.mediaType.startsWith("text/html;")) {
-      return note(400, `these bytes are ${record.mediaType}, not text/html — /bytes serves them raw`)
+    if (block.type === BLOB_TYPE) {
+      const record = decodeBlobRecord(block.payload)
+      const bare = (record.mediaType.split(";")[0] ?? "").trim().toLowerCase()
+      const bytesRoad = `/bytes?block=${encodeURIComponent(id)}`
+      if (textualType(bare)) {
+        const bytes = await deps.blobs.get(record.blob)
+        if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
+        const decoded = Buffer.from(bytes).toString("utf8")
+        if (source) return text(decoded)
+        if (bare === "text/html") return face(decoded)
+        const title = provenanceName(block) ?? `document ${shortId(id)}`
+        if (bare === "text/markdown" || bare === "text/x-markdown") return face(documentFace(title, renderDocument(decoded)))
+        return face(documentFace(title, `<pre>${escapeHtml(decoded)}</pre>`))
+      }
+      if (source) {
+        // §12.2: source is the READER's gesture — a blob whose bytes
+        // ARE strict UTF-8 holds text whatever its declared type says
+        // (the glass charitably reads a code file uploaded typeless);
+        // the strict decode is a property of the bytes, never a sniff
+        // of meaning. Only bytes that hold no text refuse.
+        const bytes = await deps.blobs.get(record.blob)
+        if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
+        try {
+          return text(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+        } catch {
+          return note(400, `these bytes are ${record.mediaType} and hold no text — /bytes serves them raw`)
+        }
+      }
+      if (bare.startsWith("image/") || bare.startsWith("video/") || bare.startsWith("audio/") || bare === "application/pdf") {
+        res.writeHead(302, { location: bytesRoad, "cache-control": "no-cache" })
+        res.end()
+        return
+      }
+      const name = provenanceName(block)
+      return face(
+        documentFace(
+          name ?? `blob ${shortId(id)}`,
+          `<p class="meta">${escapeHtml(record.mediaType)} · ${record.size} bytes${name === undefined ? "" : ` · ${escapeHtml(name)}`}</p>` +
+            `<p><a href="${bytesRoad}">open the raw bytes</a></p>`,
+        ),
+      )
     }
-    const bytes = await deps.blobs.get(record.blob)
-    if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
-    if (source) return text(Buffer.from(bytes).toString("utf8"))
-    const page = injectPrelude(Buffer.from(bytes).toString("utf8"))
-    res.writeHead(200, { "content-type": servedContentType(record.mediaType), "x-content-type-options": "nosniff", "cache-control": "no-cache" })
-    res.end(page)
-    return
+    if (source) return text(JSON.stringify(block.payload, null, 1) ?? "")
+    return face(recordFace(block))
   }
 
   // §11.10/§12: a tree manifest served as ONE ORIGIN — relative paths
@@ -754,7 +925,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const chain: BlockView[] = []
     const referenced: { [id: string]: BlockView } = {}
     // References resolve transitively through message block parts, depth
-    // bounded: a landing wraps the sent message, whose parts pin the
+    // bounded: a delivery wraps the sent message, whose parts pin the
     // attachment descriptors and closure roots — the surface renders the
     // whole reference without a second round trip.
     const REFERENCE_DEPTH = 3

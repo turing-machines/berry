@@ -44,11 +44,11 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
-import { calleeNameFor, closureDelivery, LANDING_OP, spawnNoteAt, spawnNoteOf } from "./unfinished.ts"
+import { calleeNameFor, closureDelivery, DELIVERY_OP, spawnNoteAt, spawnNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
-import { DEFAULT_MEDIA_BUDGET_BYTES, materializeLandings, materializeTrailing, mediaReader, pricePrefix, trailingExchange } from "./media.ts"
+import { DEFAULT_MEDIA_BUDGET_BYTES, materializeDeliveries, materializeTrailing, mediaReader, pricePrefix, trailingExchange } from "./media.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { Walls } from "./walls.ts"
 import { wallEvents } from "./walls.ts"
@@ -198,7 +198,7 @@ export class Step {
       if (isFault(error)) return { kind: "fault", phase: "compose", fault: error.fault }
       throw error
     }
-    const { view, landings, userTools, config, context } = composed
+    const { view, deliveries, userTools, config, context } = composed
     const prefix = state.inputQueue
     let chainTip = composed.chainTip
 
@@ -453,7 +453,7 @@ export class Step {
     // spawner moving under the delivery — recomposed from a fresh read,
     // bounded, exactly as dispatch recomposes its foreign closes.
     const log = this.parts.log ?? SILENT
-    const passBlocks = [...descriptors, ...landings, ...(assistant === undefined ? [] : [assistant]), ...minted, ...calls.map((c) => c.block)]
+    const passBlocks = [...descriptors, ...deliveries, ...(assistant === undefined ? [] : [assistant]), ...minted, ...calls.map((c) => c.block)]
     for (let attempt = 0; ; attempt++) {
       try {
         await records.commit({
@@ -847,7 +847,7 @@ export class Step {
   }
 
   /** §16.1 compose: the captured snapshot through the neutral
-   * ModelContext — landings prepared uncommitted, StoreView folded
+   * ModelContext — deliveries prepared uncommitted, StoreView folded
    * from the captured tip, prefix, tools, config and Window projected.
    * Deterministic for the StepView (§16.7); every fault it throws is
    * the `compose` class of §10.13. */
@@ -863,18 +863,18 @@ export class Step {
     // §7.3: the captured queue prefix becomes chained first-parent user
     // blocks, prepared before the provider call and committed only with
     // the settlement (§7.4).
-    const landings: Block[] = []
+    const deliveries: Block[] = []
     let chainTip: BlockId = state.tip
     for (const queued of state.inputQueue) {
-      const landing = BlockClass.create({
+      const delivery = BlockClass.create({
         type: MESSAGE_TYPE,
         payload: { role: "user", parts: [{ kind: "block", block: queued }] },
-        provenance: machineProvenance(LANDING_OP),
+        provenance: machineProvenance(DELIVERY_OP),
         parents: [chainTip, queued],
       })
-      view.addBlock(landing)
-      landings.push(landing)
-      chainTip = landing.id
+      view.addBlock(delivery)
+      deliveries.push(delivery)
+      chainTip = delivery.id
     }
 
     // §16.1: the one standing fold, shared with admission.
@@ -901,7 +901,7 @@ export class Step {
         : await this.parts.model.contextWindow(config.model)
     const budget = this.parts.budget === undefined ? undefined : effectiveBudget(this.parts.budget, declaredContext)
 
-    const windowBlocks = [...foldWindow(reader, state.tip, boundary, budget), ...landings]
+    const windowBlocks = [...foldWindow(reader, state.tip, boundary, budget), ...deliveries]
 
     // §10.5: materialized text pays the WINDOW budget — one pool, the
     // effective ceiling minus the composed blocks, drawn by every text
@@ -1023,7 +1023,7 @@ export class Step {
 
     // §10.3/§10.5: the prepared-input region materializes its
     // attachments (§3.6) — the media decision's second region.
-    const landingUnits = await materializeLandings(reader, landings, media.materializeUnit)
+    const deliveryUnits = await materializeDeliveries(reader, deliveries, media.materializeUnit)
 
     const window: WindowMessage[] = windowBlocks.map((block) => {
       if (block.type !== MESSAGE_TYPE) throw fault("trajectory_invalid", { block: block.id, type: block.type })
@@ -1039,7 +1039,7 @@ export class Step {
         return { id: block.id, message, rendered, ...(carried === undefined ? {} : { media: carried }) }
       }
       const projected = projectParts(reader, message.parts)
-      const units = landingUnits.get(block.id)
+      const units = deliveryUnits.get(block.id)
       return { id: block.id, message, projected: units === undefined ? projected : [...projected, ...units] }
     })
 
@@ -1096,7 +1096,7 @@ export class Step {
       }),
     )
 
-    return { view, landings, chainTip, userTools, config, context, store: standingStore }
+    return { view, deliveries, chainTip, userTools, config, context, store: standingStore }
   }
 
   /** §9.1/§10.18: `model/config` names one config block read by the

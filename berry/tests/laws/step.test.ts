@@ -97,7 +97,7 @@ const rig = async (...passes: ModelEvent[][]) => {
   return { records, blobs, root, step, model, scripted, state, enqueueUser, trajectory }
 }
 
-test("§16.1/§7.3 a full pass: the landing wraps the input, the assistant settles, the prefix dequeues", async () => {
+test("§16.1/§7.3 a full pass: the delivery wraps the input, the assistant settles, the prefix dequeues", async () => {
   const { step, state, enqueueUser, trajectory } = await rig([text("Hello there."), end])
   const input = await enqueueUser("hi")
   const outcome = await step.run(main)
@@ -105,8 +105,8 @@ test("§16.1/§7.3 a full pass: the landing wraps the input, the assistant settl
   const after = await state()
   assert.deepEqual(after.inputQueue, [])
   const chain = await trajectory()
-  const landing = decodeMessage(chain[1]!.payload)
-  assert.ok(landing.role === "user" && landing.parts[0]?.kind === "block" && landing.parts[0].block === input.id)
+  const delivery = decodeMessage(chain[1]!.payload)
+  assert.ok(delivery.role === "user" && delivery.parts[0]?.kind === "block" && delivery.parts[0].block === input.id)
   const assistant = decodeMessage(chain[2]!.payload)
   assert.ok(assistant.role === "assistant" && assistant.parts[0]?.kind === "text" && assistant.parts[0].text === "Hello there.")
 })
@@ -731,10 +731,10 @@ test("§6.7 the closure delivers along the link: a spawned head's self-close han
   )
 })
 
-test("§6.7 the last word is never a landing: a call-only closing pass delivers the head's report, not the nudge that asked", async () => {
+test("§6.7 the last word is never a delivery: a call-only closing pass delivers the head's report, not the nudge that asked", async () => {
   // the live record: a driven worker's closing pass consumed "close now"
   // and emitted only the sys_close call — parents[0] of the closing call
-  // was the landing of that very nudge, and the spawner, handed its own
+  // was the wrap of that very nudge, and the spawner, handed its own
   // words back, hunted the filesystem for the report standing one block
   // behind the pin
   const { records, step, state, enqueueUser } = await rig(
@@ -749,7 +749,7 @@ test("§6.7 the last word is never a landing: a call-only closing pass delivers 
   assert.ok(worker !== undefined)
   const nudge = msg({ role: "user", parts: [{ kind: "text", text: "close now" }] })
   await records.commit({ blocks: [nudge], headChanges: [new Head(worker).enqueue([nudge.id])] })
-  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // landing ← sys_close, no text
+  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // delivery ← sys_close, no text
   const at = await records.snapshot()
   const queue = (await state()).inputQueue
   assert.equal(queue.length, 1, "the death was delivered")
@@ -758,7 +758,7 @@ test("§6.7 the last word is never a landing: a call-only closing pass delivers 
   const lastWord = decodeMessage(at.block(evidence.parts[1].block)!.payload)
   assert.ok(
     lastWord.role === "assistant" && lastWord.parts[0]?.kind === "text" && lastWord.parts[0].text === "the standing report",
-    "the pin walks past the closing pass's own landings to the head's own last block",
+    "the pin walks past the closing pass's own delivery wraps to the head's own last block",
   )
 })
 
@@ -1183,7 +1183,7 @@ test("§10.14/§9.5 the window gauge rides the brief, measured by the window's o
   await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   assert.ok(seen !== undefined)
-  // root + the prepared landing, 10 each — the gauge states the fold's own sum
+  // root + the prepared delivery, 10 each — the gauge states the fold's own sum
   assert.ok(seen.brief.includes("Window: 20 of 1000 units (2%)."), seen.brief)
 })
 

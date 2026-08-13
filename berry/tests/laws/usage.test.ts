@@ -23,7 +23,7 @@ test("§10.10 the stamp reader is total: the canonical shape reads, everything e
   assert.deepEqual(readPassStamp(unstated), { model: REF, usage: null })
   // non-stamps: the plain model constant, machine provenance, malformed data
   assert.equal(readPassStamp(msg("c", modelProvenance)), undefined)
-  assert.equal(readPassStamp(msg("d", { kind: "machine", data: { op: "landing" } })), undefined)
+  assert.equal(readPassStamp(msg("d", { kind: "machine", data: { op: "delivery" } })), undefined)
   assert.equal(readPassStamp(msg("e", { kind: "model", data: { model: "not an object" } as JsonValue })), undefined)
   assert.equal(readPassStamp(msg("f", { kind: "model", data: { model: { provider: "p", model: "m" }, usage: { input: "x" } } as JsonValue })), undefined)
 })

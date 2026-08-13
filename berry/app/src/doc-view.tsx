@@ -9,8 +9,11 @@ import { color } from "./theme"
 /**
  * THE DOCUMENT READER: a text-bearing block, read comfortably —
  * markdown rendered (raw one toggle away), code highlighted, plain
- * text flowing. What a file READS AS is reading.ts's pure decision;
- * this component owns the fetch and the drawing. The heavy lifting
+ * text flowing. §12.4: the READER is the glass's own instrument over
+ * evidence, fed by the door's one source gesture (`face=source`) —
+ * never a hardwired byte address — while the PAGE stays the door's
+ * face. What a file READS AS is reading.ts's pure decision; this
+ * component owns the fetch and the drawing. The heavy lifting
  * rides the one markdown pipeline (markdown.ts — markdown-it parses,
  * highlight.js colors, the shell injects the one stylesheet), never a
  * hand-rolled grammar. Web-only: platforms without a DOM fall back to

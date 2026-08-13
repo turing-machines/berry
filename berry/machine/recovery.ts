@@ -226,7 +226,7 @@ const resume = async (
  * pin and args, so the machine restores the user's serving state at
  * the point it stopped. Bounded runs stay out: their blocks are
  * harmless unattached evidence and their call's terminal result
- * already settled the call, so only `user`-wrapped landings and queue
+ * already settled the call, so only `user`-wrapped deliveries and queue
  * entries count as delivery.
  */
 const reviveSessions = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState): Promise<void> => {

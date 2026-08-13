@@ -20,7 +20,7 @@ import { BUNDLE_BODY, json, readBytes } from "./http.ts"
  * never a second. The narrowed contract: the §5.6 bundle bytes in the
  * body, the canonical signature value in `x-berry-signature`, exactly
  * one root and it IS the signature's `over` (one letter, one seal), the
- * key among the composition peers, the landing on the composition
+ * key among the composition peers, the delivery to the composition
  * reception head — a peer never chooses a head. Every refusal is a
  * model-facing teaching (§14.10): a foreign MODEL reads these bodies
  * through its courier's pipes.

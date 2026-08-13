@@ -98,7 +98,7 @@ lands: `stream` and `mediaType` type raw bytes; `files: true` makes
 each JSON line `{"path", "mediaType"?, "text"|"base64"}` a named file
 and the result pairs every path with its block; `tree: true` gathers
 those files under ONE manifest block. A tool that outruns its budget
-detaches into a process: records keep landing, `sys_stop` ends it.
+detaches into a process: records keep arriving, `sys_stop` ends it.
 
 A PROMPT implementation runs as an isolated head: it branches at the
 call, the implementation is its WHOLE standing prompt — it inherits

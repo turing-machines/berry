@@ -10,7 +10,7 @@ const utf8Strict = new TextDecoder("utf-8", { fatal: true })
  * is a framing boundary, never an admission boundary: consecutive text
  * lines of one event coalesce into one frame — a 12-line interpreter
  * crash arriving in one write is one unit, not twelve commits and
- * twelve landings on the launching Head, which is exactly what a live
+ * twelve deliveries on the launching Head, which is exactly what a live
  * record shows. The bridge owns framing only — meaning belongs to the
  * consumer.
  */

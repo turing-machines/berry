@@ -22,6 +22,7 @@ import { buildRedactor } from "./redactor.ts"
 import { loadSeedImage } from "./seed.ts"
 import { boot } from "./boot.ts"
 import { identitySigners, loadOrMintIdentity, parsePeers } from "./identity.ts"
+import { renderMarkdown } from "../adapters/markdown/render.ts"
 import { startHttp } from "../server/http.ts"
 import { startFederationDoor } from "../server/federation.ts"
 import { startRecall } from "../indexer/serve.ts"
@@ -43,6 +44,9 @@ import { startRecall } from "../indexer/serve.ts"
  * RECALL_URL is the PROGRAM-facing seam, not a machine knob: set by the
  * operator it names an external indexer and the composition raises
  * none; otherwise the composition injects it for the in-process one.
+ * BERRY_URL is the same seam for the machine's own loopback surface —
+ * injected at the port fixed before the Computer seal, an operator's
+ * exported value winning.
  */
 
 /** §11.3: the seal covers the environment — a spawned program receives
@@ -144,6 +148,8 @@ export const run = async (): Promise<void> => {
   // programs' RECALL_URL and the service bind cannot disagree.
   const recallKnob = process.env["BERRY_RECALL_PORT"]
   const recallPort = process.env["RECALL_URL"] !== undefined || recallKnob === "off" ? undefined : Number(recallKnob ?? 7787)
+  // §10.6: the surface port, fixed before the same seal for BERRY_URL.
+  const port = Number(process.env["PORT"] ?? 4400)
 
   // §11.3: the host Computer operates inside a configured workspace;
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
@@ -157,7 +163,18 @@ export const run = async (): Promise<void> => {
     // lives next to the bench).
     computer: new HostComputer({
       workspace: join(dir, "workspace"),
-      env: { ...programEnv(process.env), ...(recallPort === undefined ? {} : { RECALL_URL: `http://127.0.0.1:${recallPort}` }) },
+      // §11.3/§10.6: BERRY_URL names the machine's own loopback surface
+      // — the read doors a program may lawfully fetch (the same doors a
+      // screen fetches same-origin). The port is fixed BEFORE this seal
+      // so the injected address and the service bind cannot disagree; a
+      // program once guessed 7464, died exit 7 and hunted the
+      // environment for its own machine's door. An operator's exported
+      // BERRY_URL wins, the same seam law RECALL_URL follows.
+      env: {
+        ...programEnv(process.env),
+        ...(process.env["BERRY_URL"] === undefined ? { BERRY_URL: `http://127.0.0.1:${port}` } : {}),
+        ...(recallPort === undefined ? {} : { RECALL_URL: `http://127.0.0.1:${recallPort}` }),
+      },
     }),
     bridge: (kind) => (kind === "file" ? new FileBridge() : new LineBridge()), // §11.7: the boundary selects the framing
     graceMs,
@@ -189,7 +206,6 @@ export const run = async (): Promise<void> => {
   })
   await machine.start()
 
-  const port = Number(process.env["PORT"] ?? 4400)
   const origins = process.env["BERRY_ORIGINS"]
   // §12.2: the door's scrub rides with Machine's ingress (machine/ingress.ts)
   // through the redactor the Machine already holds — the HTTP surface is
@@ -202,6 +218,7 @@ export const run = async (): Promise<void> => {
     port,
     ...(origins === undefined ? {} : { allowedOrigins: origins.split(",") }),
     log: hub.channel("server.http"),
+    markdown: renderMarkdown, // §12.2/§17.1: the document reading, vendor-seated at its adapter
   })
   berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)

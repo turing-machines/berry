@@ -14,6 +14,7 @@ import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { machineStorePair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { renderMarkdown } from "../../adapters/markdown/render.ts"
 import { startHttp } from "../../server/http.ts"
 import { buildRedactor } from "../../composition/redactor.ts"
 
@@ -106,6 +107,12 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     assert.equal(sliced.status, 206)
     assert.equal(sliced.headers.get("content-range"), `bytes 1-2/${raw.byteLength}`)
     assert.deepEqual(new Uint8Array(await sliced.arrayBuffer()), raw.subarray(1, 3))
+    // the suffix form serves the TAIL — a video player's first gesture
+    // (an mp4's moov atom often sits at the end)
+    const tail = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`, { headers: { range: "bytes=-2" } })
+    assert.equal(tail.status, 206)
+    assert.equal(tail.headers.get("content-range"), `bytes ${raw.byteLength - 2}-${raw.byteLength - 1}/${raw.byteLength}`)
+    assert.deepEqual(new Uint8Array(await tail.arrayBuffer()), raw.subarray(raw.byteLength - 2))
     const beyond = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`, { headers: { range: "bytes=99-" } })
     assert.equal(beyond.status, 416) // an unsatisfiable range is named, never clamped silently
 
@@ -141,7 +148,7 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
   }
 })
 
-test("§12.2 the frame door projects html with the report prelude — /bytes stays verbatim; non-html refuses", async () => {
+test("§12.2 the frame door projects html with the report prelude — /bytes stays verbatim; plain text wears the document face", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const raw = new TextEncoder().encode("<!DOCTYPE html>\n<html><body>a page</body></html>")
@@ -203,8 +210,15 @@ test("§12.2 the frame door projects html with the report prelude — /bytes sta
     const verbatim = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${page.id}`)
     assert.deepEqual(new Uint8Array(await verbatim.arrayBuffer()), raw)
 
-    const refused = await fetch(`http://127.0.0.1:${http.port}/screen?block=${plain.id}`)
-    assert.equal(refused.status, 400) // the frame door serves html alone, and says so
+    // §12.2 the face is TOTAL: plain text is a readable page, never a
+    // refusal — the naming act already acked ok, and a face that
+    // faults after a lawful act is the §14.5 class at the glass
+    const faced = await fetch(`http://127.0.0.1:${http.port}/screen?block=${plain.id}`)
+    assert.equal(faced.status, 200)
+    const facedBody = await faced.text()
+    assert.equal((faced.headers.get("content-type") ?? "").split(";")[0], "text/html")
+    assert.ok(facedBody.includes("<pre>not a page</pre>"))
+    assert.ok(facedBody.includes("securitypolicyviolation")) // the prelude rides every minted face
   } finally {
     await http.close()
   }
@@ -316,7 +330,7 @@ test("§11.10 GET /tree serves a manifest as one origin — html rides the prelu
   }
 })
 
-test("§12.2 the frame door decides the road — a manifest redirects to its tree origin, a non-page answers a readable note", async () => {
+test("§12.2 the frame door decides the road — a manifest redirects to its tree origin, prose wears the document face", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const htmlRaw = new TextEncoder().encode("<!DOCTYPE html><p>site</p>")
@@ -351,7 +365,7 @@ test("§12.2 the frame door decides the road — a manifest redirects to its tre
   })
   await records.commit({ blocks: [htmlDescriptor, manifest, prose, immediate, fenced], headChanges: [Head.create(main, manifest.id)] })
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
-  const http = await startHttp({ records, blobs, machine, port: 0 })
+  const http = await startHttp({ records, blobs, machine, port: 0, markdown: renderMarkdown })
   try {
     // ONE address opens the manifest: the door redirects to the tree
     // origin so the page's relative paths resolve — no surface ever
@@ -386,15 +400,137 @@ test("§12.2 the frame door decides the road — a manifest redirects to its tre
     assert.equal(wordSource.status, 200)
     const wordBody = await wordSource.text()
     assert.ok(wordBody.includes("immediate dashboard") && !wordBody.includes("<script>"))
+    // a tree's source is its own manifest — the record it is
     const treeSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${manifest.id}&face=source`)
-    assert.equal(treeSource.status, 400)
-    assert.ok((await treeSource.text()).includes("no single source"))
-    // a block that is no page states itself as a small readable page —
-    // the door's one consumer is a frame, raw JSON teaches nobody there
-    const note = await fetch(`http://127.0.0.1:${http.port}/screen?block=${prose.id}`)
-    assert.equal(note.status, 400)
-    assert.equal((note.headers.get("content-type") ?? "").split(";")[0], "text/html")
-    assert.ok((await note.text()).includes("not a page"))
+    assert.equal(treeSource.status, 200)
+    assert.ok((await treeSource.text()).includes("index.html"))
+    // §12.2 the face is TOTAL: prose words project as the rendered
+    // DOCUMENT they already are — a live model named a markdown
+    // report and read a 400 off its own screen
+    const document = await fetch(`http://127.0.0.1:${http.port}/screen?block=${prose.id}`)
+    assert.equal(document.status, 200)
+    assert.equal((document.headers.get("content-type") ?? "").split(";")[0], "text/html")
+    const documentBody = await document.text()
+    assert.ok(documentBody.includes("words, not a page"))
+    assert.ok(documentBody.includes("<p>")) // rendered, not raw words in an iframe
+  } finally {
+    await http.close()
+  }
+})
+
+test("§12.2 the face is TOTAL — markdown renders inert, native types redirect to bytes, a binary wears the artifact face, any block is its record", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  // the live victim: a markdown report named under screen/<name>
+  const mdRaw = new TextEncoder().encode('# Report\n\n- one\n- two\n\n```html\n<b>code</b>\n```\n\n<script>alert(1)</script>')
+  const md = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(mdRaw), mediaType: "text/markdown", size: mdRaw.byteLength },
+    provenance: { kind: "machine", data: { name: "test.md" } },
+    parents: [],
+  })
+  const pngRaw = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const png = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(pngRaw), mediaType: "image/png", size: pngRaw.byteLength },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  const binRaw = new Uint8Array([0x7f, 0x45, 0x4c, 0x46])
+  const bin = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(binRaw), mediaType: "application/octet-stream", size: binRaw.byteLength },
+    provenance: { kind: "machine", data: { name: "tool.bin" } },
+    parents: [],
+  })
+  const wordless = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "assistant", parts: [{ kind: "json", value: { fact: 41 } }] },
+    provenance: { kind: "model", data: null },
+    parents: [],
+  })
+  const clipRaw = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+  const clip = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: await blobs.put(clipRaw), mediaType: "video/mp4", size: clipRaw.byteLength },
+    provenance: { kind: "machine", data: { name: "cat.mp4" } },
+    parents: [],
+  })
+  // §3.6 at the face: the LETTER — a user message carrying the video as
+  // a block part, the §7.1 shape an attachment send lands as
+  const letter = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "the cat drives" }, { kind: "block", block: clip.id }] },
+    provenance: { kind: "adapter", data: null },
+    parents: [clip.id],
+  })
+  await records.commit({ blocks: [md, png, bin, wordless, clip, letter], headChanges: [Head.create(main, letter.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0, markdown: renderMarkdown })
+  try {
+    // markdown projects as a rendered document wearing the prelude —
+    // and THE DOCUMENT FACE EXECUTES NOTHING: raw html shows as text
+    const doc = await fetch(`http://127.0.0.1:${http.port}/screen?block=${md.id}`)
+    assert.equal(doc.status, 200)
+    const docBody = await doc.text()
+    assert.ok(docBody.includes("<h1>Report</h1>"))
+    assert.ok(docBody.includes("<li>one</li>"))
+    assert.ok(docBody.includes("&lt;b&gt;code&lt;/b&gt;")) // the fence stays code
+    assert.ok(!docBody.includes("<script>alert")) // raw html never executes
+    assert.ok(docBody.includes("securitypolicyviolation")) // the prelude rides
+    // and its source face is the markdown text itself — the Raw gesture
+    const docSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${md.id}&face=source`)
+    assert.equal(docSource.status, 200)
+    assert.ok((await docSource.text()).startsWith("# Report"))
+    // a type the substrate itself draws redirects to byte egress
+    const image = await fetch(`http://127.0.0.1:${http.port}/screen?block=${png.id}`, { redirect: "manual" })
+    assert.equal(image.status, 302)
+    assert.equal(image.headers.get("location"), `/bytes?block=${encodeURIComponent(png.id as string)}`)
+    // any other bytes wear the ARTIFACT face: name, type, size, the byte road
+    const artifact = await fetch(`http://127.0.0.1:${http.port}/screen?block=${bin.id}`)
+    assert.equal(artifact.status, 200)
+    const artifactBody = await artifact.text()
+    assert.ok(artifactBody.includes("application/octet-stream"))
+    assert.ok(artifactBody.includes("tool.bin"))
+    assert.ok(artifactBody.includes(`/bytes?block=${encodeURIComponent(bin.id as string)}`))
+    // §12.2 source charity: these octet-stream bytes ARE strict UTF-8,
+    // so they hold text and the reader gets it — the glass charitably
+    // reads a code file uploaded typeless
+    const binSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${bin.id}&face=source`)
+    assert.equal(binSource.status, 200)
+    assert.ok((await binSource.text()).includes("ELF"))
+    // bytes that hold no text are the one lawful refusal, naming the
+    // byte road (0x89 is a bare continuation byte — never UTF-8)
+    const pngSource = await fetch(`http://127.0.0.1:${http.port}/screen?block=${png.id}&face=source`)
+    assert.equal(pngSource.status, 400)
+    assert.ok((await pngSource.text()).includes("/bytes"))
+    // a wordless message faces as its own record — never a refusal
+    const record = await fetch(`http://127.0.0.1:${http.port}/screen?block=${wordless.id}`)
+    assert.equal(record.status, 200)
+    const recordBody = await record.text()
+    assert.ok(recordBody.includes("message"))
+    assert.ok(recordBody.includes("fact"))
+    // §3.6 naming the LETTER shows the ENCLOSURE: the message's words
+    // render and its video attachment embeds as a playing element — a
+    // live model named the attachment's message under screen/<name>
+    // and the face showed the record while the model narrated a player
+    const enclosed = await fetch(`http://127.0.0.1:${http.port}/screen?block=${letter.id}`)
+    assert.equal(enclosed.status, 200)
+    const enclosedBody = await enclosed.text()
+    assert.ok(enclosedBody.includes("the cat drives"))
+    assert.ok(enclosedBody.includes(`<video controls playsinline src="/bytes?block=${encodeURIComponent(clip.id as string)}"`))
+    // §17 Priors at the byte door: the letter addressed at /bytes
+    // redirects to its ONE enclosure — a page's <video> once sourced
+    // the delivery's message id and played nothing
+    const unwrapped = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${letter.id}`, { redirect: "manual" })
+    assert.equal(unwrapped.status, 302)
+    assert.equal(unwrapped.headers.get("location"), `/bytes?block=${encodeURIComponent(clip.id as string)}`)
+    const followed = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${letter.id}`)
+    assert.deepEqual(new Uint8Array(await followed.arrayBuffer()), clipRaw)
+    // a message with no enclosure refuses toward its face, never a bare wall
+    const none = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${wordless.id}`)
+    assert.equal(none.status, 400)
+    assert.ok(JSON.stringify(await none.json()).includes("/screen"))
   } finally {
     await http.close()
   }
@@ -1021,7 +1157,7 @@ test("§3.6/§3.7 attachments: bytes land blob-first through POST /blob and a se
     assert.ok(isJsonObject(descriptor["provenance"]) && isJsonObject(descriptor["provenance"]["data"]))
     assert.equal(descriptor["provenance"]["data"]["name"], "shot.png")
 
-    // the record resolves the reference transitively: landing → message → descriptor
+    // the record resolves the reference transitively: delivery → message → descriptor
     const record = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
     assert.ok(isJsonObject(record) && isJsonObject(record["referenced"]))
     assert.ok(isJsonObject(record["referenced"][descriptorId]))
@@ -1480,7 +1616,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them natures
     assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
 
-    // the head answered the landing — arrival is on the trajectory now
+    // the head answered the delivery — arrival is on the trajectory now
     const head = at.head(main)
     assert.ok(head !== undefined)
     assert.notEqual(head.tip, root.id)

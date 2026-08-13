@@ -36,7 +36,13 @@ export type GalleryEntry =
       meta: string
       mediaType?: string
       uri?: string
+      /** The byte road — what a new tab or a download shows. */
       open?: string
+      /** §12.4: THE READER's road — the door's one source gesture
+       * (`face=source`), total over blocks; never a hardwired byte
+       * address (a Raw face once asked /bytes for a message and read
+       * a bare 400). */
+      read?: string
       block?: string
     }>
   | Readonly<{
@@ -84,6 +90,7 @@ export const entriesOfViews = (
   bytesUrl: (block: string) => string,
   closureUrl: (roots: readonly string[]) => string,
   screenUrl?: (block: string) => string,
+  screenSourceUrl?: (block: string) => string,
 ): readonly GalleryEntry[] =>
   views.map((view, at): GalleryEntry => {
     if (view.kind === "closure") {
@@ -105,8 +112,10 @@ export const entriesOfViews = (
         name: view.name,
         meta: `${view.files} ${view.files === 1 ? "file" : "files"} · tree`,
         // §12.2: the frame door decides any presentable block's road —
-        // a manifest opens at its tree origin through the one redirect.
+        // a manifest opens at its tree origin through the one redirect,
+        // and its source is its own manifest at the door's source face.
         ...(screenUrl === undefined ? {} : { uri: screenUrl(view.block) }),
+        ...(screenSourceUrl === undefined ? {} : { read: screenSourceUrl(view.block) }),
         block: view.block,
       }
     }
@@ -118,9 +127,11 @@ export const entriesOfViews = (
       meta: `${formatSize(view.size)} · ${view.mediaType}`,
       mediaType: view.mediaType,
       // §12: a screen's live uri is the frame door (report prelude
-      // riding); its raw bytes stay one `open` away.
+      // riding); its raw bytes stay one `open` away; the READER rides
+      // the door's source gesture (§12.4), never the byte address.
       uri: kind === "screen" && screenUrl !== undefined ? screenUrl(view.block) : bytesUrl(view.block),
       open: bytesUrl(view.block),
+      ...(screenSourceUrl === undefined ? {} : { read: screenSourceUrl(view.block) }),
       block: view.block,
     }
   })
@@ -142,7 +153,10 @@ export const entryOfPresentation = (
   name,
   meta: "live",
   uri: screenUrl(block),
-  open: screenSourceUrl(block),
+  // A presentation may be message-backed (§12.1 immediate) — it has no
+  // byte road; a new tab shows the page itself, the READER its source.
+  open: screenUrl(block),
+  read: screenSourceUrl(block),
   block,
 })
 
@@ -172,14 +186,46 @@ export const entriesOfStaged = (staged: readonly StagedAttachment[]): readonly G
 /** One tile body — the same visual in the feed gallery, the composer
  * strip and the viewer fallback. An image that fails to load degrades to
  * its file identity instead of a blank square. */
-const TileBody = ({ entry, large }: { entry: GalleryEntry; large: boolean }) => {
+const TileBody = ({ entry, large, onRatio }: { entry: GalleryEntry; large: boolean; onRatio?: (ratio: number) => void }) => {
   const [broken, setBroken] = useState(false)
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
-    return <Image source={{ uri: entry.uri }} style={styles.tileImage} resizeMode="cover" onError={() => setBroken(true)} accessibilityLabel={entry.name} />
+    return (
+      <Image
+        source={{ uri: entry.uri }}
+        style={styles.tileImage}
+        resizeMode="cover"
+        onError={() => setBroken(true)}
+        // The media names its own aspect — a lone tile follows it (§12.1
+        // grammar: the box fits the picture, never a fixed crop).
+        onLoad={(event) => {
+          const size = (event.nativeEvent as { source?: { width?: number; height?: number } }).source
+          if (size?.width !== undefined && size.height !== undefined && size.height > 0) onRatio?.(size.width / size.height)
+        }}
+        accessibilityLabel={entry.name}
+      />
+    )
   }
   if (entry.kind === "video") {
+    // The tile previews the video's own first frame (metadata preload —
+    // the §10.6 Range door serves the slice, never the whole file); the
+    // play glyph rides on top, and a frame that cannot load falls back
+    // to the plain badge tile.
+    const preview = entry.uri !== undefined && !broken && Platform.OS === "web"
     return (
       <View style={[styles.tileFill, styles.tileVideo]}>
+        {preview &&
+          createElement("video", {
+            src: `${entry.uri}#t=0.1`,
+            muted: true,
+            preload: "metadata",
+            playsInline: true,
+            onError: () => setBroken(true),
+            onLoadedMetadata: (event: { currentTarget?: { videoWidth?: number; videoHeight?: number } }) => {
+              const el = event.currentTarget
+              if (el?.videoWidth !== undefined && el.videoHeight !== undefined && el.videoHeight > 0) onRatio?.(el.videoWidth / el.videoHeight)
+            },
+            style: { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" },
+          })}
         <Ionicons name="play-circle" size={large ? 44 : 30} color={color.overlayInk} />
         {large && (
           <Text style={styles.tileVideoName} numberOfLines={1}>
@@ -209,7 +255,22 @@ const TileBody = ({ entry, large }: { entry: GalleryEntry; large: boolean }) => 
  * into a compact grid. The same component serves user and assistant
  * bubbles and the pending echo; tapping opens the viewer.
  */
+/** §12.1 media grammar: a lone tile follows the media's OWN aspect
+ * inside fixed bounds — never a fixed crop. The default box stands
+ * until the media names its ratio (image load, video metadata). */
+const singleBox = (ratio: number | undefined): { width: number; height: number } => {
+  if (ratio === undefined || !(ratio > 0)) return { width: 264, height: 190 }
+  let width = 300
+  let height = width / ratio
+  if (height > 380) {
+    height = 380
+    width = Math.max(120, height * ratio)
+  }
+  return { width: Math.round(width), height: Math.round(height) }
+}
+
 export const AttachmentGallery = ({ entries, onOpen }: { entries: readonly GalleryEntry[]; onOpen?: (index: number) => void }) => {
+  const [fitted, setFitted] = useState<{ key: string; ratio: number } | undefined>(undefined)
   if (entries.length === 0) return null
   const single = entries.length === 1
   if (single) {
@@ -244,9 +305,9 @@ export const AttachmentGallery = ({ entries, onOpen }: { entries: readonly Galle
           accessibilityLabel={`Open ${entry.name}`}
           disabled={onOpen === undefined}
           onPress={() => onOpen?.(at)}
-          style={single ? styles.tileSingleMedia : styles.tileGrid}
+          style={single ? [styles.tileSingleMedia, singleBox(fitted?.key === entry.key ? fitted.ratio : undefined)] : styles.tileGrid}
         >
-          <TileBody entry={entry} large={single} />
+          <TileBody entry={entry} large={single} onRatio={single ? (ratio) => setFitted({ key: entry.key, ratio }) : undefined} />
         </Pressable>
       ))}
     </View>
@@ -306,10 +367,15 @@ export const ComposerStrip = ({
 }
 
 /** Web renders real <video>/<audio>; other platforms open externally. */
-export const DomMedia = ({ tag, uri }: { tag: "video" | "audio"; uri: string }) =>
+/** `autoPlay` is for click-opened seats (viewer, pane) — the open IS
+ * the user's gesture, so playback starts at once; an inline seat in
+ * the feed never autoplays. Seeking rides the §10.6 Range door. */
+export const DomMedia = ({ tag, uri, autoPlay }: { tag: "video" | "audio"; uri: string; autoPlay?: boolean }) =>
   createElement(tag, {
     src: uri,
     controls: true,
+    autoPlay: autoPlay === true,
+    playsInline: true,
     style:
       tag === "video"
         ? { maxWidth: "100%", maxHeight: "100%", borderRadius: 8, outline: "none" }
@@ -375,13 +441,14 @@ const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?:
   const [broken, setBroken] = useState(false)
   if (entry.kind === "closure") return <ClosureDetail entry={entry} />
   // Quick Look shows the CONTENT: a text-bearing file reads on a light
-  // page card right in the viewer, never as a bare icon.
-  if (entry.kind === "file" && entry.mediaType !== undefined && entry.open !== undefined && Platform.OS === "web") {
+  // page card right in the viewer, never as a bare icon — fed by the
+  // door's one source gesture (§12.4), never the byte address.
+  if (entry.kind === "file" && entry.mediaType !== undefined && entry.read !== undefined && Platform.OS === "web") {
     const reading = readingOf(entry.name, entry.mediaType)
     if (reading !== undefined) {
       return (
         <View style={styles.viewerDoc}>
-          <DocView uri={entry.open} name={entry.name} reading={reading} />
+          <DocView uri={entry.read} name={entry.name} reading={reading} />
         </View>
       )
     }
@@ -392,7 +459,7 @@ const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?:
   if ((entry.kind === "video" || entry.kind === "audio") && entry.uri !== undefined && Platform.OS === "web") {
     return (
       <View style={styles.domMedia}>
-        <DomMedia tag={entry.kind} uri={entry.uri} />
+        <DomMedia tag={entry.kind} uri={entry.uri} autoPlay />
       </View>
     )
   }
@@ -503,7 +570,7 @@ const TILE = 118
 const styles = StyleSheet.create({
   gallerySingle: { alignSelf: "stretch" },
   galleryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  tileSingleMedia: { width: 264, height: 190, borderRadius: 14, overflow: "hidden", backgroundColor: color.border },
+  tileSingleMedia: { borderRadius: 14, overflow: "hidden", backgroundColor: color.border },
   tileGrid: { width: TILE, height: TILE, borderRadius: 12, overflow: "hidden", backgroundColor: color.border },
   tileImage: { width: "100%", height: "100%" },
   tileFill: { width: "100%", height: "100%", alignItems: "center", justifyContent: "center", gap: 4, padding: 10 },

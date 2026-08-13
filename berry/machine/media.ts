@@ -55,7 +55,7 @@ export const bytesToBase64 = (bytes: Bytes): string => Buffer.from(bytes).toStri
 
 /** The trailing exchange (§10.3/§10.15): the NEWEST settlement batch the
  * window ends with — its results, then its contiguous calls — the pass
- * the next generation is continuing. Prepared landings ride behind it;
+ * the next generation is continuing. Prepared deliveries ride behind it;
  * anything older is history. A result met after the calls answers the
  * previous batch (two consecutive call-only passes are two batches, and
  * the older one's carry must never return for the newer), so the walk
@@ -199,7 +199,7 @@ export const materializeTrailing = async (
 }
 
 /**
- * §10.3/§10.5: the prepared-input region — each landing materializes its
+ * §10.3/§10.5: the prepared-input region — each delivery materializes its
  * attachments one message level deep, the attachment shape (§3.6):
  * UTF-8 bytes as the materialized-blob view (the compact reference
  * carrying its text, independent of model modalities — a .txt attachment
@@ -207,14 +207,14 @@ export const materializeTrailing = async (
  * media as base64 parts. The pass answers these bytes, so these bytes
  * are what it sees.
  */
-export const materializeLandings = async (
+export const materializeDeliveries = async (
   read: (id: BlockId) => Block | undefined,
-  landings: readonly Block[],
+  deliveries: readonly Block[],
   unit: MediaReader["materializeUnit"],
 ): Promise<ReadonlyMap<string, readonly ProjectedPart[]>> => {
   const units = new Map<string, readonly ProjectedPart[]>()
-  for (const landing of landings) {
-    const message = decodeMessage(landing.payload)
+  for (const delivery of deliveries) {
+    const message = decodeMessage(delivery.payload)
     if (message.role === "tool_call" || message.role === "tool_result") continue
     const parts: ProjectedPart[] = []
     for (const descriptor of exposedMediaDescriptors(read, message.parts)) {
@@ -230,7 +230,7 @@ export const materializeLandings = async (
         parts.push(materialized.media)
       }
     }
-    if (parts.length > 0) units.set(landing.id, parts)
+    if (parts.length > 0) units.set(delivery.id, parts)
   }
   return units
 }

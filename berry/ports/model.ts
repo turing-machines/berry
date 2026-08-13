@@ -84,7 +84,7 @@ export type ToolDeclaration = Readonly<{ name: string; description: string; inpu
 /**
  * The composed context in the one §10.9 order: system region (identity,
  * Prefix entries, SURFACES), Window oldest to newest ending with the
- * prepared landings, the turn brief as the transient tail. Tools ride
+ * prepared deliveries, the turn brief as the transient tail. Tools ride
  * beside the messages; no adapter reorders any of it.
  */
 export type ModelContext = Readonly<{

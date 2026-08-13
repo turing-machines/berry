@@ -13,7 +13,7 @@ import { foldAnswers, readCards, type CardFace } from "./card-spec.ts"
 
 /**
  * The fold from the head's record to feed rows. The record is the truth;
- * this derives a view and invents nothing: user landings resolve through
+ * this derives a view and invents nothing: user deliveries resolve through
  * `referenced`, a Model call and its result share one card, machine
  * plumbing (seed and branch-setup store pairs) stays out of the chat.
  * Attachments are one reading for every role (§3.6): a block part whose
@@ -38,7 +38,7 @@ export type FeedItem =
   /** §12.1: a message IS its ordered parts — prose and lifted cards
    * interleaved exactly as written (card-spec.ts owns the reading);
    * a card is never gathered after the words. `pending` marks a queued
-   * block (§7.4): accepted, not yet landed — served by the machine,
+   * block (§7.4): accepted, not yet delivered — served by the machine,
    * never a glass-local echo. */
   | Readonly<{
       kind: "bubble"
@@ -473,7 +473,7 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
           segment.kind === "card" ? { kind: "card", face: { block: block.id, spec: segment.spec, answers } } : segment,
       )
       // §3.6: an assistant pass that produced media references its own
-      // descriptors — the same one attachment reading as user landings.
+      // descriptors — the same one attachment reading as user deliveries.
       const attachments = attachmentsOf(block.payload, page.referenced)
       if (parts.length > 0 || attachments.length > 0) {
         items.push({
@@ -556,8 +556,8 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
   }
 
   // §7.4: the queue is the machine's truth of what is pending — accepted
-  // input not yet landed stands at the tail as pending rows, the same
-  // reading a landing gets (a glass once kept an optimistic mirror that
+  // input not yet delivered stands at the tail as pending rows, the same
+  // reading a delivery gets (a glass once kept an optimistic mirror that
   // lost the user's words on reload and spun forever after a cancel).
   // A §7.7 flush empties the served queue, and the rows die with it.
   for (const block of page.queue) {

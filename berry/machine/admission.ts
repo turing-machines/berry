@@ -54,10 +54,16 @@ export type AdmittedCall =
  */
 export const readKeyInput = (value: JsonValue, path: string, unwrapped = false): Readonly<{ block: BlockId }> | Readonly<{ key: StoreKey }> => {
   if (typeof value === "string") {
-    const digest = readDigestText(value)
+    // §14.13: ONE pointer vocabulary — the explicit `graph:` spelling
+    // names the same address the bare forms do. The machine taught the
+    // operator everywhere and then refused its own spelling here on a
+    // live record ("a key is a path name") while the model was reading
+    // a block it lawfully held.
+    const spelled = value.startsWith(GRAPH_POINTER_PREFIX) ? value.slice(GRAPH_POINTER_PREFIX.length) : value
+    const digest = readDigestText(spelled)
     if (digest !== undefined) return { block: digest.text as BlockId }
     try {
-      return { key: storeKeyFrom(value) }
+      return { key: storeKeyFrom(spelled) }
     } catch {
       const husk = decodeJsonHusk(value)
       if (husk !== undefined) {

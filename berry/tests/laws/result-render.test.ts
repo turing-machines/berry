@@ -136,7 +136,7 @@ test("§15.9 store and enqueued acks gain the pinned target's nature", () => {
   assert.deepEqual(enqueued["enqueued"]["nature"], { type: "message", role: "assistant", text: "the answer" })
 })
 
-test("§10.2 a landing projects its process record whole — event and decoded unit beside the pin", () => {
+test("§10.2 a delivery projects its process record whole — event and decoded unit beside the pin", () => {
   const projected = projectParts(read, [{ kind: "block", block: processBlock.id }])
   assert.equal(projected.length, 1)
   const part = projected[0]
@@ -226,9 +226,9 @@ test("§10.2 the Step derives projections at context build — a landed block re
   })
   await step.run(headNameFrom("main"))
   assert.ok(seen !== undefined)
-  const landing = seen.window.at(-1)
-  assert.ok(landing !== undefined && "projected" in landing)
-  const part = landing.projected[0]
+  const delivery = seen.window.at(-1)
+  assert.ok(delivery !== undefined && "projected" in delivery)
+  const part = delivery.projected[0]
   assert.ok(part !== undefined && part.kind === "json" && isJsonObject(part.value))
   assert.deepEqual(part.value["nature"], { type: "message", role: "user", text: "the landed question" })
   const wireText = JSON.stringify(wireMessages(seen))

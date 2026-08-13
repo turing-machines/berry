@@ -4,7 +4,7 @@
 // stderr stream through verbatim as they happen — evidence, never
 // rewrapped — and its exit status is the exit. The command reads no
 // stdin: one-shot, never interactive. A command that outruns the tool
-// budget detaches into a process whose records keep landing.
+// budget detaches into a process whose records keep arriving.
 import { spawn } from 'node:child_process'
 
 const chunks = []

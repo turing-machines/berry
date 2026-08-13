@@ -322,7 +322,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     if (head === ownHead) {
       // §6.7: the LAST WORD starts at the closing call's own first
       // parent — the one delivery composer walks it past the pass's own
-      // landings, machinery never the word; the note reads from the
+      // delivery wraps, machinery never the word; the note reads from the
       // LIVE dispatch view (§14.11), so a same-output unlink counts.
       const at = await records.snapshot()
       const lastWord = call.parents[0] as BlockId

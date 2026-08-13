@@ -44,10 +44,10 @@ const provenance = machineProvenance("terminalize")
  */
 export const BRANCH_OP = "branch"
 
-/** §7.3: the op every landing wrap wears — the Step's compose mints it,
+/** §7.3: the op every delivery wrap wears — the Step's compose mints it,
  * the §6.7 last-word walk reads it; one home, so the writer and the
  * reader cannot drift. */
-export const LANDING_OP = "landing"
+export const DELIVERY_OP = "delivery"
 
 /** §14.12/§6.6: the one constructor of a callee's temporary HeadName —
  * every pairing of a call to its callee line derives here, never from a
@@ -239,10 +239,10 @@ export const closureDelivery = (
   if (note === undefined || note.spawner === closed) return undefined
   const target = heads(note.spawner)
   if (target === undefined || target.status !== "open") return undefined
-  // §6.7: the LAST WORD is the head's own last block — a landing is
+  // §6.7: the LAST WORD is the head's own last block — a delivery is
   // closing-pass machinery, not the word. A driven worker whose closing
   // pass consumed "close now" and emitted only the sys_close call
-  // delivered the landing of that very nudge on a live record, while
+  // delivered the wrap of that very nudge on a live record, while
   // its report stood one block behind; the spawner, handed its own
   // words back, hunted the filesystem for the report the closure was
   // supposed to hand it.
@@ -251,7 +251,7 @@ export const closureDelivery = (
     const block = read(word)
     if (block === undefined || block.type !== MESSAGE_TYPE) break
     const { kind, data } = block.provenance
-    if (kind !== MACHINE_KIND || !isJsonObject(data) || data["op"] !== LANDING_OP) break
+    if (kind !== MACHINE_KIND || !isJsonObject(data) || data["op"] !== DELIVERY_OP) break
     const prior = block.parents[0]
     if (prior === undefined) break
     word = prior

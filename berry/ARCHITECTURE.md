@@ -232,7 +232,7 @@ type ProcessRecord =
    through its own parents, and the other head is unchanged. Content
    references are not merges, and `merge` is not a block type. The
    word is reserved for the tip case — the §14.11 callee return is the
-   machine's one merge — while the landing (§7.3) is the same
+   machine's one merge — while the delivery (§7.3) is the same
    two-parent shape generalized over an arbitrary addressed block: the
    letter rides as the additional parent and its closure enters the
    ancestry transitively, so merging a whole line is the special case
@@ -451,10 +451,10 @@ type HeadState = Readonly<{
    closing Head whose standing `prefix/head` note names a spawner with
    an open Head enqueues one machine-composed evidence block on that
    spawner — the closed name plus the Head's LAST WORD, its tip as it
-   stood before the closing machinery, pinned and loadable. A landing
+   stood before the closing machinery, pinned and loadable. A delivery
    is machinery, never the word: the pin walks past the closing pass's
-   own landings — a driven worker whose closing pass consumed "close
-   now" and emitted only the call once delivered the landing of that
+   own delivery wraps — a driven worker whose closing pass consumed "close
+   now" and emitted only the call once delivered the wrap of that
    very nudge while its report stood one block behind, and the spawner
    hunted the filesystem for a result the closure held. So a
    spawned computation's death is never silent to its launcher,
@@ -482,18 +482,18 @@ interrupt(head: HeadName, cause?: BlockId)
 2. `enqueue(head, block)` is the Head mutation. `sys_send` is its
    Model-facing entry; external adapters enqueue through Machine ingress
    and synthesize no call.
-3. Landing: at the next settlement the captured queue prefix becomes
+3. Delivery: at the next settlement the captured queue prefix becomes
    chained first-parent `user` blocks in queue order, each holding one
    `block` part naming the transferred block and attaching it as an
    additional parent unless already one — the §4.8 merge shape over
-   the letter instead of a tip, so every landed delivery pulls the
+   the letter instead of a tip, so every delivery pulls the
    letter's closure into the head's ancestry. The wrap wears machine
-   provenance with the one landing op the §6.7 last-word walk reads —
+   provenance with the one delivery op the §6.7 last-word walk reads —
    an envelope is never mistaken for the head's own word — and the
    `user` role; the referenced block keeps its own provenance. No
    Delivery type, no StoreView import; delivery metadata is its own
    block before enqueue.
-4. Landing blocks are prepared before the provider call; only the
+4. Delivery blocks are prepared before the provider call; only the
    settlement commit that appends them with the decoded output dequeues
    them and advances the Head. Provider failure or a crash leaves them
    queued; a bare interrupt flushes them (§7.7) — the cancel is the
@@ -523,7 +523,7 @@ interrupt(head: HeadName, cause?: BlockId)
    read the still-queued input as fresh work, and a later one spun
    forever on a debt the cancel had left standing, primed to burn a
    pass at the next boot. A cause enters the next Step through the
-   landing path, so a caused interrupt keeps the queue and schedules
+   delivery path, so a caused interrupt keeps the queue and schedules
    the pass that reads it. Every source — user cancel, new message,
    voice barge-in, external adapter — uses this one operation; voice
    onset may preempt before its transcript block exists.
@@ -767,7 +767,7 @@ are not one shared execution abstraction.
    a live machine imported a closure whose every interior block
    answered bare `role`, while the descriptor it needed sat unreadable
    in the very chain it held. The prepared input materializes one
-   message level deep — the landing's referenced message exposes its
+   message level deep — the delivery's referenced message exposes its
    own attachment descriptors (§3.6), and those bytes are what the
    pass answers. Historical Window references stay
    compact (a blob's ID, media type and size; a call's or result's
@@ -869,7 +869,7 @@ are not one shared execution abstraction.
    §14.11, so a driven callee stands on nobody's region) — then the
    SURFACES region (§10.8), then the NOTICES region (§14.5), then
    Window messages oldest to newest ending with the prepared
-   landings, then the turn brief (§10.14). Nothing else enters the composed messages;
+   deliveries, then the turn brief (§10.14). Nothing else enters the composed messages;
    tools ride beside them as the filtered table (§17.3); no adapter
    reorders any of it.
 10. Progress speaks tokens, the model's own unit — never characters.
@@ -1044,12 +1044,17 @@ map faults to statuses. The door list is law, not accretion.
    and a door that walked to the root served main's record as the
    child's own on a live glass — and resolves
    message block references transitively, three levels deep, so a
-   landing's attachments render without a second trip; `GET /block`
+   delivery's attachments render without a second trip; `GET /block`
    serves one stored envelope; `GET /bytes` serves a blob descriptor's
    bytes under its declared media type — immutable-cacheable,
-   Range-seekable, wearing the provenance name; `GET /screen` serves
-   the same html projected with the §12.2 report prelude — the frame's
-   door, never a second byte truth; `GET /tree` serves a §11.10
+   Range-seekable, wearing the provenance name; a MESSAGE addressed
+   there redirects to its ONE enclosure (§17 Priors: a model twice
+   addressed the letter meaning the attachment — a screen named the
+   delivery's message, then a page's video sourced the same id and
+   played nothing), while none or several refuse LISTING the
+   enclosed descriptors; `GET /screen` serves
+   any block's §12.2 face — total, the frame's door, never a second
+   byte truth; `GET /tree` serves a §11.10
    manifest as ONE ORIGIN — `/tree/<manifest>/<path>` resolves through
    the one tree reader, html riding the same prelude, other files
    verbatim-immutable, so a page's relative references hold together
@@ -1105,7 +1110,7 @@ map faults to statuses. The door list is law, not accretion.
    — one letter, one seal (multi-root freedom stays at the surface
    door); the key stands among the composition peers (§19.3), where an
    empty set refuses every knock — a hermit machine is lawful; the
-   landing goes to the composition reception head, never a head of the
+   delivery goes to the composition reception head, never a head of the
    knocker's choosing. Order at the threshold: seal present → cap →
    bundle decodes (§5.6 self-verification refuses any tamper, the
    decoder's own pointed fault riding out) → one root equal to `over`
@@ -1225,7 +1230,7 @@ interface ProcessBridge {
    first — a program that dies at launch has its exit and output
    durable and enqueued before the call settles, so the view that says
    ok shows the death (a live machine narrated success over a corpse
-   in the gap between the bare ack and the next landing).
+   in the gap between the bare ack and the next delivery).
 6. Events are transport — no implicit decoding, no boundary detection.
    An optional composition-supplied ProcessBridge frames and decodes: it
    is total over bytes (malformed or incomplete input returns as
@@ -1237,7 +1242,7 @@ interface ProcessBridge {
    boundary, never an admission boundary: consecutive same-stream text
    units of one event coalesce into one frame, any other kind breaks
    the run — a 12-line interpreter crash arriving in one write is one
-   unit, not twelve commits and twelve landings.
+   unit, not twelve commits and twelve deliveries.
 7. Machine turns each decoded unit into a `process` block: text and JSON
    inline under a composition-fixed inline ceiling — inline text is
    context material, larger text is bytes; binary, oversized or
@@ -1269,7 +1274,7 @@ interface ProcessBridge {
    exec on a live machine and one died `spawn ETXTBSY`.
 9. Persistent sessions: each process block, its new descriptors and one
    enqueue on the launching Head commit atomically; FIFO order is
-   observed order; landing follows §7.3; process output never
+   observed order; delivery follows §7.3; process output never
    interrupts a Step by itself, though a driving adapter may treat a
    frame as urgent and interrupt causelessly — the queued block is not
    delivered twice. Another destination is a later `sys_send`.
@@ -1298,7 +1303,7 @@ interface ProcessBridge {
     detaches — the same session and drain switch to persistent per-frame
     delivery, the call settles `ok` with the output so far plus
     `process` and `detached: true`, and the ack states the leash:
-    records keep landing, `sys_stop` ends it. Nothing is killed and
+    records keep arriving, `sys_stop` ends it. Nothing is killed and
     nothing hangs — this is the one mechanism that yields a daemon. An
     interrupt requested before the budget keeps its meaning and the call
     settles from its true recorded end.
@@ -1372,22 +1377,43 @@ A generated interface is content, not a machine concept.
    `fault` in place of `event`, storm-capped — a page that dies only
    in a user's console teaches its author nothing, and a live model
    rewrote one white page byte-for-byte after a silent failure. The
-   frame door is ONE address for any presentable block and the DOOR
-   decides the road: an html blob projects, a message whose words are
-   an html document projects the same way (the §12.1 immediate form,
-   one wrapping fence unwrapped), a §11.10 manifest
-   redirects to its tree origin (relative paths must resolve there),
-   and a block that is no page answers a small readable note — the
-   door's one consumer is a frame, raw JSON inside an iframe teaches
-   nobody, and no surface re-decides the road from a guessed manifest
-   shape (a dock once did). The door also serves the page's SOURCE at
-   the same address (`face=source`) — a blob's text and an immediate
-   screen's words alike, a tree stating it has no single source — so
-   no surface hardwires a source to byte egress (a Raw face once asked
-   /bytes for a message and read a bare 400). Byte egress stays
-   verbatim; the projection
-   lives at its own door, and the address pins the bytes, never the
-   projection. The prelude also carries the surface's appearance ear:
+   frame door is ONE address for ANY existing block and its face is
+   TOTAL — a refusal for a block that stands is unrepresentable,
+   because the naming act already acked ok and a face that faults
+   after a lawful act is the §14.5 write-then-brick class surfacing
+   at the glass (a live model named a markdown document and read a
+   400 off its own screen). The DOOR decides the road from the
+   declared media type and the block's own shape — never from a name,
+   never by sniffing (§11.7): an html blob projects LIVE, and a
+   message whose words are an html document projects the same way
+   (the §12.1 immediate form, one wrapping fence unwrapped); a §11.10
+   manifest redirects to its tree origin (relative paths must resolve
+   there) and one without an index faces as its file listing;
+   markdown — a blob's declared type or any message's words — projects
+   as a rendered DOCUMENT in the door's one shell, and THE DOCUMENT
+   FACE EXECUTES NOTHING: raw html inside markdown shows as visible
+   text, because a reading is not a runtime — a model that wants a
+   live page stores text/html; a message's attachments are part of
+   its face — each block part resolving to a blob descriptor embeds
+   by its declared type (§3.6: the one attachment reading), so naming
+   the LETTER shows the ENCLOSURE (a live model named an attachment's
+   message under `screen/<name>` and the face showed the record while
+   the model narrated a player); other textual bytes face as the
+   readable page they are; types the substrate itself draws — image,
+   video, audio, pdf — redirect to byte egress, the raster the
+   browser already owns; any other bytes wear the ARTIFACT face —
+   name, type, size, the byte road one tap away — and any other
+   block faces as its own record. No surface re-decides the road from
+   a guessed manifest shape (a dock once did). The door also serves
+   the block's SOURCE at the same address (`face=source`) — a
+   message's words, a blob's decoded text (any blob whose bytes are
+   strict UTF-8 holds text, whatever its declared type says — the
+   glass charitably reads a code file uploaded typeless, and the
+   strict decode is a property of the bytes, never a sniff of
+   meaning), any other block's payload — and only bytes that hold no
+   text refuse there, naming the byte road (a Raw face once asked
+   /bytes for a message and read a bare 400). Byte egress stays verbatim; the projection lives at its own
+   door, and the address pins the bytes, never the projection. The prelude also carries the surface's appearance ear:
    host tokens land as custom properties on the page's root, live
    across a theme flip, and a page opts in by referencing them —
    nothing is restyled unasked.
@@ -1407,7 +1433,18 @@ A generated interface is content, not a machine concept.
    clearing takes it down, and the feed records the naming as a fact
    at its place. Identity is the block; a revision is a new block
    presented by the same name; no display act beyond the name exists,
-   and no screen tool exists.
+   and no screen tool exists. THE READER AND THE PAGE are the two
+   instruments this distinction buys, both standing over one address:
+   opening evidence is READING — the glass's own instrument (line
+   numbers, coloring, a raw toggle), fed exclusively by the door's
+   one source gesture (`face=source`, total over blocks), never a
+   hardwired byte address; showing under `screen/<name>` is
+   PRESENTATION — the door's §12.2 face. One truth serves both — the
+   declared media type, one byte door, one page door, one markdown
+   grammar per process boundary — and each instrument's dispatch is
+   its own identity, never a copy of the other's: the glass decides
+   how a person studies text, the door decides what a block shows
+   as, and neither re-decides the other's road.
 5. A screen reaches the world exactly as a program does (§11): the
    machine is its user's own, so no screen-only wall exists — a page
    loads what it needs, external libraries included, and a
@@ -1876,7 +1913,7 @@ HeadState — not one block, not a Head's lifetime; a callee Head's Steps
 are its own.
 
 1. Sequence: capture snapshot, tip, epoch and queue prefix → prepare
-   landing blocks uncommitted → fold the StoreView from the captured tip →
+   delivery blocks uncommitted → fold the StoreView from the captured tip →
    project prefix, tools, config and Window including prepared inputs →
    compose neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving

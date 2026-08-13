@@ -214,7 +214,7 @@ export type ContextInputs = Readonly<{
  * One composed message order (§10.9): the identity prefix, then Prefix
  * entries in canonical key order, then the STORE, PROCESSES, SPAWNED,
  * SURFACES and NOTICES regions (each absent when empty), then Window
- * messages oldest to newest ending with the prepared landings, then the
+ * messages oldest to newest ending with the prepared deliveries, then the
  * turn brief. Nothing else enters the composed messages; tools ride
  * beside them as the filtered table.
  */

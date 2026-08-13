@@ -120,16 +120,16 @@ export const HeadSurface = ({
     const map = new Map<string, readonly GalleryEntry[]>()
     for (const item of berry.items) {
       if (item.kind === "bubble" && item.attachments !== undefined) {
-        map.set(item.id, entriesOfViews(item.attachments, bytesUrl, closureUrl, screenUrl))
+        map.set(item.id, entriesOfViews(item.attachments, bytesUrl, closureUrl, screenUrl, screenSourceUrl))
       }
       // §12.4: landing is evidence — a result's artifact strip is the
       // same one attachment reading every bubble uses.
       if (item.kind === "artifacts") {
-        map.set(item.id, entriesOfViews(item.views, bytesUrl, closureUrl, screenUrl))
+        map.set(item.id, entriesOfViews(item.views, bytesUrl, closureUrl, screenUrl, screenSourceUrl))
       }
     }
     return map
-  }, [berry.items, bytesUrl, closureUrl, screenUrl])
+  }, [berry.items, bytesUrl, closureUrl, screenUrl, screenSourceUrl])
 
   // §10.7: the sign of life is ONE derivation from the machine's own
   // registers (pulse.ts) — a busy register or a served queue works, a
@@ -213,7 +213,7 @@ export const HeadSurface = ({
                     <BubbleView
                       item={item}
                       // §7.4: a queued block is pending by the machine's own
-                      // word — the row dims until the landing settles it.
+                      // word — the row dims until the delivery settles it.
                       isPending={item.pending}
                       attachments={entries}
                       onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
