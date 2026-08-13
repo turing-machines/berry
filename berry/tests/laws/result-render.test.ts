@@ -65,6 +65,38 @@ test("§15.9/§17.6 a result part names a block: the ack carries its nature and 
   assert.deepEqual(parts[0]["parts"], [{ kind: "text", text: "the answer" }]) // the historical projection, not a copy in the record
 })
 
+test("§10.9/§5.7 a process frame wears its launch call's face — a silent exit is never anonymous", () => {
+  // The witness: a ticker's wordless exit landed while an installer
+  // stood detached, and the model attributed the exit to the installer
+  // — the bare frame never said WHOSE corpse it was. The face derives
+  // from the launch call the frame's first parent pins.
+  const launch = msg({ role: "tool_call", tool: "sys_spawn", input: { value: 'sleep 180 && echo "INSTALL_TICK"' }, targets: {} })
+  const tick = put(
+    Block.create({
+      type: PROCESS_TYPE,
+      payload: { process: processIdFor(headNameFrom("main"), launch.id), event: "exit", code: 0, signal: null },
+      provenance: { kind: "process", data: null },
+      parents: [launch.id],
+    }),
+  )
+  const projected = projectReference(read, tick.id)
+  assert.ok(isJsonObject(projected))
+  assert.equal(projected["from"], 'sys_spawn sleep 180 && echo "INSTALL_TICK"')
+  // a bash frame names its command the same way
+  const bashCall = msg({ role: "tool_call", tool: "bash", input: { command: "npx playwright install chromium --with-deps" }, targets: {} })
+  const out = put(
+    Block.create({
+      type: PROCESS_TYPE,
+      payload: { process: processIdFor(headNameFrom("main"), bashCall.id), event: "stdout", part: { kind: "text", text: "x" } },
+      provenance: { kind: "process", data: null },
+      parents: [bashCall.id],
+    }),
+  )
+  const p2 = projectReference(read, out.id)
+  assert.ok(isJsonObject(p2))
+  assert.equal(p2["from"], "bash npx playwright install chromium --with-deps")
+})
+
 test("§10.3 a blob reference stays a compact descriptor — media type and size, never bytes", () => {
   const projected = projectReference(read, blobBlock.id)
   assert.deepEqual(projected, {
@@ -236,11 +268,35 @@ test("§10.2 the Step derives projections at context build — a landed block re
 })
 
 test("§15.9 the launch ack states the delivery contract — the success is the launch alone", () => {
-  const launched = renderResult(read, okResult({ process: "p1:main:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
+  const launched = renderResult(read, okResult({ process: "proc:main:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
   assert.ok(isJsonObject(launched))
   assert.ok(String(launched["delivery"]).includes("queued input in later passes")) // the invisible state says itself
   const written = renderResult(read, okResult({ written: 35 }))
   assert.ok(isJsonObject(written) && written["delivery"] === undefined) // only the launch carries it
+})
+
+test("§11.12/§15.9 a detached tool ack states its CAUSE and the request/reply mend — never a bare detached: true", () => {
+  // The live tape: a proxy tool answered on stdout but its child held
+  // the event loop, the call detached, and the model read the bare flag
+  // as "the machine treats every program as a process" — the cause
+  // (budget elapsed, program still running) and the mend (answer, then
+  // exit) ride the ack now.
+  const detached = renderResult(
+    read,
+    okResult({ parts: [], process: "proc:main:sha256:" + "a".repeat(64), detached: true }),
+  )
+  assert.ok(isJsonObject(detached))
+  const delivery = String(detached["delivery"])
+  assert.ok(delivery.includes("budget elapsed"), "the cause is stated")
+  assert.ok(delivery.includes("EXITS"), "the request/reply mend is stated")
+  // a live model read "records keep arriving" and still burned seven
+  // passes sleep-polling — the waiting GESTURE is stated now
+  assert.ok(delivery.includes("END THE PASS"), "the waiting gesture is taught")
+  // and its limit: a silent counterpart wakes nobody — a live model
+  // ended its pass over a poisoned pipe and slept until the user spoke
+  assert.ok(delivery.includes("arm a ticker"), "the deadline gesture is taught beside the wait")
+  const launched = renderResult(read, okResult({ process: "proc:main:sha256:" + "b".repeat(64) }))
+  assert.ok(isJsonObject(launched) && !String(launched["delivery"]).includes("budget elapsed"), "a plain launch keeps the launch contract")
 })
 
 test("§15.9 a live tool store's ack states the projection fact and the wired body; the reserved namespace never earns it", () => {
@@ -277,7 +333,7 @@ test("§15.9 a stdin ack names what actually flowed: the pinned source's nature 
   const call = msg({
     role: "tool_call",
     tool: "sys_stdin",
-    input: { process: "p1:main:sha256:" + "a".repeat(64) },
+    input: { process: "proc:main:sha256:" + "a".repeat(64) },
     targets: { block: blobBlock.id },
   })
   const decoded = decodeMessage({ role: "tool_result", call: call.id, status: "ok", written: 3 })
@@ -287,6 +343,45 @@ test("§15.9 a stdin ack names what actually flowed: the pinned source's nature 
   const source = rendered["source"]
   assert.ok(isJsonObject(source) && source["block"] === blobBlock.id)
   assert.ok(isJsonObject(source["nature"]) && source["nature"]["mediaType"] === "image/png") // a program piped its own source would show here
+})
+
+test("§15.6/§15.9 a stdin ack derives the framing fact: an unterminated tail and an empty write state themselves; a closed or newline-ended write stays quiet", () => {
+  // The live tape: three newline-separated JSON-RPC documents, the last
+  // unterminated — the counterpart's line reader never parsed it, and
+  // the model waited passes on `written: 280`; its later empty "flush"
+  // acked `written: 0` and entered nothing. The fact derives from the
+  // call's own pin at projection, so that tape heals by reading alone.
+  const renderedFor = (text: string, input: JsonValue, written: number): JsonValue => {
+    const pinned = msg({ role: "assistant", parts: [{ kind: "text", text }] })
+    const call = msg({ role: "tool_call", tool: "sys_stdin", input, targets: { block: pinned.id } })
+    const decoded = decodeMessage({ role: "tool_result", call: call.id, status: "ok", written })
+    assert.ok(decoded.role === "tool_result")
+    return renderResult(read, decoded)
+  }
+  const pid = "proc:main:sha256:" + "a".repeat(64)
+  const open = renderedFor('{"id":2,"method":"tools/list"}', { process: pid }, 29)
+  assert.ok(isJsonObject(open) && String(open["framing"]).includes("do not end in a newline"), "the open line says itself")
+  // a live model learned the framing from this fact, then wrote its
+  // clean handshake ONTO the poisoned line — the continuation is stated
+  assert.ok(String(open["framing"]).includes("EXTEND this same open line"), "later writes extend the open line — stated")
+  const closedLine = renderedFor('{"id":2}\n', { process: pid }, 9)
+  assert.ok(isJsonObject(closedLine) && closedLine["framing"] === undefined, "a completed line needs no fact")
+  const declared = renderedFor('{"id":2}', { process: pid, line: true }, 9)
+  assert.ok(isJsonObject(declared) && declared["framing"] === undefined, "line: true — the machine terminated the frame itself")
+  // end: true is EOF — every frame completes, and the CLOSED pipe says
+  // itself: a live model handshook three documents under end: true and
+  // the counterpart exited before answering the third
+  const eof = renderedFor('{"id":2}', { process: pid, end: true }, 8)
+  assert.ok(isJsonObject(eof) && String(eof["framing"]).includes("CLOSED"), "the closed pipe is a stated fact")
+  assert.ok(String(eof["framing"]).includes("keeps end off"), "the dialogue mend rides the fact")
+  const empty = renderedFor("x", { process: pid }, 0)
+  assert.ok(isJsonObject(empty) && String(empty["framing"]).includes("wrote 0 bytes"), "an empty write is never a silent ok")
+  // a binary (blob-pinned) write stays quiet — the pipe is dumb and the fact is textual
+  const call = msg({ role: "tool_call", tool: "sys_stdin", input: { process: pid }, targets: { block: blobBlock.id } })
+  const decoded = decodeMessage({ role: "tool_result", call: call.id, status: "ok", written: 3 })
+  assert.ok(decoded.role === "tool_result")
+  const binary = renderResult(read, decoded)
+  assert.ok(isJsonObject(binary) && binary["framing"] === undefined)
 })
 
 test("§15.9 a quoted act discriminates in its nature — an imported closure's interior no longer answers bare role", () => {

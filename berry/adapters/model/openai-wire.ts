@@ -219,10 +219,18 @@ export const wireRequest = (config: ModelConfig, context: ModelContext): WireReq
  */
 export const providerFault = (error: unknown, signal?: AbortSignal): never => {
   if (signal?.aborted) throw error
-  const status =
-    typeof error === "object" && error !== null && "status" in error && typeof (error as { status: unknown }).status === "number"
-      ? (error as { status: number }).status
-      : undefined
+  // A refusal may arrive MID-STREAM: the HTTP handshake succeeded, then
+  // the provider's error event carries only a payload code — a live
+  // context-length refusal wore no `status`, classified as the wire's,
+  // and one deterministic 400 retried for twenty-four minutes.
+  const numeric = (value: unknown): number | undefined => {
+    if (typeof value === "number" && Number.isFinite(value)) return value
+    if (typeof value === "string" && /^\d{3}$/.test(value)) return Number(value)
+    return undefined
+  }
+  const shaped = typeof error === "object" && error !== null ? (error as { [key: string]: unknown }) : {}
+  const payload = typeof shaped["error"] === "object" && shaped["error"] !== null ? (shaped["error"] as { [key: string]: unknown }) : {}
+  const status = numeric(shaped["status"]) ?? numeric(shaped["code"]) ?? numeric(payload["code"]) ?? numeric(payload["status"])
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 400)
   if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
     throw fault(MODEL_REJECTED, { status, message, mend: "the request itself was refused; an unchanged retry ends identically" })
@@ -239,7 +247,12 @@ export async function* foldStream(chunks: AsyncIterable<WireChunk>, fold: DeltaF
     yield* events
   }
   const tail = fold.end()
-  log.debug("stream end", fold.shape()) // an empty pass names its shape
+  const shape = fold.shape()
+  log.debug("stream end", shape) // an empty pass names its shape
+  // A channel the fold does not consume must never vanish in silence —
+  // the warn names the fields and their sizes, so a provider streaming
+  // through an unread spelling convicts itself on the first pass.
+  if (shape.dropped !== undefined) log.warn("stream dropped channels", { dropped: shape.dropped, finish: shape.finish })
   yield* tail
 }
 
@@ -252,8 +265,18 @@ export type WireChunk = Readonly<{
     delta?: Readonly<{
       content?: string | null
       reasoning?: string | null
+      /** §17: the second spelling of the same channel — several
+       * providers stream reasoning as `reasoning_content`; one channel,
+       * two names, read as one. */
+      reasoning_content?: string | null
+      /** §10.15: the STRUCTURED reasoning channel (OpenRouter) — the
+       * canonical carry for models whose reasoning is opaque blocks; a
+       * live minimax line streamed ~1000 chars per pass through it
+       * while the fold read only the string spellings. */
+      reasoning_details?: readonly JsonValue[] | null
       tool_calls?: readonly Readonly<{ index: number; function?: Readonly<{ name?: string; arguments?: string }> }>[]
-    }>
+    }> & { readonly [key: string]: unknown }
+    finish_reason?: string | null
   }>[]
   usage?: Readonly<{
     prompt_tokens?: number
@@ -291,10 +314,18 @@ export class DeltaFold {
   private lead = ""
   private reasoningChars = 0
   private reasoningText = ""
+  private readonly reasoningDetails: JsonValue[] = []
+  private detailChars = 0
   private textChars = 0
   private callChars = 0
   private calls = 0
   private usage: ModelUsage | null = null
+  /** Channels the fold does not consume, counted by field — a silently
+   * vanished delta is the same lie as a silent empty success: a live
+   * pass burned ~80 output tokens invisible to every gauge, then
+   * settled wordless-with-a-plan and slept. */
+  private droppedByField: { [field: string]: number } = {}
+  private finish: string | null = null
 
   constructor(transform?: LeadTransform) {
     this.transform = transform
@@ -313,12 +344,53 @@ export class DeltaFold {
         reasoning: typeof reasoning === "number" ? reasoning : null,
       }
     }
-    const delta = chunk.choices?.[0]?.delta
+    const choice = chunk.choices?.[0]
+    if (choice?.finish_reason != null) this.finish = choice.finish_reason
+    const delta = choice?.delta
     if (delta === undefined) return events
-    if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
-      this.reasoningText += delta.reasoning
-      this.reasoningChars += delta.reasoning.length
+    // §17: one reasoning channel, two provider spellings — read as one.
+    const reasoningDelta =
+      typeof delta.reasoning === "string" && delta.reasoning.length > 0
+        ? delta.reasoning
+        : typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0
+          ? delta.reasoning_content
+          : undefined
+    if (reasoningDelta !== undefined) {
+      this.reasoningText += reasoningDelta
+      this.reasoningChars += reasoningDelta.length
       events.push({ kind: "reasoning", tokens: approxTokens(this.reasoningChars) })
+    }
+    // §10.15: the structured channel accumulates for the CARRY — the
+    // continuation must hand back exactly what the provider streamed.
+    // The heartbeat rides it only when no string spelling flows, so the
+    // tick never double-counts a pass that streams both.
+    if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length > 0) {
+      this.reasoningDetails.push(...(delta.reasoning_details as JsonValue[]))
+      for (const item of delta.reasoning_details) {
+        if (isJsonObject(item)) {
+          const text = typeof item["text"] === "string" ? item["text"] : typeof item["summary"] === "string" ? item["summary"] : ""
+          this.detailChars += text.length
+        }
+      }
+      if (this.reasoningChars === 0 && this.detailChars > 0) {
+        events.push({ kind: "reasoning", tokens: approxTokens(this.detailChars) })
+      }
+    }
+    // Anything else the delta carries is COUNTED, never silently gone.
+    for (const [field, value] of Object.entries(delta)) {
+      if (
+        field === "content" ||
+        field === "reasoning" ||
+        field === "reasoning_content" ||
+        field === "reasoning_details" ||
+        field === "tool_calls" ||
+        field === "role"
+      )
+        continue
+      if (value == null) continue
+      const size = typeof value === "string" ? value.length : JSON.stringify(value).length
+      if (size === 0) continue
+      this.droppedByField[field] = (this.droppedByField[field] ?? 0) + size
     }
     if (typeof delta.content === "string" && delta.content.length > 0) {
       const text = this.open(delta.content)
@@ -349,15 +421,41 @@ export class DeltaFold {
       events.push({ kind: "text", delta: this.lead })
       this.lead = ""
     }
-    events.push({ kind: "end", carry: this.reasoningText.length > 0 ? { reasoning: this.reasoningText } : null, usage: this.usage })
+    // §10.15: the carry is EXACTLY what the provider streamed — the
+    // structured channel is canonical when present (v3's proven shape:
+    // the assistant message returns {content, tool_calls,
+    // reasoning_details}); the string spelling carries otherwise.
+    const carry: JsonValue | null =
+      this.reasoningDetails.length > 0
+        ? { reasoning_details: [...this.reasoningDetails] }
+        : this.reasoningText.length > 0
+          ? { reasoning: this.reasoningText }
+          : null
+    events.push({ kind: "end", carry, usage: this.usage })
     return events
   }
 
   /** What the stream actually carried — the empty pass stops being
-   * invisible: a stall's log names the shape it kept receiving, and the
-   * provider's stated usage rides beside it. */
-  shape(): Readonly<{ textChars: number; reasoningChars: number; calls: number; usage: ModelUsage | null }> {
-    return { textChars: this.textChars, reasoningChars: this.reasoningChars, calls: this.calls, usage: this.usage }
+   * invisible: a stall's log names the shape it kept receiving, the
+   * provider's stated usage rides beside it, the terminal finish reason
+   * tells a completed pass from a cut one, and every unconsumed channel
+   * is counted by name instead of vanishing. */
+  shape(): Readonly<{
+    textChars: number
+    reasoningChars: number
+    calls: number
+    usage: ModelUsage | null
+    finish: string | null
+    dropped?: Readonly<{ [field: string]: number }>
+  }> {
+    return {
+      textChars: this.textChars,
+      reasoningChars: this.reasoningChars,
+      calls: this.calls,
+      usage: this.usage,
+      finish: this.finish,
+      ...(Object.keys(this.droppedByField).length === 0 ? {} : { dropped: { ...this.droppedByField } }),
+    }
   }
 
   private open(delta: string): string {

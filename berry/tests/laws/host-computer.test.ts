@@ -10,7 +10,7 @@ import { HostComputer } from "../../adapters/computer/host.ts"
 
 const utf8Encode = new TextEncoder()
 const utf8Decode = new TextDecoder()
-const id = processIdFrom(`p1:main:sha256:${"b".repeat(64)}`)
+const id = processIdFrom(`proc:main:sha256:${"b".repeat(64)}`)
 const signal = () => new AbortController().signal
 
 // §11.3: the composed child environment — host plumbing only; the
@@ -158,26 +158,30 @@ test("§11.8 a typed blob runs by its declared type — no #! demanded on an ide
   }
 })
 
-test("§11.3 a bench program's own location IS the bench — its file-relative assets resolve; an isolated body's do not", async () => {
-  // The live class: a static server built on the universal prior
-  // `path.join(__dirname, 'index.html')` served 500s for every asset,
-  // because its copy ran from a hidden store the assets never reached.
+test("§11.3 programs run from sealed seats: bench files reach them by CWD-relative paths, never by the copy's own location", async () => {
+  // The old law placed bench copies at the workspace root so __dirname
+  // resolved — until a model's own `npm init -y` manifest silently
+  // killed every ESM spawn under that scope; the seat law won, and the
+  // cwd teaching absorbs the __dirname prior (the static-server 500s
+  // class) at the point of use.
   const { computer, dir, close } = await rig()
   try {
     await writeFile(join(dir, "asset.txt"), "bench asset")
-    const program = utf8Encode.encode(
+    const byCwd = utf8Encode.encode('#!/usr/bin/env node\nconst fs = require("node:fs");\nconsole.log(fs.readFileSync("asset.txt", "utf8"))\n')
+    for (const home of ["bench", "isolated"] as const) {
+      const proc = await computer.spawn(id, { bytes: byCwd }, [], signal(), home)
+      await proc.closeStdin()
+      const seen = await drain(proc.events(signal()))
+      assert.equal(textOf(seen, "stdout").trim(), "bench asset", `${home}: the bench reaches the program through its cwd`)
+      assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
+    }
+    // the copy's own location is the seat, and the seat holds no assets
+    const byDirname = utf8Encode.encode(
       '#!/usr/bin/env node\nconst fs = require("node:fs");\nconst path = require("node:path");\nconsole.log(fs.readFileSync(path.join(__dirname, "asset.txt"), "utf8"))\n',
     )
-    const bench = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
-    await bench.closeStdin()
-    const seen = await drain(bench.events(signal()))
-    assert.equal(textOf(seen, "stdout").trim(), "bench asset")
-    assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
-    // the isolated home keeps the machine's hands OFF the bench: the
-    // same program cannot see bench files beside its own location
-    const isolated = await computer.spawn(id, { bytes: program }, [], signal(), "isolated")
-    await isolated.closeStdin()
-    const lonely = await drain(isolated.events(signal()))
+    const seated = await computer.spawn(id, { bytes: byDirname }, [], signal(), "bench")
+    await seated.closeStdin()
+    const lonely = await drain(seated.events(signal()))
     assert.equal((lonely.at(-1) as Readonly<{ code: number | null }>).code, 1)
   } finally {
     await close()
@@ -188,7 +192,7 @@ test("§11.3 a bench copy lives exactly as long as a process runs it — shared 
   const { computer, dir, close } = await rig()
   try {
     const program = utf8Encode.encode("#!/bin/sh\nexec sleep 30\n")
-    const listRuns = async () => (await readdir(dir)).filter((name) => name.startsWith(".run-"))
+    const listRuns = async () => (await readdir(join(dir, ".run")).catch(() => [])).filter((name) => name !== "package.json")
     const first = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
     const second = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
     assert.equal((await listRuns()).length, 1) // one content-addressed copy, two processes
@@ -201,6 +205,32 @@ test("§11.3 a bench copy lives exactly as long as a process runs it — shared 
     await secondDrained
     for (let i = 0; i < 100 && (await listRuns()).length > 0; i += 1) await new Promise((r) => setTimeout(r, 5))
     assert.deepEqual(await listRuns(), []) // the last close unlinked the copy
+  } finally {
+    await close()
+  }
+})
+
+test("§11.3 the seat shields module scope: an ESM program survives the model's own commonjs bench manifest", async () => {
+  // The live tape: `npm init -y` wrote `"type": "commonjs"` into the
+  // bench package.json, the extensionless root copy fell under that
+  // scope, and every ESM daemon the machine spawned died SILENTLY with
+  // exit 0 — the model rebuilt its service on escaped nohup orphans.
+  const { computer, dir, close } = await rig()
+  try {
+    await writeFile(join(dir, "package.json"), JSON.stringify({ type: "commonjs" }))
+    const esm = utf8Encode.encode('#!/usr/bin/env node\nimport net from "node:net";\nvoid net;\nconsole.log("esm alive");\n')
+    const proc = await computer.spawn(id, { bytes: esm }, [], signal(), "bench")
+    await proc.closeStdin()
+    const seen = await drain(proc.events(signal()))
+    assert.equal(textOf(seen, "stderr"), "")
+    assert.equal(textOf(seen, "stdout").trim(), "esm alive", "the ESM program speaks — never a silent exit 0")
+    assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
+    // and a CommonJS program lives under the same seat — detection reads both dialects
+    const cjs = utf8Encode.encode('#!/usr/bin/env node\nconst net = require("node:net");\nvoid net;\nconsole.log("cjs alive");\n')
+    const legacy = await computer.spawn(id, { bytes: cjs }, [], signal(), "bench")
+    await legacy.closeStdin()
+    const kept = await drain(legacy.events(signal()))
+    assert.equal(textOf(kept, "stdout").trim(), "cjs alive")
   } finally {
     await close()
   }
@@ -289,6 +319,61 @@ test("§11.4 the lifetime signal ends the child: an abort TERMs promptly and no 
     assert.ok(last !== undefined && last.kind === "exit")
     assert.equal(last.signal, "SIGTERM")
     assert.ok(Date.now() - started < 2_000) // heard promptly, not after a leaked grace timer
+  } finally {
+    await close()
+  }
+})
+
+test("§11.3 a child leads its own session — no controlling terminal to seize, and a stop ends the WHOLE group", async () => {
+  const { computer, close } = await rig()
+  try {
+    // The witness: a live `npx playwright install --with-deps` ran
+    // sudo, the password prompt surfaced in the OPERATOR's terminal
+    // through the inherited controlling tty, and the install hung
+    // forever. A session leader has no /dev/tty; the prompt fails fast.
+    const leader = utf8Encode.encode('#!/bin/sh\nps -o pgid= -p $$ | tr -d " "\necho "pid:$$"\n')
+    const p1 = await computer.spawn(id, { bytes: leader }, [], signal(), "isolated")
+    const seen1 = await drain(p1.events(signal()))
+    const [pgid, pidLine] = textOf(seen1, "stdout").trim().split("\n")
+    assert.equal(pgid, pidLine?.replace("pid:", ""), "the child is its own process-group leader")
+    // and the stop reaches the GROUP: a sh-parented line dies WITH its
+    // backgrounded child instead of orphaning it as an escapee
+    const nested = utf8Encode.encode('#!/bin/sh\necho "$$"\nsleep 30 &\nwait\n')
+    const p2 = await computer.spawn(id, { bytes: nested }, [], signal(), "isolated")
+    const events = p2.events(signal())[Symbol.asyncIterator]()
+    const first = await events.next()
+    assert.ok(!first.done && first.value.kind === "stdout")
+    const pid = Number(utf8Decode.decode(first.value.bytes).trim())
+    assert.ok(Number.isInteger(pid) && pid > 0)
+    await p2.stop()
+    let last
+    for (;;) {
+      const next = await events.next()
+      if (next.done) break
+      last = next.value
+    }
+    assert.ok(last !== undefined && last.kind === "exit")
+    await new Promise((settle) => setTimeout(settle, 300))
+    assert.throws(() => process.kill(-pid, 0), /ESRCH/, "the whole group is gone — nothing escaped")
+  } finally {
+    await close()
+  }
+})
+
+test("§11.12 lingers() answers the group truth: false after a clean death, true while a backgrounded child survives the shell", async () => {
+  const { computer, close } = await rig()
+  try {
+    const clean = await computer.spawn(id, { bytes: utf8Encode.encode("#!/bin/sh\necho done\n") }, [], signal(), "isolated")
+    await drain(clean.events(signal()))
+    assert.equal(clean.lingers?.(), false)
+    // a redirected backgrounded child frees the pipes, the shell dies,
+    // the child survives in the group — the probe says so
+    const escapee = utf8Encode.encode('#!/bin/sh\necho "$$"\nsleep 30 > /dev/null 2>&1 &\n')
+    const shell = await computer.spawn(id, { bytes: escapee }, [], signal(), "isolated")
+    const seen = await drain(shell.events(signal()))
+    const pid = Number(textOf(seen, "stdout").trim())
+    assert.equal(shell.lingers?.(), true, "the surviving group is a stated fact")
+    process.kill(-pid, "SIGKILL") // cleanup: end the group the witness left
   } finally {
     await close()
   }

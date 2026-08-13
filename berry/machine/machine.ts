@@ -14,6 +14,7 @@ import { isWireFault } from "./walls.ts"
 import type { SurfaceStatement } from "../mmi/context.ts"
 import { FAILED_PASS_ACT } from "../mmi/teachings.ts"
 import { Head } from "./head.ts"
+import type { LiveProcess } from "./process-manager.ts"
 import { Step } from "./step.ts"
 import { unknownBlockFault } from "./step-view.ts"
 import type { StepParts } from "./step.ts"
@@ -108,8 +109,8 @@ export class Machine {
   /** §10.9/§10.6: the head's LIVE processes — the same one registry
    * lookup that feeds the PROCESSES region, exposed for the read door:
    * a page drawing the machine must see what the model sees. */
-  liveProcesses(head: HeadName): readonly string[] {
-    return (this.parts.manager?.liveFor(head) ?? []) as readonly string[]
+  liveProcesses(head: HeadName): readonly LiveProcess[] {
+    return this.parts.manager?.liveFor(head) ?? []
   }
 
   private recoveryParts(wake: boolean): RecoveryParts {

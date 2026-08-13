@@ -55,6 +55,11 @@ export type BriefGauges = Readonly<{
   clock?: ClockReading | undefined
   meter?: MeterReading | undefined
   window?: WindowFill | undefined
+  /** §10.9: the bench root is invisible state — a live model composed
+   * an absolute wrapper path from a GUESSED workspace root and burned
+   * three passes hunting the real one; the brief states it, so no path
+   * is ever guessed. */
+  bench?: string | undefined
 }>
 
 /** §10.14: the turn brief closes every window — the gauges, which
@@ -75,6 +80,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     window === undefined
       ? ""
       : `Window: ${window.size} of ${window.max} ${window.unit} (${Math.round((window.size / window.max) * 100)}%). `
+  const bench = gauges.bench === undefined ? "" : `Bench root: ${gauges.bench} (file-tool paths are relative to it; bash starts there). `
   const answering =
     question === "input"
       ? "This pass answers the input that just landed above."
@@ -83,6 +89,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     clock +
     spend +
     fill +
+    bench +
     answering +
     " Calls keep the work alive; words without a call put this head to sleep, " +
     "so an announced intention performs nothing."
@@ -191,8 +198,12 @@ export type ContextInputs = Readonly<{
    * same invisible-state law as STORE: a live model spawned a second
    * server onto its first one's port and mended EADDRINUSE with a bash
    * kill -9, because nothing showed it its own server was still alive —
-   * sys_stop stood one gesture away. */
-  processes?: readonly string[]
+   * sys_stop stood one gesture away. Each entry states the program's
+   * FACE beside the id: two ids differing only in a hash tail read as
+   * one to a model — a live line spawned the same daemon twice,
+   * concluded "processes dedup" off the ids alone, and left an orphan
+   * running; two same-face lines say "two instances" by themselves. */
+  processes?: readonly Readonly<{ process: string; face: string }>[]
   /** §10.9: the SPAWNED region — the head's own LIVE spawned heads, the
    * same invisible-state law: a live spawner hand-kept a store ledger
    * of the four research lines it had launched, bookkeeping the record
@@ -225,7 +236,17 @@ export const composeContext = (inputs: ContextInputs): ModelContext => {
     system.push({ kind: "text", text: `STORE\n${region}` })
   }
   if (inputs.processes !== undefined && inputs.processes.length > 0) {
-    const region = inputs.processes.map((id) => `${id} — LIVE`).join("\n")
+    // §10.9: repeats say themselves in words — a live line spawned three
+    // bridges, stopped two, and the twins stood adjacent with identical
+    // faces, unread; a face count is legible where a hash tail is not.
+    const counts = new Map<string, number>()
+    for (const p of inputs.processes) counts.set(p.face, (counts.get(p.face) ?? 0) + 1)
+    const region = inputs.processes
+      .map((p) => {
+        const twins = p.face === "" ? 1 : (counts.get(p.face) ?? 1)
+        return `${p.process} — LIVE${p.face === "" ? "" : ` — ${p.face}`}${twins > 1 ? ` (one of ${twins} LIVE of this same program)` : ""}`
+      })
+      .join("\n")
     system.push({ kind: "text", text: `PROCESSES\n${region}\nsys_stdin feeds one, sys_stop ends one; a port a LIVE server holds stays held until you stop it.` })
   }
   if (inputs.spawned !== undefined && inputs.spawned.length > 0) {

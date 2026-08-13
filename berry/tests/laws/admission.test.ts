@@ -2,8 +2,9 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
+import { CODEC } from "../../core/codec.ts"
 import { headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { decodeToolDescriptor } from "../../core/store.ts"
@@ -87,6 +88,12 @@ test("§8.2/§14.13 one pointer vocabulary: graph:<address> in a value LINKS the
   // explicit intent never degrades: a not-standing key behind graph: faults, never a literal
   const dangling = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:notes/never-stored" }))
   assert.equal(dangling.fault.code, "graph_pointer_unknown")
+  // §17 Priors 3: a path-shaped address teaches the files-field road — a
+  // live model wrote graph:bin/pw-mcp-daemon.sh and the generic mend
+  // never said the write had already pinned that path's block
+  const pathShaped = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:bin/pw-mcp-daemon.sh" }))
+  assert.equal(pathShaped.fault.code, "graph_pointer_unknown")
+  assert.ok(String((pathShaped.fault.detail as { mend: string }).mend).includes("files field"), "the path mend names the pinned road")
   // a graph:-prefixed string that is no address shape stays a literal
   const prose = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph: not an address" }))
   assert.equal((prose.minted ?? []).length, 1)
@@ -435,4 +442,54 @@ test("§17 Priors 3/4 an unknown digest one character from a known block names i
   const detail = refusal.fault.detail
   assert.ok(isJsonObject(detail) && isJsonObject(detail["nearest"]))
   assert.equal((detail["nearest"] as { block?: string })["block"], root.id)
+})
+
+test("§14.5/§17 a pinned FILE holding one JSON object IS the descriptor — write_file's 'store it' promise holds at the door", () => {
+  // The witness: a live model wrote tools/pw-mcp.json, pinned it, and
+  // named the pin as the store value — write_file's own ack teaches
+  // "use that sha256 id as a value — store it" — and the door refused
+  // twice ("not a canonical descriptor") until the model retyped the
+  // whole descriptor inline, the very anti-retype law broken by the
+  // road itself. The caller hydrates the bytes; the door reads them.
+  const impl = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] })
+  const text = JSON.stringify({ description: "one call into the daemon", body: impl.id })
+  const pinnedBlob = CODEC.blobId(new TextEncoder().encode(text))
+  const pinned = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: pinnedBlob, mediaType: "application/json", size: text.length },
+    provenance,
+    parents: [],
+  })
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "root" }] })
+  const model = StoreModel.empty().apply(
+    { blocks: [root, impl, pinned], headChanges: [Head.create(headNameFrom("main"), root.id)] },
+    new Map([[pinnedBlob as string, text.length]]),
+  )
+  const view = new StepView(model)
+  const call = admitted(
+    admitSystoolCall(view, sys("sys_store"), { key: "tools/pw", value: pinned.id }, { blobText: (blob) => (blob === (pinnedBlob as string) ? text : undefined) }),
+  )
+  const minted = call.minted ?? []
+  assert.equal(minted.length, 1, "the door minted ONE canonical descriptor from the file's bytes")
+  const descriptor = decodeToolDescriptor(minted[0] as Block)
+  assert.equal(descriptor.body, impl.id)
+
+  // bytes that are no JSON object refuse STATING the world — a pinned
+  // FILE named by type, never a bare "not canonical"
+  const raw = "just bytes"
+  const binBlob = CODEC.blobId(new TextEncoder().encode(raw))
+  const bin = Block.create({
+    type: BLOB_TYPE,
+    payload: { blob: binBlob, mediaType: "image/png", size: raw.length },
+    provenance,
+    parents: [],
+  })
+  const model2 = StoreModel.empty().apply(
+    { blocks: [root, bin], headChanges: [Head.create(headNameFrom("main"), root.id)] },
+    new Map([[binBlob as string, raw.length]]),
+  )
+  const view2 = new StepView(model2)
+  const fail = refused(admitSystoolCall(view2, sys("sys_store"), { key: "tools/img", value: bin.id }, {}))
+  assert.equal(fail.fault.code, "tool_declaration_invalid")
+  assert.ok(isJsonObject(fail.fault.detail) && String(fail.fault.detail["observed"]).includes("pinned FILE (image/png)"))
 })

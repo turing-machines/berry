@@ -15,7 +15,8 @@ import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson } from "../core/store.ts"
+import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson, SYS_STORE } from "../core/store.ts"
+import { decodeBlobRecord } from "../core/blob.ts"
 import { effectiveBudget, foldWindow, measureWindow, windowBoundaryOf } from "../core/window.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -103,6 +104,12 @@ export type StepParts = Readonly<{
    * reading, the machine's one time sense; absent, the brief states no
    * time (embedded rigs). Time never enters block identity. */
   clock?: Clock
+  /** §10.9/§10.14: the bench root, stated in every brief — invisible
+   * state where the model composes paths: a live model built a wrapper
+   * on a GUESSED workspace root and burned three passes hunting the
+   * real one. Composition supplies the same resolved path the Computer
+   * operates in; absent, the brief states no bench. */
+  bench?: string
   /** §10.20: the composition meter — every pass's usage reported at
    * stream end, the reading stated as the brief's gauge, the gate
    * consulted by the scheduler; absent, the machine runs unmetered. */
@@ -123,6 +130,22 @@ export type StepOutcome =
    * by construction), `output` faults depend on the sampled pass. The
    * ladder picks the rung from the class, never from guesswork. */
   | Readonly<{ kind: "fault"; phase: "compose" | "output"; fault: Fault }>
+
+/** §9.5/§10.5: a window block's price is its PROJECTED size — the same
+ * derivation the wire will carry (historical form: no blob text), so
+ * the measure and the request cannot disagree by reference expansion.
+ * Anything unprojectable falls back to the stored measure. */
+const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block, stored: (block: Block) => number): number => {
+  if (block.type !== MESSAGE_TYPE) return stored(block)
+  try {
+    const message = decodeMessage(block.payload)
+    if (message.role === "tool_call") return stored(block)
+    if (message.role === "tool_result") return JSON.stringify(renderResult(read, message)).length
+    return JSON.stringify(projectParts(read, message.parts)).length
+  } catch {
+    return stored(block)
+  }
+}
 
 /** What the composer tells a surface (§10.6): a part beside it, entered
  * through a passed callback (§16.2). The RUNNING head stamps its own
@@ -306,11 +329,36 @@ export class Step {
     // resolution, it never re-reads what already admitted. Settlement
     // still executes in emission order (§14.8); a forward resolution
     // rides §14.7 as its barrier's dependent.
+    // §14.5: a store value naming a pinned FILE hydrates its bytes
+    // BEFORE the sync admission door — write_file's own ack teaches
+    // "store it" over the files-field id, and a live model obeying it
+    // was refused twice into retyping its whole descriptor inline.
+    // Bytes are content-addressed, so the door stays a pure function
+    // of the record; binary or absent bytes simply stay unhydrated and
+    // the door states the world.
+    const storeBlobTexts = new Map<string, string>()
+    for (const decoded of bounded) {
+      if (decoded.tool !== (SYS_STORE as string)) continue
+      const value = isJsonObject(decoded.input) ? decoded.input["value"] : undefined
+      if (typeof value !== "string") continue
+      const digest = value.trim().replace(/^graph:/, "")
+      if (!/^sha256:[0-9a-f]{64}$/.test(digest)) continue
+      const linked = view.block(digest as BlockId)
+      if (linked === undefined || linked.type !== BLOB_TYPE) continue
+      try {
+        const record = decodeBlobRecord(linked.payload)
+        const bytes = await this.parts.blobs.get(record.blob)
+        storeBlobTexts.set(record.blob as string, new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+      } catch {
+        // absent or binary bytes — the door states the world instead
+      }
+    }
     const preparedCalls: { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> }[] = []
     const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> } => {
       const facts = {
         ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
         ...(this.parts.signers === undefined ? {} : { signers: this.parts.signers }),
+        ...(storeBlobTexts.size === 0 ? {} : { blobText: (blob: string) => storeBlobTexts.get(blob) }),
       }
       try {
         const tool = toolNameFrom(decoded.tool)
@@ -706,6 +754,9 @@ export class Step {
                 ...(outcome.detached === undefined ? {} : { process: outcome.detached.process, detached: true }),
                 ...(outcome.framed?.kind === "files" ? { files: outcome.framed.files } : {}),
                 ...(outcome.framed?.kind === "tree" ? { tree: outcome.framed.manifest.id } : {}),
+                // §14.13: the exit-data lane — a supervising tool's
+                // recorded status is part of the ANSWER, stated on ok.
+                ...(outcome.exit === undefined ? {} : { exit: outcome.exit as unknown as JsonValue }),
                 // §14.13: what the stdin pipe carried — the closure
                 // measure under the closure form; a failed call carries
                 // the same fact inside its fault detail instead, because
@@ -899,7 +950,17 @@ export class Step {
       this.parts.budget?.perToken === undefined || this.parts.model.contextWindow === undefined
         ? undefined
         : await this.parts.model.contextWindow(config.model)
-    const budget = this.parts.budget === undefined ? undefined : effectiveBudget(this.parts.budget, declaredContext)
+    // §9.5/§10.5: the measure prices the PROJECTION the wire will carry,
+    // never the stored payload — a stored result holds compact part PINS
+    // while projection expands each pin to its full inline text: a live
+    // bash result holding hundreds of small line-buffered frames measured
+    // kilobytes and shipped 3.3 MB past a 400k wall, and the provider's
+    // deterministic refusal retried for twenty-four minutes.
+    const base = this.parts.budget
+    const budget =
+      base === undefined
+        ? undefined
+        : effectiveBudget({ ...base, sizeOf: (block: Block) => projectedSizeOf(reader, block, base.sizeOf) }, declaredContext)
 
     const windowBlocks = [...foldWindow(reader, state.tip, boundary, budget), ...deliveries]
 
@@ -1076,12 +1137,13 @@ export class Step {
         store: storeListing,
         // §10.9: the head's own LIVE processes — invisible state stated
         // where the model looks, like STORE.
-        processes: (this.parts.manager?.liveFor(state.name) ?? []) as readonly string[],
+        processes: this.parts.manager?.liveFor(state.name) ?? [],
         spawned,
         surfaces: this.parts.surfaces?.() ?? [],
         window,
         brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results", {
           clock: this.parts.clock?.(),
+          bench: this.parts.bench,
           meter: this.parts.meter?.reading(),
           // §10.14: the fill is measured over the same blocks and the
           // same EFFECTIVE budget that cut the window (§9.5), PLUS the

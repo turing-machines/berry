@@ -67,6 +67,82 @@ test("§14.13 write_file reads the payload frame — text and binary land as the
   }
 })
 
+test("§17 Priors: identical edits listed twice read as 'replace both occurrences' — a shortfall succeeds and states the count", async () => {
+  // The live tape: the model sent the same pair twice believing two
+  // spawn sites, the file held one, and the sequential reading faulted
+  // "edit 2 does not match" — from which the model confabulated a rule
+  // that never existed and rewrote the file whole.
+  const { dir, close } = await rig()
+  try {
+    const twice = (edits: unknown) => call("edit_file", { file: "d.js", edits }, dir)
+    await writeFile(join(dir, "d.js"), "const a = spawn(x, { stdio: 'pipe' });\n")
+    const pair = [
+      { old: "stdio: 'pipe'", new: "stdin: 'ignore'" },
+      { old: "stdio: 'pipe'", new: "stdin: 'ignore'" },
+    ]
+    const short = await twice(pair)
+    assert.equal(short.code, 0, short.stderr)
+    assert.equal(await readFile(join(dir, "d.js"), "utf8"), "const a = spawn(x, { stdin: 'ignore' });\n")
+    assert.ok(short.stdout.includes('"asked":2'), "the shortfall is a stated fact, never a silent success")
+    // two occurrences + two identical edits = both replaced, no fact needed
+    await writeFile(join(dir, "d.js"), "spawn(a, { stdio: 'pipe' });\nspawn(b, { stdio: 'pipe' });\n")
+    const both = await twice(pair)
+    assert.equal(both.code, 0, both.stderr)
+    assert.equal(await readFile(join(dir, "d.js"), "utf8"), "spawn(a, { stdin: 'ignore' });\nspawn(b, { stdin: 'ignore' });\n")
+    assert.ok(!both.stdout.includes('"asked"'))
+    // three occurrences exceed the two asked — the refusal states both counts
+    await writeFile(join(dir, "d.js"), "spawn(a, { stdio: 'pipe' });\nspawn(b, { stdio: 'pipe' });\nspawn(c, { stdio: 'pipe' });\n")
+    const excess = await twice(pair)
+    assert.equal(excess.code, 1)
+    assert.ok(excess.stderr.includes("3 places") && excess.stderr.includes("2 identical edits"), "the excess names both counts")
+  } finally {
+    await close()
+  }
+})
+
+test("the path jail teaches the road: a host path outside the workspace refuses NAMING bash, in every file tool", async () => {
+  // A live model asked read_file for /home/…/.claude/settings.json three
+  // separate times across one tape, read the bare constraint, and once
+  // invented a copy-edit-copy-back ritual — the refusal names the lawful
+  // road now, at the point of failure.
+  const { dir, close } = await rig()
+  try {
+    for (const [tool, input] of [
+      ["read_file", { file: "/etc/hosts" }],
+      ["edit_file", { file: "/etc/hosts", edits: [{ old: "a", new: "b" }] }],
+      ["pin_file", { file: "/etc/hosts" }],
+    ] as const) {
+      const refused = await call(tool, input, dir)
+      assert.equal(refused.code, 1, tool)
+      assert.ok(refused.stderr.includes("bash"), `${tool} names the road`)
+    }
+    const write = await call("write_file", { file: "/etc/hosts" }, dir, new TextEncoder().encode("x"))
+    assert.equal(write.code, 1)
+    assert.ok(write.stderr.includes("bash"), "write_file names the road")
+  } finally {
+    await close()
+  }
+})
+
+test("read_file answers a block-id-bearing path from the machine's knowledge: the exact sys_load gesture with the exact address", async () => {
+  // The live tape: a model invented `stdin:daemon?block=sha256:…` as a
+  // read_file path, read the generic teaching, and burned a pass before
+  // finding sys_load on its own — the id was in the path all along.
+  const { dir, close } = await rig()
+  try {
+    const id = `sha256:${"a".repeat(64)}`
+    const invented = await call("read_file", { file: `stdin:daemon?block=${id}` }, dir)
+    assert.equal(invented.code, 1)
+    assert.ok(invented.stderr.includes("sys_load") && invented.stderr.includes(id), "the mend carries the exact gesture and address")
+    // a plain missing path keeps the generic teaching
+    const missing = await call("read_file", { file: "no/such/file.txt" }, dir)
+    assert.equal(missing.code, 1)
+    assert.ok(missing.stderr.includes("sys_load its key or block id"))
+  } finally {
+    await close()
+  }
+})
+
 test("§11.7 pin_file is the bench-to-graph half — a program-made file lands as a TYPED envelope, and the twin type tables cannot drift", async () => {
   const { dir, close } = await rig()
   try {
@@ -99,4 +175,36 @@ test("§11.7 pin_file is the bench-to-graph half — a program-made file lands a
   } finally {
     await close()
   }
+})
+
+test("bash keeps a violent death honest: a signal-killed shell dies AS that signal with the death stated — never a synthetic exit 1", async () => {
+  const { dir, close } = await rig()
+  try {
+    // The witness: a live model ran `pkill -f <its own pattern>` — the
+    // -f match found the wrapping shell's own command line, the shell
+    // died on SIGTERM before the commands after it, and the old exit
+    // funnel reported a bare {"code":1,"signal":null}: the one fact
+    // that explained everything, erased. `kill -TERM $$` is the same
+    // death, self-inflicted deterministically.
+    const outcome = await new Promise<Readonly<{ code: number | null; signal: string | null; stderr: string }>>((resolve) => {
+      const child = spawn(process.execPath, [join(seed, "bash", "main")], { cwd: dir, stdio: ["pipe", "pipe", "pipe"] })
+      let stderr = ""
+      child.stderr.on("data", (data: Buffer) => {
+        stderr += data.toString("utf8")
+      })
+      child.on("close", (code, signal) => resolve({ code, signal, stderr }))
+      child.stdin.end(JSON.stringify({ command: "kill -TERM $$" }))
+    })
+    assert.equal(outcome.signal, "SIGTERM") // the record carries the signal, not a re-minted code
+    assert.ok(outcome.stderr.includes("killed by SIGTERM"), "the death is stated where the model reads")
+    assert.ok(outcome.stderr.includes("pkill"), "the usual killer is named at the point of use")
+  } finally {
+    await close()
+  }
+})
+
+test("bash declares the exit-data lane — the command's status is the answer, and only a broken tool faults", async () => {
+  const schema = JSON.parse(await readFile(join(seed, "bash", "schema.json"), "utf8"))
+  assert.equal(schema.exit, "data")
+  assert.ok(schema.description.includes("exit status rides the result as DATA"), "the lane is taught at the point of use")
 })

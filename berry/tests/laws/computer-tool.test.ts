@@ -100,6 +100,13 @@ class FakeProcess implements Process {
     this.stops += 1
   }
 
+  /** Scripts: the group-liveness answer after the exit (§11.12). */
+  lingersFlag = false
+
+  lingers(): boolean {
+    return this.lingersFlag
+  }
+
   events(): AsyncIterable<ProcessEvent> {
     const self = this
     return (async function* () {
@@ -293,7 +300,88 @@ test("§14.13 every other exit faults with the same projection — parts kept as
   assert.ok(message.role === "tool_result" && message.status === "fault")
   assert.equal(message.fault.code, "process_exit")
   assert.ok(isJsonObject(message.fault.detail) && message.fault.detail["code"] === 3)
+  assert.ok(!("output" in message.fault.detail)) // the parts speak; no silence note over evidence
   assert.ok(message.parts !== undefined && message.parts.length === 1) // §11.11: evidence never vanishes
+})
+
+test("§14.13 a silent exit states its silence — a probe's bare non-zero status must never read as a wordless machine failure", async () => {
+  // The witness: a live `ls <missing> 2>/dev/null && …` answered its
+  // probe honestly (exit 2, zero bytes) and the fault came as a bare
+  // {"code":2,"signal":null} — nothing stated that nothing was emitted.
+  const r = await rig({ passes: runPass })
+  r.computer.process.exitOnClose = { code: 2, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "fault")
+  assert.equal(message.fault.code, "process_exit")
+  assert.ok(isJsonObject(message.fault.detail) && message.fault.detail["code"] === 2)
+  const output = message.fault.detail["output"]
+  assert.ok(typeof output === "string" && output.includes("emitted nothing"), "the silence is stated in the fault itself")
+  // §14.13: the INPUT ROAD is stated — a live client read argv for its
+  // input and burned three passes discovering the stdin delivery
+  const input = message.fault.detail["input"]
+  assert.ok(typeof input === "string" && input.includes("stdin") && input.includes("argv"), "the delivery road is the fault's world")
+})
+
+test("§14.13 the exit-data lane: a supervised program's non-zero status rides the OK as data — red is reserved for a broken tool", async () => {
+  // The witness: `pgrep -af <absent daemon>` answered "no" with exit 1
+  // plus useful output, and the call wore a red process_exit fault the
+  // operator read as "the tool did not work" — while the SAME exit on
+  // the persistent path was always a calm data record.
+  const r = await rig({ passes: runPass, descriptor: { exit: "data" } })
+  r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("evidence line\n") })
+  r.computer.process.exitOnClose = { code: 1, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  const exit = message.extension["exit"]
+  assert.ok(isJsonObject(exit) && exit["code"] === 1 && exit["signal"] === null)
+  assert.ok(!("output" in exit)) // the parts speak; no silence note over evidence
+  const parts = message.extension["parts"]
+  assert.ok(Array.isArray(parts) && parts.length === 1)
+})
+
+test("§14.13 exit-data: a signal death states the signal it was, and an unclean silent run states its silence", async () => {
+  const r = await rig({ passes: runPass, descriptor: { exit: "data" } })
+  r.computer.process.exitOnClose = { code: null, signal: "SIGTERM" }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  const exit = message.extension["exit"]
+  assert.ok(isJsonObject(exit) && exit["code"] === null && exit["signal"] === "SIGTERM")
+  const output = exit["output"]
+  assert.ok(typeof output === "string" && output.includes("emitted nothing"))
+})
+
+test("§11.12 a dead shell's surviving group is STATED, never a silent ok over escapees", async () => {
+  // The witness: a live model ran `cli.js … > log 2>&1 &`, the shell
+  // exited 0, the ok said nothing, and the daemon lived (then died)
+  // invisibly — the model discovered the escape only by ps archaeology.
+  const r = await rig({ passes: runPass, descriptor: { exit: "data" } })
+  r.computer.process.lingersFlag = true
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  const exit = message.extension["exit"]
+  assert.ok(isJsonObject(exit) && exit["code"] === 0)
+  const lingering = exit["lingering"]
+  assert.ok(typeof lingering === "string" && lingering.includes("STILL RUN") && lingering.includes("sys_spawn"), "the escapees are stated with the living road")
+})
+
+test("§14.13 exit-data: a clean exit rides the same one shape — never absence-guessing", async () => {
+  const r = await rig({ passes: runPass, descriptor: { exit: "data" } })
+  r.computer.process.exitOnClose = { code: 0, signal: null }
+  await r.enqueueUser("use run")
+  await r.step.run(main)
+  const { message } = await r.lastResult()
+  assert.ok(message.role === "tool_result" && message.status === "ok")
+  const exit = message.extension["exit"]
+  assert.ok(isJsonObject(exit) && exit["code"] === 0 && exit["signal"] === null && !("output" in exit))
 })
 
 test("§11.7/§11.11 byte frames stand as blob descriptors wearing the declared boundary media type", async () => {
@@ -335,6 +423,10 @@ test("§11.12 a call that outlives the budget detaches: ok with output so far, p
   // onto the launching Head, and the registry still knows the process.
   const id = message.extension["process"] as ProcessId
   assert.ok(r.manager.active(id) !== undefined)
+  // §10.9: a detached tool run's face is the CALL, not the shared tool
+  // body — a live line leaked three pollers all wearing the body's face.
+  const live = r.manager.liveFor(main).find((p) => p.process === id)
+  assert.ok(live !== undefined && live.face.startsWith("run "), `the face is the call's own gist: ${live?.face}`)
   r.computer.process.emit({ kind: "stdout", bytes: utf8.encode("late\n") })
   await r.until(async () => (await r.queue()).length === 1)
   const landed = (await r.queue())[0]

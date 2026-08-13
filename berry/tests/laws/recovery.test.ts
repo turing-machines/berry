@@ -428,7 +428,7 @@ test("§11.13 restart revives: a suspended session relaunches from the record an
   assert.deepEqual(revival.payload["args"], ["a"])
   // the successor id derives from the revival block and is LIVE
   const successor = processIdFor(main, revival?.id as BlockId)
-  assert.ok(manager.liveFor(main).includes(successor))
+  assert.ok(manager.liveFor(main).some((live) => live.process === successor))
   // idempotent within one machine: a rescan revives nothing new
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager, blobs }, main, { scanLost: true })
   assert.equal(computer.launches.length, 1)

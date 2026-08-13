@@ -51,6 +51,11 @@ export interface Process {
   closeStdin(): Promise<void>
   events(signal: AbortSignal): AsyncIterable<ProcessEvent>
   stop(): Promise<void>
+  /** §11.12: after the exit — does the process's own group still hold
+   * live members? A shell that backgrounded children and died leaves
+   * them running invisibly; the machine states the fact instead of
+   * settling a silent ok over escapees. Absent means unknowable. */
+  lingers?(): boolean
 }
 
 /** One decoded unit of process output (§11.6-7). */

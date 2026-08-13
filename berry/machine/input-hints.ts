@@ -9,12 +9,34 @@ import type { Fault } from "../core/fault.ts"
  * pointedly, before any engine runs. The fault confirms the fields
  * that DID arrive, names only the defective ones and states each one's
  * declared type and meaning — one grammar for every tool. Charity
- * stays total where the schema is silent: a non-object input is
+ * stays total where the schema is SILENT: there a non-object input is
  * shorthand the implementation reads, an undeclared extra field never
- * blocks, an unknown type name never blocks.
+ * blocks, an unknown type name never blocks. But where the declaration
+ * itself demands an object, a non-object is never "shorthand": a live
+ * model retyped a blob into its call, the emission degenerated and cut
+ * at 126 KB mid-string, and the unterminated husk rode to the program
+ * verbatim — a spawn burned for a refusal the machine already knew.
  */
 export const pointedInputFault = (tool: string, input: JsonValue, schema: JsonValue): Fault | undefined => {
-  if (!isJsonObject(schema) || !isJsonObject(input)) return undefined
+  if (!isJsonObject(schema)) return undefined
+  if (!isJsonObject(input)) {
+    const demandsObject =
+      typeNames(schema["type"] as JsonValue).includes("object") || isJsonObject(schema["properties"]) || Array.isArray(schema["required"])
+    if (!demandsObject) return undefined
+    const pointer =
+      typeof input === "string" && input.length > 2000
+        ? "; content too large to retype never rides inline — a field that is exactly a bare sha256:… id or graph:<id-or-key> is materialized by the machine into that content"
+        : ""
+    return {
+      code: "tool_input_invalid",
+      detail: {
+        tool,
+        expected: "one JSON object",
+        observed: typeof input === "string" ? describeStringInput(input) : jsonTypeOf(input),
+        mend: `re-emit the call with input as ONE JSON object${pointer}`,
+      },
+    }
+  }
   const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
   const required = Array.isArray(schema["required"])
     ? schema["required"].filter((name): name is string => typeof name === "string")
@@ -62,7 +84,26 @@ export const pointedInputFault = (tool: string, input: JsonValue, schema: JsonVa
  * exactly as it already canonicalizes the tool name.
  */
 export const readDeclaredInput = (input: JsonValue, schema: JsonValue): JsonValue => {
-  if (!isJsonObject(schema) || !isJsonObject(input)) return input
+  if (!isJsonObject(schema)) return input
+  if (typeof input === "string") {
+    // §17 Priors 2: the bare-string shorthand — a plain string against a
+    // declaration whose whole demand is ONE required string field IS
+    // that field's value; admission stores the healed object as the
+    // canonical input. The reading never fires on a husk attempt (a
+    // string opening like JSON is a broken encoding, not shorthand —
+    // a live 126 KB unterminated husk must refuse, never become a
+    // command) nor on a string too large to be a spoken shorthand.
+    const trimmed = input.trimStart()
+    if (trimmed.startsWith("{") || trimmed.startsWith("[") || input.length > 2000) return input
+    const required = Array.isArray(schema["required"]) ? schema["required"].filter((n): n is string => typeof n === "string") : []
+    const name = required.length === 1 ? required[0] : undefined
+    if (name === undefined) return input
+    const declaredProperties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
+    const property = declaredProperties[name]
+    if (!isJsonObject(property) || !typeNames(property["type"] as JsonValue).includes("string")) return input
+    return { [name]: input }
+  }
+  if (!isJsonObject(input)) return input
   const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
   let healed: { [name: string]: JsonValue } | undefined
   for (const [name, value] of Object.entries(input)) {
@@ -77,6 +118,17 @@ export const readDeclaredInput = (input: JsonValue, schema: JsonValue): JsonValu
     healed[name] = [value as JsonValue]
   }
   return healed ?? input
+}
+
+/** What the string input actually is — its size and its parse verdict,
+ * so a cut emission is named as such instead of a bare "string". */
+const describeStringInput = (text: string): string => {
+  const size = `a string of ${text.length} chars`
+  try {
+    return `${size} holding JSON ${jsonTypeOf(JSON.parse(text) as JsonValue)}`
+  } catch {
+    return `${size}, not decodable JSON — likely cut mid-emission`
+  }
 }
 
 /** The field's own declaration is the hint: its type and description. */

@@ -4,11 +4,11 @@ import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
-import type { Message } from "../core/message.ts"
+import type { ContentMessage, Message } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
 import { PROGRAM_INTERPRETERS } from "../ports/computer.ts"
 import type { Program } from "../ports/computer.ts"
-import { projectMessageProgram } from "../mmi/program.ts"
+import { projectMessageProgram, projectSpawnMessageProgram } from "../mmi/program.ts"
 
 const utf8 = new TextEncoder()
 
@@ -131,14 +131,19 @@ export const routeOf = async (source: MaterializeSource, implementation: BlockId
 }
 
 /**
- * Program projection (§13.1): the operation selects the execution domain,
- * and under `sys_spawn` the pinned block projects into a Program — a
- * blob carries its bytes with the media type its descriptor declared
+ * Program projection (§13.1): the operation selects the execution domain
+ * — a blob carries its bytes with the media type its descriptor declared
  * (§11.8: the type may name the interpreter), a content message goes
- * through the one §13.2 program reader and carries no type. A block
- * neither can project faults instead of being coerced or rerouted.
+ * through the §13.2 message reader and carries no type. A block neither
+ * can project faults instead of being coerced or rerouted. Tool
+ * implementations read STRICT; the spawn seat reads the command lane
+ * too (§13.2 — the gesture itself declares EXECUTE).
  */
-export const projectProgram = async (source: MaterializeSource, id: BlockId): Promise<Program> => {
+const projectProgramWith = async (
+  source: MaterializeSource,
+  id: BlockId,
+  readMessage: (message: ContentMessage) => string,
+): Promise<Program> => {
   const block = requireBlock(source, id)
   if (block.type === BLOB_TYPE) {
     return { bytes: await descriptorBytes(source, block), mediaType: decodeBlobRecord(block.payload).mediaType }
@@ -146,7 +151,7 @@ export const projectProgram = async (source: MaterializeSource, id: BlockId): Pr
   if (block.type === MESSAGE_TYPE) {
     const message = decodeMessage(block.payload)
     if (message.role === "system" || message.role === "user" || message.role === "assistant") {
-      return { bytes: utf8.encode(projectMessageProgram(message)) }
+      return { bytes: utf8.encode(readMessage(message)) }
     }
   }
   throw fault("program_invalid", {
@@ -155,3 +160,9 @@ export const projectProgram = async (source: MaterializeSource, id: BlockId): Pr
     mend: "tool_call, tool_result and custom blocks are not directly executable",
   })
 }
+
+export const projectProgram = async (source: MaterializeSource, id: BlockId): Promise<Program> =>
+  projectProgramWith(source, id, projectMessageProgram)
+
+export const projectSpawnProgram = async (source: MaterializeSource, id: BlockId): Promise<Program> =>
+  projectProgramWith(source, id, projectSpawnMessageProgram)

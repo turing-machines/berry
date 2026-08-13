@@ -6,7 +6,8 @@ import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readDigestText } from "../core/codec.ts"
 import type { Block, Provenance } from "../core/block.ts"
-import { Block as BlockClass, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
+import { Block as BlockClass, BLOB_TYPE, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
+import { decodeBlobRecord } from "../core/blob.ts"
 import type { StoreKey, ToolName } from "../core/names.ts"
 import { headNameFrom, isSystoolName, processIdFrom, storeKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
@@ -234,9 +235,14 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
     return view.resolveKey(key)
   } catch (error) {
     if (isFault(error) && error.fault.code === KEY_UNKNOWN) {
+      // §17 Priors 3: the mend follows the observed shape — a live model
+      // wrote `graph:bin/pw-mcp-daemon.sh`, a bench path, and the generic
+      // mend never said that the write which made the file had already
+      // pinned its block in the result's `files` field.
+      const pathShaped = /[/.]/.test(rest)
       throw fault("graph_pointer_unknown", {
         pointer: text,
-        mend: "graph:<address> claims insertion — name a committed sha256:… id or a STANDING key; for the literal text, drop the graph: prefix",
+        mend: `graph:<address> claims insertion — name a committed sha256:… id or a STANDING key; for the literal text, drop the graph: prefix${pathShaped ? ". A bench PATH is never a graph address: the write that made the file pinned its block in the result's files field — name that sha256:… id" : ""}`,
       })
     }
     throw error
@@ -321,9 +327,11 @@ export const admitStoreWrite = (
     providers?: readonly string[]
     /** §19.5: the seed door writes with machine provenance; absent, the model's. */
     provenance?: Provenance
+    /** §14.5: pre-hydrated blob text for a value linking a pinned file. */
+    blobText?: (blob: string) => string | undefined
   }> = {},
 ): StoreWrite => {
-  const { providers, provenance } = opts
+  const { providers, provenance, blobText } = opts
   const keyClass = classifyKey(key)
   if (keyClass.kind === "tool-malformed") {
     throw fault("tool_declaration_invalid", {
@@ -351,7 +359,7 @@ export const admitStoreWrite = (
       // not a husk — the string stays itself, refused by shape below
     }
   }
-  if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance)
+  if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance, blobText)
   if (keyClass.kind === "prefix") {
     // §9.2: prefix is standing content. A boolean is the tools/* dial
     // vocabulary aimed at a non-dial key: on a live tape `value: true`
@@ -441,7 +449,14 @@ export const admitStoreWrite = (
  * canonical descriptor block, so projection and dispatch read one shape
  * through one decoder and a mangled schema can never be stored raw.
  */
-const admitToolWrite = (view: StepView, key: StoreKey, tool: ToolName, value: JsonValue, provenance?: Provenance): StoreWrite => {
+const admitToolWrite = (
+  view: StepView,
+  key: StoreKey,
+  tool: ToolName,
+  value: JsonValue,
+  provenance?: Provenance,
+  blobText?: (blob: string) => string | undefined,
+): StoreWrite => {
   if (typeof value === "boolean") {
     // §14.3: the dial — hide a granted systool or restate its default;
     // projection reads the dial block, exposure grants nothing.
@@ -464,19 +479,43 @@ const admitToolWrite = (view: StepView, key: StoreKey, tool: ToolName, value: Js
     // no descriptor and refuses (its pending mint never commits).
     const operand = readValueOperand(view, value, "$.value", provenance)
     if (!operand.linked) throw toolDeclarationFault(key, value)
-    let adopted: ReturnType<typeof decodeToolDescriptor>
+    const linked = view.block(operand.block) as Block
+    let adopted: ReturnType<typeof decodeToolDescriptor> | undefined
     try {
-      adopted = decodeToolDescriptor(view.block(operand.block) as Block)
+      adopted = decodeToolDescriptor(linked)
     } catch {
-      throw fault("tool_declaration_invalid", {
-        key,
-        observed: "the linked block is not a canonical descriptor",
-        value: VALUE_FORMAT,
-        mend: "link the descriptor block a store ack or arrival listing named, or send the descriptor object itself — its body links the implementation",
-      })
+      adopted = undefined
     }
-    checkChain(view, operand.block, adopted.body) // §14.1: adoption is a door too — an imported chain refuses here
-    return { block: operand.block, minted: [] }
+    if (adopted !== undefined) {
+      checkChain(view, operand.block, adopted.body) // §14.1: adoption is a door too — an imported chain refuses here
+      return { block: operand.block, minted: [] }
+    }
+    // §17 charity: a pinned FILE holding one JSON object IS the
+    // descriptor — write_file's own ack teaches "use that sha256 id as
+    // a value — store it", and a live model obeying it was refused
+    // twice into retyping its whole descriptor inline. The bytes ride
+    // the caller's hydration (content-addressed — deterministic), and
+    // the object walks the one minting door below like any other.
+    if (linked.type === BLOB_TYPE && blobText !== undefined) {
+      const text = blobText(decodeBlobRecord(linked.payload).blob)
+      if (text !== undefined) {
+        try {
+          const parsed = JSON.parse(text) as JsonValue
+          if (isJsonObject(parsed)) return admitToolWrite(view, key, tool, parsed, provenance)
+        } catch {
+          // not JSON — the stating fault below names the file it was
+        }
+      }
+    }
+    throw fault("tool_declaration_invalid", {
+      key,
+      observed:
+        linked.type === BLOB_TYPE
+          ? `the linked block is a pinned FILE (${decodeBlobRecord(linked.payload).mediaType}) whose bytes did not read as one JSON descriptor object`
+          : "the linked block is not a canonical descriptor",
+      value: VALUE_FORMAT,
+      mend: "link the descriptor block a store ack or arrival listing named, pin a file holding exactly one JSON descriptor object, or send the descriptor object itself — its body links the implementation",
+    })
   }
   if (!isJsonObject(value)) throw toolDeclarationFault(key, value)
   // §17 Priors 2 at the write: a descriptor `name` equal to the derived
@@ -635,10 +674,14 @@ const TOOL_STORE_EXAMPLE = {
 
 /** The Machine facts admission consults beyond the StepView (§10.18,
  * §15 sys_sign): the composition-admitted provider names and the
- * granted signer names; absent means unfenced. */
+ * granted signer names; absent means unfenced. `blobText` is the
+ * caller's PRE-HYDRATED strict-UTF-8 reading of blob bytes a store
+ * value may link (§14.5) — bytes are content-addressed, so the sync
+ * door stays a pure function of the record. */
 export type AdmissionFacts = Readonly<{
   providers?: readonly string[]
   signers?: readonly string[]
+  blobText?: (blob: string) => string | undefined
 }>
 
 type Admit = (
@@ -688,7 +731,10 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       view.overlayKey(key, null) // §14.7: the overlay predicts the clear
       return { targets: {} }
     }
-    const write = admitStoreWrite(view, key, raw, facts.providers === undefined ? {} : { providers: facts.providers })
+    const write = admitStoreWrite(view, key, raw, {
+      ...(facts.providers === undefined ? {} : { providers: facts.providers }),
+      ...(facts.blobText === undefined ? {} : { blobText: facts.blobText }),
+    })
     view.overlayKey(key, write.block) // §14.7: later same-output calls resolve
     if (write.block === null) return { targets: {} }
     return { targets: { block: write.block }, ...(write.minted.length === 0 ? {} : { minted: write.minted }) }

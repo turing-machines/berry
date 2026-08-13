@@ -179,6 +179,47 @@ test("§10.10 reasoning ticks in estimated tokens over the cumulative count and 
   assert.deepEqual(fold.end(), [{ kind: "end", carry: { reasoning: "step one, step two" }, usage: null }])
 })
 
+test("§17 one reasoning channel, two provider spellings — reasoning_content reads AS reasoning, never dropped", () => {
+  // The witness: a live pass burned ~80 output tokens invisible to
+  // every gauge (reasoningChars 0 beside usage saying otherwise), then
+  // settled wordless-with-a-plan and slept.
+  const fold = new DeltaFold()
+  assert.deepEqual(fold.chunk({ choices: [{ delta: { reasoning_content: "thinking..." } }] }), [{ kind: "reasoning", tokens: 3 }])
+  assert.deepEqual(fold.end(), [{ kind: "end", carry: { reasoning: "thinking..." }, usage: null }])
+  assert.equal(fold.shape().dropped, undefined) // consumed, not counted as lost
+})
+
+test("§10.15 reasoning_details is CONSUMED: the carry returns the provider's structured blocks exactly, and the tick never double-counts", () => {
+  // The witness, convicted by the dropped-channel warn on its first
+  // live outing: minimax streamed ~1000 chars per pass through
+  // reasoning_details while the fold read only the string spellings —
+  // the invisible tokens behind the wordless-plan stall.
+  const onlyDetails = new DeltaFold()
+  const blocks = [{ type: "reasoning.encrypted", data: "opaque-blob", text: "thinking hard" }]
+  const events = onlyDetails.chunk({ choices: [{ delta: { reasoning_details: blocks } }] })
+  assert.deepEqual(events, [{ kind: "reasoning", tokens: Math.ceil("thinking hard".length / 4) }]) // the heartbeat rides the details when nothing else does
+  const tail = onlyDetails.end()
+  assert.deepEqual(tail, [{ kind: "end", carry: { reasoning_details: blocks }, usage: null }])
+  assert.equal(onlyDetails.shape().dropped, undefined) // consumed, never counted as lost
+
+  // both channels: the tick follows the string, the carry prefers the
+  // structured blocks — v3's proven continuation shape
+  const both = new DeltaFold()
+  both.chunk({ choices: [{ delta: { reasoning: "step", reasoning_details: blocks } }] })
+  const end = both.end()
+  assert.deepEqual(end, [{ kind: "end", carry: { reasoning_details: blocks }, usage: null }])
+})
+
+test("a channel the fold does not consume is COUNTED by name — a vanished delta is the same lie as a silent empty success", () => {
+  const fold = new DeltaFold()
+  fold.chunk({ choices: [{ delta: { content: "hi", refusal: "cannot", annotations: [{ note: "x" }] } as never }] })
+  const shape = fold.shape()
+  assert.deepEqual(shape.dropped, { refusal: 6, annotations: JSON.stringify([{ note: "x" }]).length })
+  // the terminal finish reason tells a completed pass from a cut one
+  fold.chunk({ choices: [{ delta: {}, finish_reason: "length" }] })
+  assert.equal(fold.shape().finish, "length")
+})
+
 test("§10.10 the provider's usage is the terminal word: read from the usage chunk, carried on end", () => {
   const fold = new DeltaFold()
   assert.deepEqual(fold.chunk({ choices: [{ delta: { content: "ok" } }] }), [{ kind: "text", delta: "ok" }])
@@ -269,6 +310,17 @@ test("§10.13 the provider-error classifier: a 4xx refusal is model_rejected wit
   assert.equal(classified(Object.assign(new Error("request timeout"), { status: 408 })), "model_transport")
   assert.equal(classified(Object.assign(new Error("bad gateway"), { status: 502 })), "model_transport")
   assert.equal(classified(new Error("socket hang up")), "model_transport")
+  // A refusal may arrive MID-STREAM with only a payload code — a live
+  // context-length 400 wore no `status`, classified as the wire's, and
+  // one deterministic refusal retried for twenty-four minutes.
+  assert.equal(classified(Object.assign(new Error("This model's maximum context length is 666752 tokens."), { code: 400 })), "model_rejected")
+  assert.equal(
+    classified(Object.assign(new Error("maximum context length exceeded"), { error: { code: 400, message: "maximum context length exceeded" } })),
+    "model_rejected",
+  )
+  assert.equal(classified(Object.assign(new Error("overloaded"), { error: { code: 503 } })), "model_transport")
+  // a payload code that is no http shape stays the wire's — never a guess
+  assert.equal(classified(Object.assign(new Error("weird"), { code: "ERR_STREAM" })), "model_transport")
   try {
     providerFault(Object.assign(new Error("Invalid 'input[2].call_id': string too long"), { status: 400 }))
     assert.fail("must throw")

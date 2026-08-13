@@ -76,7 +76,7 @@ export class HostComputer implements Computer {
   private readonly env: NodeJS.ProcessEnv
   /** §11.3: a bench copy lives exactly as long as a process runs it —
    * plumbing with a lifetime, so the bench never accumulates dead
-   * `.run-*` droppings (and a workspace zip or git init never ships
+   * `.run/` droppings (and a workspace zip or git init never ships
    * them). The count covers concurrent spawns of one content-addressed
    * program: the copy dies with the LAST process. A machine killed
    * without shutdown leaves inert files a later spawn overwrites. */
@@ -94,21 +94,22 @@ export class HostComputer implements Computer {
   }
 
   async spawn(_id: ProcessId, program: Program, args: readonly string[], signal: AbortSignal, home: ProgramHome): Promise<Process> {
-    // §11.3: the copy's home follows its owner — a bench program lands
-    // hidden at the workspace root so its own location IS the bench
-    // (`__dirname`-relative assets resolve; the bench manifest governs),
-    // a tool body lands in the sealed store, isolated from that manifest.
+    // §11.3: EVERY copy runs from a sealed seat with its own neutral
+    // manifest — the machine's execution semantics never depend on a
+    // bench file the model owns. The copy is extensionless, so Node
+    // resolves its dialect by SCOPE: a live model ran `npm init -y`,
+    // npm wrote `"type": "commonjs"` into the bench manifest, and from
+    // that moment every ESM daemon the machine spawned died SILENTLY
+    // with exit 0 — the model confabulated a stdin theory and rebuilt
+    // its service on escaped nohup orphans. The seat's `{}` manifest
+    // keeps Node's syntax detection on for both dialects; the working
+    // directory stays the bench root, and package resolution still
+    // walks up into the bench's own node_modules.
     const hex = CODEC.blobId(program.bytes).slice("sha256:".length)
-    let path: string
-    if (home === "bench") {
-      await mkdir(this.workspace, { recursive: true })
-      path = join(this.workspace, `.run-${hex}`)
-    } else {
-      const programs = join(this.workspace, ".programs")
-      await mkdir(programs, { recursive: true })
-      await seal(programs)
-      path = join(programs, hex)
-    }
+    const seat = join(this.workspace, home === "bench" ? ".run" : ".programs")
+    await mkdir(seat, { recursive: true })
+    await seal(seat)
+    const path = join(seat, hex)
     await seal(this.workspace) // §11.3: sealed before the first byte of any program ever runs
     const argv = launchArgv(program, path)
     // §11.3: retained BEFORE the write — a concurrent last-process close
@@ -125,7 +126,20 @@ export class HostComputer implements Computer {
       await writeFile(tmp, program.bytes)
       await chmod(tmp, 0o755)
       await rename(tmp, path)
-      child = spawn(argv[0] as string, [...argv.slice(1), ...args], { cwd: this.workspace, stdio: ["pipe", "pipe", "pipe"], env: this.env })
+      // §11.3: `detached` seats the child in its OWN session — no
+      // controlling terminal, so an interactive prompt fails fast and
+      // honestly instead of seizing the operator's console (a live
+      // `npx playwright install --with-deps` ran sudo, the password
+      // prompt surfaced in the OPERATOR's terminal, and the install
+      // hung forever while the line believed it was downloading); and
+      // the child leads its own process group, so a stop can end the
+      // WHOLE tree instead of orphaning grandchildren as escapees.
+      child = spawn(argv[0] as string, [...argv.slice(1), ...args], {
+        cwd: this.workspace,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: this.env,
+        detached: true,
+      })
       // §11.5: "started" is a fact, not a hope — a launch that fails is a
       // fault naming its cause, never a fabricated exit. The same live
       // machine watched seven mute `exit null/null` records teach nothing.
@@ -143,8 +157,8 @@ export class HostComputer implements Computer {
     // nothing heard: the child outlived its machine as an orphan and a
     // later boot marked it `lost` while it was alive.
     const onAbort = (): void => {
-      child.kill("SIGTERM")
-      const escalate = setTimeout(() => child.kill("SIGKILL"), SHUTDOWN_GRACE_MS)
+      signalGroup(child, "SIGTERM")
+      const escalate = setTimeout(() => signalGroup(child, "SIGKILL"), SHUTDOWN_GRACE_MS)
       child.once("close", () => clearTimeout(escalate))
     }
     if (signal.aborted) onAbort()
@@ -165,6 +179,18 @@ export class HostComputer implements Computer {
     }
     this.benchCopies.delete(path)
     void unlink(path).catch(() => undefined)
+  }
+}
+
+/** The signal reaches the child's whole process group (it leads one —
+ * spawned detached); a group already gone falls back to the direct
+ * child so a stop never throws on a corpse. */
+const signalGroup = (child: ChildProcessByStdio<Writable, Readable, Readable>, sig: NodeJS.Signals): void => {
+  try {
+    if (child.pid === undefined) throw new Error("no pid")
+    process.kill(-child.pid, sig)
+  } catch {
+    child.kill(sig)
   }
 }
 
@@ -199,10 +225,25 @@ class HostProcess implements Process {
     await new Promise<void>((resolve) => this.child.stdin.end(resolve))
   }
 
-  /** One escalating stop: TERM on the first ask, KILL on the second. */
+  /** One escalating stop: TERM on the first ask, KILL on the second —
+   * delivered to the child's whole PROCESS GROUP (§11.3: the child
+   * leads it), or a sh-parented line would die alone and its children
+   * would escape as orphans holding their ports. */
   async stop(): Promise<void> {
-    this.child.kill(this.stopped ? "SIGKILL" : "SIGTERM")
+    signalGroup(this.child, this.stopped ? "SIGKILL" : "SIGTERM")
     this.stopped = true
+  }
+
+  /** §11.12: the group-liveness probe — signal 0 to the group the child
+   * led; members alive after the shell's own death are escapees. */
+  lingers(): boolean {
+    try {
+      if (this.child.pid === undefined) return false
+      process.kill(-this.child.pid, 0)
+      return true
+    } catch {
+      return false
+    }
   }
 
   events(_signal: AbortSignal): AsyncIterable<ProcessEvent> {

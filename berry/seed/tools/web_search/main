@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+// Search the live web. Input on stdin: one JSON document
+// {"query": "...", "k"?: n}. With SERPER_API_KEY in the environment the
+// query rides Serper; without it the keyless DuckDuckGo html door
+// answers. Prints ranked results — title, url, snippet — and names the
+// engine that answered: search returns addresses, web_fetch reads one.
+
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '—', ndash: '–', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' }
+
+const chunks = []
+for await (const chunk of process.stdin) chunks.push(chunk)
+let input
+try {
+  input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+} catch {
+  fail('input must be one JSON object')
+}
+const query = typeof input.query === 'string' ? input.query.trim() : ''
+if (query === '') fail('web_search needs "query" — what to find on the web')
+const k = Number.isSafeInteger(input.k) && input.k > 0 ? Math.min(input.k, 30) : 8
+
+const key = process.env.SERPER_API_KEY
+const { engine, results } = key === undefined || key === '' ? await duckduckgo(query, k) : await serper(query, k, key)
+if (results.length === 0) {
+  console.log(`no results — the web answered nothing findable under this query (engine: ${engine}); reword and ask again`)
+} else {
+  for (const [index, hit] of results.entries()) {
+    const lines = [`${index + 1}. ${hit.title}`]
+    if (hit.url !== '') lines.push(`   ${hit.url}`)
+    if (hit.snippet !== '') lines.push(`   ${hit.snippet}`)
+    console.log(lines.join('\n'))
+  }
+  console.log(`\n(engine: ${engine}; web_fetch a result's url to read the page)`)
+}
+
+async function serper(query, k, key) {
+  const answer = await reach('https://google.serper.dev/search', {
+    method: 'POST',
+    headers: { 'X-API-KEY': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q: query, num: k }),
+  })
+  const data = await answer.json().catch(() => ({}))
+  if (!answer.ok) {
+    fail(
+      `serper refused (${answer.status}${typeof data.message === 'string' ? `: ${data.message}` : ''}) — check SERPER_API_KEY; without the key web_search rides the keyless engine`,
+    )
+  }
+  const results = []
+  const box = data.answerBox
+  if (box !== undefined && typeof (box.answer ?? box.snippet) === 'string') {
+    results.push({ title: box.title ?? 'answer box', url: box.link ?? '', snippet: box.answer ?? box.snippet })
+  }
+  for (const hit of Array.isArray(data.organic) ? data.organic : []) {
+    if (typeof hit.link === 'string') results.push({ title: hit.title ?? hit.link, url: hit.link, snippet: hit.snippet ?? '' })
+  }
+  return { engine: 'serper', results: results.slice(0, k) }
+}
+
+async function duckduckgo(query, k) {
+  const answer = await reach('https://html.duckduckgo.com/html/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA },
+    body: new URLSearchParams({ q: query }).toString(),
+  })
+  if (!answer.ok) {
+    fail(
+      `duckduckgo refused (${answer.status}) — the keyless engine throttles bursts: wait a moment and retry, or export SERPER_API_KEY for the keyed road`,
+    )
+  }
+  const html = await answer.text()
+  const results = []
+  // One result block per outer div; ad blocks stay out.
+  for (const piece of html.split(/<div[^>]*class="result /).slice(1)) {
+    if (piece.includes('result--ad')) continue
+    const anchor = /<a\b([^>]*class="result__a"[^>]*)>([\s\S]*?)<\/a>/.exec(piece)
+    const href = anchor === null ? undefined : /href="([^"]*)"/.exec(anchor[1])?.[1]
+    if (anchor === null || href === undefined) continue
+    const snippet = /<a\b[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(piece)?.[1] ?? ''
+    results.push({ title: clean(anchor[2]), url: targetOf(decodeEntities(href)), snippet: clean(snippet) })
+    if (results.length >= k) break
+  }
+  // Zero PARSED is not zero FOUND: a challenge page reads as empty, and
+  // reporting it as "no results" would teach a false web.
+  if (results.length === 0 && !html.includes('no-results')) {
+    fail(
+      'duckduckgo answered a page this reader finds no results in — likely a bot check; retry shortly, or export SERPER_API_KEY for the keyed road',
+    )
+  }
+  return { engine: 'duckduckgo', results }
+}
+
+// DuckDuckGo routes results through /l/?uddg=<encoded target> — the
+// target is the address worth keeping.
+function targetOf(href) {
+  const full = href.startsWith('//') ? `https:${href}` : href
+  try {
+    const parsed = new URL(full, 'https://duckduckgo.com')
+    return parsed.searchParams.get('uddg') ?? parsed.href
+  } catch {
+    return full
+  }
+}
+
+function clean(markup) {
+  return decodeEntities(markup.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+}
+
+function decodeEntities(text) {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (whole, hex) => charOf(Number.parseInt(hex, 16), whole))
+    .replace(/&#(\d+);/g, (whole, code) => charOf(Number.parseInt(code, 10), whole))
+    .replace(/&([a-z]+);/gi, (whole, name) => ENTITIES[name.toLowerCase()] ?? whole)
+}
+
+function charOf(code, fallback) {
+  try {
+    return String.fromCodePoint(code)
+  } catch {
+    return fallback
+  }
+}
+
+async function reach(target, init) {
+  try {
+    return await fetch(target, { ...init, redirect: 'follow', signal: AbortSignal.timeout(30_000) })
+  } catch (error) {
+    const cause = error?.cause ?? error
+    const host = new URL(target).host
+    if (error?.name === 'TimeoutError' || cause?.name === 'TimeoutError') {
+      fail(`${host} answered nothing within 30s — the engine is slow or unreachable; ask again in a moment`)
+    }
+    if (cause?.code === 'ENOTFOUND' || cause?.code === 'EAI_AGAIN') {
+      fail(`the name ${host} resolves to no address — no network road from here, or DNS is down`)
+    }
+    if (cause?.code === 'ECONNREFUSED') fail(`${host} refused the connection`)
+    fail(`reaching ${host} failed (${cause?.message ?? cause})`)
+  }
+}
+
+function fail(message) {
+  process.stderr.write(message + '\n')
+  process.exit(1)
+}

@@ -34,8 +34,17 @@ const tok = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `$
  * the machine itself serves: input waiting in the queue. */
 export const activityLabel = (activity: Activity, queued = 0): string => {
   if (activity.busy) {
-    if (activity.phase === "retrying")
-      return `retrying · ${activity.fault?.code ?? "wire fault"} · next try in ${Math.max(1, Math.round((activity.retryDelayMs ?? 0) / 1000))}s`
+    if (activity.phase === "retrying") {
+      // §10.7: the CAUSE rides the label — a live operator stared at a
+      // bare "model_transport" for twenty-four minutes while the
+      // register held the provider's whole explanation.
+      const detail = activity.fault?.detail
+      const cause =
+        typeof detail === "object" && detail !== null && typeof (detail as { message?: unknown }).message === "string"
+          ? ` — ${((detail as { message: string }).message).slice(0, 110)}`
+          : ""
+      return `retrying · ${activity.fault?.code ?? "wire fault"}${cause} · next try in ${Math.max(1, Math.round((activity.retryDelayMs ?? 0) / 1000))}s`
+    }
     if (activity.phase === "reasoning") return `reasoning · ~${tok(activity.reasoningTokens)} tok`
     if (activity.phase === "tool")
       return activity.usage === null ? "running tools" : `running tools · ${tok(activity.usage.input)} in · ${tok(activity.usage.output)} out`

@@ -48,8 +48,14 @@ test("§11.1 branches sharing the launch call still mint distinct ProcessIds", (
   assert.notEqual(a, b)
 })
 
-test("§11.1 ProcessId parsing is strict", () => {
-  for (const bad of ["", "p1:head", "p2:head:sha256:" + "a".repeat(64), "p1::sha256:" + "a".repeat(64), "p1:head:sha256:xyz"]) {
+test("§11.1 ProcessId parsing is strict, and the tag is a domain word that cannot read as a counter", () => {
+  // `p1:` read as an ordinal on a live line — two different daemons both
+  // printed `p1:…` and the model concluded "processes dedup"; the tag is
+  // a word now, and the ordinal-looking shape is dead.
+  for (const bad of ["", "proc:head", "p1:head:sha256:" + "a".repeat(64), "proc::sha256:" + "a".repeat(64), "proc:head:sha256:xyz"]) {
     assert.throws(() => processIdFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "process_id_invalid")
   }
+  const minted = processIdFor(headNameFrom("main"), CODEC.blockId({ type: "message", payload: 2, provenance: { kind: "model", data: null }, parents: [] })) as string
+  assert.ok(minted.startsWith("proc:"), "the tag is a word")
+  assert.ok(!/^p\d/.test(minted), "no leading letter-digit pair to misread as process #N")
 })

@@ -141,6 +141,19 @@ test("§11.1-2 launch mints the ProcessId before the start; a duplicate faults",
   await assert.rejects(manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, []), (e: unknown) => isFault(e) && e.fault.code === "process_duplicate")
 })
 
+test("§10.9 the live registry states id AND face — the program itself tells live instances apart, never a hash tail", async () => {
+  // A live line spawned the same daemon twice, read two ids differing
+  // only in a hash tail as one ("processes dedup"), and left an orphan
+  // running; and a bare `#!/bin/sh` face would tell wrappers apart
+  // exactly as badly — the face reaches past the shebang.
+  const { computer, manager, call } = await rig()
+  const id = await manager.launch(main, call.id, { bytes: utf8.encode('#!/bin/sh\nexec playwright-mcp "$@"') }, ["--headless"])
+  assert.deepEqual(manager.liveFor(main), [{ process: id, face: '#!/bin/sh exec playwright-mcp "$@"' }])
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
+  for (let i = 0; i < 200 && manager.liveFor(main).length > 0; i += 1) await sleepMs(2)
+  assert.deepEqual(manager.liveFor(main), []) // the face leaves with the session
+})
+
 test("§11.9 each decoded unit commits its block and the enqueue atomically, FIFO in observed order", async () => {
   const { records, commits, computer, manager, call, woken, queue, until } = await rig({ bridge: true })
   const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
@@ -238,7 +251,7 @@ test("§11.16 a secret value is never a block: every frame kind passes the redac
   assert.equal(descriptor.payload["size"], utf8.encode(`key=${LIVE_MARK}`).byteLength) // the descriptor states the stored size
 })
 
-test("§11.1 the id becomes unavailable after its terminal record and never resolves again", async () => {
+test("§11.1 the id becomes unavailable after its terminal record and never resolves again — and the refusal answers from the register, never a bare dead end", async () => {
   const { computer, manager, call, queue, until } = await rig()
   const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [])
   assert.ok(manager.active(id) !== undefined)
@@ -247,7 +260,30 @@ test("§11.1 the id becomes unavailable after its terminal record and never reso
   computer.process.emit({ kind: "exit", code: 0, signal: null })
   await until(async () => (await queue()).length === 1)
   await until(async () => manager.active(id) === undefined)
-  await assert.rejects(manager.write(id, utf8.encode("x"), new AbortController().signal), (e: unknown) => isFault(e) && e.fault.code === "process_unknown")
+  // The live tape: a model stopped a bridge that had already exited and
+  // read back nothing but the id it had just typed — the fault now
+  // states the mend and the head's live register.
+  await assert.rejects(manager.write(id, utf8.encode("x"), new AbortController().signal), (e: unknown) => {
+    assert.ok(isFault(e) && e.fault.code === "process_unknown")
+    const detail = e.fault.detail as { live: unknown[]; mend: string }
+    assert.deepEqual(detail.live, []) // nothing lives — stated, not implied
+    assert.ok(detail.mend.includes("already ended"), "the dead id is explained")
+    return true
+  })
+  await assert.rejects(manager.stop(id), (e: unknown) => isFault(e) && e.fault.code === "process_unknown")
+})
+
+test("§11.1/§17 Priors 3 an unknown id's refusal lists the head's LIVE processes with their faces — the right target is in the fault", async () => {
+  const { computer, manager, call } = await rig()
+  const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!/bin/sh\nexec server") }, [])
+  const dead = processIdFor(main, (call.id.slice(0, -8) + "00000000") as BlockId)
+  await assert.rejects(manager.stop(dead), (e: unknown) => {
+    assert.ok(isFault(e) && e.fault.code === "process_unknown")
+    const detail = e.fault.detail as { live: readonly { process: string; face: string }[] }
+    assert.deepEqual(detail.live, [{ process: id, face: "#!/bin/sh exec server" }])
+    return true
+  })
+  computer.process.emit({ kind: "exit", code: 0, signal: null })
 })
 
 test("§11.4 a drain that ends without exit records lost", async () => {

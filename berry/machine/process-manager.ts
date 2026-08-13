@@ -79,7 +79,7 @@ export type BoundedUnit = Readonly<{
 }>
 
 export type BoundedExit =
-  | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
+  | Readonly<{ kind: "exit"; code: number | null; signal: string | null; lingering?: true }>
   | Readonly<{ kind: "lost" }>
 
 /**
@@ -105,6 +105,28 @@ export type BoundedRun = Readonly<{
  * the stdin and stop systools. */
 export const PROCESS_UNKNOWN = "process_unknown"
 
+/** §10.9: one live registry entry as every surface states it — the id
+ * and the program's own face. Two ids differing only in a hash tail are
+ * indistinguishable to a reader; the face (a `#!` program's first line,
+ * a binary's media type) is what tells LIVE processes apart. */
+export type LiveProcess = Readonly<{ process: ProcessId; face: string }>
+
+/** The face derives from the program itself, one way for every launch:
+ * decodable bytes show their first line — and past a bare shebang the
+ * first non-empty line after it, because `#!/bin/sh` alone tells two
+ * wrapper daemons apart exactly as badly as a hash tail; binaries show
+ * their declared type. */
+const faceOf = (program: Program): string => {
+  try {
+    const lines = new TextDecoder("utf-8", { fatal: true }).decode(program.bytes).split("\n")
+    const first = (lines[0] ?? "").trim()
+    const body = first.startsWith("#!") ? (lines.slice(1).find((line) => line.trim() !== "")?.trim() ?? "") : ""
+    return [first, body].filter((line) => line !== "").join(" ").slice(0, 80)
+  } catch {
+    return program.mediaType ?? "binary program"
+  }
+}
+
 /**
  * ProcessManager — the active ProcessId registry and process-record
  * admission (§20). Every launch shares one record shape, one blob-first
@@ -118,6 +140,9 @@ export const PROCESS_UNKNOWN = "process_unknown"
 export class ProcessManager {
   private readonly parts: ProcessManagerParts
   private readonly sessions = new Map<ProcessId, ProcessSession>()
+  /** §10.9: the face rides beside the session for the registry's whole
+   * life — set at open, gone with the session's cleanup. */
+  private readonly faces = new Map<ProcessId, string>()
   /** §11.13: only a persistent launch suspends and revives — a bounded
    * tool run's stdin is already consumed, so its shutdown death stays an
    * ordinary terminal. */
@@ -136,9 +161,13 @@ export class ProcessManager {
    * lookup feeds both laws — the §6.7 close refusal and the PROCESSES
    * context region (a live model spawned a second server onto its first
    * one's port and mended EADDRINUSE with a bash kill -9, because
-   * nothing showed it its own server was still alive). */
-  liveFor(head: HeadName): readonly ProcessId[] {
-    return [...this.sessions.keys()].filter((id) => decodeProcessId(id).head === head)
+   * nothing showed it its own server was still alive). Each entry
+   * carries the program's face: two live daemons of one program read as
+   * two instances, never as one id echoing. */
+  liveFor(head: HeadName): readonly LiveProcess[] {
+    return [...this.sessions.keys()]
+      .filter((id) => decodeProcessId(id).head === head)
+      .map((id) => ({ process: id, face: this.faces.get(id) ?? "" }))
   }
 
   /** §6.7: a Head owning an active persistent ProcessSession cannot
@@ -165,7 +194,7 @@ export class ProcessManager {
     const id = processIdFor(head, call)
     const process = await this.spawn(id, program, args, "bench") // §11.3: a spawned program is the model's, on the model's bench
     this.persistent.add(id)
-    const session = this.open(id, process, "line", (delivery) => this.deliver(head, call, id, delivery))
+    const session = this.open(id, process, "line", faceOf(program), (delivery) => this.deliver(head, call, id, delivery))
     const window = this.parts.launchWindowMs ?? 0
     if (window > 0) await session.terminalWithin(window)
     return id
@@ -179,6 +208,7 @@ export class ProcessManager {
     call: BlockId,
     program: Program,
     boundary?: LaunchBoundary,
+    face?: string,
   ): Promise<BoundedRun> {
     const id = processIdFor(head, call)
     const process = await this.spawn(id, program, [], "isolated") // §11.3: a tool body is the machine's hands
@@ -197,10 +227,24 @@ export class ProcessManager {
       const made = await this.recordFor(call, id, delivery, boundary)
       await this.parts.records.commit({ blocks: made.blocks, headChanges: [] })
       units.push({ part: made.part, ...(made.path === undefined ? {} : { path: made.path }), parents: made.blocks.map((b) => b.id) })
-      if (delivery.kind === "exit") resolveTerminal({ kind: "exit", code: delivery.code, signal: delivery.signal })
+      if (delivery.kind === "exit") {
+        // §11.12: the group-liveness fact rides the terminal — a shell
+        // that died leaving backgrounded children alive must not settle
+        // a silent ok over escapees.
+        resolveTerminal({
+          kind: "exit",
+          code: delivery.code,
+          signal: delivery.signal,
+          ...(process.lingers?.() === true ? { lingering: true } : {}),
+        })
+      }
       if (delivery.kind === "lost") resolveTerminal({ kind: "lost" })
     }
-    const session = this.open(id, process, boundary?.framing === undefined ? "line" : "file", (delivery) => {
+    // §10.9: every bounded run of one tool shares the tool body, so the
+    // body's face tells detached runs apart exactly as badly as a hash
+    // tail — a live line leaked three identical-faced pollers. The CALL
+    // is the telling face; the body only when the caller states none.
+    const session = this.open(id, process, boundary?.framing === undefined ? "line" : "file", (face ?? "").slice(0, 80) || faceOf(program), (delivery) => {
       const settled = sink(delivery)
       inFlight = settled.catch(() => undefined)
       return settled
@@ -224,8 +268,27 @@ export class ProcessManager {
 
   async write(id: ProcessId, bytes: Bytes, signal: AbortSignal): Promise<number> {
     const session = this.sessions.get(id)
-    if (session === undefined) throw fault(PROCESS_UNKNOWN, { process: id })
+    if (session === undefined) throw this.unknownProcess(id)
     return session.write(bytes, signal)
+  }
+
+  /** §17 Priors 3: the refusal answers from the machine's own knowledge
+   * — a dead id is not a dead end. A live model stopped a bridge that
+   * had already exited and read a bare `{process}` back; the register
+   * one lookup away knew everything worth saying. */
+  private unknownProcess(id: ProcessId): unknown {
+    const live = (() => {
+      try {
+        return this.liveFor(decodeProcessId(id).head)
+      } catch {
+        return []
+      }
+    })()
+    return fault(PROCESS_UNKNOWN, {
+      process: id,
+      live: live as unknown as JsonValue,
+      mend: "no LIVE process answers this id — it already ended (its exit record stands on the line) or never launched; `live` lists this head's running processes, the same register PROCESSES states each pass",
+    })
   }
 
   /** §15.6: the declared end — idempotent; a session already gone means
@@ -238,7 +301,7 @@ export class ProcessManager {
    * record and its delivery are durable — only `exit` proves termination. */
   async stop(id: ProcessId): Promise<SessionTerminal> {
     const session = this.sessions.get(id)
-    if (session === undefined) throw fault(PROCESS_UNKNOWN, { process: id })
+    if (session === undefined) throw this.unknownProcess(id)
     return session.stop(this.parts.graceMs ?? 2000)
   }
 
@@ -261,14 +324,16 @@ export class ProcessManager {
     return process
   }
 
-  private open(id: ProcessId, process: Process, kind: "line" | "file", sink: (delivery: SessionDelivery) => Promise<void>): ProcessSession {
+  private open(id: ProcessId, process: Process, kind: "line" | "file", face: string, sink: (delivery: SessionDelivery) => Promise<void>): ProcessSession {
     const session = new ProcessSession(id, process, this.parts.bridge?.(kind), sink)
     this.sessions.set(id, session)
+    this.faces.set(id, face)
     void session
       .drive()
       .catch(() => undefined)
       .finally(() => {
         this.sessions.delete(id)
+        this.faces.delete(id)
         this.persistent.delete(id)
       })
     return session

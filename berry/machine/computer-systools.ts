@@ -3,7 +3,7 @@ import { asFault, isFault } from "../core/fault.ts"
 import { processIdFrom } from "../core/names.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import { materializePipe, projectProgram } from "./projection.ts"
+import { materializePipe, projectSpawnProgram } from "./projection.ts"
 import type { MaterializeSource } from "./projection.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import { PROCESS_UNKNOWN } from "./process-manager.ts"
@@ -34,7 +34,9 @@ export const computerSystools = (
      * ack follows the §11.5 launch watch, so a launch death lands its
      * exit before this call settles. */
     [SYS_SPAWN]: async ({ call, message, ownHead, records }) => {
-      const program = await projectProgram(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
+      // §13.2: the spawn seat reads the command lane — ONE line IS a
+      // command; routing and natures keep the strict reader.
+      const program = await projectSpawnProgram(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)
       const process = await manager.launch(ownHead, call.id, program, args)
@@ -53,7 +55,21 @@ export const computerSystools = (
     [SYS_STDIN]: async ({ message, records, signal }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
-      const bytes = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
+      const materialized = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
+      // §15.6 `line: true`: the declared line terminator — a trailing \n
+      // inside a value is exactly the byte a stochastic emitter drops (a
+      // live model failed to land it three times in one dialogue and
+      // built theories about the machine stripping it); the declaration
+      // makes the frame's end deterministic instead of a spelling.
+      const bytes =
+        input["line"] === true && (materialized.length === 0 || materialized[materialized.length - 1] !== 0x0a)
+          ? (() => {
+              const framed = new Uint8Array(materialized.length + 1)
+              framed.set(materialized)
+              framed[materialized.length] = 0x0a
+              return framed
+            })()
+          : materialized
       try {
         const written = await manager.write(process, bytes, signal)
         if (written !== bytes.byteLength) {

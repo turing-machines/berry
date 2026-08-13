@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { FileBlobs } from "../adapters/storage/file-blobs.ts"
@@ -199,6 +199,7 @@ export const run = async (): Promise<void> => {
     manager,
     ...machineLimits,
     clock: hostClock, // §10.14: the brief states the host's civil time — the machine's one time sense
+    bench: resolve(join(dir, "workspace")), // §10.9: the bench root stated in every brief — the same resolved path the Computer operates in, so no model ever guesses it
     meter, // §10.20: usage reported per pass, the gauge in the brief, the gate at the scheduler
     log: hub.channel("machine.step"),
     schedulerLog: hub.channel("machine.scheduler"),

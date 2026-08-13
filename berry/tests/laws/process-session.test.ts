@@ -10,7 +10,7 @@ import { ProcessSession } from "../../machine/process-session.ts"
 import type { SessionDelivery } from "../../machine/process-session.ts"
 
 const utf8 = new TextEncoder()
-const id = processIdFrom(`p1:some-head:sha256:${"a".repeat(64)}`)
+const id = processIdFrom(`proc:some-head:sha256:${"a".repeat(64)}`)
 
 class FakeProcess implements Process {
   readonly written: Bytes[] = []

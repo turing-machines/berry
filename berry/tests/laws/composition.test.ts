@@ -289,7 +289,7 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   // the background line: an image's canonical id written as literal
   // content, and a static server 500ing every __dirname-relative asset
   assert.ok(machineMd.includes("graph:"), "the insertion pointer is taught at the bench seam")
-  assert.ok(machineMd.includes("land on the bench"), "a spawned program's own location IS the bench")
+  assert.ok(machineMd.includes("cwd-relative"), "bench files reach a program through its cwd — the seat law, taught where the model spawns")
   assert.ok(toolsMd.includes("the call keeps the address"), "insertion never retypes content into the record")
   // the Ctrl+C line: a running server was simply gone after a dev restart
   assert.ok(machineMd.includes("revives them at boot"), "a service survives the machine — suspend at shutdown, revive at boot")

@@ -8,7 +8,16 @@ let bytes
 try {
   bytes = await fs.readFile(file)
 } catch (error) {
-  if (error?.code === 'ENOENT') fail(`file does not exist${await nearestFiles(input.file)}; the workspace holds only files programs wrote — a tool or store entry is not a file: sys_load its key or block id`)
+  if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+    // §17 Priors 3: answer from what the machine knows — a path that
+    // EMBEDS a block id names graph content, and the mend is the exact
+    // gesture with the exact address (a live model invented
+    // `stdin:daemon?block=sha256:…` and burned a pass on the generic
+    // teaching before finding sys_load on its own).
+    const embedded = /sha256:[0-9a-f]{64}/.exec(input.file)?.[0]
+    if (embedded !== undefined) fail(`the path names a graph block, not a bench file — sys_load { "key": "${embedded}" } reads it directly`)
+    fail(`file does not exist${await nearestFiles(input.file)}; the workspace holds only files programs wrote — a tool or store entry is not a file: sys_load its key or block id`)
+  }
   fail(String(error?.message ?? error))
 }
 // A NUL byte in the head is not text: showing mojibake as content teaches
@@ -51,7 +60,7 @@ async function nearestFiles(missing) {
       if (visited++ >= 2000 || found.length >= 5) break
       const rel = dir === '' ? entry.name : `${dir}/${entry.name}`
       if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && entry.name !== '.git' && entry.name !== '.programs') queue.push(rel)
+        if (entry.name !== 'node_modules' && entry.name !== '.git' && entry.name !== '.programs' && entry.name !== '.run') queue.push(rel)
         continue
       }
       const name = entry.name.toLowerCase()
@@ -69,10 +78,10 @@ async function readInput() {
 
 function pathOf(file) {
   if (typeof file !== 'string' || file.length === 0) fail('file is required')
-  if (path.isAbsolute(file)) fail('file must be relative to the Computer workspace')
+  if (path.isAbsolute(file)) fail(`file must be relative to the Computer workspace — its root is ${process.cwd()}; the file tools work the bench, and a host file outside it is bash business: read or change it there`)
   const root = process.cwd()
   const target = path.resolve(root, file)
-  if (target !== root && !target.startsWith(root + path.sep)) fail('file escapes the Computer workspace')
+  if (target !== root && !target.startsWith(root + path.sep)) fail('file escapes the Computer workspace — the file tools work the bench; a host file outside it is bash business: read or change it there')
   return target
 }
 

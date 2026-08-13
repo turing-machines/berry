@@ -103,9 +103,9 @@ export type StandingPage = Readonly<{ block: string; roles: readonly StandingRol
 
 /** GET /processes — the head's LIVE processes (§10.9): the same one
  * registry lookup that feeds the PROCESSES region, so a page drawing
- * the machine sees what the model sees. Identities only; the launch
- * facts live in the record. */
-export type ProcessesPage = Readonly<{ head: string; processes: readonly string[] }>
+ * the machine sees what the model sees — each id with its program's
+ * face (§11.1); the launch facts live in the record. */
+export type ProcessesPage = Readonly<{ head: string; processes: readonly Readonly<{ process: string; face: string }>[] }>
 
 /** §10.7: the activity phases the register speaks. */
 export type ActivityPhase = "generating" | "reasoning" | "tool" | "retrying" | "idle"

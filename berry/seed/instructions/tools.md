@@ -93,7 +93,12 @@ A PROGRAM implementation (`#!` text, or a typed file block) runs in
 the Computer: the call's input
 arrives on stdin as one JSON document, stdin closes by itself, and
 only exit 0 succeeds — a non-zero exit returns its output as
-diagnostics in the same result. The descriptor declares how output
+diagnostics in the same result. The program executes from a sealed
+seat with the WORKSPACE as working directory: address bench files by
+cwd-relative paths, never from the program file's own location —
+`__dirname` points at the seat, not the bench. Answer, then EXIT: a
+live child or open handle holds the event loop past the answer, and a
+program still running at the call budget detaches into a process. The descriptor declares how output
 lands: `stream` and `mediaType` type raw bytes; `files: true` makes
 each JSON line `{"path", "mediaType"?, "text"|"base64"}` a named file
 and the result pairs every path with its block; `tree: true` gathers

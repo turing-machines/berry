@@ -2,9 +2,11 @@
 // One bash command as one tool call. Input on stdin: {"command": "..."}.
 // The command starts in the workspace directory; its own stdout and
 // stderr stream through verbatim as they happen — evidence, never
-// rewrapped — and its exit status is the exit. The command reads no
-// stdin: one-shot, never interactive. A command that outruns the tool
-// budget detaches into a process whose records keep arriving.
+// rewrapped — and this main relays the command's status as its own
+// exit: under the schema's exit-data lane the machine reports it as
+// part of the answer, never a tool fault. The command reads no stdin:
+// one-shot, never interactive. A command that outruns the tool budget
+// detaches into a process whose records keep arriving.
 import { spawn } from 'node:child_process'
 
 const chunks = []
@@ -19,7 +21,24 @@ const command = typeof input.command === 'string' ? input.command : ''
 if (command.trim() === '') fail('input must be { "command": "<bash command>" }')
 const child = spawn('bash', ['-c', command], { stdio: ['ignore', 'inherit', 'inherit'] })
 child.on('error', (error) => fail(String(error?.message ?? error)))
-child.on('close', (code, signal) => process.exit(code ?? (signal === null ? 0 : 1)))
+child.on('close', (code, signal) => {
+  if (signal !== null) {
+    // A murdered shell writes nothing, so this main is the one witness:
+    // state the death, then die the same death — the record keeps the
+    // signal, never a synthetic exit code.
+    process.stderr.write(
+      JSON.stringify({
+        error: `the shell was killed by ${signal} before finishing — commands after the kill never ran; a pkill/pgrep -f pattern matching this command's own text is the usual killer (anchor it, or use pkill -x)`,
+      }) + '\n',
+      () => {
+        process.kill(process.pid, signal)
+        setTimeout(() => process.exit(1), 200)
+      },
+    )
+    return
+  }
+  process.exit(code ?? 0)
+})
 
 function fail(message) {
   process.stderr.write(JSON.stringify({ error: message }) + '\n')

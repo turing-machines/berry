@@ -61,18 +61,29 @@ shows.
 
 ## Programs, processes, daemons: sys_spawn / sys_stdin / sys_stop
 
-`sys_spawn` is not a shell: the program rides in `value` — the `#!`
-text itself, a `sha256:…` id, or a standing key (a `tools/<name>` key
-spawns that tool's implementation raw — the process path, without the
-tool result contract) — and `args` become the program's own argv;
-`sh -c` does not exist here. For one command, call the `bash` tool;
+`sys_spawn` is not a shell session: the program rides in `value` — the
+`#!` text itself, ONE command line, a `sha256:…` id, or a standing key
+(a `tools/<name>` key spawns that tool's implementation raw — the
+process path, without the tool result contract) — and `args` become
+the program's own argv. A single line IS a command run by sh from
+the workspace: `node server.js --port 8765` spawns directly,
+operators (`&&`, `|`, `;`) and redirections work — no wrapper
+script, ever. For a one-shot bounded command, call the `bash` tool
+instead;
 for a one-shot script, the `#!` text in `value` executes exactly as
 sent. A file you wrote runs by its declared type — a `.js`, `.py` or
 `.sh` file needs no `#!`: name the block its `files` field pinned and
-spawn it. The result settles after a short launch watch: a program
+spawn it, or name the file in a command line. The result settles after a short launch watch: a program
 that dies at once lands its exit and output in the same view, a
 survivor keeps running and its later output and exit land as process
-records that wake you. A process may outlive the turn: that is how
+records that wake you. NEVER poll a live process: to wait, end the
+pass — the next record wakes you; a sleep loop in a call burns a pass
+per peek and sees nothing the wake would not bring. But a SILENT
+counterpart wakes nobody: before ending a pass to await a reply that
+may never come, arm a ticker — `sys_spawn` a sleep-then-print — so
+silence has a deadline; a head with no incoming record and no timer
+sleeps until the user speaks. A process may
+outlive the turn: that is how
 you build pollers, watchers, bridges, little servers. It outlives the
 machine too: a restart suspends live processes and revives them at
 boot — the successor runs the same program under a new id, the
@@ -80,14 +91,25 @@ revival record lands as your input, and PROCESSES shows the
 successor; only sys_stop and the program's own exit end a service for
 good.
 
-A spawned program executes from a content-addressed copy placed at
-the workspace root, which is also the working directory: relative
-paths and paths derived from the program's own file location both
-land on the bench, beside the files you wrote.
+A spawned program executes from a content-addressed copy in a sealed
+seat under the bench; the working directory is the bench root, and
+imports resolve against the bench's own node_modules. Address bench
+files by cwd-relative paths — a path derived from the program's own
+file location points at the seat, not the bench.
 
 `sys_stdin` writes into the pipe — `value`, the same ways — and
 `end: true` declares the LAST write: stdin closes after it, the
-program sees EOF and finishes on its own. A program that reads stdin
+program sees EOF and finishes on its own. The end is for feeding a
+program that reads to EOF; a counterpart you are still questioning
+keeps its pipe open — a closed pipe answers only what it already
+read, then dies (a live server exited on the EOF before the third
+question). The pipe carries exactly
+your bytes: a line-reading program acts only on completed lines, and
+an unterminated last line sits unread in its buffer — no answer will
+come for it. Declare `line: true` on the write and the machine
+terminates the frame itself (appends the newline your value lacks) —
+the reliable way to speak line protocols, because a trailing newline
+inside a value is the easiest byte to drop. A program that reads stdin
 to the end NEEDS the end on the last write — without it, it waits
 forever. `sys_stop` is the one shutdown: closes stdin, waits,
 escalates, and answers only from the recorded exit.
@@ -98,7 +120,13 @@ The workspace is your scratch bench; the graph is the truth — and the
 seam between them is CROSSED, never retyped. What you write with
 `write_file`/`edit_file` is ALREADY in the graph: every result's
 `files` field pairs the path with the block its bytes stand at, so
-delivering that content is naming that block. A path is the bench's
+delivering that content is naming that block. Ids are the machine's
+own domain-separated hashes: identical bytes always land the
+identical id, and no host `sha256sum` ever equals one — comparing
+them proves nothing (a live line built a whole false cache theory on
+that comparison). A hash PINS the bytes it named: after an edit, the
+current body is the id the LATEST write or pin acked — a hash pasted
+from an earlier pass relaunches yesterday's body. A path is the bench's
 name, never the machine's: the machine resolves no paths, so a path
 string in a `value` parameter mints as one line of literal content — a
 head spawned on it stands on a filename instead of the prompt the file

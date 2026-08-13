@@ -31,15 +31,27 @@ export type DecodedPass = Readonly<{
 
 /**
  * A model may stream a call's input as fragments; assembly joins them and
- * reads the JSON. Input that never parses stays the raw string — the call
- * commits decodable, and admission refuses it with a fault that teaches
- * (§14.6, §17 Priors 3) instead of the whole pass dying.
+ * reads the JSON. A string husk holding exactly one JSON object IS that
+ * object (§17 Priors 2): a call's input contract always demands an
+ * object, so the double-encoded arguments a constrained emitter produces
+ * have one lawful reading — a live model stringified a whole bash input
+ * (47 KB of it) and the raw husk rode to the program, which refused with
+ * its own fault after the spawn was already burned. Input that never
+ * parses stays the raw string — the call commits decodable, and the
+ * refusal teaches (§14.6, §17 Priors 3) instead of the whole pass dying.
  */
 const assembleInput = (fragments: readonly string[]): JsonValue => {
   const text = fragments.join("")
   if (text.trim().length === 0) return {}
   try {
-    return JSON.parse(text) as JsonValue
+    const parsed = JSON.parse(text) as JsonValue
+    if (typeof parsed !== "string") return parsed
+    try {
+      const inner = JSON.parse(parsed) as JsonValue
+      return typeof inner === "object" && inner !== null && !Array.isArray(inner) ? inner : parsed
+    } catch {
+      return parsed
+    }
   } catch {
     return text
   }

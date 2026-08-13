@@ -73,11 +73,14 @@ export const isSystoolName = (name: ToolName): boolean => name.startsWith(SYSTOO
  * HeadName and `tool_call` BlockId — unique, never reused, decodable
  * without a store scan, distinguishing the owning Head even when
  * branches share the launch call. No address, no authority, no portable
- * identity.
+ * identity. The tag is a domain WORD: the old `p1` read as an ordinal —
+ * a live model saw two different daemons both print `p1:…`, concluded
+ * "processes dedup", and left an orphan running — so no part of the id
+ * may look like a counter.
  */
-const PROCESS_TAG = "p1"
-const PROCESS_ID = /^p1:([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*):(sha256:[0-9a-f]{64})$/
-const PROCESS_ID_SHAPE = "p1:<head name>:<launch call block id>"
+const PROCESS_TAG = "proc"
+const PROCESS_ID = /^proc:([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*):(sha256:[0-9a-f]{64})$/
+const PROCESS_ID_SHAPE = "proc:<head name>:<launch call block id>"
 
 export const processIdFor = (head: HeadName, call: BlockId): ProcessId =>
   `${PROCESS_TAG}:${head}:${call}` as ProcessId

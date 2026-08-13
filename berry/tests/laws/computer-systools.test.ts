@@ -24,6 +24,7 @@ import { computerSystools } from "../../machine/computer-systools.ts"
 import { ProcessManager } from "../../machine/process-manager.ts"
 
 const utf8 = new TextEncoder()
+const utf8Decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 const provenance = { kind: "machine", data: null }
 const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
@@ -280,6 +281,28 @@ test("§11.9/§15.6 launched output lands as process records; sys_stdin writes t
   assert.deepEqual(fake.written[0], CODEC.bytes(value))
 })
 
+test("§15.6 line: true is the declared frame terminator — the machine appends the newline a value lacks, never doubles one it has", async () => {
+  // The live tape: a model failed to land a trailing \n inside its
+  // value three times in one dialogue — the invisible byte a stochastic
+  // emitter drops — and built theories about the machine stripping it.
+  const r = await rig()
+  const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
+  await r.commitBlocks(program)
+  await r.runPass([call(0, "sys_spawn", { value: program.id }), end])
+  const pid = (await r.lastResult()).extension["process"] as string
+  const fake = r.computer.processes[0]
+  assert.ok(fake !== undefined)
+  const bare = msg({ role: "user", parts: [{ kind: "text", text: '{"id":1}' }] })
+  const framed = msg({ role: "user", parts: [{ kind: "text", text: '{"id":2}\n' }] })
+  await r.commitBlocks(bare, framed)
+  await r.runPass([call(0, "sys_stdin", { process: pid, value: bare.id, line: true }), end])
+  assert.equal((await r.lastResult()).extension["written"], 9) // 8 chars + the appended terminator
+  assert.equal(utf8Decode(fake.written.at(-1) as Uint8Array), '{"id":1}\n')
+  await r.runPass([call(0, "sys_stdin", { process: pid, value: framed.id, line: true }), end])
+  assert.equal((await r.lastResult()).extension["written"], 9) // already terminated — nothing doubled
+  assert.equal(utf8Decode(fake.written.at(-1) as Uint8Array), '{"id":2}\n')
+})
+
 test("§15.6 an unknown process faults plainly — nothing crossed the boundary", async () => {
   const r = await rig()
   const ghost = processIdFor(main, msg({ role: "user", parts: [{ kind: "text", text: "x" }] }).id)
@@ -392,6 +415,7 @@ test("§10.9 a live process stands in the PROCESSES region and leaves with its e
   await r.runPass([{ kind: "text", delta: "watching" }, end])
   const during = JSON.stringify(r.model.contexts.at(-1)?.system ?? [])
   assert.ok(during.includes("PROCESSES") && during.includes(`${pid} — LIVE`), "the live process is stated where the model looks")
+  assert.ok(during.includes("#!/bin/sh cat"), "the program's face rides beside the id — instances tell apart by what they run")
   r.computer.processes[0]?.emit({ kind: "exit", code: 0, signal: null })
   await r.until(async () =>
     r.commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")),

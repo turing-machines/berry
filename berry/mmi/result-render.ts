@@ -157,16 +157,45 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
   }
   if (block.type === PROCESS_TYPE) {
     const record = decodeProcessRecord(block.payload)
+    // §10.9 at the frame: WHICH process speaks — derived from the
+    // launch call the frame's first parent pins (§5.7), never a
+    // registry. A live model watched a bare `exit 0` land minutes
+    // after arming a ticker AND detaching an installer, and attributed
+    // the exit to the installer: the silent corpse wore no name.
+    const from = processFace(read, block)
+    const named = from === undefined ? {} : { from }
     if (record.event === "stdout" || record.event === "stderr") {
       const part = record.part.kind === "block" ? { kind: "block", ...compactReference(read, record.part.block) } : (record.part as unknown as JsonValue)
-      return { block: id, nature, part, ...(record.path === undefined ? {} : { path: record.path }) } // §11.7: the unit's own name travels with it
+      return { block: id, nature, ...named, part, ...(record.path === undefined ? {} : { path: record.path }) } // §11.7: the unit's own name travels with it
     }
     if (record.event === "exit") {
-      return { block: id, nature, code: record.code, signal: record.signal }
+      return { block: id, nature, ...named, code: record.code, signal: record.signal }
     }
-    return { block: id, nature }
+    return { block: id, nature, ...named }
   }
   return { block: id, nature }
+}
+
+/** §10.9/§5.7: the frame's face — tool name and the call's own gist,
+ * read from the launch call standing as the frame's first parent. */
+const processFace = (read: BlockReader, block: Block): string | undefined => {
+  const launch = block.parents[0] === undefined ? undefined : read(block.parents[0])
+  if (launch === undefined || launch.type !== MESSAGE_TYPE) return undefined
+  try {
+    const message = decodeMessage(launch.payload)
+    if (message.role !== "tool_call") return undefined
+    const input = message.input
+    const gist = isJsonObject(input)
+      ? typeof input["command"] === "string"
+        ? input["command"]
+        : typeof input["value"] === "string"
+          ? input["value"]
+          : JSON.stringify(input)
+      : JSON.stringify(input ?? {})
+    return `${message.tool as string} ${(gist.split("\n")[0] ?? "").slice(0, 100)}`
+  } catch {
+    return undefined
+  }
 }
 
 /** §10.2: stored parts carry pins only — the projected parts replace
@@ -334,6 +363,39 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
   return value
 }
 
+/** §15.6/§15.9: the pipe carries exactly the materialized bytes —
+ * nothing appended — so a text or JSON write whose tail is not a
+ * newline leaves the receiver's last line OPEN, and a line-reading
+ * program acts only on completed lines. The fact derives from the
+ * call's own pin at projection, so already-written records heal by
+ * reading: a live model sent three newline-separated JSON-RPC
+ * documents, the last unterminated, then waited passes for an answer
+ * the counterpart could never have parsed — and a later empty write
+ * (0 bytes) flushed nothing. `end: true` is EOF: it completes every
+ * frame, so nothing stays open to state. */
+const stdinFraming = (read: BlockReader, pin: BlockId, input: JsonValue, written: number): string | undefined => {
+  // §15.6: the closed pipe says itself — a live model sent a three-
+  // document handshake with end: true, and the counterpart answered the
+  // first document then exited on the EOF before the third; the daemon
+  // burned for a fact nothing had stated.
+  if (isJsonObject(input) && input["end"] === true) {
+    return "stdin is CLOSED — the program saw EOF after this write: it may still answer what it already read, then it finishes; nothing more can be asked on this pipe (a dialogue you will continue keeps end off its writes)"
+  }
+  // §15.6 line: true — the machine itself terminated the frame; there is
+  // no open tail to state.
+  if (isJsonObject(input) && input["line"] === true) return undefined
+  if (written === 0) return 'wrote 0 bytes — an empty value enters nothing; a lone "\\n" completes an open line (or set line: true on the write), end: true closes the pipe'
+  const block = read(pin)
+  if (block === undefined || block.type !== MESSAGE_TYPE) return undefined
+  const message = decodeMessage(block.payload)
+  if (message.role === "tool_call" || message.role === "tool_result") return undefined
+  const part = message.parts.length === 1 ? message.parts[0] : undefined
+  if (part === undefined) return undefined
+  if (part.kind === "text" && part.text.endsWith("\n")) return undefined
+  if (part.kind !== "text" && part.kind !== "json") return undefined
+  return 'the written bytes do not end in a newline — a line-reading program acts only on completed lines, and your NEXT write will EXTEND this same open line; send "\\n" to complete it before writing anything else, or set line: true on the write and the machine terminates the frame itself'
+}
+
 /**
  * §15.9/§17.6: the provider-facing result value — the stored fields
  * verbatim with every named block enriched: ack fields gain the target's
@@ -358,8 +420,20 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
       // ending gesture. A live machine read a bare `process` ack, believed
       // the output lived at that handle, and hunted it with
       // `block://<process-id>` reads; the invisible state says itself now.
+      // A DETACHED tool call states its cause too: a live model read bare
+      // `detached: true`, concluded "the machine treats every program as
+      // a process", and only its own guesswork found the real mend — the
+      // tool's child held the event loop past the answer.
+      // The waiting gesture rides both arms: a live model read "records
+      // keep arriving", then burned seven passes sleep-polling for an
+      // exit that would have woken it by itself.
+      // A silent counterpart wakes nobody: a live model ended its pass
+      // to wait — correctly — over a pipe its earlier write had
+      // poisoned, and the head slept until the user spoke.
       enriched["delivery"] =
-        "the success is the launch alone; records keep arriving on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result"
+        enriched["detached"] === true
+          ? "the call budget elapsed with the program still running, so it detached into this process — records keep arriving as queued input in later passes, sys_stop ends it; a request/reply tool answers and EXITS: a live child or open handle holds the event loop past the answer. To wait, END THE PASS — the next record wakes you; sleeping or polling in a call burns passes. A SILENT counterpart wakes nobody: awaiting a reply that may not come, arm a ticker first (sys_spawn a sleep-then-print) so silence has a deadline"
+          : "the success is the launch alone; records keep arriving on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result. To wait, END THE PASS — the next record wakes you; sleeping or polling in a call burns passes. A SILENT counterpart wakes nobody: awaiting a reply that may not come, arm a ticker first (sys_spawn a sleep-then-print) so silence has a deadline"
     }
     // §14.6/§17.6: the ONE road for an ack nature the success value
     // itself cannot carry — derived from the invoking call's pin at
@@ -371,7 +445,11 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
     if (decoded?.role === "tool_call" && decoded.targets !== null) {
       const pin = decoded.targets["block"]
       if (pin !== undefined) {
-        if (typeof enriched["written"] === "number") enriched["source"] = compactReference(read, pin)
+        if (typeof enriched["written"] === "number") {
+          enriched["source"] = compactReference(read, pin)
+          const framing = stdinFraming(read, pin, decoded.input, enriched["written"])
+          if (framing !== undefined) enriched["framing"] = framing
+        }
         if (typeof enriched["head"] === "string") enriched["entry"] = compactReference(read, pin)
       }
     }

@@ -10,10 +10,24 @@ import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
+import { decodeMessage } from "../core/message.ts"
 import { materializePipe, projectProgram } from "./projection.ts"
 import type { MaterializeSource } from "./projection.ts"
 import { mintTree } from "../core/tree.ts"
 import type { ProcessManager, BoundedExit, BoundedUnit, LaunchBoundary } from "./process-manager.ts"
+
+/** §10.9: the call's own gist — tool name and clipped input — as the
+ * process face; a run that cannot read its call states nothing and the
+ * registry falls back to the program's face. */
+const callFace = (call: Block): string => {
+  try {
+    const message = decodeMessage(call.payload)
+    if (message.role !== "tool_call") return ""
+    return `${message.tool} ${JSON.stringify(message.input ?? {})}`
+  } catch {
+    return ""
+  }
+}
 
 export type ComputerToolDeps = Readonly<{
   manager: ProcessManager
@@ -65,12 +79,26 @@ export type Framed =
   | Readonly<{ kind: "files"; files: Readonly<{ [path: string]: BlockId }> }>
   | Readonly<{ kind: "tree"; manifest: Block }>
 
+/** §14.13: the one exit-fact shape — the same form whether it rides an
+ * ok extension (a supervising tool's `exit: "data"` lane) or a fault
+ * detail (a tool's own refusal); `output` states a silent run's
+ * silence, `lingering` states the escapees a dead shell left behind. */
+export type ExitFact = Readonly<{ code: number | null; signal: string | null; output?: string; lingering?: string }>
+
+/** §11.12: the statement over a shell's surviving group — a silent ok
+ * over escapees taught a live line to lose daemon after daemon. */
+const LINGER_NOTE =
+  "the command exited but processes it backgrounded STILL RUN in its group — invisible orphans: they write no records, appear in no register, and nothing stops them but host tools; a process meant to LIVE is sys_spawn's business (its command line alone suffices)"
+
 /** The illegal shapes have no representation: `ok` carries no fault and a
  * detach always names its process (§11.12); every non-ok carries its
  * fault (§14.9) — so a failed, cancelled or detached call can only keep
  * the loose parts (§11.11). */
 export type ComputerToolOutcome =
-  | (Collected & PayloadFact & InsertionFact & Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }>; framed?: Framed }>)
+  | (Collected &
+      PayloadFact &
+      InsertionFact &
+      Readonly<{ status: "ok"; detached?: Readonly<{ process: ProcessId }>; framed?: Framed; exit?: ExitFact }>)
   | (Collected & Readonly<{ status: "fault" | "cancelled" | "indeterminate"; fault: Fault }>)
 
 /** §11.7: the launch boundary read charitably from the descriptor —
@@ -78,6 +106,17 @@ export type ComputerToolOutcome =
  * `mediaTypeFrom` names the call-input field whose string value supplies
  * it, `files`/`tree` declare file framing (`tree` subsumes `files` when
  * both stand); anything else defaults, never guessed from content. */
+/** §14.13: the exit lane read from the descriptor — `exit: "data"`
+ * declares the tool SUPERVISES a foreign program, so the recorded exit
+ * is part of the ANSWER (a probe's non-zero status is the answer "no"),
+ * the same reading the persistent path always gave exit records; the
+ * call faults only when the tool itself cannot run. Without the
+ * declaration the exit IS the verdict — a tool's own refusal. A live
+ * shell probe (`ls <missing> 2>/dev/null`, exit 2) wore a red
+ * process_exit fault the operator read as a broken tool: one event,
+ * two faces, depending on nothing but the budget clock. */
+const exitIsData = (descriptor: JsonValue): boolean => isJsonObject(descriptor) && descriptor["exit"] === "data"
+
 const readBoundary = (descriptor: JsonValue, input: JsonValue): LaunchBoundary => {
   const declared = isJsonObject(descriptor) ? descriptor : {}
   const stream = declared["stream"] === "stderr" ? "stderr" : "stdout"
@@ -275,7 +314,9 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
     // §14.13: pointers materialize BEFORE the launch — a bad address
     // faults the call with no process ever spawned.
     stdin = await composeStdin(deps.input, deps.descriptor, deps.pointer, source)
-    run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, boundary)
+    // §10.9: the process face is the CALL — tool name and input gist —
+    // because every run of one tool shares the same body text.
+    run = await deps.manager.launchBounded(deps.ownHead, deps.call.id, program, boundary, callFace(deps.call))
   } catch (error) {
     return { status: "fault", parts: [], parents: [], fault: asFault(error, "exec_failed") }
   }
@@ -337,8 +378,22 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       fault: { code: "process_lost", detail: { process: run.id, mend: "no exit was observed; treat the effect as unknown" } },
     }
   }
-  if (verdict.exit.code === 0 && verdict.exit.signal === null) {
-    if (boundary.framing === undefined) return { status: "ok", parts, parents, ...carried, ...inserted }
+  const clean = verdict.exit.code === 0 && verdict.exit.signal === null
+  if (clean || exitIsData(deps.descriptor)) {
+    // §14.13: under the exit-data lane the status ALWAYS rides the ok —
+    // one shape, never absence-guessing; an unclean silent run states
+    // its silence here exactly as the fault detail does below.
+    const exit: Readonly<{ exit?: ExitFact }> = exitIsData(deps.descriptor)
+      ? {
+          exit: {
+            code: verdict.exit.code,
+            signal: verdict.exit.signal,
+            ...(clean || parts.length > 0 ? {} : { output: "the run emitted nothing before this exit — the status is its only word" }),
+            ...(verdict.exit.lingering === true ? { lingering: LINGER_NOTE } : {}),
+          },
+        }
+      : {}
+    if (boundary.framing === undefined) return { status: "ok", parts, parents, ...exit, ...carried, ...inserted }
     // §11.7/§11.11: the later unit wins its path — a program may rewrite
     // a file — while first appearance keeps the order and the record
     // keeps every frame.
@@ -347,7 +402,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       if (unit.path !== undefined && unit.part !== undefined) files.set(unit.path, unit.part)
     }
     if (boundary.framing === "files") {
-      return { status: "ok", parts, parents, framed: { kind: "files", files: Object.fromEntries(files) }, ...carried, ...inserted }
+      return { status: "ok", parts, parents, framed: { kind: "files", files: Object.fromEntries(files) }, ...exit, ...carried, ...inserted }
     }
     // §11.10-11: a directory is one address, never N loose parts — the
     // manifest is the one file reference; non-file units (a stderr line,
@@ -362,6 +417,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       parts: [...diagnostics, { kind: "block", block: manifest.id }],
       parents: [...parents, manifest.id],
       framed: { kind: "tree", manifest },
+      ...exit,
       ...carried,
       ...inserted,
     }
@@ -370,15 +426,27 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
     status: "fault",
     parts,
     parents,
-    // §14.13/§14.10: the program judged the payload and refused — the
-    // measure of what it received rides the fault's detail, because the
-    // failed-result shape is closed and the refusal is exactly where the
-    // sender must read the cost of its root.
+    // §14.13/§14.10: the tool itself refused — the measure of what it
+    // received rides the fault's detail, because the failed-result
+    // shape is closed and the refusal is exactly where the sender must
+    // read the cost of its root. A silent refusal states its silence,
+    // the same fact shape the exit-data lane rides on ok. And the
+    // INPUT ROAD is stated: a live client read argv for its input,
+    // tested itself through bash argv, then refused its own tool call
+    // with "missing tool in input" — and the model burned three passes
+    // discovering what the machine always knew about its own delivery.
     fault: {
       code: "process_exit",
       detail: {
         code: verdict.exit.code,
         signal: verdict.exit.signal,
+        input: `${stdin.bytes.byteLength} bytes on stdin — ${
+          readPayloadDeclaration(deps.descriptor) !== undefined
+            ? "the input document on the FIRST line, the declared payload's raw bytes after"
+            : "one canonical JSON document"
+        }, then EOF; argv and env carry no call input`,
+        ...(parts.length === 0 ? { output: "the run emitted nothing before this exit — the status is its only word" } : {}),
+        ...(verdict.exit.lingering === true ? { lingering: LINGER_NOTE } : {}),
         ...(stdin.closure === undefined ? {} : { payload: { closure: { ...stdin.closure } } }),
         ...(Object.keys(stdin.materialized).length === 0 ? {} : { materialized: { ...stdin.materialized } }),
       },

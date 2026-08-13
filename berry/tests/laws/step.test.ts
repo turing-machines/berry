@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
@@ -1183,8 +1183,76 @@ test("§10.14/§9.5 the window gauge rides the brief, measured by the window's o
   await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   assert.ok(seen !== undefined)
-  // root + the prepared delivery, 10 each — the gauge states the fold's own sum
-  assert.ok(seen.brief.includes("Window: 20 of 1000 units (2%)."), seen.brief)
+  // §9.5/§10.5: the gauge states the PROJECTED sum — the same derivation
+  // the wire carries, never the stored payload or a supplied fiction (a
+  // stored result of compact pins once measured kilobytes and shipped
+  // 3.3 MB past a 400k wall) — so the two messages price as their
+  // projected JSON, not as the constant 10.
+  const gauge = /Window: (\d+) of 1000 units \((\d+)%\)\./.exec(seen.brief)
+  assert.ok(gauge !== null, seen.brief)
+  const size = Number(gauge?.[1])
+  assert.ok(size > 20 && size < 1000, `projected pricing, not the supplied constant: ${size}`)
+})
+
+test("§9.5/§10.5 reference expansion pays the wall: a result of compact pins prices as its PROJECTED text, never its stored payload", async () => {
+  // The live trap exactly: a bash result held hundreds of small
+  // line-buffered inline frames — kilobytes of stored pins, megabytes of
+  // projected text — rode past a 400k wall into a deterministic provider
+  // refusal that retried for twenty-four minutes.
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const call = msg({ role: "tool_call", tool: "bash", input: { command: "cat big" }, targets: {} }, [root.id])
+  const frames = Array.from({ length: 40 }, (_, i) =>
+    Block.create({
+      type: PROCESS_TYPE,
+      payload: {
+        process: `proc:main:${call.id}`,
+        event: "stdout",
+        part: { kind: "text", text: `line ${i}: ${"x".repeat(400)}` },
+      },
+      provenance: { kind: "process", data: null },
+      parents: [call.id],
+    }),
+  )
+  const result = msg(
+    { role: "tool_result", call: call.id, status: "ok", parts: frames.map((f) => ({ kind: "block", block: f.id })) },
+    [call.id, ...frames.map((f) => f.id)],
+  )
+  const state = (await records.snapshot()).head(main)
+  assert.ok(state !== undefined)
+  await records.commit({ blocks: [call, ...frames, result], headChanges: [new Head(state).advance(result.id, 0)] })
+  let seen: ModelContext | undefined
+  const spy: Model = {
+    generate: (_config, context) => {
+      seen = context
+      return (async function* () {
+        yield text("noted")
+        yield end
+      })()
+    },
+  }
+  const step = new Step({
+    records,
+    blobs,
+    model: spy,
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    budget: { max: 400_000, sizeOf: (b) => JSON.stringify(b.payload).length, unit: "chars" },
+  })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "and now?" }] })
+  const after = (await records.snapshot()).head(main)
+  assert.ok(after !== undefined)
+  await records.commit({ blocks: [input], headChanges: [new Head(after).enqueue([input.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.ok(seen !== undefined)
+  const gauge = /Window: (\d+) of 400000 chars/.exec(seen.brief)
+  assert.ok(gauge !== null, seen.brief)
+  // 40 frames × ~430 chars of projected text — the stored result payload
+  // alone is ~3KB of pins; the projected price must carry the expansion
+  assert.ok(Number(gauge?.[1]) > 16_000, `the gauge prices the expansion: ${gauge?.[1]}`)
 })
 
 test("§9.5 the wall follows the resolved model: a declared context length tightens the gauge's max through composition's conversion", async () => {
@@ -1218,5 +1286,7 @@ test("§9.5 the wall follows the resolved model: a declared context length tight
   await records.commit({ blocks: [input], headChanges: [new Head(state).enqueue([input.id])] })
   assert.equal((await step.run(main)).kind, "settled")
   assert.ok(seen !== undefined)
-  assert.ok(seen.brief.includes("Window: 20 of 60 units (33%)."), seen.brief)
+  // §9.5: the declared 20 tokens × 3 still tighten the MAX through
+  // composition's conversion; the size itself is the projected sum.
+  assert.ok(/Window: \d+ of 60 units \(\d+%\)\./.test(seen.brief), seen.brief)
 })

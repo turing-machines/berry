@@ -1,5 +1,5 @@
 {
-  "description": "Run one bash command in the Computer workspace. The command STARTS in the workspace directory — the same place the file tools' relative paths resolve against — so a file written as notes/plan.md stands here as ./notes/plan.md: address workspace files by those same relative names, never by a guessed absolute path. stdout and stderr stream back as they happen; a non-zero exit fails the call with the same output as diagnostics. The command reads no stdin — one-shot, never interactive; a command that outruns the budget detaches into a process whose records keep arriving. The machine's own doors answer at $BERRY_URL — never a guessed port.",
+  "description": "Run one bash command in the Computer workspace. The command STARTS in the workspace directory — the same place the file tools' relative paths resolve against — so a file written as notes/plan.md stands here as ./notes/plan.md: address workspace files by those same relative names, never by a guessed absolute path. stdout and stderr stream back as they happen, and the command's exit status rides the result as DATA (exit: {code, signal}) — never a tool fault: for a probe (ls of a missing file, grep without a match, a false && chain) a non-zero exit IS the answer 'no', and 2>/dev/null discards the very diagnostics the result would carry; the call itself faults only when the tool cannot run at all. The command reads no stdin — one-shot, never interactive; a command that outruns the budget detaches into a process whose records keep arriving. A child backgrounded with & ESCAPES the machine: no records, no PROCESSES entry, no sys_stop — an invisible orphan you can only hunt with host tools (a stdin-reading child also dies at once on its closed stdin). A process meant to LIVE is sys_spawn's business. And pgrep/pkill -f see THIS command's own text: a pattern contained in your own command line finds — or kills — the call itself (the result then names the signal that killed the shell mid-command); anchor the pattern or use pkill -x. The machine's own doors answer at $BERRY_URL — never a guessed port.",
   "input": {
     "type": "object",
     "properties": {
@@ -9,5 +9,6 @@
       }
     },
     "required": ["command"]
-  }
+  },
+  "exit": "data"
 }

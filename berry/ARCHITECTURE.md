@@ -690,7 +690,13 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    ceiling is the lesser of the two, the same one measure cuts, fills
    the §10.14 gauge and prices every §10.5 text materialization from
    the window's leftover pool, and a silent adapter or absent
-   conversion leaves the fallback standing. Never a Core branch on
+   conversion leaves the fallback standing. The measure prices the
+   PROJECTION the wire will carry, never the stored payload: a stored
+   result holds compact part pins while projection expands each pin to
+   its full inline text — a live bash result of hundreds of small
+   line-buffered frames measured kilobytes of pins, shipped 3.3 MB
+   past a 400k wall, and the provider's deterministic refusal retried
+   for twenty-four minutes. Never a Core branch on
    model brand.
 6. Window never splits a tool exchange: a size boundary that would
     show a result without its call moves back to the call; an explicit
@@ -860,7 +866,13 @@ are not one shared execution abstraction.
    processes, the same invisible-state law: a live model spawned a
    second server onto its first one's port and mended EADDRINUSE with
    a bash kill -9, because nothing showed it its own server was still
-   alive while sys_stop stood one gesture away — then the SPAWNED
+   alive while sys_stop stood one gesture away; each entry states the
+   program's FACE beside the id (a `#!` program's first line, a
+   binary's media type — §11.1), because two ids differing only in a
+   hash tail read as one to a model: a live line spawned the same
+   daemon twice, concluded "processes dedup" off the ids alone, and
+   left an orphan running — two same-face lines say "two instances"
+   by themselves — then the SPAWNED
    region — the head's own LIVE spawned heads: every open head whose
    standing `prefix/head` note names this one as spawner (§13.3), in
    canonical name order, each line stating the declared lifecycle,
@@ -905,7 +917,21 @@ are not one shared execution abstraction.
     carries its own bill. Reasoning stays transient —
     never a block, never screen text; its volume is the one fact that
     tells deep work from a dead connection, so it must arrive where
-    the user looks.
+    the user looks. The stream fold reads reasoning under BOTH string
+    spellings (`reasoning`, `reasoning_content`) as one channel, and
+    CONSUMES the structured `reasoning_details` channel for the carry
+    — the continuation hands back exactly what the provider streamed
+    (the assistant message returns {content, tool_calls,
+    reasoning_details}), the heartbeat riding the structured text only
+    when no string spelling flows, so the tick never double-counts.
+    The fold captures the terminal finish reason (a completed pass and
+    a provider-cut one must never look alike) and COUNTS every
+    unconsumed delta field by name, warned at stream end — a silently
+    vanished channel is the same lie as a silent empty success: a live
+    pass burned ~80 output tokens invisible to every gauge, then
+    settled wordless-with-a-plan and slept; the warn convicted
+    `reasoning_details` (~1000 chars per pass) on its first live
+    outing.
 11. Two walls, two owners. The configured deadline measures silence —
     every arriving chunk refreshes it, so length never kills healthy
     work; only a stopped stream is `model_timeout`, the wire's fault.
@@ -1174,7 +1200,24 @@ interface ProcessBridge {
    without a store scan, distinguishing the owning Head even when
    branches share the launch call. It is an opaque runtime handle: no address, no
    authority, no portable identity. It becomes unavailable after its
-   `exit` or `lost` record and never resolves to another process.
+   `exit` or `lost` record and never resolves to another process. An
+   id no session answers refuses stating the head's LIVE register and
+   the mend in the fault itself — the machine answers from its own
+   knowledge (§17 Priors 3), never a bare dead end: a live model
+   stopped a bridge that had already exited and read back nothing but
+   the id it had just typed. The
+   domain tag is a WORD, never anything that reads as a counter: the
+   old `p1` tag read as an ordinal — a live model saw two different
+   daemons both print `p1:…` and concluded they were one process
+   deduplicated. Wherever live processes are stated, the id rides with
+   the program's FACE — its first line for decodable bytes, its media
+   type for binaries — the registry keeping face beside session so
+   every surface (the PROCESSES region §10.9, the read door §10.6)
+   states the same pair. A process FRAME wears a face too, derived at
+   projection from the launch call its first parent pins (§5.7), never
+   from the registry: a live model watched a bare `exit 0` land while
+   an installer stood detached, and attributed the exit to the
+   installer — its ticker's silent corpse wore no name.
 2. Machine passes the ID into `spawn` before the process starts; an
    adapter never associates one ID with two processes and may use it
    only to reject or reconcile a duplicate launch.
@@ -1202,15 +1245,31 @@ interface ProcessBridge {
    wrote the canonical `process.env.PORT || 3000`, inherited the
    machine's own PORT=4400 and died EADDRINUSE against the machine's
    own door — twice, because a fallback mend can never beat an
-   inherited override it cannot see. The copy's home
-   follows its owner (`ProgramHome`): a spawned program is the model's
-   program on the model's bench — its content-addressed copy lands
-   hidden at the workspace root, so the program's own location IS the
-   bench (file-relative asset paths resolve; a live static server
-   built on that universal prior served 500s for every asset from the
-   copy store) and the bench manifest — the author's word — governs
-   it; a tool body is the machine's hands — its copy lands in the
-   sealed program store, isolated from that manifest. A bench copy
+   inherited override it cannot see. The seal covers the TERMINAL:
+   every child is spawned DETACHED — leading its own session, with no
+   controlling terminal to seize — so an interactive prompt fails fast
+   and honestly instead of reaching the operator's console (a live
+   `npx playwright install --with-deps` ran sudo, the password prompt
+   surfaced in the OPERATOR's terminal through the inherited tty, and
+   the install hung forever while the line believed it was
+   downloading); and because the child leads its own process group, a
+   stop signals the WHOLE group — a sh-parented command line dies with
+   its children instead of orphaning them as escapees. Every copy runs
+   from a SEALED SEAT (`ProgramHome` names it: `.run/` for a spawned
+   program, `.programs/` for a tool body — the lifetime semantics
+   differ, the seat law does not): a hidden directory under the bench
+   with its own empty manifest, so the machine's execution semantics
+   never depend on a bench file the model owns. The copy is
+   extensionless and Node reads its dialect by SCOPE: a live model ran
+   `npm init -y`, npm wrote `"type": "commonjs"` into the bench
+   manifest, and every ESM daemon the machine spawned died SILENTLY
+   with exit 0 — the model confabulated a stdin theory and rebuilt its
+   service on escaped nohup orphans. The working directory stays the
+   bench root and package resolution walks up into the bench's own
+   `node_modules`; file-location-derived paths point at the seat, and
+   the teaching absorbs that prior at the point of use (address bench
+   files cwd-relative — an earlier live static server served 500s
+   from the old copy-store seat on exactly the `__dirname` prior). A bench copy
    lives exactly as long as a process runs it: the adapter unlinks it
    on the last close (concurrent spawns of one program share one
    counted copy; a running process keeps its inode), so the bench
@@ -1307,11 +1366,31 @@ interface ProcessBridge {
     outlives its composition wall budget (`toolProcessBudgetMs`)
     detaches — the same session and drain switch to persistent per-frame
     delivery, the call settles `ok` with the output so far plus
-    `process` and `detached: true`, and the ack states the leash:
-    records keep arriving, `sys_stop` ends it. Nothing is killed and
+    `process` and `detached: true`, and the ack states the leash AND
+    the cause: the budget elapsed with the program still running,
+    records keep arriving, `sys_stop` ends it — and a request/reply
+    tool answers and EXITS, because a live child or open handle holds
+    the event loop past the answer (a live model read bare
+    `detached: true` and concluded the machine treats every program as
+    a process). The ack also states the waiting GESTURE: end the pass
+    — the next record wakes the head; a sleep or poll inside a call
+    burns a pass per peek and sees nothing the wake would not bring
+    (a live model read "records keep arriving" and still burned seven
+    passes sleep-polling a detached install). And the gesture's limit:
+    a SILENT counterpart wakes nobody — awaiting a reply that may
+    never come, the model arms a ticker process first, because a head
+    with no incoming record and no timer sleeps until the user speaks
+    (a live model ended its pass over a pipe its own earlier write had
+    poisoned, and the line stood still until the user typed). Nothing is killed and
     nothing hangs — this is the one mechanism that yields a daemon. An
     interrupt requested before the budget keeps its meaning and the call
-    settles from its true recorded end.
+    settles from its true recorded end. And the mirror fact at the
+    BOUNDED end: a shell that exits leaving its own process group alive
+    has the LINGERING stated in its exit fact (the `lingers()` group
+    probe, §11.3) — backgrounded escapees write no records, stand in no
+    register and answer no sys_stop, and a silent ok over them taught a
+    live line to lose daemon after daemon to ps archaeology; the
+    statement names the living road at the point of use.
 13. Restart performs no reattachment — it performs REVIVAL: the record
     is the SSOT of the machine's whole state, and a live process is its
     one runtime attachment, so shutdown SUSPENDS every persistent
@@ -1497,10 +1576,25 @@ tool_call, tool_result, custom block     -> not directly executable
    under the old container rule.
 2. A message program is one text part beginning `#!`, or one
    Markdown-fenced code block whose body begins `#!` with prose allowed
-   around the single fence. The source is never rewritten — only the
-   transient program bytes omit prose and fence. Multiple, stray or
-   unterminated fences fault, never guessed, never falling through to
-   the Model route. Under `sys_spawn` a shebang or blob is a Computer
+   around the single fence — the STRICT reader, serving routing and
+   natures: a prose entry stays a prompt, never coerced into a command.
+   At the SPAWN seat the gesture itself declares EXECUTE — there is no
+   Model route to protect — so ONE line that is no `#!` text IS a
+   command: a simple command projects as `#!/bin/sh` +
+   `exec <line> "$@"` (args appended, the command IS the seat process),
+   while a line carrying a control operator or redirection runs as the
+   sh script it is, args standing as its own `$1…` — exec would
+   replace the shell at the first simple command and murder the rest
+   of the line (a live ticker `sleep 180 && echo "INSTALL_TICK"`
+   became bare sleep and exited wordless). The shell resolves what the
+   line names on the bench at run time (cwd is the workspace; the
+   machine still resolves no paths, §14.13). A live model spawned
+   `node …/cli.js --port 8765`, was refused by a mend DICTATING the
+   exec wrapper, and burned passes writing throwaway wrapper scripts —
+   a deterministic mend is the machine's own job to perform, never to
+   dictate. The source is never rewritten — only the
+   transient program bytes differ. Multi-line prose without a fence
+   faults, never guessed, never falling through to the Model route. Under `sys_spawn` a shebang or blob is a Computer
    loader format; Core contains no language, binary-format or media
    runners, and the adapter faults honestly on bytes it cannot execute.
 3. `sys_run` branch setup: a new Head branches at the creation site and
@@ -1568,6 +1662,13 @@ type ToolEntry =
    digest, a standing key), so projection and dispatch read one shape
    through one decoder, and the implementation is the descriptor
    block's PARENT, so the descriptor's closure carries the whole tool.
+   A digest naming a pinned FILE whose bytes hold one JSON object
+   reads as that descriptor object (§17 charity — the caller hydrates
+   the content-addressed bytes, so the sync door stays a pure function
+   of the record): write_file's own ack teaches "store it" over the
+   files-field id, and a live model obeying it was refused twice into
+   retyping its whole descriptor inline; bytes that are no JSON object
+   refuse STATING the pinned-FILE world, never a bare "not canonical".
    A descriptor is TRANSPARENT TO EXECUTION and opaque to transfer —
    the vector-table law: a jump goes through the vector, a move copies
    it. The execution readings — `sys_run`, `sys_spawn` and a
@@ -1580,7 +1681,8 @@ type ToolEntry =
    the block itself. The `sys_*` namespace is reserved. A
    descriptor is the Model-facing description and input schema plus
    launch-boundary declarations (`stream`, `mediaType`, `mediaTypeFrom`,
-   `files`, `tree` — §11.7) — it selects no engine and grants nothing.
+   `files`, `tree` — §11.7; `exit` — §14.13) — it selects no engine and
+   grants nothing.
    A SystoolContract is the serializable same: description, input
    schema, the pinned-input fields admission resolves into `targets`,
    the exact success field (§15) and the required composition
@@ -1605,12 +1707,22 @@ type ToolEntry =
    before any engine runs: an object input missing a declared-required
    field or mistyping a declared one settles inert with the field's
    own declared type and description (§14.10 grammar) — the machine
-   already holds the descriptor. The §17 Priors 2 array reading runs
-   first: a lone value in a declared-array position admits as the
-   one-element list, healed into the canonical record, so only what no
-   reading disambiguates refuses. Charity stays total where the schema
-   is silent: a non-object input is shorthand the implementation
-   reads, an undeclared extra field and an unknown type name never
+   already holds the descriptor. The §17 Priors 2 readings run first:
+   a lone value in a declared-array position admits as the
+   one-element list, and a plain string against a declaration whose
+   whole demand is one required string field admits as that field's
+   value (never on a husk-shaped or oversized string) — each healed
+   into the canonical record, so only what no
+   reading disambiguates refuses. A declaration that demands an
+   object refuses a non-object pointedly, the observed shape named —
+   a cut emission as such, with the pointer road in the mend for
+   oversized content: a live model retyped a blob into its call, the
+   emission degenerated and was cut at 126 KB mid-string, and the
+   unterminated husk rode to the program verbatim, burning the spawn
+   for a refusal the machine already knew. Charity stays total where
+   the schema is silent: there a non-object input is shorthand the
+   implementation reads, and an undeclared extra field and an unknown
+   type name never
    block.
 5. Tool projection accepts two stored shapes: the canonical descriptor
    block for a user tool, or a dial block holding `true | false` on a
@@ -1700,6 +1812,23 @@ type ToolEntry =
     JSON and stdin closes; only `code: 0, signal: null` succeeds; parts
     preserve output order (§11.11); every other exit faults with the
     same projection; referenced output attaches as parents — no merge.
+    EXCEPT under the descriptor's `exit: "data"` lane: a tool that
+    SUPERVISES a foreign program (bash) declares that the recorded exit
+    is part of the ANSWER — any exit settles `ok` carrying
+    `exit: {code, signal}`, the same reading the persistent path always
+    gave exit records (one event, one face — a probe's non-zero status
+    is the answer "no", and a live `pgrep` answering "no daemon" wore a
+    red fault the operator read as a broken tool); the call faults only
+    when the tool itself cannot run. A run that emitted nothing has its
+    silence STATED — in the fault detail, or on the unclean ok — in one
+    exit-fact shape: a live probe exited 2 with zero bytes and the bare
+    code read as a wordless machine failure instead of the answer it
+    was. The fault also states the INPUT ROAD — how many bytes rode
+    stdin and in what frame, and that argv and env carry no call input:
+    a live client read argv for its input, tested itself through bash
+    argv, then refused its own tool call, and the model burned three
+    passes discovering what the machine always knew about its own
+    delivery.
     A descriptor may declare ONE payload field (`stdin: "<field>"`):
     the input document — payload stripped — rides the FIRST stdin line
     (canonical JSON is one line), and the payload's bytes follow RAW —
@@ -1838,7 +1967,26 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    received its 2.5 MB, wrote them all and hung forever because the
    end was a third, untaught act — now it rides the last write. An
    uncertain write never closes. Bytes that may have crossed the
-   boundary settle `indeterminate`, never partial success.
+   boundary settle `indeterminate`, never partial success. The pipe
+   carries exactly the materialized bytes — except under the declared
+   frame terminator `line: true`, which appends the newline the value
+   lacks: a trailing newline inside a value is the byte a stochastic
+   emitter drops most (a live model failed to land it three times in
+   one dialogue and theorized the machine was stripping it) — and the
+   rendered ack derives the framing fact from the call's own pin
+   (§15.9): a text or JSON write whose tail is no newline states that
+   the receiver's last line stays OPEN and that later writes EXTEND it
+   (a live model learned the framing from this fact, then wrote its
+   clean handshake onto its own poisoned line and waited on a server
+   that could never parse it), a 0-byte write states it
+   entered nothing, and an `end: true` write states the pipe is now
+   CLOSED — the program answers what it already read, then finishes,
+   and nothing more can be asked. A live model sent three
+   newline-separated JSON-RPC
+   documents, the last unterminated, then waited passes for an answer
+   the counterpart could never have parsed while a bare `written: 280`
+   blessed the wait; a later line closed the pipe under a three-part
+   handshake and the counterpart exited before the third answer.
 7. `sys_close`: success means the closure committed, the link delivery
    riding in the same commit (§6.7).
 8. `sys_stop` requires an active ProcessId and runs the stop sequence
@@ -2047,7 +2195,13 @@ the environment, not defects to instruct away.
    store key whose contract demands an object (`tools/*`,
    `model/config`), IS that object — a constrained emitter stringified
    a whole descriptor and the write refused three identical times
-   while the model hunted its own serializer; a plain string stays
+   while the model hunted its own serializer — and a whole CALL input
+   arriving as such a husk reads the same way at decode, because a
+   call's input contract always demands an object: a live model
+   stringified a whole bash input and the raw husk rode to the
+   program verbatim, burning the Computer spawn for the program's own
+   refusal (a husk holding a non-object stays itself); a plain string
+   stays
    itself and a free key never reinterprets — under the value reader
    it is a literal, minted verbatim.
 3. What no enumerated reading disambiguates is refused, and the refusal
