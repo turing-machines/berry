@@ -15,7 +15,7 @@ import {
 
 import { CHIP_ICON, ObjectChip } from "./chip"
 import { DocView } from "./doc-view"
-import { isScreenType, type AttachmentView, type ClosureRootView } from "./feed"
+import { type AttachmentView, type ClosureRootView } from "./feed"
 import { readingOf } from "./reading"
 import { ScreenFrame, type ScreenReport } from "./screen"
 import { color, font } from "./theme"
@@ -71,8 +71,13 @@ export type StagedAttachment = Readonly<{
   file?: unknown
 }>
 
-export const mediaKindOf = (mediaType: string): "image" | "video" | "audio" | "file" | "screen" =>
-  isScreenType(mediaType) ? "screen" : mediaType.startsWith("image/") ? "image" : mediaType.startsWith("video/") ? "video" : mediaType.startsWith("audio/") ? "audio" : "file"
+/** §12.4: an html FILE is evidence like any other — the file icon,
+ * the READER on tap (raw source, highlighted); the LIVE face belongs
+ * to presentation alone, a name under screen/<name>. A result's html
+ * once wore the screen icon and executed on tap, straight from
+ * history. */
+export const mediaKindOf = (mediaType: string): "image" | "video" | "audio" | "file" =>
+  mediaType.startsWith("image/") ? "image" : mediaType.startsWith("video/") ? "video" : mediaType.startsWith("audio/") ? "audio" : "file"
 
 export const formatSize = (size: number): string => {
   if (size < 1024) return `${size} B`
@@ -126,10 +131,10 @@ export const entriesOfViews = (
       name: view.name ?? view.mediaType,
       meta: `${formatSize(view.size)} · ${view.mediaType}`,
       mediaType: view.mediaType,
-      // §12: a screen's live uri is the frame door (report prelude
-      // riding); its raw bytes stay one `open` away; the READER rides
-      // the door's source gesture (§12.4), never the byte address.
-      uri: kind === "screen" && screenUrl !== undefined ? screenUrl(view.block) : bytesUrl(view.block),
+      // §12.4: a media file's uri is the byte road the substrate draws
+      // from; the READER rides the door's source gesture, never the
+      // byte address — and an html file is evidence, no live uri here.
+      uri: bytesUrl(view.block),
       open: bytesUrl(view.block),
       ...(screenSourceUrl === undefined ? {} : { read: screenSourceUrl(view.block) }),
       block: view.block,

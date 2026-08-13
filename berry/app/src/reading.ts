@@ -90,11 +90,13 @@ export const languageOf = (name: string): string | undefined => LANGUAGE_BY_EXTE
 const bareType = (mediaType: string): string => (mediaType.split(";")[0] ?? mediaType).trim().toLowerCase()
 
 /** The one decision: how this file reads, or undefined when it has no
- * textual reading. text/html is NOT here — an html blob is a screen
- * (§12.1) and lives at the frame door, never in the reader. */
+ * textual reading. text/html reads as CODE — §12.4: opening evidence
+ * is READING, raw source in the reader; the LIVE face belongs to
+ * presentation alone (a name under screen/*), never to a tap on
+ * history. */
 export const readingOf = (name: string, mediaType: string): Reading | undefined => {
   const type = bareType(mediaType)
-  if (type === "text/html") return undefined
+  if (type === "text/html") return "code"
   const extension = extensionOf(name)
   if (type === "text/markdown" || MARKDOWN_EXTENSIONS.has(extension)) return "markdown"
   if (LANGUAGE_BY_EXTENSION[extension] !== undefined) return "code"

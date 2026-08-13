@@ -20,11 +20,13 @@ test("a named language reads as code; unnamed text still reads as text", () => {
   assert.equal(readingOf("payload", "application/json"), "text")
 })
 
-test("binary has no textual reading, and html stays a screen — the reader never claims it", () => {
+test("binary has no textual reading; html reads as CODE — §12.4: evidence opens in the reader, the live face is presentation's alone", () => {
   assert.equal(readingOf("photo.png", "image/png"), undefined)
   assert.equal(readingOf("archive.zip", "application/zip"), undefined)
-  assert.equal(readingOf("page.html", "text/html"), undefined)
-  assert.equal(readingOf("page.html", "text/html; charset=utf-8"), undefined)
+  // a result's html once wore the screen icon and executed on tap,
+  // straight from history — the reader claims it as raw source now
+  assert.equal(readingOf("page.html", "text/html"), "code")
+  assert.equal(readingOf("page.html", "text/html; charset=utf-8"), "code")
 })
 
 test("names resolve charitably: paths strip, case folds, a bare name is its own extension", () => {

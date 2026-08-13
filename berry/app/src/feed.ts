@@ -256,8 +256,6 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
 
 /** §12.1: the one screen predicate — a screen is not a marked kind, it
  * IS the media type. */
-export const isScreenType = (mediaType: string): boolean => mediaType === "text/html" || mediaType.startsWith("text/html;")
-
 /** §12.4: landing is evidence — a successful result's minted files
  * stand as artifact chips at the result's place, EVERY media type
  * alike (the html specialness died with frames-in-history), and a
@@ -567,5 +565,40 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
     else items.push(item)
   }
 
-  return items
+  return coalesceArtifacts(items)
+}
+
+/** §12.4: consecutive evidence coalesces — a batch of results each
+ * minting files (a frame extractor's five pins) reads as ONE gallery,
+ * never a column of single tiles. Artifact rows separated only by
+ * step cards fold into one row at the run's end; the cards keep
+ * their places above it, and any other row breaks the run. */
+const coalesceArtifacts = (items: readonly FeedItem[]): readonly FeedItem[] => {
+  const grouped: FeedItem[] = []
+  for (let at = 0; at < items.length; at++) {
+    const item = items[at]!
+    if (item.kind !== "artifacts") {
+      grouped.push(item)
+      continue
+    }
+    const views = [...item.views]
+    let end = at
+    for (let ahead = at + 1; ahead < items.length; ahead++) {
+      const candidate = items[ahead]!
+      if (candidate.kind === "artifacts") {
+        views.push(...candidate.views)
+        end = ahead
+        continue
+      }
+      if (candidate.kind === "card") continue // a step between two evidence rows rides within the run
+      break
+    }
+    for (let between = at + 1; between <= end; between++) {
+      const mid = items[between]!
+      if (mid.kind === "card") grouped.push(mid)
+    }
+    grouped.push(end === at ? item : { kind: "artifacts", id: item.id, views })
+    at = end
+  }
+  return grouped
 }

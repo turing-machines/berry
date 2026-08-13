@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+// The bench→graph half of the file seam (§11.7): a file a PROGRAM made
+// on the bench — a transform's output, a build artifact — is invisible
+// to the record until pinned. One file envelope on stdout: the machine
+// lands the bytes blob-first and the result's `files` field pins the
+// TYPED descriptor, the same pairing write_file mints for what it
+// writes itself.
+const params = await readParams()
+const file = pathOf(params.file)
+let bytes
+try {
+  bytes = await fs.readFile(file)
+} catch (error) {
+  if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+    fail(`no file at ${params.file}${await nearby(file)}`)
+  }
+  if (error?.code === 'EISDIR') fail(`${params.file} is a directory — pin one file at a time`)
+  fail(String(error?.message ?? error))
+}
+const text = textOf(bytes)
+process.stdout.write(JSON.stringify({ file: params.file, bytes: bytes.byteLength }) + '\n')
+emitFile(params.file, bytes, text)
+
+// The one extension table — kept byte-identical with write_file's (a
+// witness compares the two lines), so a path pins under the same type
+// it would have been written under.
+function emitFile(rel, bytes, decoded) {
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', pdf: 'application/pdf', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac' }
+  const dot = rel.lastIndexOf('.')
+  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? (decoded !== undefined ? 'text/plain' : 'application/octet-stream')
+  if (decoded !== undefined) {
+    process.stdout.write(JSON.stringify({ path: rel, mediaType, text: decoded }) + '\n')
+  } else {
+    process.stdout.write(JSON.stringify({ path: rel, mediaType, base64: Buffer.from(bytes).toString('base64') }) + '\n')
+  }
+}
+
+function textOf(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return undefined }
+}
+
+async function nearby(target) {
+  try {
+    const names = await fs.readdir(path.dirname(target))
+    return names.length === 0 ? '' : `; nearby: ${names.slice(0, 8).join(', ')}`
+  } catch { return '' }
+}
+
+async function readParams() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  const head = Buffer.concat(chunks).toString('utf8').split('\n')[0] ?? ''
+  try {
+    return JSON.parse(head)
+  } catch {
+    fail('the first stdin line must be one JSON object')
+  }
+}
+
+function pathOf(file) {
+  if (typeof file !== 'string' || file.length === 0) fail('file is required')
+  if (path.isAbsolute(file)) fail('file must be relative to the Computer workspace')
+  const root = process.cwd()
+  const target = path.resolve(root, file)
+  if (target !== root && !target.startsWith(root + path.sep)) fail('file escapes the Computer workspace')
+  return target
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(1)
+}

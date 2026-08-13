@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -62,6 +62,40 @@ test("§14.13 write_file reads the payload frame — text and binary land as the
     const verbatim = await call("write_file", { file: "id.txt" }, dir, utf8.encode(BARE_ID))
     assert.equal(verbatim.code, 0)
     assert.equal(await readFile(join(dir, "id.txt"), "utf8"), BARE_ID)
+  } finally {
+    await close()
+  }
+})
+
+test("§11.7 pin_file is the bench-to-graph half — a program-made file lands as a TYPED envelope, and the twin type tables cannot drift", async () => {
+  const { dir, close } = await rig()
+  try {
+    // a program (not write_file) made this file — a transform's output;
+    // a live line extracted video frames and had no road to its own eyes
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46])
+    await writeFile(join(dir, "f01.jpg"), jpeg)
+    const pinned = await call("pin_file", { file: "f01.jpg" }, dir)
+    assert.equal(pinned.code, 0)
+    assert.ok(pinned.stdout.includes('"base64"'), "binary rides the base64 envelope")
+    assert.ok(pinned.stdout.includes("image/jpeg"), "the extension names the type")
+    assert.ok(pinned.stdout.includes(Buffer.from(jpeg).toString("base64")), "the exact bytes ride")
+    await writeFile(join(dir, "notes.md"), "# pinned\n")
+    const text = await call("pin_file", { file: "notes.md" }, dir)
+    assert.equal(text.code, 0)
+    assert.ok(text.stdout.includes('"text"') && text.stdout.includes("text/markdown"))
+    // a missing path names the neighbors — the mend is in the refusal
+    const missing = await call("pin_file", { file: "f99.jpg" }, dir)
+    assert.equal(missing.code, 1)
+    assert.ok(missing.stderr.includes("f01.jpg"))
+    // the twin TYPES tables are byte-identical — write_file and pin_file
+    // must pin a path under one type, and a drifted twin is a silent lie
+    const typesOf = async (tool: string) => {
+      const source = await readFile(join(seed, tool, "main"), "utf8")
+      const line = source.split("\n").find((one) => one.includes("const TYPES = "))
+      assert.ok(line !== undefined, `${tool} carries the TYPES table`)
+      return line.trim()
+    }
+    assert.equal(await typesOf("pin_file"), await typesOf("write_file"))
   } finally {
     await close()
   }

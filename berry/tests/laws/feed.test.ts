@@ -36,6 +36,26 @@ test("§12.4 landing is evidence — minted files stand as artifact chips, EVERY
   assert.ok(items.every((item) => item.kind !== "screen")) // nothing runs in history
 })
 
+test("§12.4 consecutive evidence coalesces — a batch of pins reads as ONE gallery, the step cards above it, a bubble breaking the run", () => {
+  const record: BlockView[] = []
+  for (const n of [1, 2, 3]) {
+    record.push(msg(`call-${n}`, { role: "tool_call", tool: "pin_file", input: { file: `f0${n}.png` } }))
+    record.push(msg(`res-${n}`, { role: "tool_result", call: `call-${n}`, status: "ok", files: { [`f0${n}.png`]: `img-${n}` } }, { kind: "machine", data: { op: "result" } }))
+  }
+  record.push(msg("words", { role: "assistant", parts: [{ kind: "text", text: "three frames" }] }))
+  record.push(msg("call-4", { role: "tool_call", tool: "pin_file", input: { file: "f04.png" } }))
+  record.push(msg("res-4", { role: "tool_result", call: "call-4", status: "ok", files: { "f04.png": "img-4" } }, { kind: "machine", data: { op: "result" } }))
+  const referenced = Object.fromEntries([1, 2, 3, 4].map((n) => [`img-${n}`, blob(`img-${n}`, "image/png", 10)]))
+  const items = buildFeed(pageOf(record, referenced))
+  const galleries = items.filter((item) => item.kind === "artifacts")
+  assert.equal(galleries.length, 2) // the run of three folds; the words break it; the fourth stands alone
+  assert.equal(galleries[0]!.kind === "artifacts" ? galleries[0]!.views.length : 0, 3)
+  assert.equal(galleries[1]!.kind === "artifacts" ? galleries[1]!.views.length : 0, 1)
+  // the step cards keep their order ABOVE the folded gallery
+  const firstGallery = items.findIndex((item) => item.kind === "artifacts")
+  assert.ok(items.slice(0, firstGallery).filter((item) => item.kind === "card").length >= 3)
+})
+
 test("§12.4 a tree-framed result stands as ONE site chip — one address, the frame door decides its road", () => {
   const manifest = msg("id-tree", { role: "assistant", parts: [{ kind: "json", value: { "index.html": 1, "app.js": 2 } }, { kind: "block", block: "x" }, { kind: "block", block: "y" }] })
   const result = msg("id-result", { role: "tool_result", call: "id-call", status: "ok", tree: "id-tree" }, { kind: "machine", data: { op: "result" } })

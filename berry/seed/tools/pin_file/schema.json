@@ -1,0 +1,15 @@
+{
+  "description": "Pin one bench file into the graph as an addressed, TYPED block — the bench-to-graph half of the file seam. A file a PROGRAM made on the bench (a transform's output, a build artifact) is invisible to the record until pinned; write_file pins what IT writes, pin_file pins what already lies there. The result's files field names the descriptor block: use that sha256 id as a value — store it, show it under screen/<name>, or LOOK at it: the next pass materializes what your model's modalities accept, so pinning an image puts it before your own eyes. The type derives from the path's extension, the same table write_file uses.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "file": {
+        "type": "string",
+        "description": "Path relative to the Computer workspace."
+      }
+    },
+    "required": ["file"],
+    "additionalProperties": false
+  },
+  "files": true
+}
