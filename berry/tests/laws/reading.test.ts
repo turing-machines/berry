@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { extensionOf, languageOf, readingOf } from "../../app/src/reading.ts"
+import { extensionOf, languageOf, mediaKindOf, readingOf } from "../../app/src/reading.ts"
 
 /** What a file reads as: the pure decision behind the document reader
  * — markdown renders, code highlights, text flows, binary stays an
@@ -35,4 +35,18 @@ test("names resolve charitably: paths strip, case folds, a bare name is its own 
   assert.equal(extensionOf("Makefile"), "makefile")
   assert.equal(languageOf("Makefile"), "makefile")
   assert.equal(languageOf("mystery.xyz"), undefined)
+})
+
+test("§12.2's substrate-drawn list at the glass: pdf is a raster lane, never a faceless file", () => {
+  // the live line: a 6.8 MB datasheet chip opened as a bare icon with
+  // an Open button while the frame door already redirected its face to
+  // byte egress — the glass's one media decider knew no pdf lane
+  assert.equal(mediaKindOf("application/pdf"), "pdf")
+  assert.equal(mediaKindOf("application/pdf; charset=binary"), "pdf")
+  assert.equal(mediaKindOf("image/png"), "image")
+  assert.equal(mediaKindOf("video/mp4"), "video")
+  assert.equal(mediaKindOf("audio/mpeg"), "audio")
+  assert.equal(mediaKindOf("application/zip"), "file")
+  // a pdf has no textual reading — the raster draws it, not the reader
+  assert.equal(readingOf("BES2710Y.pdf", "application/pdf"), undefined)
 })

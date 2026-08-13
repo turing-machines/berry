@@ -81,6 +81,40 @@ test("§10.5 materialized text pays the window budget: an over-pool page stays t
   assert.ok(detail.mend.includes("read_file")) // the bench paging road, taught at the point of use
 })
 
+test("§10.5 unaccepted media stays compact WITH a stated notice — the pass's senses and the transform road, at the point of use", async () => {
+  // the live line: two pdf descriptors landed for an image-only model;
+  // a projected descriptor looks the same whether or not media rode
+  // beside it, so nothing stated the skip — the model text-mined
+  // garbled watermark prose off the bench while pages-as-images stood
+  // one program away
+  const blobs = new MemoryBlobs()
+  const binary = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xc3, 0x28, 0xff]) // %PDF then bytes that hold no text
+  const blob = await blobs.put(binary)
+  const descriptor = put(
+    Block.create({ type: BLOB_TYPE, payload: { blob, mediaType: "application/pdf", size: binary.length }, provenance: { kind: "user", data: null }, parents: [] }),
+  )
+  const reader = mediaReader({ modalities: ["image/*"], budgetBytes: 20 * 1024 * 1024, blobBytes: (id) => blobs.get(id) })
+  assert.equal(await reader.materializeUnit(descriptor), undefined) // the descriptor stays compact
+  const notice = reader.notices().find((f) => f.code === "media_unaccepted")
+  assert.ok(notice !== undefined)
+  const detail = notice.detail as { block: string; mediaType: string; modalities: readonly string[]; mend: string }
+  assert.equal(detail.block, descriptor.id)
+  assert.equal(detail.mediaType, "application/pdf")
+  assert.deepEqual(detail.modalities, ["image/*"]) // the pass's own senses, stated
+  assert.ok(detail.mend.includes("transform")) // the road taught where the skip happened
+
+  // the gate, not a blanket: bytes the modalities DO accept ride as
+  // media with no notice
+  const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
+  const imageBlob = await blobs.put(image)
+  const imageDescriptor = put(
+    Block.create({ type: BLOB_TYPE, payload: { blob: imageBlob, mediaType: "image/png", size: image.length }, provenance: { kind: "user", data: null }, parents: [] }),
+  )
+  const unit = await reader.materializeUnit(imageDescriptor)
+  assert.ok(unit !== undefined && "media" in unit)
+  assert.equal(reader.notices().filter((f) => f.code === "media_unaccepted").length, 1)
+})
+
 test("§10.5 the pool is one across lanes: what an earlier unit drew, a later unit cannot draw again", async () => {
   const blobs = new MemoryBlobs()
   const first = "x".repeat(6_000)

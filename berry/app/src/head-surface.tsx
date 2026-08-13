@@ -99,7 +99,10 @@ export const HeadSurface = ({
           onOpenBeside(head, entry)
           return
         }
-        if (entry.kind === "file" && entry.mediaType !== undefined && readingOf(entry.name, entry.mediaType) !== undefined) {
+        // A document reads best in the reading column: a text-bearing
+        // file, and a pdf — the substrate's own raster (§12.2) — go
+        // beside; imageless media keep Quick Look in the center.
+        if (entry.kind === "pdf" || (entry.kind === "file" && entry.mediaType !== undefined && readingOf(entry.name, entry.mediaType) !== undefined)) {
           onOpenBeside(head, entry)
           return
         }

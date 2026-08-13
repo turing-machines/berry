@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
 import { BerryApi } from "./api"
-import { DomMedia, type GalleryEntry } from "./attachments"
+import { DomMedia, DomPdf, type GalleryEntry } from "./attachments"
 import { BlockPane } from "./block-pane"
 import { ExportTray } from "./export-tray"
 import { CHIP_ICON } from "./chip"
@@ -126,6 +126,15 @@ const FilePaneBody = ({
   if (entry.kind === "closure") return null
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
     return <Image source={{ uri: entry.uri }} style={styles.fillImage} resizeMode="contain" onError={() => setBroken(true)} accessibilityLabel={entry.name} />
+  }
+  // §12.2: pdf is on the substrate-drawn list — the dock hands the
+  // byte road to the browser's own raster, re-deciding nothing.
+  if (entry.kind === "pdf" && entry.uri !== undefined && Platform.OS === "web") {
+    return (
+      <View style={styles.fill}>
+        <DomPdf uri={entry.uri} title={entry.name} />
+      </View>
+    )
   }
   if ((entry.kind === "video" || entry.kind === "audio") && entry.uri !== undefined && Platform.OS === "web") {
     return (

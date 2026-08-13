@@ -16,7 +16,7 @@ import {
 import { CHIP_ICON, ObjectChip } from "./chip"
 import { DocView } from "./doc-view"
 import { type AttachmentView, type ClosureRootView } from "./feed"
-import { readingOf } from "./reading"
+import { mediaKindOf, readingOf, type MediaKind } from "./reading"
 import { ScreenFrame, type ScreenReport } from "./screen"
 import { color, font } from "./theme"
 
@@ -30,7 +30,7 @@ import { color, font } from "./theme"
 
 export type GalleryEntry =
   | Readonly<{
-      kind: "image" | "video" | "audio" | "file" | "screen"
+      kind: MediaKind | "screen"
       key: string
       name: string
       meta: string
@@ -70,14 +70,6 @@ export type StagedAttachment = Readonly<{
   previewUrl?: string
   file?: unknown
 }>
-
-/** §12.4: an html FILE is evidence like any other — the file icon,
- * the READER on tap (raw source, highlighted); the LIVE face belongs
- * to presentation alone, a name under screen/<name>. A result's html
- * once wore the screen icon and executed on tap, straight from
- * history. */
-export const mediaKindOf = (mediaType: string): "image" | "video" | "audio" | "file" =>
-  mediaType.startsWith("image/") ? "image" : mediaType.startsWith("video/") ? "video" : mediaType.startsWith("audio/") ? "audio" : "file"
 
 export const formatSize = (size: number): string => {
   if (size < 1024) return `${size} B`
@@ -371,6 +363,18 @@ export const ComposerStrip = ({
   )
 }
 
+/** §12.2 at the glass: a pdf is on the substrate-drawn list — the
+ * frame door redirects its face to byte egress, and this seat hands
+ * the same byte road to the browser's own pdf raster in a frame,
+ * re-deciding nothing. Web only; elsewhere the identity card's Open
+ * serves. */
+export const DomPdf = ({ uri, title }: { uri: string; title: string }) =>
+  createElement("iframe", {
+    src: uri,
+    title,
+    style: { flex: 1, width: "100%", height: "100%", border: "none", background: color.fill },
+  })
+
 /** Web renders real <video>/<audio>; other platforms open externally. */
 /** `autoPlay` is for click-opened seats (viewer, pane) — the open IS
  * the user's gesture, so playback starts at once; an inline seat in
@@ -426,7 +430,7 @@ const ClosureDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "closur
   </ScrollView>
 )
 
-const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: "image" | "video" | "audio" | "file" | "screen" }> }) => (
+const FileDetail = ({ entry }: { entry: Extract<GalleryEntry, { kind: MediaKind | "screen" }> }) => (
   <View style={styles.fileDetail}>
     <Ionicons name={CHIP_ICON[entry.kind]} size={52} color={color.overlayMuted} />
     <Text style={styles.fileDetailName} numberOfLines={2}>
@@ -460,6 +464,13 @@ const ViewerBody = ({ entry, onScreenAct }: { entry: GalleryEntry; onScreenAct?:
   }
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
     return <Image source={{ uri: entry.uri }} style={styles.viewerImage} resizeMode="contain" onError={() => setBroken(true)} accessibilityLabel={entry.name} />
+  }
+  if (entry.kind === "pdf" && entry.uri !== undefined && Platform.OS === "web") {
+    return (
+      <View style={styles.viewerPdf}>
+        <DomPdf uri={entry.uri} title={entry.name} />
+      </View>
+    )
   }
   if ((entry.kind === "video" || entry.kind === "audio") && entry.uri !== undefined && Platform.OS === "web") {
     return (
@@ -625,6 +636,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
   },
   viewerScreen: { width: "100%", maxWidth: 900, alignSelf: "center" },
+  viewerPdf: { flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", borderRadius: 12, overflow: "hidden", marginVertical: 10 },
   audioInline: { alignSelf: "stretch", width: 300 },
   domMedia: { width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
   viewerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 12 },

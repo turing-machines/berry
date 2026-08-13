@@ -89,6 +89,23 @@ export const languageOf = (name: string): string | undefined => LANGUAGE_BY_EXTE
 
 const bareType = (mediaType: string): string => (mediaType.split(";")[0] ?? mediaType).trim().toLowerCase()
 
+/** §12.2's substrate-drawn list at the glass: which raster lane draws
+ * these bytes. Image, video, audio and pdf are the substrate's own —
+ * the frame door redirects their faces to byte egress, the raster the
+ * browser already owns — and the glass mirrors that one enumeration;
+ * everything else is a faceless file. ONE decider: every surface
+ * switches on the kind, none re-decides from the media type. */
+export type MediaKind = "image" | "video" | "audio" | "pdf" | "file"
+
+export const mediaKindOf = (mediaType: string): MediaKind => {
+  const type = bareType(mediaType)
+  if (type.startsWith("image/")) return "image"
+  if (type.startsWith("video/")) return "video"
+  if (type.startsWith("audio/")) return "audio"
+  if (type === "application/pdf") return "pdf"
+  return "file"
+}
+
 /** The one decision: how this file reads, or undefined when it has no
  * textual reading. text/html reads as CODE — §12.4: opening evidence
  * is READING, raw source in the reader; the LIVE face belongs to

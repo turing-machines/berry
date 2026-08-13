@@ -102,7 +102,25 @@ test("the one inspector: a block pane navigates in place at its position — nev
 
 test("panes round-trip through JSON; a foreign shape drops the pane alone", () => {
   const blockPane: Pane = { kind: "block", block: `sha256:${"a".repeat(64)}` }
-  for (const pane of [headPane, namePane, filePane, blockPane]) {
+  // a pdf pane keeps its raster road, and every pane keeps the READER's
+  // road (§12.4: `read` once silently dropped at the glass-local store,
+  // so a restored reading pane degraded to an identity card)
+  const pdfPane: Pane = {
+    kind: "file",
+    head: "main",
+    entry: {
+      kind: "pdf",
+      key: "k2",
+      name: "board.pdf",
+      meta: "6.5 MB · application/pdf",
+      mediaType: "application/pdf",
+      uri: "/bytes?block=sha256:bb",
+      open: "/bytes?block=sha256:bb",
+      read: "/screen?block=sha256:bb&face=source",
+      block: "sha256:bb",
+    },
+  }
+  for (const pane of [headPane, namePane, filePane, pdfPane, blockPane]) {
     assert.deepEqual(paneOfJson(jsonOfPane(pane)), pane)
   }
   assert.equal(paneOfJson({ kind: "head", head: "" }), undefined)

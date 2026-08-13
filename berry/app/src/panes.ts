@@ -22,13 +22,16 @@ import { isObject, type JsonValue, type StoreEntryView } from "../../server/wire
  * glass-local arrangement store, read charitably.
  */
 export type FileEntry = Readonly<{
-  kind: "image" | "video" | "audio" | "file" | "screen"
+  kind: "image" | "video" | "audio" | "pdf" | "file" | "screen"
   key: string
   name: string
   meta: string
   mediaType?: string
   uri?: string
   open?: string
+  /** §12.4: the READER's road — the door's source gesture; a restored
+   * pane keeps it, or the reading column degrades to an identity card. */
+  read?: string
   block?: string
 }>
 
@@ -133,7 +136,7 @@ export const paneOfJson = (value: JsonValue): Pane | undefined => {
   if (value["kind"] === "file" && typeof value["head"] === "string" && isObject(value["entry"])) {
     const entry = value["entry"]
     const kind = entry["kind"]
-    if (kind !== "image" && kind !== "video" && kind !== "audio" && kind !== "file" && kind !== "screen") return undefined
+    if (kind !== "image" && kind !== "video" && kind !== "audio" && kind !== "pdf" && kind !== "file" && kind !== "screen") return undefined
     if (typeof entry["key"] !== "string" || typeof entry["name"] !== "string" || typeof entry["meta"] !== "string") return undefined
     return {
       kind: "file",
@@ -146,6 +149,7 @@ export const paneOfJson = (value: JsonValue): Pane | undefined => {
         ...(typeof entry["mediaType"] === "string" ? { mediaType: entry["mediaType"] } : {}),
         ...(typeof entry["uri"] === "string" ? { uri: entry["uri"] } : {}),
         ...(typeof entry["open"] === "string" ? { open: entry["open"] } : {}),
+        ...(typeof entry["read"] === "string" ? { read: entry["read"] } : {}),
         ...(typeof entry["block"] === "string" ? { block: entry["block"] } : {}),
       },
     }

@@ -788,9 +788,14 @@ are not one shared execution abstraction.
    unknown model or an unreachable catalog reads text-only. Machine
    materializes only matching bytes, only in the §10.3 regions, under
    a composition-fixed size budget whose skip is stated as a context
-   notice; unmatched media stay compact descriptors — visible
-   degradation, never a guess, and never a Core branch on model brand
-   or modality. The WHOLE IMAGE pays the WINDOW budget: one pool — the
+   notice; unmatched media stay compact descriptors WITH a stated
+   notice naming the pass's own modalities and the transform road —
+   a projected descriptor looks the same whether or not media rode
+   beside it, so an unstated skip is invisible state: a live
+   image-only model, handed a pdf, was told nothing and text-mined
+   garbled watermark prose off the bench while pages-as-images stood
+   one program away — visible degradation, never a guess, and never
+   a Core branch on model brand or modality. The WHOLE IMAGE pays the WINDOW budget: one pool — the
    effective ceiling minus the composed blocks — is drawn by every
    text unit the request will carry, standing before incidental:
    prefix entries first (blob text by its decoded chars, a literal by

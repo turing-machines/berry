@@ -137,6 +137,22 @@ export const mediaReader = (
     try {
       text = utf8Strict.decode(bytes)
     } catch {
+      // §10.5: the modality skip STATES itself — a projected descriptor
+      // looks the same whether or not media rode beside it, so silence
+      // here is invisible state: a live line's image-only model, handed
+      // a pdf its modalities did not accept, was told nothing and
+      // text-mined garbled watermark prose off the bench while the
+      // §10.3 transform road (pages as images) stood untaught.
+      notices.push({
+        code: "media_unaccepted",
+        detail: {
+          block: descriptor.id,
+          mediaType: record.mediaType,
+          size: record.size,
+          modalities: [...(parts.modalities ?? [])],
+          mend: "these bytes do not reach this pass's model — a program can transform them into an accepted type (pages or frames as images, excerpts as text) and pin the results as typed blocks",
+        },
+      })
       return undefined
     }
     // §10.5: materialized text pays the WINDOW budget — an over-pool
