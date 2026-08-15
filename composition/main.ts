@@ -17,6 +17,10 @@ import { signSystools } from "../machine/sign-systools.ts"
 import { DEFAULT_GRACE_MS, DEFAULT_INLINE_FRAME_BYTES, ProcessManager } from "../machine/process-manager.ts"
 import { CastRegister } from "../machine/display/cast.ts"
 import { AttachRegister } from "../machine/display/attach.ts"
+import { StreamRegister } from "../machine/display/stream.ts"
+import { LivePump } from "../machine/live.ts"
+import { GeminiLive } from "../adapters/model/gemini/live.ts"
+import type { Model } from "../ports/model.ts"
 import { DEFAULT_BASE_DELAY_MS, Machine } from "../machine/machine.ts"
 import { DEFAULT_MEDIA_BUDGET_BYTES } from "../machine/media.ts"
 import { DEFAULT_DOOR_PORT, DEFAULT_RECALL_PORT } from "../server/wire.ts"
@@ -64,7 +68,7 @@ import { startRecall } from "../indexer/serve.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_LIVE_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -164,14 +168,23 @@ export const run = async (): Promise<void> => {
 
   // §11.3: the host Computer operates inside a configured workspace;
   // §12: the cast register — capability minting is composition's
-  // randomness, the one law for every secret (§19.3).
-  const casts = new CastRegister({
-    mint: () => randomBytes(16).toString("hex"),
-    // §11.16: the record plane learns every live token — a frame that
-    // carries one lands a mask, never the capability.
-    conceal: (name, token) => redactor.learn(name, token),
-    log: hub.channel("machine.cast"),
-  })
+  // randomness, the one law for every secret (§19.3). The cast
+  // transport is STRICTLY OPT-IN (BERRY_CAST=on wires the register):
+  // cast — the machine relaying rasterized frames — is the road of
+  // last resort, and a register wired by default stood beside the
+  // desktop's announced attach offer, so a model kept choosing frames
+  // over the native in-dock pane (live tapes 2026-08-15). Unwired,
+  // the one view admission refuses teaching the lawful roads.
+  const casts =
+    process.env["BERRY_CAST"] !== "on"
+      ? undefined
+      : new CastRegister({
+          mint: () => randomBytes(16).toString("hex"),
+          // §11.16: the record plane learns every live token — a frame
+          // that carries one lands a mask, never the capability.
+          conceal: (name, token) => redactor.learn(name, token),
+          log: hub.channel("machine.cast"),
+        })
   // §12: the attach register — the client-hosted road's relay, the
   // same minting law; host presence invalidates the same /processes
   // projection a view change does (§12.12: presence is evidence).
@@ -181,11 +194,21 @@ export const run = async (): Promise<void> => {
     changed: (head) => machine.observation.processesChanged(head),
     log: hub.channel("machine.attach"),
   })
+  // docs/LIVE.md: the stream register — a live head's byte wire, the
+  // same minting law. Always wired: the door follows the MODALITY (a
+  // head whose resolved model streams gains a session), so a
+  // composition without a live model simply never provisions one.
+  const streams = new StreamRegister({
+    mint: () => randomBytes(16).toString("hex"),
+    conceal: (name, token) => redactor.learn(name, token),
+    changed: (head) => machine.observation.processesChanged(head),
+    log: hub.channel("machine.stream"),
+  })
 
   // §11.6: composition supplies newline framing; §7.5: delivery wakes.
   let machine: Machine
   const manager = new ProcessManager({
-    casts,
+    ...(casts === undefined ? {} : { casts }),
     attaches,
     records,
     blobs,
@@ -227,15 +250,49 @@ export const run = async (): Promise<void> => {
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block
   })
+  // docs/AUDIO.md §10.21: the chat provider carries every pass; a
+  // GEMINI_API_KEY mounts the live dialect BESIDE it and the router
+  // delegates by the ref's provider — one Model surface, one registry,
+  // one `model/config` reader; a live selection without the key never
+  // exists because the provider is not admitted.
+  const chat =
+    provider === "openrouter"
+      ? new OpenRouterChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openrouter") })
+      : new OpenAiChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openai") })
+  const geminiKey = process.env["GEMINI_API_KEY"]
+  const gemini = geminiKey === undefined || geminiKey === "" ? undefined : new GeminiLive({ apiKey: geminiKey, log: hub.channel("model.gemini") })
+  const models: Model =
+    gemini === undefined
+      ? chat
+      : {
+          generate: (config, context, signal) => (config.model.provider === "gemini" ? gemini : chat).generate(config, context, signal),
+          modalities: async (ref) => (ref.provider === "gemini" ? gemini.modalities(ref) : ((await chat.modalities?.(ref)) ?? [])),
+          contextWindow: async (ref) => (ref.provider === "gemini" ? undefined : chat.contextWindow?.(ref)),
+          live: (config, context, signal) => gemini.live(config, context, signal),
+          liveCapable: async (ref) => (ref.provider === "gemini" ? gemini.liveCapable(ref) : false),
+        }
+  // docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
+  // beside the ONE stepper; a streaming model's turn is an ordinary
+  // pass through the standing wire.
+  const livePump = new LivePump({
+    records,
+    model: models,
+    streams,
+    send: (to, block) => machine.send(to, block),
+    log: hub.channel("machine.live"),
+  })
   machine = new Machine({
     records,
     blobs,
-    model:
-      provider === "openrouter"
-        ? new OpenRouterChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openrouter") })
-        : new OpenAiChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openai") }),
+    model: models,
     config: { model: { provider, model } },
-    providers: [provider], // §10.18: model/config selects among this provider's models
+    providers: [provider, ...(gemini === undefined ? [] : ["gemini"])], // §10.18: model/config selects among the admitted providers' models
+    pump: livePump,
+    // docs/LIVE.md: the admitted streaming model, stated in every
+    // brief so the dial gesture is derivable, never guessed. The
+    // default is the dialect's proven family; BERRY_LIVE_MODEL
+    // overrides.
+    ...(gemini === undefined ? {} : { liveModel: { provider: "gemini", model: process.env["BERRY_LIVE_MODEL"] ?? "gemini-3.1-flash-live-preview" } }),
     table,
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs), ...signSystools(signers) },
     signers: Object.keys(signers), // §15 sys_sign: an unknown signer refuses at admission
@@ -263,8 +320,9 @@ export const run = async (): Promise<void> => {
     ...(origins === undefined ? {} : { allowedOrigins: origins.split(",") }),
     log: hub.channel("server.http"),
     markdown: renderMarkdown, // §12.2/§17.1: the document reading, vendor-seated at its adapter
-    casts, // §12: the /cast/ door serves the same register the manager admits into
+    ...(casts === undefined ? {} : { casts }), // §12: the /cast/ door serves the same register the manager admits into
     attaches, // §12: the /attach/ door serves the same register the manager admits into
+    streams, // docs/LIVE.md: the /stream/ door serves the same register the manager provisions into
   })
   berryLog.info("listening", { url: `http://127.0.0.1:${http.port}` })
   console.log(`berry listening on http://127.0.0.1:${http.port}`)
@@ -321,6 +379,7 @@ export const run = async (): Promise<void> => {
       process.exit(1)
     }, 8000)
     await machine.stop().catch(() => undefined)
+    livePump.stop() // docs/LIVE.md: sever every wire; heads stay open and recover at the next boot
     await recall?.close().catch(() => undefined)
     await http.close().catch(() => undefined)
     await federation?.close().catch(() => undefined)

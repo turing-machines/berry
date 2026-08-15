@@ -257,6 +257,14 @@ export const liveViewsOf = (head: string, line: string, page: ProcessesPage): re
  * (the two once collapsed into one dead face). */
 export const liveProcessIdsOf = (page: ProcessesPage): readonly string[] => page.processes.map((entry) => entry.process)
 
+/** docs/LIVE.md: a head's stream door as the index carries it — the
+ * MECHANISM's facts verbatim; what the glass builds on top (a call, a
+ * listener, anything) is the application's own vocabulary. */
+export type StreamEntry = Readonly<{ head: string; line: string; url: string; label: string; connected: boolean }>
+
+export const streamOf = (head: string, line: string, page: ProcessesPage): readonly StreamEntry[] =>
+  page.stream === undefined ? [] : [{ head, line, url: page.stream.url, label: page.stream.label, connected: page.stream.connected }]
+
 /** §11.17 raise: shown ONCE per published address — a user who closes
  * the pane is not fought until the process republishes a different
  * address; the first index snapshot is the baseline, like faces. */

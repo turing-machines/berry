@@ -349,15 +349,17 @@ export default function App() {
       <StatusBar style="auto" />
       <View id="berry-titlebar" style={styles.header}>
         <View style={styles.headerInner}>
-          <Pressable
-            role="button"
-            accessibilityLabel={ui.nav.open ? "hide navigator" : "show navigator"}
-            onPress={() => setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: !prior.nav.open } }))}
-            hitSlop={8}
-          >
-            <Ionicons name="list-outline" size={18} color={ui.nav.open ? color.accent : color.inkSecondary} />
-          </Pressable>
-          <Text style={styles.titleBrand}>Berry</Text>
+          <View style={styles.headerLead}>
+            <Pressable
+              role="button"
+              accessibilityLabel={ui.nav.open ? "hide navigator" : "show navigator"}
+              onPress={() => setUi((prior) => ({ ...prior, nav: { ...prior.nav, open: !prior.nav.open } }))}
+              hitSlop={8}
+            >
+              <Ionicons name="list-outline" size={18} color={ui.nav.open ? color.accent : color.inkSecondary} />
+            </Pressable>
+            <Text style={styles.titleBrand}>Berry</Text>
+          </View>
           <View style={styles.headerActions}>
             <Pressable role="button" accessibilityLabel={ui.view === "graph" ? "back to the conversation" : "open the record"} onPress={toggleGraph} hitSlop={8}>
               <Ionicons name="git-network-outline" size={17} color={ui.view === "graph" ? color.accent : color.inkSecondary} />
@@ -420,6 +422,8 @@ export default function App() {
                 openHeads={openHeads}
                 onOpenBeside={openFileBeside}
                 onOpenName={openName}
+                streams={index.streams}
+                {...(index.liveModel === undefined ? {} : { liveModel: index.liveModel })}
               />
             )}
           </View>
@@ -476,6 +480,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
+  headerLead: { flexDirection: "row", alignItems: "center", gap: 10 },
   titleBrand: { fontSize: 16, fontWeight: "700", color: color.accent },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 14 },
   body: { flex: 1 },

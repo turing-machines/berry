@@ -11,6 +11,10 @@ import type { SignatureValue } from "../core/sign.ts"
 import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
+import { headNameFrom, mintedHeadName } from "../core/names.ts"
+import { checkProvider, readModelConfigValue } from "./admission.ts"
+import { mirrorToolKeys, runSetup } from "./systools.ts"
+import { Head } from "./head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
@@ -434,4 +438,83 @@ export const ingressSend = async (deps: IngressDeps, head: HeadName, body: JsonV
     return { block: block.id, delivery: asFault(error, "delivery_refused") }
   }
   return { block: block.id }
+}
+
+/** §7.2's third gesture: EXTERNAL RUN INGRESS — the run gesture the
+ * model performs through sys_run, performed deterministically from a
+ * door: same branch, same setup tail, same spawn note, same dispatch
+ * carries; only the author differs (the door's own provenance, never
+ * a model pass). A client that needs a sub-agent NOW composes it from
+ * this one primitive — the model path stays untouched beside it. */
+export type RunIngress = Readonly<{ head: HeadName }>
+
+export type RunIngressDeps = IngressDeps &
+  Readonly<{
+    /** §10.18: the composition-admitted provider names — a carried
+     * model/config validates against them, the one reader. */
+    providers?: readonly string[]
+    /** §7.5: the born head becomes runnable. */
+    wake: (head: HeadName) => void
+  }>
+
+export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: JsonValue): Promise<RunIngress> => {
+  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ value: string, input: string, name?, daemon?, config? }" })
+  const value = body["value"]
+  const opening = body["input"]
+  if (typeof value !== "string" || value.trim() === "") {
+    throw fault("run_invalid", { observed: typeof value, expected: "value: the standing prompt's text" })
+  }
+  if (typeof opening !== "string" || opening.trim() === "") {
+    // The head patterns' own law: a head with no first input is never
+    // scheduled — an ingress that could mint one would mint a ghost.
+    throw fault("run_invalid", { observed: typeof opening, expected: "input: the opening ask — a head with no first input is never scheduled" })
+  }
+  const daemon = body["daemon"] === true
+  const at = await deps.records.snapshot()
+  const state = at.head(spawner)
+  if (state === undefined) throw fault("head_unknown", { head: spawner })
+  if (state.status !== "open") throw fault("head_closed", { head: spawner })
+
+  // The standing prompt — scrubbed at the door like every ingress.
+  const entry = Block.create({
+    type: MESSAGE_TYPE,
+    payload: redactJson(deps.redact, { role: "system", parts: [{ kind: "text", text: value }] }),
+    provenance: viaHttp(),
+    parents: [],
+  })
+  // A carried model/config validates through the ONE reader (§10.18)
+  // and rides the child's setup exactly as a dispatch carry would.
+  const carries: { key: StoreKey; block: BlockId | null }[] = []
+  const extra: Block[] = [entry]
+  if (body["config"] !== undefined) {
+    const read = readModelConfigValue(body["config"] as JsonValue)
+    if (read === undefined) throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object }" })
+    checkProvider(read, deps.providers)
+    // The same content shape admission's own write mints (§8.1): the
+    // config object as one json part — readStoredJson reads it back.
+    const configBlock = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "assistant", parts: [{ kind: "json", value: body["config"] as JsonValue }] },
+      provenance: viaHttp(),
+      parents: [],
+    })
+    extra.push(configBlock)
+    carries.push({ key: "model/config" as StoreKey, block: configBlock.id })
+  }
+  const base = state.tip // the branch point: the child inherits the spawner's store, the spawner's own chain never moves
+  const read = (id: BlockId): Block | undefined => at.block(id)
+  const input = Block.create({
+    type: MESSAGE_TYPE,
+    payload: redactJson(deps.redact, { role: "user", parts: [{ kind: "text", text: opening }] }),
+    provenance: viaHttp(),
+    parents: [],
+  })
+  const name = typeof body["name"] === "string" && body["name"] !== "" ? headNameFrom(body["name"]) : mintedHeadName("run", input.id)
+  const setup = runSetup(base, entry.id, name, spawner, mirrorToolKeys(foldStoreView(read, base), read, entry.id), daemon, carries)
+  await deps.records.commit({
+    blocks: [...extra, ...setup.blocks, input],
+    headChanges: [Head.create(name, setup.tip, [input.id])],
+  })
+  deps.wake(name)
+  return { head: name }
 }

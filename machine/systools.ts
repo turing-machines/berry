@@ -9,7 +9,7 @@ import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, decodeToolDescriptor, inCanonicalKeyOrder, PREFIX_ENTRY_KEY, PREFIX_HEAD_KEY, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, foldStoreView, inCanonicalKeyOrder, PREFIX_ENTRY_KEY, PREFIX_HEAD_KEY, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
@@ -142,6 +142,37 @@ const freshHead = async (records: RecordStore, name: HeadName) => {
   return state
 }
 
+/** §14.11 COMPLETED for the spawn road: the child inherits the store
+ * AS IT STANDS AT DISPATCH. The branch bases on the call block, and a
+ * barrier earlier in the same output has its result only on the
+ * spawner's continuation — invisible to the child's fold — so the
+ * taught sandwich (store → run → restore, the head patterns) once
+ * delivered nothing: a live dial's `model/config` never reached the
+ * call head and the callee stepped on the spawner's model. The
+ * differing entries re-store on the child's own segment, gated on the
+ * difference itself (self-verifying: an entry the child's fold
+ * already speaks is never copied); the keys the branch setup itself
+ * owns stay its own. */
+const SETUP_OWNED_KEYS: ReadonlySet<string> = new Set([PREFIX_ENTRY_KEY as string, PREFIX_HEAD_KEY as string, WINDOW_AFTER_KEY as string])
+
+export const dispatchCarries = (
+  live: StoreView,
+  read: (id: BlockId) => Block | undefined,
+  base: BlockId,
+): readonly Readonly<{ key: StoreKey; block: BlockId | null }>[] => {
+  const inherited = foldStoreView(read, base)
+  const carries: Readonly<{ key: StoreKey; block: BlockId | null }>[] = []
+  for (const entry of inCanonicalKeyOrder(live)) {
+    if (SETUP_OWNED_KEYS.has(entry.key as string)) continue
+    if (inherited.get(entry.key)?.block !== entry.block) carries.push({ key: entry.key, block: entry.block })
+  }
+  for (const entry of inCanonicalKeyOrder(inherited)) {
+    if (SETUP_OWNED_KEYS.has(entry.key as string)) continue
+    if (!live.has(entry.key)) carries.push({ key: entry.key, block: null })
+  }
+  return carries
+}
+
 /** §13.3/§14.11: THE MIRROR CLEAR — a branch never inherits a tool
  * whose implementation is its own entry: a spawned head that sees
  * itself in its own tool table calls itself (a live run head burned
@@ -179,15 +210,22 @@ export const mirrorToolKeys = (
  * whose ending stays the model's own ONE pass — final words AND
  * sys_close together, because words alone are sleep, and a sleeping
  * head gets no next step. */
-const runSetup = (
+export const runSetup = (
   callId: BlockId,
   entry: BlockId,
   name: HeadName,
   spawner: HeadName,
   clears: readonly StoreKey[],
   daemon: boolean,
+  carries: readonly Readonly<{ key: StoreKey; block: BlockId | null }>[] = [],
 ): Readonly<{ blocks: readonly Block[]; tip: BlockId }> =>
   branchTail(callId, entry, ({ store, mint }) => {
+    // §14.11 completed: dispatch-time store differences land first, so
+    // the mirror clears below still win over any carried tool entry.
+    for (const carried of carries) {
+      if (carried.block === null) store({ key: carried.key, value: null }, {}, { key: carried.key, block: null })
+      else store({ key: carried.key, value: carried.block }, { block: carried.block }, { key: carried.key, block: carried.block })
+    }
     for (const key of clears) store({ key, value: null }, {}, { key, block: null }) // §13.3: the mirror clear
     const note = BlockClass.create({
       type: MESSAGE_TYPE,
@@ -271,7 +309,8 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     const name =
       typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
     const daemon = input["daemon"] === true || input["daemon"] === "true" // §17 Priors 2: the spelled boolean reads
-    const setup = runSetup(call.id, entry, name, ownHead, mirrorToolKeys(store(), block, entry), daemon)
+    const live = store()
+    const setup = runSetup(call.id, entry, name, ownHead, mirrorToolKeys(live, block, entry), daemon, dispatchCarries(live, block, call.id))
     // §15.5: a pinned block delivers as the first input; task TEXT mints
     // its own user message — the model states the assignment inline and
     // the machine lands it, no pre-materialized block required.

@@ -20,7 +20,7 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Model, ModelConfig, ModelContext, ModelEvent } from "../ports/model.ts"
+import type { Model, ModelConfig, ModelContext, ModelEvent, ModelRef } from "../ports/model.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Clock } from "../ports/clock.ts"
@@ -45,6 +45,7 @@ import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
 import { calleeNameFor, closureDelivery, spawnNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
+import type { LivePump } from "./live.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
 import type { Walls } from "./walls.ts"
@@ -114,6 +115,17 @@ export type StepParts = Readonly<{
    * entered through a passed callback (§16.2); absent, the delivery
    * still commits and the target runs at its next ingress. */
   wake?: (head: HeadName) => void
+  /** docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
+   * beside the ONE stepper: a head whose resolved model streams (the
+   * model's own `liveCapable` zoo answer) runs its pass through the
+   * standing wire's `turn`; absent, a live model selection faults at
+   * the generate refusal instead. */
+  pump?: LivePump
+  /** docs/LIVE.md: the composition's admitted streaming model, stated
+   * in every brief — invisible state (no door lists which refs
+   * stream); absent, the brief says nothing and no dial gesture is
+   * derivable. */
+  liveModel?: ModelRef
   signal?: AbortSignal
 }>
 
@@ -206,6 +218,7 @@ export class Step {
     const prefix = state.inputQueue
     let chainTip = composed.chainTip
 
+
     const signal = runSignal ?? this.parts.signal ?? new AbortController().signal
     // §10.11: the provider request runs under its own controller chained
     // to the Step signal. A wall must be able to reject a wedged provider
@@ -217,7 +230,16 @@ export class Step {
     else signal.addEventListener("abort", abortModel, { once: true })
     let pass!: DecodedPass
     try {
-      const raw = this.parts.model.generate(config, context, modelAbort.signal)
+      // docs/LIVE.md: ONE stepping mechanism for every model — the
+      // modalities alone differ. A streaming model's turn IS a pass:
+      // it rides the standing wire (the pump's cached session; the
+      // door follows the modality) and folds, settles and dispatches
+      // exactly like any chat pass — tools, endings, closures, all
+      // the one machinery.
+      const raw =
+        this.parts.pump !== undefined && (await this.parts.model.liveCapable?.(config.model)) === true
+          ? (await this.parts.pump.ensure(headName, config, context)).turn(context, modelAbort.signal)
+          : this.parts.model.generate(config, context, modelAbort.signal)
       const walled = this.parts.walls === undefined ? raw : wallEvents(raw, this.parts.walls, abortModel)
       const stream =
         observe === undefined

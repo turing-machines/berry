@@ -55,6 +55,7 @@ export const Composer = ({
   stopping,
   onSend,
   onStop,
+  onDial,
   upload,
   draftKey,
   onHeight,
@@ -65,6 +66,10 @@ export const Composer = ({
   stopping: boolean
   onSend: (text: string, attachments: readonly StagedAttachment[]) => Promise<boolean>
   onStop: () => void
+  /** The CALL button (docs/LIVE.md §4 — an app assembly): present
+   * only while the shell offers dialing; pressing it asks the machine
+   * to open a live line. Absent, no button renders. */
+  onDial?: () => void
   upload: (bytes: ArrayBuffer, mediaType: string) => Promise<UploadAnswer>
   /** The draft's home in glass-local memory — the typed words survive a
    * dock swap, a head switch and a reload until the send lands. */
@@ -267,6 +272,11 @@ export const Composer = ({
           {Platform.OS === "web" && (
             <Pressable accessibilityLabel="Attach files" style={[styles.attachButton, !ready && styles.actionDisabled]} onPress={pick} disabled={!ready}>
               <Ionicons name="add" size={22} color={color.inkSecondary} />
+            </Pressable>
+          )}
+          {Platform.OS === "web" && onDial !== undefined && (
+            <Pressable accessibilityLabel="Start a call" style={[styles.attachButton, !ready && styles.actionDisabled]} onPress={onDial} disabled={!ready}>
+              <Ionicons name="call-outline" size={19} color={color.inkSecondary} />
             </Pressable>
           )}
           <TextInput

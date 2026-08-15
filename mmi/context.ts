@@ -61,6 +61,12 @@ export type BriefGauges = Readonly<{
    * three passes hunting the real one; the brief states it, so no path
    * is ever guessed. */
   bench?: string | undefined
+  /** docs/LIVE.md: the composition's admitted STREAMING model is
+   * invisible state — no door lists which refs stream, so without the
+   * statement the dial gesture is a guess; stated, the sandwich
+   * (store → run → restore) follows from what the model already
+   * knows. Unwired states nothing. */
+  live?: Readonly<{ provider: string; model: string }> | undefined
 }>
 
 /** §10.14/§21: early enough to compact deliberately before the hard
@@ -90,6 +96,10 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
       ? "Window pressure is high: before unrelated work, emit a concise continuity summary, store it under prefix/memory/*, then set window/after to that store ack's block id; keep on-demand manuals under free keys such as skills/* and load them only when needed. "
       : ""
   const bench = gauges.bench === undefined ? "" : `Bench root: ${gauges.bench} (file-tool paths are relative to it; bash starts there). `
+  const live =
+    gauges.live === undefined
+      ? ""
+      : `Live model: a head whose model/config selects {"model":{"provider":"${gauges.live.provider}","model":"${gauges.live.model}"}} STREAMS speech both ways — no passes run on it, its transcripts land as its own blocks, and the user attaches through the glass. Open one with the equip sandwich in ONE output: sys_store model/config to that value, sys_run (value: the line's standing prompt; input: the opening ask — REQUIRED, a head with no first input is never scheduled and never appears; daemon true to serve across turns; name it to address it later), sys_store model/config value "" to restore. Close it later with sys_close. `
   const answering =
     question === "input"
       ? "This pass answers the input that just landed above."
@@ -100,6 +110,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     fill +
     pressure +
     bench +
+    live +
     answering +
     " Calls keep the work alive; words without a call put this head to sleep, " +
     "so an announced intention performs nothing."

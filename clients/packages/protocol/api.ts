@@ -95,6 +95,20 @@ export class BerryApi {
     return { block: body["block"] }
   }
 
+  /** The run gesture from the door (docs/LIVE.md): deterministically
+   * birth a sub-agent head — same branch machinery as sys_run, no
+   * model pass; the closure will deliver to the spawner. */
+  async run(
+    spawner: string,
+    input: Readonly<{ value: string; input: string; name?: string; daemon?: boolean; config?: JsonValue }>,
+  ): Promise<Readonly<{ head: string }>> {
+    const response = await fetch(`${this.serverUrl}/run`, { method: "POST", body: JSON.stringify({ head: spawner, ...input }) })
+    const body = (await response.json().catch(() => null)) as JsonValue | null
+    if (!response.ok) throw new Error(faultText(body, `/run -> ${response.status}`))
+    if (body === null || !isObject(body) || typeof body["head"] !== "string") throw new Error("/run -> malformed answer")
+    return { head: body["head"] }
+  }
+
   interrupt(head: string): Promise<Readonly<{ head: string }>> {
     return this.json("/interrupt", { method: "POST", body: JSON.stringify({ head }) })
   }

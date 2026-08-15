@@ -510,3 +510,17 @@ test("§12 a refused cast declaration states itself; death disconnects the cast 
   assert.equal(casts.feedSession(declared.feed), undefined)
   assert.ok(seen.some((entry) => entry.event === "end"), "the viewer learns the end")
 })
+
+test("STRICTLY OPT-IN: the composition wires the cast register only on the operator's explicit BERRY_CAST=on — cast is the road of last resort", async () => {
+  // The witnessed class (tapes 2026-08-15, three trajectories in a
+  // row): a register wired by default stood beside the desktop's
+  // announced attach offer, and the model kept choosing relayed
+  // frames over the native in-dock pane. Absent the knob, the road
+  // does not exist and the one view admission refuses teaching the
+  // lawful transports.
+  const { readFile } = await import("node:fs/promises")
+  const source = await readFile(new URL("../../composition/main.ts", import.meta.url).pathname, "utf8")
+  const gate = source.split("\n").find((line) => line.includes('process.env["BERRY_CAST"]'))
+  assert.ok(gate !== undefined, "the cast register construction stands behind a BERRY_CAST gate")
+  assert.match(gate, /!== "on"\s*$|!== "on"/, 'anything but the explicit "on" leaves the register unwired')
+})

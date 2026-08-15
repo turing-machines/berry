@@ -168,6 +168,13 @@ test("§12.8 an unwired road refuses stating it; the attach road's stdout ask re
     const rendered = JSON.stringify(await processPayloads())
     return rendered.includes("cast_unavailable") && rendered.includes("attach_not_declarable") && rendered.includes("sys_spawn view")
   })
+  // The unwired-cast refusal TEACHES: the enabling knob and the lawful
+  // roads — a model that met a bare "unwired" kept its cast prior and
+  // relaunched; the mend belongs in the refusal (live tape 2026-08-15).
+  const rendered = JSON.stringify(await processPayloads())
+  assert.ok(rendered.includes("BERRY_CAST=on"), "the refusal names the operator's enabling knob")
+  assert.ok(rendered.includes("LAST RESORT"), "the refusal states cast's standing")
+  assert.ok(rendered.includes("ANNOUNCEMENTS"), "the refusal points at the attach road's offer region")
   assert.equal(manager.liveViewsFor(main).length, 0)
 })
 

@@ -26,6 +26,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@google/genai": "^2.17.1",
     "@xterm/headless": "^6.0.0",
     "markdown-it": "^15.0.0",
     "openai": "^7.4.0",

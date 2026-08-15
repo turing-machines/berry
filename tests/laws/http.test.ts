@@ -1916,3 +1916,76 @@ test("§10.D3 the surface listener binds loopback only — a LAN address refuses
     await http.close()
   }
 })
+
+test("docs/LIVE.md: GET /processes carries the head's stream door — the ONE place the client token's path serves, absolutized, facts verbatim", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const { StreamRegister } = await import("../../machine/display/stream.ts")
+  const streams = new StreamRegister({ mint: () => "door-witness-token" })
+  const http = await startHttp({ records, blobs, machine, streams, port: 0 })
+  try {
+    // Absent a session, the page carries no stream — absence is honest.
+    const bare = (await (await fetch(`http://127.0.0.1:${http.port}/processes?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(bare) && bare["stream"] === undefined)
+    // Provisioned: the path serves absolutized with the register's facts.
+    streams.provision(main, "main")
+    const page = (await (await fetch(`http://127.0.0.1:${http.port}/processes?head=main`)).json()) as JsonValue
+    assert.ok(isJsonObject(page) && isJsonObject(page["stream"]))
+    const stream = page["stream"] as { url?: string; label?: string; connected?: boolean }
+    assert.ok(String(stream.url).includes("/stream/door-witness-token"), "the url is the door's own path, absolutized")
+    assert.equal(stream.label, "main")
+    assert.equal(stream.connected, false, "the facts are the register's snapshot, never a claim")
+  } finally {
+    await http.close()
+  }
+})
+
+test("docs/LIVE.md: POST /run births a head deterministically at the door, and GET /heads states the admitted streaming model", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({
+    records,
+    blobs,
+    model: new OnceModel(),
+    config,
+    providers: ["fake", "live"],
+    liveModel: { provider: "live", model: "scripted-live" },
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+  })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const heads = (await (await fetch(`http://127.0.0.1:${http.port}/heads`)).json()) as JsonValue
+    assert.ok(isJsonObject(heads) && isJsonObject(heads["live"]) && (heads["live"] as { model?: string }).model === "scripted-live", "the dial never guesses the model")
+    const born = await fetch(`http://127.0.0.1:${http.port}/run`, {
+      method: "POST",
+      body: JSON.stringify({ head: "main", value: "You are a line.", input: "greet", name: "workers/door-line", daemon: true }),
+    })
+    assert.equal(born.status, 202)
+    assert.ok(JSON.stringify(await born.json()).includes("workers/door-line"))
+    const at = await records.snapshot()
+    assert.equal(at.head(headNameFrom("workers/door-line"))?.status, "open", "the head stands, born at the door")
+    assert.equal(at.head(main)?.epoch, 0, "the spawner's chain never moved")
+    // A run without an opening ask refuses teachably — a head with no
+    // first input is never scheduled and never appears.
+    const ghost = await fetch(`http://127.0.0.1:${http.port}/run`, { method: "POST", body: JSON.stringify({ head: "main", value: "x" }) })
+    assert.equal(ghost.status, 400)
+  } finally {
+    await http.close()
+  }
+})

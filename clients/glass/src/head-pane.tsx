@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Linking,
@@ -15,6 +15,9 @@ import { useBerry } from "./use-berry"
 import { groupRuns, joinsPrecedingBubble } from "./feed"
 import { readingOf } from "./reading"
 import { Composer } from "./composer"
+import { CallPanel } from "./call-strip"
+import { streamSupported } from "./stream-client"
+import type { StreamEntry } from "./panes"
 import { BubbleView, BubbleWithTrace, HeadChipView, ProgressLine, StepsStack, TransientBubble } from "./rows"
 import { activityLabel, pulseOf } from "./pulse"
 import { CHIP_ICON, ObjectChip } from "./chip"
@@ -50,10 +53,19 @@ export const HeadPane = ({
   openHeads,
   onOpenBeside,
   onOpenName,
+  streams = [],
+  liveModel,
 }: {
   serverUrl: string
   head: string
   embedded?: boolean
+  /** docs/LIVE.md: the machine's stream doors, facts verbatim — the
+   * pane assembles its CALL presentation (button, floating panel)
+   * from them; absent, no call surface renders. */
+  streams?: readonly StreamEntry[]
+  /** docs/LIVE.md: the admitted streaming model — the deterministic
+   * dial selects it; absent, the dial button never renders. */
+  liveModel?: Readonly<{ provider: string; model: string }>
   onToggleHead: (head: string) => void
   openHeads: ReadonlySet<string>
   /** Quick Look's second gesture: pin the viewed entry as a standing
@@ -66,6 +78,51 @@ export const HeadPane = ({
 }) => {
   const berry = useBerry(serverUrl, head)
   const scroll = useRef<ScrollView>(null)
+  // THE CALL assembly (docs/LIVE.md §4): the app's own reading of the
+  // stream facts. `dialing` marks the user's OWN ask — their dial
+  // auto-answers, nobody rings at them; `dismissed` holds hung-up
+  // lines until the machine ends them, so the panel never re-rings a
+  // line the user just left and the dial button returns at once.
+  const [dialing, setDialing] = useState(false)
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
+  const callStreams = streams.filter((entry) => !dismissed.has(entry.url))
+  useEffect(() => {
+    // Lines the machine ended leave the dismissal set; a machine with
+    // no line at all also clears the dialing latch.
+    if (streams.length === 0) {
+      setDialing(false)
+      if (dismissed.size > 0) setDismissed(new Set())
+      return
+    }
+    const standing = new Set(streams.map((entry) => entry.url))
+    if ([...dismissed].some((url) => !standing.has(url))) setDismissed(new Set([...dismissed].filter((url) => standing.has(url))))
+  }, [streams, dismissed])
+  // THE DETERMINISTIC DIAL (docs/LIVE.md): the run door births the
+  // line in one POST — the same branch machinery sys_run rides, zero
+  // model passes. The persona is the APP's own; the agent's own dial
+  // (the sandwich, model-decided) stands untouched beside this.
+  const dial = useCallback(() => {
+    if (liveModel === undefined) return
+    setDialing(true)
+    void berry
+      .run({
+        value:
+          "You are a friendly voice assistant on a live line. Speak conversationally in the user's language. Keep replies short and natural for spoken dialogue — no lists, no markdown, no monologues. Hand real work to the machine with your tools instead of doing it in conversation. When the caller says goodbye, say a brief farewell and close your own head (sys_close) in the same turn.",
+        input: "The user pressed the call button — greet them and talk.",
+        daemon: true,
+        config: { model: { provider: liveModel.provider, model: liveModel.model } },
+      })
+      .catch(() => setDialing(false))
+  }, [berry, liveModel])
+  const hangUp = useCallback(
+    (liveHead: string) => {
+      setDialing(false)
+      const hung = streams.find((entry) => entry.head === liveHead)
+      if (hung !== undefined) setDismissed((prior) => new Set([...prior, hung.url]))
+      void berry.send(`I hung up — end the voice line ${liveHead}.`, [])
+    },
+    [berry, streams],
+  )
   const followsTail = useRef(true)
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly GalleryEntry[]; index: number }>>()
   // The composer floats over the feed; the tail pads by its measured
@@ -305,10 +362,12 @@ export const HeadPane = ({
           stopping={berry.stopping}
           onSend={berry.send}
           onStop={() => void berry.stop()}
+          {...(embedded || callStreams.length > 0 || liveModel === undefined || !streamSupported() ? {} : { onDial: dial })}
           upload={berry.upload}
           draftKey={head}
           onHeight={setComposerHeight}
         />
+        <CallPanel streams={callStreams} autoJoin={dialing} onHangUp={hangUp} />
       </View>
 
       {viewer !== undefined && (

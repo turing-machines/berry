@@ -183,3 +183,15 @@ test("§17 Priors: the enumerated surface husk — the EXACT text-part shape a l
   // and a reference that is not one.
   assert.equal(slotProcessOf({ role: "assistant", parts: [{ kind: "text", text: '{"process":"not-a-process"}' }] }), undefined)
 })
+
+test("docs/LIVE.md: streamOf carries the page's stream door verbatim — one entry when it stands, none when it does not", async () => {
+  const { streamOf } = await import("../../clients/glass/src/panes.ts")
+  const bare = streamOf("h", "line-1", { head: "h", processes: [] })
+  assert.deepEqual(bare, [])
+  const held = streamOf("h", "line-1", {
+    head: "h",
+    processes: [],
+    stream: { url: "http://127.0.0.1:1/stream/tok", label: "h", connected: true },
+  })
+  assert.deepEqual(held, [{ head: "h", line: "line-1", url: "http://127.0.0.1:1/stream/tok", label: "h", connected: true }])
+})

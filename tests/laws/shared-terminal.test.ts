@@ -8,7 +8,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -262,6 +262,13 @@ test("the declaration is its own home: the terminal's contract lives in its sche
   // must teach that a command executes only when its newline arrives.
   assert.match(schema.description, /pass line true/)
   assert.match(schema.description, /batched/)
+  // The mc tape: the contract must teach the snapshot's highlight
+  // marks, the stated cursor, and that an unchanged screen means the
+  // keys ARRIVED — the misdiagnosis was "my arrows go through as
+  // literal text" while every key had decoded and landed.
+  assert.match(schema.description, /⟦/)
+  assert.match(schema.description, /cursor row/)
+  assert.match(schema.description, /screen unchanged/)
 })
 
 test("KEY NOTATION on the model road: <Esc>/<CR>/<C-x> decode to the bytes a model cannot emit, unknown <...> and shell redirects stay the text they are, and the full-screen delivery is STATED", async () => {
@@ -329,7 +336,11 @@ test("THE SCREEN EYE: entering the alternate screen states a settled snapshot, k
     const first = term!.clean()
     assert.ok(first.includes("HELLO-GRID"), "the drawn content is readable")
     assert.ok(first.includes("-- INSERT --"), "the status line — the exact fact the blind model lacked — is readable")
-    // Keys refresh the look after the app settles.
+    // Keys refresh the look after the app settles. (This app is a bare
+    // `sleep` behind an echoing tty: the driver draws the key back as
+    // ^[ — the repaint genuinely differs, so a full frame rides. The
+    // identical-repaint law is witnessed where echo is off: the
+    // selection-bar test below.)
     term.child.stdin?.write("<Esc>")
     await until(() => shots() >= 2)
     await until(() => term!.clean().includes("grid-done"))
@@ -404,6 +415,103 @@ test("--shell honors its own contract: a COMMAND LINE runs on the PTY — the ss
     // The session behind the command line is live and interactive.
     term.child.stdin?.write("echo still-alive\n")
     await until(() => /^still-alive$/m.test(term!.clean()))
+  } finally {
+    if (term !== undefined) await stop(term.child)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("THE EYE READS ATTRIBUTES: a highlighted run wears ⟦…⟧, dominant-ground text does not, and the cursor is stated until the app hides it", async () => {
+  // The witnessed class (mc tape): a TUI's state can be drawn as an
+  // ATTRIBUTE — mc's selection bar is a background, vim's -- INSERT --
+  // was characters. The character-only eye killed the class's first
+  // instance and left the second alive: a model navigated mc blind,
+  // killed two healthy terminals and declared its working arrows
+  // broken. The eye must state characters AND ground.
+  const dir = await mkdtemp(join(tmpdir(), "berry-term-attrs-"))
+  let term: Awaited<ReturnType<typeof startTerminal>> | undefined
+  try {
+    term = await startTerminal(dir)
+    const shots = () => term!.clean().split("[screen]").length - 1
+    term.child.stdin?.write(
+      "printf '\\033[?1049h\\033[2;1Hplain-text-row\\033[4;1H\\033[7mselected-bar\\033[0m after\\033[6;1H\\033[44mpainted-run\\033[0m\\033[8;3H'; sleep 4; printf '\\033[?25l\\033[9;1Hlate-draw'; sleep 3; printf '\\033[?1049l'; echo attrs-done\n",
+    )
+    await until(() => shots() >= 1)
+    const first = term!.clean().split("[screen]")[1]!.split("[/screen]")[0]!
+    assert.ok(first.includes("⟦selected-bar⟧ after"), "an inverse run wears the marks and they close at its boundary")
+    assert.ok(first.includes("⟦painted-run⟧"), "a colored-background run wears the marks")
+    assert.ok(first.includes("plain-text-row") && !first.includes("⟦plain-text-row"), "dominant-ground text rides unmarked")
+    assert.ok(first.includes("[cursor row 8 col 3]"), "the visible cursor is stated, 1-based, where the app left it")
+    // The app hides the cursor (DECTCEM) and draws more; a key earns
+    // the next settled look.
+    await new Promise((tick) => setTimeout(tick, 4500))
+    term.child.stdin?.write("<Right>")
+    await until(() => shots() >= 2 && term!.clean().includes("late-draw"))
+    const last = term!.clean().split("[screen]").at(-1)!.split("[/screen]")[0]!
+    assert.ok(last.includes("late-draw"), "the fresh drawing reads in the new frame")
+    assert.ok(!last.includes("[cursor"), "a DECTCEM-hidden cursor is not stated — the eye never invents a fact")
+    await until(() => term!.clean().includes("attrs-done"))
+  } finally {
+    if (term !== undefined) await stop(term.child)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("THE SELECTION BAR IS VISIBLE AND MOVES; a key with no visible effect states [screen unchanged] — the mc navigation class, dead", async () => {
+  // The live tape replayed: mc-shaped list, reverse-video bar, arrows
+  // move it. The model of the tape pressed <Down>, saw a byte-identical
+  // frame, and concluded its keys arrive as literal text. Now the bar
+  // is IN the frame, its move is a new frame, and a no-effect key is
+  // the stated fact [screen unchanged] — never a suspicious duplicate.
+  const dir = await mkdtemp(join(tmpdir(), "berry-term-bar-"))
+  let term: Awaited<ReturnType<typeof startTerminal>> | undefined
+  const tui = [
+    "sel=1",
+    "draw() {",
+    "  printf '\\033[2J\\033[H'",
+    "  i=0",
+    "  for it in .. .run package.json; do",
+    "    i=$((i+1))",
+    "    if [ \"$i\" -eq \"$sel\" ]; then printf '\\033[7m%s\\033[0m\\n' \"$it\"; else printf '%s\\n' \"$it\"; fi",
+    "  done",
+    "}",
+    "printf '\\033[?1049h'",
+    "draw",
+    "while IFS= read -rsn1 k; do",
+    "  case \"$k\" in",
+    "    $'\\x1b') IFS= read -rsn2 r",
+    "      case \"$r\" in",
+    "        '[B') if [ \"$sel\" -lt 3 ]; then sel=$((sel+1)); fi; draw;;",
+    "        '[A') if [ \"$sel\" -gt 1 ]; then sel=$((sel-1)); fi; draw;;",
+    "      esac;;",
+    "    q) break;;",
+    "  esac",
+    "done",
+    "printf '\\033[?1049l'",
+    "echo tui-done",
+    "",
+  ].join("\n")
+  try {
+    await writeFile(join(dir, "tui.sh"), tui)
+    term = await startTerminal(dir, "bash tui.sh")
+    const shots = () => term!.clean().split("[screen]").length - 1
+    const frame = (n: number) => term!.clean().split("[screen]")[n]!.split("[/screen]")[0]!
+    await until(() => shots() >= 1)
+    assert.ok(term.clean().includes("keys act as they arrive"), "the entry note teaches the full-screen input law at the point of use")
+    assert.ok(frame(1).includes("⟦..⟧"), "the bar stands visible on the first entry")
+    assert.ok(frame(1).includes("\n.run") && !frame(1).includes("⟦.run⟧"), "unselected rows ride unmarked")
+    // A key the app ignores: delivered, nothing visibly new — stated.
+    term.child.stdin?.write("x")
+    await until(() => term!.clean().includes("[screen unchanged]"))
+    assert.equal(shots(), 1, "no duplicate frame rides for a no-effect key")
+    // The arrow moves the bar — and the move IS a new frame.
+    term.child.stdin?.write("<Down>")
+    await until(() => shots() >= 2 && frame(shots()).includes("⟦.run⟧"))
+    assert.ok(!frame(shots()).includes("⟦..⟧"), "the bar left the first row")
+    term.child.stdin?.write("<Down>")
+    await until(() => shots() >= 3 && frame(shots()).includes("⟦package.json⟧"))
+    // The exact act the tape's model was one key away from: the bar
+    // stands on package.json and the model can SEE it there.
   } finally {
     if (term !== undefined) await stop(term.child)
     await rm(dir, { recursive: true, force: true })

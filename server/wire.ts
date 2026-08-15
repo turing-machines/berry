@@ -88,7 +88,13 @@ export type RecordPage = Readonly<{
  * glass scopes its local memory to the line so an arrangement never
  * outlives the entities it references. */
 export type HeadEntry = Readonly<{ name: string; tip: string; epoch: number; status: string; queued: number }>
-export type HeadsPage = Readonly<{ line: string; heads: readonly HeadEntry[] }>
+export type HeadsPage = Readonly<{
+  line: string
+  heads: readonly HeadEntry[]
+  /** docs/LIVE.md: the composition's admitted streaming model — the
+   * fact a client's deterministic dial selects; absent when none. */
+  live?: Readonly<{ provider: string; model: string }>
+}>
 
 /** GET /store — the head's folded StoreView (§8.4), identities only:
  * the machine's ONE fold served whole, canonical key order, so no
@@ -143,6 +149,13 @@ export type ProcessesPage = Readonly<{
       cast?: Readonly<{ watching: boolean }>
     }>
   }>[]
+  /** docs/LIVE.md: the head's stream door — head-level, at most one:
+   * a head whose resolved model streams has one byte wire. `url`
+   * upgrades to the client WebSocket (binary in = the input stream,
+   * binary out = item-tagged chunks, little JSON around them);
+   * `connected` is the §12.12 evidence snapshot — whether a client
+   * wire stands NOW, never a claim. */
+  stream?: Readonly<{ url: string; label: string; connected: boolean }>
 }>
 
 /** §10.7: the activity phases the register speaks. */

@@ -24,9 +24,11 @@ import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { CastRegister } from "../machine/display/cast.ts"
+import type { StreamRegister } from "../machine/display/stream.ts"
 import type { AttachRegister } from "../machine/display/attach.ts"
 import { handleCast } from "./display/cast-door.ts"
 import { handleAttach, handleAttachUpgrade } from "./display/attach-door.ts"
+import { handleStreamUpgrade } from "./display/stream-door.ts"
 import { acceptWebSocket } from "./ws.ts"
 import { NOTICE_BEAT_MS, textualMediaType } from "./wire.ts"
 import type { Activity, BlockView, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer } from "./wire.ts"
@@ -65,6 +67,10 @@ export type HttpDeps = Readonly<{
    * wires arrive as WebSocket upgrades, the guard as POST; unwired,
    * attach-road declarations refuse at admission. */
   attaches?: AttachRegister
+  /** docs/LIVE.md: the stream register behind /stream/ — one
+   * WebSocket per live head's client wire; unwired, the door refuses
+   * whole. */
+  streams?: StreamRegister
 }>
 
 /** §10.D3: the server binds loopback-only, and a browser page speaks
@@ -261,6 +267,11 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
       handleAttachUpgrade(deps.attaches, req, socket, url)
       return
     }
+    // docs/LIVE.md: a live head's byte wire — chunks cross and die.
+    if (deps.streams !== undefined && url.pathname.startsWith("/stream/")) {
+      handleStreamUpgrade(deps.streams, req, socket, url)
+      return
+    }
     // §10.6 THE ONE EVENT WIRE: /events serves every subscriber — the
     // glass, the recall indexer, the attach bridge, any future
     // subsystem — one JSON text frame per notice, ONLY when state
@@ -321,7 +332,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   // §12: the cast door — frames, input, guard verdicts; nothing
   // here commits, and unknown tokens answer 404 whole.
   if (url.pathname.startsWith("/cast/")) {
-    if (deps.casts === undefined) return json(res, 404, { fault: { code: "cast_unavailable", detail: { expected: "a composition with the cast register wired" } } })
+    if (deps.casts === undefined) return json(res, 404, { fault: { code: "cast_unavailable", detail: { expected: "the cast transport is not wired in this composition (BERRY_CAST=on enables it)" } } })
     return handleCast(deps.casts, req, res, url)
   }
 
@@ -350,6 +361,22 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     }
     const answer: SendAnswer = { block: landed.block, head: named.head }
     return json(res, 202, answer as unknown as JsonValue)
+  }
+
+  // §7.2's run gesture from a door (docs/LIVE.md): deterministic —
+  // the same branch machinery sys_run rides, no model pass spent; the
+  // spawner's chain never moves and the closure will deliver to it.
+  if (route === "POST /run") {
+    const body = await readBody(req)
+    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" && body["head"] !== "" ? body["head"] : (ROOT_HEAD as string))
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    try {
+      const born = await deps.machine.ingressRun(named.head, body)
+      return json(res, 202, { head: born.head as string })
+    } catch (error) {
+      if (!isFault(error)) throw error
+      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+    }
   }
 
   // §5.9/§11.14: attachment byte ingress — transport reads the bytes and
@@ -734,8 +761,21 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // §11.17: a published live view rides beside its process — the ONE
     // place the raw address serves, for exactly the process's lifetime.
     const views = new Map(deps.machine.liveViews(named.head).map((view) => [view.process as string, view]))
+    // docs/LIVE.md: the head's stream door rides beside its processes
+    // — the ONE place the client token's path serves, absolutized like
+    // every view address; facts stay the register's own snapshot.
+    const streamSession = deps.streams?.sessionOf(named.head)
     const page: ProcessesPage = {
       head: named.head,
+      ...(streamSession === undefined
+        ? {}
+        : {
+            stream: {
+              url: `http://${req.headers.host ?? `127.0.0.1:${deps.port}`}/stream/${streamSession.token}`,
+              label: streamSession.facts().label,
+              connected: streamSession.facts().connected,
+            },
+          }),
       processes: deps.machine.liveProcesses(named.head).map((live) => {
         const view = views.get(live.process as string)
         // §12: a cast view registers a RELATIVE viewer path (the
@@ -960,8 +1000,11 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       .headsInNameOrder()
       .map((head) => ({ name: head.name, tip: head.tip, epoch: head.epoch, status: head.status, queued: head.inputQueue.length }))
     // §5.13: the record line rides the one index door — the identity a
-    // surface scopes its glass-local memory to.
-    const page: HeadsPage = { line: deps.records.line, heads }
+    // surface scopes its glass-local memory to. docs/LIVE.md: the
+    // admitted streaming model rides beside it — the same fact the
+    // brief states, so a client's deterministic dial never guesses.
+    const live = deps.machine.liveModel()
+    const page: HeadsPage = { line: deps.records.line, heads, ...(live === undefined ? {} : { live }) }
     return json(res, 200, page as unknown as JsonValue)
   }
 

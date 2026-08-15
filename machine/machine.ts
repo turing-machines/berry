@@ -23,8 +23,8 @@ import type { StepParts } from "./step.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
-import type { BlobIngress, ClosureIngress, ClosureOrigin, IngressDeps, SendIngress } from "./ingress.ts"
-import { ingressBlob, ingressClosure, ingressSend } from "./ingress.ts"
+import type { BlobIngress, ClosureIngress, ClosureOrigin, IngressDeps, RunIngress, SendIngress } from "./ingress.ts"
+import { ingressBlob, ingressClosure, ingressRun, ingressSend } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
 import { INTERRUPT_CAUSE, recoverHead, SEVERED_CAUSE } from "./recovery.ts"
@@ -307,7 +307,12 @@ export class Machine {
         return
       }
       const state = await this.headState(head)
-      if (state === undefined || state.status !== "open") return
+      if (state === undefined || state.status !== "open") {
+        // docs/LIVE.md: a closed head's live plumbing severs here —
+        // the wire, the stream door; pure plumbing, nothing settles.
+        this.parts.pump?.release(head)
+        return
+      }
       const debt = state.inputQueue.length > 0 || this.continuation.has(head)
       if (!debt) return // §10.13: a Head woken with nothing owed stays quiet
 
@@ -479,6 +484,27 @@ export class Machine {
    * delivery run here; a transport door only parses and answers. */
   ingressSend(head: HeadName, body: JsonValue): Promise<SendIngress> {
     return ingressSend(this.ingressDeps(), head, body)
+  }
+
+  /** §7.2's run gesture from a door — deterministic, the same branch
+   * machinery the model's sys_run rides, no pass spent. */
+  ingressRun(spawner: HeadName, body: JsonValue): Promise<RunIngress> {
+    return ingressRun(
+      {
+        ...this.ingressDeps(),
+        ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
+        wake: (head) => this.wake(head),
+      },
+      spawner,
+      body,
+    )
+  }
+
+  /** docs/LIVE.md: the composition's admitted streaming model — the
+   * same fact the brief states, served so a client's deterministic
+   * dial can select it; undefined when none is admitted. */
+  liveModel(): Readonly<{ provider: string; model: string }> | undefined {
+    return this.parts.liveModel
   }
 
   /** §5.6: closure ingress — the landing with optional delivery; an

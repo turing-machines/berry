@@ -10,8 +10,12 @@ you do in the browser stays native and never lands on the record.
 
 ## Run
 
-`npm run dev` already starts this bridge (opt out with
-`BERRY_ATTACH_HOST=off`). It announces its OWN offer (default
+STRICTLY OPT-IN: `BERRY_ATTACH_HOST=on npm run dev` starts this
+bridge; by default it does not run and its offer does not exist. An
+auto-started bridge once stood in ANNOUNCEMENTS beside the desktop
+shell's offer — the model lawfully copied `external-browser` and a
+native WSL Chromium opened outside the desktop the user was looking
+at. It announces its OWN offer (default
 `external-browser`; generic recipe `external-app`; override with
 `--offer`) and hosts exactly the views RESERVED to that offer — never
 a racer: a view the model reserved to the desktop shell's offer is

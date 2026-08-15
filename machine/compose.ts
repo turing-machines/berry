@@ -307,6 +307,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
       brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results", {
         clock: parts.clock?.(),
         bench: parts.bench,
+        live: parts.liveModel,
         meter: parts.meter?.reading(),
         // §10.14: the gauge is the fold's own size under the same
         // EFFECTIVE budget that cut the window (§9.5), PLUS the §10.5

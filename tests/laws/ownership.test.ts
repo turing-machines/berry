@@ -85,6 +85,15 @@ test("§20 the mutable-state owners are exactly the named list — a new statefu
       "machine/display/cast.ts#CastRegister",
       "machine/display/cast.ts#CastSession",
       "machine/display/focus.ts#Focus",
+      // docs/LIVE.md: the stream relay — a live head's byte wire's
+      // ephemeral state (the client wire, the stated physics), dead
+      // with the process like every display road.
+      "machine/display/stream.ts#StreamRegister",
+      "machine/display/stream.ts#StreamSession",
+      // docs/LIVE.md: the live pump — pure plumbing beside the ONE
+      // stepper: the standing wires per head and their byte roads;
+      // severed at shutdown, reopened by the next pass.
+      "machine/live.ts#LivePump",
       "machine/machine.ts#Machine",
       "machine/observation.ts#Observation",
       "machine/process-manager.ts#ProcessManager",
@@ -98,6 +107,9 @@ test("§20 the mutable-state owners are exactly the named list — a new statefu
       "adapters/computer/host.ts#HostProcess",
       "adapters/computer/line-bridge.ts#LineBridge",
       "adapters/meter/token-meter.ts#TokenMeter",
+      // docs/LIVE.md: the live dialect's push queue — a framing buffer
+      // between vendor callbacks and the pass/byte iterables.
+      "adapters/model/gemini/live.ts#Queue",
       "adapters/model/openai-wire.ts#DeltaFold",
       "adapters/model/openrouter/chat.ts#OpenRouterChat",
       "adapters/storage/file-records.ts#FileRecords",

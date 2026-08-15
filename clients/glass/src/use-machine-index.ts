@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 
 import { BerryApi, type HeadEntry, type StoreEntryView } from "../../packages/protocol/api"
 import { subscribeNotices } from "./notices"
-import { liveProcessIdsOf, liveViewsOf, surfacesOf, type LiveViewEntry, type SurfaceName } from "./panes"
+import { liveProcessIdsOf, liveViewsOf, streamOf, surfacesOf, type LiveViewEntry, type StreamEntry, type SurfaceName } from "./panes"
 
 /**
  * THE MACHINE INDEX: what the navigator lists — every head the machine
@@ -25,6 +25,12 @@ export type MachineIndex = Readonly<{
   /** §12: every LIVE process id, view or not — a surface slot naming
    * a viewless live process says "no view published", never "ended". */
   liveProcesses: ReadonlySet<string>
+  /** docs/LIVE.md: every head's stream door, facts verbatim — what
+   * the shell assembles from them is the application's own. */
+  streams: readonly StreamEntry[]
+  /** docs/LIVE.md: the composition's admitted streaming model — the
+   * fact the shell's deterministic dial selects; undefined when none. */
+  liveModel: Readonly<{ provider: string; model: string }> | undefined
   /** §8.4: each head's folded store, the door's own canonical order —
    * the navigator's STORE region lists the center head's entries, so a
    * standing thing is one tap from its inspector (and its export). */
@@ -41,14 +47,17 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   const [surfaces, setSurfaces] = useState<readonly SurfaceName[]>([])
   const [stores, setStores] = useState<ReadonlyMap<string, readonly StoreEntryView[]>>(new Map())
   const [views, setViews] = useState<readonly LiveViewEntry[]>([])
+  const [streams, setStreams] = useState<readonly StreamEntry[]>([])
   const [liveProcesses, setLiveProcesses] = useState<ReadonlySet<string>>(new Set())
   const [busyHeads, setBusyHeads] = useState<ReadonlySet<string>>(new Set())
   const [line, setLine] = useState<string>()
+  const [liveModel, setLiveModel] = useState<Readonly<{ provider: string; model: string }>>()
 
   useEffect(() => {
     let active = true
     let currentStores = new Map<string, readonly StoreEntryView[]>()
     let currentViews = new Map<string, readonly LiveViewEntry[]>()
+    let currentStreams = new Map<string, readonly StreamEntry[]>()
     let currentLive = new Map<string, readonly string[]>()
     let fullRefresh = false
     let running = false
@@ -72,33 +81,38 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
             .map((entry) => entry.name)
             .filter((name) => all || dirty.has(name) || !currentStores.has(name))
           const folds = await Promise.all(
-            targets.map(async (name): Promise<readonly [string, readonly StoreEntryView[], readonly LiveViewEntry[], readonly string[]]> => {
+            targets.map(async (name): Promise<readonly [string, readonly StoreEntryView[], readonly LiveViewEntry[], readonly StreamEntry[], readonly string[]]> => {
               try {
                 const [store, processes] = await Promise.all([api.store(name), api.processes(name)])
-                return [name, store.entries, liveViewsOf(name, page.line, processes), liveProcessIdsOf(processes)]
+                return [name, store.entries, liveViewsOf(name, page.line, processes), streamOf(name, page.line, processes), liveProcessIdsOf(processes)]
               } catch {
-                return [name, [], [], []] // a closed head's doors may refuse; the head row stands
+                return [name, [], [], [], []] // a closed head's doors may refuse; the head row stands
               }
             }),
           )
           if (!active) return
           const next = new Map([...currentStores].filter(([name]) => names.has(name)))
           const nextViews = new Map([...currentViews].filter(([name]) => names.has(name)))
+          const nextStreams = new Map([...currentStreams].filter(([name]) => names.has(name)))
           const nextLive = new Map([...currentLive].filter(([name]) => names.has(name)))
-          for (const [name, entries, live, ids] of folds) {
+          for (const [name, entries, live, streamed, ids] of folds) {
             next.set(name, entries)
             nextViews.set(name, live)
+            nextStreams.set(name, streamed)
             nextLive.set(name, ids)
           }
           currentStores = next
           currentViews = nextViews
+          currentStreams = nextStreams
           currentLive = nextLive
           setHeads(page.heads)
           setSurfaces(page.heads.flatMap((entry) => surfacesOf(entry.name, next.get(entry.name) ?? [])))
           setStores(new Map(next))
           setViews([...nextViews.values()].flat())
+          setStreams([...nextStreams.values()].flat())
           setLiveProcesses(new Set([...nextLive.values()].flat()))
           setLine(page.line)
+          setLiveModel(page.live)
         } catch {
           // The next notice or fallback tick re-asks; the machine stays the truth.
         }
@@ -149,5 +163,5 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
     }
   }, [api, serverUrl])
 
-  return { heads, surfaces, views, liveProcesses, stores, busyHeads, line }
+  return { heads, surfaces, views, streams, liveModel, liveProcesses, stores, busyHeads, line }
 }

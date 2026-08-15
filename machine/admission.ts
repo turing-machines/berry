@@ -419,6 +419,12 @@ export const admitStoreWrite = (
     return { block: operand.block, minted: [] }
   }
   if (keyClass.kind === "model-config") {
+    // §17 Priors 3 (a live tape, 2026-08-16): "" IS absence — a model
+    // restoring the sandwich spelled the clear as an empty string, the
+    // refusal left the LIVE config standing on the spawner, and the
+    // root line was covered as a live head. The charitable read makes
+    // the natural spelling of "back to the default" lawful.
+    if (value === "") return { block: null, minted: [] }
     if (typeof value === "string") {
       const operand = readValueOperand(view, value, "$.value")
       if (operand.linked) {
@@ -595,7 +601,7 @@ export const readModelConfigValue = (value: JsonValue | undefined): ModelConfig 
 
 const CONFIG_SHAPE = "{ model: { provider: string, model: string }, params?: object }"
 
-const checkProvider = (read: ModelConfig, providers?: readonly string[]): void => {
+export const checkProvider = (read: ModelConfig, providers?: readonly string[]): void => {
   if (providers !== undefined && !providers.includes(read.model.provider)) {
     throw fault("model_provider_unadmitted", {
       observed: read.model.provider,

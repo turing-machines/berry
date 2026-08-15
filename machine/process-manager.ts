@@ -678,7 +678,11 @@ export class ProcessManager {
     }
     if (typeof declared["cast"] === "string") {
       const casts = this.parts.casts
-      if (casts === undefined) return refuse("cast_unavailable", "a composition with the cast register wired")
+      if (casts === undefined)
+        return refuse(
+          "cast_unavailable",
+          'the cast transport is not wired in this composition (the operator enables it with BERRY_CAST=on) — cast is the road of LAST RESORT: present through an announced ATTACH offer instead (sys_spawn view: { transport: "attach", offer: "<an announced attach offer — the ANNOUNCEMENTS region lists them>" }), or the embed road (a loopback url view) when the program serves its own interface',
+        )
       const content = readCastContent(declared)
       if ("refused" in content) return refuse(content.refused, content.expected)
       // The register refuses a colliding token BEFORE anything closes —

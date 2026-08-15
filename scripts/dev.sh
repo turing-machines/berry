@@ -123,13 +123,16 @@ until curl -sf "http://127.0.0.1:${PORT}/heads" >/dev/null; do
   sleep 0.3
 done
 
-# The attach host — the USER'S side of the attach road (§12.8): hosts
-# attach views in a real headed browser, launching one on demand (a
-# window opens only when the model actually brings an attach view up).
-# It lives with the dev stack because the dev workstation IS the
-# client; the model's driver reaches the browser only through the
-# machine relay. BERRY_ATTACH_HOST=off opts out.
-if [[ "${BERRY_ATTACH_HOST:-on}" != "off" ]]; then
+# The attach host — the USER'S side of the attach road (§12.8) — is
+# STRICTLY OPT-IN: a hosting client may announce itself only when the
+# user asked for it. Auto-started, it stood in ANNOUNCEMENTS beside
+# the desktop shell's own offer, the model lawfully copied its
+# "external-browser", and a native WSL Chromium opened outside the
+# desktop the user was actually looking at (live tape 2026-08-15;
+# not the first bypass — its profile held a dozen orphaned tabs).
+# BERRY_ATTACH_HOST=on starts it; absent or anything else, the offer
+# does not exist and the desktop's announcement is the only channel.
+if [[ "${BERRY_ATTACH_HOST:-}" == "on" ]]; then
   node clients/attach-host/main.mjs --machine "http://127.0.0.1:${PORT}" &
 fi
 

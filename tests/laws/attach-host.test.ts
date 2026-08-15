@@ -21,8 +21,9 @@ import type { WsConnection } from "../../server/ws.ts"
  * BERRY_ATTACH_BROWSER here; the real discovery adds PATH and the
  * Playwright shelf), reads the CDP port back through the
  * DevToolsActivePort canon, and pumps the machine's framed host wire
- * to the browser's CDP socket — so `npm run dev` alone makes the
- * attach road work with zero manual steps. Witnessed with a fake
+ * to the browser's CDP socket — started ONLY when the user asks
+ * (BERRY_ATTACH_HOST=on): a hosting client announces itself by the
+ * user's intent, never by a script's default. Witnessed with a fake
  * browser that renders the canon honestly: it accepts the launch
  * flags, writes DevToolsActivePort, answers /json/version and speaks
  * WebSocket CDP.
@@ -299,4 +300,18 @@ process.on('SIGTERM', () => process.exit(0))
     server.closeAllConnections?.()
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test("STRICTLY OPT-IN: the dev stack starts the bridge only on the user's explicit ask — an announced offer is the user's intent, never a default", async () => {
+  // The witnessed class (tape 2026-08-15): dev.sh auto-started this
+  // bridge, its "external-browser" offer stood in ANNOUNCEMENTS beside
+  // the desktop shell's own, the model lawfully copied it — and a
+  // native WSL Chromium opened OUTSIDE the desktop the user was
+  // looking at, for the Nth time (a dozen orphaned tabs in its
+  // profile). The channel exists only when the user opens it.
+  const { readFile } = await import("node:fs/promises")
+  const dev = await readFile(join(repo, "scripts", "dev.sh"), "utf8")
+  const gate = dev.split("\n").find((line) => line.includes("BERRY_ATTACH_HOST") && line.includes("if"))
+  assert.ok(gate !== undefined, "the bridge launch stands behind a BERRY_ATTACH_HOST gate")
+  assert.match(gate, /"\$\{BERRY_ATTACH_HOST:-\}" == "on"/, "absent means OFF: only the explicit =on opens the channel")
 })

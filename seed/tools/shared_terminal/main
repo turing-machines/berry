@@ -310,8 +310,21 @@ async function launchPty(shell) {
 // Resolution walks up from the bench into the composition's own
 // node_modules; a bench without the package degrades to the
 // stated-fact projection (the terminal never refuses over its eye).
+// The eye reads what is DRAWN, attributes included: a live model
+// navigated mc BLIND — the selection bar is a background attribute,
+// the character-only snapshot could not show it, two healthy
+// terminals were killed and the model declared its own working
+// arrows broken. A run whose effective background (inverse video is
+// its own background) differs from the screen's dominant one wears
+// ⟦…⟧ marks, and a visible cursor is stated as [cursor row R col C]
+// — DECTCEM tracked in the raw stream, since the engine's public
+// face does not state visibility.
 const SCREEN_SETTLE_MS = 350
 const SCREEN_ROWS_CAP = 40
+// DECSET/DECRST with parameter 25 (DECTCEM): the cursor's one
+// visibility switch; a bounded tail carry survives a split sequence.
+const CURSOR_VIS_RE = /\x1b\[\?([0-9;]+)([hl])/g
+const SNIFF_TAIL_CHARS = 12
 /** A leave-then-reenter of the alternate screen inside this window is
  * an app's startup flicker, never a close. */
 const ALT_FLICKER_MS = 400
@@ -332,11 +345,25 @@ function screenGrid() {
   } catch {
     return undefined
   }
+  // DECTCEM in the raw stream: hide/show is the app's own statement
+  // of whether "where the cursor stands" is a fact worth stating.
+  let cursorShown = true
+  let sniffTail = ''
+  const sniff = (text) => {
+    const joined = sniffTail + text
+    CURSOR_VIS_RE.lastIndex = 0
+    let match
+    while ((match = CURSOR_VIS_RE.exec(joined)) !== null) {
+      if (match[1].split(';').includes('25')) cursorShown = match[2] === 'h'
+    }
+    sniffTail = joined.slice(-SNIFF_TAIL_CHARS)
+  }
   return {
     write(chunk) {
       try {
         term.write(chunk)
       } catch {}
+      sniff(typeof chunk === 'string' ? chunk : chunk.toString('utf8'))
     },
     resize(cols, rows) {
       try {
@@ -353,15 +380,71 @@ function screenGrid() {
       }
     },
     snapshot() {
-      const lines = []
+      // Characters AND ground: a run drawn on a background other than
+      // the screen's dominant one — a selection bar, a highlight, a
+      // status stripe — wears ⟦…⟧ marks. Inverse video paints the fg
+      // as the cell's ground, so it counts as its own background;
+      // foreground color alone (syntax paint) never marks.
+      let lines
+      let cursor
       try {
-        for (let y = 0; y < term.rows; y += 1) lines.push(term.buffer.active.getLine(y)?.translateToString(true) ?? '')
+        const buffer = term.buffer.active
+        const work = buffer.getNullCell()
+        const keyOf = (cell) =>
+          cell.isInverse()
+            ? cell.isFgDefault()
+              ? 'Id'
+              : `I${cell.isFgRGB() ? 'r' : 'p'}${cell.getFgColor()}`
+            : cell.isBgDefault()
+              ? 'd'
+              : `B${cell.isBgRGB() ? 'r' : 'p'}${cell.getBgColor()}`
+        const counts = new Map()
+        const rows = []
+        for (let y = 0; y < term.rows; y += 1) {
+          const line = buffer.getLine(y)
+          const cells = []
+          for (let x = 0; line !== undefined && x < line.length; x += 1) {
+            const cell = line.getCell(x, work)
+            if (cell === undefined || cell.getWidth() === 0) continue
+            const chars = cell.getChars()
+            const key = keyOf(cell)
+            cells.push({ chars: chars === '' ? ' ' : chars, key })
+            counts.set(key, (counts.get(key) ?? 0) + 1)
+          }
+          rows.push(cells)
+        }
+        let dominant = 'd'
+        let best = 0
+        for (const [key, count] of counts) {
+          if (count > best) {
+            best = count
+            dominant = key
+          }
+        }
+        lines = rows.map((cells) => {
+          let end = cells.length
+          while (end > 0 && cells[end - 1].chars === ' ' && cells[end - 1].key === dominant) end -= 1
+          let out = ''
+          let open = false
+          for (let x = 0; x < end; x += 1) {
+            const marked = cells[x].key !== dominant
+            if (marked !== open) {
+              out += marked ? '⟦' : '⟧'
+              open = marked
+            }
+            out += cells[x].chars
+          }
+          return open ? `${out}⟧` : out
+        })
+        cursor = cursorShown ? `[cursor row ${buffer.cursorY + 1} col ${buffer.cursorX + 1}]` : undefined
       } catch {
         return ''
       }
-      while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
-      const capped = lines.length > SCREEN_ROWS_CAP ? [...lines.slice(0, SCREEN_ROWS_CAP), `[…${lines.length - SCREEN_ROWS_CAP} more rows]`] : lines
-      return capped.join('\n')
+      while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+      if (lines.length === 0) return ''
+      if (lines.length > SCREEN_ROWS_CAP) lines = [...lines.slice(0, SCREEN_ROWS_CAP), `[…${lines.length - SCREEN_ROWS_CAP} more rows]`]
+      if (cursor !== undefined) lines.push(cursor)
+      return lines.join('\n')
     },
   }
 }
@@ -513,6 +596,7 @@ function cleanProjector() {
   let pendingBytes = 0
   let alt = false
   let closeNoteTimer
+  let lastShot
   let dropped = 0
   let modelActiveUntil = 0
   let lastAppend = 0
@@ -624,7 +708,14 @@ function cleanProjector() {
               closeNoteTimer = undefined
               continue
             }
-            note('[interactive full-screen application on screen — its output shows live in the view, not here]')
+            // The entry note teaches the mode's input law AT THE POINT
+            // OF USE: the line-frame doctrine (a command runs when its
+            // newline arrives) is a LINE-mode law, and a model that
+            // carried it into the alternate screen "closed its frame"
+            // with an empty line:true — one extra Enter into the app,
+            // twice, un-doing its own navigation on a live tape.
+            lastShot = undefined
+            note('[interactive full-screen application on screen — its output shows live in the view, not here; keys act as they arrive: no line:true frames, <CR>/<NL> IS the Enter key]')
             continue
           }
           const cut = safeCut()
@@ -645,6 +736,7 @@ function cleanProjector() {
         clearTimeout(closeNoteTimer)
         closeNoteTimer = setTimeout(() => {
           closeNoteTimer = undefined
+          lastShot = undefined
           note('[interactive application closed]')
         }, ALT_FLICKER_MS)
         closeNoteTimer.unref?.()
@@ -672,6 +764,15 @@ function cleanProjector() {
     },
     screenNote(shot) {
       if (!alt) return
+      // A repaint identical to the last look is a FACT, not a frame:
+      // re-delivering the verbatim duplicate once read as a glitch
+      // ("stuck? stale?") and taught a false "my keys never arrive" —
+      // the statement says: delivered, nothing visibly new.
+      if (shot === lastShot) {
+        note('[screen unchanged]')
+        return
+      }
+      lastShot = shot
       note(`[screen]\n${shot}\n[/screen]`)
     },
     drain() {
