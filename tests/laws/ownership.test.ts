@@ -1,0 +1,112 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readdirSync, readFileSync } from "node:fs"
+import { join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
+import ts from "typescript"
+
+/**
+ * §20 OWNERSHIP, executable: the classes that own mutable state are an
+ * exact, named list — everything else is immutable values and pure
+ * functions. "Owns mutable state" is decidable here as: declares a
+ * non-readonly instance property, or a readonly property initialized to
+ * a mutable collection (Map/Set/array literal). Before this witness the
+ * law said "exactly seven" while the tree held nine — a prose count no
+ * mutation could redden.
+ */
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url))
+const LAYERS = ["core", "ports", "mmi", "machine", "adapters", "server", "indexer", "composition"]
+
+const listSources = (dir: string, out: string[] = []): readonly string[] => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name !== "node_modules" && !entry.name.startsWith(".")) listSources(join(dir, entry.name), out)
+    } else if (entry.name.endsWith(".ts")) out.push(join(dir, entry.name))
+  }
+  return out
+}
+
+const isMutableCollection = (initializer: ts.Expression | undefined): boolean => {
+  if (initializer === undefined) return false
+  if (ts.isArrayLiteralExpression(initializer)) return true
+  if (ts.isNewExpression(initializer) && ts.isIdentifier(initializer.expression)) {
+    return initializer.expression.text === "Map" || initializer.expression.text === "Set"
+  }
+  return false
+}
+
+const statefulClasses = (): ReadonlyMap<string, readonly string[]> => {
+  const found = new Map<string, string[]>()
+  for (const layer of LAYERS) {
+    for (const path of listSources(join(ROOT, layer))) {
+      const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, false)
+      const visit = (node: ts.Node): void => {
+        if (ts.isClassDeclaration(node) && node.name !== undefined) {
+          let mutable = false
+          for (const member of node.members) {
+            if (!ts.isPropertyDeclaration(member)) continue
+            const modifiers = member.modifiers ?? []
+            if (modifiers.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) continue
+            const readonly = modifiers.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+            if (!readonly || isMutableCollection(member.initializer)) mutable = true
+          }
+          if (mutable) {
+            const file = relative(ROOT, path).split("\\").join("/")
+            const list = found.get(layer) ?? []
+            list.push(`${file}#${node.name.text}`)
+            found.set(layer, list)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+  }
+  for (const list of found.values()) list.sort()
+  return found
+}
+
+test("§20 the mutable-state owners are exactly the named list — a new stateful class is a conscious act, never an accretion", () => {
+  const found = statefulClasses()
+  const expected: Readonly<{ [layer: string]: readonly string[] }> = {
+    // core, ports, mmi, server, composition hold immutable values and
+    // pure functions — no owner. (Head performs pure state transitions
+    // over HeadState values; it owns nothing mutable and lawfully
+    // stands outside this list.)
+    machine: [
+      "machine/carries.ts#Carries",
+      // §12 (machine/display/): the attach and cast registers with
+      // their sessions — the two relay roads' ephemeral state (frames,
+      // geometry, presence, wires), dead with the process — and focus,
+      // the one expiring control variable per view.
+      "machine/display/attach.ts#AttachRegister",
+      "machine/display/attach.ts#AttachSession",
+      "machine/display/cast.ts#CastRegister",
+      "machine/display/cast.ts#CastSession",
+      "machine/display/focus.ts#Focus",
+      "machine/machine.ts#Machine",
+      "machine/observation.ts#Observation",
+      "machine/process-manager.ts#ProcessManager",
+      "machine/process-session.ts#ProcessSession",
+      "machine/step-view.ts#StepView",
+    ],
+    // §20: adapters hold transport state — a framing buffer, a
+    // connection, a persisted projection, a catalog memo, the meter.
+    adapters: [
+      "adapters/computer/host.ts#HostComputer",
+      "adapters/computer/host.ts#HostProcess",
+      "adapters/computer/line-bridge.ts#LineBridge",
+      "adapters/meter/token-meter.ts#TokenMeter",
+      "adapters/model/openai-wire.ts#DeltaFold",
+      "adapters/model/openrouter/chat.ts#OpenRouterChat",
+      "adapters/storage/file-records.ts#FileRecords",
+      "adapters/storage/memory-blobs.ts#MemoryBlobs",
+      "adapters/storage/memory-records.ts#MemoryRecords",
+    ],
+    // §21 Recall: the derived-state register beside the record.
+    indexer: ["indexer/sidecar.ts#Sidecar"],
+  }
+  const actual = Object.fromEntries(found)
+  assert.deepEqual(actual, expected)
+})

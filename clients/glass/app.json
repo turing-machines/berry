@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Berry",
+    "slug": "berry",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "platforms": ["web", "ios", "android"]
+  }
+}

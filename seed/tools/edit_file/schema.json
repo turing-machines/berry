@@ -1,0 +1,45 @@
+{
+  "description": "Edit one UTF-8 file in the Computer workspace by exact text replacement — one or many edits in a single call. Edits apply in order, each matching against the file as the previous edit left it, and the call is atomic: a failing edit names its index and leaves the file untouched. Put every edit to one file into ONE call. Each old must identify one place: extend the surrounding context, or set all true to replace every match; expect asserts the exact match count. IDENTICAL edits listed N times read as one edit replacing up to N occurrences — a shortfall succeeds with the replaced count and `asked` stated; more matches than asked still refuses. Exact match first, whitespace-insensitive matching is permitted for multiline text and labeled. Empty new deletes the match. Old equal to new asserts the text stands: ok with replacements 0, noop true and the snippet as proof — no separate read needed. The result shows numbered snippets of every changed region as the file now stands; an edit that would introduce a syntax error into a previously valid .py/.js/.mjs/.cjs/.json file is refused without changing it. The result's files field names the block the file's bytes now stand at: use that sha256 id as a value instead of ever retyping.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "file": {
+        "type": "string",
+        "description": "Path inside the Computer workspace, relative or absolute. Results always use its canonical workspace-relative form."
+      },
+      "edits": {
+        "type": "array",
+        "minItems": 1,
+        "description": "Replacements applied in order, each against the result of the previous one.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "old": {
+              "type": "string",
+              "description": "Exact existing text copied without read_file line numbers."
+            },
+            "new": {
+              "type": "string",
+              "description": "Replacement text; an empty string deletes. A whole-field pointer — a bare sha256:… id or graph:<id-or-key> — inserts the content it names instead of a retyped copy."
+            },
+            "all": {
+              "type": "boolean",
+              "description": "Replace every match instead of requiring one unique match."
+            },
+            "expect": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Assert the exact number of matches; the call fails if the count differs."
+            }
+          },
+          "required": ["old", "new"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["file", "edits"],
+    "additionalProperties": false
+  },
+  "files": true,
+  "exit": "operation"
+}

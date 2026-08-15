@@ -1,0 +1,349 @@
+import type { JsonValue } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
+import { fault } from "../core/fault.ts"
+import type { BlockId } from "../core/codec.ts"
+import type { Block } from "../core/block.ts"
+import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import type { HeadName, StoreKey, ToolName } from "../core/names.ts"
+import { headNameFrom, mintedHeadName } from "../core/names.ts"
+import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
+import type { ToolCall, ToolTargets } from "../core/message.ts"
+import type { StoreView } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, inCanonicalKeyOrder, PREFIX_ENTRY_KEY, PREFIX_HEAD_KEY, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
+import type { HeadChange } from "../core/store-model.ts"
+import type { RecordStore } from "../ports/record-store.ts"
+import { Head } from "./head.ts"
+import { successFieldOf, SYS_CLOSE, SYS_RUN, SYS_SEND } from "./systool-table.ts"
+import { readKeyInput } from "./admission.ts"
+import { BRANCH_OP, closeWithTerminals, closureDelivery } from "./unfinished.ts"
+
+/**
+ * Systool handlers (§15): each turns one admitted call into the exact
+ * success field its contract names, plus the store changes that commit
+ * atomically with the result (§14.15: internal store changes commit with
+ * their exact result, so neither repeats alone). Handlers consume the
+ * pins and never re-resolve (§15.2).
+ */
+export type HandlerContext = Readonly<{
+  call: Block
+  message: ToolCall & Readonly<{ targets: ToolTargets }>
+  ownHead: HeadName
+  records: RecordStore
+  /** The Step's own view reader — pending blocks of this very batch
+   * included, so an ack can state the nature of a target that has not
+   * committed yet (§15.9). */
+  block: (id: BlockId) => Block | undefined
+  /** §11.4: a Step abort cancels only that Step's wait — a handler's pipe
+   * wait listens here; drains and processes never do. */
+  signal: AbortSignal
+  /** §14.11: the store as it stands at dispatch — the callee's clears
+   * derive from it; block pins never re-resolve (§8.2). */
+  store: () => StoreView
+  /** §6.7: a Head owning an active persistent ProcessSession cannot
+   * close — the ephemeral registry answers here (§20). */
+  hasActiveProcess: (head: HeadName) => boolean
+}>
+
+export type HandlerOutcome =
+  | Readonly<{
+      value: JsonValue
+      extraBlocks?: readonly Block[]
+      headChanges?: readonly HeadChange[]
+      /** A sys_close of the executing Head commits its own success there (§6.7). */
+      closeSelf?: boolean
+    }>
+  /** §15.6/§15.8: an effect that may have happened settles indeterminate —
+   * a structured fault, no state postcondition (§14.9). */
+  | Readonly<{ indeterminate: Fault }>
+
+export type SystoolHandler = (ctx: HandlerContext) => Promise<HandlerOutcome>
+
+/** The one rendering of a HandlerOutcome as a result payload (§14.9) —
+ * dispatch and recovery share it, so a resumed call and a fresh one can
+ * never settle in different shapes. The stored result is the exact
+ * success field and nothing else (§15.9), and the field's NAME comes
+ * from the tool's contract — a handler answering another field is
+ * unrepresentable, not checked. Every ack nature derives at projection
+ * from the pins, never as a stored copy (§17.6). */
+export const settledPayload = (call: BlockId, tool: ToolName, outcome: HandlerOutcome): JsonValue => {
+  if ("indeterminate" in outcome) {
+    return { role: "tool_result", call, status: "indeterminate", fault: outcome.indeterminate as unknown as JsonValue }
+  }
+  const field = successFieldOf(tool)
+  if (field === undefined) throw fault("systool_contract_violated", { tool, expected: "a contracted systool" })
+  return { role: "tool_result", call, status: "ok", [field]: outcome.value }
+}
+
+export const requirePin = (targets: ToolTargets, field: string): BlockId => {
+  const pin = targets[field]
+  if (pin === undefined) throw fault("pin_missing", { field })
+  return pin
+}
+
+/** One machine-authored sys_store call/result pair, admitted under the
+ * same contracts as every later store (§13.4, §19.2 — no second
+ * mechanism). Chains first-parent from `tip`; returns the new tip. */
+export const machineStorePair = (
+  tip: BlockId,
+  op: string,
+  input: JsonValue,
+  targets: ToolTargets,
+  store: JsonValue,
+): Readonly<{ call: Block; result: Block; tip: BlockId }> => {
+  const call = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_call", tool: SYS_STORE, input, targets },
+    provenance: machineProvenance(op),
+    parents: [tip, ...Object.values(targets)],
+  })
+  const result = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_result", call: call.id, status: "ok", store },
+    provenance: machineProvenance(op),
+    parents: [call.id, ...Object.values(targets)],
+  })
+  return { call, result, tip: result.id }
+}
+
+/**
+ * §13.3/§14.11: the one entry+boundary tail every branch setup ends
+ * with — machine-authored pairs land the pinned entry as `prefix/entry`,
+ * let the caller add its own note pairs, then set `window/after` past
+ * everything so the setup never enters Window. Per-law differences (the
+ * callee's prefix clears, the spawn note) stay at the call sites. The
+ * call inputs teach the taught spelling — `value` links by digest
+ * (§8.2) — and the records carry the resolved pin.
+ */
+export const branchTail = (
+  tip: BlockId,
+  entry: BlockId,
+  note?: (ops: Readonly<{ store: (input: JsonValue, targets: ToolTargets, record: JsonValue) => void; mint: (block: Block) => void }>) => void,
+): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
+  const blocks: Block[] = []
+  let cursor = tip
+  const store = (input: JsonValue, targets: ToolTargets, record: JsonValue): void => {
+    const pair = machineStorePair(cursor, BRANCH_OP, input, targets, record)
+    blocks.push(pair.call, pair.result)
+    cursor = pair.tip
+  }
+  const mint = (block: Block): void => {
+    blocks.push(block)
+  }
+  store({ key: PREFIX_ENTRY_KEY, value: entry }, { block: entry }, { key: PREFIX_ENTRY_KEY, block: entry })
+  note?.({ store, mint })
+  const boundary = cursor
+  store({ key: WINDOW_AFTER_KEY, value: boundary }, { block: boundary }, { key: WINDOW_AFTER_KEY, block: boundary })
+  return { blocks, tip: cursor }
+}
+
+const freshHead = async (records: RecordStore, name: HeadName) => {
+  const state = (await records.snapshot()).head(name)
+  if (state === undefined) throw fault(HEAD_UNKNOWN, { head: name })
+  return state
+}
+
+/** §13.3/§14.11: THE MIRROR CLEAR — a branch never inherits a tool
+ * whose implementation is its own entry: a spawned head that sees
+ * itself in its own tool table calls itself (a live run head burned
+ * its first pass exactly so). One reading by BODY for both branch
+ * roads; the callee's invoked-name clear is this law's special case
+ * (the invoked tool's body IS the entry by construction), and an
+ * alias twin under another name clears with it. */
+export const mirrorToolKeys = (
+  store: StoreView,
+  read: (id: BlockId) => Block | undefined,
+  entry: BlockId,
+): readonly StoreKey[] => {
+  const keys: StoreKey[] = []
+  for (const inherited of inCanonicalKeyOrder(store)) {
+    if (classifyKey(inherited.key).kind !== "tool") continue
+    const block = read(inherited.block)
+    if (block === undefined) continue
+    try {
+      if (decodeToolDescriptor(block).body === entry) keys.push(inherited.key)
+    } catch {
+      // a dial or malformed entry mirrors nothing
+    }
+  }
+  return keys
+}
+
+/** §13.3: sys_run branch setup — the shared tail plus the spawn note
+ * stating both names, the reply road, the lifecycle and its ending law
+ * at the point of use. The note is a minted content block like any
+ * other standing content (§8.1: an entry is a block), and it IS the
+ * link the closure delivers along — clearing it is unlink. Default is
+ * ONE-SHOT: the first settled call-free pass is the ending, performed
+ * by the machine (three live lines ended with a finished report asleep
+ * in an open head); `daemon: true` declares the serving lifecycle,
+ * whose ending stays the model's own ONE pass — final words AND
+ * sys_close together, because words alone are sleep, and a sleeping
+ * head gets no next step. */
+const runSetup = (
+  callId: BlockId,
+  entry: BlockId,
+  name: HeadName,
+  spawner: HeadName,
+  clears: readonly StoreKey[],
+  daemon: boolean,
+): Readonly<{ blocks: readonly Block[]; tip: BlockId }> =>
+  branchTail(callId, entry, ({ store, mint }) => {
+    for (const key of clears) store({ key, value: null }, {}, { key, block: null }) // §13.3: the mirror clear
+    const note = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: {
+        role: "system",
+        parts: [
+          {
+            kind: "json",
+            value: {
+              head: name,
+              spawner,
+              reply: { tool: SYS_SEND, to: spawner },
+              ...(daemon ? { daemon: true } : {}),
+              ending: daemon
+                ? "you stay open between turns to keep serving; when your service is DONE, your ending is ONE pass: the final words AND the sys_close of your own head together — words alone put this head to sleep instead of ending it. The closure delivers your last word to the spawner"
+                : "your first settled pass WITHOUT tool calls IS your ending: the machine closes this head then, and the closure delivers that pass's words to the spawner — a pass WITH calls continues the work, so work through calls and let your final words end you",
+            },
+          },
+        ],
+      },
+      provenance: machineProvenance(BRANCH_OP),
+      parents: [],
+    })
+    mint(note)
+    store({ key: PREFIX_HEAD_KEY, value: note.id }, { block: note.id }, { key: PREFIX_HEAD_KEY, block: note.id })
+  })
+
+
+export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
+  /** §15.3: the exact content under the key — the pinned block as one
+   * block part, the ID preserved and the payload never copied.
+   * Admission resolved the pin (§8.2); the handler consumes it. */
+  [SYS_LOAD]: async ({ message }) => {
+    const pin = requirePin(message.targets, "block")
+    return { value: [{ kind: "block", block: pin }] }
+  },
+
+  /** §8.3: the successful result stores the one canonical record —
+   * `{ key, block }`, block null for the clear — and the fold reads
+   * exactly this. The target's nature the ack must state (§15.9)
+   * derives at projection from the stored pin, never as a stored copy
+   * (§17.6). */
+  [SYS_STORE]: async ({ call, message, records }) => {
+    if (typeof message.input !== "object" || message.input === null || Array.isArray(message.input)) {
+      throw fault("tool_input_invalid", { expected: "a JSON object" })
+    }
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const read = readKeyInput(input["key"] ?? null, "$.key")
+    if ("block" in read) throw fault("key_invalid", { path: "$.key", observed: "a block id" })
+    const pin = message.targets["block"]
+    if (pin === undefined) {
+      return { value: { key: read.key, block: null } } // the clear (§8.3)
+    }
+    // §9.4 at the write: an off-path boundary faults every later
+    // projection BEFORE generation — a wedge no gesture can mend, so
+    // the write refuses instead of the pass.
+    if (classifyKey(read.key).kind === "window-after") {
+      const at = await records.snapshot()
+      let cursor = call.parents[0]
+      while (cursor !== undefined && cursor !== pin) {
+        cursor = at.block(cursor)?.parents[0]
+      }
+      if (cursor === undefined) {
+        throw fault("window_after_off_path", {
+          boundary: pin,
+          expected: "a block on this head's own first-parent path (§9.4)",
+          mend: "the boundary must stand on your own trajectory — link a block of your own as value; value: null clears the boundary",
+        })
+      }
+    }
+    return { value: { key: read.key, block: pin } }
+  },
+
+  /** §13.3/§15.5: branch setup and result commit atomically; creation
+   * alone schedules nothing — a Head steps only for a debt (§10.13).
+   * The entry's nature the ack must state (§15.9) derives at
+   * projection from the call's pin (§17.6). */
+  [SYS_RUN]: async ({ call, message, ownHead, block, store }) => {
+    const entry = requirePin(message.targets, "block")
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const name =
+      typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
+    const daemon = input["daemon"] === true || input["daemon"] === "true" // §17 Priors 2: the spelled boolean reads
+    const setup = runSetup(call.id, entry, name, ownHead, mirrorToolKeys(store(), block, entry), daemon)
+    // §15.5: a pinned block delivers as the first input; task TEXT mints
+    // its own user message — the model states the assignment inline and
+    // the machine lands it, no pre-materialized block required.
+    const extra: Block[] = [...setup.blocks]
+    let firstInput = message.targets["input"]
+    const text = input["input"]
+    if (firstInput === undefined && typeof text === "string" && text.length > 0) {
+      const task = BlockClass.create({
+        type: MESSAGE_TYPE,
+        payload: { role: "user", parts: [{ kind: "text", text }] },
+        provenance: machineProvenance(BRANCH_OP),
+        parents: [],
+      })
+      extra.push(task)
+      firstInput = task.id
+    }
+    const create = Head.create(name, setup.tip, firstInput === undefined ? [] : [firstInput])
+    return {
+      value: name,
+      extraBlocks: extra,
+      headChanges: [create],
+    }
+  },
+
+  /** §7.5: a successful send commits its source result and the target
+   * enqueue atomically; an idle target becomes runnable. The sent
+   * block's nature derives at projection (§15.9, §17.6). */
+  [SYS_SEND]: async ({ message, records }) => {
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
+    const block = requirePin(message.targets, "block")
+    const target = await freshHead(records, to)
+    const enqueue = new Head(target).enqueue([block])
+    return {
+      value: { head: to, block },
+      headChanges: [enqueue],
+    }
+  },
+
+  /** §6.7: close is one commit — the target's unfinished committed calls
+   * terminalize there; a Head owning an active persistent ProcessSession
+   * cannot close; a self-close commits its own success there while the
+   * Step terminalizes only the others. The link delivery rides the same
+   * commit: a spawned Head's death is never silent to its launcher. */
+  [SYS_CLOSE]: async ({ call, message, ownHead, records, block, store, hasActiveProcess }) => {
+    const input = message.input as Readonly<{ [k: string]: JsonValue }>
+    const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
+    if (hasActiveProcess(head)) {
+      throw fault("head_has_active_process", { head, mend: "stop the process first (sys_stop), then close" })
+    }
+    if (head === ownHead) {
+      // §6.7: the LAST WORD starts at the closing call's own first
+      // parent — the one delivery composer walks it past the pass's own
+      // delivery wraps, machinery never the word; the note reads from the
+      // LIVE dispatch view (§14.11), so a same-output unlink counts.
+      const at = await records.snapshot()
+      const lastWord = call.parents[0] as BlockId
+      const delivery = closureDelivery(block, (name) => at.head(name), ownHead, lastWord, store())
+      return {
+        value: head,
+        closeSelf: true,
+        ...(delivery === undefined ? {} : { extraBlocks: delivery.blocks, headChanges: delivery.changes }),
+      }
+    }
+    const target = await freshHead(records, head)
+    const at = await records.snapshot()
+    const closure = closeWithTerminals(
+      (id) => at.block(id),
+      (name) => at.head(name),
+      target,
+      { code: HEAD_CLOSED, detail: { head } },
+    )
+    return { value: head, extraBlocks: closure.blocks, headChanges: closure.changes }
+  },
+}

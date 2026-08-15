@@ -1,0 +1,15 @@
+node_modules/
+.berry/
+workspace/
+.env
+.expo/
+clients/glass/node_modules/
+clients/glass/.expo/
+clients/desktop/node_modules/
+clients/desktop/dist/
+clients/desktop/renderer/
+clients/desktop/release/
+
+# private research and docs stay local
+research/
+docs/

@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+// Fetch one http(s) URL and read it as text. Input on stdin: one JSON
+// document {"url": "...", "offset"?: n, "limit"?: n}. HTML lands as
+// readable text — markup stripped, links kept as [text](url) so the
+// next hop stays addressable; other textual answers pass through
+// verbatim. The result is one JSON document with character paging, the
+// web sibling of read_file's line paging. An HTTP error status is the
+// COUNTERPART'S ANSWER, not a tool fault: the result states the status
+// and reads the error page's own words (a 403 challenge, a 404, a 429
+// with retry-after all teach); the call faults only when no answer
+// arrived at all or the input is defective. Binary answers refuse
+// naming the byte road.
+
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+const BYTE_CAP = 4 * 1024 * 1024
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '—', ndash: '–', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' }
+
+const chunks = []
+for await (const chunk of process.stdin) chunks.push(chunk)
+let input
+try {
+  input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+} catch {
+  crash('input must be one JSON object')
+}
+const address = typeof input.url === 'string' ? input.url.trim() : ''
+if (address === '') fail('web_fetch needs "url" — the http(s) address to read')
+let url
+try {
+  url = new URL(address)
+} catch {
+  fail(`"${address}" is not an absolute URL`)
+}
+if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+  fail(`${url.protocol} is not a road web_fetch travels — http(s) only`)
+}
+
+const answer = await reach(url.href)
+const { bytes, capped } = await readCapped(answer.body)
+const type = (answer.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+
+const declared =
+  type.startsWith('text/') ||
+  type === 'application/json' ||
+  type === 'application/xml' ||
+  type === 'application/javascript' ||
+  type.endsWith('+json') ||
+  type.endsWith('+xml')
+const strict = strictUtf8(bytes)
+const binary = !declared && strict === undefined
+// Charity at the boundary: bytes that ARE strict UTF-8 hold text
+// whatever the declared type says; only bytes that hold none refuse —
+// and only on a successful status: an error's binary body is a detail
+// of the ANSWER, never a reason to hide the status behind a refusal.
+if (binary && answer.ok) {
+  fail(
+    `the answer is ${type === '' ? 'untyped' : type} binary (${bytes.byteLength} bytes) — web_fetch reads text: land the bytes on the bench (bash: curl -L -o <file> '<url>') and pin_file them into the graph`,
+  )
+}
+const raw = binary ? '' : (strict ?? new TextDecoder().decode(bytes))
+const page = binary
+  ? { title: undefined, text: `(the ${answer.status} answer body is ${type === '' ? 'untyped' : type} binary — ${bytes.byteLength} bytes)` }
+  : type === 'text/html' || type === 'application/xhtml+xml'
+    ? readable(raw, answer.url)
+    : { title: undefined, text: raw.trim() }
+
+const offset = Number.isSafeInteger(input.offset) && input.offset > 0 ? input.offset : 0
+const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? Math.min(input.limit, 100_000) : 20_000
+if (offset > 0 && offset >= page.text.length) {
+  fail(`offset ${offset} is past the end of the readable text (${page.text.length} chars)`)
+}
+const slice = page.text.slice(offset, offset + limit)
+const retryAfter = answer.headers.get('retry-after')
+process.stdout.write(
+  JSON.stringify({
+    url: answer.url,
+    status: answer.status,
+    ...(retryAfter === null ? {} : { retryAfter }),
+    ...(type === '' ? {} : { type }),
+    ...(page.title === undefined ? {} : { title: page.title }),
+    offset,
+    chars: slice.length,
+    total: page.text.length,
+    content: page.text.length === 0 ? '(empty answer)' : slice,
+    next: offset + slice.length < page.text.length ? offset + slice.length : null,
+    ...(capped ? { note: `the download stopped at the ${BYTE_CAP} byte cap — the page's tail is missing` } : {}),
+  }) + '\n',
+)
+
+/** The readable face of an html page: junk elements out, links kept
+ * with their resolved address, block closes become line breaks. */
+function readable(html, base) {
+  let text = html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, ' ')
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text)?.[1]
+  text = text.replace(/<head\b[\s\S]*?<\/head>/i, ' ')
+  text = text.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (whole, attrs, label) => {
+    const words = label.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    const href = /href="([^"]*)"/.exec(attrs)?.[1]
+    const target = href === undefined ? undefined : linkTarget(decodeEntities(href), base)
+    return target === undefined || words === '' ? ` ${words} ` : ` [${words}](${target}) `
+  })
+  text = text
+    .replace(/<(?:br|hr)\b[^>]*>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '\n- ')
+    .replace(/<\/(?:p|div|h[1-6]|li|tr|table|section|article|header|footer|blockquote|pre|ul|ol|dd|dt|figure|figcaption)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+  return {
+    title: title === undefined ? undefined : decodeEntities(title).replace(/\s+/g, ' ').trim(),
+    text: collapse(decodeEntities(text)),
+  }
+}
+
+function linkTarget(href, base) {
+  if (href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('data:')) return undefined
+  try {
+    return new URL(href, base).href
+  } catch {
+    return undefined
+  }
+}
+
+function collapse(text) {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function strictUtf8(bytes) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
+async function readCapped(body) {
+  if (body === null) return { bytes: Buffer.alloc(0), capped: false }
+  const parts = []
+  let size = 0
+  try {
+    for await (const part of body) {
+      parts.push(Buffer.from(part))
+      size += part.byteLength
+      if (size >= BYTE_CAP) return { bytes: Buffer.concat(parts).subarray(0, BYTE_CAP), capped: true }
+    }
+  } catch (error) {
+    const cause = error?.cause ?? error
+    if (error?.name === 'TimeoutError' || cause?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      fail(`the download from ${url.host} outran 30s — ${size} bytes arrived before the cut; a slow or endless stream is a bash + curl job`)
+    }
+    fail(`the download from ${url.host} broke mid-stream (${cause?.message ?? cause})`)
+  }
+  return { bytes: Buffer.concat(parts), capped: false }
+}
+
+async function reach(target) {
+  try {
+    return await fetch(target, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(30_000),
+      headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8' },
+    })
+  } catch (error) {
+    const cause = error?.cause ?? error
+    if (error?.name === 'TimeoutError' || cause?.name === 'TimeoutError') {
+      fail(`${url.host} answered nothing within 30s — slow or unreachable; try again, or curl it from bash to see more`)
+    }
+    if (cause?.code === 'ENOTFOUND' || cause?.code === 'EAI_AGAIN') {
+      fail(`the name ${url.host} resolves to no address — check the url, or the network road from here`)
+    }
+    if (cause?.code === 'ECONNREFUSED') fail(`${url.host} refused the connection — nothing listens at that address`)
+    fail(`reaching ${url.host} failed (${cause?.message ?? cause})`)
+  }
+}
+
+function decodeEntities(text) {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (whole, hex) => charOf(Number.parseInt(hex, 16), whole))
+    .replace(/&#(\d+);/g, (whole, code) => charOf(Number.parseInt(code, 10), whole))
+    .replace(/&([a-z]+);/gi, (whole, name) => ENTITIES[name.toLowerCase()] ?? whole)
+}
+
+function charOf(code, fallback) {
+  try {
+    return String.fromCodePoint(code)
+  } catch {
+    return fallback
+  }
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ operation: { status: 'error', code: 'web_fetch_error', message } }) + '\n')
+  process.exit(1)
+}
+
+function crash(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(2)
+}

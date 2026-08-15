@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+const input = await readInput()
+const located = await pathOf(input.file)
+input.file = located.relative
+const file = located.absolute
+let bytes
+try {
+  bytes = await fs.readFile(file)
+} catch (error) {
+  if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+    // §17 Priors 3: answer from what the machine knows — a path that
+    // EMBEDS a block id names graph content, and the mend is the exact
+    // gesture with the exact address (a live model invented
+    // `stdin:daemon?block=sha256:…` and burned a pass on the generic
+    // teaching before finding sys_load on its own).
+    const embedded = /sha256:[0-9a-f]{64}/.exec(input.file)?.[0]
+    if (embedded !== undefined) fail(`the path names a graph block, not a bench file — sys_load { "key": "${embedded}" } reads it directly`)
+    fail(`file does not exist${await nearestFiles(input.file)}; the workspace holds only files programs wrote — a tool or store entry is not a file: sys_load its key or block id`)
+  }
+  fail(String(error?.message ?? error))
+}
+// A NUL byte in the head is not text: showing mojibake as content teaches
+// a false file. The fault names the lawful road instead.
+if (bytes.subarray(0, 8192).includes(0)) {
+  fail(`file is binary (${bytes.byteLength} bytes); read_file shows UTF-8 text — pin_file lands it as a typed block (an image the model accepts then stands before your eyes next pass); raw byte inspection rides the bash tool`)
+}
+const content = bytes.toString('utf8')
+const offset = Number.isSafeInteger(input.offset) && input.offset > 0 ? input.offset : 1
+const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? Math.min(input.limit, 2000) : 2000
+const lines = content.length === 0 ? [] : content.replace(/\n$/, '').split('\n')
+if (lines.length > 0 && offset > lines.length) fail(`offset ${offset} is past the end of the file (${lines.length} lines)`)
+const selected = lines.slice(offset - 1, offset - 1 + limit)
+const numbered = selected
+  .map((line, index) => `${offset + index}\t${line.length > 1000 ? `${line.slice(0, 1000)} … [+${line.length - 1000} chars]` : line}`)
+  .join('\n')
+process.stdout.write(JSON.stringify({
+  file: input.file,
+  offset,
+  lines: selected.length,
+  total: lines.length,
+  content: lines.length === 0 ? '(empty file)' : numbered,
+  next: offset - 1 + selected.length < lines.length ? offset + selected.length : null,
+}) + '\n')
+
+/** What stands NEAR a path that names nothing: files sharing the basename
+ * or its stem, found by a bounded walk. The fault teaches the real names
+ * instead of sending the model on a listing detour. */
+async function nearestFiles(missing) {
+  const base = path.basename(missing).toLowerCase()
+  const stem = base.replace(/\.[^.]*$/, '')
+  const found = []
+  const queue = ['']
+  let visited = 0
+  while (queue.length > 0 && visited < 2000 && found.length < 5) {
+    const dir = queue.shift()
+    let entries = []
+    try { entries = await fs.readdir(path.join(process.cwd(), dir), { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      if (visited++ >= 2000 || found.length >= 5) break
+      const rel = dir === '' ? entry.name : `${dir}/${entry.name}`
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && entry.name !== '.git' && entry.name !== '.programs' && entry.name !== '.run') queue.push(rel)
+        continue
+      }
+      const name = entry.name.toLowerCase()
+      if (name === base || (stem.length >= 3 && name.includes(stem))) found.push(rel)
+    }
+  }
+  return found.length === 0 ? '' : `; nearest by name: ${found.join(', ')}`
+}
+
+async function readInput() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { crash('input must be one JSON object') }
+}
+
+async function pathOf(file) {
+  if (typeof file !== 'string' || file.length === 0) crash('file is required')
+  const root = path.resolve(process.cwd())
+  const target = path.resolve(root, file)
+  if (target === root || !inside(root, target)) fail('file escapes the Computer workspace — the file tools work the bench; a host file outside it is bash business: read or change it there')
+  const realRoot = await fs.realpath(root)
+  const realTarget = await fs.realpath(target).catch((error) => {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return undefined
+    fail(String(error?.message ?? error))
+  })
+  if (realTarget !== undefined && !inside(realRoot, realTarget)) fail('file resolves outside the Computer workspace through a symbolic link')
+  return { absolute: target, relative: path.relative(root, target).split(path.sep).join('/') }
+}
+
+function inside(root, target) {
+  return target !== root && target.startsWith(root + path.sep)
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ operation: { status: 'error', code: 'file_operation_error', message } }) + '\n')
+  process.exit(1)
+}
+
+function crash(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(2)
+}

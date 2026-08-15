@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+// §14.13 payload framing: the first stdin line is the input document,
+// the raw payload bytes — the file content, text or binary — follow.
+const { params, payload } = await readFramed()
+const located = await pathOf(params.file)
+params.file = located.relative
+const file = located.absolute
+const text = textOf(payload)
+if (text !== undefined && text.toLowerCase().includes('... existing code')) fail('content contains an omission placeholder; use edit_file for a targeted change')
+// The workspace is one namespace for files and directories; a parent that
+// exists as a FILE cannot become a directory, and a raw stack teaches
+// nothing — the fault names the conflict and the mending act.
+try {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+} catch (error) {
+  if (error?.code === 'EEXIST' || error?.code === 'ENOTDIR') {
+    fail(`a file already stands on the parent path of ${params.file}; a path segment cannot be both a file and a directory — pick another path or remove the file`)
+  }
+  fail(String(error?.message ?? error))
+}
+// A rewrite destroys what stood there; the ack states how much, so the
+// author sees at once when it overwrote something it did not mean to.
+let replaced = null
+try {
+  const prior = await fs.readFile(file)
+  replaced = { bytes: prior.byteLength, ...(prior.subarray(0, 8192).includes(0) ? {} : { lines: countLines(prior.toString('utf8')) }) }
+} catch { replaced = null }
+try {
+  await fs.writeFile(file, payload)
+} catch (error) {
+  fail(String(error?.message ?? error))
+}
+process.stdout.write(JSON.stringify({
+  file: params.file,
+  action: replaced === null ? 'created' : 'rewritten',
+  ...(text !== undefined ? { lines: countLines(text) } : {}),
+  bytes: payload.byteLength,
+  ...(replaced === null ? {} : { replaced }),
+}) + '\n')
+emitFile(params.file, payload, text)
+
+// The files framing: one JSON line names the file unit with its own path
+// and type — the written bytes enter the graph AT THE WRITE, and the
+// result pairs this path with its block, so nothing is ever retyped.
+// Text rides a text envelope; binary rides base64 (the envelope is a
+// JSON line, where base64 is the lawful spelling of bytes).
+function emitFile(rel, bytes, decoded) {
+  const TYPES = { html: 'text/html', htm: 'text/html', js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript', py: 'text/x-python', sh: 'application/x-sh', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', xml: 'application/xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', ico: 'image/x-icon', pdf: 'application/pdf', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac' }
+  const dot = rel.lastIndexOf('.')
+  const mediaType = (dot === -1 ? undefined : TYPES[rel.slice(dot + 1).toLowerCase()]) ?? (decoded !== undefined ? 'text/plain' : 'application/octet-stream')
+  if (decoded !== undefined) {
+    process.stdout.write(JSON.stringify({ path: rel, mediaType, text: decoded }) + '\n')
+  } else {
+    process.stdout.write(JSON.stringify({ path: rel, mediaType, base64: Buffer.from(bytes).toString('base64') }) + '\n')
+  }
+}
+
+function textOf(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return undefined }
+}
+
+function countLines(text) {
+  return text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+}
+
+async function readFramed() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  const all = Buffer.concat(chunks)
+  const newline = all.indexOf(0x0a)
+  const head = newline === -1 ? all : all.subarray(0, newline)
+  const payload = newline === -1 ? Buffer.alloc(0) : all.subarray(newline + 1)
+  try {
+    return { params: JSON.parse(head.toString('utf8')), payload }
+  } catch {
+    crash('the first stdin line must be one JSON object')
+  }
+}
+
+async function pathOf(file) {
+  if (typeof file !== 'string' || file.length === 0) crash('file is required')
+  const root = path.resolve(process.cwd())
+  const target = path.resolve(root, file)
+  if (target === root || !inside(root, target)) fail('file escapes the Computer workspace — the file tools work the bench; a host file outside it is bash business: read or change it there')
+  const realRoot = await fs.realpath(root)
+  let ancestor = path.dirname(target)
+  while (true) {
+    const realAncestor = await fs.realpath(ancestor).catch((error) => {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return undefined
+      fail(String(error?.message ?? error))
+    })
+    if (realAncestor !== undefined) {
+      if (realAncestor !== realRoot && !inside(realRoot, realAncestor)) fail('file resolves outside the Computer workspace through a symbolic link')
+      break
+    }
+    const parent = path.dirname(ancestor)
+    if (parent === ancestor) fail('file has no existing workspace ancestor')
+    ancestor = parent
+  }
+  const targetStat = await fs.lstat(target).catch((error) => {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return undefined
+    fail(String(error?.message ?? error))
+  })
+  if (targetStat?.isSymbolicLink()) {
+    const realTarget = await fs.realpath(target).catch(() => undefined)
+    if (realTarget === undefined || !inside(realRoot, realTarget)) fail('file resolves outside the Computer workspace through a symbolic link')
+  }
+  return { absolute: target, relative: path.relative(root, target).split(path.sep).join('/') }
+}
+
+function inside(root, target) {
+  return target !== root && target.startsWith(root + path.sep)
+}
+
+function fail(message) {
+  process.stderr.write(JSON.stringify({ operation: { status: 'error', code: 'file_operation_error', message } }) + '\n')
+  process.exit(1)
+}
+
+function crash(message) {
+  process.stderr.write(JSON.stringify({ error: message }) + '\n')
+  process.exit(2)
+}
