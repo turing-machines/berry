@@ -1,7 +1,7 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import { asFault, fault } from "../core/fault.ts"
+import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
 import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
 import { MAX_MEDIA_TYPE } from "../core/blob.ts"
@@ -14,7 +14,9 @@ import type { HeadName, StoreKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { checkProvider, readModelConfigValue } from "./admission.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
+import { closeWithTerminals } from "./unfinished.ts"
 import { Head } from "./head.ts"
+import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
@@ -517,4 +519,42 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
   })
   deps.wake(name)
   return { head: name }
+}
+
+/** §7.2's fourth gesture: EXTERNAL CLOSE INGRESS — §6.7's one close
+ * mechanism performed from a door: terminals for anything unfinished,
+ * the advance-close, the closure delivery to the spawner, all in one
+ * commit — exactly what sys_close performs, with the door's own
+ * provenance and no model pass. Idempotent: a head already closed
+ * answers its state instead of faulting. */
+export type CloseIngress = Readonly<{ head: HeadName; status: "closed" | "already-closed" }>
+
+export type CloseIngressDeps = Readonly<{
+  records: RecordStore
+  /** §7.5: the closure's target becomes runnable; the closed head's
+   * own wake lets its plumbing notice and sever. */
+  wake: (head: HeadName) => void
+}>
+
+export const ingressClose = async (deps: CloseIngressDeps, head: HeadName): Promise<CloseIngress> => {
+  for (;;) {
+    const at = await deps.records.snapshot()
+    const state = at.head(head)
+    if (state === undefined) throw fault("head_unknown", { head })
+    if (state.status !== "open") return { head, status: "already-closed" }
+    const closing = closeWithTerminals(
+      (id) => at.block(id),
+      (name) => at.head(name),
+      state,
+      { code: "head_closed", detail: { via: "http" } },
+    )
+    try {
+      await deps.records.commit({ blocks: [...closing.blocks], headChanges: [...closing.changes] })
+    } catch (error) {
+      if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) continue // a racing pass moved the tip; re-read and close what stands
+      throw error
+    }
+    for (const change of closing.changes) deps.wake(change.name)
+    return { head, status: "closed" }
+  }
 }

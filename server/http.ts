@@ -379,6 +379,22 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     }
   }
 
+  // §6.7's one close mechanism from a door (docs/LIVE.md):
+  // deterministic — terminals, the advance-close and the closure
+  // delivery in one commit, no model pass spent. Idempotent.
+  if (route === "POST /close") {
+    const body = await readBody(req)
+    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : "")
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    try {
+      const closed = await deps.machine.ingressClose(named.head)
+      return json(res, 202, { head: closed.head as string, status: closed.status })
+    } catch (error) {
+      if (!isFault(error)) throw error
+      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+    }
+  }
+
   // §5.9/§11.14: attachment byte ingress — transport reads the bytes and
   // the declared type; the machine lands them blob-first.
   if (route === "POST /blob") {

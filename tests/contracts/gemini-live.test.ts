@@ -37,7 +37,19 @@ const contextOf = (window: readonly WindowMessage[]): ModelContext => ({
   system: [{ kind: "text", text: "You are the voice of this line" }],
   window,
   brief: "",
-  tools: [{ name: "sys_send", description: "the hand", input: { type: "object" } }],
+  tools: [
+    { name: "sys_send", description: "the hand", input: { type: "object" } },
+    // The silent-hang class: a `const` and an `additionalProperties`
+    // in a declared schema — the vendor's dialect holds neither.
+    {
+      name: "sys_spawn",
+      description: "spawn",
+      input: {
+        type: "object",
+        properties: { view: { type: "object", properties: { transport: { const: "attach" } }, required: ["transport"], additionalProperties: false } },
+      },
+    },
+  ],
   carry: null,
 })
 
@@ -89,6 +101,13 @@ test("the session opens on the head's own table and physics; a TURN delivers the
   const config = dials[0]!.config
   assert.ok(String(config.systemInstruction.parts[0].text).includes("You are the voice"), "the system region is the instruction")
   assert.equal(config.tools[0].functionDeclarations[0].name, "sys_send", "the head's own filtered table declares — frozen at open")
+  // §17.1: the vendor's schema dialect is a NARROW subset and an
+  // unsupported keyword HANGS the handshake silently (witnessed live:
+  // one `const` froze connect forever) — the absorber renders every
+  // declaration into the subset: const becomes enum, the rest drops.
+  const spawnDeclared = JSON.stringify(config.tools[0].functionDeclarations[1].parameters)
+  assert.ok(!spawnDeclared.includes("const") && !spawnDeclared.includes("additionalProperties"), "unsupported keywords never reach the wire")
+  assert.ok(spawnDeclared.includes('"enum":["attach"]'), "a const survives as a one-value enum")
   assert.deepEqual(config.inputAudioTranscription.languageHints.languageCodes, ["en-US"])
   assert.equal(config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck")
 

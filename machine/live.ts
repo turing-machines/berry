@@ -1,4 +1,5 @@
 import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -37,8 +38,16 @@ export type LivePumpParts = Readonly<{
   streams: StreamRegister
   /** Machine.send — ordinary ingress for the keyboard's words. */
   send: (to: HeadName, block: BlockId) => Promise<void>
+  /** The dial wall: a vendor handshake that answers nothing within
+   * this bound faults the pass instead of hanging it forever — no
+   * other wall covers the connect (witnessed live: a silent vendor
+   * refusal froze a head's first pass with no verdict at all). */
+  dialMs?: number
   log?: Log
 }>
+
+/** The dial wall's one home — composition may restate it. */
+export const DEFAULT_DIAL_MS = 20_000
 
 type Held = {
   readonly door: StreamSession
@@ -67,7 +76,18 @@ export class LivePump {
     }
     if (held.wire !== undefined) return held.wire
     held.controller = new AbortController()
-    const wire = await this.parts.model.live!(config, context, held.controller.signal)
+    const controller = held.controller
+    const wire = await Promise.race([
+      this.parts.model.live!(config, context, controller.signal),
+      new Promise<never>((_, reject) => {
+        const wall = setTimeout(() => {
+          controller.abort() // the abandoned connect must not leak a session
+          reject(fault("model_timeout", { head: head as string, detail: `the live wire answered nothing within ${this.parts.dialMs ?? DEFAULT_DIAL_MS}ms` }))
+        }, this.parts.dialMs ?? DEFAULT_DIAL_MS)
+        wall.unref?.()
+        controller.signal.addEventListener("abort", () => clearTimeout(wall), { once: true })
+      }),
+    ])
     held.wire = wire
     held.door.bind({
       attached: () => undefined, // the session stands either way; a client just starts hearing

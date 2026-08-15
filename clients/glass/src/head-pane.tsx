@@ -119,7 +119,12 @@ export const HeadPane = ({
       setDialing(false)
       const hung = streams.find((entry) => entry.head === liveHead)
       if (hung !== undefined) setDismissed((prior) => new Set([...prior, hung.url]))
-      void berry.send(`I hung up — end the voice line ${liveHead}.`, [])
+      // THE DETERMINISTIC HANG-UP: the close door ends the line in one
+      // POST — the one close mechanism, the closure delivered to the
+      // spawner; every glass drops the ring the moment the door
+      // withdraws (a model-path close once left a second glass chiming
+      // at a line nobody could end).
+      void berry.closeHead(liveHead).catch(() => undefined)
     },
     [berry, streams],
   )

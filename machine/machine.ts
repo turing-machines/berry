@@ -23,8 +23,8 @@ import type { StepParts } from "./step.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
-import type { BlobIngress, ClosureIngress, ClosureOrigin, IngressDeps, RunIngress, SendIngress } from "./ingress.ts"
-import { ingressBlob, ingressClosure, ingressRun, ingressSend } from "./ingress.ts"
+import type { BlobIngress, CloseIngress, ClosureIngress, ClosureOrigin, IngressDeps, RunIngress, SendIngress } from "./ingress.ts"
+import { ingressBlob, ingressClose, ingressClosure, ingressRun, ingressSend } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
 import { INTERRUPT_CAUSE, recoverHead, SEVERED_CAUSE } from "./recovery.ts"
@@ -505,6 +505,13 @@ export class Machine {
    * dial can select it; undefined when none is admitted. */
   liveModel(): Readonly<{ provider: string; model: string }> | undefined {
     return this.parts.liveModel
+  }
+
+  /** §6.7's one close mechanism from a door — deterministic, no pass;
+   * the closure delivers to the spawner and the closed head's own
+   * wake lets its plumbing sever. */
+  ingressClose(head: HeadName): Promise<CloseIngress> {
+    return ingressClose({ records: this.parts.records, wake: (woken) => this.wake(woken) }, head)
   }
 
   /** §5.6: closure ingress — the landing with optional delivery; an

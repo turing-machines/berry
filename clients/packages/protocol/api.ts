@@ -109,6 +109,12 @@ export class BerryApi {
     return { head: body["head"] }
   }
 
+  /** The close gesture from the door (docs/LIVE.md): deterministic —
+   * the one close mechanism, the closure delivering to the spawner. */
+  close(head: string): Promise<Readonly<{ head: string; status: string }>> {
+    return this.json("/close", { method: "POST", body: JSON.stringify({ head }) })
+  }
+
   interrupt(head: string): Promise<Readonly<{ head: string }>> {
     return this.json("/interrupt", { method: "POST", body: JSON.stringify({ head }) })
   }

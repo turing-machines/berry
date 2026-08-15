@@ -329,3 +329,24 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
   await until(async () => (await records.snapshot()).head(bornHead)?.status === "closed")
   await until(async () => ((await records.snapshot()).head(main)?.inputQueue.length ?? 0) > 0)
 })
+
+test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass instead of hanging it forever — no other wall covers the connect", async () => {
+  const { LivePump } = await import("../../machine/live.ts")
+  const { StreamRegister } = await import("../../machine/display/stream.ts")
+  const { MemoryRecords } = await import("../../adapters/storage/memory-records.ts")
+  const { MemoryBlobs } = await import("../../adapters/storage/memory-blobs.ts")
+  const records = new MemoryRecords(new MemoryBlobs())
+  const streams = new StreamRegister({ mint: () => "wall-token" })
+  const model: Model = {
+    generate: () => (async function* () {})(),
+    live: () => new Promise(() => undefined), // the witnessed class: connect never resolves, never rejects
+  }
+  const pump = new LivePump({ records, model, streams, send: async () => undefined, dialMs: 50 })
+  const t0 = Date.now()
+  await assert.rejects(
+    pump.ensure(headNameFrom("walled"), { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null }),
+    (error: unknown) => (error as { fault?: { code?: string } }).fault?.code === "model_timeout",
+    "the wall faults — the ladder retries visibly instead of an eternal silent hang",
+  )
+  assert.ok(Date.now() - t0 < 3000, "the wall is the pump's own bound")
+})

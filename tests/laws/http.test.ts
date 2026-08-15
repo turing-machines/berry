@@ -1989,3 +1989,40 @@ test("docs/LIVE.md: POST /run births a head deterministically at the door, and G
     await http.close()
   }
 })
+
+test("docs/LIVE.md: POST /close ends a head deterministically at the door — the one close mechanism, the closure delivered to the spawner, idempotent", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    await fetch(`http://127.0.0.1:${http.port}/run`, {
+      method: "POST",
+      body: JSON.stringify({ head: "main", value: "a line", input: "open", name: "workers/closable", daemon: true }),
+    })
+    const closed = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
+    assert.equal(closed.status, 202)
+    const at = await records.snapshot()
+    assert.equal(at.head(headNameFrom("workers/closable"))?.status, "closed", "the door closed the head")
+    const everyBlock = [...at.blockIds()].map((id) => JSON.stringify(at.block(id)?.payload ?? null))
+    assert.ok(
+      everyBlock.some((payload) => payload.includes('"closed"') && payload.includes("workers/closable")),
+      "the closure delivered to the spawner by the one close mechanism",
+    )
+    // Idempotent: a second close states the fact, never faults.
+    const again = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
+    assert.equal(again.status, 202)
+    assert.ok(JSON.stringify(await again.json()).includes("already-closed"))
+    const ghost = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/ghost" }) })
+    assert.equal(ghost.status, 400)
+  } finally {
+    await http.close()
+  }
+})

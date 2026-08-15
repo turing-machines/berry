@@ -180,6 +180,10 @@ export class StreamRegister {
     const session = new StreamSession(head, label, token, this.parts.log ?? SILENT, () => this.parts.changed?.(head))
     this.byHead.set(head, session)
     this.byToken.set(token, session)
+    // §12.12: PROVISIONING IS EVIDENCE — the glass learns the door
+    // the moment it exists (a provisioned-but-unannounced door once
+    // left a shell staring at nothing while the wire stood ready).
+    this.parts.changed?.(head)
     return { path: `/stream/${token}`, session }
   }
 
@@ -189,6 +193,8 @@ export class StreamRegister {
     this.byHead.delete(head)
     this.byToken.delete(session.token)
     session.end()
+    // §12.12: withdrawal is evidence too — every glass drops the door.
+    this.parts.changed?.(head)
     return true
   }
 

@@ -90,6 +90,32 @@ const unb64 = (text: string) => new Uint8Array(Buffer.from(text, "base64"))
 const sdkConnect: GeminiConnect = async ({ apiKey, model, config, callbacks }) =>
   (await new GoogleGenAI({ apiKey }).live.connect({ model, config, callbacks })) as unknown as GeminiSession
 
+/** §17.1: the vendor's declaration schema is a NARROW OpenAPI subset,
+ * and an unsupported keyword HANGS the connect handshake SILENTLY
+ * (witnessed live: one `const` in a systool's schema froze
+ * live.connect forever — no error, no close, no open). The absorber
+ * renders every declaration into the supported subset: `const`
+ * becomes a one-value `enum`, and everything outside the whitelist
+ * (type, description, enum, items, properties, required) drops. */
+const vendorSchema = (schema: unknown): Record<string, unknown> => {
+  if (!isJsonObject(schema)) return {}
+  const out: Record<string, unknown> = {}
+  if (typeof schema["type"] === "string") out["type"] = schema["type"]
+  if (typeof schema["description"] === "string") out["description"] = schema["description"]
+  if (schema["const"] !== undefined) {
+    out["enum"] = [schema["const"]]
+    if (out["type"] === undefined && typeof schema["const"] === "string") out["type"] = "string"
+  } else if (Array.isArray(schema["enum"])) {
+    out["enum"] = schema["enum"]
+  }
+  if (isJsonObject(schema["items"])) out["items"] = vendorSchema(schema["items"])
+  if (isJsonObject(schema["properties"])) {
+    out["properties"] = Object.fromEntries(Object.entries(schema["properties"]).map(([name, held]) => [name, vendorSchema(held)]))
+  }
+  if (Array.isArray(schema["required"])) out["required"] = schema["required"]
+  return out
+}
+
 const renderParts = (parts: readonly ProjectedPart[]): string =>
   parts
     .map((part) => {
@@ -195,8 +221,9 @@ export class GeminiLive implements Model {
     const voiceName = typeof params["voice"] === "string" ? params["voice"] : undefined
     const system = renderParts(context.system)
     // The head's own filtered table, frozen at session open (the
-    // vendor's law — a standing session renegotiates nothing).
-    const declarations = context.tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.input }))
+    // vendor's law — a standing session renegotiates nothing), every
+    // schema rendered into the vendor's subset (the silent-hang class).
+    const declarations = context.tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: vendorSchema(tool.input) }))
     const wireConfig: LiveConnectConfig = {
       responseModalities: [Modality.AUDIO],
       inputAudioTranscription: language === undefined ? {} : { languageHints: { languageCodes: [language] } },
