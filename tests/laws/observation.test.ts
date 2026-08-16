@@ -10,6 +10,7 @@ import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
+import { carrier } from "../../adapters/model/carrier.ts"
 import type { Notice } from "../../machine/observation.ts"
 import { Observation } from "../../machine/observation.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
@@ -46,7 +47,7 @@ const rig = async (passes: (ModelEvent[] | "throw-timeout")[], now?: () => numbe
   const machine = new Machine({
     records,
     blobs,
-    model: new ScriptedModel(passes),
+    model: carrier(new ScriptedModel(passes), { walls: { silenceMs: 5_000, progressMs: 30_000 }, sleep: async () => undefined, random: () => 0 }),
     config,
     table: SystoolTable.build(new Set()),
     handlers: SYSTOOL_HANDLERS,
@@ -94,7 +95,7 @@ test("§10.7 settlement clears the activity register — already at the settled 
 })
 
 test("§16.4 a scheduler failure emits its structured fault before the idle notification", async () => {
-  const { machine, notices, input } = await rig([[], [{ kind: "text", delta: "recovered" }, { kind: "end", carry: null, usage: null }]])
+  const { machine, notices, input } = await rig([[{ kind: "end", carry: null, usage: null }], [{ kind: "text", delta: "recovered" }, { kind: "end", carry: null, usage: null }]])
   await machine.send(main, input.id)
   await machine.quiesce()
   const faultIndex = notices.findIndex((n) => n.kind === "fault" && n.fault.code === "model_empty_pass")
@@ -147,21 +148,22 @@ test("§10.10 the provider's usage lands in the register with the terminal event
   assert.equal(machine.observation.activityOf(main).usage, null, "settlement clears the register, usage included")
 })
 
-test("§10.13 the wire rung is visible: a timed-out stream states retrying with its fault and delay, and the next attempt clears it", async () => {
+test("§10.13 THE ROAD IS VISIBLE: a timed-out delivery states retrying with its fault and delay through the in-stream weather, and the next attempt clears it", async () => {
   const { machine, notices, input } = await rig(["throw-timeout", [{ kind: "text", delta: "alive" }, { kind: "end", carry: null, usage: null }]])
   await machine.send(main, input.id)
   await machine.quiesce()
   const retrying = states(notices).find((s) => s.phase === "retrying")
   assert.ok(retrying !== undefined, "the silent rung must be silent toward the record, never toward the surface")
   assert.equal(retrying.fault?.code, "model_timeout")
-  assert.equal(retrying.retryDelayMs, 1)
+  assert.equal(retrying.retryDelayMs, 500) // the carrier's first rung, jitter pinned
   assert.ok(notices.some((n) => n.kind === "settled"))
   assert.deepEqual(machine.observation.activityOf(main).fault, null)
 })
 
 test("§10.13 a rested head keeps its stall readable in the register until ingress re-arms it", async () => {
   const good: ModelEvent[] = [{ kind: "text", delta: "re-armed" }, { kind: "end", carry: null, usage: null }]
-  const { machine, records, input } = await rig([[], [], [], [], [], [], good])
+  const empty: ModelEvent[] = [{ kind: "end", carry: null, usage: null }]
+  const { machine, records, input } = await rig([empty, empty, empty, empty, empty, empty, good])
   await machine.send(main, input.id)
   await machine.quiesce()
   const rested = machine.observation.activityOf(main)

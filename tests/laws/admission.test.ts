@@ -455,6 +455,26 @@ test("§17 Priors 3/4 an unknown digest one character from a known block names i
   assert.equal((detail["nearest"] as { block?: string })["block"], root.id)
 })
 
+test("§14.13 THE COSTUME FAULTS: a declared pointer with a malformed digest refuses on every road — never minted as the words a caller would hear", () => {
+  // Witnessed live: a 65-hex memory-spelled digest slipped past the
+  // strict parser, minted as the LITERAL "graph:sha256:…", and a voice
+  // line read it aloud to the caller.
+  const { view } = rig()
+  const bad65 = `sha256:${"5d4c8a3e9b0e7f1c".repeat(4)}6`
+  const graphed = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: `graph:${bad65}` }))
+  assert.equal(graphed.fault.code, "graph_pointer_unknown")
+  assert.ok(String((graphed.fault.detail as { mend?: string }).mend).includes("65 hex characters"), "the mend counts the invention")
+  const bare = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: bad65 }))
+  assert.equal(bare.fault.code, "block_ref_invalid", "the bare costume faults too — the prefix IS the claim")
+  // prose that merely MENTIONS a digest stays the words it is
+  const prose = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: `the id was sha256:abc — copy it from the record` }))
+  assert.ok((prose.minted ?? []).length === 1, "prose around a digest mints as literal words")
+  // the standing boundary holds: prose after the prefix (no address
+  // SHAPE) stays literal — only the address-shaped costume faults
+  const prose2 = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:no such address!!" }))
+  assert.ok((prose2.minted ?? []).length === 1)
+})
+
 test("§17 Priors a digest FAR from every known block is a memory-spelled invention — the refusal teaches the two real roads", () => {
   // Witnessed live: main invented a digest to forward its own words,
   // curl-hunted the graph on the bare refusal, and sent a caller the

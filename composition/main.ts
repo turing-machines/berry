@@ -21,6 +21,7 @@ import { StreamRegister } from "../machine/display/stream.ts"
 import { LivePump } from "../machine/live.ts"
 import { GeminiLive } from "../adapters/model/gemini/live.ts"
 import type { Model } from "../ports/model.ts"
+import { carrier } from "../adapters/model/carrier.ts"
 import { DEFAULT_BASE_DELAY_MS, Machine } from "../machine/machine.ts"
 import { DEFAULT_MEDIA_BUDGET_BYTES } from "../machine/media.ts"
 import { DEFAULT_DOOR_PORT, DEFAULT_RECALL_PORT } from "../server/wire.ts"
@@ -137,7 +138,6 @@ export const run = async (): Promise<void> => {
   const limits = {
     toolProcessBudgetMs: 60_000, // §11.12: a Computer-backed call detaches here
     passCallLimit: 16, // §17 Priors 5: overflow lands as one inert record
-    walls: { silenceMs: 60_000, progressMs: 180_000 }, // §10.11: two walls, two owners
     // §9.5: the fallback ceiling, the measure (canonical chars) and the
     // conversion — 3 chars per token is deliberately conservative
     // against real prose (~4), so the model-derived ceiling also
@@ -261,7 +261,7 @@ export const run = async (): Promise<void> => {
       : new OpenAiChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openai") })
   const geminiKey = process.env["GEMINI_API_KEY"]
   const gemini = geminiKey === undefined || geminiKey === "" ? undefined : new GeminiLive({ apiKey: geminiKey, log: hub.channel("model.gemini") })
-  const models: Model =
+  const registry: Model =
     gemini === undefined
       ? chat
       : {
@@ -271,6 +271,12 @@ export const run = async (): Promise<void> => {
           live: (config, context, signal) => gemini.live(config, context, signal),
           liveCapable: async (ref) => (ref.provider === "gemini" ? gemini.liveCapable(ref) : false),
         }
+  // THE CARRIER (adapters/model/carrier.ts): the resource-delivery
+  // layer over every adapter — walls, transport retries, the
+  // in-stream retry statements. The machine above the port never sees
+  // transport; the walls' numbers are the composition's patience,
+  // wired into the layer that enforces them (§10.11).
+  const models: Model = carrier(registry, { walls: { silenceMs: 60_000, progressMs: 180_000 }, log: hub.channel("model.carrier") })
   // docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
   // beside the ONE stepper; a streaming model's turn is an ordinary
   // pass through the standing wire.

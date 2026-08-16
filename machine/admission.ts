@@ -127,6 +127,15 @@ const mintContentBlock = (value: JsonValue, provenance: Provenance = modelProven
     parents: [],
   })
 
+/** §14.13: a string that is NOTHING BUT the digest costume — `sha256:`
+ * followed exclusively by hex of the wrong count. Returns the hex
+ * count for the mend, undefined for everything else (prose that
+ * mentions a digest stays prose). */
+const malformedDigestCostume = (text: string): number | undefined => {
+  const match = /^sha256:([0-9a-fA-F]+)$/.exec(text)
+  return match !== null && match[1] !== undefined && match[1].length !== 64 ? match[1].length : undefined
+}
+
 const tryStandingKey = (view: StepView, text: string): BlockId | undefined => {
   let key: StoreKey
   try {
@@ -184,6 +193,15 @@ const readValueOperand = (view: StepView, raw: JsonValue, path: string, provenan
     if (digest !== undefined) {
       return { block: view.resolveBlock(digest.text as BlockId), minted: [], linked: true }
     }
+    // §14.13: the bare digest COSTUME (sha256: followed by nothing but
+    // the wrong count of hex) is a spelled pointer too — it faults,
+    // never mints; real prose merely mentioning a digest never matches.
+    if (malformedDigestCostume(raw) !== undefined) {
+      throw fault("block_ref_invalid", {
+        observed: raw.slice(0, 90),
+        mend: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(raw)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or send the words themselves`,
+      })
+    }
     const standing = tryStandingKey(view, raw)
     if (standing !== undefined) return { block: standing, minted: [], linked: true }
   }
@@ -228,11 +246,21 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
   const rest = text.slice(GRAPH_POINTER_PREFIX.length)
   const digest = readDigestText(rest)
   if (digest !== undefined) return view.resolveBlock(digest.text as BlockId)
+  // §14.13: the prefix DECLARED pointer intent — a malformed address
+  // inside it FAULTS, never degrades to literal: a 65-hex memory-
+  // spelled digest once slipped past the strict parser here, minted as
+  // the words "graph:sha256:…", and a caller heard them read aloud.
+  if (malformedDigestCostume(rest) !== undefined) {
+    throw fault("graph_pointer_unknown", {
+      pointer: text.slice(0, 90),
+      mend: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(rest)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or drop the graph: prefix and send the words themselves`,
+    })
+  }
   let key: StoreKey
   try {
     key = storeKeyFrom(rest)
   } catch {
-    return undefined // not an address shape — the string is literal content
+    return undefined // not an address SHAPE (prose after the prefix) — the string is literal content
   }
   try {
     return view.resolveKey(key)

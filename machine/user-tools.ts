@@ -15,13 +15,14 @@ import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { branchTail, machineStorePair, mirrorToolKeys } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
-import { isWireFault } from "./walls.ts"
+import { NO_CARRIER } from "../ports/model.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import { BRANCH_OP, calleeNameFor, closeWithTerminals } from "./unfinished.ts"
 
-/** §10.13's wire rung mirrored for the callee (§14.11): one transport
- * blip must not close a callee holding accumulated work — bounded,
- * because the caller's own pass is waiting on this one. */
+/** §10.13's redo rung mirrored for the callee (§14.11): an unfinished
+ * pass must not close a callee holding accumulated work — bounded,
+ * because the caller's own pass is waiting on this one. Transport
+ * lives below the port (THE CARRIER). */
 const WIRE_RETRY_LIMIT = 3
 const WIRE_RETRY_BASE_MS = 200
 
@@ -89,10 +90,13 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
       if (isFault(error) && (error.fault.code === HEAD_CLOSED || error.fault.code === HEAD_UNKNOWN)) {
         return { ok: false, fault: { code: "callee_closed", detail: { tool: deps.tool } }, close: undefined }
       }
-      // §10.13: the wire rung — one blip must not fail the call and close
-      // the callee with all its work; a doubling delay, cut by the signal.
+      // §10.13 mirrored: the REDO rung — the carrier owns transport,
+      // so what arrives is its terminal no_carrier (a stream that
+      // failed after its first event) or an unclassified crash; the
+      // callee's pass re-runs bounded, because a caller's own pass is
+      // waiting on it.
       const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
-      if (isWireFault(failure) && wireStrikes < WIRE_RETRY_LIMIT) {
+      if ((failure.code === NO_CARRIER || !isFault(error)) && wireStrikes < WIRE_RETRY_LIMIT) {
         wireStrikes += 1
         await sleepUnlessAborted(wireDelayMs, deps.signal)
         wireDelayMs *= 2

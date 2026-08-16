@@ -180,10 +180,20 @@ const vendorSchema = (schema: unknown): Record<string, unknown> => {
  * barge-in, it cancelled the just-started answer ~380 ms in,
  * deterministically, every exchange: the entire audible false-start
  * class was this machine's own echo. */
-const envelopeText = (value: unknown): string | undefined => {
+export const envelopeText = (value: unknown): string | undefined => {
   if (!isJsonObject(value) || value["block"] === undefined || !Array.isArray(value["parts"])) return undefined
   const texts = value["parts"].flatMap((part) => (isJsonObject(part) && part["kind"] === "text" && typeof part["text"] === "string" ? [part["text"]] : []))
-  return texts.length > 0 ? texts.join("\n") : undefined
+  if (texts.length === 0) return undefined
+  const joined = texts.join("\n")
+  // §7.5 at the live wire: WHO SPEAKS IS PART OF THE WORDS. A
+  // spawner's answer once crossed as bare user text and the line took
+  // the machine's own words for the caller's — appointing itself a
+  // translator and volleying every answer back as "the user said…",
+  // an echo carousel with nobody building anything. The caller's own
+  // transcripts stay unmarked; only a foreign head's delivery wears
+  // its source.
+  const from = value["from"]
+  return typeof from === "string" ? `[message from ${from} — the machine's side, not the caller]: ${joined}` : joined
 }
 
 const renderParts = (parts: readonly ProjectedPart[]): string =>

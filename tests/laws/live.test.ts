@@ -16,6 +16,7 @@ import { machineStorePair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { foldStoreView } from "../../core/store.ts"
 import { StreamRegister } from "../../machine/display/stream.ts"
 import { LivePump } from "../../machine/live.ts"
+import { envelopeText } from "../../adapters/model/gemini/live.ts"
 
 /**
  * ONE STEPPING MECHANISM (docs/LIVE.md): a streaming model's turn is
@@ -579,4 +580,16 @@ test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — t
   await new Promise((tick) => setTimeout(tick, 120)) // three walls past the dial
   assert.equal(closed, false, "the wall cleared when the race settled — the session stands")
   pump.stop()
+})
+
+test("§7.5 at the live wire WHO SPEAKS IS PART OF THE WORDS: a foreign head's delivery wears its source; the caller's transcript stays bare", () => {
+  // Witnessed live: a spawner's answer crossed as bare user text, the
+  // line took the machine's words for the caller's, appointed itself a
+  // translator and volleyed every answer back as "the user said…" — an
+  // echo carousel with nobody building anything.
+  const foreign = envelopeText({ block: "sha256:x", from: "main", parts: [{ kind: "text", text: "the site is up" }] })
+  assert.ok(foreign !== undefined && foreign.startsWith("[message from main"), "the source rides the words")
+  assert.ok(foreign.includes("not the caller"), "the wire states whose side speaks")
+  const own = envelopeText({ block: "sha256:y", parts: [{ kind: "text", text: "privet" }] })
+  assert.equal(own, "privet", "the caller's own transcript wears no costume")
 })

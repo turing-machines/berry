@@ -20,7 +20,7 @@ import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import type { SystoolHandler } from "../../machine/systools.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
-import type { Walls } from "../../machine/walls.ts"
+import { carrier, type CarrierWalls as Walls } from "../../adapters/model/carrier.ts"
 import type { Meter } from "../../ports/meter.ts"
 
 const provenance = { kind: "machine", data: null }
@@ -51,7 +51,10 @@ class ScriptedModel implements Model {
 
   generate(_config: ModelConfig, context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
     this.contexts.push(context)
-    const pass = this.passes.shift() ?? {}
+    // Exhaustion is TERMINAL (a lawful empty pass), never a zero-event
+    // stream: the carrier retries zero-event streams unboundedly, and
+    // an injected no-op sleep would spin that retry into a hot loop.
+    const pass = this.passes.shift() ?? { events: [{ kind: "end", carry: null, usage: null } as ModelEvent] }
     return (async function* () {
       if (pass.error !== undefined) throw new Error(pass.error)
       if (pass.faultCode !== undefined) throw fault(pass.faultCode, { message: "provider refusal" })
@@ -121,10 +124,20 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
   })
   const sleeps: number[] = []
   const model = new ScriptedModel(passes, opts?.modalities ?? [])
+  // THE CARRIER wraps the rig's model exactly as composition wraps the
+  // registry: the road (transport retries, walls) lives below the
+  // port; its sleeps land in the same recorder, jitter pinned.
+  const carried = carrier(model, {
+    walls: walls ?? { silenceMs: 5_000, progressMs: 30_000 },
+    sleep: async (ms) => {
+      sleeps.push(ms)
+    },
+    random: () => 0,
+  })
   const machine = new Machine({
     records: door,
     blobs,
-    model,
+    model: carried,
     config,
     table: SystoolTable.build(new Set()),
     handlers: opts?.handlers ?? SYSTOOL_HANDLERS,
@@ -132,7 +145,6 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     sleep: async (ms) => {
       sleeps.push(ms)
     },
-    ...(walls === undefined ? {} : { walls }),
     ...(opts?.budget === undefined ? {} : { budget: opts.budget }),
     ...(opts?.meter === undefined ? {} : { meter: opts.meter }),
   })
@@ -190,7 +202,7 @@ test("§7.5 send makes an idle head runnable and the machine answers", async () 
 })
 
 test("§10.13 an empty pass costs one silent rung; the second over the same window lands as input", async () => {
-  const { machine, sleeps, sendUser, landedInputs } = await rig([{}, {}, { events: [text("recovered"), end] }])
+  const { machine, sleeps, sendUser, landedInputs } = await rig([{ events: [end] }, { events: [end] }, { events: [text("recovered"), end] }])
   await sendUser("hello")
   await machine.quiesce()
   assert.deepEqual(sleeps, [10]) // exactly one silent doubling delay
@@ -218,7 +230,7 @@ test("§10.12 SILENCE ANSWERS RESULTS: an empty continuation pass rests the run 
   assert.equal(register.fault, null, "rest is not a fault")
 })
 
-test("§10.13 wire faults retry silently with a doubling delay and never land as input", async () => {
+test("§10.13 the carrier retries transport below the port — its own backoff, no machine rung, nothing lands as input", async () => {
   const { machine, sleeps, sendUser, landedInputs } = await rig([
     { error: "connection reset" },
     { error: "connection reset" },
@@ -226,7 +238,7 @@ test("§10.13 wire faults retry silently with a doubling delay and never land as
   ])
   await sendUser("hello")
   await machine.quiesce()
-  assert.deepEqual(sleeps, [10, 20])
+  assert.deepEqual(sleeps, [500, 1000], "the carrier's own backoff, jitter pinned — the machine never saw transport")
   const landed = await landedInputs()
   assert.ok(!landed.some((p) => isTeaching(p, "model_transport")))
 })
@@ -245,7 +257,8 @@ test("§10.11/§10.13 model_no_progress skips the silent rung and teaches from t
 
 test("§10.13 the top rung is rest: two unheeded teachings end the loop; user ingress re-arms it", async () => {
   const { machine, state, sendUser } = await rig([
-    {}, {}, {}, {}, {}, {}, // silent, teach, silent, teach, silent, rest — exactly six passes
+    // a lawful stream always carries its end; six empty WORK passes
+    { events: [end] }, { events: [end] }, { events: [end] }, { events: [end] }, { events: [end] }, { events: [end] }, // silent, teach, silent, teach, silent, rest
     { events: [text("alive again"), end] },
   ])
   const faults: string[] = []
@@ -1008,8 +1021,8 @@ test("§10.6 the event model is TOTAL over the queue: send, a landed teaching an
   // and the user read a healthy cancel as a blocked system.
   const { machine, model, sendUser } = await rig([
     { delayMs: 150, events: [text("too late"), end] },
-    {}, // empty pass: one silent rung...
-    {}, // ...then the failure lands as a teaching — a silent enqueue
+    { events: [end] }, // empty pass: one silent rung...
+    { events: [end] }, // ...then the failure lands as a teaching — a silent enqueue
     { events: [text("after teaching"), end] },
   ])
   const queueNotices: string[] = []

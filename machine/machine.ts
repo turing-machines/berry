@@ -11,7 +11,7 @@ import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import { exhausted } from "../ports/meter.ts"
-import { isWireFault } from "./walls.ts"
+import { NO_CARRIER } from "../ports/model.ts"
 import type { Announcement, AttachOffer } from "../mmi/context.ts"
 import { FAILED_PASS_ACT } from "../mmi/teachings.ts"
 import { Head } from "./head.ts"
@@ -436,17 +436,22 @@ export class Machine {
         if (failure.code === HEAD_CLOSED || failure.code === HEAD_UNKNOWN) return // the head is gone; nothing owes an answer here
         this.log.warn("pass failed", { head, code: failure.code, detail: failure.detail ?? null })
         this.observation.fault(head, failure) // §16.4
-        // §10.5/§10.13: what is not the wire's is deterministic — the
-        // no-progress wall, or a dialect that refused before any request
-        // (model_media_unsupported) — so a silent wire retry would end
-        // identically forever; it teaches from the first strike.
-        if (!isWireFault(failure)) {
-          if (this.rests(head, failure)) return // §10.13: the head rests, the debt stays
-          await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
-          this.ladder.delete(head)
+        // THE CARRIER owns transport below the port: network weather
+        // never surfaces here. What does arrive is either the
+        // carrier's terminal `no_carrier` — a stream that failed after
+        // its first event — which the machine answers by re-running
+        // the whole PASS, exactly as it re-runs a lost fence; or the
+        // model's own deterministic conduct (no-progress, a refused
+        // request, an unsupported modality), which teaches from the
+        // first strike: a silent redo would end identically forever.
+        if (failure.code === NO_CARRIER || !isFault(error)) {
+          await this.climb(head, "redo", failure, fingerprint, controller.signal)
           continue
         }
-        await this.climb(head, "wire", failure, fingerprint, controller.signal) // transport or model_timeout
+        if (this.rests(head, failure)) return // §10.13: the head rests, the debt stays
+        await this.teach(head, failure) // §10.13: skips the silent rung — lands from the first strike
+        this.ladder.delete(head)
+        continue
       } finally {
         // §7.7: the spent controller leaves the registry with its pass, so
         // an interrupt in the gap between passes cannot abort a dead
@@ -472,12 +477,13 @@ export class Machine {
     return true
   }
 
-  /** The class rungs (§10.13). Wire faults retry silently with a
-   * doubling delay while failures continue and never land as input — no
-   * act of the window changes a dead wire. An empty pass costs one
-   * silent doubling delay; a second over the same unchanged window
-   * becomes ordinary input the next pass reads. */
-  private async climb(head: HeadName, kind: "wire" | "empty", failure: Fault, fingerprint: string, signal?: AbortSignal): Promise<"rests" | undefined> {
+  /** The class rungs (§10.13). A `redo` re-runs an unfinished pass —
+   * the carrier's no_carrier, a fence-class corpse — with a doubling
+   * delay: which pass to re-run is the machine's concern, transport
+   * is not. An empty pass costs one silent doubling delay; a second
+   * over the same unchanged window becomes ordinary input the next
+   * pass reads. */
+  private async climb(head: HeadName, kind: "redo" | "empty", failure: Fault, fingerprint: string, signal?: AbortSignal): Promise<"rests" | undefined> {
     // §16.9: a stopping machine climbs nothing — the aborted pass's
     // verdict must not announce a retry the loop will never run.
     if (this.stopping) return "rests"

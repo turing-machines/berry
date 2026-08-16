@@ -48,8 +48,6 @@ import type { ProcessManager } from "./process-manager.ts"
 import type { LivePump } from "./live.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
-import type { Walls } from "./walls.ts"
-import { wallEvents } from "./walls.ts"
 
 export type StepParts = Readonly<{
   records: RecordStore
@@ -70,7 +68,6 @@ export type StepParts = Readonly<{
    * stands. */
   announcements?: () => readonly Announcement[]
   budget?: WindowBudget
-  walls?: Walls
   /** §10.15: the continuation carry register — runtime memory keyed to
    * minted call IDs; absent, every continuation re-derives. */
   carries?: Carries
@@ -243,12 +240,14 @@ export class Step {
         this.parts.pump !== undefined && (await this.parts.model.liveCapable?.(config.model)) === true
           ? (await this.parts.pump.ensure(headName, config, context)).turn(context, modelAbort.signal)
           : this.parts.model.generate(config, context, modelAbort.signal)
-      const walled = this.parts.walls === undefined ? raw : wallEvents(raw, this.parts.walls, abortModel)
+      // The carrier (adapters/model/carrier.ts) already walled and
+      // retried transport: the stream flows, ends, or faults — never
+      // hangs — and transport weather never reaches this seam.
       const stream =
         observe === undefined
-          ? walled
+          ? raw
           : (async function* () {
-              for await (const event of walled) {
+              for await (const event of raw) {
                 observe(headName, { kind: "event", event })
                 yield event
               }

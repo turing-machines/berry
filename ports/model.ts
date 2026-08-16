@@ -1,4 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
+import type { Fault } from "../core/fault.ts"
 import type { BlockId, Bytes } from "../core/codec.ts"
 import type { ContentMessage, MessagePart, ToolCall, ToolResult } from "../core/message.ts"
 
@@ -38,6 +39,13 @@ export const MODEL_MEDIA_UNSUPPORTED = "model_media_unsupported"
  * machine spun model_transport on a 400 while the glass said "working").
  * Minted by the adapters' one classifier; matched by Machine's ladder. */
 export const MODEL_REJECTED = "model_rejected"
+/** The carrier's terminal fault: a stream failed AFTER its first
+ * event — a started stream is never restarted or spliced by the
+ * carrier (one pass, one generation), so the machine re-runs the
+ * whole pass, exactly as it re-runs a lost fence. Transport failures
+ * before the first event never surface at all: the carrier retries
+ * them below the port. */
+export const NO_CARRIER = "no_carrier"
 
 /** `tokens` on `reasoning` and `call` is the pass-cumulative stream-side
  * estimate, minted by the one estimator in the wire dialect — the chat
@@ -49,6 +57,11 @@ export type ModelEvent =
   | Readonly<{ kind: "reasoning"; tokens: number }>
   | Readonly<{ kind: "call"; index: number; tool: string; inputDelta: string; tokens: number }>
   | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
+  /** The carrier's in-stream retry statement (adapters never mint
+   * it): attempt count, the sleep before the next try, and the fault
+   * it retries from. Decode ignores it; the register mirrors it as
+   * the retrying phase. */
+  | Readonly<{ kind: "retry"; attempt: number; delayMs: number; fault: Fault }>
   | Readonly<{ kind: "end"; carry: JsonValue | null; usage: ModelUsage | null }>
 
 /**

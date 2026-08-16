@@ -80,6 +80,8 @@ export const foldPass = async (events: AsyncIterable<ModelEvent>): Promise<Decod
         break
       case "progress":
         break // adapter heartbeat: aliveness without invented answer content
+      case "retry":
+        break // the carrier's in-stream retry statement — observation mirrors it; never part of the decoded pass
       case "reasoning":
         break // §10.10: the token tick is observation's, transient — never part of the decoded pass
       case "call": {

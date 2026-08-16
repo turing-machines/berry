@@ -123,6 +123,13 @@ export class Observation {
       this.beat(head, next, current.phase !== "generating")
       return
     }
+    if (event.kind === "retry") {
+      // The carrier's retry, mirrored verbatim (§10.13 stated on the
+      // channel): the carrier owns it, the register only reflects the
+      // foreign fact — exactly as it reflects the provider's usage.
+      this.retrying(head, event.fault, event.delayMs)
+      return
+    }
     if (event.kind === "end" && event.usage !== null) {
       // §10.10: the provider's word lands as a structural write — it
       // states itself at once and stays readable through the tool phase.
