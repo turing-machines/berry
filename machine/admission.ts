@@ -9,7 +9,7 @@ import type { Block, Provenance } from "../core/block.ts"
 import { Block as BlockClass, BLOB_TYPE, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import type { StoreKey, ToolName } from "../core/names.ts"
-import { headNameFrom, isSystoolName, storeKeyFrom } from "../core/names.ts"
+import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, storeKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { classifyKey, decodeToolDescriptor, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
@@ -194,8 +194,9 @@ const readValueOperand = (view: StepView, raw: JsonValue, path: string, provenan
 
 /** §14.13: the caller-side insertion operator — `graph:` marks a string
  * as DEFINITELY a pointer, so dereference is explicit intent, never a
- * sniff. */
-export const GRAPH_POINTER_PREFIX = "graph:"
+ * sniff. The spelling itself is the machine's address vocabulary and
+ * lives in core/names; re-exported here for the admission readers. */
+export { GRAPH_POINTER_PREFIX }
 
 /** §14.13: THE POINTER READER — the link-only half of THE VALUE READER
  * behind the explicit `graph:` prefix, for seams whose default is

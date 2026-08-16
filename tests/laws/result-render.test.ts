@@ -97,11 +97,14 @@ test("§10.9/§5.7 a process frame wears its launch call's face — a silent exi
   assert.equal(p2["from"], "bash npx playwright install chromium --with-deps")
 })
 
-test("§10.3 a blob reference stays a compact descriptor — media type and size, never bytes", () => {
+test("§10.3 a blob reference stays a compact descriptor — media type, size and the TAUGHT ROAD to the bytes, never the bytes", () => {
+  // §17 Priors: the graph pointer rides the descriptor itself — a live
+  // model hunted the filesystem for an attachment's NAME through six
+  // bash passes before recalling that the bytes live in the graph.
   const projected = projectReference(read, blobBlock.id)
   assert.deepEqual(projected, {
     block: blobBlock.id,
-    nature: { type: "blob", mediaType: "image/png", size: 3 },
+    nature: { type: "blob", mediaType: "image/png", size: 3, bytes: `graph:${blobBlock.id}` },
   })
 })
 
@@ -114,7 +117,7 @@ test("§3.7 the name the bytes wore at their door rides as descriptor provenance
       parents: [],
     }),
   )
-  assert.deepEqual(natureOf(read, named.id), { type: "blob", mediaType: "image/png", size: 3, name: "shot.png" })
+  assert.deepEqual(natureOf(read, named.id), { type: "blob", mediaType: "image/png", size: 3, name: "shot.png", bytes: `graph:${named.id}` })
 })
 
 test("§15.9 the nature's leading text tells a program from a narration — the live tape's exact miswire", () => {

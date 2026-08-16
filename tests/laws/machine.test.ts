@@ -31,7 +31,7 @@ const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 const main = headNameFrom("main")
 const worker = headNameFrom("worker")
 
-type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; faultCode?: string; delayMs?: number; forever?: "reasoning" }>
+type Pass = Readonly<{ events?: readonly ModelEvent[]; error?: string; faultCode?: string; delayMs?: number; forever?: "reasoning"; quietAbort?: true }>
 
 class ScriptedModel implements Model {
   private readonly passes: Pass[]
@@ -55,6 +55,12 @@ class ScriptedModel implements Model {
     return (async function* () {
       if (pass.error !== undefined) throw new Error(pass.error)
       if (pass.faultCode !== undefined) throw fault(pass.faultCode, { message: "provider refusal" })
+      if (pass.quietAbort === true) {
+        // A real provider stream often ends CLEAN under a cancel — no
+        // throw, no events: the §10.12 verdict's corpse shape.
+        while (!signal.aborted) await sleepMs(5)
+        return
+      }
       if (pass.delayMs !== undefined) await sleepMs(pass.delayMs)
       if (signal.aborted) throw new Error("aborted")
       if (pass.forever === "reasoning") {
@@ -402,6 +408,29 @@ test("§10.3/§10.5 the continued sys_load of accepted binary bytes rides as med
   const continuation = rigged.model.contexts[1] as { window: readonly ({ media?: readonly JsonValue[] } & JsonValue)[] }
   const carried = continuation.window.flatMap((entry) => entry.media ?? [])
   assert.deepEqual(carried, [{ kind: "media", mediaType: "image/jpeg", data: bytesToBase64(bytes), name: "photo.jpg" }])
+})
+
+test("§7.7 the user's interrupt is an ACT, never a failure: a pass folding EMPTY under its own cancel is not judged — no fault notice, no stalled pill, and the next ask runs clean", async () => {
+  // The live glass: a message sent then cancelled mid-pass showed
+  // `model_empty_pass · stalled` over an empty feed — the wire ended
+  // clean under the abort, the pass folded empty, and the §10.12
+  // verdict judged the corpse of the user's own act.
+  const { machine, state, sendUser } = await rig([
+    { quietAbort: true },
+    { events: [text("answered at last"), end] },
+  ])
+  const notices: string[] = []
+  const unsubscribe = machine.observation.subscribe((notice) => notices.push(notice.kind))
+  await sendUser("start")
+  await sleepMs(30) // the first pass is mid-generation
+  await machine.interrupt(main) // the stop button: no cause
+  await machine.quiesce()
+  unsubscribe()
+  assert.ok(!notices.includes("fault"), "a cancel is never dressed as model_empty_pass")
+  assert.equal(machine.observation.activityOf(main).fault, null, "no stalled pill stands on a healthy line")
+  await sendUser("continue")
+  await machine.quiesce()
+  assert.deepEqual((await state()).inputQueue, [], "the next ask ran clean — no ladder, no rest")
 })
 
 test("§7.7/§16.3 a bare interrupt cancels the WHOLE debt: the queue flushes, nothing restarts, new ingress runs only the new input", async () => {

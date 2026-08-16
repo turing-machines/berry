@@ -4,7 +4,7 @@ import type { BlobId, BlockId } from "../core/codec.ts"
 import { readBlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
-import { isSystoolName, storeKeyFrom } from "../core/names.ts"
+import { GRAPH_POINTER_PREFIX, isSystoolName, storeKeyFrom } from "../core/names.ts"
 import type { BlockReader } from "../core/store.ts"
 import { classifyKey, decodeToolDescriptor } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
@@ -110,7 +110,19 @@ export const natureOf = (read: BlockReader, id: BlockId): JsonValue | undefined 
     // never identity.
     const data = block.provenance.data
     const name = isJsonObject(data) && typeof data["name"] === "string" ? data["name"] : undefined
-    return { type: "blob", mediaType: record.mediaType, size: record.size, ...(name === undefined ? {} : { name }) }
+    return {
+      type: "blob",
+      mediaType: record.mediaType,
+      size: record.size,
+      ...(name === undefined ? {} : { name }),
+      // §17 Priors: the ROAD TO THE BYTES is taught at the descriptor
+      // itself — a live model hunted the filesystem for an attachment's
+      // NAME through six bash passes and a full `find /` before
+      // recalling the graph. This exact pointer materializes the bytes
+      // wherever the §14.13 reader stands (write_file content, a
+      // program's input field).
+      bytes: `${GRAPH_POINTER_PREFIX}${block.id}`,
+    }
   }
   if (block.type === PROCESS_TYPE) {
     return { type: "process", event: decodeProcessRecord(block.payload).event }

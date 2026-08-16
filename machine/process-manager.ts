@@ -515,10 +515,23 @@ export class ProcessManager {
   }
 
   /** §15.8: resolves with the terminal kind only after the terminal
-   * record and its delivery are durable — only `exit` proves termination. */
-  async stop(id: ProcessId): Promise<SessionTerminal> {
+   * record and its delivery are durable — only `exit` proves
+   * termination. §15.6/§6.7 against §11.1: stop ENSURES not-running,
+   * but only a REAL id can be "already gone" — the id names its
+   * launching call (proc:<head>:<call>), so a call the record holds
+   * proves the process lived and its absence from the register IS the
+   * ensured state (death stopped it first; a live model cleaning up
+   * after a detached job lost that race by two seconds and was
+   * faulted for tidiness). An id the record never saw is a typo, and
+   * answers the register's teaching refusal with the live faces
+   * listed — a false ok there would leave a humming server behind. */
+  async stop(id: ProcessId): Promise<SessionTerminal | "gone"> {
     const session = this.sessions.get(id)
-    if (session === undefined) throw this.unknownProcess(id)
+    if (session === undefined) {
+      const launched = (await this.records.snapshot()).block(decodeProcessId(id).call) !== undefined
+      if (launched) return "gone"
+      throw this.unknownProcess(id)
+    }
     return session.stop(this.parts.graceMs ?? DEFAULT_GRACE_MS)
   }
 

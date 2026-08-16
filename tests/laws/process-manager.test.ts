@@ -270,7 +270,11 @@ test("§11.1 the id becomes unavailable after its terminal record and never reso
     assert.ok(detail.mend.includes("already ended"), "the dead id is explained")
     return true
   })
-  await assert.rejects(manager.stop(id), (e: unknown) => isFault(e) && e.fault.code === "process_unknown")
+  // §15.6/§6.7 THE FORK OF STOP: stop ENSURES not-running — a lived id
+  // (its launching call stands in the record) that left the register
+  // is already the ensured state, a fact and never a fault; only an id
+  // the record never saw refuses (the §11.1 teaching stands below).
+  assert.equal(await manager.stop(id), "gone")
 })
 
 test("§11.1/§17 Priors 3 an unknown id's refusal lists the head's LIVE processes with their faces — the right target is in the fault", async () => {

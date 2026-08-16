@@ -45,6 +45,11 @@ const parseFlatName = (text: string, code: string): string => {
   return text
 }
 
+/** §14.13: the machine's address vocabulary — `graph:` marks a string
+ * as DEFINITELY a pointer into the record (a block digest or a
+ * standing key), so dereference is explicit intent, never a sniff. */
+export const GRAPH_POINTER_PREFIX = "graph:"
+
 export const headNameFrom = (text: string): HeadName => parsePathName(text, "head_name_invalid") as HeadName
 
 /** §19.1: the root Head a bare machine boots and a bare door addresses. */

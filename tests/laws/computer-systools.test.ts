@@ -363,6 +363,24 @@ test("§15.6 bytes that may have crossed settle indeterminate, never partial suc
   assert.equal(result.fault["code"], "stdin_uncertain")
 })
 
+test("§15.6/§6.7 sys_stop ENSURES not-running: a lived process already gone answers ok (a model cleaning up after a detached job lost the race to the job's own exit and was faulted for tidiness); an id the record never saw still refuses teachably", async () => {
+  const r = await rig()
+  const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })
+  await r.commitBlocks(program)
+  await r.runPass([call(0, "sys_spawn", { value: program.id }), end])
+  const pid = (await r.lastResult()).extension["process"] as string
+  const fake = r.computer.processes[0]
+  assert.ok(fake !== undefined)
+  fake.emit({ kind: "exit", code: 0, signal: null }) // the job dies on its own
+  await r.until(async () => r.commits.some((c) => c.blocks.some((b) => b.type === PROCESS_TYPE && isJsonObject(b.payload) && b.payload["event"] === "exit")))
+  await r.runPass([call(0, "sys_stop", { process: pid }), end])
+  assert.equal((await r.lastResult()).status, "ok", "the record knows the call — the register's absence IS the ensured state")
+  // A typo the record never saw keeps the §11.1 teaching refusal — a
+  // false ok there would leave a humming server behind.
+  await r.runPass([call(0, "sys_stop", { process: "proc:main:sha256:" + "e".repeat(64) }), end])
+  assert.equal((await r.lastResult()).status, "fault")
+})
+
 test("§15.8 sys_stop settles ok only after the exit record and its delivery are durable", async () => {
   const r = await rig()
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: "#!/bin/sh\ncat" }] })

@@ -403,6 +403,14 @@ export class Machine {
           continue
         }
         if (outcome.kind === "fence-lost") continue // §16.2: silently; the next look re-reads the truth
+        // §7.7: the user's interrupt is an ACT, never a failure — a pass
+        // cut under its own head's abort folds empty or faulty by
+        // construction, and judging that corpse once dressed a cancel
+        // as model_empty_pass with a stalled pill on a healthy line.
+        // The catch below has always known this for a THROWN abort; a
+        // verdict-shaped corpse is the same cancel. §7.9's
+        // terminalization owns whatever the cut pass left behind.
+        if (controller.signal.aborted) continue
         if (outcome.kind === "fault") {
           this.log.warn("pass failed", { head, code: outcome.fault.code, phase: outcome.phase })
           this.observation.fault(head, outcome.fault) // §16.4
