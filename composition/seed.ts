@@ -17,16 +17,29 @@ import { toolNameFrom } from "../core/names.ts"
  * seed/
  *   identity.md
  *   instructions/**\/*.md
+ *   prompts/**\/*.md
  *   tools/<name>/schema.json
  *   tools/<name>/main
  * ```
  */
+
+/** Standing prompts are ordinary free-key entries under this
+ * namespace — boot reconciliation manages them like every other
+ * seeded key. */
+export const PROMPTS_NAMESPACE = "prompts/"
+
 export type SeedImage = Readonly<{
   /** `identity.md` is the boot identity message (§19.1). */
   identity: string
   /** Instructions map to `prefix/<path>` — the seed-relative path is the
    * key suffix. */
   instructions: readonly Readonly<{ path: string; text: string }>[]
+  /** Standing prompts map to `prompts/<path>` — ONE canonical block per
+   * prompt in the boot image, addressed by the one value reader's
+   * standing-key spelling from any door (a model's sys_run and the run
+   * ingress alike): an instruction a model runs under is a BLOCK, the
+   * same for every modality; no door carries prompt text of its own. */
+  prompts: readonly Readonly<{ path: string; text: string }>[]
   /** `schema.json` is exactly the stored descriptor, read by the same one
    * reader as a live record; `main` becomes the stored
    * implementation. */
@@ -54,6 +67,7 @@ export const loadSeedImage = async (dir: string): Promise<SeedImage> => {
   const instructions = (await listMarkdown(join(dir, "instructions"), "instructions")).sort((a, b) =>
     a.path < b.path ? -1 : 1,
   )
+  const prompts = (await listMarkdown(join(dir, "prompts"), "prompts")).sort((a, b) => (a.path < b.path ? -1 : 1))
   const tools: { name: ToolName; descriptor: JsonValue; main: string }[] = []
   const toolDirs = await readdir(join(dir, "tools"), { withFileTypes: true }).catch(() => [])
   for (const entry of toolDirs.filter((e) => e.isDirectory()).sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -79,5 +93,5 @@ export const loadSeedImage = async (dir: string): Promise<SeedImage> => {
     })
     tools.push({ name, descriptor, main })
   }
-  return { identity, instructions, tools }
+  return { identity, instructions, prompts, tools }
 }

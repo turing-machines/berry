@@ -291,6 +291,15 @@ const checkChain = (view: StepView, descriptor: BlockId, body: BlockId): void =>
  * `sys_stdin`, `sys_store`, `sys_load` — move the block itself: a
  * descriptor's closure carries the whole tool.
  */
+/** §7.2: the DOOR-side spelling of the execution reading — THE VALUE
+ * READER plus the §14.1 descriptor dereference, exactly what sys_run's
+ * admission performs. One dialect at every door: literal content
+ * mints, a `sha256:…` digest or a standing key links, a tool's key
+ * runs its body. An instruction a model runs under is a BLOCK — the
+ * same for every modality — so no door grows a text lane of its own. */
+export const readExecutionValue = (view: StepView, raw: JsonValue, provenance?: Provenance): ValueOperand =>
+  derefExecution(view, readValueOperand(view, raw, "$.value", provenance))
+
 const derefExecution = (view: StepView, operand: ValueOperand): ValueOperand => {
   const block = view.block(operand.block)
   if (block === undefined) return operand

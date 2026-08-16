@@ -23,8 +23,12 @@ import type { StreamRegister, StreamSession } from "./display/stream.ts"
  *  - it lands settled INPUT transcripts as ORDINARY INGRESS — a user
  *    block enqueued and the head woken, exactly a typed message's
  *    road: ASR is the keyboard, literally;
- *  - a dead vendor wire drops from the cache (the door stands; the
- *    next pass reopens over the same composed context);
+ *  - a dead vendor wire drops from the cache; THE WIRE FOLLOWS THE
+ *    BYTES: input arriving with no wire standing buffers briefly and
+ *    redials over the last composed context, so a vendor that idles
+ *    out a quiet session never strands a speaking client (witnessed
+ *    live: a closure once pinned the dead wire and every later byte
+ *    poured into it while no pass could ever come to reopen);
  *  - a closed head releases everything (the scheduler tells it).
  *
  * No appends beyond ingress, no notes, no closes, no timers, no
@@ -49,10 +53,23 @@ export type LivePumpParts = Readonly<{
 /** The dial wall's one home — composition may restate it. */
 export const DEFAULT_DIAL_MS = 20_000
 
+/** The input backlog's bound while a wire reopens — about ten seconds
+ * of PCM16 at the dialects' input rates; beyond it the OLDEST bytes
+ * drop (fresh speech outranks a stale head start). */
+const BACKLOG_LIMIT_BYTES = 320_000
+
 type Held = {
   readonly door: StreamSession
   wire: LiveWire | undefined
+  opening: Promise<LiveWire> | undefined
   controller: AbortController
+  /** The last composed pass's selection — what a byte-triggered
+   * redial reopens over; the next pass re-ensures with fresh
+   * composition either way. */
+  config: ModelConfig | undefined
+  context: ModelContext | undefined
+  backlog: Uint8Array[]
+  backlogBytes: number
 }
 
 export class LivePump {
@@ -66,41 +83,97 @@ export class LivePump {
   }
 
   /** The Step's one ask before a live pass: the standing wire, opened
-   * on first use — the door provisioned with it, the byte plane bound. */
+   * on first use — the door provisioned with it, the byte plane bound
+   * ONCE to the head (never to a wire instance: a dead wire must not
+   * keep swallowing the client's bytes through a stale closure). */
   async ensure(head: HeadName, config: ModelConfig, context: ModelContext): Promise<LiveWire> {
     let held = this.held.get(head)
     if (held === undefined) {
       const { session } = this.parts.streams.provision(head, head as string)
-      held = { door: session, wire: undefined, controller: new AbortController() }
+      held = { door: session, wire: undefined, opening: undefined, controller: new AbortController(), config: undefined, context: undefined, backlog: [], backlogBytes: 0 }
       this.held.set(head, held)
+      held.door.bind({
+        attached: () => undefined, // the session stands either way; a client just starts hearing
+        input: (bytes) => this.pour(head, bytes),
+        departed: () => undefined, // departure is a fact, never an ending
+      })
     }
-    if (held.wire !== undefined) return held.wire
+    held.config = config
+    held.context = context
+    return held.wire ?? this.open(head, held)
+  }
+
+  /** Client bytes route to WHATEVER wire stands now; with none, they
+   * buffer under a bound and the pump redials — the wire follows the
+   * bytes, so a quiet line's vendor timeout heals on the next word. */
+  private pour(head: HeadName, bytes: Uint8Array): void {
+    const held = this.held.get(head)
+    if (held === undefined) return
+    if (held.wire !== undefined) {
+      held.wire.input(bytes)
+      return
+    }
+    held.backlog.push(bytes)
+    held.backlogBytes += bytes.byteLength
+    while (held.backlogBytes > BACKLOG_LIMIT_BYTES && held.backlog.length > 1) {
+      const dropped = held.backlog.shift()!
+      held.backlogBytes -= dropped.byteLength
+    }
+    if (held.config !== undefined && held.context !== undefined) {
+      void this.open(head, held).catch((error) => this.log.warn("live redial failed", { head, error: String(error) }))
+    }
+  }
+
+  /** One opener for both roads (the pass's ensure, the byte-plane
+   * redial) — concurrent asks share the in-flight dial. */
+  private open(head: HeadName, held: Held): Promise<LiveWire> {
+    if (held.wire !== undefined) return Promise.resolve(held.wire)
+    if (held.opening !== undefined) return held.opening
+    const config = held.config
+    const context = held.context
+    if (config === undefined || context === undefined) {
+      return Promise.reject(fault("model_timeout", { head: head as string, detail: "no composed context to open the live wire over" }))
+    }
     held.controller = new AbortController()
     const controller = held.controller
-    const wire = await Promise.race([
+    // The wall dies WITH the race — win or lose (witnessed live: a
+    // wall cleared only on abort kept ticking past a SUCCESSFUL dial
+    // and shot the standing session dead exactly 20 seconds in; every
+    // call died mid-greeting to the machine's own timer).
+    let wall: ReturnType<typeof setTimeout> | undefined
+    held.opening = Promise.race([
       this.parts.model.live!(config, context, controller.signal),
       new Promise<never>((_, reject) => {
-        const wall = setTimeout(() => {
+        wall = setTimeout(() => {
           controller.abort() // the abandoned connect must not leak a session
           reject(fault("model_timeout", { head: head as string, detail: `the live wire answered nothing within ${this.parts.dialMs ?? DEFAULT_DIAL_MS}ms` }))
         }, this.parts.dialMs ?? DEFAULT_DIAL_MS)
         wall.unref?.()
-        controller.signal.addEventListener("abort", () => clearTimeout(wall), { once: true })
       }),
     ])
-    held.wire = wire
-    held.door.bind({
-      attached: () => undefined, // the session stands either way; a client just starts hearing
-      input: (bytes) => wire.input(bytes),
-      departed: () => undefined, // departure is a fact, never an ending
-    })
-    held.door.ready({ rate: { input: wire.rate.input, output: wire.rate.output } })
-    void this.pump(head, held, wire).catch((error) => this.log.error("live pump failed", { head, error: String(error) }))
-    this.log.info("live wire open", { head })
-    return wire
+      .then((wire) => {
+        if (this.held.get(head) !== held) {
+          wire.close() // released while dialing — nothing may keep the session
+          return wire
+        }
+        held.wire = wire
+        held.door.ready({ rate: { input: wire.rate.input, output: wire.rate.output } })
+        for (const bytes of held.backlog.splice(0)) wire.input(bytes)
+        held.backlogBytes = 0
+        void this.pump(head, held, wire).catch((error) => this.log.error("live pump failed", { head, error: String(error) }))
+        this.log.info("live wire open", { head })
+        return wire
+      })
+      .finally(() => {
+        if (wall !== undefined) clearTimeout(wall)
+        held.opening = undefined
+      })
+    return held.opening
   }
 
   private async pump(head: HeadName, held: Held, wire: LiveWire): Promise<void> {
+    let cause = "ended"
+    let message: string | undefined
     for await (const event of wire.events) {
       if (event.kind === "chunk") {
         held.door.chunk(event.item, event.bytes)
@@ -128,11 +201,14 @@ export class LivePump {
         continue
       }
       // end: the vendor wire died or was closed — the wire leaves the
-      // cache, the door stands, the next pass reopens.
+      // cache; the door stands, and the next pass or the next input
+      // byte reopens.
+      cause = event.cause
+      message = event.message
       break
     }
-    if (this.held.get(head) === held) held.wire = undefined
-    this.log.info("live wire ended", { head })
+    if (this.held.get(head) === held && held.wire === wire) held.wire = undefined
+    this.log.info("live wire ended", { head, cause, ...(message === undefined ? {} : { message }) })
   }
 
   /** The head closed through the ordinary roads — the scheduler says

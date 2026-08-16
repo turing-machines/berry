@@ -12,7 +12,8 @@ import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
-import { checkProvider, readModelConfigValue } from "./admission.ts"
+import { checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
+import { StepView } from "./step-view.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
 import { closeWithTerminals } from "./unfinished.ts"
 import { Head } from "./head.ts"
@@ -460,11 +461,14 @@ export type RunIngressDeps = IngressDeps &
   }>
 
 export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: JsonValue): Promise<RunIngress> => {
-  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ value: string, input: string, name?, daemon?, config? }" })
+  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ value, input: string, name?, daemon?, config? }" })
   const value = body["value"]
   const opening = body["input"]
-  if (typeof value !== "string" || value.trim() === "") {
-    throw fault("run_invalid", { observed: typeof value, expected: "value: the standing prompt's text" })
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
+    throw fault("run_invalid", {
+      observed: typeof value,
+      expected: "value: the standing prompt — literal content, a sha256:… block id, or a standing key (a tool's key runs its body)",
+    })
   }
   if (typeof opening !== "string" || opening.trim() === "") {
     // The head patterns' own law: a head with no first input is never
@@ -472,53 +476,82 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
     throw fault("run_invalid", { observed: typeof opening, expected: "input: the opening ask — a head with no first input is never scheduled" })
   }
   const daemon = body["daemon"] === true
-  const at = await deps.records.snapshot()
-  const state = at.head(spawner)
-  if (state === undefined) throw fault("head_unknown", { head: spawner })
-  if (state.status !== "open") throw fault("head_closed", { head: spawner })
+  for (;;) {
+    const at = await deps.records.snapshot()
+    const state = at.head(spawner)
+    if (state === undefined) throw fault("head_unknown", { head: spawner })
+    if (state.status !== "open") throw fault("head_closed", { head: spawner })
 
-  // The standing prompt — scrubbed at the door like every ingress.
-  const entry = Block.create({
-    type: MESSAGE_TYPE,
-    payload: redactJson(deps.redact, { role: "system", parts: [{ kind: "text", text: value }] }),
-    provenance: viaHttp(),
-    parents: [],
-  })
-  // A carried model/config validates through the ONE reader (§10.18)
-  // and rides the child's setup exactly as a dispatch carry would.
-  const carries: { key: StoreKey; block: BlockId | null }[] = []
-  const extra: Block[] = [entry]
-  if (body["config"] !== undefined) {
-    const read = readModelConfigValue(body["config"] as JsonValue)
-    if (read === undefined) throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object }" })
-    checkProvider(read, deps.providers)
-    // The same content shape admission's own write mints (§8.1): the
-    // config object as one json part — readStoredJson reads it back.
-    const configBlock = Block.create({
+    // THE STANDING PROMPT rides THE VALUE READER (§8.2) with the §14.1
+    // execution dereference — the exact reading sys_run's admission
+    // performs, over the spawner's fold at the branch point: an
+    // instruction a model runs under is a BLOCK, the same for every
+    // modality; a door names it (a standing key like the boot image's
+    // prompts/*, or a digest) or mints a literal, scrubbed like every
+    // ingress — never a second text lane.
+    const base = state.tip // the branch point: the child inherits the spawner's store, the spawner's own chain never moves
+    const read = (id: BlockId): Block | undefined => at.block(id)
+    const fold = foldStoreView(read, base)
+    const view = new StepView(at, fold)
+    const entry = readExecutionValue(view, redactJson(deps.redact, value as JsonValue), viaHttp())
+    // A carried model/config validates through the ONE reader (§10.18)
+    // and rides the child's setup exactly as a dispatch carry would.
+    const carries: { key: StoreKey; block: BlockId | null }[] = []
+    const extra: Block[] = [...entry.minted]
+    if (body["config"] !== undefined) {
+      const config = readModelConfigValue(body["config"] as JsonValue)
+      if (config === undefined) throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object }" })
+      checkProvider(config, deps.providers)
+      // The same content shape admission's own write mints (§8.1): the
+      // config object as one json part — readStoredJson reads it back.
+      const configBlock = Block.create({
+        type: MESSAGE_TYPE,
+        payload: { role: "assistant", parts: [{ kind: "json", value: body["config"] as JsonValue }] },
+        provenance: viaHttp(),
+        parents: [],
+      })
+      extra.push(configBlock)
+      carries.push({ key: "model/config" as StoreKey, block: configBlock.id })
+    }
+    // The opening ask anchors at the branch point — the same gesture
+    // at a moved spawner is a NEW block, so a minted name never
+    // collides across repeats of one ask (§6.6: names are never
+    // reused; the first dial once claimed run/<hash> forever and every
+    // later dial of the same words answered head_name_reused).
+    const input = Block.create({
       type: MESSAGE_TYPE,
-      payload: { role: "assistant", parts: [{ kind: "json", value: body["config"] as JsonValue }] },
+      payload: redactJson(deps.redact, { role: "user", parts: [{ kind: "text", text: opening }] }),
       provenance: viaHttp(),
-      parents: [],
+      parents: [base],
     })
-    extra.push(configBlock)
-    carries.push({ key: "model/config" as StoreKey, block: configBlock.id })
+    // An explicit name is the caller's own claim — taken means taken
+    // (the model path's law). A MINTED name climbs deterministically
+    // past spent names: the same ask at an unmoved spawner is a new
+    // head, not a replay.
+    let name: HeadName
+    if (typeof body["name"] === "string" && body["name"] !== "") {
+      name = headNameFrom(body["name"])
+    } else {
+      let claim = mintedHeadName("run", input.id)
+      for (let n = 2; at.head(claim) !== undefined; n += 1) claim = headNameFrom(`${mintedHeadName("run", input.id) as string}-${n}`)
+      name = claim
+    }
+    const setup = runSetup(base, entry.block, name, spawner, mirrorToolKeys(fold, read, entry.block), daemon, carries)
+    try {
+      await deps.records.commit({
+        blocks: [...extra, ...setup.blocks, input],
+        headChanges: [Head.create(name, setup.tip, [input.id])],
+      })
+    } catch (error) {
+      // A rival door claimed the name between snapshot and commit —
+      // re-read and climb again; an explicit name's collision is the
+      // caller's to hear.
+      if (isFault(error) && error.fault.code === "head_name_reused" && (typeof body["name"] !== "string" || body["name"] === "")) continue
+      throw error
+    }
+    deps.wake(name)
+    return { head: name }
   }
-  const base = state.tip // the branch point: the child inherits the spawner's store, the spawner's own chain never moves
-  const read = (id: BlockId): Block | undefined => at.block(id)
-  const input = Block.create({
-    type: MESSAGE_TYPE,
-    payload: redactJson(deps.redact, { role: "user", parts: [{ kind: "text", text: opening }] }),
-    provenance: viaHttp(),
-    parents: [],
-  })
-  const name = typeof body["name"] === "string" && body["name"] !== "" ? headNameFrom(body["name"]) : mintedHeadName("run", input.id)
-  const setup = runSetup(base, entry.id, name, spawner, mirrorToolKeys(foldStoreView(read, base), read, entry.id), daemon, carries)
-  await deps.records.commit({
-    blocks: [...extra, ...setup.blocks, input],
-    headChanges: [Head.create(name, setup.tip, [input.id])],
-  })
-  deps.wake(name)
-  return { head: name }
 }
 
 /** §7.2's fourth gesture: EXTERNAL CLOSE INGRESS — §6.7's one close

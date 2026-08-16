@@ -4,8 +4,11 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import { KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import { serverUrl } from "../packages/protocol/server-url"
+import { BerryApi } from "../packages/protocol/api"
 import { shellOf } from "../packages/shell-api/shell-api"
 import { AuxDock } from "./src/aux-dock"
+import { CallPanel } from "./src/call-strip"
+import { streamSupported } from "./src/stream-client"
 import type { GalleryEntry } from "./src/entry"
 import { bindDraftsLine } from "./src/drafts"
 import { GraphSurface } from "./src/graph-surface"
@@ -100,6 +103,64 @@ export default function App() {
   }, [ui.theme])
 
   const index = useMachineIndex(serverUrl)
+
+  // THE CALL — an APPLICATION assembly at the SHELL (docs/LIVE.md §4):
+  // ONE floating panel over the center, mounted HERE so navigating
+  // between heads never remounts the media path (a per-head panel once
+  // dropped the live attach the moment the user opened the call head
+  // itself — the center remount detached the wire mid-word, then the
+  // fresh instance rang at the very line its user was holding).
+  // `dialing` marks the user's OWN ask — their dial auto-answers;
+  // `dismissed` holds hung-up lines until the machine ends them.
+  const api = useMemo(() => new BerryApi(serverUrl), [])
+  const [dialing, setDialing] = useState(false)
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
+  const callStreams = useMemo(() => index.streams.filter((entry) => !dismissed.has(entry.url)), [index.streams, dismissed])
+  useEffect(() => {
+    // Lines the machine ended leave the dismissal set; a machine with
+    // no line at all also clears the dialing latch.
+    if (index.streams.length === 0) {
+      setDialing(false)
+      if (dismissed.size > 0) setDismissed(new Set())
+      return
+    }
+    const standing = new Set(index.streams.map((entry) => entry.url))
+    if ([...dismissed].some((url) => !standing.has(url))) setDismissed(new Set([...dismissed].filter((url) => standing.has(url))))
+  }, [index.streams, dismissed])
+  // THE DETERMINISTIC DIAL (docs/LIVE.md): the run door births the
+  // line in one POST — the same branch machinery sys_run rides, zero
+  // model passes; the center head spawns. The standing prompt is a
+  // BLOCK of the boot image — the glass names its ADDRESS through the
+  // door's one value reader and carries no instruction text of its
+  // own: an instruction a model runs under lives in the graph, the
+  // same for every modality.
+  const liveModel = index.liveModel
+  const center = ui.center
+  const dial = useCallback(() => {
+    if (liveModel === undefined) return
+    setDialing(true)
+    void api
+      .run(center, {
+        value: "prompts/voice-line.md",
+        input: "The user pressed the call button — greet them and talk.",
+        daemon: true,
+        config: { model: { provider: liveModel.provider, model: liveModel.model } },
+      })
+      .catch(() => setDialing(false))
+  }, [api, liveModel, center])
+  // THE DETERMINISTIC HANG-UP: the close door ends the line in one
+  // POST — the one close mechanism, the closure delivered to the
+  // spawner; every glass drops the ring the moment the door withdraws.
+  const hangUp = useCallback(
+    (liveHead: string) => {
+      setDialing(false)
+      const hung = index.streams.find((entry) => entry.head === liveHead)
+      if (hung !== undefined) setDismissed((prior) => new Set([...prior, hung.url]))
+      void api.close(liveHead).catch(() => undefined)
+    },
+    [api, index.streams],
+  )
+  const callable = liveModel !== undefined && callStreams.length === 0 && streamSupported()
 
   // ⌘/Ctrl+B and ⌘/Ctrl+J toggle the docks from the keyboard (web).
   useEffect(() => {
@@ -422,10 +483,13 @@ export default function App() {
                 openHeads={openHeads}
                 onOpenBeside={openFileBeside}
                 onOpenName={openName}
-                streams={index.streams}
-                {...(index.liveModel === undefined ? {} : { liveModel: index.liveModel })}
+                {...(callable ? { onDial: dial } : {})}
               />
             )}
+            {/* The one call panel floats over the center WHATEVER it
+                shows — head or graph — and survives every navigation:
+                the media path lives with the shell, not with a pane. */}
+            <CallPanel streams={callStreams} autoJoin={dialing} onHangUp={hangUp} />
           </View>
           {!narrow && ui.aux.open && (
             <>

@@ -124,6 +124,7 @@ export const CallPanel = ({
 
   if (stream === undefined || !streamSupported()) return null
   const live = view?.status === "live"
+  const mic = view?.mic === true
 
   return (
     <View style={styles.wrap} pointerEvents="box-none">
@@ -136,11 +137,11 @@ export const CallPanel = ({
             {stream.label}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
-            {live ? clock(view?.since ?? null) : joined ? "connecting…" : ringing ? "incoming call" : "call"}
+            {live ? (mic ? clock(view?.since ?? null) : `${clock(view?.since ?? null)} · mic unavailable`) : joined ? "connecting…" : ringing ? "incoming call" : "call"}
           </Text>
         </View>
         <View style={styles.actions}>
-          {live && (
+          {live && mic && (
             <Pressable
               role="button"
               accessibilityLabel={view?.muted === true ? "unmute" : "mute"}
@@ -151,15 +152,18 @@ export const CallPanel = ({
               <Ionicons name={view?.muted === true ? "mic-off" : "mic"} size={15} color={view?.muted === true ? color.accent : color.inkSecondary} />
             </Pressable>
           )}
-          {joined ? (
-            <Pressable role="button" accessibilityLabel="hang up" onPress={hangUp} hitSlop={8} style={[styles.round, styles.hang]}>
-              <Ionicons name="call" size={15} color="#fff" style={styles.hangIcon} />
-            </Pressable>
-          ) : (
+          {!joined && (
             <Pressable role="button" accessibilityLabel="answer" onPress={answer} hitSlop={8} style={[styles.round, styles.pick]}>
               <Ionicons name="call" size={15} color="#fff" />
             </Pressable>
           )}
+          {/* THE HANG-UP STANDS ALWAYS: joined, ringing or half-open,
+              the red control ends the line — a hang-up gated on the
+              joined state once left an unanswerable line no glass
+              could put down. */}
+          <Pressable role="button" accessibilityLabel="hang up" onPress={hangUp} hitSlop={8} style={[styles.round, styles.hang]}>
+            <Ionicons name="call" size={15} color="#fff" style={styles.hangIcon} />
+          </Pressable>
         </View>
       </View>
     </View>

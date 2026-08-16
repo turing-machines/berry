@@ -11,7 +11,8 @@ import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
-import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { machineStorePair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
+import { foldStoreView } from "../../core/store.ts"
 import { StreamRegister } from "../../machine/display/stream.ts"
 import { LivePump } from "../../machine/live.ts"
 
@@ -293,6 +294,46 @@ test("a dead vendor wire is invisible to the machinery: the pump drops it and th
   assert.ok((await wordsOf(liveHead)).some((held) => held.text === "back again"))
 })
 
+test("THE WIRE FOLLOWS THE BYTES: input arriving with no wire standing buffers and redials — a vendor that idles out a quiet session never strands a speaking client", async () => {
+  // The witnessed class (live tape): the vendor closed a quiet session
+  // seconds after the greeting; the door's input closure still pinned
+  // the DEAD wire, every later byte poured into it, no transcript
+  // could ever arrive, so no ingress, no pass, no reopen — a total
+  // deadlock the caller heard as a line gone silent forever.
+  const { machine, records, streams, liveModel, liveHead } = await rig(
+    [SPAWN_PASS, [text("line stands"), end]],
+    [
+      [text("hello"), end],
+      [end],
+    ],
+  )
+  const ask = msg({ role: "user", parts: [{ kind: "text", text: "open the line" }] })
+  await records.commit({ blocks: [ask], headChanges: [] })
+  await machine.send(main, ask.id)
+  await machine.quiesce()
+  assert.equal(liveModel.wires, 1)
+
+  // The vendor idles the session out; the head stays open, the door stands.
+  liveModel.pushByte({ kind: "end", cause: "wire", message: "idle" })
+  await new Promise((tick) => setTimeout(tick, 50))
+  const door = streams.sessionOf(liveHead)
+  assert.ok(door !== undefined, "the door outlives the vendor wire")
+
+  // The caller speaks into the standing door: the bytes buffer, the
+  // pump redials over the last composed context, and the backlog
+  // reaches the FRESH wire — nothing waits for a pass that cannot come.
+  const spokenBytes = new Uint8Array([7, 7, 7, 7])
+  door.fromClient(spokenBytes)
+  await until(() => liveModel.wires === 2)
+  await until(() => liveModel.inputBytes.some((held) => held.length === 4 && held[0] === 7))
+  assert.equal((await records.snapshot()).head(liveHead)?.status, "open", "the redial is plumbing — no head moved")
+
+  // Later bytes ride the fresh wire directly.
+  door.fromClient(new Uint8Array([9]))
+  await until(() => liveModel.inputBytes.some((held) => held.length === 1 && held[0] === 9))
+  assert.equal(liveModel.wires, 2, "one redial serves — bytes route to whatever wire stands")
+})
+
 test("THE DETERMINISTIC DIAL: the run ingress births the live head from the primitives alone — zero model passes on the spawner; the closure still delivers to it", async () => {
   // The witnessed cost (live tape): a button's dial rode a chat pass —
   // ~30 seconds of reasoning before the sandwich. The run door is the
@@ -330,6 +371,56 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
   await until(async () => ((await records.snapshot()).head(main)?.inputQueue.length ?? 0) > 0)
 })
 
+test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded prompt block and the born head's entry IS that block — no instruction text crosses the door", async () => {
+  // The paradigm: the boot image seeds the trajectory; an application
+  // gesture births a head whose prefix fills from BLOCKS already in
+  // the graph. A door carrying prompt prose of its own was a second
+  // text lane beside THE VALUE READER — drift, refused here.
+  const { records, machine, liveModel } = await rig([], [[text("hello"), end]])
+  const at0 = await records.snapshot()
+  const state = at0.head(main)!
+  const persona = msg({ role: "system", parts: [{ kind: "text", text: "You are the voice on a live line." }] })
+  const key = "prompts/persona.md"
+  const pair = machineStorePair(state.tip, "seed", { key, value: persona.id as string }, { block: persona.id }, { key, block: persona.id })
+  await records.commit({ blocks: [persona, pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
+
+  const born = await machine.ingressRun(main, {
+    value: key,
+    input: "greet the caller",
+    name: "keyed-line",
+    daemon: true,
+    config: { model: { provider: "live", model: "scripted-live" } },
+  })
+  await machine.quiesce()
+  const at = await records.snapshot()
+  const child = at.head(born.head)!
+  const fold = foldStoreView((id) => at.block(id), child.tip)
+  const entry = [...fold.values()].find((held) => (held.key as string) === "prefix/entry")
+  assert.equal(entry?.block, persona.id, "the standing key LINKED the seeded block — the entry is the block itself, never a re-mint")
+  assert.ok(JSON.stringify(liveModel.contexts[0]!.system).includes("You are the voice on a live line"), "the wire opened under the seeded instruction")
+})
+
+test("THE SAME ASK DIALS AGAIN: a minted run name climbs past spent names — one button pressed twice births two heads, never head_name_reused", async () => {
+  // Witnessed live: the minted name derived from the bare opening ask,
+  // so the FIRST dial claimed run/<hash> forever (§6.6) and every
+  // later dial of the same words answered head_name_reused — one call
+  // per machine lifetime.
+  const { machine } = await rig([], [
+    [text("hello"), end],
+    [text("hello again"), end],
+  ])
+  const ask = {
+    value: "You are the voice of this line.",
+    input: "the same opening ask",
+    daemon: true,
+    config: { model: { provider: "live", model: "scripted-live" } },
+  }
+  const first = await machine.ingressRun(main, ask)
+  const second = await machine.ingressRun(main, ask) // the spawner never moved — same base, same words
+  assert.notEqual(first.head, second.head, "each dial is a NEW head")
+  await machine.quiesce()
+})
+
 test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass instead of hanging it forever — no other wall covers the connect", async () => {
   const { LivePump } = await import("../../machine/live.ts")
   const { StreamRegister } = await import("../../machine/display/stream.ts")
@@ -349,4 +440,39 @@ test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass ins
     "the wall faults — the ladder retries visibly instead of an eternal silent hang",
   )
   assert.ok(Date.now() - t0 < 3000, "the wall is the pump's own bound")
+})
+
+test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — the timer never shoots a standing session", async () => {
+  // Witnessed live: a wall cleared only on abort kept ticking past the
+  // SUCCESSFUL dial and closed the session dead exactly dialMs in —
+  // every call died mid-greeting to the machine's own timer.
+  const { LivePump } = await import("../../machine/live.ts")
+  const { StreamRegister } = await import("../../machine/display/stream.ts")
+  const { MemoryRecords } = await import("../../adapters/storage/memory-records.ts")
+  const { MemoryBlobs } = await import("../../adapters/storage/memory-blobs.ts")
+  const records = new MemoryRecords(new MemoryBlobs())
+  const streams = new StreamRegister({ mint: () => "outlive-token" })
+  let closed = false
+  const model: Model = {
+    generate: () => (async function* () {})(),
+    live: async (_config, _context, signal) => {
+      signal.addEventListener("abort", () => {
+        closed = true
+      })
+      return {
+        rate: { input: 16000, output: 24000 },
+        input: () => undefined,
+        events: { [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => undefined) }) },
+        turn: () => (async function* () {})(),
+        close: () => {
+          closed = true
+        },
+      }
+    },
+  }
+  const pump = new LivePump({ records, model, streams, send: async () => undefined, dialMs: 40 })
+  await pump.ensure(headNameFrom("outlived"), { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null })
+  await new Promise((tick) => setTimeout(tick, 120)) // three walls past the dial
+  assert.equal(closed, false, "the wall cleared when the race settled — the session stands")
+  pump.stop()
 })

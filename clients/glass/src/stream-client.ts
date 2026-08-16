@@ -22,6 +22,10 @@
 export type StreamClientView = Readonly<{
   status: "connecting" | "live" | "closed"
   muted: boolean
+  /** The capture path carries — false when the microphone was denied
+   * or absent. NO CAPTURE IS A FACT, NOT AN ENDING: the wire still
+   * plays the head's output, and the shell states the dead mic. */
+  mic: boolean
   /** The head's output is sounding right now. */
   sounding: boolean
   /** When the media path started carrying (epoch ms) — null before. */
@@ -68,10 +72,11 @@ const floatOf = (pcm: Uint8Array): Float32Array => {
 export const attachStream = (url: string, onChange: (view: StreamClientView) => void): StreamClientHandle => {
   let status: StreamClientView["status"] = "connecting"
   let muted = false
+  let mic = false
   let sounding = false
   let since: number | null = null
   let cause: string | null = null
-  const view = (): StreamClientView => ({ status, muted, sounding, since, cause })
+  const view = (): StreamClientView => ({ status, muted, mic, sounding, since, cause })
   const tell = (): void => onChange(view())
 
   let ws: WebSocket | null = null
@@ -212,19 +217,28 @@ export const attachStream = (url: string, onChange: (view: StreamClientView) => 
     }
     if (msg.type === "ready") {
       outputRate = Number(msg.rate?.output) || 24000
+      const carrying = (): void => {
+        if (status !== "connecting") return
+        status = "live"
+        since = Date.now()
+        tell()
+      }
       void openCapture()
         .then((stream) => {
-          if (stream === null) return
-          pumpCapture(Number(msg.rate?.input) || 16000)
-          if (status === "connecting") {
-            // Live only when the media path carries — the pump feeds
-            // the socket from this breath on.
-            status = "live"
-            since = Date.now()
-            tell()
+          if (stream !== null) {
+            pumpCapture(Number(msg.rate?.input) || 16000)
+            mic = true
           }
+          carrying()
         })
-        .catch(() => ended("no-capture"))
+        .catch(() => {
+          // A denied microphone ends NOTHING: the path still carries
+          // the head's output; the mic fact stays false for the shell
+          // to state (an ending here once made the line unhangable —
+          // no joined state, no hang-up control, bytes to nobody).
+          mic = false
+          carrying()
+        })
       return
     }
     // Words never ride this wire: transcripts are blocks, and the

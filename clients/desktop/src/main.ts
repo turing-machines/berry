@@ -160,9 +160,23 @@ const createWindow = (): BrowserWindow => {
 }
 
 void app.whenReady().then(async () => {
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  // The attach panes' persistent partition follows the same law.
+  // Permissions stay denied by default, with ONE carved exception:
+  // the app window's OWN microphone — the glass's call assembly
+  // captures speech for a live head, and a deny-all here once left
+  // every desktop call mute and unhangable (the panel could neither
+  // carry audio nor reach its joined state). Media asks pass only
+  // from the app's own origin and only when they name audio alone.
+  const appOrigin = (url: string): boolean => url.startsWith("berry://app") || (DEV_APP_URL !== undefined && url.startsWith(DEV_APP_URL))
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    const media = details as Partial<Electron.MediaAccessPermissionRequest>
+    const audioOnly = (media.mediaTypes ?? ["audio"]).every((kind) => kind === "audio")
+    callback(permission === "media" && appOrigin(details.requestingUrl ?? "") && audioOnly)
+  })
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) => permission === "media" && appOrigin(requestingOrigin))
+  // The attach panes' persistent partition hosts FOREIGN content —
+  // the full deny stands, checks included.
   session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
 
   protocol.handle("berry", async (request) => {
     const target = resolveBundlePath(rendererRoot(), new URL(request.url).pathname)

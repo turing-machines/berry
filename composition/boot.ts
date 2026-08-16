@@ -16,7 +16,7 @@ import { Head } from "../machine/head.ts"
 import { machineStorePair } from "../machine/systools.ts"
 import { admitStoreWrite } from "../machine/admission.ts"
 import { StepView } from "../machine/step-view.ts"
-import type { SeedImage } from "./seed.ts"
+import { PROMPTS_NAMESPACE, type SeedImage } from "./seed.ts"
 
 const seedProvenance = machineProvenance("seed")
 
@@ -61,6 +61,12 @@ const seedEntries = (seed: SeedImage, at: RecordSnapshot): readonly SeedEntry[] 
   for (const instruction of seed.instructions) {
     const content = seedMessage(instruction.text)
     entries.push(admit(storeKeyFrom(`${PREFIX_NAMESPACE}${instruction.path}`), content.id as string, content))
+  }
+  // Standing prompts: ordinary free-key entries — one canonical block
+  // each, linked by digest; a door names the key, never the text.
+  for (const prompt of seed.prompts) {
+    const content = seedMessage(prompt.text)
+    entries.push(admit(storeKeyFrom(prompt.path), content.id as string, content))
   }
   for (const tool of seed.tools) {
     const content = seedMessage(tool.main)
@@ -164,7 +170,7 @@ export const boot = async (records: RecordStore, seed: SeedImage): Promise<void>
   const seeded = new Set<string>(entries.map((entry) => entry.key as string))
   for (const [key] of foldStoreView(reader, state.tip)) {
     const spelled = key as string
-    if (!spelled.startsWith(PREFIX_NAMESPACE) && !spelled.startsWith(TOOLS_NAMESPACE)) continue
+    if (!spelled.startsWith(PREFIX_NAMESPACE) && !spelled.startsWith(TOOLS_NAMESPACE) && !spelled.startsWith(PROMPTS_NAMESPACE)) continue
     if (seeded.has(spelled)) continue
     const latest = latestEntryFor(reader, state.tip, key)
     if (latest === undefined || latest.authoredBy !== MACHINE_KIND) continue
