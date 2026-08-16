@@ -514,7 +514,8 @@ test("\u00a77.5 THE SENDER RIDES THE DELIVERY: a send envelope projects transpar
   assert.equal(projected["from"], "run/line-1", "the sender is a provenance fact, stated in-band")
   // §7.5 THE ASKED ANSWER RETURNS: the projection teaches the
   // MECHANISM — how the answer travels — never begs for one.
-  assert.ok(String(projected["reply"]).includes("resting words are delivered back"), "a reply-awaiting ask states the return mechanism")
+  assert.ok(String(projected["reply"]).includes("write your answer and rest"), "the projection leads with the resting road — an eager model once read sys_send-first and hand-forwarded a memory-spelled digest")
+  assert.ok(String(projected["reply"]).includes("never a block id from memory"), "the digest temptation is convicted at the point of choice")
   const onewayEnvelope = put(
     Block.create({
       type: MESSAGE_TYPE,

@@ -176,7 +176,9 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
           ...(isJsonObject(projected) ? projected : { block: inner.block }),
           from: sender,
           ...(sendAwaitsReply(block.provenance)
-            ? { reply: `awaited — sys_send to ${sender} answers now; if you rest without one, your resting words are delivered back for you` }
+            ? {
+                reply: `awaited — write your answer and rest: it is delivered to ${sender} automatically. sys_send only to answer EARLY while you keep working, as literal text — never a block id from memory`,
+              }
             : {}),
         }
       }

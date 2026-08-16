@@ -11,7 +11,8 @@ import { fault } from "../core/fault.ts"
 
 /** §10.13: the one act that can change a failed pass — lands inside the
  * teaching input the ladder enqueues. */
-export const FAILED_PASS_ACT = "this window produced nothing that settles; change something — answer in words, make a lawful call, or close"
+export const FAILED_PASS_ACT =
+  "this window produced nothing that settles; do the WORK the standing input asks — answer it in words or make the calls that PERFORM it. Your window already shows the machine whole (the record, STORE, SPAWNED, PROCESSES); reading the machine's own HTTP door tells you nothing new and performs nothing"
 
 /**
  * §5.6/§7.1: the arrival note beside a landed closure — teaches the

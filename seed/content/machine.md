@@ -259,8 +259,13 @@ re-store the name to refresh. An interface that needs LIVE machine
 data is a PROGRAM's site: `sys_spawn` a server whose backend reads
 the doors server-side and publishes a live view (services.md has the
 recipe). A PROGRAM reads the read doors at the address its
-environment carries as `BERRY_URL`, never a guessed port — each door
-answering exactly this envelope:
+environment carries as `BERRY_URL`, never a guessed port. The doors
+are for PROGRAMS AND CLIENTS — never for you: your window already IS
+the machine's state (the record, STORE, SPAWNED, PROCESSES,
+ANNOUNCEMENTS all stand in it), so curling a door from bash re-reads
+what you are looking at and performs nothing (a live head once burned
+five passes curling /heads and /record instead of doing the asked
+work). Each door answers exactly this envelope:
 
 - `/heads` → `{"line", "heads": [{"name", "tip", "epoch", "status",
   "queued"}], "live"?}` — `line` is the record line's one identity,

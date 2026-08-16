@@ -395,7 +395,7 @@ const styles = StyleSheet.create({
   // The typographer's scene break (asterism): a hidden inter-head
   // delivery's turn boundary — quiet, centered, never a control.
   sceneBreak: { alignSelf: "center", paddingVertical: 10 },
-  sceneBreakText: { fontSize: 27, letterSpacing: 14, color: color.inkMuted, opacity: 0.7 },
+  sceneBreakText: { fontSize: 27, letterSpacing: 7, color: color.inkMuted, opacity: 0.7 },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
   inert: { pointerEvents: "none" },
   bubbleUser: {
