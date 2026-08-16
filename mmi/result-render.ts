@@ -3,7 +3,7 @@ import { isJsonObject } from "../core/json.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
 import { readBlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendSenderOf } from "../core/block.ts"
+import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendAwaitsReply, sendSenderOf } from "../core/block.ts"
 import { GRAPH_POINTER_PREFIX, isSystoolName, storeKeyFrom } from "../core/names.ts"
 import type { BlockReader } from "../core/store.ts"
 import { classifyKey, decodeToolDescriptor } from "../core/store.ts"
@@ -162,17 +162,22 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
     // §7.5 THE SENDER RIDES THE DELIVERY: a send envelope projects
     // TRANSPARENTLY — the inner message at full depth (a wrapping layer
     // once clipped a phoned-in request to its 64-char nature), plus the
-    // sender and the reply road, derived from provenance the payload
-    // cannot forge (§12.6).
+    // sender and its declared reply intent, derived from provenance the
+    // payload cannot forge (§12.6).
     const sender = sendSenderOf(block.provenance)
     if (sender !== undefined && message.role !== "tool_call" && message.role !== "tool_result") {
       const inner = message.parts.find((part) => part.kind === "block")
       if (inner !== undefined && inner.kind === "block") {
         const projected = projectReference(read, inner.block)
+        // §7.5 THE ASKED ANSWER RETURNS: the statement teaches the
+        // MECHANISM, never begs — a reply-awaiting ask says how the
+        // answer travels; a one-way send states only its sender.
         return {
           ...(isJsonObject(projected) ? projected : { block: inner.block }),
           from: sender,
-          reply: { tool: "sys_send", to: sender },
+          ...(sendAwaitsReply(block.provenance)
+            ? { reply: `awaited — sys_send to ${sender} answers now; if you rest without one, your resting words are delivered back for you` }
+            : {}),
         }
       }
     }

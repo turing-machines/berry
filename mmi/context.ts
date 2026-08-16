@@ -67,12 +67,6 @@ export type BriefGauges = Readonly<{
    * (store → run → restore) follows from what the model already
    * knows. Unwired states nothing. */
   live?: Readonly<{ provider: string; model: string }> | undefined
-  /** §10.9 THE OWED ANSWER STANDS, at the decision point: the spawned
-   * heads whose send is the latest word between you — the SPAWNED
-   * region alone was ignored by a live model three passes deep (it
-   * built the site, told its own chat, and the caller heard nothing);
-   * the brief's tail is the last thing the sampler reads. */
-  owed?: readonly string[] | undefined
 }>
 
 /** §10.14/§21: early enough to compact deliberately before the hard
@@ -110,10 +104,6 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     question === "input"
       ? "This pass answers the input that just landed above."
       : "This pass reads the results of your own calls returning above."
-  const owed =
-    gauges.owed === undefined || gauges.owed.length === 0
-      ? ""
-      : ` ANSWER OWED to ${gauges.owed.join(", ")}: that head reads ONLY sys_send — your words here never reach it; settle this turn with the sys_send answer, not with chat.`
   return (
     clock +
     spend +
@@ -123,8 +113,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     live +
     answering +
     " Calls keep the work alive; words without a call put this head to sleep, " +
-    "so an announced intention performs nothing." +
-    owed
+    "so an announced intention performs nothing."
   )
 }
 
@@ -226,9 +215,8 @@ export const projectPrefix = async (view: StoreView, sources: PrefixSources): Pr
 export type StoreListing = Readonly<{ key: string; nature: JsonValue }>
 
 /** §10.9: one line of the SPAWNED region — a live spawned head and the
- * lifecycle its standing note declares. `awaits` is THE OWED ANSWER
- * STANDS: its send is the latest word between you and this head. */
-export type SpawnedHead = Readonly<{ head: string; daemon: boolean; awaits?: true }>
+ * lifecycle its standing note declares. */
+export type SpawnedHead = Readonly<{ head: string; daemon: boolean }>
 
 /** §12.13: one structural attach offer a client announced — opaque
  * strings end to end: the machine matches `offer` by equality at the
@@ -351,17 +339,7 @@ export const composeContext = (inputs: ContextInputs): ModelContext => {
     system.push({ kind: "text", text: `PROCESSES\n${region}\nsys_stdin feeds one, sys_stop ends one; a port a LIVE server holds stays held until you stop it.` })
   }
   if (inputs.spawned !== undefined && inputs.spawned.length > 0) {
-    // §10.9 THE OWED ANSWER STANDS: a head deep in tool passes forgot
-    // whom it owed a reply the moment the delivery's reply road left
-    // the recent window — the debt is derived and stated here every
-    // pass, and leaves by construction once answered or once the head
-    // closes.
-    const region = inputs.spawned
-      .map(
-        (s) =>
-          `${s.head} — LIVE${s.daemon ? " (daemon)" : ""}${s.awaits === true ? " — ANSWER OWED: its send is the latest word between you; your own chat never reaches it, sys_send does" : ""}`,
-      )
-      .join("\n")
+    const region = inputs.spawned.map((s) => `${s.head} — LIVE${s.daemon ? " (daemon)" : ""}`).join("\n")
     system.push({ kind: "text", text: `SPAWNED\n${region}\nsys_send feeds one, sys_close ends one; a closing head delivers its last word here on its own.` })
   }
   if (inputs.announcements.length > 0) {

@@ -42,7 +42,7 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
-import { calleeNameFor, closureDelivery, spawnNoteOf } from "./unfinished.ts"
+import { calleeNameFor, closureDelivery, restingAnswers, spawnNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import type { LivePump } from "./live.ts"
@@ -165,6 +165,9 @@ type DispatchContext = Readonly<{
   userTools: ReadonlyMap<string, Extract<ToolEntry, { kind: "user" }>>
   store: () => ReturnType<typeof foldStoreView>
   signal: AbortSignal
+  /** §7.5: the pass's own debt derivation — a sys_send to an owed
+   * asker IS the answer and defaults one-way. */
+  owed: ReadonlySet<string>
   observe?: StepObserver
 }>
 
@@ -260,9 +263,19 @@ export class Step {
     // moment the stream ends, before any commit can fail or fence-lose.
     if (pass.usage !== null) this.parts.meter?.record(config.model, pass.usage)
 
-    // §10.12: a quiescent pass without an assistant block is a fault;
-    // nothing empty reaches the record (§16.3).
-    if (pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0) {
+    // §10.12 refined — THE SILENT SETTLEMENT: an empty answer to
+    // DELIVERED input is the fault it always was (the delivery never
+    // landed); an empty answer to your OWN results is the model
+    // lawfully closing its run, and the silence LANDS as an empty
+    // assistant block — the record's own fact, so recovery reads a
+    // finished run (a runtime-only rest was re-run forever: the §16.5
+    // walk saw trailing results and re-owed the continuation every
+    // loop, and a restart would have done the same). One head, any
+    // modality — the verdict is the pass's shape, never the model's
+    // kind: a live vendor that said everything before its call owes
+    // no generation for the toolResponse.
+    const silentRest = pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0 && prefix.length === 0
+    if (pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0 && !silentRest) {
       return { kind: "empty", fault: { code: "model_empty_pass", detail: { head: headName } } }
     }
 
@@ -301,7 +314,7 @@ export class Step {
       return taken
     }
 
-    if (pass.text.length > 0 || descriptors.length > 0) {
+    if (pass.text.length > 0 || descriptors.length > 0 || silentRest) {
       const parts = [
         ...(pass.text.length > 0 ? [{ kind: "text", text: pass.text }] : []),
         ...descriptors.map((d) => ({ kind: "block", block: d.id })),
@@ -509,23 +522,41 @@ export class Step {
     // three live lines ended with a finished report asleep in an open
     // head and a spawner waiting on nothing before this law.
     const reader2 = (id: BlockId) => view.block(id)
-    const spawn = calls.length === 0 && assistant !== undefined ? spawnNoteOf(reader2, composed.store) : undefined
+    const restingWords = calls.length === 0 ? assistant : undefined
+    const spawn = restingWords !== undefined ? spawnNoteOf(reader2, composed.store) : undefined
     const ending = spawn !== undefined && !spawn.daemon
-    let delivery = ending ? closureDelivery(reader2, (n) => snapshot.head(n), headName, chainTip, composed.store) : undefined
+    // §6.7 + §7.5: the settlement's TAIL — the closure's last word to
+    // the spawner, and THE ASKED ANSWER RETURNS: the resting words to
+    // every awaiting asker. Both derive from the same rest, ride the
+    // one atomic commit, and recompose together on a foreign fence.
+    const restTip = chainTip
+    const tail = (heads: (n: typeof headName) => HeadState | undefined) => ({
+      delivery: ending ? closureDelivery(reader2, heads, headName, restTip, composed.store) : undefined,
+      answers:
+        // Silence pays no debts — an empty answer is never relayed to
+        // an asker; the debt stands until words exist.
+        restingWords === undefined || silentRest
+          ? undefined
+          : restingAnswers(heads, headName, restingWords.id, restTip, composed.owed, ending ? (spawn?.spawner as string | undefined) : undefined),
+    })
+    let { delivery, answers } = tail((n) => snapshot.head(n))
+    if (answers !== undefined) chainTip = answers.tip
 
     // The settlement commit: one atomic act appends the prepared blocks,
     // dequeues the captured prefix and advances the Head (§16.1, §16.6)
-    // — closing it on the one-shot ending, the delivery riding along. A
-    // lost OWN fence stops silently; a lost FOREIGN fence is the
-    // spawner moving under the delivery — recomposed from a fresh read,
-    // bounded, exactly as dispatch recomposes its foreign closes.
+    // — closing it on the one-shot ending, the delivery and the resting
+    // answers riding along. A lost OWN fence stops silently; a lost
+    // FOREIGN fence is a receiver moving under its enqueue — recomposed
+    // from a fresh read, bounded, exactly as dispatch recomposes its
+    // foreign closes. The tail blocks are content-addressed, so a
+    // recomposition never moves the tip it already claimed.
     const log = this.parts.log ?? SILENT
     const passBlocks = [...descriptors, ...deliveries, ...(assistant === undefined ? [] : [assistant]), ...minted, ...calls.map((c) => c.block)]
     for (let attempt = 0; ; attempt++) {
       try {
         await records.commit({
-          blocks: [...passBlocks, ...(delivery?.blocks ?? [])],
-          headChanges: [new Head(state).advance(chainTip, prefix.length, [], ending), ...(delivery?.changes ?? [])],
+          blocks: [...passBlocks, ...(delivery?.blocks ?? []), ...(answers?.blocks ?? [])],
+          headChanges: [new Head(state).advance(chainTip, prefix.length, [], ending), ...(delivery?.changes ?? []), ...(answers?.changes ?? [])],
         })
         break
       } catch (error) {
@@ -536,11 +567,12 @@ export class Step {
           return { kind: "fence-lost" } // §16.2: a lost own fence stops silently
         }
         const at = await records.snapshot()
-        delivery = closureDelivery(reader2, (n) => at.head(n), headName, chainTip, composed.store)
+        ;({ delivery, answers } = tail((n) => at.head(n)))
+        chainTip = answers?.tip ?? restTip // a receiver that closed shrinks the tail — the tip follows it
       }
     }
-    for (const change of delivery?.changes ?? []) {
-      if (change.name !== headName) this.parts.wake?.(change.name) // §7.5: the delivered spawner becomes runnable
+    for (const change of [...(delivery?.changes ?? []), ...(answers?.changes ?? [])]) {
+      if (change.name !== headName) this.parts.wake?.(change.name) // §7.5: the delivered head becomes runnable
     }
     // §18.5: the record speaks here and nothing between re-derives it.
     // `inputs` counts the queued inputs this pass consumed — a field
@@ -620,7 +652,7 @@ export class Step {
             const fixed: DispatchedCall = { payload, extraBlocks: [], otherHeads: [], closeSelf: false, recompose: async () => fixed }
             return Promise.resolve(fixed)
           }
-          return this.dispatchCall({ call, admitted, view, headName, userTools, store: liveStore, signal, ...(observe === undefined ? {} : { observe }) })
+          return this.dispatchCall({ call, admitted, view, headName, userTools, store: liveStore, signal, owed: composed.owed, ...(observe === undefined ? {} : { observe }) })
         }),
       )
       for (const [offset, first] of dispatchedBatch.entries()) {
@@ -890,6 +922,7 @@ export class Step {
         store: ctx.store,
         signal: ctx.signal,
         hasActiveProcess: (h) => this.parts.manager?.hasActiveFor(h) ?? false,
+        owed: ctx.owed,
       })
       // §14.9/§15.1: the success field comes from the tool's contract
       // inside settledPayload — a handler answering another field is

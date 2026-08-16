@@ -82,12 +82,13 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_SEND,
     description:
-      "Send to another head. The receiver sees your head name and the reply road (sys_send back to you) — when a delivery you receive states `from`, answer THAT head with sys_send, never your own chat.",
+      "Send to another head. The receiver sees your head name. The ROLE decides the default: a send to a head whose ask you have not yet answered IS your answer and goes one-way; any other send is an ask — an answer returns (the receiver's sys_send back, or its resting words delivered to you automatically, like a function's return value). Set reply explicitly to override either way. value is usually literal text; a graph:sha256 pointer forwards an EXISTING block whose id you copied from the record — never one spelled from memory. To answer an ask with your own words, writing them and resting is enough.",
     input: {
       type: "object",
       properties: {
         to: { type: "string", description: "target head name" },
         value: { description: `the delivery — ${VALUE_DESCRIPTION}` },
+        reply: { type: "boolean", description: "override the role default: true awaits an answer even on an answer (a counter-question); false sends one-way even on an ask" },
       },
       required: ["to", "value"],
     },

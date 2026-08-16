@@ -455,6 +455,21 @@ test("§17 Priors 3/4 an unknown digest one character from a known block names i
   assert.equal((detail["nearest"] as { block?: string })["block"], root.id)
 })
 
+test("§17 Priors a digest FAR from every known block is a memory-spelled invention — the refusal teaches the two real roads", () => {
+  // Witnessed live: main invented a digest to forward its own words,
+  // curl-hunted the graph on the bare refusal, and sent a caller the
+  // WRONG block — its typo apology instead of its finished report.
+  const { view } = rig()
+  const invented = `sha256:${"f3b8a7c92d3e4a7b".repeat(4)}` as BlockId
+  const refusal = refused(admitSystoolCall(view, sys("sys_load"), { key: invented }))
+  assert.equal(refusal.fault.code, "block_unknown")
+  const detail = refusal.fault.detail
+  assert.ok(isJsonObject(detail) && detail["nearest"] === undefined, "a far miss names no nearest — it is no typo")
+  const mend = String((detail as { mend?: string })["mend"] ?? "")
+  assert.ok(mend.includes("never spelled from memory"), "the mend convicts the invention")
+  assert.ok(mend.includes("write the words and rest"), "the mend teaches the resting road for own words")
+})
+
 test("§14.5/§17 a pinned FILE holding one JSON object IS the descriptor — write_file's 'store it' promise holds at the door", () => {
   // The witness: a live model wrote tools/pw-mcp.json, pinned it, and
   // named the pin as the store value — write_file's own ack teaches

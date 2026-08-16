@@ -317,46 +317,24 @@ test("docs/LIVE.md: the brief states the admitted streaming model — invisible 
   assert.ok(!composeBrief("input", {}).includes("Live model"), "an unwired gauge states nothing")
 })
 
-test("§10.9 THE OWED ANSWER STANDS: the debt derives from the window — asked, answered, asked again — and states itself on the spawner's SPAWNED line only", () => {
+test("§7.5 THE ASKED ANSWER RETURNS — the debt derivation: only a reply-awaiting envelope owes; answered clears; a one-way send and a machine relay never owe", () => {
   const table = new Map<string, Block>()
   const keep = (block: Block): Block => (table.set(block.id, block), block)
   const read = (id: BlockId) => table.get(id)
   const machineProv = { kind: "machine", data: { op: "delivery" } }
   const sent = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "assistant", parts: [{ kind: "text", text: "open youtube" }] }, provenance: { kind: "model", data: null }, parents: [] }))
-  const envelope = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: sent.id }] }, provenance: sendProvenance("run/line-1"), parents: [sent.id] }))
-  const delivery = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: envelope.id }] }, provenance: machineProv, parents: [envelope.id] }))
+  const asking = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: sent.id }] }, provenance: sendProvenance("run/line-1", true), parents: [sent.id] }))
+  const oneway = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: sent.id }] }, provenance: sendProvenance("run/line-1", false), parents: [sent.id] }))
+  const wrap = (envelope: Block): Block => keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: envelope.id }] }, provenance: machineProv, parents: [envelope.id] }))
+  const ask = wrap(asking)
+  const note = wrap(oneway)
   const answer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "done" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
-  const strayAnswer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "workers/other", value: "x" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
-  const refusedAnswer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "d" }, targets: null, fault: { code: "x" } }, provenance: { kind: "model", data: null }, parents: [] }))
+  const refused = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "d" }, targets: null, fault: { code: "x" } }, provenance: { kind: "model", data: null }, parents: [] }))
 
-  assert.deepEqual([...unansweredSendersOf(read, [delivery], "main")], ["run/line-1"], "an ask stands owed")
-  assert.deepEqual([...unansweredSendersOf(read, [delivery, answer], "main")], [], "a sys_send back settles the debt")
-  assert.deepEqual([...unansweredSendersOf(read, [delivery, strayAnswer], "main")], ["run/line-1"], "a send to a different head settles nothing")
-  assert.deepEqual([...unansweredSendersOf(read, [delivery, refusedAnswer], "main")], ["run/line-1"], "an inadmissible send settles nothing")
-  assert.deepEqual([...unansweredSendersOf(read, [delivery, answer, delivery], "main")], ["run/line-1"], "a fresh ask after the answer stands owed again — chain order decides")
-  assert.deepEqual([...unansweredSendersOf(read, [delivery], "run/line-1")], [], "a head never owes itself")
-
-  // the region: the debt rides the child's OWN line, spawner-side only
-  const context = composeContext({
-    prefix: [],
-    announcements: [],
-    spawned: [{ head: "run/line-1", daemon: true, awaits: true }],
-    window: [],
-    brief: composeBrief("input", {}),
-    tools: [],
-    carry: null,
-  })
-  const region = context.system.map((p) => (p.kind === "text" ? p.text : "")).join("\n")
-  assert.ok(region.includes("ANSWER OWED"), "the debt is stated where the model looks")
-  assert.ok(region.includes("sys_send does"), "the statement carries the road, not a bare flag")
-
-  // AND at the decision point: the brief's LAST words carry the debt —
-  // the SPAWNED region alone was ignored by a live model three passes
-  // deep (it built the site, told its own chat, the caller heard
-  // nothing). An empty debt says nothing.
-  const brief = composeBrief("results", { owed: ["run/line-1"] })
-  assert.ok(brief.endsWith("not with chat."), "the debt is the tail — the last thing the sampler reads")
-  assert.ok(brief.includes("ANSWER OWED to run/line-1"), "the debtor is named")
-  assert.ok(!composeBrief("results", {}).includes("ANSWER OWED"), "no debt, no line")
-  assert.ok(!composeBrief("results", { owed: [] }).includes("ANSWER OWED"), "an empty list says nothing")
+  assert.deepEqual([...unansweredSendersOf(read, [ask], "main")], ["run/line-1"], "a reply-awaiting ask stands owed")
+  assert.deepEqual([...unansweredSendersOf(read, [note], "main")], [], "a one-way send (and so every machine relay) owes nothing — answer loops are unrepresentable")
+  assert.deepEqual([...unansweredSendersOf(read, [ask, answer], "main")], [], "a sys_send back settles the debt")
+  assert.deepEqual([...unansweredSendersOf(read, [ask, refused], "main")], ["run/line-1"], "an inadmissible send settles nothing")
+  assert.deepEqual([...unansweredSendersOf(read, [ask, answer, ask], "main")], ["run/line-1"], "a fresh ask after the answer stands owed again — chain order decides")
+  assert.deepEqual([...unansweredSendersOf(read, [ask], "run/line-1")], [], "a head never owes itself")
 })

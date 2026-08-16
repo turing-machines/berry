@@ -50,11 +50,14 @@ export type FeedItem =
       parts: readonly BubblePart[]
       attachments?: readonly AttachmentView[]
       pending?: true
-      /** §7.5: the sending head of a sys_send delivery — derived from
-       * the envelope's machine provenance, so the row states whom to
-       * thank (and whom the head will answer). */
-      from?: string
     }>
+  /** §7.5 in the chat reading: an inter-head delivery is PLUMBING —
+   * the receiving head's own words carry what matters (the voice
+   * speaks the answer, the worker restates the ask), so the delivery
+   * itself hides and leaves the typographer's scene break where the
+   * turn boundary stood: two adjacent same-voice bubbles never read
+   * as one breath. */
+  | Readonly<{ kind: "break"; id: string }>
   /** `preview` is the collapsed face — one compact line built by value,
    * never a raw slice through the middle of a JSON token; `body` is the
    * full record, one tap away. */
@@ -228,20 +231,11 @@ const sendSenderOf = (target: BlockView): string | undefined => {
  * process record reports, everything else shows its structured view. */
 const landedItem = (id: string, target: BlockView, referenced: RecordPage["referenced"]): FeedItem => {
   if (target.type === BLOCK_MESSAGE) {
-    // §7.5: a send envelope renders transparently as the inner message
-    // with the sender named — the same transparency projection gives
-    // the model; a wrapping card once dressed a phoned-in request as
-    // an anonymous "user" JSON row.
-    const sender = sendSenderOf(target)
-    if (sender !== undefined) {
-      const inner = blockPartOf(target.payload)
-      const innerTarget = inner === undefined ? undefined : referenced[inner]
-      if (innerTarget !== undefined) {
-        const item = landedItem(id, innerTarget, referenced)
-        return item.kind === "bubble" ? { ...item, side: "user", from: sender } : item
-      }
-      return textCard(id, `sent from ${sender}`, inner ?? "", "info")
-    }
+    // §7.5 in the chat reading: an inter-head delivery hides — the
+    // head's own following words carry the content — and leaves a
+    // scene break at the turn boundary (a from-bubble once restated
+    // every relayed answer right above the voice's own retelling).
+    if (sendSenderOf(target) !== undefined) return { kind: "break", id }
     const role = roleOf(target)
     const text = textOf(target.payload)
     const value = jsonPartOf(target.payload)
@@ -633,7 +627,25 @@ export const buildFeed = (page: RecordPage, busy = false): readonly FeedItem[] =
     else items.push(item)
   }
 
-  return coalesceArtifacts(items)
+  return coalesceArtifacts(collapseBreaks(items))
+}
+
+/** The typographer's rule for scene breaks: one between two standing
+ * neighbours, never at an edge, never doubled — a break marks a hidden
+ * turn boundary, and an empty scene needs no marking. */
+export const collapseBreaks = (items: readonly FeedItem[]): readonly FeedItem[] => {
+  const kept: FeedItem[] = []
+  for (const item of items) {
+    if (item.kind !== "break") {
+      kept.push(item)
+      continue
+    }
+    const prior = kept[kept.length - 1]
+    if (prior === undefined || prior.kind === "break") continue
+    kept.push(item)
+  }
+  while (kept.length > 0 && kept[kept.length - 1]?.kind === "break") kept.pop()
+  return kept
 }
 
 /** §12.4: consecutive evidence coalesces — a batch of results each

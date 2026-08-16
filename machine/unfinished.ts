@@ -4,7 +4,7 @@ import type { Fault } from "../core/fault.ts"
 import { asFault, fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { BLOB_TYPE, Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import { BLOB_TYPE, Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
@@ -228,6 +228,71 @@ export const terminalChain = (
  * value: the link is standing data, the return value is the
  * trajectory's own last block.
  */
+/** §7.5 THE ASKED ANSWER RETURNS: a head resting (a settled call-free
+ * pass) while a reply-awaiting ask stands unanswered has its resting
+ * words DELIVERED for it — the machine appends an honest
+ * machine-provenance sys_send pair to the chain (the ONE FOOTPRINT
+ * shape: the act is visible, the debt derivation sees the call and
+ * clears) and enqueues the envelope, zero copies (the envelope links
+ * the words the head already wrote). The relay itself never awaits a
+ * reply, so answer loops are unrepresentable. Like the closure's last
+ * word (§6.7), the return value travels on its own: a live model in a
+ * refusal monologue ignored four projected hints and a caller heard
+ * nothing — obedience is no longer load-bearing. */
+export const restingAnswers = (
+  heads: HeadReader,
+  ownHead: HeadName,
+  /** The resting words — the pass's own assistant block. */
+  answer: BlockId,
+  /** The chain tip the pairs extend (the assistant block). */
+  tip: BlockId,
+  owed: ReadonlySet<string>,
+  /** The spawner a one-shot ending already serves through the closure
+   * delivery — the same words must not arrive twice. */
+  skip?: string,
+): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[]; tip: BlockId; targets: readonly HeadName[] }> | undefined => {
+  const blocks: Block[] = []
+  const changes: HeadChange[] = []
+  const targets: HeadName[] = []
+  let chain = tip
+  for (const asker of [...owed].sort()) {
+    if (asker === (ownHead as string) || asker === skip) continue
+    let name: HeadName
+    try {
+      name = headNameFrom(asker)
+    } catch {
+      continue
+    }
+    const target = heads(name)
+    if (target === undefined || target.status !== "open") continue // a hung-up asker is owed nothing
+    const envelope = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "block", block: answer }] },
+      provenance: sendProvenance(ownHead as string, false),
+      parents: [answer],
+    })
+    const call = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_call", tool: "sys_send", input: { to: asker, value: `graph:${answer}`, reply: false }, targets: { block: answer } },
+      provenance: machineProvenance(RESTING_ANSWER_OP),
+      parents: [chain],
+    })
+    const result = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_result", call: call.id, status: "ok", enqueued: { head: asker, block: answer } },
+      provenance: machineProvenance(RESTING_ANSWER_OP),
+      parents: [call.id],
+    })
+    blocks.push(envelope, call, result)
+    changes.push(new Head(target).enqueue([envelope.id]))
+    targets.push(name)
+    chain = result.id
+  }
+  return blocks.length === 0 ? undefined : { blocks, changes, tip: chain, targets }
+}
+
+export const RESTING_ANSWER_OP = "resting-answer"
+
 export const closureDelivery = (
   read: BlockReader,
   heads: HeadReader,

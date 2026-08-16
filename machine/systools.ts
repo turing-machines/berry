@@ -42,6 +42,10 @@ export type HandlerContext = Readonly<{
   /** §6.7: a Head owning an active persistent ProcessSession cannot
    * close — the ephemeral registry answers here (§20). */
   hasActiveProcess: (head: HeadName) => boolean
+  /** §7.5 THE ASKED ANSWER RETURNS: the heads whose reply-awaiting ask
+   * this head has not yet answered (the pass's own derivation) — a
+   * sys_send to one of them IS the answer and defaults one-way. */
+  owed: ReadonlySet<string>
 }>
 
 export type HandlerOutcome =
@@ -338,19 +342,30 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
   /** §7.5: a successful send commits its source result and the target
    * enqueue atomically; an idle target becomes runnable. THE SENDER
    * RIDES THE DELIVERY: what enqueues is a machine-minted envelope
-   * wearing the sending head in provenance — projection renders it
-   * transparently plus the reply road (sys_send back), so the receiver
-   * always knows whom to answer. The sent block's nature derives at
-   * projection (§15.9, §17.6). */
-  [SYS_SEND]: async ({ message, ownHead, records }) => {
+   * wearing the sending head and its declared reply intent in
+   * provenance. reply defaults TRUE (§7.5 THE ASKED ANSWER RETURNS):
+   * the receiver answers with its own sys_send, or the machine
+   * delivers its resting words back — a forgotten opt-out costs one
+   * harmless echo where a forgotten opt-in once cost a caller total
+   * silence. The sent block's nature derives at projection (§15.9). */
+  [SYS_SEND]: async ({ message, ownHead, records, owed }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
     const block = requirePin(message.targets, "block")
+    // §7.5 the ROLE decides the default: a send to a head whose ask
+    // stands unanswered IS the answer — one-way, or a polite echo
+    // chain nobody planned wakes the sender one more time (witnessed
+    // live: an answer's default return slot cost a thank-you pass).
+    // Any other send is an ask — an answer returns. The spelled
+    // boolean reads (§17 Priors 2) and an explicit reply always wins:
+    // reply true on an answer is a lawful counter-question.
+    const answering = owed.has(to as string)
+    const reply = input["reply"] === true || input["reply"] === "true" ? true : input["reply"] === false || input["reply"] === "false" ? false : !answering
     const target = await freshHead(records, to)
     const envelope = BlockClass.create({
       type: MESSAGE_TYPE,
       payload: { role: "user", parts: [{ kind: "block", block }] },
-      provenance: sendProvenance(ownHead as string),
+      provenance: sendProvenance(ownHead as string, reply),
       parents: [block],
     })
     const enqueue = new Head(target).enqueue([envelope.id])

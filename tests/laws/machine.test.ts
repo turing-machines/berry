@@ -198,6 +198,26 @@ test("§10.13 an empty pass costs one silent rung; the second over the same wind
   assert.ok(landed.some((p) => isTeaching(p, "model_empty_pass"))) // the failure became ordinary input
 })
 
+test("§10.12 SILENCE ANSWERS RESULTS: an empty continuation pass rests the run — no rung, no teaching, no stalled pill; one head, any modality", async () => {
+  // Witnessed live: a voice vendor said everything BEFORE its call,
+  // owed no generation for the toolResponse, and the unbounded wait
+  // spun "generating" forever. The verdict is the pass's SHAPE — an
+  // empty answer to your own results is rest; to delivered input, a
+  // fault (the next witness still climbs).
+  const { machine, sleeps, sendUser, landedInputs } = await rig([
+    { events: [text("noting"), call(0, "sys_store", { key: "notes/x", value: "v" }), end] },
+    { events: [end] }, // the continuation answers with lawful silence
+  ])
+  await sendUser("hello")
+  await machine.quiesce()
+  assert.deepEqual(sleeps, [], "silence over results climbs no rung")
+  const landed = await landedInputs()
+  assert.ok(!landed.some((p) => isTeaching(p, "model_empty_pass")), "no teaching lands — the run simply rests")
+  const register = machine.observation.activityOf(main)
+  assert.equal(register.busy, false, "the register clears — no eternal spinner")
+  assert.equal(register.fault, null, "rest is not a fault")
+})
+
 test("§10.13 wire faults retry silently with a doubling delay and never land as input", async () => {
   const { machine, sleeps, sendUser, landedInputs } = await rig([
     { error: "connection reset" },

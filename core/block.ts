@@ -49,17 +49,25 @@ export const machineProvenance = (op: string): Provenance => ({ kind: MACHINE_KI
  * minted envelope — one block part (the sent message) with the sending
  * head in provenance, the fact of the ACT no payload can forge
  * (§12.6). Projection renders the envelope transparently (the inner
- * message at full depth) plus the reply road; without it a receiver
- * answered a phoned-in request into its own chat and the caller on the
- * line never heard back. */
+ * message at full depth); without it a receiver answered a phoned-in
+ * request into its own chat and the caller on the line never heard
+ * back. `reply` is the sender's DECLARED intent — the one party who
+ * knows whether an answer is awaited says so at the call; a machine
+ * relay never awaits one, so answer loops are unrepresentable. */
 export const SEND_OP = "send"
-export const sendProvenance = (from: string): Provenance => ({ kind: MACHINE_KIND, data: { op: SEND_OP, from } })
+export const sendProvenance = (from: string, reply: boolean): Provenance => ({ kind: MACHINE_KIND, data: { op: SEND_OP, from, ...(reply ? { reply: true } : {}) } })
 /** The one recognizer — the sender of a send envelope, or undefined
  * for every other block. Reads provenance only: content never claims. */
 export const sendSenderOf = (provenance: Provenance): string | undefined =>
   provenance.kind === MACHINE_KIND && isJsonObject(provenance.data) && provenance.data["op"] === SEND_OP && typeof provenance.data["from"] === "string"
     ? provenance.data["from"]
     : undefined
+/** Whether the envelope's sender awaits an answer (§7.5 THE ASKED
+ * ANSWER RETURNS): true opens exactly one return slot — the receiver
+ * answers with its own sys_send, or its resting words are delivered
+ * back for it. */
+export const sendAwaitsReply = (provenance: Provenance): boolean =>
+  provenance.kind === MACHINE_KIND && isJsonObject(provenance.data) && provenance.data["op"] === SEND_OP && provenance.data["reply"] === true
 export const modelProvenance: Provenance = { kind: MODEL_KIND, data: null }
 export const processProvenance: Provenance = { kind: PROCESS_KIND, data: null }
 export const adapterProvenance = (data: JsonValue): Provenance => ({ kind: ADAPTER_KIND, data })

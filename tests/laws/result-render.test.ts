@@ -505,14 +505,26 @@ test("\u00a77.5 THE SENDER RIDES THE DELIVERY: a send envelope projects transpar
     Block.create({
       type: MESSAGE_TYPE,
       payload: { role: "user", parts: [{ kind: "block", block: sent.id }] },
-      provenance: sendProvenance("run/line-1"),
+      provenance: sendProvenance("run/line-1", true),
       parents: [sent.id],
     }),
   )
   const projected = projectReference(read, envelope.id)
   assert.ok(isJsonObject(projected))
   assert.equal(projected["from"], "run/line-1", "the sender is a provenance fact, stated in-band")
-  assert.deepEqual(projected["reply"], { tool: "sys_send", to: "run/line-1" }, "the reply road is taught where the request arrives")
+  // §7.5 THE ASKED ANSWER RETURNS: the projection teaches the
+  // MECHANISM — how the answer travels — never begs for one.
+  assert.ok(String(projected["reply"]).includes("resting words are delivered back"), "a reply-awaiting ask states the return mechanism")
+  const onewayEnvelope = put(
+    Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "block", block: sent.id }] },
+      provenance: sendProvenance("run/line-1", false),
+      parents: [sent.id],
+    }),
+  )
+  const onewayProjected = projectReference(read, onewayEnvelope.id)
+  assert.ok(isJsonObject(onewayProjected) && onewayProjected["reply"] === undefined, "a one-way send states only its sender")
   const parts = projected["parts"]
   assert.ok(Array.isArray(parts))
   const words = parts.find((p) => isJsonObject(p) && p["kind"] === "text") as { text?: string }

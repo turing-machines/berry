@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendSenderOf } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendAwaitsReply, sendProvenance, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
@@ -248,6 +248,7 @@ test("§7.5 sys_send commits the source result and the target enqueue atomically
   // block part inside. A bare block once left the receiver answering a
   // phoned-in request into its own chat.
   assert.equal(sendSenderOf(delivered.provenance), "main")
+  assert.equal(sendAwaitsReply(delivered.provenance), true, "a fresh send is an ASK — the role default opens the return slot")
   const wrap = decodeMessage(delivered.payload)
   assert.ok(wrap.role === "user" && wrap.parts[0]?.kind === "block")
   const inner = at.block(wrap.parts[0].block)
@@ -272,6 +273,69 @@ test("§7.1/§6.7 a send to a CLOSED line refuses teaching the one lawful ending
   assert.equal(last.targets, null, "a send to a closed line never admits")
   assert.equal(last.fault?.code, "head_closed")
   assert.ok(String(last.fault?.detail?.mend ?? "").includes("own words"), "the mend states the lawful ending")
+})
+
+test("§7.5 THE ASKED ANSWER RETURNS: a head resting on an unanswered ask has its words delivered for it — an honest machine pair on the chain, the relay never awaits a reply", async () => {
+  const { records, step, state, enqueueUser, trajectory } = await rig([text("here is the answer"), end])
+  const peerRoot = msg({ role: "user", parts: [] })
+  await records.commit({ blocks: [peerRoot], headChanges: [Head.create(headNameFrom("peer"), peerRoot.id)] })
+  // The ask arrives as the machine would enqueue it: the peer's words
+  // inside a reply-awaiting envelope.
+  const asked = msg({ role: "assistant", parts: [{ kind: "text", text: "please answer me" }] })
+  const envelope = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: asked.id }] }, provenance: sendProvenance("peer", true), parents: [asked.id] })
+  const mainState = await state()
+  await records.commit({ blocks: [asked, envelope], headChanges: [new Head(mainState).enqueue([envelope.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  const peer = await state(headNameFrom("peer"))
+  assert.equal(peer.inputQueue.length, 1, "the resting words were delivered")
+  const at = await records.snapshot()
+  const relay = at.block(peer.inputQueue[0]!)
+  assert.ok(relay !== undefined)
+  assert.equal(sendSenderOf(relay.provenance), "main", "the relay wears the resting head as sender")
+  assert.equal(sendAwaitsReply(relay.provenance), false, "a relay never awaits a reply — answer loops are unrepresentable")
+  const wrapped = decodeMessage(relay.payload)
+  assert.ok(wrapped.role === "user" && wrapped.parts[0]?.kind === "block")
+  const words = at.block(wrapped.parts[0].block)
+  assert.ok(words !== undefined)
+  const spoken = decodeMessage(words.payload)
+  assert.ok(spoken.role === "assistant" && spoken.parts[0]?.kind === "text" && spoken.parts[0].text === "here is the answer", "zero copies — the envelope links the words the head already wrote")
+  // The chain carries the honest machine pair: the debt derivation sees
+  // the call and clears; the model sees the delivery happened.
+  const chain = await trajectory()
+  const last = decodeMessage(chain[chain.length - 1]!.payload)
+  assert.ok(last.role === "tool_result" && last.status === "ok" && (last.extension["enqueued"] as { head?: string }).head === "peer")
+  const pair = decodeMessage(chain[chain.length - 2]!.payload)
+  assert.ok(pair.role === "tool_call" && (pair.tool as string) === "sys_send" && pair.targets !== null)
+  assert.equal(chain[chain.length - 2]!.provenance.kind, "machine")
+  assert.equal((await state()).tip, chain[chain.length - 1]!.id, "the pair extends the chain — the tip is the relay's result")
+})
+
+test("§7.5 the model's own answer suppresses the relay; a one-way ask and a hung-up asker relay nothing", async () => {
+  const { records, step, state, enqueueUser } = await rig(
+    [call(0, "sys_send", { to: "peer", value: "my own answer" }), end],
+    [text("resting now"), end],
+    [text("resting again"), end],
+  )
+  const peerRoot = msg({ role: "user", parts: [] })
+  await records.commit({ blocks: [peerRoot], headChanges: [Head.create(headNameFrom("peer"), peerRoot.id)] })
+  const asked = msg({ role: "assistant", parts: [{ kind: "text", text: "please answer" }] })
+  const envelope = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: asked.id }] }, provenance: sendProvenance("peer", true), parents: [asked.id] })
+  await records.commit({ blocks: [asked, envelope], headChanges: [new Head(await state()).enqueue([envelope.id])] })
+  assert.equal((await step.run(main)).kind, "settled") // the model answers itself mid-run
+  assert.equal((await step.run(main)).kind, "settled") // then rests — the window holds its answer
+  const peer = await state(headNameFrom("peer"))
+  assert.equal(peer.inputQueue.length, 1, "exactly the model's own send — no second machine relay")
+  // §7.5 the ROLE decides the default: this send answered a standing
+  // ask, so it goes ONE-WAY — an answer's default return slot once
+  // cost the answering head a polite thank-you pass nobody planned.
+  const answered = (await records.snapshot()).block(peer.inputQueue[0]!)
+  assert.ok(answered !== undefined)
+  assert.equal(sendAwaitsReply(answered.provenance), false, "an answer opens no return slot by role default")
+  // one-way ask: no debt, no relay
+  const oneway = Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: asked.id }] }, provenance: sendProvenance("peer", false), parents: [asked.id] })
+  await records.commit({ blocks: [oneway], headChanges: [new Head(await state()).enqueue([oneway.id])] })
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await state(headNameFrom("peer"))).inputQueue.length, 1, "a one-way send opened no return slot")
 })
 
 test("§6.7 a self-close commits its own success there", async () => {
@@ -488,6 +552,50 @@ class HangingModel implements Model {
     })()
   }
 }
+
+test("§10.11 THE SPOKEN STREAM DIES FAST: a stream that spoke and stopped cuts at the mid wall; one silent from birth earns the full wall", async () => {
+  const { wallEvents } = await import("../../machine/walls.ts")
+  // §10.11: the wall's abort makes the wedged read reject — the
+  // witness models the provider contract, or the cleanup absorbs the
+  // fault exactly as the law warns.
+  const wedge = (): Readonly<{ hang: Promise<never>; abort: () => void }> => {
+    let cut = (error: unknown): void => void error
+    const hang = new Promise<never>((_resolve, reject) => (cut = reject))
+    hang.catch(() => undefined)
+    return { hang, abort: () => cut(new Error("aborted")) }
+  }
+  const consume = async (stream: AsyncIterable<unknown>): Promise<unknown> => {
+    try {
+      for await (const _event of stream) void _event
+      return "ended"
+    } catch (error) {
+      return error
+    }
+  }
+  const first = wedge()
+  const spokeThenDied = (async function* () {
+    yield { kind: "text", delta: "hello" } as const
+    await first.hang
+  })()
+  const died = await Promise.race([
+    consume(wallEvents(spokeThenDied as never, { silenceMs: 5_000, progressMs: 60_000, midSilenceMs: 40 }, first.abort)),
+    sleepMs(1_500).then(() => "patient"),
+  ])
+  assert.notEqual(died, "patient", "a spoken stream that stops is dead NOW — a live retry once waited a full minute over a corpse")
+  assert.ok(isFault(died) && died.fault.code === "model_timeout")
+
+  const second = wedge()
+  const silentFromBirth = (async function* () {
+    await second.hang
+    yield { kind: "text", delta: "never" } as const
+  })()
+  const waited = await Promise.race([
+    consume(wallEvents(silentFromBirth as never, { silenceMs: 5_000, progressMs: 60_000, midSilenceMs: 40 }, second.abort)),
+    sleepMs(300).then(() => "patient"),
+  ])
+  assert.equal(waited, "patient", "silence before the first event is the provider's queue — it earns the full wall, never the mid one")
+  second.abort() // unhang the dangling read so the test leaves nothing pending
+})
 
 test("§10.11 a fired wall escapes a wedged provider stream promptly — the model call's own abort unblocks cleanup", async () => {
   const { records, blobs, enqueueUser } = await rig()

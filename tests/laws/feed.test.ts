@@ -219,15 +219,22 @@ test("\u00a710.6 THE PAGE IS THE PROOF: the transient dies on a moved tip whiche
   assert.deepEqual(firstRead, { kind: "restore", text: "mid-stream words" }, "a reload mid-stream restores the register's text")
 })
 
-test("§7.5 a sys_send delivery renders as the inner message WITH its sender — never an anonymous machine card", () => {
+test("§7.5 an inter-head delivery HIDES and leaves the typographer's scene break — never doubled, never at an edge", () => {
   const sent = msg("id-sent", { role: "assistant", parts: [{ kind: "text", text: "Please open YouTube in a browser." }] })
   const envelope = msg("id-envelope", { role: "user", parts: [{ kind: "block", block: "id-sent" }] }, { kind: "machine", data: { op: "send", from: "run/line-1" } })
   const delivery = msg("id-delivery", { role: "user", parts: [{ kind: "block", block: "id-envelope" }] }, { kind: "machine", data: { op: "delivery" } })
-  const items = buildFeed(pageOf([delivery], { "id-envelope": envelope, "id-sent": sent }))
-  assert.equal(items.length, 1)
-  const row = items[0]!
-  assert.ok(row.kind === "bubble", "the phoned-in request is a message, not a JSON card")
-  assert.equal(row.side, "user", "an incoming send reads as incoming")
-  assert.equal(row.from, "run/line-1", "the row names the head this one will answer with sys_send")
-  assert.deepEqual(row.parts, [{ kind: "words", text: "Please open YouTube in a browser." }])
+  const before = msg("id-before", { role: "assistant", parts: [{ kind: "text", text: "sending it now" }] })
+  const after = msg("id-after", { role: "assistant", parts: [{ kind: "text", text: "here is what they said" }] })
+  const referenced = { "id-envelope": envelope, "id-sent": sent }
+  // between two bubbles: the break stands — two same-voice breaths never merge
+  const between = buildFeed(pageOf([before, delivery, after], referenced))
+  assert.deepEqual(between.map((item) => item.kind), ["bubble", "break", "bubble"], "the delivery is plumbing; the boundary is typography")
+  // at an edge: nothing to separate — no break
+  const leading = buildFeed(pageOf([delivery, after], referenced))
+  assert.deepEqual(leading.map((item) => item.kind), ["bubble"], "a break never opens the scene")
+  const trailing = buildFeed(pageOf([before, delivery], referenced))
+  assert.deepEqual(trailing.map((item) => item.kind), ["bubble"], "a break never closes the scene")
+  // doubled deliveries collapse to one break
+  const doubled = buildFeed(pageOf([before, delivery, delivery, after], referenced))
+  assert.deepEqual(doubled.map((item) => item.kind), ["bubble", "break", "bubble"], "adjacent breaks collapse — one boundary, one mark")
 })

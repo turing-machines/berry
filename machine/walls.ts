@@ -11,8 +11,20 @@ import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../ports/model.ts"
  * Aliveness without output past its wall is `model_no_progress`, the
  * window's fault. An outer abort is never reported as a stall — the
  * caller checks its own signal before reading a wall fault.
+ *
+ * THE SPOKEN STREAM DIES FAST: silence BEFORE the first event is the
+ * provider's queue and earns the full configured wall; a stream that
+ * has already spoken and stops is dead in practice — it cuts at the
+ * tighter mid-stream wall, and the wire ladder re-asks. A live minimax
+ * line streamed its reasoning, went silent, and every retry waited the
+ * full sixty seconds over a corpse; a false positive merely costs one
+ * cheap re-request, a false patience costs a caller a minute each.
  */
-export type Walls = Readonly<{ silenceMs: number; progressMs: number }>
+export type Walls = Readonly<{ silenceMs: number; progressMs: number; midSilenceMs?: number }>
+
+/** The default mid-stream silence wall: a flowing stream that stops
+ * flowing this long answers nothing after. */
+export const MID_STREAM_SILENCE_MS = 20_000
 
 /** The wall fault codes, minted only below — `isWireFault` beside them
  * is the one dispatcher (§10.13). */
@@ -37,11 +49,13 @@ export const isWireFault = (failure: Fault): boolean =>
 export async function* wallEvents(events: AsyncIterable<ModelEvent>, walls: Walls, abort: () => void): AsyncIterable<ModelEvent> {
   const iterator = events[Symbol.asyncIterator]()
   let progressDeadline = Date.now() + walls.progressMs
+  let spoke = false
   try {
     while (true) {
-      const result = await race(iterator.next(), walls.silenceMs, progressDeadline)
+      const result = await race(iterator.next(), spoke ? Math.min(walls.silenceMs, walls.midSilenceMs ?? MID_STREAM_SILENCE_MS) : walls.silenceMs, progressDeadline)
       if (result.done === true) return
       const event = result.value
+      spoke = true
       if (event.kind !== "reasoning") progressDeadline = Date.now() + walls.progressMs
       yield event
     }

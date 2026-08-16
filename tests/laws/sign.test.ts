@@ -230,6 +230,7 @@ test("§15.4 a defective signer settles the call as its fault — an unverifiabl
       signal: new AbortController().signal,
       store: () => new Map(),
       hasActiveProcess: () => false,
+      owed: new Set<string>(),
     }),
     /signature_unverifiable/,
   )

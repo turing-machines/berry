@@ -15,7 +15,7 @@ import { useBerry } from "./use-berry"
 import { groupRuns, joinsPrecedingBubble } from "./feed"
 import { readingOf } from "./reading"
 import { Composer } from "./composer"
-import { BubbleView, BubbleWithTrace, HeadChipView, ProgressLine, StepsStack, TransientBubble } from "./rows"
+import { BubbleView, BubbleWithTrace, HeadChipView, ProgressLine, SceneBreak, StepsStack, TransientBubble } from "./rows"
 import { activityLabel, pulseOf } from "./pulse"
 import { CHIP_ICON, ObjectChip } from "./chip"
 import { Ionicons } from "@expo/vector-icons"
@@ -231,6 +231,9 @@ export const HeadPane = ({
                     />
                   </Fragment>
                 )
+              }
+              if (item.kind === "break") {
+                return <SceneBreak key={item.id} />
               }
               if (item.kind === "head") {
                 return <HeadChipView key={item.id} item={item} open={openHeads.has(item.head)} onToggle={() => onToggleHead(item.head)} />

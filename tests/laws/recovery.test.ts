@@ -218,6 +218,7 @@ test("§6.7 sys_close of another Head terminalizes its unfinished calls in the o
     store: () => new Map(),
     signal: new AbortController().signal,
     hasActiveProcess: () => false,
+      owed: new Set<string>(),
   })
   assert.ok(!("indeterminate" in outcome))
   await records.commit({ blocks: [...(outcome.extraBlocks ?? [])], headChanges: [...(outcome.headChanges ?? [])] })
@@ -250,6 +251,7 @@ test("§6.7 a Head owning an active persistent ProcessSession cannot close", asy
       store: () => new Map(),
       signal: new AbortController().signal,
       hasActiveProcess: (head) => head === worker,
+      owed: new Set<string>(),
     }),
     (e: unknown) => isFault(e) && e.fault.code === "head_has_active_process",
   )

@@ -74,9 +74,6 @@ export const BubbleView = ({
   const tail = item.parts.length - 1
   return (
     <View style={[item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
-      {/* §7.5: a sys_send delivery states its sender — the row names
-          the head this one will answer with sys_send. */}
-      {item.from !== undefined && <Text style={styles.fromLine}>{`from ${item.from}`}</Text>}
       {gallery && <AttachmentGallery entries={attachments} onOpen={onOpenAttachment} />}
       {item.parts.map((part, at) =>
         part.kind === "card" ? (
@@ -327,6 +324,14 @@ export const StepsStack = ({
   )
 }
 
+/** §7.5: the asterism — the scene break standing where a hidden
+ * inter-head delivery bounded a turn. */
+export const SceneBreak = () => (
+  <View style={styles.sceneBreak}>
+    <Text style={styles.sceneBreakText}>{"• • •"}</Text>
+  </View>
+)
+
 /** §13.3: the spawned head's chip — the one object chip, head-tinted:
  * tap opens the head's own surface beside, tap again closes. The chip
  * only names the head; everything it shows lives in the surface the
@@ -387,7 +392,10 @@ export const ProgressLine = ({ label }: { label: string }) => {
 
 const styles = StyleSheet.create({
   stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
-  fromLine: { fontFamily: font.mono, fontSize: 11, lineHeight: 15, color: color.inkMuted },
+  // The typographer's scene break (asterism): a hidden inter-head
+  // delivery's turn boundary — quiet, centered, never a control.
+  sceneBreak: { alignSelf: "center", paddingVertical: 10 },
+  sceneBreakText: { fontSize: 27, letterSpacing: 14, color: color.inkMuted, opacity: 0.7 },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
   inert: { pointerEvents: "none" },
   bubbleUser: {

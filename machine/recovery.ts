@@ -14,6 +14,8 @@ import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { foldStoreView } from "../core/store.ts"
+import { foldWindow, windowBoundaryOf } from "../core/window.ts"
+import { unansweredSendersOf } from "./compose.ts"
 import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
@@ -164,6 +166,14 @@ const resume = async (
         store: () => foldStoreView((id) => at.block(id), state.tip),
         signal,
         hasActiveProcess: (h) => parts.manager?.hasActiveFor(h) ?? false,
+        // §14.15/§7.5: a resumed sys_send decides its reply-role from
+        // the same one derivation dispatch would have used — the
+        // window as it stands at the resumed tip.
+        owed: unansweredSendersOf(
+          (id) => at.block(id),
+          foldWindow((id) => at.block(id), state.tip, windowBoundaryOf(foldStoreView((id) => at.block(id), state.tip)), undefined).blocks,
+          state.name as string,
+        ),
       })
       const payload = settledPayload(call.id, message.tool, outcome)
       settled =

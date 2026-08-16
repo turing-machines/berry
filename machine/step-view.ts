@@ -39,7 +39,18 @@ export const unknownBlockFault = (
       ambiguous = true
     }
   }
-  if (best === undefined || ambiguous) return fault("block_unknown", { block: miss })
+  // §17 Priors: the far miss is not a typo — it is a digest SPELLED
+  // FROM MEMORY (a live main invented one to forward its own words,
+  // then curl-hunted the graph and sent the WRONG block to a caller).
+  // The mend teaches the two real roads: copy an id from the record,
+  // or just write the words — an answer delivers itself at rest.
+  if (best === undefined || ambiguous) {
+    return fault("block_unknown", {
+      block: miss,
+      mend:
+        "no known block wears this id and none is near it — a digest is COPIED from the record, never spelled from memory; if the content is your own words, send them as literal text (and an answer to an ask needs no send at all: write the words and rest, the machine delivers them)",
+    })
+  }
   const nature = natureOf(read, best.block)
   return fault("block_unknown", {
     block: miss,

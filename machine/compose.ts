@@ -3,7 +3,7 @@ import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendSenderOf } from "../core/block.ts"
+import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendAwaitsReply, sendSenderOf } from "../core/block.ts"
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -47,15 +47,17 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
  * Deterministic for the StepView (§16.7); every fault it throws is
  * the `compose` class of §10.13. Carved beside the Step (§16.2): the
  * pass lifecycle runs it, never the other way around. */
-/** §10.9 THE OWED ANSWER STANDS: the senders whose LATEST delivery to
- * this line arrived after this line's last sys_send to them — derived
- * from the visible window alone (§9.4), nothing stored, gone by
- * construction once answered or once the sender leaves. A live main
- * answered its first phoned-in ask and forgot the second the moment
- * eight tool passes buried the delivery's reply road; the debt must
- * stand where the model looks. Stated ONLY on the spawner's SPAWNED
- * region — a debt stated at both ends once risked two polite models
- * answering each other's answers forever. */
+/** §7.5 THE ASKED ANSWER RETURNS — the debt derivation: the senders
+ * whose latest reply-awaiting envelope to this line arrived after
+ * this line's last sys_send to them. Derived from the visible window
+ * alone (§9.4), nothing stored; the intent is the SENDER's declared
+ * reply flag, never a guess — a one-way send (reply: false, and every
+ * machine relay) creates no debt, so answer loops are
+ * unrepresentable. The Step settles the debt mechanically at rest
+ * (the resting words are delivered back as a machine sys_send pair),
+ * so an exhortation layer — a region hint, a brief tail — no longer
+ * exists to be ignored; a live model in a refusal monologue ignored
+ * all four statements at once. */
 export const unansweredSendersOf = (
   read: (id: BlockId) => Block | undefined,
   blocks: readonly Block[],
@@ -78,7 +80,7 @@ export const unansweredSendersOf = (
       const target = read(part.block)
       if (target === undefined) continue
       const sender = sendSenderOf(target.provenance)
-      if (sender !== undefined && sender !== ownHead) awaiting.set(sender, true)
+      if (sender !== undefined && sender !== ownHead && sendAwaitsReply(target.provenance)) awaiting.set(sender, true)
     }
   }
   return new Set([...awaiting.entries()].filter(([, owed]) => owed).map(([head]) => head))
@@ -318,13 +320,13 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // head leaves the region by construction — nothing stored, nothing
   // to clean. A callee's law note names no spawner, so a driven
   // callee never appears on anyone's region.
+  // §7.5 THE ASKED ANSWER RETURNS: the debt is the Step's to settle
+  // mechanically at rest — composition only carries the derivation.
   const owed = unansweredSendersOf(reader, windowBlocks, state.name as string)
   const spawned = snapshot.headsInNameOrder().flatMap((h: HeadState) => {
     if (h.status !== "open" || h.name === state.name) return []
     const note = spawnNoteAt((id) => snapshot.block(id), h.tip)
-    return note !== undefined && note.spawner === state.name
-      ? [{ head: h.name as string, daemon: note.daemon, ...(owed.has(h.name as string) ? { awaits: true as const } : {}) }]
-      : []
+    return note !== undefined && note.spawner === state.name ? [{ head: h.name as string, daemon: note.daemon }] : []
   })
 
   // §11.16 at the provider door: the whole composed context — pure
@@ -348,11 +350,6 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
         clock: parts.clock?.(),
         bench: parts.bench,
         live: parts.liveModel,
-        // §10.9 THE OWED ANSWER STANDS at the decision point — the same
-        // spawner-side asymmetry as the SPAWNED region (both ends
-        // stated once risked two polite models answering each other's
-        // answers forever).
-        owed: spawned.filter((s) => s.awaits === true).map((s) => s.head),
         meter: parts.meter?.reading(),
         // §10.14: the gauge is the fold's own size under the same
         // EFFECTIVE budget that cut the window (§9.5), PLUS the §10.5
@@ -374,7 +371,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   const projectedSys = new Set(projection.tools.flatMap((t) => (t.entry.kind === "sys" ? [t.tool as string] : [])))
   const hiddenSystools = new Set(parts.table.contracts().flatMap((c) => (projectedSys.has(c.name as string) ? [] : [c.name as string])))
 
-  return { view, deliveries, chainTip, userTools, config, context, store: standingStore, hiddenSystools }
+  return { view, deliveries, chainTip, userTools, config, context, store: standingStore, hiddenSystools, owed }
 }
 
 /** §9.1/§10.18: `model/config` names one config block read by the

@@ -772,14 +772,28 @@ export class GeminiLive implements Model {
               finish(true)
               return
             }
-            if (provoked || replayed || yielded > 0 || witnesses.length === 0) return // an answer is coming or flowing; wait unbounded
+            // Only a FLOWING generation waits unbounded here — the
+            // machine's silence walls own a flowing stream's death
+            // (§10.11). Everything else gets the quiet wall: a vendor
+            // owes no generation for a toolResponse it has already
+            // answered in advance, and an unbounded wait on that
+            // lawful silence once spun a line's "generating" forever.
+            if (yielded > 0) return
             wall = setTimeout(() => finish(false), quiet)
             wall.unref?.()
           })
-          if (!waited && !replayed && yielded === 0 && witnesses.length > 0) {
-            replayed = true
-            trace("witness replay", { witnesses: witnesses.map((h) => h.text.slice(0, 60)) })
-            safely(() => active?.sendClientContent({ turns: witnesses.map((held) => ({ role: held.role, parts: [{ text: held.text }] })), turnComplete: true }))
+          if (!waited) {
+            if (!replayed && yielded === 0 && witnesses.length > 0) {
+              replayed = true
+              trace("witness replay", { witnesses: witnesses.map((h) => h.text.slice(0, 60)) })
+              safely(() => active?.sendClientContent({ turns: witnesses.map((held) => ({ role: held.role, parts: [{ text: held.text }] })), turnComplete: true }))
+              continue
+            }
+            // The vendor's answer is SILENCE — a lawful ending; the
+            // turn ends empty and the machine rests the run (§10.12
+            // refined). A late generation still lands: it queues on
+            // the standing wire and the next pass streams it.
+            break
           }
         }
         events.push({ kind: "end", carry: null, usage: null })
