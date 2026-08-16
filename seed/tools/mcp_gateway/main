@@ -375,6 +375,19 @@ function normalizeValue(value, schema) {
     if (value === 'true') return true
     if (value === 'false') return false
   }
+  // §17 Priors 2 at the foreign seam, same charity as the boolean: an
+  // UNAMBIGUOUS numeric string for a declared number reads as the
+  // number — a live model sent {"time": "3"} to browser_wait_for four
+  // times (describe included) and the strict foreign server refused
+  // every one. Anything ambiguous stays itself and refuses honestly.
+  if (types.length === 1 && types[0] === 'integer' && typeof value === 'string' && /^-?(?:0|[1-9]\d*)$/.test(value)) {
+    const parsed = Number(value)
+    if (Number.isSafeInteger(parsed)) return parsed
+  }
+  if (types.length === 1 && types[0] === 'number' && typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
   if (Array.isArray(value)) {
     return schema.items === undefined ? value : value.map((item) => normalizeValue(item, schema.items))
   }

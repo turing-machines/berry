@@ -72,7 +72,7 @@ const stop = (child: ChildProcess): Promise<void> =>
 const fakeServer = `
 import { createInterface } from 'node:readline'
 let count = 0
-const catalog = [{ name: 'counter', description: 'counts', inputSchema: { type: 'object', properties: { enabled: { type: 'boolean', description: 'toggle' }, label: { type: 'string' }, nested: { type: 'object', properties: { active: { type: 'boolean' } } } } } }, { name: 'binary', inputSchema: { type: 'object' } }, ...Array.from({ length: 80 }, (_, index) => ({ name: 'filler_' + index, inputSchema: { type: 'object', properties: { option: { type: 'string' }, active: { type: 'boolean' } } } }))]
+const catalog = [{ name: 'counter', description: 'counts', inputSchema: { type: 'object', properties: { enabled: { type: 'boolean', description: 'toggle' }, label: { type: 'string' }, time: { type: 'number' }, steps: { type: 'integer' }, nested: { type: 'object', properties: { active: { type: 'boolean' } } } } } }, { name: 'binary', inputSchema: { type: 'object' } }, ...Array.from({ length: 80 }, (_, index) => ({ name: 'filler_' + index, inputSchema: { type: 'object', properties: { option: { type: 'string' }, active: { type: 'boolean' } } } }))]
 for await (const line of createInterface({ input: process.stdin })) {
   const request = JSON.parse(line)
   if (request.method === 'server/discover') answer(request.id, { capabilities: { tools: {} } })
@@ -142,14 +142,18 @@ for (const era of ["legacy", "modern", "auto"] as const) {
       const first = await runClient(dir, {
         socket: ".mcp/test.sock",
         tool: "counter",
-        args: { from: era, enabled: "true", label: "true", nested: { active: "false" } },
+        args: { from: era, enabled: "true", label: "true", time: "3", steps: "0007", nested: { active: "false" } },
       })
       const second = await runClient(dir, { socket: ".mcp/test.sock", tool: "counter", args: {} })
       assert.equal(first.code, 0, first.stderr)
       assert.equal(second.code, 0, second.stderr)
       assert.equal(JSON.parse(first.stdout).content[0].text, "1")
       assert.equal(JSON.parse(second.stdout).content[0].text, "2")
-      assert.deepEqual(JSON.parse(first.stdout).echo, { from: era, enabled: true, label: "true", nested: { active: false } })
+      // §17 Priors 2 at the foreign seam: the unambiguous numeric string
+      // reads as the number ("3" was refused four times on a live line);
+      // a padded "0007" is NOT a lawful integer spelling and stays
+      // itself — charity never guesses.
+      assert.deepEqual(JSON.parse(first.stdout).echo, { from: era, enabled: true, label: "true", time: 3, steps: "0007", nested: { active: false } })
       const binary = await runClient(dir, { socket: ".mcp/test.sock", tool: "binary", args: {} })
       assert.equal(binary.code, 0, binary.stderr)
       const binaryLines = binary.stdout.trim().split("\n").map((line) => JSON.parse(line))

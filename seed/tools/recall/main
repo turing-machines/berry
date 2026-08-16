@@ -24,7 +24,11 @@ if (input.before !== undefined) params.set('before', String(input.before))
 
 let answer
 try {
-  answer = await fetch(`${url}/search?${params}`, { signal: AbortSignal.timeout(20_000) })
+  // 8s, not a patient wall: healthy recall answers in well under a
+  // second, so a long timeout only delays the honest refusal — a live
+  // caller once watched the pending chip for the full 20s while the
+  // embedder was busy.
+  answer = await fetch(`${url}/search?${params}`, { signal: AbortSignal.timeout(8_000) })
 } catch (error) {
   // The fault states the true cause, read off the error's shape: a
   // refused connection means nobody listens; a timeout means the
