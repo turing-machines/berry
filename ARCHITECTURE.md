@@ -862,6 +862,14 @@ are not one shared execution abstraction.
    composition components.
    It grants no writes and no authority, and a Computer program
    receives bytes only through its own pipes (§11.15).
+   A notice-driven projection treats invalidation as a LEVEL, not an
+   edge: if another invalidation crosses an in-flight read, the reader
+   repeats after that read. A streaming transient survives settlement
+   until `GET /record` acknowledges the settlement's immutable tip;
+   only then does the committed block replace it. Thus request sharing
+   can collapse duplicate readers but can never collapse a later
+   revision into an earlier snapshot — record, queue and transient stay
+   in one trajectory order.
 7. The per-Head activity register is the channel's one truth: busy,
    phase, the accumulated text of the running pass, the reasoning and
    call-input token counts with the pass usage, and the runtime fault
@@ -1109,6 +1117,31 @@ are not one shared execution abstraction.
     composition knob; a hosted composition replaces it whole and the
     machine never learns the difference. An absent meter is a lawful
     unmetered machine.
+21. A streaming model is the same Model cursor, Head and Step as every
+    other model; only its modalities and transport differ. The selected
+    `ModelRef` itself declares the capability through `liveCapable`, so
+    changing the trajectory-local `model/config` changes the whole
+    model nature and the stream door follows it — no spawn flag or
+    second registry may restate that fact. A live model's `turn` is the
+    pass verb: it receives the freshly composed tail and yields ordinary
+    `ModelEvent`s, which the one Step folds, streams to Observation,
+    settles, dispatches and closes under all the same laws. The standing
+    vendor session is adapter transport state, cached per Head and never
+    truth; provider turns map one-for-one to passes, and provider-held
+    words are never replayed as a second history. Beside that turn plane,
+    one transient byte plane carries input PCM and item-tagged output
+    PCM through a capability door. Bytes die there: the pump records no
+    audio and owns no turn policy. Vendor transcription is independent
+    of model-turn ordering: in each direction its structural
+    `finished` marker is the one boundary — neither silence nor answer
+    onset nor generation-level `turnComplete` may cut it. A settled INPUT transcript re-enters
+    through ordinary ingress as a user message — ASR is the keyboard —
+    while the output transcript is the pass's text deltas and its whole
+    tail settles in the assistant block. Thus live heads branch, merge,
+    queue, stream text, call tools, fail, recover and close exactly like
+    chat heads. There is no live stepper, call entity or audio entity;
+    a shell may compose call semantics from a Head plus its stream facts
+    without teaching those words to the machine (docs/LIVE.md).
 
 ### The HTTP door
 
@@ -1168,18 +1201,20 @@ D1. Read doors — §10.6 byte egress and the observation channel:
    table when this door did not exist; `GET /usage` serves the
    accounting — the record's and one head's derived §10.10 folds
    beside the live meter reading (§10.20), every number a fold over
-   stamps, never stored state; `GET /events` streams every notice as
-   SSE — each derived from a register write (§10.7), never a second
-   vocabulary. The glass opens one shared EventSource per machine and
+   stamps, never stored state; `GET /events` upgrades to one WebSocket
+   carrying every notice — each derived from a register write (§10.7),
+   never a second vocabulary. The glass opens one shared WebSocket per machine and
    reads each mounted projection once initially. Replaying the already
    open connection state to a late subscriber triggers no second read;
    only a real disconnect followed by reconnect performs a full resync.
    A settlement invalidates the affected head's record and store plus
-   the graph's newest page; activity itself rides complete `state`
+   the graph's newest page; the head projection repeats a read when an
+   invalidation crossed it and acknowledges the named tip before a
+   transient is withdrawn. Activity itself rides complete `state`
    notices and is not fetched again on settlement or idle. Concurrent
    GETs for the exact same address share one in-flight request, never a
-   result cache. Platforms without EventSource use a five-second safety
-   poll instead. Thus mounting several views or React's development
+   result cache; the level-triggered reader performs a subsequent read
+   for a subsequent revision. Thus mounting several views or React's development
    remount check cannot multiply identical reads, while every committed
    change still has one notice-driven read.
 D2. Write doors — all through Machine ingress (§23, §7.2):
@@ -2597,9 +2632,10 @@ no layer speaks.
 
 ## 19 Composition
 
-1. A store with no local Heads boots one root Head from a
-   composition-supplied identity message; Machine has no default
-   identity. The root Head is named `main`, and an HTTP door addressed
+1. A store with no local Heads boots one root Head from the seed image's
+   declared root content block; Machine has no default identity and no
+   knowledge of what that block means. The root Head is named `main` —
+   the reset-vector address, not an application — and an HTTP door addressed
    without a head name defaults to it. Imported blocks alone never
    suppress boot; reopening a store with local Heads continues them and
    never replays boot.
@@ -2624,23 +2660,38 @@ no layer speaks.
    is a door that lies.
 4. Seeds: a user tool is one immutable implementation message plus one
    ordinary `tools/*` store record. On reopening, composition adds a missing
-   seed or replaces one whose latest valid store call is still
-   Machine-authored; a Model-authored change or clear relinquishes
-   ownership and is never silently reinstalled.
-5. The seed image is plain files, loaded in canonical path order:
+   image binding or replaces one whose latest valid store call is still
+   image-authored; any later writer or clear relinquishes ownership and is
+   never silently reinstalled. A binding removed from the manifest clears
+   only while it is still image-authored. This ownership is provenance,
+   not an inferred key namespace, so the image may bind any ordinary key
+   without boot gaining application vocabulary.
+5. The seed image is inert plain files plus one declarative reset vector:
+   its root binding lands first, then remaining bindings in canonical
+   key/name order:
 
    ```text
    seed/
-     identity.md
-     instructions/**/*.md
+     image.json
+     content/**/*.{md,json}
      tools/<name>/schema.json
      tools/<name>/main
    ```
 
-   Paths deterministically derive store keys and tool names — files repeat
-   neither. `identity.md` is the boot identity message (§19.1), stored as
-   `prefix/identity` so it stands in every window's system region;
-   instructions map to `prefix/<path>`.
+   `image.json` is exactly `{ root, entries, tools }`: `root` names one
+   entry whose content block is genesis; `entries` maps arbitrary Store
+   keys to content files; `tools` selects tool directories to install.
+   Markdown becomes one text content value and JSON one parsed JSON value.
+   A source path derives no key and conveys no role: moving a file without
+   changing the manifest changes nothing in the admitted graph, while an
+   unlisted file is merely present in the image and loads nothing. Thus the
+   image may choose `prefix/*`, free application settings, or even
+   `model/config` through the ordinary Store contract; Machine knows only
+   the resulting Blocks and keys. The fixed root name `main`, the
+   composition's default/admitted ModelRefs and external adapters are the
+   reset address and attached hardware (§19.1/§19.3), not seed-program
+   variables; a standing `model/config` binding lawfully overrides the
+   default for that Head and every pass stamps the actual ModelRef (§10.10).
    `schema.json` is exactly the stored descriptor, read by the same one
    reader as a live record, so the seed door and the store door
    cannot drift; `main` becomes the stored implementation. Traversal
@@ -2797,18 +2848,20 @@ view where the application demands them: its sound to the viewer's
 speaker, the viewer's microphone into an application that listens —
 rows of §12.15, never a new subsystem.)
 
-**Calls** (FUTURE — deliberately NOT the display: a conversation has
-no shared application, so nothing exists to focus on and no frame
-proves presentation; its two parties are the human and the line
-itself). The
-glass owns the microphone and the speaker as its own device
-peripherals. Voice in is ordinary ingress: an utterance lands
-blob-first (§5.9) and becomes a user message — transcription is a
-projection concern seated at composition, exactly like markdown; voice
-out is the projection of the model's committed words to speech at the
-glass. Turn-taking is the pass law the line already lives by; the
-streaming transport that carries both directions is the door's
-affair, not the waist's. No call entity, no audio entity.
+**Calls** — deliberately NOT the display: a conversation has no shared
+application, so nothing exists to focus on and no frame proves
+presentation; its two parties are the human and the line itself. The
+glass owns the microphone and the speaker as its own device peripherals
+and composes the application words (dial, ring, answer, mute, hang up)
+from one ordinary live Head and its stream-door facts. Voice bytes flow
+on §10.21's transient plane and are never recorded by default. The
+vendor's settled input transcript becomes ordinary user ingress; output
+PCM sounds while the same vendor turn's complete transcript streams
+through Observation and settles as the assistant block. Turn-taking is
+the pass law the line already lives by; branching is `sys_run`, ending
+is the one Head close, and the closure returns by the ordinary merge
+road. The bidirectional streaming transport is the door's affair, not
+the waist's. No call entity, no audio entity (docs/LIVE.md §4).
 
 **ACP** (FUTURE — proved, not rendered) — as client: the same `sys_spawn` + `sys_stdin` + bridge mapping;
 a protocol component owns correlation and permissions; bidirectional
@@ -2926,8 +2979,8 @@ the law list.)
 
 ## 24 The taught line
 
-The line's laws — stated in the abstract voice the seed instructions
-use: shapes, no products, no scenarios. The seed instructions and the
+The line's laws — stated in the abstract voice the seed teachings
+use: shapes, no products, no scenarios. The seed teachings and the
 seed tools' own declarations render them for the model the way code
 renders the sections above; each is taught from ONE home (law 16 binds
 the teaching itself), and where the machine enforces one structurally

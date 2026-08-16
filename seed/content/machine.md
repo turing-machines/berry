@@ -263,25 +263,25 @@ environment carries as `BERRY_URL`, never a guessed port — each door
 answering exactly this envelope:
 
 - `/heads` → `{"line", "heads": [{"name", "tip", "epoch", "status",
-  "queued"}]}` — `line` is the record line's one identity, fresh after
-  a reset
-- `/record?head=<name>` → `{"head", "status", "record": [<block>],
+  "queued"}], "live"?}` — `line` is the record line's one identity,
+  fresh after a reset; `live` names the admitted streaming model when one stands
+- `/record?head=<name>` → `{"head", "status", "tip", "epoch", "record": [<block>],
   "queue": [<block>], "referenced": {<id>: <block>}}` — the visible
-  trajectory; `queue` is accepted input not yet delivered
+  trajectory at the named immutable revision; `queue` is accepted input not yet delivered
 - `/activity?head=<name>` → `{"busy", "phase", "reasoningTokens",
   "callTokens", "usage", "fault", "retryDelayMs", "text"}`
 - `/processes?head=<name>` → `{"head", "processes": [{"process",
-  "face", "view"?}]}` — the live registry; `view` carries a published
-  live view's `{url, title, raise}` for the glass; launch facts live
-  in the record
-- `/store?head=<name>` → `{"head", "entries": [{"key", "block"}]}`
+  "face", "view"?}], "stream"?}` — the live registry; `view` carries a
+  published live view's `{url, title, raise, transport, ...evidence}`;
+  `stream` carries the head's transient byte door; launch facts live in the record
+- `/store?head=<name>` → `{"head", "entries": [{"key", "block", "value"?}]}`
 - `/graph?before=<index>&limit=<n>` → `{"total", "blocks": [{"id",
   "type", "payload", "provenance", "parents", "at"}]}` — the whole
   record newest first; `at` is the stable commit index, `before`
   pages toward genesis
 - `/events` → WebSocket (`ws://…/events`); each text frame is one
   notice `{"kind": "state" | "delta" | "settled" | "fault" |
-  "processes" | "graph" | "beat", "head"?, ...}` — a notice fires only
+  "processes" | "graph" | "queue" | "beat", "head"?, ...}` — a notice fires only
   when state CHANGED, so a PROGRAM's backend rides it instead of ever
   polling a door; `processes` says re-read `/processes`, `graph` says
   the record grew outside a pass (re-read `/graph`), `beat` is

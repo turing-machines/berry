@@ -6,7 +6,7 @@ import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
 import { blobIdFromText, blockIdFromText } from "../core/codec.ts"
 import { MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
-import { adapterProvenance, BLOB_TYPE, Block, MESSAGE_TYPE } from "../core/block.ts"
+import { adapterProvenance, BLOB_TYPE, Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import type { SignatureValue } from "../core/sign.ts"
 import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
@@ -15,6 +15,7 @@ import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
+import { SYS_RUN } from "./systool-table.ts"
 import { closeWithTerminals } from "./unfinished.ts"
 import { Head } from "./head.ts"
 import { HEAD_FENCE_LOST } from "../core/store-model.ts"
@@ -30,8 +31,9 @@ import { closureArrivalNote } from "../mmi/teachings.ts"
  * transport parses the bytes, the composition of blocks, the store
  * writes and the delivery run here — no adapter writes a store. Three
  * gestures: blob-first byte landing, closure landing with optional
- * delivery, and the send composition that turns text, attachments and
- * page acts into the canonical message plus its graph.
+ * delivery, the send composition that turns text, attachments and
+ * page acts into the canonical message plus its graph, and the live
+ * dialect's settled transcript — ASR's keyboard road.
  */
 export type IngressDeps = Readonly<{
   records: RecordStore
@@ -443,6 +445,27 @@ export const ingressSend = async (deps: IngressDeps, head: HeadName, body: JsonV
   return { block: block.id }
 }
 
+/** §7.2/§10.21: ASR is the keyboard. The live pump hands settled text
+ * to ingress and owns no append path; provenance names the machine's
+ * transcript projection while the same redactor and delivery road as
+ * every external send remain the one boundary. */
+export const ingressTranscript = async (deps: IngressDeps, head: HeadName, text: string): Promise<SendIngress> => {
+  const payload: JsonValue = { role: "user", parts: [{ kind: "text", text }] }
+  const block = Block.create({
+    type: MESSAGE_TYPE,
+    payload: redactJson(deps.redact, payload),
+    provenance: machineProvenance("transcript"),
+    parents: [],
+  })
+  await deps.records.commit({ blocks: [block], headChanges: [] })
+  try {
+    await deps.send(head, block.id)
+  } catch (error) {
+    return { block: block.id, delivery: asFault(error, "delivery_refused") }
+  }
+  return { block: block.id }
+}
+
 /** §7.2's third gesture: EXTERNAL RUN INGRESS — the run gesture the
  * model performs through sys_run, performed deterministically from a
  * door: same branch, same setup tail, same spawn note, same dispatch
@@ -458,6 +481,9 @@ export type RunIngressDeps = IngressDeps &
     providers?: readonly string[]
     /** §7.5: the born head becomes runnable. */
     wake: (head: HeadName) => void
+    /** docs/LIVE.md: whether a carried config names a streaming model —
+     * the one gate on THE WAITING LINE (an empty opening). */
+    liveCapable?: (model: Readonly<{ provider: string; model: string }>) => Promise<boolean>
   }>
 
 export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: JsonValue): Promise<RunIngress> => {
@@ -470,10 +496,25 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
       expected: "value: the standing prompt — literal content, a sha256:… block id, or a standing key (a tool's key runs its body)",
     })
   }
-  if (typeof opening !== "string" || opening.trim() === "") {
-    // The head patterns' own law: a head with no first input is never
-    // scheduled — an ingress that could mint one would mint a ghost.
+  if (typeof opening !== "string") {
     throw fault("run_invalid", { observed: typeof opening, expected: "input: the opening ask — a head with no first input is never scheduled" })
+  }
+  // THE LINE WAITS (docs/LIVE.md): an empty opening is legal for a
+  // LIVE line alone — the head is born UNWOKEN and unscheduled, its
+  // door stands, and the caller's first settled transcript is the
+  // first input that schedules it. The head patterns' law holds for
+  // everything else: a chat head with no first input would be a ghost
+  // nothing ever wakes.
+  const waiting = opening.trim() === ""
+  if (waiting) {
+    const config = body["config"] === undefined ? undefined : readModelConfigValue(body["config"] as JsonValue)
+    const live = config !== undefined && (await deps.liveCapable?.(config.model)) === true
+    if (!live) {
+      throw fault("run_invalid", {
+        observed: "empty input",
+        expected: "input: the opening ask — only a LIVE line (a config naming a streaming model) may open waiting; a head with no first input is otherwise never scheduled",
+      })
+    }
   }
   const daemon = body["daemon"] === true
   for (;;) {
@@ -537,19 +578,57 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
       name = claim
     }
     const setup = runSetup(base, entry.block, name, spawner, mirrorToolKeys(fold, read, entry.block), daemon, carries)
+    // §7.2/§13.3: THE ONE FOOTPRINT — a spawn is visible WHERE IT
+    // HAPPENED. The model's sys_run lands a call/result pair on the
+    // spawner's chain and every projection (the glass's head chip, the
+    // window's exchange) derives from that one record; a door's run
+    // once left the spawner's chain untouched and the call button's
+    // line was invisible in the very history that spawned it. The SAME
+    // pair lands here, wearing the door's provenance — only the author
+    // differs, exactly the gesture's law.
+    const footprint = Block.create({
+      type: MESSAGE_TYPE,
+      payload: {
+        role: "tool_call",
+        tool: SYS_RUN,
+        input: redactJson(deps.redact, {
+          value: value as JsonValue,
+          input: opening,
+          ...(typeof body["name"] === "string" && body["name"] !== "" ? { name: body["name"] } : {}),
+          ...(daemon ? { daemon: true } : {}),
+        }),
+        targets: { block: entry.block },
+      },
+      provenance: viaHttp(),
+      parents: [base, entry.block],
+    })
+    const ack = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_result", call: footprint.id, status: "ok", head: name as string },
+      provenance: viaHttp(),
+      parents: [footprint.id],
+    })
     try {
       await deps.records.commit({
-        blocks: [...extra, ...setup.blocks, input],
-        headChanges: [Head.create(name, setup.tip, [input.id])],
+        blocks: [...extra, ...setup.blocks, input, footprint, ack],
+        headChanges: [
+          // A waiting line queues NOTHING: its empty anchor never
+          // delivers, so a reboot cannot wake a pass that has nothing
+          // to say — the first transcript is the first delivery.
+          Head.create(name, setup.tip, waiting ? [] : [input.id]),
+          new Head(state).advance(ack.id, 0),
+        ],
       })
     } catch (error) {
-      // A rival door claimed the name between snapshot and commit —
-      // re-read and climb again; an explicit name's collision is the
+      // A rival door claimed the name between snapshot and commit, or
+      // the spawner's own pass moved the chain under the footprint —
+      // re-read and land again; an explicit name's collision is the
       // caller's to hear.
+      if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) continue
       if (isFault(error) && error.fault.code === "head_name_reused" && (typeof body["name"] !== "string" || body["name"] === "")) continue
       throw error
     }
-    deps.wake(name)
+    if (!waiting) deps.wake(name)
     return { head: name }
   }
 }

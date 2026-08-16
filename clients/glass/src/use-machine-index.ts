@@ -30,7 +30,7 @@ export type MachineIndex = Readonly<{
   streams: readonly StreamEntry[]
   /** docs/LIVE.md: the composition's admitted streaming model — the
    * fact the shell's deterministic dial selects; undefined when none. */
-  liveModel: Readonly<{ provider: string; model: string }> | undefined
+  liveModel: Readonly<{ provider: string; model: string; language?: string }> | undefined
   /** §8.4: each head's folded store, the door's own canonical order —
    * the navigator's STORE region lists the center head's entries, so a
    * standing thing is one tap from its inspector (and its export). */
@@ -51,7 +51,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   const [liveProcesses, setLiveProcesses] = useState<ReadonlySet<string>>(new Set())
   const [busyHeads, setBusyHeads] = useState<ReadonlySet<string>>(new Set())
   const [line, setLine] = useState<string>()
-  const [liveModel, setLiveModel] = useState<Readonly<{ provider: string; model: string }>>()
+  const [liveModel, setLiveModel] = useState<Readonly<{ provider: string; model: string; language?: string }>>()
 
   useEffect(() => {
     let active = true

@@ -64,6 +64,10 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
 
     const record = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
     assert.ok(isJsonObject(record) && Array.isArray(record["record"]))
+    const indexed = heads["heads"][0]
+    assert.ok(isJsonObject(indexed))
+    assert.equal(record["tip"], indexed["tip"], "the record page names the immutable revision a settlement projection acknowledges")
+    assert.equal(record["epoch"], indexed["epoch"])
     const text = JSON.stringify(record)
     assert.ok(text.includes("hello machine")) // the landed input rides in `referenced`
     assert.ok(text.includes("answered over http"))
@@ -739,7 +743,7 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
   // nothing threw, so no fault ever landed: silent garbage. The
   // vocabulary now stands at the point of use, and this witness pins
   // every taught envelope to the doors' own answers.
-  const teaching = await readFile(new URL("../../seed/instructions/machine.md", import.meta.url), "utf8")
+  const teaching = await readFile(new URL("../../seed/content/machine.md", import.meta.url), "utf8")
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = Block.create({
@@ -752,11 +756,23 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
   const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
-    for (const door of ["/heads", "/record?head=main", "/activity?head=main", "/processes?head=main", "/store?head=main", "/graph"]) {
+    const taughtDoors = [
+      { door: "/heads", label: "/heads", next: "/record" },
+      { door: "/record?head=main", label: "/record", next: "/activity" },
+      { door: "/activity?head=main", label: "/activity", next: "/processes" },
+      { door: "/processes?head=main", label: "/processes", next: "/store" },
+      { door: "/store?head=main", label: "/store", next: "/graph" },
+      { door: "/graph", label: "/graph", next: "/events" },
+    ] as const
+    for (const { door, label, next } of taughtDoors) {
       const answer = (await (await fetch(`http://127.0.0.1:${http.port}${door}`)).json()) as JsonValue
       assert.ok(isJsonObject(answer))
+      const start = teaching.indexOf(`- \`${label}`)
+      const end = teaching.indexOf(`- \`${next}`, start + 1)
+      assert.ok(start >= 0 && end > start, `the teaching has one bounded ${label} envelope`)
+      const envelope = teaching.slice(start, end)
       for (const key of Object.keys(answer)) {
-        assert.ok(teaching.includes(`"${key}"`), `door ${door} answers top-level "${key}" — the teaching must name it`)
+        assert.ok(envelope.includes(`"${key}"`), `door ${door} answers top-level "${key}" — its own taught envelope must name it`)
       }
     }
     // the entry shapes a page iterates — exactly where the live guess died
@@ -886,7 +902,7 @@ test("§10.6 GET /graph pages the whole record newest-first by the stable commit
   }
 })
 
-test("§8.4 GET /store serves the head's folded view — identities in canonical key order, the machine's one fold", async () => {
+test("§8.4 GET /store serves the head's folded view and core-read inline values in canonical key order", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const face = Block.create({
@@ -904,7 +920,8 @@ test("§8.4 GET /store serves the head's folded view — identities in canonical
     assert.ok(isJsonObject(page) && Array.isArray(page["entries"]))
     const entries = page["entries"] as readonly JsonValue[]
     const named = entries.find((entry) => isJsonObject(entry) && entry["key"] === "surface/main")
-    assert.ok(isJsonObject(named) && named["block"] === face.id) // identities only — the fold's own answer
+    assert.ok(isJsonObject(named) && named["block"] === face.id)
+    assert.equal(named["value"], "the standing face", "the door uses the core's one stored-value reading")
   } finally {
     await http.close()
   }
@@ -1980,7 +1997,14 @@ test("docs/LIVE.md: POST /run births a head deterministically at the door, and G
     assert.ok(JSON.stringify(await born.json()).includes("workers/door-line"))
     const at = await records.snapshot()
     assert.equal(at.head(headNameFrom("workers/door-line"))?.status, "open", "the head stands, born at the door")
-    assert.equal(at.head(main)?.epoch, 0, "the spawner's chain never moved")
+    // §13.3 THE ONE FOOTPRINT: the door's run lands the same sys_run
+    // call/result pair a model pass would land — the spawn is visible
+    // where it happened, and the glass's head chip derives from this
+    // one record (a door that left the chain untouched once made the
+    // call button's line invisible in its own history).
+    const ack = at.block(at.head(main)!.tip)!
+    assert.equal((ack.payload as { role?: string; head?: string }).role, "tool_result")
+    assert.equal((ack.payload as { head?: string }).head, "workers/door-line", "the spawner's chain carries the door's own sys_run footprint")
     // A run without an opening ask refuses teachably — a head with no
     // first input is never scheduled and never appears.
     const ghost = await fetch(`http://127.0.0.1:${http.port}/run`, { method: "POST", body: JSON.stringify({ head: "main", value: "x" }) })
@@ -1990,7 +2014,7 @@ test("docs/LIVE.md: POST /run births a head deterministically at the door, and G
   }
 })
 
-test("docs/LIVE.md: POST /close ends a head deterministically at the door — the one close mechanism, the closure delivered to the spawner, idempotent", async () => {
+test("docs/LIVE.md: POST /close ends a head deterministically at the door — the one close mechanism, a daemon's closure QUIET (nobody awaits it), idempotent", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = Block.create({
@@ -2012,10 +2036,14 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
     const at = await records.snapshot()
     assert.equal(at.head(headNameFrom("workers/closable"))?.status, "closed", "the door closed the head")
     const everyBlock = [...at.blockIds()].map((id) => JSON.stringify(at.block(id)?.payload ?? null))
+    // THE FORK OF THE CLOSURE (§6.7): a daemon is awaited by nobody —
+    // its close is a fact of the record, never a delivery, so no pass
+    // is spent on the spawner to acknowledge a hang-up.
     assert.ok(
-      everyBlock.some((payload) => payload.includes('"closed"') && payload.includes("workers/closable")),
-      "the closure delivered to the spawner by the one close mechanism",
+      !everyBlock.some((payload) => payload.includes('"closed"') && payload.includes("workers/closable")),
+      "a daemon's closure delivers nothing — the record already states the close",
     )
+    assert.equal(at.head(main)?.inputQueue.length ?? 0, 0, "no input lands on the spawner for a quiet close")
     // Idempotent: a second close states the fact, never faults.
     const again = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
     assert.equal(again.status, 202)

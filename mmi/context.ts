@@ -99,7 +99,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
   const live =
     gauges.live === undefined
       ? ""
-      : `Live model: a head whose model/config selects {"model":{"provider":"${gauges.live.provider}","model":"${gauges.live.model}"}} STREAMS speech both ways — no passes run on it, its transcripts land as its own blocks, and the user attaches through the glass. Open one with the equip sandwich in ONE output: sys_store model/config to that value, sys_run (value: the line's standing prompt — the seeded prompts/voice-line.md stands ready, or any standing key, block id or literal; input: the opening ask — REQUIRED, a head with no first input is never scheduled and never appears; daemon true to serve across turns; name it to address it later), sys_store model/config value "" to restore. Close it later with sys_close. `
+      : `Live model: a head whose model/config selects {"model":{"provider":"${gauges.live.provider}","model":"${gauges.live.model}"}} STREAMS speech both ways — every vendor turn is this head's ordinary pass, input and output transcripts land as its own user and assistant blocks, and a client attaches through the stream door. Open one with the equip sandwich in ONE output: sys_store model/config to that value, sys_run (value: any standing key, block id or literal instruction; input: the opening ask — REQUIRED, a head with no first input is never scheduled and never appears; daemon true to serve across turns; name it to address it later), sys_store model/config value "" to restore. Close it later with sys_close. `
   const answering =
     question === "input"
       ? "This pass answers the input that just landed above."

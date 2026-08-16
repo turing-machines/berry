@@ -355,7 +355,11 @@ export class DeltaFold {
   private detailChars = 0
   private textChars = 0
   private callChars = 0
-  private calls = 0
+  /** Distinct call INDICES — a provider streams one call across many
+   * delta fragments, and a per-fragment count once logged exactly
+   * double the real calls on every pass (an untrue gauge is worse
+   * than none). */
+  private readonly callIndices = new Set<number | undefined>()
   private usage: ModelUsage | null = null
   /** Channels the fold does not consume, counted by field — a silently
    * vanished delta is the same lie as a silent empty success: a live
@@ -437,7 +441,7 @@ export class DeltaFold {
       }
     }
     for (const call of delta.tool_calls ?? []) {
-      this.calls += 1
+      this.callIndices.add(call.index)
       this.callChars += (call.function?.arguments ?? "").length
       events.push({
         kind: "call",
@@ -488,7 +492,7 @@ export class DeltaFold {
     return {
       textChars: this.textChars,
       reasoningChars: this.reasoningChars,
-      calls: this.calls,
+      calls: this.callIndices.size,
       usage: this.usage,
       finish: this.finish,
       ...(Object.keys(this.droppedByField).length === 0 ? {} : { dropped: { ...this.droppedByField } }),

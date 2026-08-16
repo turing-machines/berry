@@ -155,7 +155,7 @@ export interface Model {
   /** §10.21: IS the selected model realtime — the same zoo-knowledge
    * law as `modalities`: the answer follows the ModelRef by
    * construction, so switching `model/config` switches the head's
-   * whole nature with it (docs/AUDIO.md: the door follows the
+   * whole nature with it (docs/LIVE.md: the door follows the
    * modality). Absent method or unknown model means no. */
   liveCapable?(ref: ModelRef): Promise<boolean>
   /** §10.5: the selected model's input modalities as media-type

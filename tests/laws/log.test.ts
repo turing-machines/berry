@@ -140,5 +140,8 @@ test("§18.3/§18.5 the record speaks once at machine.step — a settlement rend
   assert.equal(settled.length, 1)
   assert.equal(settled[0]?.["channel"], "machine.step")
   assert.equal(settled[0]?.["head"], main)
-  assert.equal(settled[0]?.["landed"], 1)
+  // `inputs` counts the queued inputs the pass consumed — the honest
+  // name (a field once called "landed" read as landed blocks and sent
+  // a log reader hunting for lost words on continuation passes).
+  assert.equal(settled[0]?.["inputs"], 1)
 })

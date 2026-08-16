@@ -136,7 +136,13 @@ const createWindow = (): BrowserWindow => {
       // Only an EXPLICIT machine choice crosses to the renderer — the
       // shell's mere fallback must not override the app's own baked
       // dev address (docs/OVERVIEW.md).
-      additionalArguments: CONFIG.explicitMachine ? [`--berry-machine=${MACHINE_URL}`] : [],
+      additionalArguments: [
+        ...(CONFIG.explicitMachine ? [`--berry-machine=${MACHINE_URL}`] : []),
+        // The system's OWN language preference (BCP-47) — Electron's
+        // documented locale APIs; navigator.language in the sandboxed
+        // page answers the app bundle's locale (en-US), not the user's.
+        `--berry-locale=${app.getPreferredSystemLanguages()[0] ?? app.getSystemLocale()}`,
+      ],
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {

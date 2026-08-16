@@ -124,7 +124,7 @@ test("§9.3/§10.9 the head's own entry projects LAST — the standing prompt st
   const view: StoreView = new Map([
     bindAt("prefix/entry", persona.id),
     bindAt("prefix/identity", identity.id),
-    bindAt("prefix/instructions/machine.md", manual.id),
+    bindAt("prefix/manual/machine", manual.id),
   ])
   const texts = (await projectPrefix(view, sources)).entries.flatMap((part) => (part.kind === "text" ? [part.text] : []))
   // inherited law first, in canonical key order; the entry dead last: a
@@ -309,6 +309,8 @@ test("§12.13 the ANNOUNCEMENTS region renders attach offers structurally — th
 test("docs/LIVE.md: the brief states the admitted streaming model — invisible state made visible, so the dial gesture is derivable, never guessed", () => {
   const stated = composeBrief("input", { live: { provider: "gemini", model: "gemini-test-live" } })
   assert.ok(stated.includes('"provider":"gemini"') && stated.includes('"gemini-test-live"'), "the exact model/config value is stated")
+  assert.ok(stated.includes("every vendor turn is this head's ordinary pass"), "the brief teaches one stepper — never a special live trajectory")
+  assert.ok(!stated.includes("no passes run"), "the retired second-mechanism teaching cannot return")
   assert.ok(stated.includes("sys_store model/config") && stated.includes("sys_run"), "the sandwich is named at the point of use")
   assert.ok(!composeBrief("input", {}).includes("Live model"), "an unwired gauge states nothing")
 })

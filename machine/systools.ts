@@ -240,7 +240,7 @@ export const runSetup = (
               reply: { tool: SYS_SEND, to: spawner },
               ...(daemon ? { daemon: true } : {}),
               ending: daemon
-                ? "you stay open between turns to keep serving; when your service is DONE, your ending is ONE pass: the final words AND the sys_close of your own head together — words alone put this head to sleep instead of ending it. The closure delivers your last word to the spawner"
+                ? "you stay open between turns to keep serving; when your service is DONE, your ending is ONE pass: the final words AND the sys_close of your own head together — words alone put this head to sleep instead of ending it. Nobody awaits a daemon's ending: the close is quiet (the record keeps your trajectory), so anything the spawner must LEARN you send with sys_send before closing"
                 : "your first settled pass WITHOUT tool calls IS your ending: the machine closes this head then, and the closure delivers that pass's words to the spawner — a pass WITH calls continues the work, so work through calls and let your final words end you",
             },
           },

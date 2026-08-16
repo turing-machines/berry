@@ -8,6 +8,7 @@ import { BerryApi } from "../packages/protocol/api"
 import { shellOf } from "../packages/shell-api/shell-api"
 import { AuxDock } from "./src/aux-dock"
 import { CallPanel } from "./src/call-strip"
+import { callProgramOf } from "./src/call-program"
 import { streamSupported } from "./src/stream-client"
 import type { GalleryEntry } from "./src/entry"
 import { bindDraftsLine } from "./src/drafts"
@@ -115,6 +116,16 @@ export default function App() {
   const api = useMemo(() => new BerryApi(serverUrl), [])
   const [dialing, setDialing] = useState(false)
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
+  // The image's call recipe is ordinary trajectory-local Store content.
+  // Glass owns its one application key; Machine/MMI know neither the key
+  // nor the recipe. Omitting it from the image removes the affordance.
+  const center = ui.center
+  const callProgram = useMemo(() => callProgramOf(index.stores.get(center) ?? []), [index.stores, center])
+  // The line's HOME: the head the call was dialed from. When the line
+  // ends — the user's own hang-up or the machine's — a center showing
+  // the dead line returns home (a killed head's feed once stood in the
+  // center until the user navigated away by hand).
+  const [callHome, setCallHome] = useState<Readonly<{ line: string; home: string }>>()
   const callStreams = useMemo(() => index.streams.filter((entry) => !dismissed.has(entry.url)), [index.streams, dismissed])
   useEffect(() => {
     // Lines the machine ended leave the dismissal set; a machine with
@@ -130,24 +141,30 @@ export default function App() {
   // THE DETERMINISTIC DIAL (docs/LIVE.md): the run door births the
   // line in one POST — the same branch machinery sys_run rides, zero
   // model passes; the center head spawns. The standing prompt is a
-  // BLOCK of the boot image — the glass names its ADDRESS through the
-  // door's one value reader and carries no instruction text of its
-  // own: an instruction a model runs under lives in the graph, the
-  // same for every modality.
+  // BLOCK of the boot image — the recipe names its ADDRESS through the
+  // door's one value reader and Glass carries no prompt or opening text
+  // of its own. The ModelRef is composition's connected live hardware;
+  // the born Head records that selection through ordinary model/config.
   const liveModel = index.liveModel
-  const center = ui.center
   const dial = useCallback(() => {
-    if (liveModel === undefined) return
+    if (liveModel === undefined || callProgram === undefined || dialing) return
     setDialing(true)
+    // The line's language (BCP-47): the machine's own pin
+    // (BERRY_LIVE_LANGUAGE) outranks the shell locale — an Electron
+    // shell answers en-US whatever the caller speaks, and unpinned ASR
+    // drifted one Russian call through Japanese and Portuguese.
+    const language = liveModel.language ?? shellOf()?.locale ?? (globalThis as { navigator?: { language?: string } }).navigator?.language
     void api
       .run(center, {
-        value: "prompts/voice-line.md",
-        input: "The user pressed the call button — greet them and talk.",
-        daemon: true,
-        config: { model: { provider: liveModel.provider, model: liveModel.model } },
+        ...callProgram,
+        config: {
+          model: { provider: liveModel.provider, model: liveModel.model },
+          ...(language === undefined || language === "" ? {} : { params: { language } }),
+        },
       })
+      .then((born) => setCallHome({ line: born.head, home: center }))
       .catch(() => setDialing(false))
-  }, [api, liveModel, center])
+  }, [api, liveModel, callProgram, center, dialing])
   // THE DETERMINISTIC HANG-UP: the close door ends the line in one
   // POST — the one close mechanism, the closure delivered to the
   // spawner; every glass drops the ring the moment the door withdraws.
@@ -156,11 +173,33 @@ export default function App() {
       setDialing(false)
       const hung = index.streams.find((entry) => entry.head === liveHead)
       if (hung !== undefined) setDismissed((prior) => new Set([...prior, hung.url]))
-      void api.close(liveHead).catch(() => undefined)
+      void api.close(liveHead).catch(() => {
+        // A refused close is not a closed line. Re-expose its standing
+        // stream instead of keeping a glass-local dismissal that can
+        // hide a live Head forever after a network or lifecycle fault.
+        if (hung !== undefined) setDismissed((prior) => new Set([...prior].filter((url) => url !== hung.url)))
+      })
+      // The hang-up LEAVES the dead line's feed: a center showing the
+      // line returns to the head the call was dialed from.
+      setUi((prior) =>
+        prior.center === liveHead ? { ...prior, center: callHome?.line === liveHead ? callHome.home : "main", view: "head" as const } : prior,
+      )
+      setCallHome(undefined)
     },
-    [api, index.streams],
+    [api, index.streams, callHome],
   )
-  const callable = liveModel !== undefined && callStreams.length === 0 && streamSupported()
+  // The machine's own ending returns home the same way: the line's
+  // head closed (the agent said goodbye, another glass hung up) while
+  // the center still showed it.
+  useEffect(() => {
+    if (callHome === undefined || index.heads === undefined) return
+    const row = index.heads.find((entry) => entry.name === callHome.line)
+    if (row === undefined || row.status === "closed") {
+      setUi((prior) => (prior.center === callHome.line ? { ...prior, center: callHome.home, view: "head" as const } : prior))
+      setCallHome(undefined)
+    }
+  }, [index.heads, callHome])
+  const callable = liveModel !== undefined && callProgram !== undefined && !dialing && callStreams.length === 0 && streamSupported()
 
   // ⌘/Ctrl+B and ⌘/Ctrl+J toggle the docks from the keyboard (web).
   useEffect(() => {

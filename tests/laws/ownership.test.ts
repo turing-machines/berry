@@ -70,7 +70,7 @@ const statefulClasses = (): ReadonlyMap<string, readonly string[]> => {
 test("§20 the mutable-state owners are exactly the named list — a new stateful class is a conscious act, never an accretion", () => {
   const found = statefulClasses()
   const expected: Readonly<{ [layer: string]: readonly string[] }> = {
-    // core, ports, mmi, server, composition hold immutable values and
+    // core, ports, mmi, composition hold immutable values and
     // pure functions — no owner. (Head performs pure state transitions
     // over HeadState values; it owns nothing mutable and lawfully
     // stands outside this list.)
@@ -116,6 +116,11 @@ test("§20 the mutable-state owners are exactly the named list — a new statefu
       "adapters/storage/memory-blobs.ts#MemoryBlobs",
       "adapters/storage/memory-records.ts#MemoryRecords",
     ],
+    // docs/LIVE.md: the stream door's WebRTC media transport — the
+    // pacer kernel owns the outbound timeline (the continuous stream,
+    // the learned reserve, the per-item delivered watermark);
+    // harvested from the ratchet-machine rendering.
+    server: ["server/display/pace.ts#Pacer"],
     // §21 Recall: the derived-state register beside the record.
     indexer: ["indexer/sidecar.ts#Sidecar"],
   }

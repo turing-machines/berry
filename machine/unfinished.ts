@@ -240,6 +240,16 @@ export const closureDelivery = (
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> | undefined => {
   const note = spawnNoteOf(read, store)
   if (note === undefined || note.spawner === closed) return undefined
+  // THE FORK OF THE CLOSURE (§6.7): a closure is WORK RETURNED — the
+  // spawner awaits a worker's ending, so the delivery lands as input
+  // and provokes the receiving pass. A DAEMON is awaited by NOBODY:
+  // its close is a fact the record already states (the head leaves
+  // the spawner's live region by construction, the trajectory stays
+  // readable), so nothing delivers and no pass is spent — a phone
+  // line's hang-up once cost the spawner a full model pass just to
+  // nod at it, and a quiet enqueue instead would pin the spawner's
+  // glass on a spinner for input nobody was going to answer.
+  if (note.daemon) return undefined
   const target = heads(note.spawner)
   if (target === undefined || target.status !== "open") return undefined
   // §6.7: the LAST WORD is the head's own last block — a delivery is

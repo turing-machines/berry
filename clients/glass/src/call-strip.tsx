@@ -137,7 +137,7 @@ export const CallPanel = ({
             {stream.label}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
-            {live ? (mic ? clock(view?.since ?? null) : `${clock(view?.since ?? null)} · mic unavailable`) : joined ? "connecting…" : ringing ? "incoming call" : "call"}
+            {live ? `${clock(view?.since ?? null)}${mic ? "" : " · mic unavailable"}` : joined ? "connecting…" : ringing ? "incoming call" : "call"}
           </Text>
         </View>
         <View style={styles.actions}>

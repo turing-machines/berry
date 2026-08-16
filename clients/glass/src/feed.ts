@@ -228,6 +228,14 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
       if (value["fault"] !== undefined) return card(id, "page fault", value["fault"], "bad")
       return card(id, "page act", value["event"] ?? null, "info")
     }
+    if (isObject(value) && typeof value["closed"] === "string") {
+      // §6.7: closure evidence — a worker's RETURN stands as the head's
+      // own chip, the same row its spawn stands as; both ends of the
+      // worker's life are one derived row, and its report is one tap
+      // inside. A raw "user" card once dressed every returned worker
+      // as an anonymous message.
+      return { kind: "head", id, head: value["closed"] }
+    }
     const attachments = attachmentsOf(target.payload, referenced)
     if (text !== "" || attachments.length > 0) {
       return {
@@ -440,7 +448,7 @@ const actsOf = (page: RecordPage): ReadonlyMap<string, readonly JsonValue[]> => 
   return acts
 }
 
-export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
+export const buildFeed = (page: RecordPage, busy = false): readonly FeedItem[] => {
   const items: FeedItem[] = []
   const acts = actsOf(page)
   const cards = new Map<string, { item: FeedItem & { kind: "card" }; at: number; shown: boolean; tool: string }>()
@@ -566,9 +574,14 @@ export const buildFeed = (page: RecordPage): readonly FeedItem[] => {
   // reading a delivery gets (a glass once kept an optimistic mirror that
   // lost the user's words on reload and spun forever after a cancel).
   // A §7.7 flush empties the served queue, and the rows die with it.
+  // A BUSY head has already TAKEN its standing queue (the pass served
+  // it at composition; the dequeue lands with the settle) — dressing a
+  // served input as "pending" spun a wait sign over an instant, done
+  // step for the whole length of the model's thinking.
   for (const block of page.queue) {
     const item = landedItem(`queued·${block.id}`, block, page.referenced)
-    if (item.kind === "bubble") items.push({ ...item, pending: true })
+    if (busy) items.push(item)
+    else if (item.kind === "bubble") items.push({ ...item, pending: true })
     else if (item.kind === "card") items.push({ ...item, tone: "pending" })
     else items.push(item)
   }

@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import { fault } from "../../core/fault.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom } from "../../core/names.ts"
 import type { HeadName } from "../../core/names.ts"
@@ -127,7 +128,13 @@ const rig = async (chatPasses: ModelEvent[][], turnScripts: ModelEvent[][]) => {
   }
   let machine!: Machine
   const streams = new StreamRegister({ mint: () => `stream-token-${Math.random().toString(16).slice(2)}` })
-  const pump = new LivePump({ records, model, streams, send: (to, block) => machine.send(to, block) })
+  const pump = new LivePump({
+    model,
+    streams,
+    transcript: async (to, text) => {
+      await machine.ingressTranscript(to, text)
+    },
+  })
   machine = new Machine({
     records,
     blobs,
@@ -334,7 +341,7 @@ test("THE WIRE FOLLOWS THE BYTES: input arriving with no wire standing buffers a
   assert.equal(liveModel.wires, 2, "one redial serves — bytes route to whatever wire stands")
 })
 
-test("THE DETERMINISTIC DIAL: the run ingress births the live head from the primitives alone — zero model passes on the spawner; the closure still delivers to it", async () => {
+test("THE DETERMINISTIC DIAL: the run ingress births the live head from the primitives alone — zero model passes on the spawner, ONE FOOTPRINT on its chain; a daemon's closure is quiet", async () => {
   // The witnessed cost (live tape): a button's dial rode a chat pass —
   // ~30 seconds of reasoning before the sandwich. The run door is the
   // same branch machinery sys_run rides, performed at the door with
@@ -361,14 +368,62 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
   assert.equal(liveModel.wires, 1, "the pass rode the wire — the run door carried the config as a dispatch carry")
   assert.ok((await wordsOf(bornHead)).some((held) => held.role === "assistant" && held.text === "hello — I am on the line"))
   assert.ok(streams.sessionOf(bornHead) !== undefined, "the door followed the modality")
-  const mainState = (await records.snapshot()).head(main)!
-  assert.equal(mainState.epoch, 0, "the spawner's chain never moved and no pass ran on it")
+  const at1 = await records.snapshot()
+  const mainState = at1.head(main)!
+  // §13.3 THE ONE FOOTPRINT: the door's run lands the model path's own
+  // sys_run call/result pair on the spawner's chain — ONE deterministic
+  // advance, never a model pass (the spawner's chat script is empty and
+  // stays untouched); the glass's head chip derives from this record.
+  assert.equal(mainState.epoch, 1, "one deterministic advance — the footprint, not a pass")
+  const ack = at1.block(mainState.tip)!
+  assert.equal((ack.payload as { head?: string }).head, "run-ingress-line", "the spawner's chain carries the door's own sys_run footprint")
 
-  // The line ends itself by the ordinary daemon law; the closure
-  // delivers to the SPAWNER the run door named.
+  // The line ends itself by the ordinary daemon law. THE FORK OF THE
+  // CLOSURE: nobody awaits a daemon — its close delivers nothing and
+  // provokes no pass on the spawner (a hang-up once cost the spawner
+  // a full model pass just to nod at it, and a quiet enqueue pinned
+  // the spawner's glass on a spinner instead).
   liveModel.pushByte({ kind: "transcript", text: "bye" })
   await until(async () => (await records.snapshot()).head(bornHead)?.status === "closed")
-  await until(async () => ((await records.snapshot()).head(main)?.inputQueue.length ?? 0) > 0)
+  await machine.quiesce()
+  const after = (await records.snapshot()).head(main)!
+  assert.equal(after.inputQueue.length, 0, "the daemon's closure is a fact of the record, never an input")
+  assert.equal(after.epoch, 1, "the footprint's own advance stands alone — the hang-up spent nothing on the spawner")
+})
+
+test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and wire stand at birth, zero passes run, and the caller's first transcript is the first input that schedules the head; a chat run refuses the empty opening whole", async () => {
+  const { machine, streams, liveModel, wordsOf } = await rig(
+    [], // the spawner's model is never consulted
+    [[text("Hi! I can hear you."), end]], // the ONE script: the answer to the caller's first words
+  )
+  const born = await machine.ingressRun(main, {
+    value: "You are the voice of this line.",
+    input: "",
+    name: "waiting-line",
+    daemon: true,
+    config: { model: { provider: "live", model: "scripted-live" } },
+  })
+  // The plumbing stands at birth, over a birth composition — no pass
+  // spent, nothing greets, nothing spins.
+  await until(() => liveModel.wires === 1)
+  assert.ok(streams.sessionOf(born.head) !== undefined, "the door followed the modality at birth")
+  await machine.quiesce()
+  assert.equal(liveModel.turnContexts.length, 0, "no pass ran — the line waits for the caller")
+  assert.ok((await wordsOf(born.head)).every((held) => held.role !== "assistant"), "the record carries no opening word")
+
+  // The caller speaks: ASR's keyboard is the FIRST input — it
+  // schedules the head, and the answer pairs to the caller's words.
+  liveModel.pushByte({ kind: "transcript", text: "hello, anyone there?" })
+  await until(async () => (await wordsOf(born.head)).some((held) => held.role === "assistant" && held.text === "Hi! I can hear you."))
+  assert.equal(liveModel.turnContexts.length, 1, "exactly one pass ran — the transcript's own")
+  assert.ok(JSON.stringify(liveModel.turnContexts[0]!.window).includes("hello, anyone there?"), "the pass's window opens with the caller's words — the first exchange pairs whole, no greeting precedes")
+
+  // The empty opening is the LIVE line's alone: a chat head with no
+  // first input would be a ghost nothing ever wakes — refused whole.
+  await assert.rejects(
+    machine.ingressRun(main, { value: "You are a chat head.", input: "" }),
+    (error: unknown) => (error as { fault?: { code?: string } }).fault?.code === "run_invalid",
+  )
 })
 
 test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded prompt block and the born head's entry IS that block — no instruction text crosses the door", async () => {
@@ -380,7 +435,7 @@ test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded
   const at0 = await records.snapshot()
   const state = at0.head(main)!
   const persona = msg({ role: "system", parts: [{ kind: "text", text: "You are the voice on a live line." }] })
-  const key = "prompts/persona.md"
+  const key = "line/persona"
   const pair = machineStorePair(state.tip, "seed", { key, value: persona.id as string }, { block: persona.id }, { key, block: persona.id })
   await records.commit({ blocks: [persona, pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
 
@@ -424,15 +479,12 @@ test("THE SAME ASK DIALS AGAIN: a minted run name climbs past spent names — on
 test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass instead of hanging it forever — no other wall covers the connect", async () => {
   const { LivePump } = await import("../../machine/live.ts")
   const { StreamRegister } = await import("../../machine/display/stream.ts")
-  const { MemoryRecords } = await import("../../adapters/storage/memory-records.ts")
-  const { MemoryBlobs } = await import("../../adapters/storage/memory-blobs.ts")
-  const records = new MemoryRecords(new MemoryBlobs())
   const streams = new StreamRegister({ mint: () => "wall-token" })
   const model: Model = {
     generate: () => (async function* () {})(),
     live: () => new Promise(() => undefined), // the witnessed class: connect never resolves, never rejects
   }
-  const pump = new LivePump({ records, model, streams, send: async () => undefined, dialMs: 50 })
+  const pump = new LivePump({ model, streams, transcript: async () => undefined, dialMs: 50 })
   const t0 = Date.now()
   await assert.rejects(
     pump.ensure(headNameFrom("walled"), { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null }),
@@ -442,15 +494,48 @@ test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass ins
   assert.ok(Date.now() - t0 < 3000, "the wall is the pump's own bound")
 })
 
+test("A REFUSED WITNESS NEVER MUTES THE LINE: a transcript landing that faults (the hang-up race) loses one witness — the byte plane pumps on and a dead wire still leaves the cache", async () => {
+  const { LivePump } = await import("../../machine/live.ts")
+  const { StreamRegister } = await import("../../machine/display/stream.ts")
+  const streams = new StreamRegister({ mint: () => `mute-token-${Math.random().toString(16).slice(2)}` })
+  const liveModel = new ScriptedLiveModel()
+  const model: Model = {
+    generate: () => (async function* () {})(),
+    live: (config, context, signal) => liveModel.live(config, context, signal),
+  }
+  const pump = new LivePump({
+    model,
+    streams,
+    transcript: async () => {
+      throw fault("head_closed", { head: "muted" }) // the landing refuses — the head is closing under a hang-up
+    },
+  })
+  const head = headNameFrom("muted")
+  await pump.ensure(head, { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null })
+  const heard: Uint8Array[] = []
+  streams.sessionOf(head)!.attachClient({ chunk: (bytes) => heard.push(bytes), control: () => undefined, close: () => undefined })
+
+  liveModel.pushByte({ kind: "transcript", text: "lost witness" })
+  liveModel.pushByte({ kind: "chunk", item: "t1", bytes: new Uint8Array([5]) })
+  await until(() => heard.length > 0)
+
+  // The wire dies; the ONE exit clears the cache even after the refusal —
+  // the client's stream of bytes then redials instead of pouring into a
+  // corpse forever.
+  liveModel.pushByte({ kind: "end", cause: "wire" })
+  await until(() => {
+    streams.sessionOf(head)!.fromClient(new Uint8Array([9]))
+    return liveModel.wires === 2
+  })
+  pump.release(head)
+})
+
 test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — the timer never shoots a standing session", async () => {
   // Witnessed live: a wall cleared only on abort kept ticking past the
   // SUCCESSFUL dial and closed the session dead exactly dialMs in —
   // every call died mid-greeting to the machine's own timer.
   const { LivePump } = await import("../../machine/live.ts")
   const { StreamRegister } = await import("../../machine/display/stream.ts")
-  const { MemoryRecords } = await import("../../adapters/storage/memory-records.ts")
-  const { MemoryBlobs } = await import("../../adapters/storage/memory-blobs.ts")
-  const records = new MemoryRecords(new MemoryBlobs())
   const streams = new StreamRegister({ mint: () => "outlive-token" })
   let closed = false
   const model: Model = {
@@ -470,7 +555,7 @@ test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — t
       }
     },
   }
-  const pump = new LivePump({ records, model, streams, send: async () => undefined, dialMs: 40 })
+  const pump = new LivePump({ model, streams, transcript: async () => undefined, dialMs: 40 })
   await pump.ensure(headNameFrom("outlived"), { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null })
   await new Promise((tick) => setTimeout(tick, 120)) // three walls past the dial
   assert.equal(closed, false, "the wall cleared when the race settled — the session stands")

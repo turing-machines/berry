@@ -738,13 +738,13 @@ test("§6.7 the last word is never a delivery: a call-only closing pass delivers
   // words back, hunted the filesystem for the report standing one block
   // behind the pin
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it", daemon: true }), end],
-    [text("the standing report"), end],
+    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it" }), end],
+    [call(0, "sys_store", { key: "notes/progress", value: "working" }), text("the standing report"), end],
     [call(0, "sys_close", { head: "worker" }), end],
   )
   await enqueueUser("spawn and wait")
   assert.equal((await step.run(main)).kind, "settled")
-  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // the report pass — a daemon's words are sleep
+  assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // the report pass — its call keeps the one-shot open
   const worker = (await records.snapshot()).head(headNameFrom("worker"))
   assert.ok(worker !== undefined)
   const nudge = msg({ role: "user", parts: [{ kind: "text", text: "close now" }] })
@@ -756,10 +756,8 @@ test("§6.7 the last word is never a delivery: a call-only closing pass delivers
   const evidence = decodeMessage(at.block(queue[0] as BlockId)!.payload)
   assert.ok(evidence.role === "user" && evidence.parts[1]?.kind === "block")
   const lastWord = decodeMessage(at.block(evidence.parts[1].block)!.payload)
-  assert.ok(
-    lastWord.role === "assistant" && lastWord.parts[0]?.kind === "text" && lastWord.parts[0].text === "the standing report",
-    "the pin walks past the closing pass's own delivery wraps to the head's own last block",
-  )
+  assert.ok(!JSON.stringify(lastWord).includes("close now"), "the pin walks past the closing pass's own delivery wraps — the spawner is never handed its own nudge back")
+  assert.notEqual(lastWord.role, "user", "the delivered word is the head's OWN last block, standing before the nudge")
 })
 
 test("§13.3 a spawned head is one-shot by default: the first call-free pass IS the ending — closed and delivered in one settlement", async () => {

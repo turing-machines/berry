@@ -23,13 +23,33 @@ import { boot } from "../../composition/boot.ts"
 
 const main = headNameFrom("main")
 
+const writeManifest = async (
+  dir: string,
+  tools: readonly string[] = ["echo"],
+  extraEntries: Readonly<Record<string, string>> = {},
+): Promise<void> => {
+  await writeFile(
+    join(dir, "image.json"),
+    JSON.stringify({
+      root: "prefix/identity",
+      entries: {
+        "prefix/identity": "content/identity.md",
+        "prefix/manual/style": "content/style.md",
+        ...extraEntries,
+      },
+      tools,
+    }),
+  )
+}
+
 const writeSeed = async (dir: string, instruction: string, echoMain: string): Promise<void> => {
-  await mkdir(join(dir, "instructions"), { recursive: true })
+  await mkdir(join(dir, "content"), { recursive: true })
   await mkdir(join(dir, "tools", "echo"), { recursive: true })
-  await writeFile(join(dir, "identity.md"), "I am the seeded machine.")
-  await writeFile(join(dir, "instructions", "style.md"), instruction)
+  await writeFile(join(dir, "content", "identity.md"), "I am the seeded machine.")
+  await writeFile(join(dir, "content", "style.md"), instruction)
   await writeFile(join(dir, "tools", "echo", "schema.json"), JSON.stringify({ description: "echo a word" }))
   await writeFile(join(dir, "tools", "echo", "main"), echoMain)
+  await writeManifest(dir)
 }
 
 const rig = async () => {
@@ -45,7 +65,7 @@ const rig = async () => {
   return { dir, records, view, cleanup: () => rm(dir, { recursive: true, force: true }) }
 }
 
-test("§19.1/§19.5 an empty store boots one root Head from identity.md, with instructions and tools bound", async () => {
+test("§19.1/§19.5 an empty store boots one root Head from the image reset vector, with content and selected tools bound", async () => {
   const { dir, records, view, cleanup } = await rig()
   try {
     await boot(records, await loadSeedImage(dir))
@@ -60,7 +80,7 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
     }
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
-    const instruction = store.get(storeKeyFrom("prefix/instructions/style.md"))
+    const instruction = store.get(storeKeyFrom("prefix/manual/style"))
     assert.ok(instruction !== undefined)
     const echo = store.get(storeKeyFrom("tools/echo"))
     assert.ok(echo !== undefined)
@@ -68,6 +88,29 @@ test("§19.1/§19.5 an empty store boots one root Head from identity.md, with in
     assert.equal(descriptor.value["description"], "echo a word")
     const body = decodeMessage((at.block(descriptor.body) as Block).payload)
     assert.ok(body.role === "system" && body.parts[0]?.kind === "text" && body.parts[0].text === "You echo the given word back.")
+  } finally {
+    await cleanup()
+  }
+})
+
+test("§19.5 image.json alone maps inert text/JSON files to arbitrary Store keys and owns their removal", async () => {
+  const { dir, records, view, cleanup } = await rig()
+  try {
+    await writeFile(join(dir, "content", "glass.json"), JSON.stringify({ value: "line/voice", daemon: true }))
+    await writeFile(join(dir, "content", "not-loaded.md"), "this file is present but inert")
+    await writeManifest(dir, ["echo"], { "applications/glass/call": "content/glass.json" })
+    await boot(records, await loadSeedImage(dir))
+    const loaded = await view()
+    const setting = loaded.store.get(storeKeyFrom("applications/glass/call"))
+    assert.ok(setting !== undefined)
+    const message = decodeMessage((loaded.at.block(setting.block) as Block).payload)
+    assert.ok(message.role === "system")
+    assert.deepEqual(message.parts, [{ kind: "json", value: { value: "line/voice", daemon: true } }])
+    assert.equal(loaded.store.has(storeKeyFrom("content/not-loaded.md")), false, "a path derives no key and loads no block")
+
+    await writeManifest(dir)
+    await boot(records, await loadSeedImage(dir))
+    assert.equal((await view()).store.has(storeKeyFrom("applications/glass/call")), false, "a removed arbitrary binding clears while image-owned")
   } finally {
     await cleanup()
   }
@@ -122,11 +165,12 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
     await mkdir(join(dir, "tools", "shout"), { recursive: true })
     await writeFile(join(dir, "tools", "shout", "schema.json"), JSON.stringify({ description: "shout a word" }))
     await writeFile(join(dir, "tools", "shout", "main"), "You shout the given word.")
+    await writeManifest(dir, ["echo", "shout"])
     await boot(records, await loadSeedImage(dir))
     const after = await view()
     assert.ok(after.store.get(storeKeyFrom("tools/shout")) !== undefined) // added
-    const instructionBefore = before.store.get(storeKeyFrom("prefix/instructions/style.md"))
-    const instructionAfter = after.store.get(storeKeyFrom("prefix/instructions/style.md"))
+    const instructionBefore = before.store.get(storeKeyFrom("prefix/manual/style"))
+    const instructionAfter = after.store.get(storeKeyFrom("prefix/manual/style"))
     assert.ok(instructionBefore?.block !== undefined && instructionAfter?.block !== undefined)
     assert.notDeepEqual(instructionAfter.block, instructionBefore.block) // replaced at new content
     const echoBefore = before.store.get(storeKeyFrom("tools/echo"))
@@ -206,11 +250,12 @@ test("§19.5 the seed's other half: a machine-authored entry the seed no longer 
     // The seed loses the echo tool — a deleted seed tool once stood on
     // live lines as a spawnable trap whose road the machine refused.
     await rm(join(dir, "tools", "echo"), { recursive: true, force: true })
+    await writeManifest(dir, [])
     await boot(records, await loadSeedImage(dir))
     const after = await view()
     assert.equal(after.store.get(storeKeyFrom("tools/echo")), undefined, "the machine-authored entry cleared with its seed")
     assert.deepEqual(after.store.get(storeKeyFrom("tools/mine"))?.block, own.id, "the model's own standing entry is not the seed's to take down")
-    assert.ok(after.store.get(storeKeyFrom("prefix/instructions/style.md")) !== undefined, "seeded entries stand untouched")
+    assert.ok(after.store.get(storeKeyFrom("prefix/manual/style")) !== undefined, "seeded entries stand untouched")
     // Idempotent: a rescan clears nothing twice.
     const tipAfter = after.state.tip
     await boot(records, await loadSeedImage(dir))
@@ -310,7 +355,7 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   const editTool = await readFile(join(seed, "tools", "edit_file", "main"), "utf8")
   assert.ok(editTool.includes("sys_load"), "an edit miss names load-then-re-store")
   // the .md hard-wraps lines, so the pins read the flowed text
-  const machineMd = (await readFile(join(seed, "instructions", "machine.md"), "utf8")).replace(/\s+/g, " ")
+  const machineMd = (await readFile(join(seed, "content", "machine.md"), "utf8")).replace(/\s+/g, " ")
   assert.ok(machineMd.includes("nothing wakes it by itself"), "the spawner learns that a wordy daemon sleeps until driven")
   assert.ok(machineMd.includes("ending is ONE pass"), "the daemon learns that final words and sys_close ride one pass")
   assert.ok(machineMd.includes("ONE-SHOT by default"), "the spawner learns that answering ends a worker")
@@ -318,7 +363,7 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   // filename ran as the whole standing prompt while the file's blob sat
   // pinned in the write result's files field
   assert.ok(machineMd.includes("A path is the bench's name, never the machine's"), "a path string in a value parameter is a literal, not a name")
-  const patternsMd = (await readFile(join(seed, "instructions", "patterns.md"), "utf8")).replace(/\s+/g, " ")
+  const patternsMd = (await readFile(join(seed, "content", "patterns.md"), "utf8")).replace(/\s+/g, " ")
   assert.ok(patternsMd.includes("Prefer the smallest shape that answers"), "the chooser law heads the pattern instruction")
   assert.ok(patternsMd.includes("Storing IS handing"), "the corpus hand-off rides store inheritance")
   assert.ok(patternsMd.includes("ids are universal"), "results return by id — keys die with their line")
@@ -327,7 +372,7 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   // a crash that landed one pass later
   assert.ok(machineMd.includes("needs no `#!`"), "a typed file runs by its declared type — the redundant marker died")
   assert.ok(machineMd.includes("launch watch"), "a launch death lands in the same view as the spawn ack")
-  const toolsMd = (await readFile(join(seed, "instructions", "tools.md"), "utf8")).replace(/\s+/g, " ")
+  const toolsMd = (await readFile(join(seed, "content", "tools.md"), "utf8")).replace(/\s+/g, " ")
   assert.ok(toolsMd.includes("needs no `#!`"), "a typed file block is a program at the tool seam too")
   // the background line: an image's canonical id written as literal
   // content, and a static server 500ing every __dirname-relative asset

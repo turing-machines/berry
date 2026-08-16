@@ -67,6 +67,10 @@ export type BerryShell = Readonly<{
    * chosen (--machine / BERRY_URL / persisted config) — the first
    * rung of the server-url resolution ladder (docs/OVERVIEW.md). */
   machineUrl?: string
+  /** The host system's language preference (BCP-47) — the shell's own
+   * locale APIs; a sandboxed page's navigator.language answers the
+   * bundle's locale, not the user's. */
+  locale?: string
   /** The glass HANDS its RESOLVED appearance to the shell (§12.2's
    * gesture at the shell seam) so the native window chrome — the
    * caption buttons on the hidden title bar — wears the same sky as

@@ -1,9 +1,28 @@
 #!/usr/bin/env bash
 # Dev stack: the berry server and the Expo web app in one terminal.
 # `npm run dev` starts both; `npm run dev:fresh` resets the machine first.
-# Every child dies with this script, so a rerun never meets a busy port.
+# The web app is a DIAL: `npm run dev -- --no-web` (or BERRY_WEB=off)
+# starts the server alone — testing the desktop shell needs no second
+# glass ringing beside it. Every child dies with this script, so a
+# rerun never meets a busy port.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# The flag wins over the environment, the environment (shell or .env)
+# over the default (on) — resolved below, after .env loads.
+FRESH=0
+FLAG_WEB=""
+for arg in "$@"; do
+  case "$arg" in
+    --fresh) FRESH=1 ;;
+    --no-web) FLAG_WEB=off ;;
+    --web) FLAG_WEB=on ;;
+    *)
+      echo "unknown flag: ${arg} (known: --fresh, --web, --no-web)" >&2
+      exit 1
+      ;;
+  esac
+done
 
 # Load .env (KEY=value lines) without overriding what the caller already
 # exported: the shell environment wins over the file.
@@ -25,6 +44,7 @@ export PORT="${PORT:-4400}"
 APP_PORT="${APP_PORT:-8081}"
 export BERRY_DIR="${BERRY_DIR:-.}"
 export EXPO_PUBLIC_BERRY_URL="http://127.0.0.1:${PORT}"
+WEB="${FLAG_WEB:-${BERRY_WEB:-on}}"
 
 if [[ -z "${BERRY_MODEL:-}" ]]; then
   echo "BERRY_MODEL is not set" >&2
@@ -38,7 +58,7 @@ fi
 # Machine-lived state — records/, blobs/ — is .berry; the bench sits
 # beside it as workspace/. A fresh machine resets both: bench files
 # whose blocks died with the record would otherwise stand orphaned.
-if [[ "${1:-}" == "--fresh" ]]; then
+if [[ "$FRESH" == "1" ]]; then
   rm -rf "${BERRY_DIR}/.berry" "${BERRY_DIR}/workspace"
   echo "machine reset: removed ${BERRY_DIR}/.berry and ${BERRY_DIR}/workspace"
 fi
@@ -47,8 +67,12 @@ fi
 # but only this repo's own processes are fair game: a stranger on the
 # port is named and the run refuses instead of killing it.
 # lsof exits nonzero on a free port; that is the good case, not an error.
+# With the web dial off, port APP_PORT is not ours to claim — a web
+# glass the user runs separately stands untouched.
+ports=("$PORT")
+if [[ "$WEB" == "on" ]]; then ports+=("$APP_PORT"); fi
 repo_dir="$(pwd)"
-for port in "$PORT" "$APP_PORT"; do
+for port in "${ports[@]}"; do
   for pid in $(lsof -ti:"$port" -sTCP:LISTEN 2>/dev/null || true); do
     cmd="$(ps -o args= -p "$pid" 2>/dev/null || true)"
     if [[ "$cmd" == *"$repo_dir"* || "$cmd" == *"composition/main.ts"* || "$cmd" == *"expo start"* ]]; then
@@ -61,7 +85,7 @@ for port in "$PORT" "$APP_PORT"; do
   done
 done
 
-if [[ ! -d clients/glass/node_modules ]]; then
+if [[ "$WEB" == "on" && ! -d clients/glass/node_modules ]]; then
   (cd clients/glass && npm install)
 fi
 
@@ -138,8 +162,18 @@ fi
 
 echo
 echo "  berry server: http://127.0.0.1:${PORT}"
-echo "  app:          http://localhost:${APP_PORT}"
+if [[ "$WEB" == "on" ]]; then
+  echo "  app:          http://localhost:${APP_PORT}"
+else
+  echo "  app:          off (--web or BERRY_WEB=on to serve it)"
+fi
 echo
+
+if [[ "$WEB" != "on" ]]; then
+  # Server-only: the desktop shell (or any other glass) is the surface.
+  wait "$server_pid"
+  exit 0
+fi
 
 # Expo runs in the background so `wait` (interruptible, unlike a foreground
 # child) lets the trap fire the moment a signal lands. Its stdin is

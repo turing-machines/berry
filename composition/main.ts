@@ -68,7 +68,7 @@ import { startRecall } from "../indexer/serve.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_LIVE_MODEL", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_LIVE_MODEL", "BERRY_LIVE_LANGUAGE", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -250,7 +250,7 @@ export const run = async (): Promise<void> => {
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block
   })
-  // docs/AUDIO.md §10.21: the chat provider carries every pass; a
+  // docs/LIVE.md §10.21: the chat provider carries every pass; a
   // GEMINI_API_KEY mounts the live dialect BESIDE it and the router
   // delegates by the ref's provider — one Model surface, one registry,
   // one `model/config` reader; a live selection without the key never
@@ -275,10 +275,11 @@ export const run = async (): Promise<void> => {
   // beside the ONE stepper; a streaming model's turn is an ordinary
   // pass through the standing wire.
   const livePump = new LivePump({
-    records,
     model: models,
     streams,
-    send: (to, block) => machine.send(to, block),
+    transcript: async (to, text) => {
+      await machine.ingressTranscript(to, text)
+    },
     log: hub.channel("machine.live"),
   })
   machine = new Machine({
@@ -292,7 +293,20 @@ export const run = async (): Promise<void> => {
     // brief so the dial gesture is derivable, never guessed. The
     // default is the dialect's proven family; BERRY_LIVE_MODEL
     // overrides.
-    ...(gemini === undefined ? {} : { liveModel: { provider: "gemini", model: process.env["BERRY_LIVE_MODEL"] ?? "gemini-3.1-flash-live-preview" } }),
+    ...(gemini === undefined
+      ? {}
+      : {
+          liveModel: {
+            provider: "gemini",
+            model: process.env["BERRY_LIVE_MODEL"] ?? "gemini-3.1-flash-live-preview",
+            // The line's language, pinned MACHINE-side (BCP-47): a
+            // client locale is a guess (an Electron shell answers
+            // en-US whatever the caller speaks), and unpinned ASR
+            // auto-detects per utterance — one Russian call drifted
+            // through Japanese and Portuguese.
+            ...(process.env["BERRY_LIVE_LANGUAGE"] === undefined ? {} : { language: process.env["BERRY_LIVE_LANGUAGE"] }),
+          },
+        }),
     table,
     handlers: { ...SYSTOOL_HANDLERS, ...computerSystools(manager, blobs), ...signSystools(signers) },
     signers: Object.keys(signers), // §15 sys_sign: an unknown signer refuses at admission

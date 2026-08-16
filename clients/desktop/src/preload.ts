@@ -19,12 +19,14 @@ ipcRenderer.on("attach:event", (_event, data: AttachPaneEvent) => {
 })
 
 const machineArg = process.argv.find((argument) => argument.startsWith("--berry-machine="))?.slice("--berry-machine=".length)
+const localeArg = process.argv.find((argument) => argument.startsWith("--berry-locale="))?.slice("--berry-locale=".length)
 
 const face: BerryShell = {
   shell: "berry-desktop",
   version: SHELL_VERSION,
   capabilities: SHELL_CAPABILITIES,
   ...(machineArg === undefined ? {} : { machineUrl: machineArg }),
+  ...(localeArg === undefined || localeArg === "" ? {} : { locale: localeArg }),
   theme: (appearance: Readonly<{ scheme: "light" | "dark"; background: string; ink: string }>) => {
     void ipcRenderer.invoke("chrome:theme", appearance)
   },

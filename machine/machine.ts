@@ -20,11 +20,12 @@ import { decodeProcessRecord } from "../core/process.ts"
 import type { LiveProcess, LiveView } from "./process-manager.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
+import { composePass } from "./compose.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
 import type { BlobIngress, CloseIngress, ClosureIngress, ClosureOrigin, IngressDeps, RunIngress, SendIngress } from "./ingress.ts"
-import { ingressBlob, ingressClose, ingressClosure, ingressRun, ingressSend } from "./ingress.ts"
+import { ingressBlob, ingressClose, ingressClosure, ingressRun, ingressSend, ingressTranscript } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
 import { INTERRUPT_CAUSE, recoverHead, SEVERED_CAUSE } from "./recovery.ts"
@@ -67,6 +68,9 @@ const MAX_RETRY_DELAY_MS = 60_000
 export class Machine {
   private readonly parts: MachineParts
   private readonly step: Step
+  /** The Step's own composed parts — kept so a birth-time composition
+   * (THE WAITING LINE's prime) reads exactly what a pass would. */
+  private readonly stepParts: StepParts
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly baseDelayMs: number
   private readonly log: Log
@@ -89,12 +93,13 @@ export class Machine {
   constructor(parts: MachineParts) {
     this.parts = parts
     this.observation = new Observation(parts.now)
-    this.step = new Step({
+    this.stepParts = {
       ...parts,
       carries: parts.carries ?? new Carries(), // §10.15: runtime memory; restart forgets
       announcements: () => [...(parts.announcements?.() ?? []), ...this.announcements()], // §10.8
       wake: (head) => this.wake(head), // §7.5: the Step wakes the foreign targets its commits made runnable
-    })
+    }
+    this.step = new Step(this.stepParts)
     this.sleep = parts.sleep ?? sleepUnlessAborted
     this.baseDelayMs = parts.baseDelayMs ?? DEFAULT_BASE_DELAY_MS
     this.log = parts.schedulerLog ?? SILENT
@@ -486,24 +491,56 @@ export class Machine {
     return ingressSend(this.ingressDeps(), head, body)
   }
 
+  /** §10.21: a live dialect's settled ASR takes the keyboard's ingress
+   * road; the pump never gains a commit dependency. */
+  ingressTranscript(head: HeadName, text: string): Promise<SendIngress> {
+    return ingressTranscript(this.ingressDeps(), head, text)
+  }
+
   /** §7.2's run gesture from a door — deterministic, the same branch
    * machinery the model's sys_run rides, no pass spent. */
-  ingressRun(spawner: HeadName, body: JsonValue): Promise<RunIngress> {
-    return ingressRun(
+  async ingressRun(spawner: HeadName, body: JsonValue): Promise<RunIngress> {
+    const born = await ingressRun(
       {
         ...this.ingressDeps(),
         ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
         wake: (head) => this.wake(head),
+        liveCapable: async (model) => (await this.parts.model.liveCapable?.(model)) === true,
       },
       spawner,
       body,
     )
+    // THE LINE WAITS (docs/LIVE.md): an empty opening birthed an
+    // unwoken live line — no pass runs, so the door and the vendor
+    // wire stand up HERE, over a birth composition (exactly what a
+    // pass would read). The caller's first settled transcript is then
+    // the first input that schedules the head.
+    const opening = (body as Record<string, unknown>)["input"]
+    if (typeof opening === "string" && opening.trim() === "") void this.primeLine(born.head)
+    return born
+  }
+
+  /** Open a waiting line's plumbing at birth: compose once, hand the
+   * pump the wire. A refused dial only logs — the door stands, and
+   * the pump's wire-follows-the-bytes redial heals on the first word. */
+  private async primeLine(head: HeadName): Promise<void> {
+    const pump = this.parts.pump
+    if (pump === undefined) return
+    try {
+      const snapshot = await this.parts.records.snapshot()
+      const state = snapshot.head(head)
+      if (state === undefined || state.status !== "open") return
+      const composed = await composePass(this.stepParts, state, snapshot)
+      await pump.ensure(head, composed.config, composed.context)
+    } catch (error) {
+      this.log.warn("waiting line prime failed", { head, error: String(error) })
+    }
   }
 
   /** docs/LIVE.md: the composition's admitted streaming model — the
    * same fact the brief states, served so a client's deterministic
    * dial can select it; undefined when none is admitted. */
-  liveModel(): Readonly<{ provider: string; model: string }> | undefined {
+  liveModel(): Readonly<{ provider: string; model: string; language?: string }> | undefined {
     return this.parts.liveModel
   }
 

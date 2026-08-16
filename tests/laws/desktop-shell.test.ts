@@ -2,6 +2,19 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { spawn } from "node:child_process"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
+
+/** WSLg maps even a HIDDEN Electron window onto the host desktop — a
+ * Chromium window flashing on every smoke run. The ozone headless
+ * platform keeps the whole shell off the display (CDP and offscreen
+ * rendering still work); xvfb-run, when installed, isolates it one
+ * step further. */
+const spawnShell = (bin: string, cwd: string, env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams => {
+  const xvfb = "/usr/bin/xvfb-run"
+  const args = ["--ozone-platform=headless", "--no-sandbox", "."]
+  const stdio: ("ignore" | "pipe")[] = ["ignore", "pipe", "pipe"]
+  return (existsSync(xvfb) ? spawn(xvfb, ["-a", bin, ...args], { cwd, env, stdio }) : spawn(bin, args, { cwd, env, stdio })) as ChildProcessWithoutNullStreams
+}
 import { join } from "node:path"
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
@@ -272,7 +285,7 @@ test("smoke: the shell boots through its fences and states readiness", { timeout
     return
   }
   const ready = await new Promise<{ event: string; scope: string; version: string; capabilities: { attachHost: boolean }; paneDriven: boolean }>((resolve, reject) => {
-    const child = spawn(bin, ["--no-sandbox", "."], { cwd: desktop, env: { ...process.env, BERRY_SMOKE: "1" }, stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawnShell(bin, desktop, { ...process.env, BERRY_SMOKE: "1" })
     let stdout = ""
     let stderr = ""
     const timer = setTimeout(() => {
@@ -333,11 +346,7 @@ test("the whole chain: a driver crosses the machine relay into the shell's pane 
   assert.ok(session !== undefined)
 
   // The shell's part: host that wire as a real pane and stay alive.
-  const shell = spawn(bin, ["--no-sandbox", "."], {
-    cwd: desktop,
-    env: { ...process.env, BERRY_SMOKE: "1", BERRY_SMOKE_WIRE: `http://127.0.0.1:${port}${opened.path}` },
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  const shell = spawnShell(bin, desktop, { ...process.env, BERRY_SMOKE: "1", BERRY_SMOKE_WIRE: `http://127.0.0.1:${port}${opened.path}` })
   let logs = ""
   shell.stdout.on("data", (chunk: Buffer) => (logs += chunk.toString("utf8")))
   shell.stderr.on("data", (chunk: Buffer) => (logs += chunk.toString("utf8")))
@@ -422,11 +431,7 @@ test("the standard driving tool crosses whole: Playwright connectOverCDP through
   const pwDrive = opened.drivePath.slice("/attach/".length)
   const session = attaches.driveSession(pwDrive)
   assert.ok(session !== undefined)
-  const shell = spawn(bin, ["--no-sandbox", "."], {
-    cwd: desktop,
-    env: { ...process.env, BERRY_SMOKE: "1", BERRY_SMOKE_WIRE: `http://127.0.0.1:${port}${opened.path}` },
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  const shell = spawnShell(bin, desktop, { ...process.env, BERRY_SMOKE: "1", BERRY_SMOKE_WIRE: `http://127.0.0.1:${port}${opened.path}` })
   let logs = ""
   shell.stdout.on("data", (chunk: Buffer) => (logs += chunk.toString("utf8")))
   shell.stderr.on("data", (chunk: Buffer) => (logs += chunk.toString("utf8")))

@@ -1,97 +1,131 @@
-import { readFile, readdir } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import { fault } from "../core/fault.ts"
-import type { ToolName } from "../core/names.ts"
-import { toolNameFrom } from "../core/names.ts"
+import type { StoreKey, ToolName } from "../core/names.ts"
+import { storeKeyFrom, toolNameFrom } from "../core/names.ts"
 
 /**
- * The seed image (§19.5): plain files, loaded in canonical path order.
- * Paths deterministically derive store keys and tool names — files repeat
- * neither. Traversal and validation belong to composition; admitted
- * records retain no paths; a different seed changes composition, never
- * the waist.
+ * The seed image (§19.5): one declarative reset vector over inert files.
+ * `image.json` alone says which content becomes standing state and which
+ * user tools are installed. File paths have no runtime meaning and the
+ * Machine never sees them.
  *
  * ```text
  * seed/
- *   identity.md
- *   instructions/**\/*.md
- *   prompts/**\/*.md
+ *   image.json
+ *   content/<path>.{md,json}
  *   tools/<name>/schema.json
  *   tools/<name>/main
  * ```
  */
 
-/** Standing prompts are ordinary free-key entries under this
- * namespace — boot reconciliation manages them like every other
- * seeded key. */
-export const PROMPTS_NAMESPACE = "prompts/"
-
 export type SeedImage = Readonly<{
-  /** `identity.md` is the boot identity message (§19.1). */
-  identity: string
-  /** Instructions map to `prefix/<path>` — the seed-relative path is the
-   * key suffix. */
-  instructions: readonly Readonly<{ path: string; text: string }>[]
-  /** Standing prompts map to `prompts/<path>` — ONE canonical block per
-   * prompt in the boot image, addressed by the one value reader's
-   * standing-key spelling from any door (a model's sys_run and the run
-   * ingress alike): an instruction a model runs under is a BLOCK, the
-   * same for every modality; no door carries prompt text of its own. */
-  prompts: readonly Readonly<{ path: string; text: string }>[]
-  /** `schema.json` is exactly the stored descriptor, read by the same one
-   * reader as a live record; `main` becomes the stored
-   * implementation. */
+  /** The image's reset vector: one of `entries`, used as genesis. */
+  root: StoreKey
+  /** Arbitrary Store bindings. A markdown source is text; a JSON source
+   * is the parsed JSON value. Neither its path nor extension survives. */
+  entries: readonly Readonly<{ key: StoreKey; value: JsonValue }>[]
+  /** Selected user tools. Unlisted routines may exist in the image but
+   * do not become standing machine state. */
   tools: readonly Readonly<{ name: ToolName; descriptor: JsonValue; main: string }>[]
 }>
 
-const listMarkdown = async (dir: string, prefix: string): Promise<Readonly<{ path: string; text: string }>[]> => {
-  const found: { path: string; text: string }[] = []
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-  for (const entry of entries) {
-    const path = `${prefix}/${entry.name}`
-    if (entry.isDirectory()) {
-      found.push(...(await listMarkdown(join(dir, entry.name), path)))
-    } else if (entry.name.endsWith(".md")) {
-      found.push({ path, text: await readFile(join(dir, entry.name), "utf8") })
-    }
+const imageFault = (detail: JsonValue): never => {
+  throw fault("seed_image_invalid", detail)
+}
+
+const parseJson = (text: string, source: string): JsonValue => {
+  try {
+    return JSON.parse(text) as JsonValue
+  } catch (error) {
+    return imageFault({ source, expected: "valid JSON", observed: String(error).slice(0, 200) })
   }
-  return found
+}
+
+const contentSource = (source: string): readonly string[] => {
+  const parts = source.split("/")
+  if (
+    parts.length < 2 ||
+    parts[0] !== "content" ||
+    parts.some((part) => part === "" || part === "." || part === "..") ||
+    (!source.endsWith(".md") && !source.endsWith(".json"))
+  ) {
+    return imageFault({ source, expected: "a relative content/**/*.md or content/**/*.json path" })
+  }
+  return parts
+}
+
+const readContent = async (dir: string, source: string): Promise<JsonValue> => {
+  const parts = contentSource(source)
+  const text = await readFile(join(dir, ...parts), "utf8").catch(() =>
+    imageFault({ source, expected: "a readable image content file" }),
+  )
+  return source.endsWith(".json") ? parseJson(text, source) : text
+}
+
+const readTool = async (dir: string, name: ToolName): Promise<SeedImage["tools"][number]> => {
+  const spelled = name as string
+  const schemaText = await readFile(join(dir, "tools", spelled, "schema.json"), "utf8").catch(() => {
+    throw fault("seed_tool_invalid", { tool: spelled, expected: "schema.json beside main" })
+  })
+  let descriptor: JsonValue
+  try {
+    descriptor = JSON.parse(schemaText) as JsonValue
+  } catch (error) {
+    throw fault("seed_tool_invalid", {
+      tool: spelled,
+      expected: "schema.json holding one JSON object",
+      observed: String(error).slice(0, 200),
+    })
+  }
+  if (!isJsonObject(descriptor)) {
+    throw fault("seed_tool_invalid", { tool: spelled, expected: "schema.json holding one JSON object" })
+  }
+  const main = await readFile(join(dir, "tools", spelled, "main"), "utf8").catch(() => {
+    throw fault("seed_tool_invalid", { tool: spelled, expected: "main beside schema.json" })
+  })
+  return { name, descriptor, main }
 }
 
 export const loadSeedImage = async (dir: string): Promise<SeedImage> => {
-  const identity = await readFile(join(dir, "identity.md"), "utf8").catch(() => {
-    throw fault("seed_identity_missing", { expected: "seed/identity.md" })
-  })
-  const instructions = (await listMarkdown(join(dir, "instructions"), "instructions")).sort((a, b) =>
-    a.path < b.path ? -1 : 1,
+  const manifestText = await readFile(join(dir, "image.json"), "utf8").catch(() =>
+    imageFault({ expected: "seed/image.json" }),
   )
-  const prompts = (await listMarkdown(join(dir, "prompts"), "prompts")).sort((a, b) => (a.path < b.path ? -1 : 1))
-  const tools: { name: ToolName; descriptor: JsonValue; main: string }[] = []
-  const toolDirs = await readdir(join(dir, "tools"), { withFileTypes: true }).catch(() => [])
-  for (const entry of toolDirs.filter((e) => e.isDirectory()).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const name = toolNameFrom(entry.name)
-    const schemaText = await readFile(join(dir, "tools", entry.name, "schema.json"), "utf8").catch(() => {
-      throw fault("seed_tool_invalid", { tool: entry.name, expected: "schema.json beside main" })
-    })
-    let descriptor: JsonValue
-    try {
-      descriptor = JSON.parse(schemaText) as JsonValue
-    } catch (error) {
-      throw fault("seed_tool_invalid", {
-        tool: entry.name,
-        expected: "schema.json holding one JSON object",
-        observed: String(error).slice(0, 200),
-      })
-    }
-    if (!isJsonObject(descriptor)) {
-      throw fault("seed_tool_invalid", { tool: entry.name, expected: "schema.json holding one JSON object" })
-    }
-    const main = await readFile(join(dir, "tools", entry.name, "main"), "utf8").catch(() => {
-      throw fault("seed_tool_invalid", { tool: entry.name, expected: "main beside schema.json" })
-    })
-    tools.push({ name, descriptor, main })
+  const manifest = parseJson(manifestText, "image.json")
+  if (!isJsonObject(manifest)) return imageFault({ expected: "image.json holding one JSON object" })
+  const fields = Object.keys(manifest).sort()
+  if (fields.length !== 3 || fields[0] !== "entries" || fields[1] !== "root" || fields[2] !== "tools") {
+    return imageFault({ expected: "exactly { root, entries, tools }", observed: fields })
   }
-  return { identity, instructions, prompts, tools }
+  const rawRoot = manifest["root"]
+  const rawEntries = manifest["entries"]
+  const rawTools = manifest["tools"]
+  if (typeof rawRoot !== "string" || !isJsonObject(rawEntries) || !Array.isArray(rawTools)) {
+    return imageFault({ expected: "root: key, entries: { key: source }, tools: string[]" })
+  }
+
+  const entries: { key: StoreKey; value: JsonValue }[] = []
+  for (const [rawKey, rawSource] of Object.entries(rawEntries).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (typeof rawSource !== "string") return imageFault({ key: rawKey, expected: "a content source path" })
+    entries.push({ key: storeKeyFrom(rawKey), value: await readContent(dir, rawSource) })
+  }
+  const root = storeKeyFrom(rawRoot)
+  if (!entries.some((entry) => entry.key === root)) {
+    return imageFault({ root, expected: "root to name one image entry" })
+  }
+
+  const namedTools: ToolName[] = []
+  const seen = new Set<string>()
+  for (const raw of rawTools) {
+    if (typeof raw !== "string") return imageFault({ expected: "tools: string[]", observed: raw as JsonValue })
+    const name = toolNameFrom(raw)
+    if (seen.has(name)) return imageFault({ tool: name, expected: "each selected tool once" })
+    seen.add(name)
+    namedTools.push(name)
+  }
+  namedTools.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const tools = await Promise.all(namedTools.map((name) => readTool(dir, name)))
+  return { root, entries, tools }
 }

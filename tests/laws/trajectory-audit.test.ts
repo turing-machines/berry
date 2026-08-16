@@ -36,6 +36,14 @@ test("trajectory audit does not confuse ordinary work with window pressure, but 
   assert.ok(report.findings.some((finding) => finding.code === "no_model_compaction" && finding.count === 24))
 })
 
+test("trajectory audit counts every model stamp — a live pass with usage null is still the same pass", () => {
+  const chat = block(id("a"), { role: "assistant", parts: [{ kind: "text", text: "typed" }] }, { kind: "model", data: { usage: { input: 12, output: 3 } } })
+  const live = block(id("b"), { role: "assistant", parts: [{ kind: "text", text: "spoken" }] }, { kind: "model", data: { model: { provider: "gemini", model: "live" }, usage: null } })
+  const report = auditTrajectoryText(`${JSON.stringify({ blocks: [chat, live], headChanges: [] })}\n`)
+  assert.equal(report.model.passes, 2)
+  assert.equal(report.model.inputUnits, 12, "unknown live usage adds no invented units")
+})
+
 test("trajectory audit counts a real tool call and model compaction as verified behavior", () => {
   const call = block(id("a"), { role: "tool_call", tool: "verified", input: {}, targets: {} }, { kind: "model", data: { usage: { input: 20 } } })
   const toolStore = block(id("b"), { role: "tool_result", call: call.id, status: "ok", store: { key: "tools/verified", block: id("c") } })

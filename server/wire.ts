@@ -75,6 +75,12 @@ export type GraphPage = Readonly<{ total: number; blocks: readonly GraphBlockVie
 export type RecordPage = Readonly<{
   head: string
   status: string
+  /** The served revision. A notice-driven projection acknowledges a
+   * settlement only when this cursor reaches its named tip; otherwise
+   * an in-flight pre-commit read could erase the streaming transient
+   * and leave the old queue standing. */
+  tip: string
+  epoch: number
   record: readonly BlockView[]
   /** The input queue in arrival order — accepted, not yet landed;
    * a bare interrupt flushes it (§7.7). */
@@ -93,13 +99,14 @@ export type HeadsPage = Readonly<{
   heads: readonly HeadEntry[]
   /** docs/LIVE.md: the composition's admitted streaming model — the
    * fact a client's deterministic dial selects; absent when none. */
-  live?: Readonly<{ provider: string; model: string }>
+  live?: Readonly<{ provider: string; model: string; language?: string }>
 }>
 
-/** GET /store — the head's folded StoreView (§8.4), identities only:
- * the machine's ONE fold served whole, canonical key order, so no
- * client re-folds the chain. */
-export type StoreEntryView = Readonly<{ key: string; block: string }>
+/** GET /store — the head's folded StoreView (§8.4), canonical key order.
+ * `value` is present only when the named block has the core's one inline
+ * stored-value reading; a client consumes image/application settings
+ * without inventing a second block decoder. */
+export type StoreEntryView = Readonly<{ key: string; block: string; value?: JsonValue }>
 export type StorePage = Readonly<{ head: string; entries: readonly StoreEntryView[] }>
 
 /** GET /standing?block= — the block's standing roles across heads

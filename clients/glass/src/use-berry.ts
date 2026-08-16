@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Platform } from "react-native"
 
 import { BerryApi, type Activity, type JsonValue, type RecordPage, type SendAttachment, type UploadAnswer } from "../../packages/protocol/api"
+import { createInvalidationReader } from "../../packages/protocol/invalidation"
 import { subscribeNotices } from "./notices"
 import { buildFeed, type FeedItem } from "./feed"
 import type { StagedAttachment } from "./entry"
@@ -39,73 +40,103 @@ export const useBerry = (serverUrl: string, head = "main") => {
   const [transient, setTransient] = useState("")
   const [notice, setNotice] = useState<string>()
   const [stopping, setStopping] = useState(false)
-  const alive = useRef(true)
-  const refreshSeq = useRef(0)
-
-  const refresh = useCallback(async (withActivity = true) => {
-    // Only the newest refresh may land: two in-flight reads can resolve
-    // out of order and a stale page would regress the feed until the
-    // next notice.
-    const seq = (refreshSeq.current += 1)
-    try {
-      const [nextPage, nextActivity] = await Promise.all([api.record(head), withActivity ? api.activity(head) : Promise.resolve(undefined)])
-      if (!alive.current || seq !== refreshSeq.current) return
-      setPage(nextPage)
-      if (nextActivity !== undefined) {
-        setActivity(nextActivity)
-        setTransient(nextActivity.text)
-      }
-      setOnline(true)
-    } catch {
-      if (alive.current && seq === refreshSeq.current) setOnline(false)
-    }
-  }, [api, head])
+  const requestRefresh = useRef<(withActivity?: boolean) => void>(() => {})
+  const settledTip = useRef<string | undefined>(undefined)
 
   useEffect(() => {
-    alive.current = true
-    void refresh()
+    settledTip.current = undefined
+    let alive = true
+    let activityRevision = 0
+
+    // §10.6: invalidation is LEVEL-triggered. An earlier edge-based
+    // refresh called /record again while the queue read was in flight;
+    // sharedRead lawfully returned that same pre-settlement Promise, so
+    // no post-commit GET occurred and a queued row stood for minutes.
+    // Dirty remains set across the await and forces another read. A
+    // settlement's transient is replaced only after the served cursor
+    // acknowledges that exact immutable tip — committed and transient
+    // are one ordered projection, never two racing mirrors.
+    const reader = createInvalidationReader<Readonly<{ activity: boolean }>, Readonly<{
+      page: RecordPage
+      activity?: Activity
+      activityAt: number
+    }>>({
+      merge: (older, newer) => ({ activity: older.activity || newer.activity }),
+      read: async (demand) => {
+        const activityAt = activityRevision
+        const [nextPage, nextActivity] = await Promise.all([
+          api.record(head),
+          demand.activity ? api.activity(head) : Promise.resolve(undefined),
+        ])
+        return { page: nextPage, ...(nextActivity === undefined ? {} : { activity: nextActivity }), activityAt }
+      },
+      accept: (next) => {
+        if (!alive) return true
+        const expected = settledTip.current
+        const acknowledged = expected === undefined || next.page.tip === expected || next.page.record.some((block) => block.id === expected)
+        if (!acknowledged) return false
+        setPage(next.page)
+        if (next.activity !== undefined && next.activityAt === activityRevision) {
+          setActivity(next.activity)
+          if (expected === undefined) setTransient(next.activity.text)
+        }
+        if (expected !== undefined) {
+          settledTip.current = undefined
+          setTransient("")
+        }
+        setOnline(true)
+        return true
+      },
+      failed: () => {
+        if (alive) setOnline(false)
+      },
+    })
+    const refresh = (withActivity = true): void => reader.invalidate({ activity: withActivity })
+    requestRefresh.current = refresh
+    refresh()
     let connected = false
     let missedNotices = false
     const unsubscribe = subscribeNotices(serverUrl, {
       state: (ok) => {
-        if (!alive.current) return
+        if (!alive) return
         setOnline(ok)
         if (!ok) {
           if (connected) missedNotices = true
           return
         }
-        if (missedNotices) void refresh()
+        if (missedNotices) refresh()
         connected = true
         missedNotices = false
       },
       notice: (event) => {
         // A headless notice (`graph`) is other cursors' business.
-        if (!alive.current || !("head" in event) || event.head !== head) return
+        if (!alive || !("head" in event) || event.head !== head) return
         setOnline(true) // receiving a notice proves the shared stream stands
         switch (event.kind) {
           case "delta":
+            activityRevision += 1
             setTransient((text) => text + event.text)
             return
           case "settled":
-            setTransient("")
-            void refresh(false)
+            activityRevision += 1
+            settledTip.current = event.tip
+            refresh(false)
             return
           case "queue":
             // §7.7/§10.6: the queue moved without a settlement — an
             // interrupt's flush, another glass's send, a landed
             // teaching. Re-read; never mirror: a stale count once aged
             // ten minutes over an idle machine and read as a block.
-            void refresh(false)
+            refresh(false)
             return
           case "state":
+            activityRevision += 1
             // §10.7: the notice restates the register whole — the glass
             // replaces, never merges, so no sign of life can go stale.
             setActivity((current) => ({ ...event.state, text: current.text }))
-            if (event.state.phase === "idle") {
-              setTransient("")
-            }
             return
           case "fault":
+            activityRevision += 1
             setTransient("")
             setNotice(`${event.fault.code}`)
             return
@@ -113,10 +144,12 @@ export const useBerry = (serverUrl: string, head = "main") => {
       },
     })
     return () => {
-      alive.current = false
+      alive = false
+      reader.close()
+      if (requestRefresh.current === refresh) requestRefresh.current = () => {}
       unsubscribe()
     }
-  }, [serverUrl, head, refresh])
+  }, [serverUrl, head, api])
 
   const send = useCallback(
     async (text: string, attachments: readonly StagedAttachment[] = []): Promise<boolean> => {
@@ -136,14 +169,14 @@ export const useBerry = (serverUrl: string, head = "main") => {
           ...(trimmed === "" ? {} : { text: trimmed }),
           ...(wire.length === 0 ? {} : { attachments: wire }),
         })
-        void refresh(false)
+        requestRefresh.current(false)
         return true
       } catch (cause) {
         setNotice(cause instanceof Error ? cause.message : String(cause))
         return false
       }
     },
-    [api, head, refresh],
+    [api, head],
   )
 
   // §10.8: announce whenever the connection stands — the register
@@ -166,12 +199,12 @@ export const useBerry = (serverUrl: string, head = "main") => {
     async (pageBlock: string, report: PageReport): Promise<void> => {
       try {
         await api.act(head, pageBlock, report)
-        void refresh(false)
+        requestRefresh.current(false)
       } catch (cause) {
         setNotice(cause instanceof Error ? cause.message : String(cause))
       }
     },
-    [api, head, refresh],
+    [api, head],
   )
 
   const stop = useCallback(async () => {
@@ -197,7 +230,7 @@ export const useBerry = (serverUrl: string, head = "main") => {
   // send references them — the upload is idempotent and safe to retry.
   const upload = useCallback((bytes: ArrayBuffer, mediaType: string): Promise<UploadAnswer> => api.uploadBlob(bytes, mediaType), [api])
 
-  const items: readonly FeedItem[] = useMemo(() => (page === undefined ? [] : buildFeed(page)), [page])
+  const items: readonly FeedItem[] = useMemo(() => (page === undefined ? [] : buildFeed(page, activity.busy)), [page, activity.busy])
 
   return {
     head,

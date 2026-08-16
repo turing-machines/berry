@@ -529,7 +529,10 @@ export class Step {
       if (change.name !== headName) this.parts.wake?.(change.name) // §7.5: the delivered spawner becomes runnable
     }
     // §18.5: the record speaks here and nothing between re-derives it.
-    log.info("settled", () => ({ head: headName, tip: chainTip, landed: prefix.length, calls: calls.length, ...(ending ? { closed: true } : {}) }))
+    // `inputs` counts the queued inputs this pass consumed — a field
+    // once named "landed" read as landed BLOCKS and sent a log reader
+    // hunting for lost words on every continuation pass.
+    log.info("settled", () => ({ head: headName, tip: chainTip, inputs: prefix.length, calls: calls.length, ...(ending ? { closed: true } : {}) }))
     // §10.15: the pass's carry keys to its first minted call — returned
     // while the window still ends with this exchange; restart forgets.
     this.parts.carries?.keep(calls[0]?.block.id, pass.carry)

@@ -30,6 +30,7 @@ test("§10.7 the label mirrors the register's phase; a not-yet-busy head states 
     activityLabel({ ...idle, busy: true, phase: "retrying", fault: { code: "model_timeout", detail: null }, retryDelayMs: 4000 }),
     "retrying · model_timeout · next try in 4s",
   )
+  assert.equal(activityLabel({ ...idle, fault: stalledFault }, 1), "stalled · model_stalled · queued 1")
   // the queue is the machine's word — the label names it as such
   assert.equal(activityLabel(idle, 2), "queued · 2")
 })

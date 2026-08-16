@@ -51,6 +51,10 @@ export const activityLabel = (activity: Activity, queued = 0): string => {
     if (activity.phase === "generating") return activity.callTokens > 0 ? `writing a call · ~${tok(activity.callTokens)} tok` : "generating"
     return "working"
   }
+  // §10.7: an idle head under a STANDING fault must say so — a rested
+  // head once showed a bare "queued · 1" for half a minute while the
+  // register held the whole stall story.
+  if (activity.fault !== null) return `stalled · ${activity.fault.code}${queued > 0 ? ` · queued ${queued}` : ""}`
   if (queued > 0) return `queued · ${queued}`
   return "working"
 }

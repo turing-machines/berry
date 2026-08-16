@@ -587,7 +587,7 @@ test("teaching placement: agnostic mechanisms in the gateway declaration, the ca
   assert.doesNotMatch(client.description, /\{cdpEndpoint\}|--shared-browser/)
   // The services text teaches shapes and machine plumbing only — no
   // protocol product, no application recipe, no concrete counterpart.
-  const services = await readFile(new URL("../../seed/instructions/services.md", import.meta.url).pathname, "utf8")
+  const services = await readFile(new URL("../../seed/content/services.md", import.meta.url).pathname, "utf8")
   assert.doesNotMatch(services, /[Pp]laywright|Chromium|MCP|cdp|mcp_gateway|mcp_client|shared_browser/)
 })
 

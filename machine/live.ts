@@ -1,8 +1,5 @@
-import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import { fault } from "../core/fault.ts"
-import type { BlockId } from "../core/codec.ts"
 import type { HeadName } from "../core/names.ts"
-import type { RecordStore } from "../ports/record-store.ts"
 import type { LiveWire, Model, ModelConfig, ModelContext } from "../ports/model.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
@@ -37,11 +34,10 @@ import type { StreamRegister, StreamSession } from "./display/stream.ts"
  */
 
 export type LivePumpParts = Readonly<{
-  records: RecordStore
   model: Model
   streams: StreamRegister
-  /** Machine.send — ordinary ingress for the keyboard's words. */
-  send: (to: HeadName, block: BlockId) => Promise<void>
+  /** Machine.ingressTranscript — the keyboard's one landing road. */
+  transcript: (to: HeadName, text: string) => Promise<void>
   /** The dial wall: a vendor handshake that answers nothing within
    * this bound faults the pass instead of hanging it forever — no
    * other wall covers the connect (witnessed live: a silent vendor
@@ -174,41 +170,48 @@ export class LivePump {
   private async pump(head: HeadName, held: Held, wire: LiveWire): Promise<void> {
     let cause = "ended"
     let message: string | undefined
-    for await (const event of wire.events) {
-      if (event.kind === "chunk") {
-        held.door.chunk(event.item, event.bytes)
-        continue
+    try {
+      for await (const event of wire.events) {
+        if (event.kind === "chunk") {
+          held.door.chunk(event.item, event.bytes)
+          continue
+        }
+        if (event.kind === "cut") {
+          held.door.control("cut", { item: event.item })
+          continue
+        }
+        if (event.kind === "transcript") {
+          // THE KEYBOARD: the settled words enter through Machine's one
+          // transcript ingress. The pump owns no commit path — a direct
+          // append here once made ASR a privileged second door beside
+          // typed input and skipped the composition redactor. A refused
+          // landing (the head closing under a hang-up race) loses one
+          // witness, never the byte plane: the pump pumps on.
+          try {
+            await this.parts.transcript(head, event.text)
+          } catch (error) {
+            this.log.warn("transcript refused", { head, error: String(error) })
+          }
+          continue
+        }
+        if (event.kind === "fault") {
+          this.log.warn("live wire fault", { head, message: event.message })
+          continue
+        }
+        // end: the vendor wire died or was closed — the wire leaves the
+        // cache; the door stands, and the next pass or the next input
+        // byte reopens.
+        cause = event.cause
+        message = event.message
+        break
       }
-      if (event.kind === "cut") {
-        held.door.control("cut", { item: event.item })
-        continue
-      }
-      if (event.kind === "transcript") {
-        // THE KEYBOARD: the settled words land as ordinary ingress —
-        // the same road a typed message takes, block then enqueue.
-        const block = BlockClass.create({
-          type: MESSAGE_TYPE,
-          payload: { role: "user", parts: [{ kind: "text", text: event.text }] },
-          provenance: machineProvenance("transcript"),
-          parents: [],
-        })
-        await this.parts.records.commit({ blocks: [block], headChanges: [] })
-        await this.parts.send(head, block.id)
-        continue
-      }
-      if (event.kind === "fault") {
-        this.log.warn("live wire fault", { head, message: event.message })
-        continue
-      }
-      // end: the vendor wire died or was closed — the wire leaves the
-      // cache; the door stands, and the next pass or the next input
-      // byte reopens.
-      cause = event.cause
-      message = event.message
-      break
+    } finally {
+      // ONE exit for every road out — a throw once skipped this line
+      // and the dead wire stayed cached: the client kept pouring bytes
+      // into it while nothing read the vendor side, a silently mute line.
+      if (this.held.get(head) === held && held.wire === wire) held.wire = undefined
+      this.log.info("live wire ended", { head, cause, ...(message === undefined ? {} : { message }) })
     }
-    if (this.held.get(head) === held && held.wire === wire) held.wire = undefined
-    this.log.info("live wire ended", { head, cause, ...(message === undefined ? {} : { message }) })
   }
 
   /** The head closed through the ordinary roads — the scheduler says

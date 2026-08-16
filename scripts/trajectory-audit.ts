@@ -71,9 +71,13 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
     const provenance = object(block["provenance"]) ? block["provenance"] : undefined
     const data = provenance !== undefined && object(provenance["data"]) ? provenance["data"] : undefined
     const usage = data !== undefined && object(data["usage"]) ? data["usage"] : undefined
-    if (provenance?.["kind"] === "model" && usage !== undefined) {
+    // §10.10: the stamp names the pass even when the provider states no
+    // usage. Live dialects lawfully settle `usage: null`; requiring an
+    // accounting object made their passes disappear from the audit and
+    // turned one shared trajectory into a chat-only projection.
+    if (provenance?.["kind"] === "model") {
       passes += 1
-      if (typeof usage["input"] === "number" && Number.isFinite(usage["input"])) {
+      if (usage !== undefined && typeof usage["input"] === "number" && Number.isFinite(usage["input"])) {
         inputUnits += usage["input"]
         largestPassInputUnits = Math.max(largestPassInputUnits, usage["input"])
       }

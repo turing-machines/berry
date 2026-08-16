@@ -13,7 +13,7 @@ import { BLOB_TYPE, blockEnvelope, MESSAGE_TYPE } from "../core/block.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
-import { classifyKey, decodeToolDescriptor, foldStoreView, inCanonicalKeyOrder } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, foldStoreView, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
 import { decodeTree } from "../core/tree.ts"
 import { foldRecordUsage, foldTrajectoryUsage } from "../core/usage.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
@@ -827,9 +827,9 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     return json(res, 200, page as unknown as JsonValue)
   }
 
-  // §8.4/§10.6: the head's folded StoreView served whole — identities
-  // only, the machine's ONE fold, so no surface ever re-folds the
-  // chain and two folds can never disagree.
+  // §8.4/§10.6: the head's folded StoreView served whole. Inline values
+  // use core's ONE stored-value reader — a surface never re-folds the
+  // chain or grows a competing message decoder for image settings.
   if (route === "GET /store") {
     const named = readHeadParam(url)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
@@ -837,7 +837,11 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const state = at.head(named.head)
     if (state === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
     const view = foldStoreView((id: BlockId) => at.block(id), state.tip)
-    const entries = inCanonicalKeyOrder(view).map((entry) => ({ key: entry.key as string, block: entry.block as string }))
+    const entries = inCanonicalKeyOrder(view).map((entry) => {
+      const block = at.block(entry.block)
+      const value = block === undefined ? undefined : readStoredJson(block)
+      return { key: entry.key as string, block: entry.block as string, ...(value === undefined ? {} : { value }) }
+    })
     const page: StorePage = { head: named.head, entries }
     return json(res, 200, page as unknown as JsonValue)
   }
@@ -1079,7 +1083,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       queue.push({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
       addPartReferences(block, 0)
     }
-    const page: RecordPage = { head: name, status: state.status, record: chain, queue, referenced }
+    const page: RecordPage = { head: name, status: state.status, tip: state.tip, epoch: state.epoch, record: chain, queue, referenced }
     return json(res, 200, page as unknown as JsonValue)
   }
 

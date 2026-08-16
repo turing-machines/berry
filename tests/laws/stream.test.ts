@@ -123,7 +123,7 @@ test("departure is a fact, not an ending — the owner streams on and a returnin
   assert.equal(back.chunks.length, 1, "the resumed wire carries chunks again")
 })
 
-test("the door: binary in is the input stream, text in is inert, chunks and lifecycle ride out, an unknown token opens nothing", async () => {
+test("the door: control alone rides the socket — lifecycle out (ready names the transport), stray binary is inert, an unknown token opens nothing, closing frees the peer", async () => {
   const streams = new StreamRegister({ mint: () => "door-token-0123456789abcdef" })
   const { path, session } = streams.provision(main, "main")
   const owner: OwnerTape = { attached: 0, input: [], departed: 0 }
@@ -162,19 +162,18 @@ test("the door: binary in is the input stream, text in is inert, chunks and life
     await until(() => owner.attached === 1)
 
     session.ready({ rate: { input: 16000, output: 24000 } })
-    await until(() => texts.some((text) => text.includes('"ready"') && text.includes("24000")))
+    await until(() => texts.some((text) => text.includes('"ready"') && text.includes('"webrtc"')), 3000)
 
+    // MEDIA RIDES THE PEER: a stray binary frame is inert (no PCM lane
+    // exists), and the door's chunks pace onto RTP — never this socket.
     ws.send(new Uint8Array([7, 7, 7]))
-    await until(() => owner.input.length === 1)
-    assert.deepEqual([...owner.input[0]!], [7, 7, 7])
-
-    // A text frame is inert — no application verb rides this wire.
-    ws.send(JSON.stringify({ type: "anything" }))
-    session.chunk("t1", new Uint8Array([5]))
+    ws.send(JSON.stringify({ type: "anything" })) // an unknown text frame is inert too
+    session.chunk("t1", new Uint8Array([5, 5]))
     session.control("cut", { item: "t1" })
-    await until(() => chunks.length === 1 && texts.some((text) => text.includes('"cut"')))
-    assert.equal(chunks[0]![0], 2)
-    assert.equal(owner.departed, 0, "a text frame changed nothing")
+    await until(() => texts.some((text) => text.includes('"cut"')), 3000)
+    assert.equal(owner.input.length, 0, "no byte lane stands on the control socket")
+    assert.equal(chunks.length, 0, "output chunks pace onto the peer, never the socket")
+    assert.equal(owner.departed, 0, "inert frames changed nothing")
 
     const closed = new Promise<number>((resolve) => ws.addEventListener("close", (event) => resolve(event.code)))
     streams.close(main)
