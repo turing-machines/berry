@@ -64,6 +64,11 @@ const NARROW_BREAKPOINT = 700
 const SHELL_CHROME_CSS = [
   `#berry-titlebar{-webkit-app-region:drag;app-region:drag;padding-left:env(titlebar-area-x,0px);padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw))}`,
   `#berry-titlebar [role="button"]{-webkit-app-region:no-drag;app-region:no-drag}`,
+  // No overlay ever needs its own WCO padding: an overlay LIVES IN THE
+  // WORK AREA (an absolute fill inside its pane, below the shell
+  // header), so the native caption buttons can never cover its
+  // controls — a full-window Modal once put the viewer's close button
+  // exactly beneath them.
 ].join("\n")
 
 export default function App() {

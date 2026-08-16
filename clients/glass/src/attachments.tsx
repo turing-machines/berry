@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Image,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -339,7 +338,9 @@ export const EntryPreview = ({
   }
   if ((entry.kind === "video" || entry.kind === "audio") && entry.uri !== undefined && Platform.OS === "web") {
     return (
-      <View style={viewer ? styles.viewerMedia : styles.paneMedia}>
+      // box-none in the viewer: taps beside the element fall through to
+      // the backdrop's close catcher; the element keeps its controls.
+      <View style={viewer ? styles.viewerMedia : styles.paneMedia} pointerEvents={viewer ? "box-none" : "auto"}>
         <DomMedia tag={entry.kind} uri={entry.uri} autoPlay />
       </View>
     )
@@ -464,9 +465,24 @@ export const AttachmentViewer = ({
 
   const entry = entries[index]
   if (entry === undefined) return null
+  // THE VIEWER LIVES IN THE WORK AREA, never over the window: a Modal
+  // once painted across the whole window and its controls sat under
+  // the shell header and the native caption buttons — unreachable. An
+  // absolute overlay inside the pane stays below the header by
+  // construction, and clips its content (a portrait video once drew
+  // itself out of the pane and over the header).
+  //
+  // THE FREE AREA IS THE CLOSE GESTURE: the catcher is a SIBLING under
+  // the content column, so it hears exactly the taps that hit no real
+  // element — no shields, no propagation games (stopPropagation under
+  // the web renderer once swallowed every backdrop tap). An image
+  // additionally closes on its own tap, the lightbox convention;
+  // interactive content (video controls, pages) keeps its taps.
+  const imageEntry = entry.kind === "image"
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.viewerBackdrop}>
+    <View style={styles.viewerBackdrop}>
+      <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} accessibilityLabel="Close viewer backdrop" />
+      <View style={styles.viewerColumn} pointerEvents="box-none">
         <View style={styles.viewerHeader}>
           <View style={styles.viewerTitleBlock}>
             <Text style={styles.viewerTitle} numberOfLines={1}>
@@ -490,8 +506,14 @@ export const AttachmentViewer = ({
             <Ionicons name="close" size={22} color={color.overlayInk} />
           </Pressable>
         </View>
-        <View style={styles.viewerBody}>
-          <ViewerBody entry={entry} onPageAct={onPageAct} />
+        <View style={styles.viewerBody} pointerEvents="box-none">
+          {imageEntry ? (
+            <Pressable style={styles.viewerFill} onPress={onClose} accessibilityLabel="Close viewer">
+              <ViewerBody entry={entry} onPageAct={onPageAct} />
+            </Pressable>
+          ) : (
+            <ViewerBody entry={entry} onPageAct={onPageAct} />
+          )}
         </View>
         {entries.length > 1 && (
           <View style={styles.viewerFooter}>
@@ -513,7 +535,7 @@ export const AttachmentViewer = ({
           </View>
         )}
       </View>
-    </Modal>
+    </View>
   )
 }
 
@@ -560,7 +582,13 @@ const styles = StyleSheet.create({
   modeTextOn: { color: color.ink, fontWeight: "600" },
 
   fill: { flex: 1 },
-  viewerBackdrop: { flex: 1, backgroundColor: color.overlayBackdrop },
+  // The overlay fills the PANE (the work area), never the window: the
+  // shell header and the native caption buttons stay above and live,
+  // and overflow CLIPS — a portrait video once drew past the pane and
+  // over the header.
+  viewerBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: color.overlayBackdrop, zIndex: 40, overflow: "hidden" },
+  viewerColumn: { flex: 1 },
+  viewerFill: { flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
   viewerHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   viewerTitleBlock: { flex: 1, gap: 1 },
   viewerTitle: { color: color.overlayInk, fontSize: 15, fontWeight: "600" },
@@ -583,7 +611,11 @@ const styles = StyleSheet.create({
   viewerPage: { width: "100%", maxWidth: 900, alignSelf: "center" },
   viewerPdf: { flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", borderRadius: 12, overflow: "hidden", marginVertical: 10 },
   audioInline: { alignSelf: "stretch", width: 300 },
-  viewerMedia: { width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
+  // The media seat is BOUNDED by the body's own height (flex + minHeight
+  // 0), so the DOM element's maxHeight:100% has a real ceiling — an
+  // unbounded seat once let a portrait video render at natural height,
+  // past the pane, with its controls off-screen.
+  viewerMedia: { flex: 1, minHeight: 0, width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
   paneMedia: { flex: 1, alignItems: "center", justifyContent: "center", padding: 12 },
   viewerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 12 },
   viewerCount: { color: color.overlayMuted, fontSize: 13, fontVariant: ["tabular-nums"] },
