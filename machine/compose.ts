@@ -348,6 +348,11 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
         clock: parts.clock?.(),
         bench: parts.bench,
         live: parts.liveModel,
+        // §10.9 THE OWED ANSWER STANDS at the decision point — the same
+        // spawner-side asymmetry as the SPAWNED region (both ends
+        // stated once risked two polite models answering each other's
+        // answers forever).
+        owed: spawned.filter((s) => s.awaits === true).map((s) => s.head),
         meter: parts.meter?.reading(),
         // §10.14: the gauge is the fold's own size under the same
         // EFFECTIVE budget that cut the window (§9.5), PLUS the §10.5

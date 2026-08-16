@@ -67,6 +67,12 @@ export type BriefGauges = Readonly<{
    * (store → run → restore) follows from what the model already
    * knows. Unwired states nothing. */
   live?: Readonly<{ provider: string; model: string }> | undefined
+  /** §10.9 THE OWED ANSWER STANDS, at the decision point: the spawned
+   * heads whose send is the latest word between you — the SPAWNED
+   * region alone was ignored by a live model three passes deep (it
+   * built the site, told its own chat, and the caller heard nothing);
+   * the brief's tail is the last thing the sampler reads. */
+  owed?: readonly string[] | undefined
 }>
 
 /** §10.14/§21: early enough to compact deliberately before the hard
@@ -104,6 +110,10 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     question === "input"
       ? "This pass answers the input that just landed above."
       : "This pass reads the results of your own calls returning above."
+  const owed =
+    gauges.owed === undefined || gauges.owed.length === 0
+      ? ""
+      : ` ANSWER OWED to ${gauges.owed.join(", ")}: that head reads ONLY sys_send — your words here never reach it; settle this turn with the sys_send answer, not with chat.`
   return (
     clock +
     spend +
@@ -113,7 +123,8 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     live +
     answering +
     " Calls keep the work alive; words without a call put this head to sleep, " +
-    "so an announced intention performs nothing."
+    "so an announced intention performs nothing." +
+    owed
   )
 }
 

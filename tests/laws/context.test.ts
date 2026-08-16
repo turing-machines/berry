@@ -349,4 +349,14 @@ test("§10.9 THE OWED ANSWER STANDS: the debt derives from the window — asked,
   const region = context.system.map((p) => (p.kind === "text" ? p.text : "")).join("\n")
   assert.ok(region.includes("ANSWER OWED"), "the debt is stated where the model looks")
   assert.ok(region.includes("sys_send does"), "the statement carries the road, not a bare flag")
+
+  // AND at the decision point: the brief's LAST words carry the debt —
+  // the SPAWNED region alone was ignored by a live model three passes
+  // deep (it built the site, told its own chat, the caller heard
+  // nothing). An empty debt says nothing.
+  const brief = composeBrief("results", { owed: ["run/line-1"] })
+  assert.ok(brief.endsWith("not with chat."), "the debt is the tail — the last thing the sampler reads")
+  assert.ok(brief.includes("ANSWER OWED to run/line-1"), "the debtor is named")
+  assert.ok(!composeBrief("results", {}).includes("ANSWER OWED"), "no debt, no line")
+  assert.ok(!composeBrief("results", { owed: [] }).includes("ANSWER OWED"), "an empty list says nothing")
 })
