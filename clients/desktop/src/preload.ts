@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron"
-import type { AttachPaneEvent, BerryShell, PaneBounds, PaneSession } from "../../packages/shell-api/shell-api.ts"
+import type { AttachPaneEvent, BerryShell, PaneSession } from "../../packages/shell-api/shell-api.ts"
 import { SHELL_CAPABILITIES } from "./capabilities.ts"
 
 /**
@@ -31,13 +31,9 @@ const face: BerryShell = {
     void ipcRenderer.invoke("chrome:theme", appearance)
   },
   attach: {
-    host: (url: string, bounds: PaneBounds, session?: PaneSession) => ipcRenderer.invoke("attach:host", url, bounds, session) as Promise<Readonly<{ ok: boolean; error?: string }>>,
-    place: (url: string, bounds: PaneBounds) => {
-      void ipcRenderer.invoke("attach:place", url, bounds)
-    },
-    release: (url: string) => {
-      void ipcRenderer.invoke("attach:release", url)
-    },
+    connect: (url: string, webContentsId: number, session?: PaneSession) =>
+      ipcRenderer.invoke("attach:connect", url, webContentsId, session) as Promise<Readonly<{ ok: boolean; error?: string }>>,
+    wake: (session?: PaneSession) => ipcRenderer.invoke("attach:wake", session) as Promise<string | undefined>,
     onEvent: (handler: (event: AttachPaneEvent) => void) => {
       listeners.add(handler)
       return () => listeners.delete(handler)

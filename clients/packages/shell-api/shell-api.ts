@@ -23,19 +23,12 @@ export type ShellCapabilities = Readonly<{
   attachPresentation: string
 }>
 
-/** A pane rectangle in window content coordinates (CSS px). */
-export type PaneBounds = Readonly<{ x: number; y: number; width: number; height: number }>
-
-/** What the shell tells the product about a hosted pane: the focus
+/** What the shell tells the product about a bound pane: the focus
  * holder as the machine states it (§12.12 — evidence, never a
- * claim), the end of the view's life, and the hosted CONTENT's own
- * title — client-side chrome that never touches the machine or the
- * record (the seat's label is the machine's; what sits in the seat
- * names itself here). */
-export type AttachPaneEvent =
-  | Readonly<{ url: string; kind: "status"; holder?: "user" | "model" | null }>
-  | Readonly<{ url: string; kind: "ended" }>
-  | Readonly<{ url: string; kind: "title"; title: string }>
+ * claim) and the end of the view's life. The hosted content's title
+ * is the DOM's own business now — the <webview> element speaks it
+ * directly to the page. */
+export type AttachPaneEvent = Readonly<{ url: string; kind: "status"; holder?: "user" | "model" | null }> | Readonly<{ url: string; kind: "ended" }>
 
 /** The pane's stable identity for the shell's NATIVE session memory
  * (last address, beside the persist partition's logins): `line` is the
@@ -45,16 +38,20 @@ export type AttachPaneEvent =
 export type PaneSession = Readonly<{ line: string; name: string }>
 
 export type ShellAttach = Readonly<{
-  /** Host the attach view whose HOST wire lives at `url` as an
-   * in-dock pane at `bounds`; with a `session`, the pane wakes on the
-   * last address it stood at under that identity instead of the start
-   * page. Resolves ok:false with the reason when the wire or the pane
-   * cannot open. */
-  host: (url: string, bounds: PaneBounds, session?: PaneSession) => Promise<Readonly<{ ok: boolean; error?: string }>>
-  /** Move/resize the pane — the renderer owns the rectangle. */
-  place: (url: string, bounds: PaneBounds) => void
-  /** Release the pane: the wire closes, the machine learns departure. */
-  release: (url: string) => void
+  /** THE GUEST LIVES IN THE DOM: the product renders the pane as a
+   * <webview> element (it composites INSIDE the page — the settings
+   * sheet z-indexes above it; a hidden tab is a zero-sized element,
+   * content and audio intact), then binds the machine's HOST wire at
+   * `url` to that guest by its webContents id. The shell owns what
+   * the DOM cannot: the wire, the CDP drive facade, the hand sense,
+   * the native session memory. Rebinding a url replaces the standing
+   * binding; a destroyed guest closes the wire and the machine learns
+   * departure. */
+  connect: (url: string, webContentsId: number, session?: PaneSession) => Promise<Readonly<{ ok: boolean; error?: string }>>
+  /** The address a fresh guest wakes on: the remembered last address
+   * under the product's identity, or the shell's start page — the
+   * product never needs to know either. */
+  wake: (session?: PaneSession) => Promise<string | undefined>
   /** Pane events; returns the unsubscribe. */
   onEvent: (handler: (event: AttachPaneEvent) => void) => () => void
 }>

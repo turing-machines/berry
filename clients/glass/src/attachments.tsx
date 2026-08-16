@@ -122,9 +122,12 @@ const TileBody = ({ entry, large, onRatio }: { entry: GalleryEntry; large: boole
  * into a compact grid. The same component serves user and assistant
  * bubbles and the pending echo; tapping opens the viewer.
  */
-/** §12.1 media grammar: a lone tile follows the media's OWN aspect
- * inside fixed bounds — never a fixed crop. The default box stands
- * until the media names its ratio (image load, video metadata). */
+/** §12.1 media grammar — ONE law for every media tile, single or
+ * grid, user's or model's, whatever tool minted it: the box follows
+ * the media's OWN aspect inside fixed bounds, never a fixed crop.
+ * The default box stands until the media names its ratio (image
+ * load, video metadata). A grid once squared every tile while the
+ * lone tile followed its picture — two mechanisms for one fact. */
 const singleBox = (ratio: number | undefined): { width: number; height: number } => {
   if (ratio === undefined || !(ratio > 0)) return { width: 264, height: 190 }
   let width = 300
@@ -136,8 +139,15 @@ const singleBox = (ratio: number | undefined): { width: number; height: number }
   return { width: Math.round(width), height: Math.round(height) }
 }
 
+/** A grid tile at the shared row height, wide as its media within
+ * sane rails — a panorama stays legible, a portrait stays narrow. */
+const gridBox = (ratio: number | undefined): { width: number; height: number } => {
+  if (ratio === undefined || !(ratio > 0)) return { width: TILE, height: TILE }
+  return { width: Math.round(Math.min(Math.max(TILE * ratio, 66), 240)), height: TILE }
+}
+
 export const AttachmentGallery = ({ entries, onOpen }: { entries: readonly GalleryEntry[]; onOpen?: (index: number) => void }) => {
-  const [fitted, setFitted] = useState<{ key: string; ratio: number } | undefined>(undefined)
+  const [fitted, setFitted] = useState<Readonly<{ [key: string]: number }>>({})
   if (entries.length === 0) return null
   const single = entries.length === 1
   if (single) {
@@ -166,17 +176,21 @@ export const AttachmentGallery = ({ entries, onOpen }: { entries: readonly Galle
   }
   return (
     <View style={single ? styles.gallerySingle : styles.galleryGrid}>
-      {entries.map((entry, at) => (
-        <Pressable
-          key={entry.key}
-          accessibilityLabel={`Open ${entry.name}`}
-          disabled={onOpen === undefined}
-          onPress={() => onOpen?.(at)}
-          style={single ? [styles.tileSingleMedia, singleBox(fitted?.key === entry.key ? fitted.ratio : undefined)] : styles.tileGrid}
-        >
-          <TileBody entry={entry} large={single} onRatio={single ? (ratio) => setFitted({ key: entry.key, ratio }) : undefined} />
-        </Pressable>
-      ))}
+      {entries.map((entry, at) => {
+        const media = entry.kind === "image" || entry.kind === "video"
+        const box = single ? [styles.tileSingleMedia, singleBox(fitted[entry.key])] : media ? [styles.tileGrid, gridBox(fitted[entry.key])] : styles.tileGrid
+        return (
+          <Pressable
+            key={entry.key}
+            accessibilityLabel={`Open ${entry.name}`}
+            disabled={onOpen === undefined}
+            onPress={() => onOpen?.(at)}
+            style={box}
+          >
+            <TileBody entry={entry} large={single} onRatio={media ? (ratio) => setFitted((held) => ({ ...held, [entry.key]: ratio })) : undefined} />
+          </Pressable>
+        )
+      })}
     </View>
   )
 }

@@ -25,7 +25,6 @@ import { AttachRegister } from "../../machine/display/attach.ts"
 import { handleAttachUpgrade } from "../../server/display/attach-door.ts"
 import { originAllowed } from "../../server/http.ts"
 import { buildAnnouncement } from "../../clients/desktop/src/announce.ts"
-import { clampBounds } from "../../clients/desktop/src/bounds.ts"
 import { BOOT_CHROME, chromeAppearanceOf, OVERLAY_HEIGHT, overlayColors } from "../../clients/desktop/src/chrome.ts"
 import { DEFAULT_MACHINE_URL, resolveConfig } from "../../clients/desktop/src/config.ts"
 import { EMPTY_PANE_MEMORY, readPaneMemory, recallUrl, rememberUrl, writePaneMemory } from "../../clients/desktop/src/pane-memory.ts"
@@ -267,14 +266,6 @@ test("a fresh pane is never a dead page: the start page is self-contained, state
   assert.match(page, /Search or enter address/, "the human has no URL bar — this page is their way in")
   assert.match(page, /never lands on the record/, "the pane states the input law")
   assert.ok(!/src=|href=|fetch\(|import/.test(page), "self-contained: no external reach")
-})
-
-test("a pane rectangle is clamped before the compositor: malformed rects have no representation", () => {
-  assert.deepEqual(clampBounds({ x: 10.7, y: -5, width: 300.2, height: 200 }), { x: 10, y: 0, width: 300, height: 200 })
-  assert.equal(clampBounds({ x: Number.NaN, y: 0, width: 10, height: 10 }), undefined)
-  assert.equal(clampBounds({ x: 0, y: 0, width: Number.POSITIVE_INFINITY, height: 10 }), undefined)
-  assert.equal(clampBounds("nonsense"), undefined)
-  assert.equal(clampBounds({ x: 0, y: 0, width: 99999999, height: 10 })?.width, 16384)
 })
 
 test("smoke: the shell boots through its fences and states readiness", { timeout: 60_000 }, async (t) => {

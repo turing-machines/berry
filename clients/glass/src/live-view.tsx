@@ -36,11 +36,15 @@ export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined
   const shell = shellOf()
   if (view.transport === "attach" && shell?.attach !== undefined && shell.capabilities.attachOffer === view.attach?.offer) {
     // §12.8 in-dock: this view is RESERVED to this shell's own offer —
-    // the shell composites the real browser over this pane's
-    // rectangle; the wire, the driving facade and the hand sense are
-    // the shell's (clients/desktop). Presence follows visibility:
-    // hosting begins when this pane renders and ends when it unmounts.
-    return <ShellAttachPane view={view} />
+    // it lives in THE PERSISTENT SEAT (aux-dock.tsx), mounted for the
+    // VIEW's lifetime, never a tab's. This mount is only reached by a
+    // secondary face (a surface slot naming the process); it points
+    // at the seat instead of raising a second guest.
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyText}>{`"${view.title}" is live in the side dock — one pane, one seat; open its pane to use it.`}</Text>
+      </View>
+    )
   }
   if (view.transport === "attach") {
     // §12.8: this view is reserved to ANOTHER client's offer — the
@@ -128,105 +132,102 @@ export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined
   )
 }
 
-/** THE OCCLUSION LAW: the shell composites the native pane ABOVE the
- * whole page, so the page's own layered surfaces (the settings sheet,
- * a narrow-mode dock, any future overlay) can never paint over it.
- * The one source of truth for what stands on top is the painted DOM
- * itself — probe the pane's rectangle (center + four inset corners)
- * and if any probe's topmost element lies outside the pane's own box,
- * something covers it: the pane's rectangle becomes EMPTY until the
- * cover leaves. No overlay registry to forget, nothing to drift. */
-const probePoints = (x: number, y: number, width: number, height: number): ReadonlyArray<readonly [number, number]> => {
-  const inset = 3
-  return [
-    [x + width / 2, y + height / 2],
-    [x + inset, y + inset],
-    [x + width - inset, y + inset],
-    [x + inset, y + height - inset],
-    [x + width - inset, y + height - inset],
-  ]
-}
+/** The <webview> element's face to this module — the OOPIF guest the
+ * page composites like any other box: dialogs z-index above it, a
+ * zero-sized element keeps living (content, logins, audio intact). */
+type WebviewElement = HTMLElement &
+  Readonly<{
+    getWebContentsId: () => number
+    addEventListener: (name: string, handler: (event: unknown) => void) => void
+    removeEventListener: (name: string, handler: (event: unknown) => void) => void
+  }>
 
-const HIDDEN_BOUNDS = { x: 0, y: 0, width: 0, height: 0 } as const
-
-const coveredAt = (node: HTMLElement, x: number, y: number, width: number, height: number): boolean =>
-  probePoints(x, y, width, height).some(([px, py]) => {
-    const top = node.ownerDocument.elementFromPoint(px, py)
-    return top !== null && top !== node && !node.contains(top)
-  })
-
-const ShellAttachPane = ({ view }: { view: LiveViewEntry }) => {
-  const boxRef = useRef<View>(null)
+/** THE PERSISTENT SEAT's face (§12.8): the guest browser as a DOM
+ * <webview> — it composites INSIDE the page, so the occlusion law,
+ * the frozen-face snapshots and the bounds plumbing of the native-
+ * view era are simply gone; the settings sheet covers it the way any
+ * sheet covers any box. The shell binds the machine's wire to this
+ * guest (attach.connect) and owns what the DOM cannot: the drive
+ * facade, the hand sense, the session memory. Mounted by the seat
+ * for the VIEW's lifetime — never a tab's. */
+export const ShellAttachPane = ({ view }: { view: LiveViewEntry }) => {
   const [holder, setHolder] = useState<"user" | "model" | null>(null)
   const [fault, setFault] = useState<string | undefined>(undefined)
-  // The CONTENT's own title — client-side chrome from the shell seam:
-  // the seat label is the machine's, what sits in the seat names
-  // itself here and never touches the record.
+  // The CONTENT's own title — the guest element speaks it directly;
+  // client-side chrome that never touches the machine or the record.
   const [contentTitle, setContentTitle] = useState<string | undefined>(undefined)
+  // The wake address resolves BEFORE the guest exists (shell memory:
+  // last address under the product's identity, or the start page) —
+  // a restarted stack once greeted the user with a search box where
+  // their page had been.
+  const [src, setSrc] = useState<string | undefined>(undefined)
+  const guestRef = useRef<WebviewElement | null>(null)
+  const session = view.line === "" ? undefined : { line: view.line, name: `live:${view.process}` }
   useEffect(() => {
     const attach = shellOf()?.attach
     if (attach === undefined) return
     let alive = true
-    let placed = false
-    const measure = (): void => {
-      const node = boxRef.current
-      node?.measureInWindow((x, y, width, height) => {
-        if (!alive || width <= 0 || height <= 0) return
-        const dom = node as unknown as HTMLElement
-        const bounds = typeof dom.ownerDocument?.elementFromPoint === "function" && coveredAt(dom, x, y, width, height) ? HIDDEN_BOUNDS : { x, y, width, height }
-        if (placed) {
-          attach.place(view.url, bounds)
-          return
-        }
-        placed = true
-        // §5.13 at the shell's memory: the pane's stable identity IS
-        // the arrangement's — `live:<process>`. A display title once
-        // stood in the name and drifted (a view retitles as it
-        // navigates), so recall missed and a restart greeted the user
-        // with the start page under a remembered page's title.
-        const session = view.line === "" ? undefined : { line: view.line, name: `live:${view.process}` }
-        void attach.host(view.url, bounds, session).then((answer) => {
-          if (alive && !answer.ok) setFault(answer.error ?? "the shell could not host the pane")
-        })
-      })
-    }
-    // The rectangle follows layout, scroll and window changes — the
-    // shell composites, the product owns the geometry (§12.9's owner
-    // law at the pane scale). DOM mutations re-measure within a frame
-    // so an overlay's rise or fall moves the pane at once, not on the
-    // next beat.
-    const timer = setInterval(measure, 400)
-    measure()
-    let queued = false
-    const held = globalThis as { MutationObserver?: typeof MutationObserver; document?: Document; requestAnimationFrame?: (callback: () => void) => number }
-    const observer =
-      held.MutationObserver === undefined || held.document === undefined
-        ? undefined
-        : new held.MutationObserver(() => {
-            if (queued) return
-            queued = true
-            const settle = (): void => {
-              queued = false
-              measure()
-            }
-            if (held.requestAnimationFrame === undefined) settle()
-            else held.requestAnimationFrame(settle)
-          })
-    if (observer !== undefined && held.document !== undefined) observer.observe(held.document.body, { childList: true, subtree: true })
+    void attach.wake(session).then((address) => {
+      if (alive && address !== undefined) setSrc(address)
+    })
     const off = attach.onEvent((event) => {
       if (event.url !== view.url || !alive) return
       if (event.kind === "status") setHolder(event.holder ?? null)
-      if (event.kind === "title") setContentTitle(event.title)
       if (event.kind === "ended") setFault("the view ended — the record keeps what it delivered")
     })
     return () => {
       alive = false
-      clearInterval(timer)
-      observer?.disconnect()
       off()
-      attach.release(view.url)
     }
   }, [view.url])
+  useEffect(() => {
+    const attach = shellOf()?.attach
+    const guest = guestRef.current
+    if (attach === undefined || guest === null || src === undefined) return
+    let alive = true
+    let bound = false
+    const onReady = (): void => {
+      if (bound) return
+      bound = true
+      try {
+        const id = guest.getWebContentsId()
+        void attach.connect(view.url, id, session).then((answer) => {
+          if (alive && !answer.ok) setFault(answer.error ?? "the shell could not bind the pane")
+        })
+      } catch (error) {
+        if (alive) setFault(error instanceof Error ? error.message : String(error))
+      }
+    }
+    const onTitle = (event: unknown): void => {
+      const title = (event as { title?: unknown }).title
+      if (typeof title === "string") setContentTitle(title.slice(0, 120))
+    }
+    const onDead = (): void => setFault("the pane's process died — close and reopen its view")
+    // A remembered address that no longer answers still means a live
+    // pane: fall back to the start page (the human's way in), never a
+    // bare Chromium error with no address bar. One shot, wake only —
+    // later navigation failures are the page's own honest story.
+    let fellBack = false
+    const onFail = (event: unknown): void => {
+      const failed = event as { errorCode?: number; validatedURL?: string; isMainFrame?: boolean }
+      if (fellBack || failed.isMainFrame === false || failed.errorCode === -3 || failed.validatedURL !== src) return
+      fellBack = true
+      void attach.wake(undefined).then((address) => {
+        if (alive && address !== undefined && address !== src) setSrc(address)
+      })
+    }
+    guest.addEventListener("dom-ready", onReady)
+    guest.addEventListener("page-title-updated", onTitle)
+    guest.addEventListener("render-process-gone", onDead)
+    guest.addEventListener("did-fail-load", onFail)
+    return () => {
+      alive = false
+      guest.removeEventListener("dom-ready", onReady)
+      guest.removeEventListener("page-title-updated", onTitle)
+      guest.removeEventListener("render-process-gone", onDead)
+      guest.removeEventListener("did-fail-load", onFail)
+    }
+  }, [src, view.url])
   return (
     <View style={styles.fill}>
       <View style={styles.bar}>
@@ -237,7 +238,17 @@ const ShellAttachPane = ({ view }: { view: LiveViewEntry }) => {
           {fault ?? (holder === "model" ? "agent is driving" : "in-dock — your input is native and off the record")}
         </Text>
       </View>
-      <View ref={boxRef} style={styles.fill} collapsable={false} />
+      <View style={styles.fill} collapsable={false}>
+        {src !== undefined &&
+          createElement("webview", {
+            ref: guestRef,
+            src,
+            partition: "persist:attach",
+            webpreferences: "sandbox=yes",
+            allowpopups: "true",
+            style: { width: "100%", height: "100%", background: "#ffffff" },
+          })}
+      </View>
     </View>
   )
 }

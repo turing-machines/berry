@@ -1,18 +1,17 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell } from "electron"
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, webContents } from "electron"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { buildAnnouncement, startAnnouncing } from "./announce.ts"
-import { createPaneHost } from "./attach-pane.ts"
+import { createAttachBridge } from "./attach-pane.ts"
 import type { PaneMemoryPort } from "./attach-pane.ts"
 import { readPaneMemory, rememberUrl, recallUrl, writePaneMemory, type PaneMemory } from "./pane-memory.ts"
 import { DEFAULT_WINDOW_STATE, readWindowState, writeWindowState, type WindowState } from "./window-state.ts"
-import { clampBounds } from "./bounds.ts"
 import { SHELL_CAPABILITIES } from "./capabilities.ts"
 import { BOOT_CHROME, chromeAppearanceOf, overlayColors } from "./chrome.ts"
 import { resolveConfig } from "./config.ts"
 import { contentTypeOf, resolveBundlePath } from "./serve.ts"
-import { runAttachSmoke } from "./smoke.ts"
+import { runAttachSmoke, smokeWireGuest } from "./smoke.ts"
 
 /**
  * The Berry desktop shell — a THIN Electron host for the one web
@@ -132,6 +131,11 @@ const createWindow = (): BrowserWindow => {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      // THE GUEST LIVES IN THE DOM: attach panes are <webview>
+      // elements the glass renders — OOPIF content that composites
+      // INSIDE the page, under the page's own dialogs. The embedder's
+      // will-attach-webview hook below forces every guest's shape.
+      webviewTag: true,
       preload: join(__dirname, "preload.cjs"),
       // Only an EXPLICIT machine choice crosses to the renderer — the
       // shell's mere fallback must not override the app's own baked
@@ -153,6 +157,17 @@ const createWindow = (): BrowserWindow => {
     if (allowedNavigation(url)) return
     event.preventDefault()
     if (/^https?:/.test(url)) void shell.openExternal(url)
+  })
+  // Security canon at the guest door: whatever attributes the page
+  // wrote on a <webview>, every guest attaches sandboxed, isolated,
+  // preload-free, on the persistent attach partition — remote content
+  // never inherits an inch of the shell.
+  window.webContents.on("will-attach-webview", (_event, webPreferences, params) => {
+    delete (webPreferences as { preload?: string }).preload
+    webPreferences.sandbox = true
+    webPreferences.contextIsolation = true
+    webPreferences.nodeIntegration = false
+    params.partition = "persist:attach"
   })
   if (stored.maximized) window.maximize()
   const noteWindowState = (): void => {
@@ -209,13 +224,9 @@ void app.whenReady().then(async () => {
       paneFile.write(writePaneMemory(paneMemory))
     },
   }
-  const panes = createPaneHost(
-    window,
-    (event) => {
-      if (!window.isDestroyed()) window.webContents.send("attach:event", event)
-    },
-    memory,
-  )
+  const bridge = createAttachBridge((event) => {
+    if (!window.isDestroyed()) window.webContents.send("attach:event", event)
+  }, memory)
   const fromApp = (event: Electron.IpcMainInvokeEvent): boolean => event.sender === window.webContents
   // The session identity is charitable: a foreign shape hosts without
   // memory rather than refusing the pane.
@@ -224,19 +235,18 @@ void app.whenReady().then(async () => {
     const held = raw as { line?: unknown; name?: unknown }
     return typeof held.line === "string" && held.line !== "" && typeof held.name === "string" && held.name !== "" ? { line: held.line, name: held.name } : undefined
   }
-  ipcMain.handle("attach:host", async (event, url: unknown, rawBounds: unknown, rawSession: unknown) => {
-    const bounds = clampBounds(rawBounds)
-    if (!fromApp(event) || typeof url !== "string" || bounds === undefined) return { ok: false, error: "refused" }
-    return panes.host(url, bounds, sessionOf(rawSession))
+  ipcMain.handle("attach:connect", async (event, url: unknown, guestId: unknown, rawSession: unknown) => {
+    if (!fromApp(event) || typeof url !== "string" || typeof guestId !== "number") return { ok: false, error: "refused" }
+    // The guest must be a <webview> of the app window itself, on the
+    // attach partition the sanitizer forces — an id naming anything
+    // else (the app page, a devtools target) never binds.
+    const guest = webContents.fromId(guestId)
+    if (guest === undefined || guest.isDestroyed() || guest.hostWebContents !== window.webContents) return { ok: false, error: "the guest is not an attach pane of this window" }
+    return bridge.connect(url, guest, sessionOf(rawSession), SHELL_CAPABILITIES.attachOffer)
   })
-  ipcMain.handle("attach:place", (event, url: unknown, rawBounds: unknown) => {
-    const bounds = clampBounds(rawBounds)
-    if (!fromApp(event) || typeof url !== "string" || bounds === undefined) return
-    panes.place(url, bounds)
-  })
-  ipcMain.handle("attach:release", (event, url: unknown) => {
-    if (!fromApp(event) || typeof url !== "string") return
-    panes.release(url)
+  ipcMain.handle("attach:wake", (event, rawSession: unknown) => {
+    if (!fromApp(event)) return undefined
+    return bridge.wake(sessionOf(rawSession))
   })
   // The glass reports its RESOLVED appearance (the user's pinned
   // theme, or the system's under "system", with the chrome colors
@@ -253,9 +263,9 @@ void app.whenReady().then(async () => {
     } catch {}
   })
   // A renderer that navigates away (dev reload included) orphans its
-  // asks — the panes die with the page that placed them.
-  window.webContents.on("did-navigate", () => panes.disposeAll())
-  window.once("closed", () => panes.disposeAll())
+  // asks — the guests die with the page's DOM; the bindings die here.
+  window.webContents.on("did-navigate", () => bridge.disposeAll())
+  window.once("closed", () => bridge.disposeAll())
 
   const stopAnnouncing = startAnnouncing(MACHINE_URL, buildAnnouncement(SHELL_VERSION, SHELL_CAPABILITIES))
   app.once("before-quit", stopAnnouncing)
@@ -270,7 +280,10 @@ void app.whenReady().then(async () => {
     const paneDriven = await runAttachSmoke(window)
     const wire = process.env["BERRY_SMOKE_WIRE"]
     if (wire !== undefined) {
-      const hosted = await panes.host(wire, { x: 0, y: 0, width: 480, height: 320 })
+      // The harness guest: smoke runs without the glass DOM, so the
+      // wire binds to a harness-owned view through the SAME one
+      // bridge the product's webview guests use.
+      const hosted = await smokeWireGuest(window, wire, bridge)
       console.log(JSON.stringify({ event: "ready", scope: "desktop-shell", version: SHELL_VERSION, capabilities: SHELL_CAPABILITIES, paneDriven, wireHosted: hosted.ok, ...(hosted.error === undefined ? {} : { wireError: hosted.error }) }))
       return // alive for the driver; the witness ends this process
     }

@@ -215,8 +215,9 @@ export const projectPrefix = async (view: StoreView, sources: PrefixSources): Pr
 export type StoreListing = Readonly<{ key: string; nature: JsonValue }>
 
 /** §10.9: one line of the SPAWNED region — a live spawned head and the
- * lifecycle its standing note declares. */
-export type SpawnedHead = Readonly<{ head: string; daemon: boolean }>
+ * lifecycle its standing note declares. `awaits` is THE OWED ANSWER
+ * STANDS: its send is the latest word between you and this head. */
+export type SpawnedHead = Readonly<{ head: string; daemon: boolean; awaits?: true }>
 
 /** §12.13: one structural attach offer a client announced — opaque
  * strings end to end: the machine matches `offer` by equality at the
@@ -339,7 +340,17 @@ export const composeContext = (inputs: ContextInputs): ModelContext => {
     system.push({ kind: "text", text: `PROCESSES\n${region}\nsys_stdin feeds one, sys_stop ends one; a port a LIVE server holds stays held until you stop it.` })
   }
   if (inputs.spawned !== undefined && inputs.spawned.length > 0) {
-    const region = inputs.spawned.map((s) => `${s.head} — LIVE${s.daemon ? " (daemon)" : ""}`).join("\n")
+    // §10.9 THE OWED ANSWER STANDS: a head deep in tool passes forgot
+    // whom it owed a reply the moment the delivery's reply road left
+    // the recent window — the debt is derived and stated here every
+    // pass, and leaves by construction once answered or once the head
+    // closes.
+    const region = inputs.spawned
+      .map(
+        (s) =>
+          `${s.head} — LIVE${s.daemon ? " (daemon)" : ""}${s.awaits === true ? " — ANSWER OWED: its send is the latest word between you; your own chat never reaches it, sys_send does" : ""}`,
+      )
+      .join("\n")
     system.push({ kind: "text", text: `SPAWNED\n${region}\nsys_send feeds one, sys_close ends one; a closing head delivers its last word here on its own.` })
   }
   if (inputs.announcements.length > 0) {

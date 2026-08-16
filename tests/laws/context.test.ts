@@ -8,6 +8,8 @@ import { storeKeyFrom, toolNameFrom } from "../../core/names.ts"
 import type { StoreEntry, StoreView } from "../../core/store.ts"
 import { isFault } from "../../core/fault.ts"
 import { IDENTITY, WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectPrefix } from "../../mmi/context.ts"
+import { unansweredSendersOf } from "../../machine/compose.ts"
+import { sendProvenance } from "../../core/block.ts"
 import type { PrefixSources } from "../../mmi/context.ts"
 
 const provenance = { kind: "machine", data: null }
@@ -313,4 +315,38 @@ test("docs/LIVE.md: the brief states the admitted streaming model — invisible 
   assert.ok(!stated.includes("no passes run"), "the retired second-mechanism teaching cannot return")
   assert.ok(stated.includes("sys_store model/config") && stated.includes("sys_run"), "the sandwich is named at the point of use")
   assert.ok(!composeBrief("input", {}).includes("Live model"), "an unwired gauge states nothing")
+})
+
+test("§10.9 THE OWED ANSWER STANDS: the debt derives from the window — asked, answered, asked again — and states itself on the spawner's SPAWNED line only", () => {
+  const table = new Map<string, Block>()
+  const keep = (block: Block): Block => (table.set(block.id, block), block)
+  const read = (id: BlockId) => table.get(id)
+  const machineProv = { kind: "machine", data: { op: "delivery" } }
+  const sent = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "assistant", parts: [{ kind: "text", text: "open youtube" }] }, provenance: { kind: "model", data: null }, parents: [] }))
+  const envelope = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: sent.id }] }, provenance: sendProvenance("run/line-1"), parents: [sent.id] }))
+  const delivery = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: envelope.id }] }, provenance: machineProv, parents: [envelope.id] }))
+  const answer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "done" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
+  const strayAnswer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "workers/other", value: "x" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
+  const refusedAnswer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "d" }, targets: null, fault: { code: "x" } }, provenance: { kind: "model", data: null }, parents: [] }))
+
+  assert.deepEqual([...unansweredSendersOf(read, [delivery], "main")], ["run/line-1"], "an ask stands owed")
+  assert.deepEqual([...unansweredSendersOf(read, [delivery, answer], "main")], [], "a sys_send back settles the debt")
+  assert.deepEqual([...unansweredSendersOf(read, [delivery, strayAnswer], "main")], ["run/line-1"], "a send to a different head settles nothing")
+  assert.deepEqual([...unansweredSendersOf(read, [delivery, refusedAnswer], "main")], ["run/line-1"], "an inadmissible send settles nothing")
+  assert.deepEqual([...unansweredSendersOf(read, [delivery, answer, delivery], "main")], ["run/line-1"], "a fresh ask after the answer stands owed again — chain order decides")
+  assert.deepEqual([...unansweredSendersOf(read, [delivery], "run/line-1")], [], "a head never owes itself")
+
+  // the region: the debt rides the child's OWN line, spawner-side only
+  const context = composeContext({
+    prefix: [],
+    announcements: [],
+    spawned: [{ head: "run/line-1", daemon: true, awaits: true }],
+    window: [],
+    brief: composeBrief("input", {}),
+    tools: [],
+    carry: null,
+  })
+  const region = context.system.map((p) => (p.kind === "text" ? p.text : "")).join("\n")
+  assert.ok(region.includes("ANSWER OWED"), "the debt is stated where the model looks")
+  assert.ok(region.includes("sys_send does"), "the statement carries the road, not a bare flag")
 })

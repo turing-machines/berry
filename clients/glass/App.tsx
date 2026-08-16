@@ -536,18 +536,15 @@ export default function App() {
             <CallPanel streams={callStreams} autoJoin={dialing} onHangUp={hangUp} />
           </View>
           {!narrow && ui.aux.open && (
-            <>
-              <Splitter
-                dock="after"
-                width={auxWidth}
-                container={container}
-                defaultWidth={DEFAULT_UI_STATE.aux.width}
-                onWidth={(width) => setUi((prior) => ({ ...prior, aux: { open: true, width } }))}
-                onClose={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))}
-                label="resize side dock"
-              />
-              <View style={[styles.auxDock, { width: auxWidth }]}>{auxPane}</View>
-            </>
+            <Splitter
+              dock="after"
+              width={auxWidth}
+              container={container}
+              defaultWidth={DEFAULT_UI_STATE.aux.width}
+              onWidth={(width) => setUi((prior) => ({ ...prior, aux: { open: true, width } }))}
+              onClose={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))}
+              label="resize side dock"
+            />
           )}
           {narrow && ui.nav.open && (
             <>
@@ -560,15 +557,29 @@ export default function App() {
             </>
           )}
           {narrow && ui.aux.open && (
-            <>
-              <Pressable
-                accessibilityLabel="dismiss side dock"
-                style={styles.backdrop}
-                onPress={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))}
-              />
-              <View style={[styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }]}>{auxPane}</View>
-            </>
+            <Pressable
+              accessibilityLabel="dismiss side dock"
+              style={styles.backdrop}
+              onPress={() => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))}
+            />
           )}
+          {/* THE DOCK LIVES: one element whatever the presentation —
+              split, overlay, or folded away to zero size. Mounting
+              followed visibility once, and every dock toggle killed
+              the attach guests living inside (a browser died mid-song
+              to a chip click). Presentation is style; identity is
+              this one mount. */}
+          <View
+            style={
+              ui.aux.open
+                ? narrow
+                  ? [styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }]
+                  : [styles.auxDock, { width: auxWidth }]
+                : styles.auxDockFolded
+            }
+          >
+            {auxPane}
+          </View>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -596,6 +607,9 @@ const styles = StyleSheet.create({
   navDock: { backgroundColor: color.panel },
   center: { flex: 1, minWidth: 0 },
   auxDock: { backgroundColor: color.panel },
+  // The folded dock is a zero-sized LIVING element (the webview
+  // canon): its guests keep their content and audio.
+  auxDockFolded: { position: "absolute", width: 0, height: 0, overflow: "hidden" },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: color.scrim },
   overlay: {
     position: "absolute",

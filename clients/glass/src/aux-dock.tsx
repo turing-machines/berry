@@ -11,9 +11,10 @@ import { DocView } from "./doc-view"
 import type { GalleryEntry } from "./entry"
 import { faceHistoryOf, type FaceFact } from "./feed"
 import { HeadPane } from "./head-pane"
-import { LiveViewMount } from "./live-view"
+import { LiveViewMount, ShellAttachPane } from "./live-view"
 import { paneId, paneLabel, slotProcessOf, type LiveViewEntry, type Pane, type SurfaceName } from "./panes"
 import { PageFrame, type PageReport } from "./page"
+import { shellOf } from "../../packages/shell-api/shell-api"
 import { color } from "../../packages/ui/theme"
 
 /**
@@ -226,6 +227,17 @@ export const AuxDock = ({
   const pane = panes.find((held) => paneId(held) === active) ?? panes[0]
   const activeId = pane === undefined ? "" : paneId(pane)
 
+  // THE PERSISTENT SEATS (§12.8): every attach view reserved to this
+  // shell's own offer holds a seat for exactly the VIEW's lifetime —
+  // the guest browser is a DOM <webview> that must never remount on a
+  // tab switch (a switch once killed it mid-song and the return
+  // reloaded from scratch). The active seat fills the content area;
+  // the others stand zero-sized, content and audio intact. The seat
+  // list derives from the live index alone: a dead process leaves it,
+  // and the guest leaves with it.
+  const shell = shellOf()
+  const seats = shell?.attach === undefined ? [] : views.filter((view) => view.transport === "attach" && view.attach?.offer === shell.capabilities.attachOffer)
+
   return (
     <View style={styles.fill}>
       {panes.length > 0 && (
@@ -261,6 +273,7 @@ export const AuxDock = ({
         </Pressable>
       )}
 
+      <View style={styles.content}>
       {pane === undefined ? (
         <View style={styles.empty}>
           <Text style={styles.emptyText}>Nothing beside — open a surface or a head</Text>
@@ -336,6 +349,15 @@ export const AuxDock = ({
       ) : (
         <FilePaneBody head={pane.head} entry={pane.entry} onAct={act} raw={modeOf(activeId) === "raw"} onRaw={(next) => setMode(activeId, next ? "raw" : "live")} />
       )}
+      {seats.map((seat) => {
+        const shown = pane !== undefined && pane.kind === "live-view" && pane.process === seat.process
+        return (
+          <View key={seat.process} style={shown ? styles.seatShown : styles.seatHidden} pointerEvents={shown ? "auto" : "none"}>
+            <ShellAttachPane view={seat} />
+          </View>
+        )
+      })}
+      </View>
 
       <ExportTray api={api} roots={exportRoots} onRemove={onToggleExport} onClear={onClearExport} />
     </View>
@@ -344,6 +366,12 @@ export const AuxDock = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  content: { flex: 1, minHeight: 0 },
+  // The active seat fills the content area over the pane switch; a
+  // resting seat is a zero-sized LIVING element (the webview canon:
+  // hide by zero size, never unmount — content and audio stay).
+  seatShown: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.panel },
+  seatHidden: { position: "absolute", width: 0, height: 0, overflow: "hidden" },
   strip: { flexGrow: 0, backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.border },
   stripContent: { gap: 6, paddingHorizontal: 8, paddingVertical: 6 },
   chip: {

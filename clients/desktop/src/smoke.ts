@@ -1,6 +1,8 @@
 import { WebContentsView } from "electron"
 import type { BrowserWindow } from "electron"
 import { attachFacade } from "./attach-pane.ts"
+import type { AttachBridge } from "./attach-pane.ts"
+import { SHELL_CAPABILITIES } from "./capabilities.ts"
 
 /**
  * The attach-pane smoke: prove, inside the REAL shell, that a pane is
@@ -9,6 +11,22 @@ import { attachFacade } from "./attach-pane.ts"
  * commands answered by the real debugger. The witness suite asserts
  * the `paneDriven` fact this returns.
  */
+
+/** The harness guest for BERRY_SMOKE_WIRE: smoke runs without the
+ * glass DOM, so the machine wire binds to a harness-owned view
+ * through the SAME one bridge the product's webview guests use —
+ * the binding mechanism is the SSOT; only the guest's source differs. */
+export const smokeWireGuest = async (window: BrowserWindow, wireUrl: string, bridge: AttachBridge): Promise<Readonly<{ ok: boolean; error?: string }>> => {
+  try {
+    const pane = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: "persist:attach" } })
+    window.contentView.addChildView(pane)
+    pane.setBounds({ x: 0, y: 0, width: 480, height: 320 })
+    await pane.webContents.loadURL("about:blank")
+    return await bridge.connect(wireUrl, pane.webContents, undefined, SHELL_CAPABILITIES.attachOffer)
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
 
 export const runAttachSmoke = async (window: BrowserWindow): Promise<boolean> => {
   try {

@@ -3,7 +3,7 @@ import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendSenderOf } from "../core/block.ts"
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -47,6 +47,43 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
  * Deterministic for the StepView (§16.7); every fault it throws is
  * the `compose` class of §10.13. Carved beside the Step (§16.2): the
  * pass lifecycle runs it, never the other way around. */
+/** §10.9 THE OWED ANSWER STANDS: the senders whose LATEST delivery to
+ * this line arrived after this line's last sys_send to them — derived
+ * from the visible window alone (§9.4), nothing stored, gone by
+ * construction once answered or once the sender leaves. A live main
+ * answered its first phoned-in ask and forgot the second the moment
+ * eight tool passes buried the delivery's reply road; the debt must
+ * stand where the model looks. Stated ONLY on the spawner's SPAWNED
+ * region — a debt stated at both ends once risked two polite models
+ * answering each other's answers forever. */
+export const unansweredSendersOf = (
+  read: (id: BlockId) => Block | undefined,
+  blocks: readonly Block[],
+  ownHead: string,
+): ReadonlySet<string> => {
+  const awaiting = new Map<string, boolean>()
+  for (const block of blocks) {
+    if (block.type !== MESSAGE_TYPE) continue
+    const message = decodeMessage(block.payload)
+    if (message.role === "tool_call") {
+      if ((message.tool as string) === "sys_send" && message.targets !== null) {
+        const to = (message.input as Readonly<{ to?: unknown }>).to
+        if (typeof to === "string") awaiting.set(to, false)
+      }
+      continue
+    }
+    if (message.role === "tool_result") continue
+    for (const part of message.parts) {
+      if (part.kind !== "block") continue
+      const target = read(part.block)
+      if (target === undefined) continue
+      const sender = sendSenderOf(target.provenance)
+      if (sender !== undefined && sender !== ownHead) awaiting.set(sender, true)
+    }
+  }
+  return new Set([...awaiting.entries()].filter(([, owed]) => owed).map(([head]) => head))
+}
+
 export const composePass = async (parts: StepParts, state: HeadState, snapshot: RecordSnapshot) => {
   // §8.2: the head's standing store folds ONCE from the captured tip
   // and lives inside the StepView — admission's resolveKey and
@@ -281,10 +318,13 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // head leaves the region by construction — nothing stored, nothing
   // to clean. A callee's law note names no spawner, so a driven
   // callee never appears on anyone's region.
+  const owed = unansweredSendersOf(reader, windowBlocks, state.name as string)
   const spawned = snapshot.headsInNameOrder().flatMap((h: HeadState) => {
     if (h.status !== "open" || h.name === state.name) return []
     const note = spawnNoteAt((id) => snapshot.block(id), h.tip)
-    return note !== undefined && note.spawner === state.name ? [{ head: h.name as string, daemon: note.daemon }] : []
+    return note !== undefined && note.spawner === state.name
+      ? [{ head: h.name as string, daemon: note.daemon, ...(owed.has(h.name as string) ? { awaits: true as const } : {}) }]
+      : []
   })
 
   // §11.16 at the provider door: the whole composed context — pure
