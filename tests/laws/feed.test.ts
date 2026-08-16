@@ -16,6 +16,39 @@ const blob = (id: string, mediaType: string, size: number): BlockView =>
 const pageOf = (record: readonly BlockView[], referenced: Readonly<{ [id: string]: BlockView }> = {}, queue: readonly BlockView[] = []): RecordPage =>
   ({ head: "main", status: "resting", record, queue, referenced }) as unknown as RecordPage
 
+test("§13.3 THE ONE FOOTPRINT is visible: a door-provenance sys_run pair stands as the head chip exactly like a model's — only the machine's own plumbing stays out", () => {
+  // Witnessed live: the call button's run wore adapter provenance and
+  // vanished with the seed pairs — a finished call left an empty feed.
+  const doorCall = msg("id-door-call", { role: "tool_call", tool: "sys_run", input: { value: "line/voice", input: "" } }, { kind: "adapter", data: { via: "http" } })
+  const doorAck = msg("id-door-ack", { role: "tool_result", call: "id-door-call", status: "ok", head: "run/line-1" }, { kind: "adapter", data: { via: "http" } })
+  const seedCall = msg("id-seed-call", { role: "tool_call", tool: "sys_store", input: { key: "k" } }, { kind: "machine", data: { op: "seed" } })
+  const seedAck = msg("id-seed-ack", { role: "tool_result", call: "id-seed-call", status: "ok", store: { key: "k" } }, { kind: "machine", data: { op: "seed" } })
+  const items = buildFeed(pageOf([seedCall, seedAck, doorCall, doorAck]))
+  assert.deepEqual(
+    items.flatMap((item) => (item.kind === "head" ? [item.head] : [])),
+    ["run/line-1"],
+    "the call button's line stands in its spawner's own history",
+  )
+  assert.ok(!items.some((item) => item.kind === "card"), "the machine's own pairs stay out")
+})
+
+test("§6.7 closure evidence stands as the closed head's own chip — a raw user card once dressed every returned worker as an anonymous message", () => {
+  const lastWord = msg("id-word", { role: "assistant", parts: [{ kind: "text", text: "the standing report" }] })
+  const evidence = msg("id-evidence", {
+    role: "user",
+    parts: [
+      { kind: "json", value: { closed: "run/worker-1" } },
+      { kind: "block", block: "id-word" },
+    ],
+  })
+  const items = buildFeed(pageOf([], { "id-word": lastWord }, [evidence]))
+  assert.deepEqual(
+    items.flatMap((item) => (item.kind === "head" ? [item.head] : [])),
+    ["run/worker-1"],
+    "the worker's return is the head's own row — its report one tap inside",
+  )
+})
+
 test("§12.4 landing is evidence — minted files stand as artifact chips, EVERY media type alike, never a running frame", () => {
   const call = msg("id-call", { role: "tool_call", tool: "write_file", input: { file: "page.html" } })
   const result = msg(

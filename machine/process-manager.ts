@@ -247,6 +247,17 @@ export class ProcessManager {
 
   constructor(parts: ProcessManagerParts) {
     this.parts = parts
+    this.records = parts.records
+  }
+
+  /** §10.6 totality: the Machine rebinds the manager's writes to its
+   * own ANNOUNCING store at construction — a process frame's enqueue
+   * then announces itself like every out-of-settlement write (a frame
+   * once landed on a head's queue silently and no mirror learned of it
+   * until an unrelated notice happened by). */
+  private records: RecordStore
+  rebindRecords(records: RecordStore): void {
+    this.records = records
   }
 
   active(id: ProcessId): ProcessSession | undefined {
@@ -425,7 +436,7 @@ export class ProcessManager {
       // raw view address must never reach the record through ANY sink.
       for (const piece of this.readDeclarations(head, id, delivery)) {
         const made = await this.recordFor(call, id, piece, boundary)
-        await this.parts.records.commit({ blocks: made.blocks, headChanges: [] })
+        await this.records.commit({ blocks: made.blocks, headChanges: [] })
         units.push({
           part: made.part,
           ...(made.path === undefined ? {} : { path: made.path }),
@@ -577,20 +588,20 @@ export class ProcessManager {
     // model meets the present through the PROCESSES region; the session
     // speaks loud again once the owner's next pass hears it.
     if (delivery.kind === "suspended" || this.isQuiet(id)) {
-      await this.parts.records.commit({ blocks: made.blocks, headChanges: [] })
+      await this.records.commit({ blocks: made.blocks, headChanges: [] })
       return
     }
     try {
       // §11.9: the fence retry is unbounded — an enqueue conflict is
       // congestion, not uncertainty; the manager's lifetime signal cuts it.
-      await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks, this.lifetime.signal)
+      await commitWithFenceRetry(this.records, head, (state) => new Head(state).enqueue([made.record.id]), made.blocks, this.lifetime.signal)
     } catch (error) {
       if (isFault(error) && (error.fault.code === HEAD_CLOSED || error.fault.code === HEAD_UNKNOWN)) {
         // §6.7/§14.12: the owner closed under the session — the record
         // still lands as unattached evidence parented to its call, and
         // the orphaned process is asked to stop; nothing is silently
         // dropped and nothing delivers to a closed queue.
-        await this.parts.records.commit({ blocks: made.blocks, headChanges: [] })
+        await this.records.commit({ blocks: made.blocks, headChanges: [] })
         this.logPort().warn("delivery to closed head", { process: id, head })
         if (delivery.kind === "frame") void this.sessions.get(id)?.stop(this.parts.graceMs ?? DEFAULT_GRACE_MS)
         return

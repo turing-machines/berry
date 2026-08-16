@@ -1,5 +1,5 @@
 import type { Redactor } from "../ports/log.ts"
-import { CREDENTIAL_KEY } from "../ports/log.ts"
+import { credentialKey } from "../ports/log.ts"
 import { utf8, utf8Strict } from "../core/codec.ts"
 
 /**
@@ -78,7 +78,7 @@ export const buildRedactor = (env: Readonly<{ [name: string]: string | undefined
   // plain name); the mark carries the shortest — the canonical one.
   const names = new Map<string, string>()
   for (const [name, value] of Object.entries(env)) {
-    if (value === undefined || value.length < VALUE_FLOOR || !CREDENTIAL_KEY.test(name)) continue
+    if (value === undefined || value.length < VALUE_FLOOR || !credentialKey(name)) continue
     const held = names.get(value)
     if (held === undefined || name.length < held.length || (name.length === held.length && name < held)) {
       names.set(value, name)

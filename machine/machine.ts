@@ -18,6 +18,7 @@ import { Head } from "./head.ts"
 import { PROCESS_TYPE } from "../core/block.ts"
 import { decodeProcessRecord } from "../core/process.ts"
 import type { LiveProcess, LiveView } from "./process-manager.ts"
+import type { RecordStore } from "../ports/record-store.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
 import { composePass } from "./compose.ts"
@@ -71,6 +72,9 @@ export class Machine {
   /** The Step's own composed parts — kept so a birth-time composition
    * (THE WAITING LINE's prime) reads exactly what a pass would. */
   private readonly stepParts: StepParts
+  /** Every out-of-settlement write goes through this store — its
+   * commit announces itself (§10.6). */
+  private readonly ingressRecords: RecordStore
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly baseDelayMs: number
   private readonly log: Log
@@ -103,6 +107,32 @@ export class Machine {
     this.sleep = parts.sleep ?? sleepUnlessAborted
     this.baseDelayMs = parts.baseDelayMs ?? DEFAULT_BASE_DELAY_MS
     this.log = parts.schedulerLog ?? SILENT
+    // §10.6 totality — THE COMMIT ANNOUNCES ITSELF: every out-of-
+    // settlement commit derives its notices from its own HeadChanges,
+    // so no ingress author can forget one. The silent-writer class
+    // fired repeatedly (a landed closure, the door's run, a flushed
+    // interrupt each needed its own hand-placed notice) before this
+    // ONE home replaced the per-door memory: a birth or a close moves
+    // the graph, any head change moves that head's record/queue truth,
+    // and a blocks-only commit (a landed closure bundle) grows the
+    // graph. Settlements keep the scheduler's own richer `settled`.
+    const records = parts.records
+    this.ingressRecords = {
+      line: records.line,
+      snapshot: () => records.snapshot(),
+      commit: async (change) => {
+        await records.commit(change)
+        let graph = change.headChanges.length === 0 && change.blocks.length > 0
+        for (const held of change.headChanges) {
+          if (held.expect === null || held.status === "closed") graph = true
+          this.observation.queueChanged(held.name)
+        }
+        if (graph) this.observation.graphChanged()
+      },
+    }
+    // §10.6: the manager's own writes (a process frame's enqueue, its
+    // unattached evidence) announce through the same one store.
+    parts.manager?.rebindRecords(this.ingressRecords)
   }
 
   /** §10.8: a client states what it is and can render — scrubbed and
@@ -141,7 +171,11 @@ export class Machine {
 
   private recoveryParts(wake: boolean): RecoveryParts {
     return {
-      records: this.parts.records,
+      // §10.6: LIVE recovery (a §7.9 terminalization after an interrupt
+      // or a severed session) moves the record outside any settlement —
+      // its commits announce like every other; at boot the same store
+      // speaks to nobody, harmlessly.
+      records: this.ingressRecords,
       handlers: this.parts.handlers,
       ...(this.parts.manager === undefined ? {} : { manager: this.parts.manager }),
       blobs: this.parts.blobs, // §11.13: revival projects program bytes from the graph
@@ -175,7 +209,7 @@ export class Machine {
       // item with a spinner).
       const loud = head.inputQueue.filter((id) => !this.quietEntry(at, id))
       if (loud.length !== head.inputQueue.length) {
-        await records.commit({ blocks: [], headChanges: [new Head(head).advance(head.tip, head.inputQueue.length, loud)] })
+        await this.ingressRecords.commit({ blocks: [], headChanges: [new Head(head).advance(head.tip, head.inputQueue.length, loud)] })
       }
       if (loud.length > 0 || this.continuation.has(head.name)) this.wake(head.name)
     }
@@ -202,12 +236,12 @@ export class Machine {
    * `head_enqueue_dangling` under the fence (§6.5) is the one witness,
    * and every production caller commits the block in the same breath. */
   async send(to: HeadName, block: BlockId): Promise<void> {
-    const records = this.parts.records
-    await commitWithFenceRetry(records, to, (state) => new Head(state).enqueue([block]))
+    // §10.6: the enqueue announces itself through the ingress store —
+    // a second glass on this head must not wait for a settlement.
+    await commitWithFenceRetry(this.ingressRecords, to, (state) => new Head(state).enqueue([block]))
     this.log.debug("input", { head: to, block })
     this.taught.delete(to) // §10.13: user ingress re-arms a rested head
     this.stopRequested.delete(to) // §7.7: new input supersedes an unconsumed stop — the sender wants an answer
-    this.observation.queueChanged(to) // §10.6 totality: a second glass on this head must not wait for a settlement to see the queue move
     this.wake(to) // §7.5: an idle target becomes runnable
   }
 
@@ -216,18 +250,16 @@ export class Machine {
    * in the same fence commit (cancel cancels the whole debt), a caused
    * one keeps it and enqueues the cause atomically. */
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
-    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).interrupt(cause))
+    // §7.7/§10.6: the flush is ANNOUNCED through the ingress store — a
+    // bare interrupt empties the queue with no settlement ever
+    // following; as a silent write it once left a glass showing the
+    // flushed message for ten minutes over an idle machine.
+    await commitWithFenceRetry(this.ingressRecords, head, (state) => new Head(state).interrupt(cause))
     this.log.info("interrupt", { head, cause: cause ?? null })
     this.interrupted.add(head) // §7.9: the next look terminalizes what the fence stranded
     if (cause === undefined) this.stopRequested.add(head) // §7.7: a bare interrupt cancels without scheduling
     this.taught.delete(head) // §10.13: user ingress re-arms a rested head
     this.ladder.delete(head)
-    // §7.7/§10.6: the flush is ANNOUNCED — a bare interrupt empties the
-    // queue with no settlement ever following, and this was a silent
-    // write: a live glass kept showing the flushed message for ten
-    // minutes over an idle machine, and the user read a healthy cancel
-    // as a blocked system.
-    this.observation.queueChanged(head)
     this.signals.get(head)?.abort()
     this.wake(head) // the wake is the §7.9 terminalization duty; whether a pass follows is §7.7's call
   }
@@ -470,15 +502,16 @@ export class Machine {
       parts: [{ kind: "json", value: { fault: failure.code, detail: failure.detail ?? null, act: FAILED_PASS_ACT } }],
     }
     const block = Block.create({ type: MESSAGE_TYPE, payload, provenance: machineProvenance("failure"), parents: [] })
-    await commitWithFenceRetry(this.parts.records, head, (state) => new Head(state).enqueue([block.id]), [block])
+    // §10.6: a teaching that rests the head would otherwise sit queued
+    // invisibly — the ingress store's commit announces it.
+    await commitWithFenceRetry(this.ingressRecords, head, (state) => new Head(state).enqueue([block.id]), [block])
     this.taught.set(head, (this.taught.get(head) ?? 0) + 1)
-    this.observation.queueChanged(head) // §10.6 totality: a teaching that rests the head would otherwise sit queued invisibly
     this.log.info("failure landed as input", { head, code: failure.code })
   }
 
   private ingressDeps(): IngressDeps {
     return {
-      records: this.parts.records,
+      records: this.ingressRecords,
       blobs: this.parts.blobs,
       ...(this.parts.redact === undefined ? {} : { redact: this.parts.redact }),
       send: (to, block) => this.send(to, block),
@@ -548,18 +581,15 @@ export class Machine {
    * the closure delivers to the spawner and the closed head's own
    * wake lets its plumbing sever. */
   ingressClose(head: HeadName): Promise<CloseIngress> {
-    return ingressClose({ records: this.parts.records, wake: (woken) => this.wake(woken) }, head)
+    return ingressClose({ records: this.ingressRecords, wake: (woken) => this.wake(woken) }, head)
   }
 
   /** §5.6: closure ingress — the landing with optional delivery; an
    * outward door passes the origin it verified at its threshold. The
-   * graph notice fires AFTER the landing: this was the one silent
-   * write, and a cursor left to guess needed a safety poll — with the
-   * notice the event model is total. */
-  async ingressClosure(bundle: ReturnType<typeof decodeBundle>, head?: HeadName, origin?: ClosureOrigin): Promise<ClosureIngress> {
-    const landed = await ingressClosure(this.ingressDeps(), bundle, head, origin)
-    this.observation.graphChanged()
-    return landed
+   * ingress store's own commit announces the landing (§10.6) — a
+   * cursor left to guess once needed a safety poll. */
+  ingressClosure(bundle: ReturnType<typeof decodeBundle>, head?: HeadName, origin?: ClosureOrigin): Promise<ClosureIngress> {
+    return ingressClosure(this.ingressDeps(), bundle, head, origin)
   }
 
   /** §5.9/§11.14: blob-first byte ingress. */

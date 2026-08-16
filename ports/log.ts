@@ -32,8 +32,21 @@ export const SILENT: Log = {
 }
 
 /** §18.2: the one credential shape — field keys mask by it, the
- * composition redactor collects environment values by it. */
-export const CREDENTIAL_KEY = /key|token|secret|password|authorization|credential/i
+ * composition redactor collects environment values by it. A key NAMES
+ * a credential when its LAST word is one: a substring match once
+ * masked every vendor token COUNT ("promptTokenCount" → "•••") and
+ * collected BERRY_TOKEN_BUDGET's number as a "secret" that then
+ * scarred every log line carrying it — a fanatic redactor blinds the
+ * reader it exists to protect. */
+const CREDENTIAL_WORDS = new Set(["key", "token", "secret", "password", "passphrase", "authorization", "credential", "apikey"])
+export const credentialKey = (name: string): boolean => {
+  const last = name
+    .split(/[_\-\s.:]+|(?<=[a-z0-9])(?=[A-Z])/)
+    .at(-1)
+    ?.toLowerCase()
+  if (last === undefined || last === "") return false
+  return CREDENTIAL_WORDS.has(last) || CREDENTIAL_WORDS.has(last.replace(/s$/, ""))
+}
 
 /** §18.2/§11.16: the composition redactor — one object composition
  * builds from the secrets it holds and hands to every door a live value

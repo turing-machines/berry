@@ -2031,8 +2031,15 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
       method: "POST",
       body: JSON.stringify({ head: "main", value: "a line", input: "open", name: "workers/closable", daemon: true }),
     })
+    // §10.6 THE COMMIT ANNOUNCES ITSELF: the door's close is a commit
+    // outside any settlement — its own HeadChange derives the notices,
+    // no author remembers to emit them.
+    const notices: string[] = []
+    const unsubscribe = machine.observation.subscribe((notice) => notices.push(notice.kind))
     const closed = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
     assert.equal(closed.status, 202)
+    assert.ok(notices.includes("graph") && notices.includes("queue"), "the close announces itself — a silent write strands every mirror")
+    unsubscribe()
     const at = await records.snapshot()
     assert.equal(at.head(headNameFrom("workers/closable"))?.status, "closed", "the door closed the head")
     const everyBlock = [...at.blockIds()].map((id) => JSON.stringify(at.block(id)?.payload ?? null))

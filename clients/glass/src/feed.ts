@@ -6,7 +6,7 @@ import {
   PART_BLOCK,
   PART_JSON,
   PART_TEXT,
-  PROVENANCE_MODEL,
+  PROVENANCE_MACHINE,
   SYSTOOL_RUN,
   type BlockView,
   type JsonValue,
@@ -501,7 +501,12 @@ export const buildFeed = (page: RecordPage, busy = false): readonly FeedItem[] =
     }
 
     if (role === "tool_call") {
-      const shown = block.provenance.kind === PROVENANCE_MODEL // machine plumbing (seed, branch setup) stays out
+      // §13.3: a MODEL's act and a DOOR's act alike are the user's own
+      // history — the call button's run wears adapter provenance and
+      // once vanished with the machine plumbing, leaving a finished
+      // call with an empty feed. Only the machine's own pairs (seed,
+      // branch setup) stay out.
+      const shown = block.provenance.kind !== PROVENANCE_MACHINE
       const tool = String(block.payload["tool"] ?? "")
       const repeated = typeof block.payload["repeated"] === "number" ? ` ×${block.payload["repeated"]}` : ""
       const entry = {

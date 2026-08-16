@@ -38,7 +38,18 @@ const contextOf = (window: readonly WindowMessage[]): ModelContext => ({
   window,
   brief: "",
   tools: [
-    { name: "sys_send", description: "the hand", input: { type: "object" } },
+    // The one value dialect: `value` is DELIBERATELY typeless (literal,
+    // block id or standing key) — the live vendor refuses untyped calls
+    // silently, so the absorber must name a concrete type.
+    {
+      name: "sys_send",
+      description: "the hand",
+      input: {
+        type: "object",
+        properties: { to: { type: "string" }, value: { description: "the delivery — literal content, a block id or a standing key" } },
+        required: ["to", "value"],
+      },
+    },
     // The silent-hang class: a `const` and an `additionalProperties`
     // in a declared schema — the vendor's dialect holds neither.
     {
@@ -118,6 +129,13 @@ test("the session opens on the head's own table and physics; a TURN delivers the
   const spawnDeclared = JSON.stringify(config.tools[0].functionDeclarations[1].parameters)
   assert.ok(!spawnDeclared.includes("const") && !spawnDeclared.includes("additionalProperties"), "unsupported keywords never reach the wire")
   assert.ok(spawnDeclared.includes('"enum":["attach"]'), "a const survives as a one-value enum")
+  // §17.1's second family: a TYPELESS value leaf once made the vendor
+  // reject every sys_send call SILENTLY — the model apologized for a
+  // tool call that never reached the wire, and the record held neither
+  // the call nor a refusal.
+  const sendValue = config.tools[0].functionDeclarations[0].parameters.properties.value
+  assert.equal(sendValue.type, "string", "a typeless leaf declares the value dialect's own string form")
+  assert.ok(String(sendValue.description).includes("standing key"), "the teaching description survives the absorber")
   // The language pins BOTH planes (SDK-declared fields: transcription
   // languageCodes, synthesis languageCode) — unpinned ASR auto-detects
   // per utterance and once read one Russian caller as Japanese.

@@ -396,6 +396,9 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
     [], // the spawner's model is never consulted
     [[text("Hi! I can hear you."), end]], // the ONE script: the answer to the caller's first words
   )
+  // §10.6 totality: the event model is the one road — no glass polls.
+  const notices: string[] = []
+  const unsubscribe = machine.observation.subscribe((notice) => notices.push("head" in notice ? `${notice.kind}:${notice.head as string}` : notice.kind))
   const born = await machine.ingressRun(main, {
     value: "You are the voice of this line.",
     input: "",
@@ -403,6 +406,12 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
     daemon: true,
     config: { model: { provider: "live", model: "scripted-live" } },
   })
+  // The door's run is a commit outside any settlement — the silent
+  // write once stranded every mirror: the chip appeared only when a
+  // later notice happened by.
+  assert.ok(notices.includes(`queue:${main as string}`), "the spawner's moved chain is announced")
+  assert.ok(notices.includes("graph"), "the birth is announced")
+  unsubscribe()
   // The plumbing stands at birth, over a birth composition — no pass
   // spent, nothing greets, nothing spins.
   await until(() => liveModel.wires === 1)

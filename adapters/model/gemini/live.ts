@@ -151,6 +151,24 @@ const vendorSchema = (schema: unknown): Record<string, unknown> => {
     out["properties"] = Object.fromEntries(Object.entries(schema["properties"]).map(([name, held]) => [name, vendorSchema(held)]))
   }
   if (Array.isArray(schema["required"])) out["required"] = schema["required"]
+  // §17.1's SECOND family: the TYPELESS leaf. The one value dialect
+  // deliberately omits `type` (a value is literal content, a block id
+  // or a standing key — the reader decides), but the live vendor's
+  // function calling refuses an untyped call SILENTLY: the model
+  // shaped a nested object for sys_send's value, the vendor rejected
+  // the call before it ever reached this wire, and the record showed
+  // an answer apologizing for a tool call that never existed. Every
+  // absorbed schema names a concrete type — containers by their
+  // shape, everything else the value dialect's own string form.
+  if (out["type"] === undefined) {
+    const first = Array.isArray(out["enum"]) ? (out["enum"] as unknown[])[0] : undefined
+    out["type"] =
+      out["properties"] !== undefined ? "object"
+      : out["items"] !== undefined ? "array"
+      : typeof first === "number" ? "number"
+      : typeof first === "boolean" ? "boolean"
+      : "string"
+  }
   return out
 }
 

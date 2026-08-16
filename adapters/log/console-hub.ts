@@ -1,5 +1,5 @@
 import type { Log, LogFields, LogLevel } from "../../ports/log.ts"
-import { CREDENTIAL_KEY, Secret } from "../../ports/log.ts"
+import { credentialKey, Secret } from "../../ports/log.ts"
 
 /**
  * The log hub (§18): one place composition builds, handing each part its
@@ -58,7 +58,7 @@ const rankFor = (spec: Spec, channel: string): number => {
 /** §18.2: normalization at construction — masked, shaped, cut. */
 const normalize = (value: unknown, seen: WeakSet<object>, key?: string): unknown => {
   if (value instanceof Secret) return "•••"
-  if (key !== undefined && CREDENTIAL_KEY.test(key)) return "•••"
+  if (key !== undefined && credentialKey(key)) return "•••"
   if (value instanceof Error) return { name: value.name, message: value.message }
   if (typeof value === "function") return undefined
   if (value === null || typeof value !== "object") return value

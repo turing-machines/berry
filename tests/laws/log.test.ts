@@ -56,12 +56,23 @@ test("§18.2 records normalize at construction: credentials mask, secrets stay u
   log.info("shaped", {
     apiKey: "sk-live-123",
     token: secret("raw-token"),
+    sessionToken: "tok-9",
     failure: new Error("went wrong"),
     cyclic,
+    // A key NAMES a credential only when its LAST word is one — a
+    // substring mask once turned every vendor usage line into "•••"
+    // (promptTokenCount) and treated monkeys as keys.
+    promptTokenCount: "142",
+    usage: { totalTokenCount: "512", promptTokensDetails: [{ modality: "AUDIO" }] },
+    monkeys: "many",
   })
   const record = JSON.parse(lines[0] ?? "{}") as { [k: string]: JsonValue }
   assert.equal(record["apiKey"], "•••")
   assert.equal(record["token"], "•••")
+  assert.equal(record["sessionToken"], "•••")
+  assert.equal(record["promptTokenCount"], "142", "a token COUNT is no credential — the reader keeps the vendor's usage")
+  assert.deepEqual(record["usage"], { totalTokenCount: "512", promptTokensDetails: [{ modality: "AUDIO" }] })
+  assert.equal(record["monkeys"], "many")
   assert.deepEqual(record["failure"], { name: "Error", message: "went wrong" })
   assert.deepEqual(record["cyclic"], { name: "loop", self: "[cycle]" })
   assert.ok(!(lines[0] ?? "").includes("sk-live-123") && !(lines[0] ?? "").includes("raw-token"))
