@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { buildFeed, faceHistoryOf, groupRuns } from "../../clients/glass/src/feed.ts"
+import { buildFeed, faceHistoryOf, groupRuns, transientVerdict } from "../../clients/glass/src/feed.ts"
 import type { BlockView, RecordPage } from "../../server/wire.ts"
 
 /** §12.4 on the glass: landing is evidence, showing is naming. The
@@ -201,4 +201,33 @@ test("§12.4 showing is naming — a surface/<name> store records the presentati
   assert.deepEqual(surfaces[0], { kind: "surface", id: "id-shown·surface", name: "dashboard", block: "id-html" })
   const takedown = items.find((item) => item.kind === "card" && item.title === "surface dashboard")
   assert.ok(takedown !== undefined && takedown.kind === "card" && takedown.body.includes("taken down"))
+})
+
+test("\u00a710.6 THE PAGE IS THE PROOF: the transient dies on a moved tip whichever notice arrived first; an unmoved tip keeps or restores, never wipes", () => {
+  // Witnessed live: a daemon's stdout queue notice re-read the record
+  // inside the commit\u2192settled window \u2014 the landed words stood twice
+  // beside their own stream until the settled notice caught up.
+  const raced = transientVerdict({ previousTip: "tip-1", tip: "tip-2", awaitedSettlement: false, registerText: undefined })
+  assert.deepEqual(raced, { kind: "clear" }, "a moved tip IS the settlement acknowledged \u2014 no duplicate window")
+  const settled = transientVerdict({ previousTip: "tip-1", tip: "tip-2", awaitedSettlement: true, registerText: "next words" })
+  assert.deepEqual(settled, { kind: "clear" }, "the announced settlement clears through the same one law")
+  const idle = transientVerdict({ previousTip: "tip-2", tip: "tip-2", awaitedSettlement: false, registerText: "streaming words" })
+  assert.deepEqual(idle, { kind: "restore", text: "streaming words" }, "an unmoved tip re-syncs from the register")
+  const lateNotice = transientVerdict({ previousTip: "tip-2", tip: "tip-2", awaitedSettlement: true, registerText: "fresh deltas" })
+  assert.deepEqual(lateNotice, { kind: "keep" }, "a late settled notice for a tip already held never wipes the next pass's stream")
+  const firstRead = transientVerdict({ previousTip: undefined, tip: "tip-1", awaitedSettlement: false, registerText: "mid-stream words" })
+  assert.deepEqual(firstRead, { kind: "restore", text: "mid-stream words" }, "a reload mid-stream restores the register's text")
+})
+
+test("§7.5 a sys_send delivery renders as the inner message WITH its sender — never an anonymous machine card", () => {
+  const sent = msg("id-sent", { role: "assistant", parts: [{ kind: "text", text: "Please open YouTube in a browser." }] })
+  const envelope = msg("id-envelope", { role: "user", parts: [{ kind: "block", block: "id-sent" }] }, { kind: "machine", data: { op: "send", from: "run/line-1" } })
+  const delivery = msg("id-delivery", { role: "user", parts: [{ kind: "block", block: "id-envelope" }] }, { kind: "machine", data: { op: "delivery" } })
+  const items = buildFeed(pageOf([delivery], { "id-envelope": envelope, "id-sent": sent }))
+  assert.equal(items.length, 1)
+  const row = items[0]!
+  assert.ok(row.kind === "bubble", "the phoned-in request is a message, not a JSON card")
+  assert.equal(row.side, "user", "an incoming send reads as incoming")
+  assert.equal(row.from, "run/line-1", "the row names the head this one will answer with sys_send")
+  assert.deepEqual(row.parts, [{ kind: "words", text: "Please open YouTube in a browser." }])
 })

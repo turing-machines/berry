@@ -25,6 +25,10 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 const CHROMIUM_NAMES = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'chrome', 'brave-browser', 'headless_shell']
 const EVENTS_RETRY_MS = 15000
+// The one teaching for a composition without cast: the exact working
+// desktop-browser recipe, stated at the point of failure.
+const ATTACH_ROAD =
+  'this adapter is cast-only and this spawn cannot serve — for a browser on a client pane use the attach road: sys_spawn tools/mcp_gateway with view {transport: "attach", offer: "<an announced offer>", label: "Browser"} and args ["--socket", ".mcp/browser.sock", "--guard", "{env:BERRY_VIEW_GUARD}", "--", "npx", "-y", "@playwright/mcp@0.0.79", "--cdp-endpoint", "{env:BERRY_VIEW_WIRE}"], then tools/mcp_client against the gateway socket'
 
 let options
 let socketPath
@@ -54,8 +58,27 @@ async function main() {
   if (typeof berryUrl !== 'string' || berryUrl === '') {
     fail('BERRY_URL is not set — this adapter speaks the machine cast door; spawn it through the machine, never bare')
   }
+  // This adapter is CAST-ONLY. A spawn that provisioned an attach view
+  // hands BERRY_VIEW_WIRE to a program that cannot consume it — die
+  // NOW with the working road (a live model burned three spawn cycles
+  // discovering this from corpses).
+  if (typeof process.env.BERRY_VIEW_WIRE === 'string' && process.env.BERRY_VIEW_WIRE !== '') {
+    fail(ATTACH_ROAD)
+  }
   const feed = randomBytes(24).toString('hex')
   castBase = `${berryUrl.replace(/\/$/, '')}/cast/${feed}`
+  // Pre-flight: the cast door answers 501 when the transport does not
+  // exist in this composition — learn it BEFORE launching Chromium,
+  // pairing a gateway, or declaring a view the machine must refuse.
+  try {
+    const probe = await fetch(`${castBase}/events`, { signal: AbortSignal.timeout(3000) }).catch(() => undefined)
+    if (probe !== undefined) {
+      if (probe.status === 501) fail(ATTACH_ROAD)
+      probe.body?.cancel?.()
+    }
+  } catch {
+    // an unreachable door is the events loop's business — proceed
+  }
   try {
     await prepareSocket(socketPath)
     browser = await launchChromium()
@@ -200,6 +223,12 @@ async function listenEvents() {
     let response
     try {
       response = await fetch(`${castBase}/events`)
+      // 501 is the door's own word that the cast transport does not
+      // EXIST in this composition — terminal NOW, never a retry: a
+      // shared 404 once burned the full 15s deadline on a live call.
+      if (response.status === 501) {
+        throw Object.assign(new Error(ATTACH_ROAD), { terminal: true })
+      }
       if (response.status === 404 && admitted) throw Object.assign(new Error('cast withdrawn'), { terminal: true })
       if (!response.ok) throw new Error(`events answered ${response.status}`)
     } catch (error) {

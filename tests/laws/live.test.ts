@@ -405,6 +405,11 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
     name: "waiting-line",
     daemon: true,
     config: { model: { provider: "live", model: "scripted-live" } },
+    // §14.3/§19.6 THE HELD TABLE: the door dials the child's table at
+    // birth — the line holds EXACTLY this set; everything else does
+    // not exist for it (and never reaches the vendor's declarations),
+    // including every tool added to the machine later.
+    store: [{ key: "table/held", value: ["sys_send", "sys_close"] }],
   })
   // The door's run is a commit outside any settlement — the silent
   // write once stranded every mirror: the chip appeared only when a
@@ -416,6 +421,11 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   // spent, nothing greets, nothing spins.
   await until(() => liveModel.wires === 1)
   assert.ok(streams.sessionOf(born.head) !== undefined, "the door followed the modality at birth")
+  // The attenuated table reached the wire: dialed-off instructions are
+  // not declared to the vendor — they do not exist for this head.
+  const declared = liveModel.contexts[0]!.tools.map((t) => t.name as string)
+  assert.ok(declared.includes("sys_send") && declared.includes("sys_close"), "the kept instructions declare")
+  assert.ok(!declared.includes("sys_run") && !declared.includes("sys_spawn") && !declared.includes("sys_store"), "the dialed-off instructions never reach the vendor")
   await machine.quiesce()
   assert.equal(liveModel.turnContexts.length, 0, "no pass ran — the line waits for the caller")
   assert.ok((await wordsOf(born.head)).every((held) => held.role !== "assistant"), "the record carries no opening word")

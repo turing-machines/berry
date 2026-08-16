@@ -44,6 +44,22 @@ export const PROCESS_KIND = "process"
 export const ADAPTER_KIND = "adapter"
 
 export const machineProvenance = (op: string): Provenance => ({ kind: MACHINE_KIND, data: { op } })
+
+/** §7.5 THE SENDER RIDES THE DELIVERY: a sys_send enqueues a machine-
+ * minted envelope — one block part (the sent message) with the sending
+ * head in provenance, the fact of the ACT no payload can forge
+ * (§12.6). Projection renders the envelope transparently (the inner
+ * message at full depth) plus the reply road; without it a receiver
+ * answered a phoned-in request into its own chat and the caller on the
+ * line never heard back. */
+export const SEND_OP = "send"
+export const sendProvenance = (from: string): Provenance => ({ kind: MACHINE_KIND, data: { op: SEND_OP, from } })
+/** The one recognizer — the sender of a send envelope, or undefined
+ * for every other block. Reads provenance only: content never claims. */
+export const sendSenderOf = (provenance: Provenance): string | undefined =>
+  provenance.kind === MACHINE_KIND && isJsonObject(provenance.data) && provenance.data["op"] === SEND_OP && typeof provenance.data["from"] === "string"
+    ? provenance.data["from"]
+    : undefined
 export const modelProvenance: Provenance = { kind: MODEL_KIND, data: null }
 export const processProvenance: Provenance = { kind: PROCESS_KIND, data: null }
 export const adapterProvenance = (data: JsonValue): Provenance => ({ kind: ADAPTER_KIND, data })

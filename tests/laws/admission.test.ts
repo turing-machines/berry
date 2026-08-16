@@ -375,7 +375,7 @@ test("§17 Priors 1-2 a tools/* schema reads charitably at the write and only th
   assert.equal(broken.fault.code, "tool_schema_invalid")
 })
 
-test("§14.1 the sys_* namespace is reserved at the write: a user declaration refuses; the dial and the clear stand", () => {
+test("§14.1 the sys_* namespace is reserved at the write: a user declaration refuses; the dial stands, its clear is an unhide and refuses (§19.6)", () => {
   const { root, view } = rig()
   const reserved = refused(
     admitSystoolCall(view, sys("sys_store"), { key: "tools/sys_search", value: { description: "d", body: root.id } }),
@@ -385,7 +385,8 @@ test("§14.1 the sys_* namespace is reserved at the write: a user declaration re
   const dial = admitted(admitSystoolCall(view, sys("sys_store"), { key: "tools/sys_load", value: false }))
   const dialBlock = (dial.minted ?? [])[0]
   assert.ok(dialBlock !== undefined, "the dial is a minted block like every entry")
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "tools/sys_load", value: null }))
+  const unhide = refused(admitSystoolCall(view, sys("sys_store"), { key: "tools/sys_load", value: null }))
+  assert.equal(unhide.fault.code, "tool_dial_monotone", "a clear over a standing false is amplification — the dial never returns by its holder's hand")
 })
 
 test("§14.1/§17 Priors 2 a descriptor name equal to the derived ToolName drops at the write; a differing one refuses", () => {

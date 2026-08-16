@@ -693,3 +693,62 @@ test("a mid-stream break of the cast event stream reconnects — a composition n
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+/** A failure-path spawn: collect exit code and stderr, never expecting ready. */
+const spawnExpectingDeath = (dir: string, base: string, env: Readonly<{ [name: string]: string }> = {}): Promise<Readonly<{ code: number | null; stdout: string; stderr: string }>> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [join(seed, "shared_browser", "main"), "--guard-socket", ".mcp/guard.sock", "--view-title", "Test browser"], {
+      cwd: dir,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, BERRY_CHROMIUM: join(dir, "browser.mjs"), BERRY_URL: base, ...env },
+    })
+    let stdout = ""
+    let stderr = ""
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL")
+      reject(new Error(`the adapter did not die: stdout=${stdout} stderr=${stderr}`))
+    }, 8000)
+    child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")))
+    child.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")))
+    child.once("exit", (code) => {
+      clearTimeout(timer)
+      resolve({ code, stdout, stderr })
+    })
+  })
+
+test("§12 a cast-only adapter handed an attach provision dies NOW teaching the working road — never a third corpse", async () => {
+  // Witnessed live: a model passed view:{transport:"attach"} to
+  // shared_browser; the adapter ignored BERRY_VIEW_WIRE, declared cast
+  // into a castless composition and died late — three spawn cycles to
+  // learn what one refusal states.
+  const dir = await mkdtemp(join(tmpdir(), "berry-castless-"))
+  try {
+    const death = await spawnExpectingDeath(dir, "http://127.0.0.1:1", { BERRY_VIEW_WIRE: "ws://127.0.0.1:9/wire" })
+    assert.equal(death.code, 2)
+    assert.ok(death.stderr.includes("cast-only"), "the refusal names the adapter's nature")
+    assert.ok(death.stderr.includes("mcp_gateway"), "the refusal carries the attach recipe")
+    assert.ok(!death.stdout.includes('"view"'), "no view is declared on a road that cannot serve")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§12 the pre-flight probe reads the door's 501 BEFORE Chromium: a castless composition kills the spawn at the doorstep", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "berry-501-"))
+  const door = createServer((request, response) => {
+    response.writeHead(501, { "content-type": "application/json" })
+    response.end(JSON.stringify({ fault: { code: "cast_unavailable" } }))
+  })
+  await new Promise<void>((resolveListen) => door.listen(0, "127.0.0.1", resolveListen))
+  const address = door.address()
+  assert.ok(address !== null && typeof address === "object")
+  try {
+    const death = await spawnExpectingDeath(dir, `http://127.0.0.1:${address.port}`)
+    assert.equal(death.code, 2)
+    assert.ok(death.stderr.includes("cast-only"), "the doorstep death teaches the same one road")
+    assert.ok(!death.stdout.includes('"view"'), "nothing declared, nothing launched")
+  } finally {
+    door.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

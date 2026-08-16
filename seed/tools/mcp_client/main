@@ -94,7 +94,15 @@ if (response === null || typeof response !== 'object' || response.ok !== true) {
   reject('mcp_protocol_error', 'gateway returned an invalid response')
 }
 if (response.result !== null && typeof response.result === 'object' && response.result.isError === true) {
-  reject('mcp_tool_error', messageOf(response.result, 'MCP tool rejected the operation'), response.result)
+  // §17 Priors: the mend rides the refusal — a foreign schema is not
+  // ours to guess (a live model shaped browser_click args by intuition,
+  // missed a required field, then fell out of its tool channel on the
+  // blind retry). `describe` returns the exact declaration.
+  const message = messageOf(response.result, 'MCP tool rejected the operation')
+  const mended = /invalid (?:arguments|input|params)/i.test(message)
+    ? `${message}\n(mend: call this tool with {"describe": "${request.tool}"} for the exact input schema — never guess a foreign shape)`
+    : message
+  reject('mcp_tool_error', mended, response.result)
 }
 if (request.op === 'list') {
   process.stdout.write(`${JSON.stringify(compactCatalog(response.result, input.cursor ?? 0))}\n`)

@@ -8,7 +8,7 @@ import type { SystoolContract } from "../core/contracts.ts"
 import { SYS_LOAD_CONTRACT, SYS_STORE_CONTRACT, VALUE_DESCRIPTION } from "../core/contracts.ts"
 import type { ProjectedTool, ToolEntry, ToolProjection } from "../core/contracts.ts"
 import type { StoreEntry, StoreView } from "../core/store.ts"
-import { classifyKey, decodeToolDescriptor, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, inCanonicalKeyOrder, readStoredJson, TABLE_HELD_KEY } from "../core/store.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 
 /** The Computer capability name (§19.6): a table entry declares what it
@@ -81,7 +81,8 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   },
   {
     name: SYS_SEND,
-    description: "Send to another head.",
+    description:
+      "Send to another head. The receiver sees your head name and the reply road (sys_send back to you) — when a delivery you receive states `from`, answer THAT head with sys_send, never your own chat.",
     input: {
       type: "object",
       properties: {
@@ -233,6 +234,21 @@ export class SystoolTable {
     const notices: Fault[] = []
     const hidden = new Set<ToolName>()
     const users: ProjectedTool[] = []
+    // §14.3/§19.6: the HELD TABLE — standing, it is the one source:
+    // the table holds EXACTLY these names, and a tool added to the
+    // machine tomorrow does not leak into an attenuated head. Absent,
+    // the hardware-first default stands whole. A malformed list is a
+    // notice, never a silently different table.
+    let held: Set<string> | undefined
+    {
+      const entry = view.get(TABLE_HELD_KEY)
+      if (entry !== undefined) {
+        const block = read(entry.block)
+        const inline = block === undefined ? undefined : readStoredJson(block)
+        if (Array.isArray(inline) && inline.every((name) => typeof name === "string")) held = new Set(inline as string[])
+        else notices.push({ code: "table_held_malformed", detail: { key: TABLE_HELD_KEY, expected: "a JSON array of tool names", mend: `sys_store(key: "${TABLE_HELD_KEY}", value: ["sys_send", ...])` } })
+      }
+    }
     for (const entry of inCanonicalKeyOrder(view)) {
       const keyClass = classifyKey(entry.key)
       if (keyClass.kind === "tool-malformed") {
@@ -249,12 +265,15 @@ export class SystoolTable {
         else notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, mend: TOOL_ENTRY_MEND } }) // §14.5
         continue
       }
+      if (held !== undefined && !held.has(tool as string)) continue // outside the held table it does not exist
       const projected = this.projectUser(tool, entry, block, inline, notices)
       if (projected !== undefined) users.push({ tool, entry: projected })
     }
     const tools: ProjectedTool[] = []
     for (const [tool, contract] of [...this.granted.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (!hidden.has(tool)) tools.push({ tool, entry: { kind: "sys", contract } })
+      if (hidden.has(tool)) continue
+      if (held !== undefined && !held.has(tool as string)) continue // outside the held table it does not exist
+      tools.push({ tool, entry: { kind: "sys", contract } })
     }
     tools.push(...users)
     return { tools, notices }
@@ -262,7 +281,11 @@ export class SystoolTable {
 
   private projectUser(tool: ToolName, entry: StoreEntry, block: Block | undefined, inline: JsonValue | undefined, notices: Fault[]): ToolEntry | undefined {
     if (typeof inline === "boolean") {
-      notices.push({ code: "tool_ungranted", detail: { tool } }) // §14.3: exposure grants nothing
+      // §14.3: `false` is the dial — a deliberately hidden declaration
+      // vanishes SILENTLY (an attenuated head once read one ungranted
+      // notice per hidden tool per pass — standing noise for a standing
+      // choice); `true` alone still teaches: exposure grants nothing.
+      if (inline === true) notices.push({ code: "tool_ungranted", detail: { tool } })
       return undefined
     }
     // §14.1: the sys_* namespace is reserved — the write door refuses new

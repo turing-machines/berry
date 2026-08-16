@@ -11,7 +11,7 @@ import type { SignatureValue } from "../core/sign.ts"
 import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
-import { headNameFrom, mintedHeadName } from "../core/names.ts"
+import { headNameFrom, mintedHeadName, storeKeyFrom } from "../core/names.ts"
 import { checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
@@ -539,6 +539,35 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
     // and rides the child's setup exactly as a dispatch carry would.
     const carries: { key: StoreKey; block: BlockId | null }[] = []
     const extra: Block[] = [...entry.minted]
+    // §14.3/§19.6: the door DIALS the child's table at birth — the
+    // store's own dial vocabulary only: `tools/<name> = false|true`
+    // hides one instruction, `table/held = [names]` holds EXACTLY the
+    // named set (the scalable form — a tool added tomorrow does not
+    // leak into an attenuated head). Dials can only ATTENUATE a fresh
+    // head, never declare or amplify, so the door needs no admission
+    // beyond the shape.
+    const DIALS_EXPECTED = 'store: [{ key: "tools/<name>", value: boolean } | { key: "table/held", value: ["sys_send", ...] }] — the child\'s table dials'
+    if (body["store"] !== undefined) {
+      if (!Array.isArray(body["store"])) throw fault("run_invalid", { expected: DIALS_EXPECTED })
+      for (const held of body["store"]) {
+        if (!isJsonObject(held) || typeof held["key"] !== "string") throw fault("run_invalid", { expected: DIALS_EXPECTED })
+        const dialKey = storeKeyFrom(held["key"])
+        const kind = classifyKey(dialKey).kind
+        const dialValue = held["value"]
+        const lawful =
+          (kind === "tool" && typeof dialValue === "boolean") ||
+          (kind === "table-held" && Array.isArray(dialValue) && dialValue.every((name) => typeof name === "string"))
+        if (!lawful) throw fault("run_invalid", { observed: held["key"], expected: DIALS_EXPECTED })
+        const dial = Block.create({
+          type: MESSAGE_TYPE,
+          payload: { role: "assistant", parts: [{ kind: "json", value: dialValue as JsonValue }] },
+          provenance: viaHttp(),
+          parents: [],
+        })
+        extra.push(dial)
+        carries.push({ key: dialKey, block: dial.id })
+      }
+    }
     if (body["config"] !== undefined) {
       const config = readModelConfigValue(body["config"] as JsonValue)
       if (config === undefined) throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object }" })

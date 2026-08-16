@@ -74,6 +74,9 @@ export const BubbleView = ({
   const tail = item.parts.length - 1
   return (
     <View style={[item.side === "user" ? styles.stackUser : styles.stackAssistant, isPending === true && styles.pending]}>
+      {/* §7.5: a sys_send delivery states its sender — the row names
+          the head this one will answer with sys_send. */}
+      {item.from !== undefined && <Text style={styles.fromLine}>{`from ${item.from}`}</Text>}
       {gallery && <AttachmentGallery entries={attachments} onOpen={onOpenAttachment} />}
       {item.parts.map((part, at) =>
         part.kind === "card" ? (
@@ -384,6 +387,7 @@ export const ProgressLine = ({ label }: { label: string }) => {
 
 const styles = StyleSheet.create({
   stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
+  fromLine: { fontFamily: font.mono, fontSize: 11, lineHeight: 15, color: color.inkMuted },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
   inert: { pointerEvents: "none" },
   bubbleUser: {

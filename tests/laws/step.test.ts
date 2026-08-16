@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
@@ -97,6 +97,71 @@ const rig = async (...passes: ModelEvent[][]) => {
   return { records, blobs, root, step, model, scripted, state, enqueueUser, trajectory }
 }
 
+test("§14.3/§19.6 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungranted instead of executing, and ATTENUATION IS MONOTONE — the head can never dial itself back on", async () => {
+  const { records, step, trajectory, enqueueUser } = await rig(
+    [call(0, "sys_store", { key: "tools/sys_run", value: false }), end],
+    // The hidden instruction is called anyway (a hallucinated name) —
+    // it must NOT execute: a dial that only trimmed the prompt was a
+    // filter, never a right.
+    [call(0, "sys_run", { value: "You are a worker.", input: "do it", name: "escapee" }), end],
+    // The unhide, both spellings — a `true` and a clear — refuse: the
+    // wider table lives on the spawner's line.
+    [call(0, "sys_store", { key: "tools/sys_run", value: true }), end],
+    [call(0, "sys_store", { key: "tools/sys_run", value: null }), end],
+    // Restating the hidden state stays lawful (idempotent narrowing).
+    [call(0, "sys_store", { key: "tools/sys_run", value: false }), text("still narrow"), end],
+  )
+  await enqueueUser("narrow yourself")
+  assert.equal((await step.run(main)).kind, "settled")
+  const lastCall = async () => {
+    const calls = (await trajectory()).filter((b) => (b.payload as { role?: string }).role === "tool_call")
+    return calls.at(-1)!.payload as { targets?: unknown; fault?: { code?: string } }
+  }
+  await enqueueUser("try to spawn")
+  assert.equal((await step.run(main)).kind, "settled")
+  const escaped = await lastCall()
+  assert.equal(escaped.targets, null, "the hidden instruction never admits")
+  assert.equal(escaped.fault?.code, "tool_ungranted", "the call lands its teaching fault instead of executing")
+  assert.equal((await records.snapshot()).head(headNameFrom("escapee")), undefined, "no head was born through a dialed-off instruction")
+  await enqueueUser("unhide with true")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await lastCall()).fault?.code, "tool_dial_monotone")
+  await enqueueUser("unhide with clear")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await lastCall()).fault?.code, "tool_dial_monotone")
+  await enqueueUser("restate false")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.notEqual((await lastCall()).targets, null, "restating the narrow state is lawful")
+})
+
+test("§14.3/§19.6 THE HELD TABLE narrows and only narrows: exact-set projection, dispatch honors it, widening and clearing refuse", async () => {
+  const { step, trajectory, enqueueUser } = await rig(
+    [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close"] }), end],
+    [call(0, "sys_run", { value: "You are a worker.", input: "x" }), end], // outside the held set — must not execute
+    [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close", "sys_run"] }), end], // widening
+    [call(0, "sys_store", { key: "table/held", value: null }), end], // clearing a standing table
+    [call(0, "sys_store", { key: "table/held", value: ["sys_close"] }), text("narrowed"), end], // narrowing further
+  )
+  const lastCall = async () => {
+    const calls = (await trajectory()).filter((b) => (b.payload as { role?: string }).role === "tool_call")
+    return calls.at(-1)!.payload as { targets?: unknown; fault?: { code?: string } }
+  }
+  await enqueueUser("hold the minimal table")
+  assert.equal((await step.run(main)).kind, "settled")
+  await enqueueUser("try the outside instruction")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await lastCall()).fault?.code, "tool_ungranted", "an instruction outside the held table does not exist")
+  await enqueueUser("widen")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await lastCall()).fault?.code, "tool_dial_monotone", "widening is amplification")
+  await enqueueUser("clear")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.equal((await lastCall()).fault?.code, "tool_dial_monotone", "clearing a standing table is amplification")
+  await enqueueUser("narrow further")
+  assert.equal((await step.run(main)).kind, "settled")
+  assert.notEqual((await lastCall()).targets, null, "narrowing stays lawful")
+})
+
 test("§16.1/§7.3 a full pass: the delivery wraps the input, the assistant settles, the prefix dequeues", async () => {
   const { step, state, enqueueUser, trajectory } = await rig([text("Hello there."), end])
   const input = await enqueueUser("hi")
@@ -178,8 +243,35 @@ test("§7.5 sys_send commits the source result and the target enqueue atomically
   const at = await records.snapshot()
   const delivered = at.block(peer.inputQueue[0]!)
   assert.ok(delivered !== undefined)
-  const message = decodeMessage(delivered.payload)
+  // §7.5 THE SENDER RIDES THE DELIVERY: the queue holds the machine-
+  // minted envelope — the sender in provenance, the sent message one
+  // block part inside. A bare block once left the receiver answering a
+  // phoned-in request into its own chat.
+  assert.equal(sendSenderOf(delivered.provenance), "main")
+  const wrap = decodeMessage(delivered.payload)
+  assert.ok(wrap.role === "user" && wrap.parts[0]?.kind === "block")
+  const inner = at.block(wrap.parts[0].block)
+  assert.ok(inner !== undefined)
+  const message = decodeMessage(inner.payload)
   assert.ok(message.role === "assistant")
+})
+
+test("§7.1/§6.7 a send to a CLOSED line refuses teaching the one lawful ending — the sender's own words, never a retry", async () => {
+  // Witnessed live: a caller hung up while the spawner still worked;
+  // the answer needed a stated road, not a mourned error.
+  const { records, step, enqueueUser, trajectory } = await rig([call(0, "sys_send", { to: "gone", value: "news for the line" }), text("stating it here instead"), end])
+  const goneRoot = msg({ role: "user", parts: [] })
+  await records.commit({ blocks: [goneRoot], headChanges: [Head.create(headNameFrom("gone"), goneRoot.id)] })
+  const gone = (await records.snapshot()).head(headNameFrom("gone"))
+  assert.ok(gone !== undefined)
+  await records.commit({ blocks: [], headChanges: [new Head(gone).advance(gone.tip, 0, [], true)] })
+  await enqueueUser("report back")
+  assert.equal((await step.run(main)).kind, "settled")
+  const calls = (await trajectory()).filter((b) => (b.payload as { role?: string }).role === "tool_call")
+  const last = calls.at(-1)!.payload as { targets?: unknown; fault?: { code?: string; detail?: { mend?: string } } }
+  assert.equal(last.targets, null, "a send to a closed line never admits")
+  assert.equal(last.fault?.code, "head_closed")
+  assert.ok(String(last.fault?.detail?.mend ?? "").includes("own words"), "the mend states the lawful ending")
 })
 
 test("§6.7 a self-close commits its own success there", async () => {

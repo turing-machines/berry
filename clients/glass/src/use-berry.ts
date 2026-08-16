@@ -4,7 +4,7 @@ import { Platform } from "react-native"
 import { BerryApi, type Activity, type JsonValue, type RecordPage, type SendAttachment, type UploadAnswer } from "../../packages/protocol/api"
 import { createInvalidationReader } from "../../packages/protocol/invalidation"
 import { subscribeNotices } from "./notices"
-import { buildFeed, type FeedItem } from "./feed"
+import { buildFeed, transientVerdict, type FeedItem } from "./feed"
 import type { StagedAttachment } from "./entry"
 import { CARD_STATEMENT } from "./card-spec"
 import { PAGE_STATEMENT, type PageReport } from "./page"
@@ -52,10 +52,13 @@ export const useBerry = (serverUrl: string, head = "main") => {
     // refresh called /record again while the queue read was in flight;
     // sharedRead lawfully returned that same pre-settlement Promise, so
     // no post-commit GET occurred and a queued row stood for minutes.
-    // Dirty remains set across the await and forces another read. A
-    // settlement's transient is replaced only after the served cursor
-    // acknowledges that exact immutable tip — committed and transient
-    // are one ordered projection, never two racing mirrors.
+    // Dirty remains set across the await and forces another read. The
+    // settled notice only ORDERS reads (a pre-commit snapshot is
+    // refused until it shows the announced tip); what the transient
+    // does derives from the accepted page alone (transientVerdict) —
+    // committed and transient are one ordered projection, never two
+    // racing mirrors.
+    let acceptedTip: string | undefined
     const reader = createInvalidationReader<Readonly<{ activity: boolean }>, Readonly<{
       page: RecordPage
       activity?: Activity
@@ -75,15 +78,18 @@ export const useBerry = (serverUrl: string, head = "main") => {
         const expected = settledTip.current
         const acknowledged = expected === undefined || next.page.tip === expected || next.page.record.some((block) => block.id === expected)
         if (!acknowledged) return false
+        settledTip.current = undefined
+        const verdict = transientVerdict({
+          previousTip: acceptedTip,
+          tip: next.page.tip,
+          awaitedSettlement: expected !== undefined,
+          registerText: next.activity !== undefined && next.activityAt === activityRevision ? next.activity.text : undefined,
+        })
+        acceptedTip = next.page.tip
         setPage(next.page)
-        if (next.activity !== undefined && next.activityAt === activityRevision) {
-          setActivity(next.activity)
-          if (expected === undefined) setTransient(next.activity.text)
-        }
-        if (expected !== undefined) {
-          settledTip.current = undefined
-          setTransient("")
-        }
+        if (next.activity !== undefined && next.activityAt === activityRevision) setActivity(next.activity)
+        if (verdict.kind === "clear") setTransient("")
+        else if (verdict.kind === "restore") setTransient(verdict.text)
         setOnline(true)
         return true
       },

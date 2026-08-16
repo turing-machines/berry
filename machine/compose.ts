@@ -321,7 +321,15 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     }),
   )
 
-  return { view, deliveries, chainTip, userTools, config, context, store: standingStore }
+  // §14.3/§19.6: the DIALED-OFF instructions — granted by composition
+  // but hidden by this head's own store dials. Dispatch honors the
+  // same set the projection cut, so a hidden systool cannot run on a
+  // bare hallucinated name (a dial that only trimmed the prompt was a
+  // filter, never a right).
+  const projectedSys = new Set(projection.tools.flatMap((t) => (t.entry.kind === "sys" ? [t.tool as string] : [])))
+  const hiddenSystools = new Set(parts.table.contracts().flatMap((c) => (projectedSys.has(c.name as string) ? [] : [c.name as string])))
+
+  return { view, deliveries, chainTip, userTools, config, context, store: standingStore, hiddenSystools }
 }
 
 /** §9.1/§10.18: `model/config` names one config block read by the

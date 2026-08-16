@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../../core/block.ts"
+import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendProvenance } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { blobIdFromText } from "../../core/codec.ts"
 import { headNameFrom, processIdFor } from "../../core/names.ts"
@@ -11,7 +11,7 @@ import type { ToolResult } from "../../core/message.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
-import { natureOf, projectParts, projectReference, renderResult } from "../../mmi/result-render.ts"
+import { exposedMediaDescriptors, natureOf, projectParts, projectReference, renderResult } from "../../mmi/result-render.ts"
 import { wireMessages } from "../../adapters/model/openai-wire.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
@@ -497,4 +497,27 @@ test("§15.10 a standing name states its price when it is named — prefix and t
   const free = renderResult(read, okResult({ store: { key: "notes/cheap", block: rule.id } }))
   assert.ok(isJsonObject(free) && isJsonObject(free["store"]))
   assert.equal((free["store"] as { standing?: string }).standing, undefined)
+})
+
+test("\u00a77.5 THE SENDER RIDES THE DELIVERY: a send envelope projects transparently \u2014 inner message at full depth, sender and reply road from provenance; media exposure spends no depth on the wrap", () => {
+  const sent = msg({ role: "assistant", parts: [{ kind: "text", text: "Please open YouTube in a browser \u2014 the caller is waiting on the line and this text is far longer than any 64-character nature clip." }, { kind: "block", block: blobBlock.id }] })
+  const envelope = put(
+    Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "block", block: sent.id }] },
+      provenance: sendProvenance("run/line-1"),
+      parents: [sent.id],
+    }),
+  )
+  const projected = projectReference(read, envelope.id)
+  assert.ok(isJsonObject(projected))
+  assert.equal(projected["from"], "run/line-1", "the sender is a provenance fact, stated in-band")
+  assert.deepEqual(projected["reply"], { tool: "sys_send", to: "run/line-1" }, "the reply road is taught where the request arrives")
+  const parts = projected["parts"]
+  assert.ok(Array.isArray(parts))
+  const words = parts.find((p) => isJsonObject(p) && p["kind"] === "text") as { text?: string }
+  assert.ok(typeof words?.text === "string" && words.text.includes("64-character nature clip"), "the inner message projects WHOLE \u2014 a wrapping layer once clipped it to its nature")
+  // the delivery wrap (compose mints it) sees the envelope one deep \u2014 the sent message's blob must still expose
+  const exposed = exposedMediaDescriptors(read, [{ kind: "block", block: envelope.id }])
+  assert.deepEqual(exposed.map((b) => b.id), [blobBlock.id], "the envelope spends no media depth \u2014 projection and exposure cannot drift")
 })

@@ -214,7 +214,7 @@ export class Step {
       if (isFault(error)) return { kind: "fault", phase: "compose", fault: error.fault }
       throw error
     }
-    const { view, deliveries, userTools, config, context } = composed
+    const { view, deliveries, userTools, config, context, hiddenSystools } = composed
     const prefix = state.inputQueue
     let chainTip = composed.chainTip
 
@@ -367,6 +367,20 @@ export class Step {
       try {
         const tool = toolNameFrom(decoded.tool)
         if (this.parts.table.contract(tool) !== undefined) {
+          // §14.3/§19.6: a dialed-off instruction DOES NOT EXIST for
+          // this head — dispatch honors the projection the model saw.
+          // A hidden systool that still executed on a hallucinated
+          // name made the dial a prompt filter instead of a right.
+          if (hiddenSystools.has(tool as string)) {
+            return {
+              toolText: tool,
+              input: decoded.input,
+              admitted: {
+                targets: null,
+                fault: { code: "tool_ungranted", detail: { tool, mend: "this head's table dials the instruction off (tools/<name> = false); hand the work to the spawner's wider line instead (sys_send)" } },
+              },
+            }
+          }
           return { toolText: tool, input: decoded.input, admitted: admitSystoolCall(view, tool, decoded.input, facts, at) }
         }
         const declared = userTools.get(tool)

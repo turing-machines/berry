@@ -3,7 +3,7 @@ import { isJsonObject } from "../core/json.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
 import { readBlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "../core/block.ts"
+import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendSenderOf } from "../core/block.ts"
 import { GRAPH_POINTER_PREFIX, isSystoolName, storeKeyFrom } from "../core/names.ts"
 import type { BlockReader } from "../core/store.ts"
 import { classifyKey, decodeToolDescriptor } from "../core/store.ts"
@@ -159,6 +159,23 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
   const nature = natureOf(read, id) as JsonValue
   if (block.type === MESSAGE_TYPE) {
     const message = decodeMessage(block.payload)
+    // §7.5 THE SENDER RIDES THE DELIVERY: a send envelope projects
+    // TRANSPARENTLY — the inner message at full depth (a wrapping layer
+    // once clipped a phoned-in request to its 64-char nature), plus the
+    // sender and the reply road, derived from provenance the payload
+    // cannot forge (§12.6).
+    const sender = sendSenderOf(block.provenance)
+    if (sender !== undefined && message.role !== "tool_call" && message.role !== "tool_result") {
+      const inner = message.parts.find((part) => part.kind === "block")
+      if (inner !== undefined && inner.kind === "block") {
+        const projected = projectReference(read, inner.block)
+        return {
+          ...(isJsonObject(projected) ? projected : { block: inner.block }),
+          from: sender,
+          reply: { tool: "sys_send", to: sender },
+        }
+      }
+    }
     if (message.role === "tool_call" || message.role === "tool_result") {
       return { block: id, nature }
     }
@@ -260,8 +277,12 @@ export const exposedMediaDescriptors = (read: BlockReader, parts: readonly Messa
     if (depth === 0 || block.type !== MESSAGE_TYPE) return
     const message = decodeMessage(block.payload)
     if (message.role === "tool_call" || message.role === "tool_result") return
+    // §7.5: a send envelope is transparent here exactly as it is in
+    // projection — the wrap spends no depth, so a sent message's
+    // attachments stay exposed (the two readings cannot drift).
+    const spent = sendSenderOf(block.provenance) !== undefined ? depth : depth - 1
     for (const part of message.parts) {
-      if (part.kind === "block") admit(part.block, depth - 1)
+      if (part.kind === "block") admit(part.block, spent)
     }
   }
   for (const part of parts) {

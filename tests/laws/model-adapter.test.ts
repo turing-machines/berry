@@ -173,6 +173,54 @@ test("§10.17 OpenRouter recovers the live MiniMax content-channel tool call int
   assert.equal(recovered, 1)
 })
 
+test("§10.17 an object parameter arriving as NESTED XML recovers strictly — the live browser_click leak; questionable nests still refuse", () => {
+  const relayTools: readonly ToolDeclaration[] = [
+    {
+      name: "mcp_client",
+      description: "relay",
+      input: {
+        type: "object",
+        properties: {
+          socket: { type: "string" },
+          tool: { type: "string" },
+          args: { type: "object", additionalProperties: true },
+        },
+        required: ["socket"],
+        additionalProperties: false,
+      },
+    },
+  ]
+  // The exact live shape: args came as XML children, not JSON — the
+  // strict refusal landed the raw envelope in chat and the click died.
+  const leaked =
+    '<tool_call>\n]<]minimax[>[<invoke name="mcp_client">]<]minimax[>[<socket>.mcp/browser.sock]<]minimax[>[</socket>]<]minimax[>[<tool>browser_click]<]minimax[>[</tool>]<]minimax[>[<args>]<]minimax[>[<element>Second video]<]minimax[>[</element>]<]minimax[>[<ref>e354]<]minimax[>[</ref>]<]minimax[>[<target>link]<]minimax[>[</target>]<]minimax[>[</args>]<]minimax[>[</invoke>\n]<]minimax[>[</tool_call>'
+  assert.deepEqual(parseMiniMaxToolText(leaked, relayTools), [
+    { tool: "mcp_client", input: { socket: ".mcp/browser.sock", tool: "browser_click", args: { element: "Second video", ref: "e354", target: "link" } } },
+  ])
+  // a closed object refuses undeclared XML children — never a guess
+  const closed: readonly ToolDeclaration[] = [
+    { name: "mcp_client", description: "relay", input: { type: "object", properties: { args: { type: "object", additionalProperties: false } }, additionalProperties: false } },
+  ]
+  assert.equal(parseMiniMaxToolText('<tool_call><invoke name="mcp_client"><args><x>1</x></args></invoke></tool_call>', closed), undefined)
+  // deeper markup inside an undeclared child is questionable — stays text
+  assert.equal(parseMiniMaxToolText('<tool_call><invoke name="mcp_client"><socket>s</socket><args><a><b>1</b></a></args></invoke></tool_call>', relayTools), undefined)
+})
+
+test("§10.17 a refused envelope is stated, never silent — the forensics callback fires on tool-shaped text that fails the strict reading", async () => {
+  const garbage = '<tool_call><invoke name="mcp_client"><args><a><b>1</b></a></args></invoke></tool_call>'
+  let sample = ""
+  const events = await collectEvents(
+    recoverMiniMaxToolText(
+      modelEvents({ kind: "text", delta: garbage }, { kind: "end", carry: null, usage: null }),
+      miniMaxTools,
+      undefined,
+      (text) => (sample = text),
+    ),
+  )
+  assert.ok(sample.includes("<tool_call"), "the leak shape reaches the log")
+  assert.ok(events.some((event) => event.kind === "text"), "the text still lands honestly")
+})
+
 test("§10.17 the documented MiniMax envelope reads typed parameters and multiple invokes", () => {
   const source = `<minimax:tool_call>
     <invoke name="search">

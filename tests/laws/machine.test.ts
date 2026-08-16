@@ -4,7 +4,7 @@ import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
-import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE, machineProvenance } from "../../core/block.ts"
+import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE, machineProvenance, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom, processIdFor } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
@@ -152,7 +152,13 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
       assert.ok(block !== undefined)
       const message = decodeMessage(block.payload)
       if (message.role === "user" && message.parts[0]?.kind === "block") {
-        const wrapped = at.block(message.parts[0].block)
+        let wrapped = at.block(message.parts[0].block)
+        // §7.5: a send envelope is transparent — the landed INPUT is
+        // the sent message, the sender a provenance fact beside it.
+        if (wrapped !== undefined && sendSenderOf(wrapped.provenance) !== undefined) {
+          const inner = decodeMessage(wrapped.payload)
+          if (inner.role === "user" && inner.parts[0]?.kind === "block") wrapped = at.block(inner.parts[0].block)
+        }
         if (wrapped !== undefined) landed.unshift(wrapped.payload)
       }
       cursor = block.parents[0]

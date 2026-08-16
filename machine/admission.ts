@@ -351,7 +351,10 @@ export const admitStoreWrite = (
       expected: "tools/<name> where <name> is a lawful ToolName: lowercase [a-z0-9_-], starting with a letter",
     })
   }
-  if (raw === null) return { block: null, minted: [] }
+  if (raw === null) {
+    refuseUnhide(view, key, keyClass) // a clear returns the default — for a hidden systool that IS amplification
+    return { block: null, minted: [] }
+  }
   // `prefix` is projected into every provider request. It has never been
   // a vault (§8.3/§11.16); reserve the misleading legacy spelling so a
   // model cannot receive an "ok" while publishing a credential as
@@ -372,16 +375,54 @@ export const admitStoreWrite = (
   // is a link, never a husk; a free key never reinterprets (§8.4).
   if (
     typeof value === "string" &&
-    (keyClass.kind === "tool" || keyClass.kind === "model-config") &&
+    (keyClass.kind === "tool" || keyClass.kind === "model-config" || keyClass.kind === "table-held") &&
     readDigestText(value) === undefined &&
-    value.trimStart().startsWith("{")
+    (value.trimStart().startsWith("{") || (keyClass.kind === "table-held" && value.trimStart().startsWith("[")))
   ) {
     try {
       const parsed = JSON.parse(value) as JsonValue
-      if (isJsonObject(parsed)) value = parsed
+      if (isJsonObject(parsed) || (keyClass.kind === "table-held" && Array.isArray(parsed))) value = parsed
     } catch {
       // not a husk — the string stays itself, refused by shape below
     }
+  }
+  if (keyClass.kind === "table-held") {
+    // §14.3/§19.6 THE HELD TABLE: the head's table holds EXACTLY these
+    // names. ATTENUATION IS MONOTONE — a standing list can only
+    // narrow; widening (or clearing, handled above) is amplification
+    // and refuses toward the spawner's wider line.
+    const names = Array.isArray(value) && value.every((name) => typeof name === "string") ? (value as string[]) : undefined
+    if (names === undefined) {
+      throw fault("table_held_invalid", {
+        key,
+        observed: typeof value,
+        expected: "a JSON array of tool names — the table holds exactly these",
+        mend: `sys_store(key: "${key}", value: ["sys_send", "sys_close", ...])`,
+      })
+    }
+    let standing: string[] | undefined
+    try {
+      const block = view.block(view.resolveKey(key))
+      const inline = block === undefined ? undefined : readStoredJson(block)
+      if (Array.isArray(inline)) standing = inline.filter((name) => typeof name === "string") as string[]
+    } catch {
+      standing = undefined // absent — the universe; any first narrowing is lawful
+    }
+    if (standing !== undefined) {
+      const wide = new Set(standing)
+      const escapees = names.filter((name) => !wide.has(name))
+      if (escapees.length > 0) {
+        throw fault("tool_dial_monotone", {
+          key,
+          observed: escapees,
+          expected: "attenuation is monotone — the held table can only narrow",
+          mend: "keep a subset of the standing list; wider work belongs to the spawner's line (sys_send)",
+        })
+      }
+    }
+    const minted = mintContentBlock(names as unknown as JsonValue, provenance)
+    view.addBlock(minted)
+    return { block: minted.id, minted: [minted] }
   }
   if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance, blobText)
   if (keyClass.kind === "prefix") {
@@ -479,6 +520,42 @@ export const admitStoreWrite = (
  * canonical descriptor block, so projection and dispatch read one shape
  * through one decoder and a mangled schema can never be stored raw.
  */
+/** §14.3/§19.6 ATTENUATION IS MONOTONE: a head may dial its own
+ * instructions OFF, never back on — a hidden systool restored by its
+ * own holder would make the dial a suggestion, not a right. The wider
+ * table lives on the spawner's line. Restating `false` and touching an
+ * unhidden dial stay lawful; only the unhide (a `true` or a clear over
+ * a standing `false`) refuses. */
+const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof classifyKey>): void => {
+  if (keyClass.kind === "table-held") {
+    try {
+      view.resolveKey(key)
+    } catch {
+      return // no held table stands — nothing widens by clearing
+    }
+    throw fault("tool_dial_monotone", {
+      key,
+      expected: "attenuation is monotone — a standing held table cannot be cleared by its own head",
+      mend: "narrow the list instead (a subset), or hand the work to the spawner's wider line (sys_send)",
+    })
+  }
+  if (keyClass.kind !== "tool" || !isSystoolName(keyClass.tool)) return
+  let standing
+  try {
+    standing = view.resolveKey(key)
+  } catch {
+    return // no dial stands — nothing to unhide
+  }
+  const block = view.block(standing)
+  if (block !== undefined && readStoredJson(block) === false) {
+    throw fault("tool_dial_monotone", {
+      key,
+      expected: "attenuation is monotone — a hidden systool cannot be restored by its own head",
+      mend: "hand the work to the spawner's wider line (sys_send); only a freshly spawned head can hold a wider table",
+    })
+  }
+}
+
 const admitToolWrite = (
   view: StepView,
   key: StoreKey,
@@ -490,6 +567,7 @@ const admitToolWrite = (
   if (typeof value === "boolean") {
     // §14.3: the dial — hide a granted systool or restate its default;
     // projection reads the dial block, exposure grants nothing.
+    if (value === true) refuseUnhide(view, key, classifyKey(key))
     const minted = mintContentBlock(value, provenance)
     view.addBlock(minted)
     return { block: minted.id, minted: [minted] }
@@ -677,10 +755,6 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       if (classifyKey(key).kind === "tool") throw toolDeclarationFault(key, undefined)
       throw fault(VALUE_MISSING, { path: "$.value", expected: `${VALUE_DESCRIPTION}; value: null clears the key` })
     }
-    if (raw === null) {
-      view.overlayKey(key, null) // §14.7: the overlay predicts the clear
-      return { targets: {} }
-    }
     const write = admitStoreWrite(view, key, raw, {
       ...(facts.providers === undefined ? {} : { providers: facts.providers }),
       ...(facts.blobText === undefined ? {} : { blobText: facts.blobText }),
@@ -772,7 +846,14 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     const target = view.headFor(to)
     if (target === undefined) throw fault(HEAD_UNKNOWN, { head: to })
     if (target.kind === "committed" && target.state.status !== "open") {
-      throw fault(HEAD_CLOSED, { head: to }) // §7.1: input is never silently dropped
+      // §7.1/§6.7: input is never silently dropped, and a closed line
+      // is not an error to mourn — the mend states the one lawful
+      // ending, so an answer to a hung-up caller settles as words in
+      // the sender's own record instead of a retry.
+      throw fault(HEAD_CLOSED, {
+        head: to,
+        mend: "the line is closed and will never read this — state the outcome in your own words instead; a closed head's record stays readable but takes no input",
+      })
     }
     const operand = contentOperand(view, input, "the delivery")
     return { targets: { block: operand.block }, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }

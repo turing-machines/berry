@@ -50,6 +50,10 @@ export type FeedItem =
       parts: readonly BubblePart[]
       attachments?: readonly AttachmentView[]
       pending?: true
+      /** §7.5: the sending head of a sys_send delivery — derived from
+       * the envelope's machine provenance, so the row states whom to
+       * thank (and whom the head will answer). */
+      from?: string
     }>
   /** `preview` is the collapsed face — one compact line built by value,
    * never a raw slice through the middle of a JSON token; `body` is the
@@ -213,10 +217,31 @@ export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["refere
   return views
 }
 
+/** §7.5: the sender of a send envelope — provenance only, the same
+ * recognizer the machine projects by; content never claims. */
+const sendSenderOf = (target: BlockView): string | undefined => {
+  const data = target.provenance.kind === PROVENANCE_MACHINE && isObject(target.provenance.data) ? target.provenance.data : undefined
+  return data !== undefined && data["op"] === "send" && typeof data["from"] === "string" ? data["from"] : undefined
+}
+
 /** One landed block, rendered by what it is — a message speaks, a
  * process record reports, everything else shows its structured view. */
 const landedItem = (id: string, target: BlockView, referenced: RecordPage["referenced"]): FeedItem => {
   if (target.type === BLOCK_MESSAGE) {
+    // §7.5: a send envelope renders transparently as the inner message
+    // with the sender named — the same transparency projection gives
+    // the model; a wrapping card once dressed a phoned-in request as
+    // an anonymous "user" JSON row.
+    const sender = sendSenderOf(target)
+    if (sender !== undefined) {
+      const inner = blockPartOf(target.payload)
+      const innerTarget = inner === undefined ? undefined : referenced[inner]
+      if (innerTarget !== undefined) {
+        const item = landedItem(id, innerTarget, referenced)
+        return item.kind === "bubble" ? { ...item, side: "user", from: sender } : item
+      }
+      return textCard(id, `sent from ${sender}`, inner ?? "", "info")
+    }
     const role = roleOf(target)
     const text = textOf(target.payload)
     const value = jsonPartOf(target.payload)
@@ -446,6 +471,23 @@ const actsOf = (page: RecordPage): ReadonlyMap<string, readonly JsonValue[]> => 
     acts.set(value["page"], held)
   }
   return acts
+}
+
+/** THE PAGE IS THE PROOF (§10.6): one pure verdict over an accepted
+ * read — the transient (the record's streaming remainder) dies exactly
+ * when the page's tip MOVED: the record itself acknowledges the
+ * settlement, whichever notice arrives first. Notice order is a wire
+ * accident: a daemon's stdout queue notice once re-read the record
+ * inside the commit→settled window, and the landed words stood twice
+ * beside their own stream. `restore` re-syncs from the register only
+ * on an unmoved tip outside any settlement wait — never resurrecting
+ * text a moved tip already landed. */
+export const transientVerdict = (
+  input: Readonly<{ previousTip: string | undefined; tip: string; awaitedSettlement: boolean; registerText: string | undefined }>,
+): Readonly<{ kind: "clear" } | { kind: "restore"; text: string } | { kind: "keep" }> => {
+  if (input.previousTip !== undefined && input.tip !== input.previousTip) return { kind: "clear" }
+  if (!input.awaitedSettlement && input.registerText !== undefined) return { kind: "restore", text: input.registerText }
+  return { kind: "keep" }
 }
 
 export const buildFeed = (page: RecordPage, busy = false): readonly FeedItem[] => {

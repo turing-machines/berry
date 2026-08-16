@@ -61,7 +61,8 @@ export type HttpDeps = Readonly<{
    * composed without one still faces text readable. */
   markdown?: (text: string) => string
   /** §12: the cast register behind /cast/ — unwired, the door
-   * answers 404 and cast-road declarations refuse at admission. */
+   * answers 501 (the transport does not exist here, terminally) and
+   * cast-road declarations refuse at admission. */
   casts?: CastRegister
   /** §12: the attach register behind /attach/ — the byte relay's
    * wires arrive as WebSocket upgrades, the guard as POST; unwired,
@@ -332,7 +333,13 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   // §12: the cast door — frames, input, guard verdicts; nothing
   // here commits, and unknown tokens answer 404 whole.
   if (url.pathname.startsWith("/cast/")) {
-    if (deps.casts === undefined) return json(res, 404, { fault: { code: "cast_unavailable", detail: { expected: "the cast transport is not wired in this composition (BERRY_CAST=on enables it)" } } })
+    // §12: ONE status, one meaning — 501 says the transport does not
+    // EXIST here, terminally; 404 stays "this feed is not admitted
+    // (yet)". A shared 404 once made a browser adapter poll a
+    // nonexistent relay for its full 15s deadline on a live call.
+    if (deps.casts === undefined) {
+      return json(res, 501, { fault: { code: "cast_unavailable", detail: { expected: "the cast transport is not wired in this composition (BERRY_CAST=on enables it)" } } })
+    }
     return handleCast(deps.casts, req, res, url)
   }
 

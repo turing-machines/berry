@@ -97,12 +97,52 @@ const parseMiniMaxParameters = (
     if (name === undefined || raw === undefined || whole === undefined || Object.hasOwn(input, name)) return undefined
     const schema = properties[name]
     if (!isJsonObject(schema)) return undefined
-    const value = readMiniMaxValue(xmlText(raw), schema["type"])
+    const value = readMiniMaxValue(xmlText(raw), schema)
     if (value === undefined) return undefined
     input[name] = value
     rest = rest.slice(whole.length)
   }
   return input
+}
+
+/** Second observed OpenRouter leak: an object-typed parameter arrives
+ * as NESTED XML (`<args><element>…</element><ref>e354</ref></args>`)
+ * instead of JSON — a live pass refused it, the raw envelope landed in
+ * chat and the click died. Same total strictness as the top level: a
+ * declared child property reads by its schema; an undeclared child
+ * reads as its string ONLY when the schema leaves the object open and
+ * the value carries no further markup; anything questionable refuses
+ * and the text stays text. The body arrives entity-decoded once by the
+ * caller — children never decode again (no double-unescape). */
+const parseMiniMaxObjectXml = (
+  body: string,
+  schema: Readonly<{ [key: string]: JsonValue }>,
+): Readonly<{ [name: string]: JsonValue }> | undefined => {
+  const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
+  const open = schema["additionalProperties"] !== false
+  const input: { [name: string]: JsonValue } = {}
+  let rest = body
+  let found = false
+  while (rest.trim().length > 0) {
+    const official = /^\s*<parameter\s+name=(["'])([a-zA-Z][a-zA-Z0-9_-]*)\1\s*>([\s\S]*?)<\/parameter>/.exec(rest)
+    const direct = /^\s*<([a-zA-Z][a-zA-Z0-9_-]*)\s*>([\s\S]*?)<\/\1>/.exec(rest)
+    const name = official?.[2] ?? direct?.[1]
+    const raw = official?.[3] ?? direct?.[2]
+    const whole = official?.[0] ?? direct?.[0]
+    if (name === undefined || raw === undefined || whole === undefined || Object.hasOwn(input, name)) return undefined
+    const declared = properties[name]
+    if (isJsonObject(declared)) {
+      const value = readMiniMaxValue(raw, declared)
+      if (value === undefined) return undefined
+      input[name] = value
+    } else {
+      if (!open || raw.includes("<")) return undefined
+      input[name] = raw
+    }
+    rest = rest.slice(whole.length)
+    found = true
+  }
+  return found ? input : undefined
 }
 
 const xmlText = (value: string): string =>
@@ -111,8 +151,10 @@ const xmlText = (value: string): string =>
     return entities[name] ?? _whole
   })
 
-/** `undefined` is the refusal sentinel; JSON null remains a lawful value. */
-const readMiniMaxValue = (raw: string, type: unknown): JsonValue | undefined => {
+/** `undefined` is the refusal sentinel; JSON null remains a lawful value.
+ * `raw` arrives entity-decoded exactly once. */
+const readMiniMaxValue = (raw: string, schema: Readonly<{ [key: string]: JsonValue }>): JsonValue | undefined => {
+  const type = schema["type"]
   if (type === "string") return raw
   if (type === "integer") {
     if (!/^-?(?:0|[1-9]\d*)$/.test(raw)) return undefined
@@ -131,7 +173,7 @@ const readMiniMaxValue = (raw: string, type: unknown): JsonValue | undefined => 
       if (type === "array") return Array.isArray(value) ? value : undefined
       return isJsonObject(value) ? value : undefined
     } catch {
-      return undefined
+      return type === "object" ? parseMiniMaxObjectXml(raw, schema) : undefined
     }
   }
   return undefined
@@ -147,6 +189,7 @@ export async function* recoverMiniMaxToolText(
   events: AsyncIterable<ModelEvent>,
   tools: readonly ToolDeclaration[],
   recovered?: (count: number) => void,
+  refused?: (sample: string) => void,
 ): AsyncGenerator<ModelEvent> {
   let held = ""
   let structured = false
@@ -170,6 +213,10 @@ export async function* recoverMiniMaxToolText(
       const text = scrubMiniMaxReasoning(held)
       const calls = structured ? undefined : parseMiniMaxToolText(text, tools)
       if (calls === undefined) {
+        // Forensics: text that WEARS the tool envelope but refused the
+        // strict reading is a new leak shape — the silent branch hid
+        // one for a whole live trajectory (nested-XML args).
+        if (!structured && (text.includes("<tool_call") || text.includes(MINIMAX_SEPARATOR))) refused?.(text.slice(0, 400))
         if (text.length > 0) yield { kind: "text", delta: text }
       } else {
         let chars = 0
@@ -281,7 +328,12 @@ export class OpenRouterChat implements Model {
     // prologue's folded events, never a second prologue.
     const wrap = config.model.model.toLowerCase().includes("minimax")
       ? (events: AsyncIterable<ModelEvent>) =>
-          recoverMiniMaxToolText(events, context.tools, (calls) => log.warn("recovered minimax text tool calls", { calls }))
+          recoverMiniMaxToolText(
+            events,
+            context.tools,
+            (calls) => log.warn("recovered minimax text tool calls", { calls }),
+            (sample) => log.warn("minimax tool text refused strict reading — a new leak shape", { sample }),
+          )
       : undefined
     return runChat(this.client, config, context, signal, log, new DeltaFold(openRouterLead), wrap)
   }

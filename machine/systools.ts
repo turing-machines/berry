@@ -3,7 +3,7 @@ import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
 import type { HeadName, StoreKey, ToolName } from "../core/names.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
@@ -336,16 +336,27 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
   },
 
   /** §7.5: a successful send commits its source result and the target
-   * enqueue atomically; an idle target becomes runnable. The sent
-   * block's nature derives at projection (§15.9, §17.6). */
-  [SYS_SEND]: async ({ message, records }) => {
+   * enqueue atomically; an idle target becomes runnable. THE SENDER
+   * RIDES THE DELIVERY: what enqueues is a machine-minted envelope
+   * wearing the sending head in provenance — projection renders it
+   * transparently plus the reply road (sys_send back), so the receiver
+   * always knows whom to answer. The sent block's nature derives at
+   * projection (§15.9, §17.6). */
+  [SYS_SEND]: async ({ message, ownHead, records }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
     const block = requirePin(message.targets, "block")
     const target = await freshHead(records, to)
-    const enqueue = new Head(target).enqueue([block])
+    const envelope = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "block", block }] },
+      provenance: sendProvenance(ownHead as string),
+      parents: [block],
+    })
+    const enqueue = new Head(target).enqueue([envelope.id])
     return {
       value: { head: to, block },
+      extraBlocks: [envelope],
       headChanges: [enqueue],
     }
   },

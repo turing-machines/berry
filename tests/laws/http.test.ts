@@ -74,6 +74,15 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
 
     const activity = (await (await fetch(`http://127.0.0.1:${http.port}/activity?head=main`)).json()) as JsonValue
     assert.ok(isJsonObject(activity) && activity["phase"] === "idle")
+
+    // §12: ONE status, one meaning — an unwired cast transport answers
+    // 501 (does not exist here, terminally), never the retryable 404 a
+    // not-yet-admitted feed wears: a browser adapter once polled a
+    // nonexistent relay for its whole 15s deadline on a live call.
+    const cast = await fetch(`http://127.0.0.1:${http.port}/cast/feed-x/events`)
+    assert.equal(cast.status, 501)
+    const castBody = (await cast.json()) as JsonValue
+    assert.ok(isJsonObject(castBody) && isJsonObject(castBody["fault"]) && castBody["fault"]["code"] === "cast_unavailable")
   } finally {
     await http.close()
   }

@@ -166,6 +166,13 @@ export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, ke
  */
 export const WINDOW_AFTER_KEY = storeKeyFrom("window/after")
 export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
+/** §14.3/§19.6: the head's HELD TABLE — a standing list of tool names
+ * this head's table holds, EXACTLY. Absent, the §14.3 default stands
+ * (every granted systool plus every declared user tool, per-tool dials
+ * apply). Standing, it is the one source: an instruction not named
+ * here does not exist for this head — and a tool added to the machine
+ * tomorrow does not leak into an attenuated head by default. */
+export const TABLE_HELD_KEY = storeKeyFrom("table/held")
 export const PREFIX_NAMESPACE = "prefix/"
 export const TOOLS_NAMESPACE = "tools/"
 /** The machine-authored Prefix keys (§13.3): the branch entry and the
@@ -182,6 +189,7 @@ export type KeyClass =
   | Readonly<{ kind: "tool-malformed" }>
   | Readonly<{ kind: "window-after" }>
   | Readonly<{ kind: "model-config" }>
+  | Readonly<{ kind: "table-held" }>
   | Readonly<{ kind: "free" }>
 
 export const classifyKey = (key: StoreKey): KeyClass => {
@@ -195,6 +203,7 @@ export const classifyKey = (key: StoreKey): KeyClass => {
   }
   if (key === WINDOW_AFTER_KEY) return { kind: "window-after" }
   if (key === MODEL_CONFIG_KEY) return { kind: "model-config" }
+  if (key === TABLE_HELD_KEY) return { kind: "table-held" }
   return { kind: "free" }
 }
 
