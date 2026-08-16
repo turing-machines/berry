@@ -271,5 +271,21 @@ export const streamOf = (head: string, line: string, page: ProcessesPage): reado
 export const freshViews = (seen: ReadonlyMap<string, string>, views: readonly LiveViewEntry[]): readonly LiveViewEntry[] =>
   views.filter((view) => view.raise && seen.get(view.process) !== view.url)
 
+/** THE TAB IS THE EYE'S CLOSE (§12.8): a seat lives while its view is
+ * reserved to this shell's offer AND its tab stands in the
+ * arrangement — switching tabs keeps the guest (content and audio
+ * intact), CLOSING the tab extinguishes it like a real browser tab:
+ * the guest dies, the wire closes, the machine honestly sees the host
+ * depart and the view waits. The PROCESS stays the machine's — a
+ * closed eye never silently kills the agent's arm; reopening from the
+ * navigator re-lights the seat on the remembered address. */
+export const seatViewsOf = (views: readonly LiveViewEntry[], panes: readonly Pane[], offer: string): readonly LiveViewEntry[] =>
+  views.filter(
+    (view) =>
+      view.transport === "attach" &&
+      view.attach?.offer === offer &&
+      panes.some((pane) => pane.kind === "live-view" && pane.process === view.process),
+  )
+
 export const viewsSeen = (views: readonly LiveViewEntry[]): ReadonlyMap<string, string> =>
   new Map(views.map((view) => [view.process, view.url]))

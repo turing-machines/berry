@@ -12,7 +12,7 @@ import type { GalleryEntry } from "./entry"
 import { faceHistoryOf, type FaceFact } from "./feed"
 import { HeadPane } from "./head-pane"
 import { LiveViewMount, ShellAttachPane } from "./live-view"
-import { paneId, paneLabel, slotProcessOf, type LiveViewEntry, type Pane, type SurfaceName } from "./panes"
+import { paneId, paneLabel, seatViewsOf, slotProcessOf, type LiveViewEntry, type Pane, type SurfaceName } from "./panes"
 import { PageFrame, type PageReport } from "./page"
 import { shellOf } from "../../packages/shell-api/shell-api"
 import { color } from "../../packages/ui/theme"
@@ -228,15 +228,15 @@ export const AuxDock = ({
   const activeId = pane === undefined ? "" : paneId(pane)
 
   // THE PERSISTENT SEATS (§12.8): every attach view reserved to this
-  // shell's own offer holds a seat for exactly the VIEW's lifetime —
-  // the guest browser is a DOM <webview> that must never remount on a
-  // tab switch (a switch once killed it mid-song and the return
-  // reloaded from scratch). The active seat fills the content area;
-  // the others stand zero-sized, content and audio intact. The seat
-  // list derives from the live index alone: a dead process leaves it,
-  // and the guest leaves with it.
+  // shell's own offer holds a seat while its TAB stands in the
+  // arrangement — the guest browser is a DOM <webview> that must
+  // never remount on a tab SWITCH (a switch once killed it mid-song),
+  // while CLOSING the tab extinguishes it like a real browser tab
+  // (seatViewsOf — THE TAB IS THE EYE'S CLOSE: YouTube once kept
+  // playing behind a closed chip). The active seat fills the content
+  // area; the others stand zero-sized, content and audio intact.
   const shell = shellOf()
-  const seats = shell?.attach === undefined ? [] : views.filter((view) => view.transport === "attach" && view.attach?.offer === shell.capabilities.attachOffer)
+  const seats = shell?.attach === undefined ? [] : seatViewsOf(views, panes, shell.capabilities.attachOffer)
 
   return (
     <View style={styles.fill}>

@@ -11,7 +11,9 @@ import {
   openPane,
   paneId,
   paneOfJson,
+  seatViewsOf,
   surfacesOf,
+  type LiveViewEntry,
   type Pane,
 } from "../../clients/glass/src/panes.ts"
 
@@ -194,4 +196,30 @@ test("docs/LIVE.md: streamOf carries the page's stream door verbatim — one ent
     stream: { url: "http://127.0.0.1:1/stream/tok", label: "h", connected: true },
   })
   assert.deepEqual(held, [{ head: "h", line: "line-1", url: "http://127.0.0.1:1/stream/tok", label: "h", connected: true }])
+})
+
+test("§12.8 THE TAB IS THE EYE'S CLOSE: a seat stands while its tab does — a switch keeps it, a close extinguishes it, a foreign offer never seats", () => {
+  const ours: LiveViewEntry = {
+    head: "main",
+    line: "l1",
+    process: "proc:main:sha256:aa",
+    url: "http://m/attach/x",
+    title: "Browser",
+    raise: true,
+    transport: "attach",
+    attach: { offer: "desktop-pane", hostConnected: false, driverConnected: false },
+  }
+  const foreign: LiveViewEntry = { ...ours, process: "proc:main:sha256:bb", url: "http://m/attach/y", attach: { offer: "other-pane", hostConnected: false, driverConnected: false } }
+  const tab: Pane = { kind: "live-view", process: ours.process }
+  const otherTab: Pane = { kind: "head", head: "workers/a" }
+  assert.deepEqual(
+    seatViewsOf([ours, foreign], [tab, otherTab], "desktop-pane").map((view) => view.process),
+    [ours.process],
+    "the seat follows the open tab; a foreign offer never seats here",
+  )
+  // switching the ACTIVE tab is not closing — the tab still stands, the seat lives (audio intact)
+  assert.equal(seatViewsOf([ours], [tab], "desktop-pane").length, 1)
+  // closing the tab removes it from the arrangement — the seat dies with it, like a real browser tab
+  assert.equal(seatViewsOf([ours], [otherTab], "desktop-pane").length, 0, "a closed tab extinguishes the guest — YouTube once kept playing behind a closed chip")
+  assert.equal(seatViewsOf([ours], [], "desktop-pane").length, 0)
 })
