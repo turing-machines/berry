@@ -165,7 +165,7 @@ test("§16.5 boot schedules the continuation a crash stranded; machine-authored 
     sleep: async () => {},
   })
   await machine.start()
-  await machine.quiesce()
+  await machine.idle()
   const { message } = await tipMessage()
   assert.ok(message.role === "assistant" && message.parts[0]?.kind === "text" && message.parts[0].text === "picked up")
 })
@@ -394,7 +394,7 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
     sleep: async () => {},
   })
   await machine.start() // settles the overflow inert AND schedules the head
-  await machine.quiesce()
+  await machine.idle()
   const { message } = await tipMessage()
   assert.ok(message.role === "assistant" && message.parts[0]?.kind === "text" && message.parts[0].text === "picked up")
 })

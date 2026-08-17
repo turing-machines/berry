@@ -1,3 +1,7 @@
+---
+name: tool-authoring
+description: Creating, updating or sharing a user tool (tools/*).
+---
 # User tools: create, call, update, share
 
 A tool is one store entry: the key `tools/<name>` names one canonical
@@ -43,7 +47,7 @@ implementation and reads three ways, like every value:
   `tools/<name>` key here hands that tool's implementation, so "same
   body as tools/y" is one link.
 
-The ack echoes the wired `body` block's nature, so a wrong wiring is
+The ack echoes the wired `body` block's glimpse, so a wrong wiring is
 visible at once. `input` is one JSON-Schema object: `required` is an
 ARRAY of property names, `additionalProperties` is a boolean — never
 the string `"false"`.
@@ -100,9 +104,9 @@ the Computer: the call's input
 arrives on stdin as one JSON document, stdin closes by itself, and
 only exit 0 succeeds — a non-zero exit returns its output as
 diagnostics in the same result. The program executes from a sealed
-seat with the WORKSPACE as working directory: address bench files by
+seat with the WORKSPACE as working directory: address workspace files by
 cwd-relative paths, never from the program file's own location —
-`__dirname` points at the seat, not the bench. Answer, then EXIT: a
+`__dirname` points at the seat, not the workspace. Answer, then EXIT: a
 live child or open handle holds the event loop past the answer, and a
 program still running at the call budget detaches into a process. The descriptor declares how output
 lands: `stream` and `mediaType` type raw bytes; `files: true` makes
@@ -113,7 +117,7 @@ detaches into a process: records keep arriving, `sys_stop` ends it.
 
 A PROMPT implementation runs as an isolated head: it branches at the
 call, the implementation is its WHOLE standing prompt — it inherits
-your tools and store, but no prefix, and never the tool that invoked
+your tools and store, but a bare band, and never the tool that invoked
 it — the call input lands as one JSON message, and its first call-free
 reply IS the result: the same completion law as every spawned head.
 
@@ -150,7 +154,7 @@ mean; export happens from it.
 
 ## Read back what stands
 
-The store ack echoes the stored block and its nature — that echo is
+The store ack echoes the stored block and its glimpse — that echo is
 what every future context will carry. `sys_load` at `tools/<name>`
 shows the canonical descriptor with its `body` id; `sys_load` that id
 shows the implementation the next call will run. When a call answers

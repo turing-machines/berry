@@ -1,3 +1,7 @@
+---
+name: patterns
+description: Choosing the shape of multi-head work — prompt tool, one-shot head, waiting head — and handing content between lines.
+---
 # Head patterns: one head or many
 
 Every multi-head shape is blocks, keys, sends and heads — nothing else
@@ -5,11 +9,11 @@ exists, so choosing a pattern is choosing a lifecycle and a hand-off
 road. The chooser:
 
 - One isolated answer, and the caller holds the pass: a PROMPT TOOL —
-  call it, the result returns inline (see User tools).
+  call it, the result returns inline (see `skills/tool-authoring`).
 - Background work that reports once: a ONE-SHOT head — `sys_run`; its
   ending delivers by itself.
 - A line that lives across turns — dialogue, standing state, watching:
-  a DAEMON head — `sys_run` with `daemon: true`, driven by `sys_send`.
+  a DAEMON head — `sys_run` with `wait: true`, driven by `sys_send`.
 - Bytes, loops, timers, outside systems: a PROCESS — `sys_spawn`; not
   a head at all.
 - Something the user sees and touches: a SCREEN — write ONE
@@ -25,7 +29,7 @@ road. The chooser:
 - One command: the `bash` tool.
 
 Prefer the smallest shape that answers: a tool call beats a spawned
-head when the caller can wait; a one-shot beats a daemon when the work
+head when the caller can wait; a one-shot beats a waiting head when the work
 ends; a process beats a head when no generation is needed; a card
 beats a page when one answer ends it; a page beats a served site
 when you are the backend.
@@ -37,7 +41,7 @@ when you are the backend.
   the block itself.
 - A corpus: store it under keys BEFORE spawning — the child inherits
   your store at the branch point, and its STORE region lists every key
-  with its nature. Storing IS handing.
+  with its glimpse. Storing IS handing.
 - Mid-life: `sys_send` — one block per send, literal or link.
 - Results back: the graph is shared — any block id the child's last
   word names is `sys_load`-able by you; its KEYS die with its line,
@@ -50,7 +54,7 @@ works through calls; its first call-free pass IS its ending — the
 machine closes it and the closure hands you that pass's words, the
 final block pinned. Put EVERYTHING the work needs into the assignment
 and the store: a one-shot that answers with a question ends holding
-the question — a dialogue belongs to a daemon.
+the question — a dialogue belongs to a waiting head.
 
 ## Fan-out and gather
 
@@ -71,11 +75,11 @@ fan-out heads when each line needs its own tool use.
 On a closure's arrival, spawn the next stage with the previous last
 word's id as `input`. The orchestrating head owns the order; each
 stage stays a one-shot. Peer wiring exists too: a head that re-stores
-its own `prefix/head` with a new spawner retargets its ending — the
+its own `head` note with a new caller retargets its ending — the
 next stage receives the closure directly, no orchestrator pass
 between.
 
-## Service: the daemon
+## Service: the waiting head
 
 State that outlives one exchange — a counterpart in a dialogue, a
 registry, a coordinator. It sleeps between turns; only your `sys_send`
@@ -98,12 +102,16 @@ hold.
 
 ## Equip per head
 
-The child inherits your store whole. To narrow or aim it, sandwich the
-spawn in ONE output: `sys_store` the change → `sys_run` → `sys_store`
-the restore — the child branches between the two stores and sees only
-the first. The same sandwich sets a per-child `model/config`: a cheap
-model for a shallow line, a strong one for the deep line, yours
-untouched.
+The child inherits your store whole — but its standing BAND starts
+bare: its standing prompt only. Declare what else it carries, in
+order, with the run's `context` (`["prompts/machine"]`): a worker on
+the workspace needs the machine manual, a narrow line needs nothing. To
+aim the
+rest of the store, sandwich the spawn in ONE output: `sys_store` the
+change → `sys_run` → `sys_store` the restore — the child branches
+between the two stores and sees only the first. The same sandwich
+sets a per-child `model/config`: a cheap model for a shallow line, a
+strong one for the deep line, yours untouched.
 
 ## Names
 

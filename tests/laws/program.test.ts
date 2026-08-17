@@ -53,10 +53,10 @@ test("§13.2 at the spawn seat ONE line IS a command — the machine performs th
   assert.equal(projectSpawnMessageProgram(msg("prose\n```sh\n#!/bin/sh\necho hi\n```")), "#!/bin/sh\necho hi")
 })
 
-test("§13.2 the strict reader keeps routing and natures honest — a prose line stays a prompt, never a coerced command", () => {
-  // routeOf and natureOf read through THIS reader: a single-line prose
+test("§13.2 the strict reader keeps routing and glimpses honest — a prose line stays a prompt, never a coerced command", () => {
+  // routeOf and glimpseOf read through THIS reader: a single-line prose
   // entry is an agent's prompt (the Model route), and every assistant
-  // one-liner must not wear a program nature.
+  // one-liner must not wear a program glimpse.
   assert.throws(() => projectMessageProgram(msg("just prose")), (e: unknown) => isFault(e) && e.fault.code === "program_invalid")
   assert.throws(
     () => projectMessageProgram(msg("just prose\nover two lines")),

@@ -67,7 +67,7 @@ export type GraphPage = Readonly<{ total: number; blocks: readonly GraphBlockVie
 /** GET /record — the head's VISIBLE trajectory: its first-parent
  * history back to the exclusive `window/after` boundary (§9.4, the same
  * derivation composition uses — a spawned head never shows its
- * spawner's past as its own), plus every block the visible chain
+ * caller's past as its own), plus every block the visible chain
  * references (deliveries resolve through `referenced`). The QUEUE rides
  * as blocks, not a count (§7.4): accepted input not yet delivered is the
  * machine's truth too — a glass that invented its own pending mirror
@@ -365,16 +365,20 @@ export type ClosureMeasure = Readonly<{ roots: readonly string[]; blocks: number
 
 /** POST /run — §7.2's run gesture from a door: deterministically birth
  * a sub-agent head through the same branch machinery sys_run rides, no
- * model pass spent. `store` carries the child's birth dials (§14.3 —
- * attenuation only: `tools/<name> = boolean` or
+ * model pass spent. `context` is the head's WHOLE standing
+ * declaration IN ORDER (§13.3 — an ordered array of references:
+ * sha256 ids, standing keys, or literal text entries; last stands
+ * closest to the conversation). `wait: true` makes rest WAIT (serve
+ * between turns); absent, rest is RETURN. `store` carries the birth
+ * dials (§14.3 — attenuation only: `tools/<name> = boolean` or
  * `table/held = [names]`). */
 export type RunInput = Readonly<{
   head?: string
-  value: JsonValue
   input: string
   name?: string
-  daemon?: boolean
+  wait?: boolean
   config?: JsonValue
+  context?: readonly JsonValue[]
   store?: readonly Readonly<{ key: string; value: JsonValue }>[]
 }>
 

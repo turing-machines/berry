@@ -8,7 +8,7 @@ import { BerryApi } from "../packages/protocol/api"
 import { shellOf } from "../packages/shell-api/shell-api"
 import { AuxDock } from "./src/aux-dock"
 import { CallPanel } from "./src/call-strip"
-import { callProgramOf } from "./src/call-program"
+import { callRunOf } from "./src/call-run"
 import { streamSupported } from "./src/stream-client"
 import type { GalleryEntry } from "./src/entry"
 import { bindDraftsLine } from "./src/drafts"
@@ -122,11 +122,11 @@ export default function App() {
   const api = useMemo(() => new BerryApi(serverUrl), [])
   const [dialing, setDialing] = useState(false)
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
-  // The image's call recipe is ordinary trajectory-local Store content.
-  // Glass owns its one application key; Machine/MMI know neither the key
-  // nor the recipe. Omitting it from the image removes the affordance.
+  // The seed's call spec `run/call` is ordinary trajectory-local Store
+  // content — a stored POST /run body. Machine/MMI know neither the key
+  // nor the shape. Omitting it from the seed removes the affordance.
   const center = ui.center
-  const callProgram = useMemo(() => callProgramOf(index.stores.get(center) ?? []), [index.stores, center])
+  const callRun = useMemo(() => callRunOf(index.stores.get(center) ?? []), [index.stores, center])
   // The line's HOME: the head the call was dialed from. When the line
   // ends — the user's own hang-up or the machine's — a center showing
   // the dead line returns home (a killed head's feed once stood in the
@@ -153,7 +153,7 @@ export default function App() {
   // the born Head records that selection through ordinary model/config.
   const liveModel = index.liveModel
   const dial = useCallback(() => {
-    if (liveModel === undefined || callProgram === undefined || dialing) return
+    if (liveModel === undefined || callRun === undefined || dialing) return
     setDialing(true)
     // The line's language (BCP-47): the machine's own pin
     // (BERRY_LIVE_LANGUAGE) outranks the shell locale — an Electron
@@ -162,7 +162,7 @@ export default function App() {
     const language = liveModel.language ?? shellOf()?.locale ?? (globalThis as { navigator?: { language?: string } }).navigator?.language
     void api
       .run(center, {
-        ...callProgram,
+        ...callRun,
         config: {
           model: { provider: liveModel.provider, model: liveModel.model },
           ...(language === undefined || language === "" ? {} : { params: { language } }),
@@ -170,10 +170,10 @@ export default function App() {
       })
       .then((born) => setCallHome({ line: born.head, home: center }))
       .catch(() => setDialing(false))
-  }, [api, liveModel, callProgram, center, dialing])
+  }, [api, liveModel, callRun, center, dialing])
   // THE DETERMINISTIC HANG-UP: the close door ends the line in one
   // POST — the one close mechanism, the closure delivered to the
-  // spawner; every glass drops the ring the moment the door withdraws.
+  // caller; every glass drops the ring the moment the door withdraws.
   const hangUp = useCallback(
     (liveHead: string) => {
       setDialing(false)
@@ -205,7 +205,7 @@ export default function App() {
       setCallHome(undefined)
     }
   }, [index.heads, callHome])
-  const callable = liveModel !== undefined && callProgram !== undefined && !dialing && callStreams.length === 0 && streamSupported()
+  const callable = liveModel !== undefined && callRun !== undefined && !dialing && callStreams.length === 0 && streamSupported()
 
   // ⌘/Ctrl+B and ⌘/Ctrl+J toggle the docks from the keyboard (web).
   useEffect(() => {

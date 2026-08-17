@@ -41,7 +41,7 @@ import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
 import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
-import { calleeNameFor, closureDelivery, restingAnswers, spawnNoteOf } from "./unfinished.ts"
+import { calleeNameFor, closureDelivery, restingAnswers, headNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import type { LivePump } from "./live.ts"
@@ -97,12 +97,12 @@ export type StepParts = Readonly<{
    * reading, the machine's one time sense; absent, the brief states no
    * time (embedded rigs). Time never enters block identity. */
   clock?: Clock
-  /** §10.9/§10.14: the bench root, stated in every brief — invisible
+  /** §10.9/§10.14: the workspace root, stated in every brief — invisible
    * state where the model composes paths: a live model built a wrapper
    * on a GUESSED workspace root and burned three passes hunting the
    * real one. Composition supplies the same resolved path the Computer
-   * operates in; absent, the brief states no bench. */
-  bench?: string
+   * operates in; absent, the brief states no workspace. */
+  workspace?: string
   /** §10.20: the composition meter — every pass's usage reported at
    * stream end, the reading stated as the brief's gauge, the gate
    * consulted by the scheduler; absent, the machine runs unmetered. */
@@ -388,7 +388,7 @@ export class Step {
               input: decoded.input,
               admitted: {
                 targets: null,
-                fault: { code: "tool_ungranted", detail: { tool, mend: "this head's table dials the instruction off (tools/<name> = false); hand the work to the spawner's wider line instead (sys_send)" } },
+                fault: { code: "tool_ungranted", detail: { tool, mend: "this head's table dials the instruction off (tools/<name> = false); hand the work to the caller's wider line instead (sys_send)" } },
               },
             }
           }
@@ -515,16 +515,16 @@ export class Step {
     // §13.3: a spawned head is ONE-SHOT by default — a settled call-free
     // pass IS its ending: the same settlement closes the head and the
     // closure delivers that pass's words along the link (§6.7), one
-    // atomic commit. The note is the one truth (spawnNoteOf): a daemon
-    // stays open, a callee's note names no spawner, main holds none —
+    // atomic commit. The note is the one truth (headNoteOf): a daemon
+    // stays open, a callee's note names no caller, main holds none —
     // three live lines ended with a finished report asleep in an open
-    // head and a spawner waiting on nothing before this law.
+    // head and a caller waiting on nothing before this law.
     const reader2 = (id: BlockId) => view.block(id)
     const restingWords = calls.length === 0 ? assistant : undefined
-    const spawn = restingWords !== undefined ? spawnNoteOf(reader2, composed.store) : undefined
-    const ending = spawn !== undefined && !spawn.daemon
+    const spawn = restingWords !== undefined ? headNoteOf(reader2, composed.store) : undefined
+    const ending = spawn !== undefined && !spawn.wait
     // §6.7 + §7.5: the settlement's TAIL — the closure's last word to
-    // the spawner, and THE ASKED ANSWER RETURNS: the resting words to
+    // the caller, and THE ASKED ANSWER RETURNS: the resting words to
     // every awaiting asker. Both derive from the same rest, ride the
     // one atomic commit, and recompose together on a foreign fence.
     const restTip = chainTip
@@ -535,7 +535,7 @@ export class Step {
         // an asker; the debt stands until words exist.
         restingWords === undefined || silentRest
           ? undefined
-          : restingAnswers(heads, headName, restingWords.id, restTip, composed.owed, ending ? (spawn?.spawner as string | undefined) : undefined),
+          : restingAnswers(heads, headName, restingWords.id, restTip, composed.owed, ending ? (spawn?.caller as string | undefined) : undefined),
     })
     let { delivery, answers } = tail((n) => snapshot.head(n))
     if (answers !== undefined) chainTip = answers.tip

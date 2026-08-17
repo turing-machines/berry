@@ -49,7 +49,7 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
       body: JSON.stringify({ text: "hello machine" }),
     })
     assert.equal(sent.status, 202)
-    await machine.quiesce()
+    await machine.idle()
 
     const heads = (await (await fetch(`http://127.0.0.1:${http.port}/heads`)).json()) as JsonValue
     assert.ok(isJsonObject(heads) && Array.isArray(heads["heads"]) && isJsonObject(heads["heads"][0]))
@@ -315,7 +315,7 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
       body: JSON.stringify({ page: source.id, event: { clicked: "approve" } }),
     })
     assert.equal(acted.status, 202)
-    await machine.quiesce()
+    await machine.idle()
     const record = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json())
     assert.ok(record.includes('"clicked":"approve"') || record.includes('"clicked": "approve"'))
 
@@ -356,7 +356,7 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
       body: JSON.stringify({ page: source.id, fault: { code: "page_wall", detail: { blocked: "https://unpkg.com" } } }),
     })
     assert.equal(died.status, 202)
-    await machine.quiesce()
+    await machine.idle()
     const mourned = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json())
     assert.ok(mourned.includes("page_wall"))
 
@@ -793,7 +793,7 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
   // nothing threw, so no fault ever landed: silent garbage. The
   // vocabulary now stands at the point of use, and this witness pins
   // every taught envelope to the doors' own answers.
-  const teaching = await readFile(new URL("../../seed/content/machine.md", import.meta.url), "utf8")
+  const teaching = await readFile(new URL("../../seed/prompts/machine.md", import.meta.url), "utf8")
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = Block.create({
@@ -887,7 +887,7 @@ test("§7.4 GET /record serves the queue as blocks — accepted input not yet la
     assert.ok(isJsonObject(page["referenced"]) && isJsonObject((page["referenced"] as { [k: string]: JsonValue })[descriptor.id]))
     // the §7.7 flush: a bare interrupt empties the served queue
     await machine.interrupt(main)
-    await machine.quiesce()
+    await machine.idle()
     const after = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
     assert.ok(isJsonObject(after) && Array.isArray(after["queue"]) && after["queue"].length === 0)
   } finally {
@@ -1304,7 +1304,7 @@ test("§3.6/§3.7 attachments: bytes land blob-first through POST /blob and a se
     assert.equal(sent.status, 202)
     const sentAnswer = (await sent.json()) as JsonValue
     assert.ok(isJsonObject(sentAnswer) && typeof sentAnswer["block"] === "string")
-    await machine.quiesce()
+    await machine.idle()
 
     // the message pins the descriptor as part and parent (§4.7)
     const message = (await (await fetch(`http://127.0.0.1:${http.port}/block?block=${sentAnswer["block"]}`)).json()) as JsonValue
@@ -1390,7 +1390,7 @@ test("§5.6 a bundle attachment is closure ingress: content lands inert and the 
     assert.equal(sent.status, 202)
     const answer = (await sent.json()) as JsonValue
     assert.ok(isJsonObject(answer) && typeof answer["block"] === "string")
-    await machine.quiesce()
+    await machine.idle()
 
     // the closure landed whole and its inner bytes are durable (§5.9)
     const at = await records.snapshot()
@@ -1419,7 +1419,7 @@ test("§5.6 a bundle attachment is closure ingress: content lands inert and the 
     })
     assert.equal(repeat.status, 202)
     const repeatAnswer = (await repeat.json()) as JsonValue
-    await machine.quiesce()
+    await machine.idle()
     assert.ok(isJsonObject(repeatAnswer) && typeof repeatAnswer["block"] === "string")
     const repeated = (await records.snapshot()).block(repeatAnswer["block"] as never)
     assert.ok(repeated !== undefined && isJsonObject(repeated.payload))
@@ -1583,7 +1583,7 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     assert.equal(delivered.status, 200)
     const answer = (await delivered.json()) as JsonValue
     assert.ok(isJsonObject(answer) && isJsonObject(answer["delivered"]))
-    await machine.quiesce()
+    await machine.idle()
 
     const at = await records.snapshot()
     const notice = at.block(answer["delivered"]["block"] as never)
@@ -1615,7 +1615,7 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     assert.equal(again.status, 200)
     const answer2 = (await again.json()) as JsonValue
     assert.ok(isJsonObject(answer2) && isJsonObject(answer2["delivered"]))
-    await machine.quiesce()
+    await machine.idle()
     const repeat = (await records.snapshot()).block(answer2["delivered"]["block"] as never)
     assert.ok(repeat !== undefined && isJsonObject(repeat.payload) && Array.isArray(repeat.payload["parts"]))
     assert.ok(isJsonObject(repeat.payload["parts"][0]))
@@ -1806,7 +1806,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.ok(isJsonObject(answer["delivered"]) && answer["delivered"]["head"] === "main")
     const noticeId = answer["delivered"]["block"]
     assert.ok(typeof noticeId === "string")
-    await machine.quiesce()
+    await machine.idle()
 
     const at = await records.snapshot()
     const notice = at.block(noticeId as never)
@@ -1823,7 +1823,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     // working implementation sat addressable inside the closure
     assert.ok(String(evidence["note"]).includes("adopt content by storing its block id under your own key"))
     assert.ok(String(evidence["note"]).includes("never by rebuilding"))
-    assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them natures
+    assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them glimpses
     assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
 
     // the head answered the delivery — arrival is on the trajectory now
@@ -1839,7 +1839,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     assert.equal(again.status, 200)
     const answer2 = (await again.json()) as JsonValue
     assert.ok(isJsonObject(answer2) && isJsonObject(answer2["delivered"]))
-    await machine.quiesce()
+    await machine.idle()
 
     // an unknown delivery target: the closure lands, the delivery refuses — two facts, separated
     const ghost = await fetch(`http://127.0.0.1:${http.port}/closure?head=ghost`, { method: "POST", body: bytes })
@@ -1898,7 +1898,7 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
   try {
     const sent = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ text: "spawn the worker" }) })
     assert.equal(sent.status, 202)
-    await machine.quiesce()
+    await machine.idle()
 
     // the child's page holds none of the spawner's history (§9.4: the
     // branch boundary is the page's edge, exactly as composition sees it)
@@ -1909,7 +1909,7 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
     // the child answers its own input on its own page
     const toChild = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ head: "child", text: "hello child" }) })
     assert.equal(toChild.status, 202)
-    await machine.quiesce()
+    await machine.idle()
     const childAfter = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=child`)).json())
     assert.ok(childAfter.includes("child speaks"))
     assert.ok(!childAfter.includes("spawn the worker"))
@@ -2043,7 +2043,7 @@ test("docs/LIVE.md: POST /run births a head deterministically at the door, and G
     assert.ok(isJsonObject(heads) && isJsonObject(heads["live"]) && (heads["live"] as { model?: string }).model === "scripted-live", "the dial never guesses the model")
     const born = await fetch(`http://127.0.0.1:${http.port}/run`, {
       method: "POST",
-      body: JSON.stringify({ head: "main", value: "You are a line.", input: "greet", name: "workers/door-line", daemon: true }),
+      body: JSON.stringify({ head: "main", value: "You are a line.", input: "greet", name: "workers/door-line", wait: true }),
     })
     assert.equal(born.status, 202)
     assert.ok(JSON.stringify(await born.json()).includes("workers/door-line"))
@@ -2081,7 +2081,7 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
   try {
     await fetch(`http://127.0.0.1:${http.port}/run`, {
       method: "POST",
-      body: JSON.stringify({ head: "main", value: "a line", input: "open", name: "workers/closable", daemon: true }),
+      body: JSON.stringify({ head: "main", value: "a line", input: "open", name: "workers/closable", wait: true }),
     })
     // §10.6 THE COMMIT ANNOUNCES ITSELF: the door's close is a commit
     // outside any settlement — its own HeadChange derives the notices,

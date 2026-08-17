@@ -9,6 +9,7 @@
     "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run typecheck:glass && npm run typecheck:desktop && npm run arch && npm test",
     "audit:trajectory": "node scripts/trajectory-audit.ts",
+    "bake": "node scripts/bake.ts",
     "start": "node composition/main.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",

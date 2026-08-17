@@ -63,12 +63,12 @@ test("§8.3 non-success changes no view", () => {
 })
 
 test("§9.1 recognized keys and the inert rest", () => {
-  assert.deepEqual(classifyKey(storeKeyFrom("prefix/task")), { kind: "prefix" })
+  assert.deepEqual(classifyKey(storeKeyFrom("context")), { kind: "context" })
   assert.deepEqual(classifyKey(storeKeyFrom("tools/search")), { kind: "tool", tool: "search" })
   assert.deepEqual(classifyKey(storeKeyFrom("tools/Bad")), { kind: "tool-malformed" })
   assert.deepEqual(classifyKey(storeKeyFrom("window/after")), { kind: "window-after" })
   assert.deepEqual(classifyKey(storeKeyFrom("model/config")), { kind: "model-config" })
-  for (const inert of ["window/before", "model/params", "memory/anything", "prefix"]) {
+  for (const inert of ["window/before", "model/params", "memory/anything", "context/extra", "prompts/anything", "head"]) {
     assert.deepEqual(classifyKey(storeKeyFrom(inert)), { kind: "free" })
   }
 })

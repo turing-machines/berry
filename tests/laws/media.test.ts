@@ -144,11 +144,11 @@ test("§10.5 the pool is one across lanes: what an earlier unit drew, a later un
   assert.equal(reader.notices().filter((f) => f.code === "text_over_window").length, 1)
 })
 
-test("§10.5 standing text draws the pool first, and an over-window prefix entry is SKIPPED with a notice — never a composition fault", async () => {
-  const { projectPrefix } = await import("../../mmi/context.ts")
+test("§10.5 standing text draws the pool first, and an over-window band entry is SKIPPED with a notice — never a composition fault", async () => {
+  const { projectContext } = await import("../../mmi/context.ts")
   const { storeKeyFrom } = await import("../../core/names.ts")
   const blobs = new MemoryBlobs()
-  const huge = "standing megabytes ".repeat(300_000) // ~5.7 MB under a prefix key
+  const huge = "standing megabytes ".repeat(300_000) // ~5.7 MB declared in the band
   const small = "a short standing rule that fits"
   const mk = async (text: string) => {
     const blob = await blobs.put(utf8.encode(text))
@@ -158,20 +158,26 @@ test("§10.5 standing text draws the pool first, and an over-window prefix entry
   }
   const hugeDescriptor = await mk(huge)
   const smallDescriptor = await mk(small)
+  const declaration = put(
+    Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "system", parts: [{ kind: "block", block: hugeDescriptor.id }, { kind: "block", block: smallDescriptor.id }] },
+      provenance: { kind: "machine", data: null },
+      parents: [hugeDescriptor.id, smallDescriptor.id],
+    }),
+  )
   const resultId = msg({ role: "assistant", parts: [{ kind: "text", text: "anchor" }] }).id
-  const view = new Map([
-    [storeKeyFrom("prefix/notes"), { key: storeKeyFrom("prefix/notes"), block: hugeDescriptor.id, result: resultId }],
-    [storeKeyFrom("prefix/rule"), { key: storeKeyFrom("prefix/rule"), block: smallDescriptor.id, result: resultId }],
-  ])
+  const view = new Map([[storeKeyFrom("context"), { key: storeKeyFrom("context"), block: declaration.id, result: resultId }]])
   const textPool = makeTextPool(10_000)
   // ONE walk prices and projects: the over-window entry is SKIPPED with
   // its stated notice — the head keeps its passes to mend its own
   // store — and the smaller entry still stands
-  const projected = await projectPrefix(view, { block: read, blobBytes: (id) => blobs.get(id), pool: textPool })
-  const notice = projected.notices.find((f) => f.code === "prefix_over_window")
+  const projected = await projectContext(view, { block: read, blobBytes: (id) => blobs.get(id), pool: textPool })
+  const notice = projected.notices.find((f) => f.code === "context_over_window")
   assert.ok(notice !== undefined)
-  const detail = notice.detail as { key: string; mend: string }
-  assert.equal(detail.key, "prefix/notes")
+  const detail = notice.detail as { key: string; at: number; mend: string }
+  assert.equal(detail.key, "context")
+  assert.equal(detail.at, 0)
   assert.ok(detail.mend.includes("distilled"))
   const texts = projected.entries.map((p) => (p.kind === "text" ? p.text : "")).join("\n")
   assert.ok(texts.includes(small))

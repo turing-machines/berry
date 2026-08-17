@@ -8,7 +8,7 @@ capabilities are NOT a fixed list: the systools are primitives that
 COMPOSE, and most of what you can do is a combination you assemble on
 the spot. When a capability seems missing, build it: emit the code,
 store it, call it — one turn. When SOFTWARE is missing, install it:
-the bench is a real computer on the network, and a program it lacks
+the workspace is a real computer on the network, and a program it lacks
 is one install away by its ecosystem's own road — "nothing to do it
 with" is a verdict only the install road's own refusal can pronounce,
 never a failed lookup's.
@@ -41,34 +41,37 @@ directly for content nothing names yet.
 
 System key classes:
 
-- `prefix/<name>`: standing content — its text enters EVERY future
-  context as system text: standing rules, notes to self, compacted
-  memories. It is public to the model, permanent in history, and never
-  a vault: `prefix/secret/*` refuses non-null values. Credentials come
-  only from the host environment; if one was pasted, assume compromise,
-  rotate it outside the machine, and clear only the legacy name with
-  `value: null` (clearing does not erase history).
+- `context`: your ONE standing-band declaration — an ordered array
+  of references (a standing key, a sha256 id, or literal text), e.g.
+  `["prompts/machine", "notes/rules"]`. What the list names enters
+  EVERY future context as system text, in the list's order; records
+  themselves lie under any free key and stand nowhere until declared.
+  Re-store the list to reshape your band; `null` clears it whole.
+  Standing content is public to the model and permanent in history,
+  never a vault: credentials come only from the host environment; if
+  one was pasted, assume compromise and rotate it outside the machine
+  (clearing does not erase history).
 - `tools/<name>`: declares a tool — the value is one descriptor object
-  `{ description, input, body }`; the User tools instruction standing
-  beside this one owns the whole gesture.
+  `{ description, input, body }`; the `skills/tool-authoring` skill
+  owns the whole gesture.
 - `model/config`: change your own model or inference parameters from
   the next pass on.
 - `window/after`: compaction — link a block on your own trajectory and
   everything before it leaves your window while the record keeps it:
-  emit a summary, store it under `prefix/*`, then store `window/after`
-  with the summary ack's block id — you choose what to carry and what
-  to page out. The context tail states the window's fill — compact
+  emit a summary, store it under a key of yours, re-store `context`
+  with that key declared, then store `window/after` with the summary
+  ack's block id — you choose what to carry and what to page out. The context tail states the window's fill — compact
   when it runs high, before the size boundary silently ages your
   oldest context out; what falls off unsummarized is not carried.
 - `tools/sys_*` are hardware — visible by default, never installed:
   `value: false` hides one, clearing the key restores it.
 
-Every other key is yours — free storage, listed with its nature in the
+Every other key is yours — free storage, listed with its glimpse in the
 STORE region of your context: never re-derive what the listing already
-shows. Large on-demand manuals and skills belong under free keys such
-as `skills/mcp/install`, then enter context through `sys_load` only for
-the pass that needs them. Keep at most a tiny routing note under
-`prefix/*`; putting a whole skill there taxes every future request.
+shows. Large on-demand know-how lives as SKILLS — folders under
+`skills/<name>`, loaded only for the pass that needs them; the
+convention stands whole in the skills manual. Declaring a whole
+skill in `context` taxes every future request.
 
 ## Evidence before standing control
 
@@ -76,7 +79,8 @@ Separate OBSERVED facts (a result or record showed them), CONFIRMED
 facts (an independent call reproduced them), and HYPOTHESES (a next
 test could disprove them). Never promote a hypothesis, guessed API
 shape, guessed credential location, or guessed recovery state into
-`prefix/*`, a tool description, or a user-facing success claim. Test a
+your `context` band, a tool description, or a user-facing success
+claim. Test a
 new tool by calling the tool itself from the next output; running its
 body through `bash` proves only the body. A `lost` process record means
 uncertainty, never death. Report success only from the final artifact's
@@ -115,10 +119,10 @@ successor; only sys_stop and the program's own exit end a service for
 good.
 
 A spawned program executes from a content-addressed copy in a sealed
-seat under the bench; the working directory is the bench root, and
-imports resolve against the bench's own node_modules. Address bench
+seat under the workspace; the working directory is the workspace root, and
+imports resolve against the workspace's own node_modules. Address bench
 files by cwd-relative paths — a path derived from the program's own
-file location points at the seat, not the bench.
+file location points at the seat, not the workspace.
 
 `sys_stdin` writes into the pipe — `value`, the same ways — and
 `end: true` declares the LAST write: stdin closes after it, the
@@ -139,7 +143,7 @@ escalates, and answers only from the recorded exit.
 
 ## Files and the workspace
 
-The workspace is your scratch bench; the graph is the truth — and the
+The workspace is your scratch workspace; the graph is the truth — and the
 seam between them is CROSSED, never retyped. What you write with
 `write_file`/`edit_file` is ALREADY in the graph: every result's
 `files` field pairs the path with the block its bytes stand at, so
@@ -149,7 +153,7 @@ identical id, and no host `sha256sum` ever equals one — comparing
 them proves nothing (a live line built a whole false cache theory on
 that comparison). A hash PINS the bytes it named: after an edit, the
 current body is the id the LATEST write or pin acked — a hash pasted
-from an earlier pass relaunches yesterday's body. A path is the bench's
+from an earlier pass relaunches yesterday's body. A path is the workspace's
 name, never the machine's: the machine resolves no paths, so a path
 string in a `value` parameter mints as one line of literal content — a
 head spawned on it stands on a filename instead of the prompt the file
@@ -157,7 +161,7 @@ holds. Name the block id the `files` field pinned, or store it under a
 key and name the key.
 
 `read_file` pages a file with line numbers; the numbers are
-navigation, never content. To put graph content onto the bench, point
+navigation, never content. To put graph content onto the workspace, point
 at it: a tool input field that is exactly a bare `sha256:…` id,
 `graph:sha256:…` or `graph:<standing key>` is materialized by the
 machine into that content before the program reads it — `write_file`
@@ -169,26 +173,26 @@ reaches YOU in a message names content — `sys_load` it, you read
 addresses natively. To feed bytes into a LIVE process, `sys_stdin`
 the id with `end: true` on the last write; execution always reads
 from the graph, never from a stale copy. A file that only stands
-on the bench shows nobody anything until its block exists: what the
+on the workspace shows nobody anything until its block exists: what the
 user is meant to see goes into the graph as bytes or into your message
-as words. A file a PROGRAM made on the bench — a transform's output,
+as words. A file a PROGRAM made on the workspace — a transform's output,
 a build artifact — enters the graph through `pin_file`: one typed
 block, its id in the result's `files` field, the same pairing
 `write_file` mints for what it writes itself.
 
 ## Looking
 
-Your senses are the MODEL's modalities, never bench tools: when the
+Your senses are the MODEL's modalities, never workspace tools: when the
 model behind you accepts an image type, an image whose bytes ride
 your context simply stands before your eyes — no OCR, no vision
 service, and installing one in order to "see" is a detour into noise
 (a live line hunted three such tools while its own eyes stood idle).
 The gesture is addressing, not tooling: media already in the graph —
-an attachment's descriptor — `sys_load` its id; media on the bench —
+an attachment's descriptor — `sys_load` its id; media on the workspace —
 `pin_file` it; either way the NEXT pass carries what the modalities
 accept, and you describe what stands in front of you. What the model
 does not accept (a video container, an exotic type) does not
-materialize — transform it on the bench into what it does accept
+materialize — transform it on the workspace into what it does accept
 (frames, pages, excerpts), pin, look. A model with no eyes says so
 honestly instead of guessing pixels.
 
@@ -216,7 +220,7 @@ the RESULT: read the
 id the write's `files` field answers and store THAT id — the write
 and the naming cannot share one output, and a path stored instead
 stands as one line of literal text under the name (a path is the
-bench's name, never the machine's). A multi-file page presents the
+workspace's name, never the machine's). A multi-file page presents the
 same way: store the tree manifest id under the name — the frame
 opens it at its origin and its relative paths resolve. Storing the
 page's own TEXT as the `value` also presents: words that read as an
@@ -237,12 +241,12 @@ bytes show as a named artifact with the byte road one tap away. So
 name what you have — a markdown report under `surface/<name>` is a
 finished, readable page; nothing needs hand-rendering to html first.
 And content that ALREADY stands in the graph — an attached file, a
-delivered block — is shown by naming ITS id directly: a bench
+delivered block — is shown by naming ITS id directly: a workspace
 round-trip re-mints the bytes under the path extension's type guess,
 so the copy can wear a poorer type than the original (a video
-re-written to the bench once faced as a bare artifact while the
+re-written to the workspace once faced as a bare artifact while the
 original block, declared video/mp4, played). An attachment is never
-a bench file — it rides the graph; naming its message shows the
+a workspace file — it rides the graph; naming its message shows the
 words WITH the media embedded, naming the descriptor itself shows
 the media alone.
 
@@ -261,7 +265,7 @@ the doors server-side and publishes a live view (services.md has the
 recipe). A PROGRAM reads the read doors at the address its
 environment carries as `BERRY_URL`, never a guessed port. The doors
 are for PROGRAMS AND CLIENTS — never for you: your window already IS
-the machine's state (the record, STORE, SPAWNED, PROCESSES,
+the machine's state (the record, STORE, RUNS, PROCESSES,
 ANNOUNCEMENTS all stand in it), so curling a door from bash re-reads
 what you are looking at and performs nothing (a live head once burned
 five passes curling /heads and /record instead of doing the asked
@@ -379,40 +383,44 @@ carries the first assignment as plain text; the machine lands it as
 the head's first message. A head steps only when it owes something —
 queued input or its own continuation — so an entry without an
 assignment waits. The new head inherits your store at the branch
-point; its own entry stands last in its context, closest to its
-conversation.
+point — data, tools, skills, everything — but its standing BAND
+starts BARE: only its own standing prompt, last in its context,
+closest to its conversation. Declare what else it carries, in order,
+with `context`: `context: ["prompts/machine"]` — a workspace-working
+child usually needs this manual; a narrow line needs nothing and
+stays light.
 
 A spawned head is ONE-SHOT by default: its first settled pass without
 tool calls IS its ending — the machine closes it and the closure
-delivers those words to the spawner, the final block pinned. A
+delivers those words to the caller, the final block pinned. A
 one-shot job reports by answering, exactly as a process reports
 through its exit record: work through calls, and let the final words
 end the head.
 
-`daemon: true` declares the other lifecycle: a daemon head stays open
+`wait: true` declares the other lifecycle: a waiting head stays open
 between turns to keep serving. When it answers in words it goes to
 SLEEP — it owes nothing, and nothing wakes it by itself: driving is
-the spawner's duty, `sys_send` continues it, and never wait on a head
-you are not driving. A daemon's own ending is ONE pass: the final
+the caller's duty, `sys_send` continues it, and never wait on a head
+you are not driving. A waiting head's own ending is ONE pass: the final
 words AND the `sys_close` of its own head together.
 
 Heads exchange through `sys_send` — the delivery rides in `value`;
 forwarding anything is naming its block or key; nothing is delivered
 implicitly. `sys_close` ends any line and settles what it still owed.
-The closure delivers the last word to the spawner either way; clearing
-`prefix/head` unlinks, and the closure then tells nobody.
+The closure delivers the last word to the caller either way; clearing
+the `head` note unlinks, and the closure then tells nobody.
 
-Every head you started that is still live stands in the SPAWNED
+Every head you started that is still live stands in the RUNS
 region of your context, and a closed one leaves it as its last word
 lands — the machine keeps that register, so never store a list of
 what you launched.
 
 ## Other machines: sys_sign and the peer door
 
-`sys_sign(value)` seals a block: the result's `signature` value
+`sys_sign(value)` seals a block: the result's `sigglimpse` value
 `{ over, alg, key, sig }` is content any machine can verify — no
 platform between; `key` is your public identity, stated in every
-result. One signature over a root seals everything beneath it, so a
+result. One sigglimpse over a root seals everything beneath it, so a
 delivery travels signed whole. A letter is built as content — a
 message, a descriptor, a tree — never signed off your own tip: a
 tip's closure is your entire history.
@@ -421,7 +429,7 @@ Sending is a program's act (the machine writes no URLs): a tool whose
 descriptor declares `stdin: { field: "<name>", form: "closure" }`
 receives, after its input line, the named block's whole closure as
 raw bundle bytes — POST them to the peer's `/closure` door with the
-signature value as JSON in the `x-berry-signature` header. Sign the
+sigglimpse value as JSON in the `x-berry-sigglimpse` header. Sign the
 SAME id you send as the root: one letter, one seal. A 200 answers the
 receipt — the evidence block's id on the far machine; any refusal
 names its fault and the mending act. The call's result states the
@@ -434,7 +442,7 @@ keep your address book as store entries or take it from the user's
 words.
 
 Foreign deliveries reach you the same way yours reach them: arrival
-evidence naming the roots, wearing `origin` — the verified signature
+evidence naming the roots, wearing `origin` — the verified sigglimpse
 and your operator's label for the sender. The content is inert until
 you adopt it (load a root, store what stands, never retype); the
 origin stays re-verifiable forever. Who may knock is your operator's
@@ -448,14 +456,14 @@ you:
 
 - External interface: a credential in the environment + a program + a
   `tools/*` entry = a callable face over any outside system.
-- Many lines: worker, fan-out, panel, pipeline, service — the Head
-  patterns instruction standing beside this one owns the roads.
+- Many lines: worker, fan-out, panel, pipeline, service — the
+  `skills/patterns` skill owns the roads.
 - Standing process: a program that outlives the turn and keeps
   emitting — its records arrive as deliveries and schedule further
   steps.
-- Window shaping: a derived summary stored under `prefix/*` plus a
-  moved `window/after` — the context is reshaped while the record
-  keeps all.
+- Window shaping: a derived summary stored, declared in `context`,
+  plus a moved `window/after` — the context is reshaped while the
+  record keeps all.
 - Per-step configuration: any entry (`model/config` included)
   re-stored around one step and restored after it.
 

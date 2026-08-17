@@ -12,14 +12,14 @@ import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, read
 import { effectiveBudget, foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { ModelConfig, WindowMessage } from "../ports/model.ts"
 import { redactJson } from "../ports/log.ts"
-import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
-import { natureOf, projectParts, renderResult } from "../mmi/result-render.ts"
+import { composeBrief, composeContext, projectContext } from "../mmi/context.ts"
+import { glimpseOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
 import { readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import type { StepParts } from "./step.ts"
-import { spawnNoteAt } from "./unfinished.ts"
+import { headNoteAt } from "./unfinished.ts"
 import { DELIVERY_OP } from "./unfinished.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
 import { DEFAULT_MEDIA_BUDGET_BYTES, makeTextPool, materializeDeliveries, materializeTrailing, mediaReader, trailingExchange } from "./media.ts"
@@ -44,7 +44,7 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
 
 /** §16.1 compose: the captured snapshot through the neutral
  * ModelContext — deliveries prepared uncommitted, StoreView folded
- * from the captured tip, prefix, tools, config and Window projected.
+ * from the captured tip, band, tools, config and Window projected.
  * Deterministic for the StepView (§16.7); every fault it throws is
  * the `compose` class of §10.13. Carved beside the Step (§16.2): the
  * pass lifecycle runs it, never the other way around. */
@@ -56,7 +56,7 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
  * and every machine relay) creates no debt, so answer loops are
  * unrepresentable. A send clears debt by its ACK's `enqueued.head` —
  * the one resolved name the record states (§15.9): the spelled input
- * may say "spawner" (§7.5 THE ROLE IS AN ADDRESS) and a faulted send
+ * may say "caller" (§7.5 THE ROLE IS AN ADDRESS) and a faulted send
  * delivered nothing, so the input is neither the name nor the fact.
  * The Step settles the debt mechanically at rest
  * (the resting words are delivered back as a machine sys_send pair),
@@ -170,11 +170,11 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     blobBytes: (blob) => parts.blobs.get(blob),
   })
 
-  // §10.4/§10.5: STANDING text draws the pool FIRST — prefix entries
+  // §10.4/§10.5: STANDING text draws the pool FIRST — the declared band
   // (blob or literal), then the user tool declarations, then the
   // store listing: the head's own chosen control text; incidental
   // output never starves it. One walk prices AND projects (§9.2).
-  const prefix = await projectPrefix(standingStore, {
+  const band = await projectContext(standingStore, {
     block: reader,
     blobBytes: (blob) => parts.blobs.get(blob),
     ...(textPool === undefined ? {} : { pool: textPool }),
@@ -192,7 +192,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
             code: "window_evicted",
             detail: {
               blocks: folded.evicted,
-              mend: "the oldest blocks left the window by size — everything stays addressable in the record; to choose what history you keep, emit a continuity summary, store it under prefix/memory/*, then set window/after to that store ack",
+              mend: "the oldest blocks left the window by size — everything stays addressable in the record; to choose what history you keep, emit a continuity summary, store it under a key of yours, declare it in `context`, then set window/after to that store ack",
             },
           },
         ]
@@ -208,7 +208,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // declaration never projects on a machine without the capability;
   // the notice teaches instead of a dead tool. §13.1: composition
   // holds the bytes, so the one reader answers truthfully here.
-  const notices: Fault[] = [...projection.notices, ...prefix.notices, ...evictionNotices]
+  const notices: Fault[] = [...projection.notices, ...band.notices, ...evictionNotices]
   const projectedTools: typeof projection.tools[number][] = []
   for (const t of projection.tools) {
     if (t.entry.kind === "user" && !computerGranted) {
@@ -250,10 +250,10 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   }
 
   // §10.9: the STORE region — every standing free key with its
-  // nature, canonical order: the head's own memory index, stated
+  // glimpse, canonical order: the head's own memory index, stated
   // where the model looks so no call is ever burned re-discovering
   // what it already holds. The entry's block id rides beside the
-  // nature — it is the linkable name a later value parameter speaks.
+  // glimpse — it is the linkable name a later value parameter speaks.
   // §10.5: the listing prices line by line in canonical order; a dry
   // pool elides the TAIL with a stated count, never a silently
   // shorter index.
@@ -261,7 +261,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     .filter((entry) => classifyKey(entry.key).kind === "free")
     .map((entry) => ({
       key: entry.key as string,
-      nature: natureOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
+      glimpse: glimpseOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
     }))
   let storeListing = listing
   if (textPool !== undefined) {
@@ -315,21 +315,21 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   notices.push(...media.notices())
 
   // §10.9: the head's own LIVE spawned heads — every open head whose
-  // standing prefix/head note names this one as spawner (§13.3), the
-  // same invisible-state law as PROCESSES: a live spawner hand-kept a
+  // standing `head` note names this one as caller (§13.3), the
+  // same invisible-state law as PROCESSES: a live caller hand-kept a
   // store ledger of the four research lines it had launched because
   // nothing stated them. Derived from the snapshot alone (§8.4): the
   // note IS the link (§6.7), so a cleared note unlinks and a closed
   // head leaves the region by construction — nothing stored, nothing
-  // to clean. A callee's law note names no spawner, so a driven
+  // to clean. A callee's law note names no caller, so a driven
   // callee never appears on anyone's region.
   // §7.5 THE ASKED ANSWER RETURNS: the debt is the Step's to settle
   // mechanically at rest — composition only carries the derivation.
   const owed = unansweredSendersOf(reader, windowBlocks, state.name as string)
   const spawned = snapshot.headsInNameOrder().flatMap((h: HeadState) => {
     if (h.status !== "open" || h.name === state.name) return []
-    const note = spawnNoteAt((id) => snapshot.block(id), h.tip)
-    return note !== undefined && note.spawner === state.name ? [{ head: h.name as string, daemon: note.daemon }] : []
+    const note = headNoteAt((id) => snapshot.block(id), h.tip)
+    return note !== undefined && note.caller === state.name ? [{ head: h.name as string, wait: note.wait }] : []
   })
 
   // §11.16 at the provider door: the whole composed context — pure
@@ -341,7 +341,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   const context = redactJson(
     parts.redact,
     composeContext({
-      prefix: prefix.entries,
+      band: band.entries,
       store: storeListing,
       // §10.9: the head's own LIVE processes — invisible state stated
       // where the model looks, like STORE.
@@ -351,7 +351,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
       window,
       brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results", {
         clock: parts.clock?.(),
-        bench: parts.bench,
+        workspace: parts.workspace,
         live: parts.liveModel,
         meter: parts.meter?.reading(),
         // §10.14: the gauge is the fold's own size under the same

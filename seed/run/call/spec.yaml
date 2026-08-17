@@ -1,0 +1,10 @@
+# The voice line's spec — a stored POST /run body (RunInput, §19.5).
+# One declaration entry: the line's standing instruction alone, so a
+# three-tool voice head carries no workspace manuals it cannot act on.
+context:
+  - run/call/prompt
+input: ""
+wait: true
+store:
+  - key: table/held
+    value: [sys_send, sys_close, recall]

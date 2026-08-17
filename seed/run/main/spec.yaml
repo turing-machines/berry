@@ -1,0 +1,10 @@
+# The root head's spec — the §19.1 reset vector: the same RunInput
+# shape every head is assembled from (run/call/spec is its twin).
+# `context` is the head's WHOLE standing declaration, in order — the
+# last entry stands closest to the conversation.
+context:
+  - prompts/machine
+  - prompts/skills
+  - prompts/identity
+input: ""
+wait: true

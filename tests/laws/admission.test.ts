@@ -216,8 +216,8 @@ test("§14.1 execution dereferences the descriptor; transfer moves it — the ve
   const descriptorId = stored.targets["block"] as BlockId
   const bodyId = decodeToolDescriptor((stored.minted ?? []).find((b) => b.id === descriptorId) as Block).body
   // execution goes THROUGH the vector: run/spawn pin the implementation
-  const run = admitted(admitSystoolCall(view, sys("sys_run"), { value: "tools/agent", name: "worker" }))
-  assert.equal(run.targets !== null ? run.targets["block"] : undefined, bodyId)
+  const run = admitted(admitSystoolCall(view, sys("sys_run"), { context: ["tools/agent"], name: "worker" }))
+  assert.equal(run.targets !== null ? run.targets["context0"] : undefined, bodyId)
   const spawn = admitted(admitSystoolCall(view, sys("sys_spawn"), { value: descriptorId }))
   assert.equal(spawn.targets !== null ? spawn.targets["block"] : undefined, bodyId)
   // transfer moves the vector itself: the descriptor's closure is the tool
@@ -243,7 +243,7 @@ test("§14.1 descriptors do not chain: the door dereferences a body naming anoth
   // an imported chain — a descriptor whose body IS a descriptor — refuses at execution
   const chained = msg({ role: "assistant", parts: [{ kind: "json", value: { description: "x", body: aDescriptor as string } }] }, [aDescriptor])
   view.addBlock(chained)
-  const refusal = refused(admitSystoolCall(view, sys("sys_run"), { value: chained.id, name: "w" }))
+  const refusal = refused(admitSystoolCall(view, sys("sys_run"), { context: [chained.id], name: "w" }))
   assert.equal(refusal.fault.code, "descriptor_chained")
   assert.ok(JSON.stringify(refusal.fault.detail).includes("do not chain"))
   // ...and at the ADOPTION door too — a chained descriptor is
@@ -290,22 +290,26 @@ test("§8.4 a free key never reinterprets: JSON text stays a text literal, an ob
   assert.ok(jsonMessage.role === "assistant" && jsonMessage.parts[0]?.kind === "json")
 })
 
-test("§9.2 a boolean on a prefix key refuses at the write — there is no prefix dial; content and the clear stand", () => {
-  const { view } = rig()
-  const dial = refused(admitSystoolCall(view, sys("sys_store"), { key: "prefix/task", value: true }))
-  assert.equal(dial.fault.code, "prefix_store_invalid")
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "prefix/task", value: "standing text" }))
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "prefix/task", value: null }))
+test("§9.2 a boolean on the context key refuses at the write — there is no band dial; a list, a single ref and the clear stand", () => {
+  const { root, view } = rig()
+  const dial = refused(admitSystoolCall(view, sys("sys_store"), { key: "context", value: true }))
+  assert.equal(dial.fault.code, "context_store_invalid")
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: [root.id, "a literal standing rule"] }))
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: root.id }))
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: null }))
 })
 
-test("§8.3/§11.16 prefix/secret is a refused false vault; only a legacy clear is admitted", () => {
-  const { view } = rig()
-  for (const value of ["ghp_1234567890abcdefghijklmnopqrstuvwxyz", "", { token: "hidden" }] as const) {
-    const denied = refused(admitSystoolCall(view, sys("sys_store"), { key: "prefix/secret/github", value }))
-    assert.equal(denied.fault.code, "secret_store_forbidden")
-    assert.ok(JSON.stringify(denied.fault.detail).includes("rotate"))
-  }
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "prefix/secret/github", value: null }))
+test("§9.2 a context declaration naming a call or result block refuses at the write — a band no projection could read is a brick", () => {
+  const { root, view } = rig()
+  const call = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "tool_call", tool: "sys_load", input: {}, targets: { block: root.id } },
+    provenance: { kind: "model", data: null },
+    parents: [root.id],
+  })
+  view.addBlock(call)
+  const denied = refused(admitSystoolCall(view, sys("sys_store"), { key: "context", value: [call.id] }))
+  assert.equal(denied.fault.code, "context_entry_invalid")
 })
 
 test("§8.3 the clear: value null yields empty targets; a missing value refuses", () => {

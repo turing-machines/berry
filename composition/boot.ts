@@ -1,103 +1,119 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
-import type { BlockId } from "../core/codec.ts"
+import type { BlockId, Bytes } from "../core/codec.ts"
 import { fault } from "../core/fault.ts"
 import type { Block } from "../core/block.ts"
-import { Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
+import { MACHINE_KIND } from "../core/block.ts"
 import type { StoreKey } from "../core/names.ts"
-import { ROOT_HEAD } from "../core/names.ts"
+import { ROOT_HEAD, storeKeyFrom } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { BlockReader, StoreRecord } from "../core/store.ts"
-import { foldStoreView, PREFIX_NAMESPACE, readSettledStore, TOOLS_NAMESPACE, toolStoreKey, WINDOW_AFTER_KEY } from "../core/store.ts"
+import type { BlockReader, StoreEntry, StoreRecord, StoreView } from "../core/store.ts"
+import { CONTEXT_KEY, foldStoreView, readSettledStore, readStoredJson, WINDOW_AFTER_KEY } from "../core/store.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
+import { decodeBundle, rootsOf } from "../core/bundle.ts"
+import { closureOf } from "../core/graph.ts"
 import type { RecordStore } from "../ports/record-store.ts"
+import type { BlobStore } from "../ports/blob-store.ts"
 import { Head } from "../machine/head.ts"
-import { machineStorePair } from "../machine/systools.ts"
-import { admitStoreWrite } from "../machine/admission.ts"
+import { contextDeclaration, machineStorePair } from "../machine/systools.ts"
+import { readValueOperand } from "../machine/admission.ts"
 import { StepView } from "../machine/step-view.ts"
-import type { SeedImage } from "./seed.ts"
+import { SEED_BOUNDARY_OP, SEED_ENTRY_OP } from "./bake.ts"
 
-const SEED_CONTENT_OP = "seed.content"
-const SEED_ENTRY_OP = "seed.entry"
-const SEED_BOUNDARY_OP = "seed.boundary"
-const LEGACY_SEED_OP = "seed"
-const LEGACY_PROMPTS_NAMESPACE = "prompts/"
-const seedProvenance = machineProvenance(SEED_CONTENT_OP)
+/** §19.1: BOOT IS A RUN — the reset vector is the root head's own run
+ * spec, the SAME RunInput vocabulary every head is assembled from,
+ * addressed by the one reset name composition already owns. */
+const RESET_SPEC_KEY: StoreKey = storeKeyFrom(`run/${ROOT_HEAD}/spec`)
 
-const seedContent = (value: JsonValue): Block =>
-  BlockClass.create({
-    type: MESSAGE_TYPE,
-    payload: {
-      role: "system",
-      parts: [typeof value === "string" ? { kind: "text", text: value } : { kind: "json", value }],
-    },
-    provenance: seedProvenance,
-    parents: [],
-  })
+/** The bundle decoded once: the genesis tip and the wiring — the §8.4
+ * fold over the bundle's own chain, `window/after` excluded (the
+ * boundary is genesis's alone, §19.2), in canonical key order. */
+type SeedBundle = Readonly<{
+  read: BlockReader
+  tip: BlockId
+  fold: StoreView
+  entries: readonly (readonly [StoreKey, StoreEntry])[]
+  blobs: readonly Readonly<{ bytes: Bytes }>[]
+  blocks: readonly Block[]
+}>
 
-/** One admitted seed entry: the content block, the door's minted blocks
- * (a tool's canonical descriptor), the resolved entry block and the
- * taught call input — `value` links by digest or carries the descriptor
- * whose `body` does (§8.2). */
-type SeedEntry = Readonly<{ key: StoreKey; input: JsonValue; blocks: readonly Block[]; block: BlockId }>
-
-/**
- * Every seed entry passes THE ONE WRITE DOOR (§19.5) — `admitStoreWrite`
- * with machine provenance over a view holding the content block — so the
- * seed door and the store door cannot drift: the same canonicalization,
- * the same refusals, and a defective seed descriptor refuses at boot,
- * never booting an invisible tool. Content addressing makes "unchanged"
- * a block-id equality. Systools never appear here — hardware projects by
- * default (§14.3), so the seed carries only user content.
- */
-const seedEntries = (seed: SeedImage, at: RecordSnapshot): readonly SeedEntry[] => {
-  const view = new StepView(at)
-  const entries: SeedEntry[] = []
-  const admit = (key: StoreKey, value: JsonValue, content: Block): SeedEntry => {
-    view.addBlock(content)
-    const write = admitStoreWrite(view, key, value, { provenance: seedProvenance })
-    if (write.block === null) throw fault("seed_entry_invalid", { key }) // a seed entry is never a clear
-    return { key, input: value, blocks: [content, ...write.minted], block: write.block }
+const readSeedBundle = (bytes: Bytes): SeedBundle => {
+  const decoded = decodeBundle(bytes)
+  const byId = new Map<BlockId, Block>(decoded.blocks.map((block) => [block.id, block]))
+  const read: BlockReader = (id) => byId.get(id)
+  const tips = rootsOf(decoded.blocks)
+  const tip = tips[0]
+  if (tips.length !== 1 || tip === undefined) {
+    throw fault("seed_bundle_invalid", { expected: "one genesis tip", observed: tips.length })
   }
-  // §19.5: the image declares arbitrary bindings. The loader's source
-  // path is gone here; only key, typed content and canonical block remain.
-  for (const binding of seed.entries) {
-    const content = seedContent(binding.value)
-    entries.push(admit(binding.key, content.id as string, content))
+  const fold = foldStoreView(read, tip)
+  const entries = [...fold.entries()]
+    .filter(([key]) => key !== WINDOW_AFTER_KEY)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  if (entries.length === 0) {
+    throw fault("seed_bundle_invalid", { expected: "at least one wired entry", observed: "an empty store fold" })
   }
-  for (const tool of seed.tools) {
-    const content = seedContent(tool.main)
-    const descriptor = tool.descriptor
-    const value: JsonValue = isJsonObject(descriptor) ? { ...descriptor, body: content.id as string } : descriptor
-    entries.push(admit(toolStoreKey(tool.name), value, content))
-  }
-  return entries
+  return { read, tip, fold, entries, blobs: decoded.blobs, blocks: decoded.blocks }
 }
 
-const storeEntry = (tip: BlockId, entry: SeedEntry): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
-  const pair = machineStorePair(
-    tip,
-    SEED_ENTRY_OP,
-    { key: entry.key, value: entry.input },
-    { block: entry.block },
-    { key: entry.key, block: entry.block },
-  )
-  return { blocks: [...entry.blocks, pair.call, pair.result], tip: pair.tip }
+/** The taught call input of an entry's own pair, reused verbatim for
+ * the fresh reconciliation pair — the bundle already speaks the §8.2
+ * spelling, and a second spelling here would be a second door. */
+const inputOf = (read: BlockReader, key: StoreKey, entry: StoreEntry): JsonValue => {
+  const result = read(entry.result)
+  const message = result === undefined ? undefined : decodeMessage(result.payload)
+  if (message !== undefined && message.role === "tool_result") {
+    const call = read(message.call)
+    const callMessage = call === undefined ? undefined : decodeMessage(call.payload)
+    if (callMessage !== undefined && callMessage.role === "tool_call") return callMessage.input
+  }
+  throw fault("seed_bundle_invalid", { key, expected: "a settled store pair behind every wired entry" })
 }
 
-const seedOwned = (call: Block | undefined, key: StoreKey): boolean => {
-  if (call?.provenance.kind !== MACHINE_KIND || !isJsonObject(call.provenance.data)) return false
-  const op = call.provenance.data["op"]
-  if (op === SEED_ENTRY_OP) return true
-  // Upgrade bridge for images booted before the manifest existed. The
-  // old op also stamped genesis's boundary, so only the old derived
-  // namespaces can safely identify its entries.
-  const spelled = key as string
-  return (
-    op === LEGACY_SEED_OP &&
-    (spelled.startsWith(PREFIX_NAMESPACE) || spelled.startsWith(TOOLS_NAMESPACE) || spelled.startsWith(LEGACY_PROMPTS_NAMESPACE))
-  )
+/** §19.1 the reset derived from the bundle: the root head's band,
+ * assembled by the SAME minter every spawn uses (§13.3) from the same
+ * spec shape — the spec's ordered `context` references, each
+ * resolved through the one §8.2 reader over the bundle's own fold. No
+ * spawn note: the root is nobody's spawn (§6.7). Boot reads the spec
+ * NARROWLY — `context` only: the root's lifecycle is
+ * §19.1's law, and `input`/`config`/`store` stay the run door's. A
+ * seed without the spec boots a bare promptless daemon — lawful; a
+ * malformed spec refuses HERE, before any machine serves. */
+const resetOf = (bundle: SeedBundle): Readonly<{ declaration: Block; minted: readonly Block[] }> | undefined => {
+  const spec = bundle.fold.get(RESET_SPEC_KEY)
+  if (spec === undefined) return undefined
+  const block = bundle.read(spec.block)
+  const stated = block === undefined ? undefined : readStoredJson(block)
+  if (!isJsonObject(stated)) {
+    throw fault("seed_bundle_invalid", { key: RESET_SPEC_KEY, expected: "a stored RunInput — the head spec shape" })
+  }
+  const declared = stated["context"]
+  if (declared === undefined) return undefined // no declaration — a bare head, lawful
+  if (!Array.isArray(declared) || declared.length === 0) {
+    throw fault("seed_bundle_invalid", { key: RESET_SPEC_KEY, expected: "`context`: a non-empty ordered array of references" })
+  }
+  const snapshot: RecordSnapshot = {
+    block: (id) => bundle.read(id),
+    blockIds: () => [],
+    head: () => undefined,
+    headsInNameOrder: () => [],
+  }
+  const view = new StepView(snapshot, bundle.fold)
+  const minted: Block[] = []
+  const pins: BlockId[] = []
+  for (const [at, element] of declared.entries()) {
+    const ref = readValueOperand(view, element as JsonValue, `$.context[${at}]`)
+    minted.push(...ref.minted)
+    pins.push(ref.block)
+  }
+  return { declaration: contextDeclaration(pins), minted }
 }
+
+/** §19.4: ownership is provenance — exactly the seed's own entry op.
+ * A store from an earlier op era reads as relinquished whole; its
+ * clean road is a fresh line, never an archaeology bridge. */
+const seedOwned = (call: Block | undefined): boolean =>
+  call?.provenance.kind === MACHINE_KIND && isJsonObject(call.provenance.data) && call.provenance.data["op"] === SEED_ENTRY_OP
 
 /** The latest settled record for one key, with its call's provenance
  * kind — walked with the same one reader the fold consumes (§8.4). */
@@ -114,7 +130,7 @@ const latestEntryFor = (
     if (record !== undefined && record.key === key) {
       const message = decodeMessage(block.payload)
       const call = message.role === "tool_result" ? reader(message.call) : undefined
-      return { record, seedOwned: seedOwned(call, key) }
+      return { record, seedOwned: seedOwned(call) }
     }
     cursor = block.parents[0]
   }
@@ -122,81 +138,116 @@ const latestEntryFor = (
 }
 
 /**
- * Boot and seed reconciliation (§19.1-5). A store with no local Heads
- * boots one root Head from the image-declared reset content —
- * imported blocks alone never suppress boot, and reopening a store with
- * local Heads continues them and never replays boot. Boot stores through
- * ordinary sys_store call/result pairs with machine provenance under the
- * same table and contracts — no privileged format. On reopening,
- * composition adds a missing seed entry or replaces one whose latest
- * valid store call is still image-authored; any later writer or clear
+ * Boot and seed reconciliation (§19.1-5). Boot consumes ONLY the §5.6
+ * byte form — the baked bundle — and returns its tip, the seed's
+ * content-addressed version. BOOT IS A RUN: every head, the root
+ * included, is assembled from ONE spec shape (the run door's own
+ * RunInput) by ONE band machinery — a store with no local Heads lands
+ * the ground, mints the root's `context` declaration from
+ * `run/main/spec` (the same §13.3 minter every spawn rides), closes
+ * `window/after` past the setup, and opens the head; without a reset
+ * spec the head opens bare at the bundle tip. Imported blocks alone
+ * never suppress boot, and reopening a store with local Heads
+ * continues them and never replays boot. On reopening, composition
+ * adds a missing seed entry or replaces one whose latest valid store
+ * call is still seed-authored — the derived `context` declaration
+ * reconciles the same way — carried as the entry's own closure plus a
+ * fresh machine pair on the live line; any later writer or clear
  * relinquishes ownership and is never silently reinstalled.
  */
-export const boot = async (records: RecordStore, seed: SeedImage): Promise<void> => {
+export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes): Promise<BlockId> => {
+  const bundle = readSeedBundle(bytes)
+  const reset = resetOf(bundle)
   const at = await records.snapshot()
-  const anyHead = at.headsInNameOrder().length > 0
 
-  if (!anyHead) {
-    const entries = seedEntries(seed, at)
-    const genesis = entries.find((entry) => entry.key === seed.root)
-    if (genesis === undefined) throw fault("seed_image_invalid", { root: seed.root, expected: "an admitted image entry" })
-    const blocks: Block[] = []
-    let tip: BlockId = genesis.block
-    // The reset block must exist before any other entry can parent its
-    // first call. Root first, then the remaining canonical image order.
-    const ordered = [genesis, ...entries.filter((entry) => entry !== genesis)]
-    for (const entry of ordered) {
-      const bound = storeEntry(tip, entry)
-      blocks.push(...bound.blocks)
-      tip = bound.tip
+  if (at.headsInNameOrder().length === 0) {
+    // §5.9: blob bytes durable before the commit that references them.
+    for (const blob of bundle.blobs) await blobs.put(blob.bytes)
+    if (reset === undefined) {
+      await records.commit({ blocks: bundle.blocks, headChanges: [Head.create(ROOT_HEAD, bundle.tip, [])] })
+      return bundle.tip
     }
-    // §9.4/§13.3: genesis ends by establishing the Window boundary past
-    // the whole setup — the same gesture branch setup performs — so
-    // boot plumbing never enters a composed window: the seed speaks
-    // through Prefix and the tool table, never as replayed messages.
-    const boundary = machineStorePair(
-      tip,
-      SEED_BOUNDARY_OP,
-      { key: WINDOW_AFTER_KEY, value: tip },
-      { block: tip },
-      { key: WINDOW_AFTER_KEY, block: tip },
+    const context = machineStorePair(
+      bundle.tip,
+      SEED_ENTRY_OP,
+      { key: CONTEXT_KEY, value: reset.declaration.id },
+      { block: reset.declaration.id },
+      { key: CONTEXT_KEY, block: reset.declaration.id },
     )
-    blocks.push(boundary.call, boundary.result)
-    await records.commit({ blocks, headChanges: [Head.create(ROOT_HEAD, boundary.tip, [])] })
-    return
+    // §19.2: genesis ends by establishing the boundary past the whole
+    // setup — the same gesture every branch setup performs.
+    const boundary = machineStorePair(
+      context.tip,
+      SEED_BOUNDARY_OP,
+      { key: WINDOW_AFTER_KEY, value: context.tip },
+      { block: context.tip },
+      { key: WINDOW_AFTER_KEY, block: context.tip },
+    )
+    await records.commit({
+      blocks: [...bundle.blocks, ...reset.minted, reset.declaration, context.call, context.result, boundary.call, boundary.result],
+      headChanges: [Head.create(ROOT_HEAD, boundary.tip, [])],
+    })
+    return bundle.tip
   }
 
   const state = at.head(ROOT_HEAD)
-  if (state === undefined || state.status !== "open") return
+  if (state === undefined || state.status !== "open") return bundle.tip
   const reader: BlockReader = (id) => at.block(id)
   const blocks: Block[] = []
+  const carried = new Set<string>()
   let tip = state.tip
-  const entries = seedEntries(seed, at)
-  for (const entry of entries) {
-    const latest = latestEntryFor(reader, state.tip, entry.key)
-    if (latest !== undefined && !latest.seedOwned) continue // relinquished (§19.4)
-    if (latest !== undefined && latest.record.block === entry.block) continue // §5.3: unchanged is a hash equality
-    const bound = storeEntry(tip, entry)
-    blocks.push(...bound.blocks)
-    tip = bound.tip
+  const place = (key: StoreKey, block: BlockId, input: JsonValue, fresh: readonly Block[]): void => {
+    const latest = latestEntryFor(reader, state.tip, key)
+    if (latest !== undefined && !latest.seedOwned) return // relinquished (§19.4)
+    if (latest !== undefined && latest.record.block === block) return // §5.3: unchanged is a hash equality
+    for (const one of fresh) {
+      if (at.block(one.id) === undefined && !carried.has(one.id)) {
+        carried.add(one.id)
+        blocks.push(one)
+      }
+    }
+    const pair = machineStorePair(tip, SEED_ENTRY_OP, input, { block }, { key, block })
+    blocks.push(pair.call, pair.result)
+    tip = pair.tip
   }
-  // §19.5 THE SEED'S OTHER HALF: any entry the image authored and no
-  // longer carries is the image's to TAKE DOWN — a deleted seed tool
+  for (const [key, entry] of bundle.entries) {
+    // The entry travels as its closure (§5.6) — the store's idempotent
+    // admission makes the already-present prefix a no-op.
+    place(key, entry.block, inputOf(bundle.read, key, entry), closureOf(bundle.read, [entry.block]))
+  }
+  // §19.1: the reset's derived declaration reconciles as an ordinary
+  // seed entry — a changed spec or prompt re-declares the root's band;
+  // a model's own re-declaration relinquished the key and stands.
+  if (reset !== undefined) {
+    place(CONTEXT_KEY, reset.declaration.id, { key: CONTEXT_KEY, value: reset.declaration.id }, [
+      ...reset.minted,
+      reset.declaration,
+    ])
+  }
+  // §19.5 THE SEED'S OTHER HALF: any entry the seed authored and no
+  // longer carries is the seed's to TAKE DOWN — a deleted seed tool
   // once stood on live lines as a standing trap (spawnable, its road
-  // already refused at the machine). Image-authored entries alone
+  // already refused at the machine). Seed-authored entries alone
   // clear; a later change relinquished ownership (§19.4) and
   // stands. The graph keeps every block — clearing drops the standing
   // face, never history.
-  const seeded = new Set<string>(entries.map((entry) => entry.key as string))
+  const seeded = new Set<string>(bundle.entries.map(([key]) => key as string))
+  if (reset !== undefined) seeded.add(CONTEXT_KEY as string)
   for (const [key] of foldStoreView(reader, state.tip)) {
-    const spelled = key as string
-    if (seeded.has(spelled)) continue
+    if (seeded.has(key as string)) continue
+    // §5.6's own words: `window/after` never enters — a position on a
+    // trajectory is not wiring, and the boundary is never the seed's
+    // to take down (a swept boundary once re-exposed genesis plumbing
+    // to the window).
+    if (key === WINDOW_AFTER_KEY) continue
     const latest = latestEntryFor(reader, state.tip, key)
     if (latest === undefined || !latest.seedOwned) continue
     const pair = machineStorePair(tip, SEED_ENTRY_OP, { key, value: null }, {}, { key, block: null })
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
-  if (blocks.length === 0) return
+  if (blocks.length === 0) return bundle.tip
+  for (const blob of bundle.blobs) await blobs.put(blob.bytes) // §5.9, idempotent
   await records.commit({ blocks, headChanges: [new Head(state).advance(tip, 0)] })
+  return bundle.tip
 }

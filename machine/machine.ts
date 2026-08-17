@@ -300,7 +300,7 @@ export class Machine {
   }
 
   /** Resolves when every loop has gone quiet. */
-  async quiesce(): Promise<void> {
+  async idle(): Promise<void> {
     while (this.running.size > 0) {
       await Promise.all([...this.running.values()])
     }
@@ -316,7 +316,7 @@ export class Machine {
   async stop(): Promise<void> {
     this.stopping = true
     for (const controller of this.signals.values()) controller.abort()
-    await this.quiesce()
+    await this.idle()
   }
 
   private async headState(name: HeadName): Promise<HeadState | undefined> {
@@ -439,7 +439,7 @@ export class Machine {
           continue
         }
         this.observation.fault(head, outcome.fault) // §16.4: before the idle notification
-        if ((await this.climb(head, "empty", outcome.fault, fingerprint, controller.signal)) === "rests") return // §10.12 quiescent pass
+        if ((await this.climb(head, "empty", outcome.fault, fingerprint, controller.signal)) === "rests") return // §10.12 idlent pass
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
@@ -556,7 +556,7 @@ export class Machine {
 
   /** §7.2's run gesture from a door — deterministic, the same branch
    * machinery the model's sys_run rides, no pass spent. */
-  async ingressRun(spawner: HeadName, body: JsonValue): Promise<RunIngress> {
+  async ingressRun(caller: HeadName, body: JsonValue): Promise<RunIngress> {
     const born = await ingressRun(
       {
         ...this.ingressDeps(),
@@ -564,7 +564,7 @@ export class Machine {
         wake: (head) => this.wake(head),
         liveCapable: async (model) => (await this.parts.model.card?.(model))?.live === true,
       },
-      spawner,
+      caller,
       body,
     )
     // THE LINE WAITS (docs/LIVE.md): an empty opening birthed an
@@ -645,7 +645,7 @@ export class Machine {
   }
 
   /** §6.7's one close mechanism from a door — deterministic, no pass;
-   * the closure delivers to the spawner and the closed head's own
+   * the closure delivers to the caller and the closed head's own
    * wake lets its plumbing sever. */
   ingressClose(head: HeadName): Promise<CloseIngress> {
     return ingressClose({ records: this.ingressRecords, wake: (woken) => this.wake(woken) }, head)

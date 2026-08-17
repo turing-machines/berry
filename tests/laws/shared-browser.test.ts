@@ -587,7 +587,7 @@ test("teaching placement: agnostic mechanisms in the gateway declaration, the ca
   assert.doesNotMatch(client.description, /\{cdpEndpoint\}|--shared-browser/)
   // The services text teaches shapes and machine plumbing only — no
   // protocol product, no application recipe, no concrete counterpart.
-  const services = await readFile(new URL("../../seed/content/services.md", import.meta.url).pathname, "utf8")
+  const services = await readFile(new URL("../../seed/skills/services/SKILL.md", import.meta.url).pathname, "utf8")
   assert.doesNotMatch(services, /[Pp]laywright|Chromium|MCP|cdp|mcp_gateway|mcp_client|shared_browser/)
 })
 
@@ -725,7 +725,7 @@ test("§12 a cast-only adapter handed an attach provision dies NOW teaching the 
   try {
     const death = await spawnExpectingDeath(dir, "http://127.0.0.1:1", { BERRY_VIEW_WIRE: "ws://127.0.0.1:9/wire" })
     assert.equal(death.code, 2)
-    assert.ok(death.stderr.includes("cast-only"), "the refusal names the adapter's nature")
+    assert.ok(death.stderr.includes("cast-only"), "the refusal names the adapter's glimpse")
     assert.ok(death.stderr.includes("mcp_gateway"), "the refusal carries the attach recipe")
     assert.ok(!death.stdout.includes('"view"'), "no view is declared on a road that cannot serve")
   } finally {

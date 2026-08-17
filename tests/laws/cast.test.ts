@@ -368,7 +368,7 @@ test("§12.10 a stalled consumer skips events — the transport writes nothing w
   sink("frame", { seq: 1 })
   assert.equal(written.filter((chunk) => chunk.includes("event: frame")).length, 1)
   // The socket stops draining: further events are DROPPED, never queued
-  // — droppable-by-nature streams stay latest-wins at the transport too.
+  // — droppable-by-glimpse streams stay latest-wins at the transport too.
   res.writableNeedDrain = true
   sink("frame", { seq: 2 })
   sink("frame", { seq: 3 })

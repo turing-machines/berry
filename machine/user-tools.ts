@@ -9,11 +9,11 @@ import type { HeadName, ToolName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder, PREFIX_HEAD_KEY } from "../core/store.ts"
+import { classifyKey, inCanonicalKeyOrder, HEAD_NOTE_KEY } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
-import { branchTail, machineStorePair, mirrorToolKeys } from "./systools.ts"
+import { contextDeclaration, branchTail, machineStorePair, mirrorToolKeys } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
 import { NO_CARRIER } from "../ports/model.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
@@ -61,7 +61,7 @@ export type UserToolOutcome =
  * the setup — the implementation is the callee's complete standing
  * prompt, while non-Prefix state and other tools remain for intentional
  * nested calls. The first settled pass producing an `assistant` block
- * with no new calls completes the invocation; a quiescent pass without
+ * with no new calls completes the invocation; a idlent pass without
  * one is a fault (§10.12). The callee closes atomically with the
  * caller's terminal result (§14.12).
  */
@@ -113,7 +113,7 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
       return { ok: false, fault: outcome.fault, close: await closeChange(deps.records, name) }
     }
     if (outcome.kind === "empty") {
-      return { ok: false, fault: { code: "callee_quiescent", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
+      return { ok: false, fault: { code: "callee_idlent", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
     }
     if (outcome.calls > 0) continue // its own results return; the callee keeps stepping
     // §10.12/§16.3: a settled call-free pass IS the completing assistant
@@ -168,16 +168,12 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
     blocks.push(pair.call, pair.result)
     tip = pair.tip
   }
-  // §14.11: clear inherited prefix/* — from the live view at dispatch,
-  // so a prefix stored by an earlier barrier of the same output clears
-  // too — and every mirror tool (§13.3: a branch never inherits a tool
-  // whose implementation is its own entry; the invoked name is the
-  // special case, an alias twin clears with it).
+  // §14.11: every mirror tool clears (§13.3: a branch never inherits a
+  // tool whose implementation is its own entry; the invoked name is
+  // the special case, an alias twin clears with it). The inherited
+  // band needs no clearing at all: the callee's own `context`
+  // declaration below SHADOWS it — the band is a birth statement.
   const callerStore = deps.callerStore()
-  for (const inherited of inCanonicalKeyOrder(callerStore)) {
-    if (classifyKey(inherited.key).kind !== "prefix") continue
-    store({ key: inherited.key, value: null }, {}, { key: inherited.key, block: null })
-  }
   for (const key of mirrorToolKeys(callerStore, deps.read, deps.implementation)) {
     store({ key, value: null }, {}, { key, block: null })
   }
@@ -186,32 +182,36 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
   // callee holding every inherited tool answered its research assignment
   // with a prose plan, and the machine lawfully returned the plan as the
   // whole answer — the law that governed its termination was invisible
-  // to the very head it governed. The note names NO spawner, so the
+  // to the very head it governed. The note names NO caller, so the
   // closure delivers nothing (§6.7): a callee returns by the merge,
   // never twice.
-  const tail = branchTail(tip, deps.implementation, ({ store: storeNote, mint }) => {
-    const note = BlockClass.create({
-      type: MESSAGE_TYPE,
-      payload: {
-        role: "system",
-        parts: [
-          {
-            kind: "json",
-            value: {
-              head: calleeNameFor(deps.call.id) as string,
-              answering: "one tool call from the head that invoked this one",
-              ending:
-                "a pass WITH tool calls continues this head's work; the first message with NO calls is the COMPLETE answer — it settles the caller's call and closes this head. Do the assigned work through tool calls first: a plan alone returns as the whole answer",
-            },
+  const note = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: {
+      role: "system",
+      parts: [
+        {
+          kind: "json",
+          value: {
+            head: calleeNameFor(deps.call.id) as string,
+            answering: "one tool call from the head that invoked this one",
+            ending:
+              "a pass WITH tool calls continues this head's work; the first message with NO calls is the COMPLETE answer — it settles the caller's call and closes this head. Do the assigned work through tool calls first: a plan alone returns as the whole answer",
           },
-        ],
-      },
-      provenance: machineProvenance(BRANCH_OP),
-      parents: [],
-    })
-    mint(note)
-    storeNote({ key: PREFIX_HEAD_KEY, value: note.id }, { block: note.id }, { key: PREFIX_HEAD_KEY, block: note.id })
+        },
+      ],
+    },
+    provenance: machineProvenance(BRANCH_OP),
+    parents: [],
   })
+  const tail = branchTail(
+    tip,
+    contextDeclaration([deps.implementation, note.id]),
+    ({ store: storeNote }) => {
+      storeNote({ key: HEAD_NOTE_KEY, value: note.id }, { block: note.id }, { key: HEAD_NOTE_KEY, block: note.id })
+    },
+    [note],
+  )
   blocks.push(...tail.blocks)
   const input = BlockClass.create({
     type: MESSAGE_TYPE,

@@ -58,7 +58,7 @@ const machineRig = async () => {
   const send = async (text: string) => {
     const answer = await fetch(`${door}/send`, { method: "POST", body: JSON.stringify({ text }) })
     assert.equal(answer.status, 202)
-    await machine.quiesce()
+    await machine.idle()
   }
   return { records, blobs, machine, http, door, send, root }
 }

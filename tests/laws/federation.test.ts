@@ -115,7 +115,7 @@ test("§5.6/§10 the round-trip: a signed closure lands as arrival evidence wear
     // sender's courier prints and the sending model reads
     const landed = receipt["landed"]
     assert.ok(typeof landed === "string")
-    await r.machine.quiesce()
+    await r.machine.idle()
     const at = await r.records.snapshot()
     // the closure landed whole and stays inert content (§5.6)
     assert.ok(at.block(root.id) !== undefined && at.block(body.id) !== undefined)
@@ -195,13 +195,13 @@ test("§5.6/§7.8 replay is a second letter, not new content: a second evidence 
   const r = await receiver([{ key: SENDER.key }])
   try {
     const first = (await (await deliver(r.url, bytes, sealed)).json()) as { landed: string }
-    await r.machine.quiesce()
+    await r.machine.idle()
     const before = new Set((await r.records.snapshot()).blockIds())
     const again = await deliver(r.url, bytes, sealed)
     assert.equal(again.status, 200)
     const second = (await again.json()) as { landed: string }
     assert.notEqual(second.landed, first.landed) // its own evidence — the record keeps both claims
-    await r.machine.quiesce()
+    await r.machine.idle()
     const at = await r.records.snapshot()
     const evidence = at.block(blockIdOf(second.landed))
     assert.ok(evidence !== undefined)

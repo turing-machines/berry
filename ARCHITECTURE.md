@@ -246,7 +246,7 @@ alike.)
    ancestry transitively, so merging a whole line is the special case
    where the letter is its tip (a closure delivery's evidence, §6.7).
    Merging never ends the sending line: a spawned head feeds its
-   spawner with every delivered send and dies only by close (§6.7);
+   caller with every delivered send and dies only by close (§6.7);
    the callee alone couples merge and close as one deliberate act
    (§14.12 — a call returns once).
 
@@ -457,24 +457,24 @@ type HeadState = Readonly<{
    process is asked to stop, only its recorded `exit` proving
    termination (§11.13). Queued inputs stay readable, never processed.
    THE CLOSURE DELIVERS ALONG THE LINK — the exit-signal law: a
-   closing Head whose standing `prefix/head` note names a spawner with
+   closing Head whose standing `head` note names a caller with
    an open Head enqueues one machine-composed evidence block on that
-   spawner — the closed name plus the Head's LAST WORD, its tip as it
+   caller — the closed name plus the Head's LAST WORD, its tip as it
    stood before the closing machinery, pinned and loadable. A delivery
    is machinery, never the word: the pin walks past the closing pass's
    own delivery wraps — a driven worker whose closing pass consumed "close
    now" and emitted only the call once delivered the wrap of that
-   very nudge while its report stood one block behind, and the spawner
+   very nudge while its report stood one block behind, and the caller
    hunted the filesystem for a result the closure held. So a
    spawned computation's death is never silent to its launcher,
    mirroring the delivered process terminal (§11.13). The note IS the
-   link: clearing it is unlink; a note naming no spawner — a peer holds
+   link: clearing it is unlink; a note naming no caller — a peer holds
    none, a callee's §14.11 law note deliberately omits the field —
    delivers nothing, because a callee returns by the §14.11 merge
-   and never twice. THE FORK OF THE CLOSURE: a daemon head — its note
+   and never twice. THE FORK OF THE CLOSURE: a waiting head — its note
    declaring the serving lifecycle (§13.3) — is awaited by NOBODY;
    its close is a fact of the record, never a delivery, and no pass
-   is spent on the spawner to acknowledge a hang-up: the record
+   is spent on the caller to acknowledge a hang-up: the record
    already states the close, and a caller that hung up must not be
    woken to hear it. There is no parent field and no exit value: the
    link is standing data, the return value is the trajectory's own
@@ -540,8 +540,8 @@ interrupt(head: HeadName, cause?: BlockId)
    own — no head asks another what to say; a foreign head's delivery
    wears its source and the head's own words stay bare. THE ASKED
    THE ROLE IS AN ADDRESS: a spawned
-   head may address its spawner as `"spawner"` wherever a head name is
-   expected — the standing `prefix/head` note resolves it at admission,
+   head may address its caller as `"caller"` wherever a head name is
+   expected — the standing `head` note resolves it at admission,
    dispatch and the debt derivation alike, and the ack states the
    resolved name; a head without a note keeps the literal. The word is
    the machine's own vocabulary, and a reader that refused it as an
@@ -680,10 +680,9 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    request; the successful result stores the one canonical `store`
    record; non-success changes no view. `sys_store` reaches no
    secrets, starts no work, schedules nothing — and a stored literal
-   becomes an immutable block, so secrets must not be passed in. The
-   misleading legacy namespace `prefix/secret` and its descendants
-   refuse every non-null write (`secret_store_forbidden`); a null clear
-   remains lawful for retiring an old name, but cannot erase history.
+   becomes an immutable block, so secrets must not be passed in —
+   and clearing a key cannot erase history: a pasted credential is
+   rotated outside the machine, never "deleted".
 4. StoreView is derived, never stored: a pure fold along `parents[0]`
    of successful results whose calls satisfy the exact `sys_store`
    contract. Later results shadow earlier; null removes; merge parents
@@ -698,19 +697,22 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    one block part, the ID preserved and the payload never copied; a
    digest handed to `sys_load` loads that block directly. StoreKey and
    HeadName are not interchangeable names.
-## 9 System keys, Prefix and Window
+## 9 System keys, the Context band and Window
 
-1. Recognized key classes: `prefix/*` (ordered standing system content),
-   `tools/*` (tool declaration — one canonical descriptor block whose
-   `body` names the implementation, §14), `window/after` (exclusive
-   Window boundary — its value must LINK: a literal cannot be a
-   position on a trajectory, refused at the write), `model/config`
-   (the config block, read by the same reader the write door refused
-   with, so model and parameters change atomically), `table/held`
-   (the head's HELD TABLE — a standing JSON array of tool names this
-   head's table holds EXACTLY, §14.3's scalable attenuation form;
-   absent, the granted-minus-hidden default stands whole). Every
-   other key
+1. Recognized key classes: `context` (the head's ONE ordered band
+   declaration — a message block whose ordered parts pin the standing
+   content that projects into its system band; records lie under ANY
+   free key, and the declaration alone decides what stands, in the
+   declaration's own order), `tools/*` (tool declaration — one
+   canonical descriptor block whose `body` names the implementation,
+   §14), `window/after` (exclusive Window boundary — its value must
+   LINK: a literal cannot be a position on a trajectory, refused at
+   the write), `model/config` (the config block, read by the same
+   reader the write door refused with, so model and parameters change
+   atomically), `table/held` (the head's HELD TABLE — a standing JSON
+   array of tool names this head's table holds EXACTLY, §14.3's
+   scalable attenuation form; absent, the granted-minus-hidden
+   default stands whole). Every other key
    is FREE storage — first-class, whatever its suffix: listed with its
    nature and block id in the STORE region of the composed context
    (§10.9), read back with `sys_load`. The head's own memory index is
@@ -721,28 +723,34 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    model looks (the `sys_store` contract) and that teaching DERIVES
    from the one classifier — a hand-restated list once taught four
    classes while the machine recognized five.
-2. Prefix projection accepts addressed `system`, `user` or `assistant`
-   messages — ordered parts as `system` entries — and a blob whose bytes
-   decode as UTF-8 text as one `system` entry; any other blob faults;
-   `tool_call` and `tool_result` never project. The projection is a
-   consequence of the entry, never a rewrite of the source block or
-   its role — one rule that lets generated content or an imported file
-   become standing control text. A stored literal was minted at the
-   door (§8.2) and projects as the content it holds — but a boolean
-   value refuses at the write (`prefix_store_invalid`, and a
-   structurally unprojectable entry faults as `prefix_entry_invalid` —
-   the write door and projection refuse the same class with the same
-   words): there is no prefix dial, and the dial vocabulary aimed at a prefix key once
-   acked ok, projected the literal text "true" over the machine's own
-   instruction file and relinquished its seed ownership (§19.4). Long
+2. Band projection reads the `context` declaration's ordered parts:
+   each block part pins standing content — an addressed `system`,
+   `user` or `assistant` message (ordered parts as `system` entries)
+   or a blob whose bytes decode as UTF-8 text (one `system` entry);
+   each text part is its own `system` entry; any other blob faults;
+   `tool_call` and `tool_result` never project. THE LIST IS THE LAW OF
+   THE BAND: no namespace scan, no ordering by key spelling, no forced
+   tail — an absent declaration is a bare band, never a fault. The
+   write door admits the declaration as an ordered array of
+   references, each read by the one §8.2 reader NOW (a digest or a
+   STANDING key links, any other JSON mints a literal; no late
+   binding), and mints ONE message block whose ordered block parts pin
+   them — the pins its parents, so a closure carries the whole band. A
+   boolean value refuses at the write (`context_store_invalid` — the
+   dial vocabulary aimed at a non-dial key once acked ok, projected
+   the literal text "true" over the machine's own instruction file and
+   relinquished its seed ownership, §19.4), and a structurally
+   unprojectable entry faults as `context_entry_invalid` — the write
+   door and projection refuse the same class with the same words. Long
    on-demand manuals and skills stand under FREE keys such as
-   `skills/*` and enter one pass through `sys_load`; only their small
-   routing rule belongs in Prefix. This is content placement, not a new
-   system key class. An over-window entry is SKIPPED with a stated
-   notice (§10.5) — a size condition with a lawful degrade, never a
-   structural fault: the head keeps its passes to mend its own store.
-3. Prefix and tools order by canonical key byte order; no Map iteration,
-   filesystem order or adapter changes the composed ModelContext.
+   `skills/*` and enter one pass through `sys_load` — declaring one in
+   the band taxes every future request. An over-window entry is
+   SKIPPED with a stated notice (§10.5) — a size condition with a
+   lawful degrade, never a structural fault: the head keeps its passes
+   to mend its own declaration.
+3. Tools and the STORE region order by canonical key byte order; the
+   band orders by its declaration alone. No Map iteration, filesystem
+   order or adapter changes the composed ModelContext.
 4. `window/after` names a block on the first-parent path and
    excludes it with every predecessor. It emits no message. An off-path
    or malformed address is a projection fault, never a guessed boundary.
@@ -892,19 +900,19 @@ are not one shared execution abstraction.
    a projected descriptor looks the same whether or not media rode
    beside it, so an unstated skip is invisible state: a live
    image-only model, handed a pdf, was told nothing and text-mined
-   garbled watermark prose off the bench while pages-as-images stood
+   garbled watermark prose off the workspace while pages-as-images stood
    one program away — visible degradation, never a guess, and never
    a Core branch on model brand or modality. The WHOLE IMAGE pays the WINDOW budget: one pool — the
    effective ceiling minus the composed blocks — is drawn by every
    text unit the request will carry, standing before incidental:
-   prefix entries first (blob text by its decoded chars, a literal by
+   band entries first (blob text by its decoded chars, a literal by
    the same measure that cuts the window), then user tool
    declarations (an over-window descriptor is omitted from projection
    while dispatch keeps the route, §14.4), then the store listing
    (priced line by line in canonical order, a dry pool eliding the
    TAIL with a stated count — never a silently shorter index), then
    the §10.3 live materializations. A unit that does not fit stays
-   the compact descriptor — a standing prefix entry is skipped, never
+   the compact descriptor — a declared band entry is skipped, never
    a composition fault, because a head must keep its passes to mend
    its own store — with a stated notice teaching the mend; the
    kernel's own vectors (systools) and the brief never price, so the
@@ -946,7 +954,7 @@ are not one shared execution abstraction.
    rides deltas — never a second vocabulary, so a poller and a
    subscriber can never hold different machines, and a reader replaces
    instead of merging, so no sign of life can go stale. Settlement
-   clears the register; a governing fault survives quiescence until
+   clears the register; a governing fault survives idleness until
    ingress re-arms the head (§10.13); restart resets it; it never
    replaces tip, queue or status.
 8. A client may ANNOUNCE what it is and can render. A second runtime
@@ -958,10 +966,10 @@ are not one shared execution abstraction.
 9. One composed message order: the identity prefix (§17.8), then Prefix
    entries in canonical key order with the head's OWN `entry` last
    (§9.3/§13.3 — the standing prompt stands closest to the
-   conversation: alphabetical order buried a spawned head's persona
+   conversation: alphabetical order buried a spawned head's standing prompt
    under fifteen thousand inherited characters and the head answered
    as the manual), then the STORE region — every standing free key
-   with its nature, canonical order: the head's own memory index is
+   with its glimpse, canonical order: the head's own memory index is
    invisible state, and invisible state is stated where the model
    looks (§9.1) — then the PROCESSES region — the head's own LIVE
    processes, the same invisible-state law: a live model spawned a
@@ -973,17 +981,17 @@ are not one shared execution abstraction.
    hash tail read as one to a model: a live line spawned the same
    daemon twice, concluded "processes dedup" off the ids alone, and
    left an orphan running — two same-face lines say "two instances"
-   by themselves — then the SPAWNED
+   by themselves — then the RUNS
    region — the head's own LIVE spawned heads: every open head whose
-   standing `prefix/head` note names this one as spawner (§13.3), in
+   standing `head` note names this one as caller (§13.3), in
    canonical name order, each line stating the declared lifecycle,
    derived from the record at composition and never stored — the note IS the link (§6.7), so
    a cleared note unlinks and a closed head leaves the region by
-   construction, exactly as its closure delivers; a live spawner
+   construction, exactly as its closure delivers; a live caller
    hand-kept a store ledger of the four research lines it had
    launched, bookkeeping the machine already held, and a ledger that
    survives compaction while its heads close is a standing lie the
-   derived region cannot tell (a callee's law note names no spawner,
+   derived region cannot tell (a callee's law note names no caller,
    §14.11, so a driven callee stands on nobody's region) — then the
    ANNOUNCEMENTS region (§10.8), then the NOTICES region (§14.5), then
    Window messages oldest to newest ending with the prepared
@@ -1068,7 +1076,7 @@ are not one shared execution abstraction.
     (§10.22).
 12. A pass that produced nothing answers for the question it was asked
     — THE SILENT SETTLEMENT: an empty answer to DELIVERED input is the
-    fault it always was (the delivery never landed; a quiescent pass
+    fault it always was (the delivery never landed; a idlent pass
     without an `assistant` block faults and the ladder climbs), while
     an empty answer to the pass's OWN returning results is the model
     lawfully closing its run, and that silence LANDS as an empty
@@ -1125,11 +1133,11 @@ are not one shared execution abstraction.
     writes into its own words or store, told by the clock line. The
     transient tail is the clock's one lawful seat: a clock in the
     standing prefix would churn the provider-cached prefix on every
-    pass (§10.19), while the tail changes freely. The bench root rides the same
+    pass (§10.19), while the tail changes freely. The workspace root rides the same
     tail: the resolved workspace path the Computer operates in, stated
     where the model composes paths — a live model built a wrapper on a
     GUESSED root and burned three passes hunting the real one; an
-    unwired bench states none. The meter's gauge
+    unwired workspace states none. The meter's gauge
     (§10.20) rides the same tail under the same law — spend and budget
     in the composition's unit, stated where the model looks, because a
     budget enforced without a gauge is a trap; an unwired meter states
@@ -1144,7 +1152,7 @@ are not one shared execution abstraction.
     proactive compaction (§21) is blind without the fill; an
     unbudgeted window states no fill. At the MMI-fixed 70% high-water
     mark the same transient brief names the exact content-owned gesture:
-    emit a continuity summary, store it under `prefix/memory/*`, then
+    emit a continuity summary, store it under a key of yours, re-store `context` with it declared, then
     link `window/after` to that store ack; it performs no mutation and
     keeps on-demand manuals under FREE `skills/*` keys. Every gauge NAMES its measure —
     the budget's `unit` is required, because a bare number invites the
@@ -1304,7 +1312,7 @@ D1. Read doors — §10.6 byte egress and the observation channel:
    `GET /record` serves one Head's VISIBLE trajectory — its
    first-parent history back to the exclusive `window/after` boundary,
    the same §9.4 derivation composition uses, because a spawned head's
-   chain runs through its spawner's whole past by construction (§13.3)
+   chain runs through its caller's whole past by construction (§13.3)
    and a door that walked to the root served main's record as the
    child's own on a live glass — and resolves
    message block references transitively, three levels deep, so a
@@ -1484,14 +1492,14 @@ interface ProcessBridge {
    machine memory, not a peripheral namespace: Computer exposes no
    location reader or writer; files, devices and sockets are program
    business, crossing Berry only as process streams or Machine ingress.
-   The bench is sealed: the adapter writes an empty `package.json` at
+   The workspace is sealed: the adapter writes an empty `package.json` at
    the workspace root and in the program store, only when absent,
    before the first spawn — the host repository's own module
    configuration never reaches a program (a lawful CommonJS server
    died "require is not defined in ES module scope" because Node
    walked up into this repo's `type: module`); under the seal the
    runtime reads the module format from the program's own bytes, and a
-   manifest the bench already holds rules unrevised. The seal covers
+   manifest the workspace already holds rules unrevised. The seal covers
    the environment: the adapter passes every child exactly the
    environment composition composes — the host's environment minus
    every knob composition itself consumes — and holds none of its own,
@@ -1515,22 +1523,22 @@ interface ProcessBridge {
    its children instead of orphaning them as escapees. Every copy runs
    from a SEALED SEAT (`ProgramHome` names it: `.run/` for a spawned
    program, `.programs/` for a tool body — the lifetime semantics
-   differ, the seat law does not): a hidden directory under the bench
+   differ, the seat law does not): a hidden directory under the workspace
    with its own empty manifest, so the machine's execution semantics
-   never depend on a bench file the model owns. The copy is
+   never depend on a workspace file the model owns. The copy is
    extensionless and Node reads its dialect by SCOPE: a live model ran
-   `npm init -y`, npm wrote `"type": "commonjs"` into the bench
+   `npm init -y`, npm wrote `"type": "commonjs"` into the workspace
    manifest, and every ESM daemon the machine spawned died SILENTLY
    with exit 0 — the model confabulated a stdin theory and rebuilt its
    service on escaped nohup orphans. The working directory stays the
-   bench root and package resolution walks up into the bench's own
+   workspace root and package resolution walks up into the workspace's own
    `node_modules`; file-location-derived paths point at the seat, and
    the teaching absorbs that prior at the point of use (address bench
    files cwd-relative — an earlier live static server served 500s
-   from the old copy-store seat on exactly the `__dirname` prior). A bench copy
+   from the old copy-store seat on exactly the `__dirname` prior). A workspace copy
    lives exactly as long as a process runs it: the adapter unlinks it
    on the last close (concurrent spawns of one program share one
-   counted copy; a running process keeps its inode), so the bench
+   counted copy; a running process keeps its inode), so the workspace
    never accumulates dead plumbing. Composition places the workspace
    BESIDE the machine's data directory, never inside it — the record
    store is not one hop from a spawned program's cwd.
@@ -1640,7 +1648,7 @@ interface ProcessBridge {
     with no incoming record and no timer sleeps until the user speaks
     (a live model ended its pass over a pipe its own earlier write had
     poisoned, and the line stood still until the user typed). Nothing is killed and
-    nothing hangs — this is the one mechanism that yields a daemon. An
+    nothing hangs — this is the one mechanism that yields a waiting head. An
     interrupt requested before the budget keeps its meaning and the call
     settles from its true recorded end. And the mirror fact at the
     BOUNDED end: a shell that exits leaving its own process group alive
@@ -2024,7 +2032,7 @@ tool_call, tool_result, custom block     -> not directly executable
 2. A message program is one text part beginning `#!`, or one
    Markdown-fenced code block whose body begins `#!` with prose allowed
    around the single fence — the STRICT reader, serving routing and
-   natures: a prose entry stays a prompt, never coerced into a command.
+   glimpses: a prose entry stays a prompt, never coerced into a command.
    At the SPAWN seat the gesture itself declares EXECUTE — there is no
    Model route to protect — so ONE line that is no `#!` text IS a
    command: a simple command projects as `#!/bin/sh` +
@@ -2034,7 +2042,7 @@ tool_call, tool_result, custom block     -> not directly executable
    replace the shell at the first simple command and murder the rest
    of the line (a live ticker `sleep 180 && echo "INSTALL_TICK"`
    became bare sleep and exited wordless). The shell resolves what the
-   line names on the bench at run time (cwd is the workspace; the
+   line names on the workspace at run time (cwd is the workspace; the
    machine still resolves no paths, §14.13). A live model spawned
    `node …/cli.js --port 8765`, was refused by a mend DICTATING the
    exec wrapper, and burned passes writing throwaway wrapper scripts —
@@ -2048,10 +2056,10 @@ tool_call, tool_result, custom block     -> not directly executable
    inherits the StoreView through the first-parent chain — AS IT
    STANDS AT DISPATCH: the branch bases on the call block, and a
    barrier earlier in the same output has its result only on the
-   spawner's continuation, invisible to the child's fold, so the
+   caller's continuation, invisible to the child's fold, so the
    taught sandwich (store → run → restore) once delivered nothing — a
    live dial's `model/config` never reached the call head and the
-   callee stepped on the spawner's model. The entries differing
+   callee stepped on the caller's model. The entries differing
    between the live dispatch view and the child's inherited fold
    re-store on the child's own segment, gated on the difference
    itself (self-verifying: an entry the child's fold already speaks
@@ -2061,9 +2069,18 @@ tool_call, tool_result, custom block     -> not directly executable
    branch never inherits a tool whose implementation is its own entry,
    read by BODY: a spawned head that sees itself in its own tool table
    calls itself, as a live run head did; the callee's invoked-name
-   clear, §14.11, is this law's special case), then `prefix/entry` to
-   the pinned entry, a
-   `prefix/head` note naming the new Head, its spawner and the ending
+   clear, §14.11, is this law's special case), then THE BAND —
+   THE BAND IS A BIRTH STATEMENT: the setup mints the child's own
+   `context` declaration from the birth's ordered `context` references
+   plus the entry plus the note, in that order — the entry and note
+   closest to the conversation — and stores it, SHADOWING the
+   inherited declaration, so the band is bare-by-construction: no
+   sweep, one key; the fold beneath inherits whole — data, tools,
+   skills hand down as ever, only the PROJECTED band is a birth
+   statement, because standing text taxes every pass of the child's
+   life (a three-tool voice line once carried the whole workspace manual
+   it could not act on). The setup lands a
+   `head` note naming the new Head, its caller and the ending
    law (§6.7: done means close,
    the closure delivers your last word), and `window/after` to the
    setup tip — so the
@@ -2071,9 +2088,9 @@ tool_call, tool_result, custom block     -> not directly executable
    point of use, and the creation site never enters Window. The note
    carries NO standing reply road: an answer road is a property of an
    ASK, stated once on each reply-awaiting delivery (§7.5) — a static
-   `reply → spawner` was a second rendering of that concept, wrong for
+   `reply → caller` was a second rendering of that concept, wrong for
    every head whose asks arrive from elsewhere; a voice line obeyed it
-   over its own law and reported its caller's words to its spawner. `input` is
+   over its own law and reported its caller's words to its caller. `input` is
    CONTENT: the first assignment as plain text, which the handler mints
    as the new Head's first queued user message — a task is prose and
    needs no pre-materialized block; only a digest string delivers an
@@ -2087,12 +2104,12 @@ tool_call, tool_result, custom block     -> not directly executable
    with the closure delivery riding along (§6.7, one atomic commit; the
    §14.11 callee completion on the asynchronous road) — because the
    two-act ending died on three live lines: a finished report asleep in
-   an open head, a spawner waiting on nothing, and a sharpened note
-   changing neither. `daemon: true` declares the serving lifecycle: the
+   an open head, a caller waiting on nothing, and a sharpened note
+   changing neither. `wait: true` declares the serving lifecycle: the
    head stays open between turns — a service line, a future voice call
    — sleeps when it answers in words, and ends only by its own
    sys_close. The one note decoder answers both the ending and the
-   delivery link; a callee's note names no spawner and neither law
+   delivery link; a callee's note names no caller and neither law
    fires — its driver completes it (§14.11).
 4. HeadState carries no entry or boundary field: the internal pairs are
    the sole sources, admitted under the same contracts as every later
@@ -2171,8 +2188,8 @@ type ToolEntry =
    (`value: true` or a clear over a standing `false` systool dial), a
    held-table clear, or a held list naming an escapee refuses
    `tool_dial_monotone` — a dial its own holder could lift would be a
-   suggestion, not a right; the wider table lives on the spawner's
-   line. A spawner dials a child's table at birth through the run
+   suggestion, not a right; the wider table lives on the caller's
+   line. A caller dials a child's table at birth through the run
    gestures' store carries — dials only, attenuation only. THE DIAL
    BINDS DISPATCH, not just the prompt: a dialed-off instruction does
    not exist for this head, so a call on its bare name settles inert
@@ -2274,13 +2291,14 @@ type ToolEntry =
     never includes a composition secret.
 11. Model callee: a temporary Head branches at the call block; the input
     lands as one `user` message with one JSON part. Internal pairs store
-    the pinned implementation as `prefix/entry`, clear inherited
-    `prefix/*` and every MIRROR tool — §13.3: a branch never inherits a
+    the pinned implementation as the callee's band (its `context`
+    declaration shadows the inherited one) and clear every MIRROR
+    tool — §13.3: a branch never inherits a
     tool whose implementation is its own entry; the invoked name is the
-    special case and an alias twin clears with it — land a `prefix/head`
+    special case and an alias twin clears with it — land a `head`
     note stating the callee's own completion law at the point of use (a
     pass with calls continues, the first message without calls is the
-    complete answer; the note names NO spawner, so the closure delivers
+    complete answer; the note names NO caller, so the closure delivers
     nothing, §6.7 — a live callee holding every inherited tool answered
     its research assignment with a prose plan, and the machine lawfully
     returned the plan as the whole answer, because the law that governed
@@ -2292,7 +2310,7 @@ type ToolEntry =
     `assistant` block with no new calls completes the invocation; the
     result holds one pinned reference to that block and merges the
     callee tip as its second parent — the only merge in the machine. A
-    quiescent pass without an assistant block is a fault (§10.12).
+    idlent pass without an assistant block is a fault (§10.12).
 12. The temporary HeadName derives from the call BlockId (§6.6); it
     closes atomically with the caller's terminal result. Cancelling or
     terminalizing the call closes it too, so no callee outlives its
@@ -2376,7 +2394,7 @@ type ToolEntry =
     fault toward the bytes road instead of minting mojibake; bare hex
     without `sha256:`, prose, and whitespace-escaped digests stay
     literal (§8.2 un-collide). A live model named an image's canonical
-    descriptor id as write_file content and the bench received 71
+    descriptor id as write_file content and the workspace received 71
     bytes of text; this seam is where that class died.
 14. A program that must outlive one invocation is `sys_spawn`, not a user
     tool; a tool that overruns detaches (§11.12).
@@ -2419,7 +2437,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 |---|---|---|
 | `sys_store(key, value)` | Store content under a key | `store` |
 | `sys_load(key)` | Load a key's exact content into context | `parts` |
-| `sys_run(value, input?, name?, daemon?)` | Start a Model entry on a new Head | `head` |
+| `sys_run(context?, input?, name?, wait?)` | Start a new Head on its declared context | `head` |
 | `sys_spawn(value, args?)` | Start a program in Computer | `process` |
 | `sys_send(to, value)` | Enqueue a block on an open Head | `enqueued` |
 | `sys_stdin(process, value, end?)` | Write bytes to a process stdin | `written` |
@@ -2436,7 +2454,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    operation.
 2. One rule for every content operand — `sys_store`'s value, a
    descriptor's `body`, `sys_run`, `sys_spawn`, `sys_send`,
-   `sys_stdin`, a `prefix/*` or `window/after` store: THE VALUE READER
+   `sys_stdin`, a `context` or `window/after` store: THE VALUE READER
    (§8.2). The parameter carries the content itself, a digest, or a
    standing key; admission resolves it into `targets`; handlers and
    recovery consume the pins and never re-resolve. `sys_run` and
@@ -2516,7 +2534,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    already held for eight passes. The stored result stays the exact field; the nature
    derives at projection, so already-written records heal by reading.
 10. A standing name states its price when it is named: the ack of the
-    gesture that makes bytes ride every future pass — a `prefix/*`
+    gesture that makes bytes ride every future pass — a band
     entry, a `tools/*` declaration — carries the recurring size those
     bytes will cost each window, the same gauge the closure export
     already states before anything leaves. Free keys stay unpriced.
@@ -2589,7 +2607,7 @@ are its own.
 
 1. Sequence: capture snapshot, tip, epoch and queue prefix → prepare
    delivery blocks uncommitted → fold the StoreView from the captured tip →
-   project prefix, tools, config and Window including prepared inputs →
+   project the band, tools, config and Window including prepared inputs →
    compose neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving
    targets in emission order (the value readers minting their literal
@@ -2694,7 +2712,7 @@ result render   tool_result fields -> provider-facing result
    `tool_call`/`tool_result` identity or invent another persisted
    taxonomy.
 8. The identity prefix stays minimal; operational guidance lives in
-   `prefix/*` content; exact schemas come only from the filtered table.
+   the standing content the head's `context` declares; exact schemas come only from the filtered table.
 
 ### Priors first
 
@@ -2848,13 +2866,32 @@ no layer speaks.
 
 ## 19 Composition
 
-1. A store with no local Heads boots one root Head from the seed image's
-   declared root content block; Machine has no default identity and no
-   knowledge of what that block means. The root Head is named `main` —
-   the reset-vector address, not an application — and an HTTP door addressed
-   without a head name defaults to it. Imported blocks alone never
-   suppress boot; reopening a store with local Heads continues them and
-   never replays boot.
+1. BOOT IS A RUN. Every head, the root included, is assembled from
+   ONE spec shape — the run door's own RunInput (§13.3/§7.2) — by ONE
+   band machinery. A store with no local Heads lands the seed
+   bundle's chain (the ground every head inherits), reads the reset
+   spec `run/<root>/spec` — the root head's own run spec, its address
+   derived from the reset name — and mints the root's `context`
+   declaration with the same §13.3 minter every spawn rides: the
+   spec's ordered `context` references, then its `value` standing
+   prompt, each resolved through the one §8.2 reader over the
+   bundle's own fold; no spawn note — the root is nobody's spawn
+   (§6.7); `window/after` closes past the setup (§19.2) and the head
+   opens at that tip. Boot reads the spec NARROWLY — `context` and
+   `value` only: the root's lifecycle is this law's, and
+   `input`/`config`/`store` stay the run door's vocabulary. Without a
+   reset spec the head opens bare at the bundle tip — a machine with
+   no standing prompt, lawful; only an entirely empty seed refuses,
+   because nothing would root the chain. The chain follows canonical
+   key order and its first entry roots it, whatever the name: genesis
+   is positional, and no entry name or namespace carries meaning to
+   the bake. Machine has no default identity and no knowledge of what
+   any seed block means. The root Head is named `main` — the
+   reset-vector address, not an application — and an HTTP door
+   addressed without a head name defaults to it. Imported blocks
+   alone never suppress boot; reopening a store with local Heads
+   continues them and never replays boot, and the derived `context`
+   declaration reconciles as an ordinary seed entry (§19.4).
 2. Boot stores through ordinary `sys_store` call/result pairs with machine
    provenance under the same table and contracts — no privileged
    format, and no second mechanism for portable records or entries
@@ -2883,44 +2920,76 @@ no layer speaks.
    doubling base) lives at its seam with a stated default — hoisting
    it here would only add a second spelling of a number nobody tunes.
 4. Seeds: a user tool is one immutable implementation message plus one
-   ordinary `tools/*` store record. On reopening, composition adds a missing
-   image binding or replaces one whose latest valid store call is still
-   image-authored; any later writer or clear relinquishes ownership and is
-   never silently reinstalled. A binding removed from the manifest clears
-   only while it is still image-authored. This ownership is provenance,
-   not an inferred key namespace, so the image may bind any ordinary key
-   without boot gaining application vocabulary.
-5. The seed image is inert plain files plus one declarative reset vector:
-   its root binding lands first, then remaining bindings in canonical
-   key/name order:
+   ordinary `tools/*` store record. On reopening, composition reads the
+   bundle's wiring by the one §8.4 fold over its own chain
+   (`window/after` excluded — the boundary is genesis's alone), adds a
+   missing seed entry or replaces one whose latest valid store call is
+   still seed-authored — carried as the entry's closure from the bundle
+   plus a fresh machine pair on the live line, because the bundle's own
+   pairs parent into its chain and never replay; any later writer or
+   clear relinquishes ownership and is never silently reinstalled. An
+   entry the seed no longer carries clears only while it is still
+   seed-authored. This ownership is provenance, not an inferred key
+   namespace, so the seed may bind any ordinary key without boot
+   gaining application vocabulary.
+5. THE SEED IS A BUNDLE: one §5.6 closure — the
+   content blocks, the genesis chain of machine-authored store pairs
+   (root first, then canonical key order) and the final `window/after`
+   boundary — and its tip's BlockId is the seed's VERSION:
+   content-addressed, returned by boot, stated in the boot log. Boot
+   consumes ONLY this byte form; `BERRY_BUNDLE` names a baked bundle,
+   and absent it composition bakes the source tree in-process — the
+   same bytes by construction, so the artifact road and the dev road
+   are one bundle (§5.13: two fresh boots of one seed are
+   byte-identical). The bake is a deterministic compiler
+   (`composition/bake.ts`, the `bake` script) over a plain source
+   tree in which THE PATH IS THE KEY:
 
    ```text
    seed/
-     image.json
-     content/**/*.{md,json}
-     tools/<name>/schema.json
-     tools/<name>/main
+     prompts/machine.md              → prompts/machine
+     run/main/spec.yaml              → run/main/spec  (§19.1 reset)
+     run/call/spec.yaml              → run/call/spec
+     assets/site.tree/**             → assets/site  (one §11.10 tree)
+     skills/<name>/**                → skills/<name>  (one tree per folder)
+     tools/<name>/{schema.json,main} → tools/<name>
    ```
 
-   `image.json` is exactly `{ root, entries, tools }`: `root` names one
-   entry whose content block is genesis; `entries` maps arbitrary Store
-   keys to content files; `tools` selects tool directories to install.
-   Markdown becomes one text content value and JSON one parsed JSON value.
-   A source path derives no key and conveys no role: moving a file without
-   changing the manifest changes nothing in the admitted graph, while an
-   unlisted file is merely present in the image and loads nothing. Thus the
-   image may choose `prefix/*`, free application settings, or even
-   `model/config` through the ordinary Store contract; Machine knows only
-   the resulting Blocks and keys. The fixed root name `main`, the
-   composition's default/admitted ModelRefs and external adapters are the
-   reset address and attached hardware (§19.1/§19.3), not seed-program
-   variables; a standing `model/config` binding lawfully overrides the
-   default for that Head and every pass stamps the actual ModelRef (§10.10).
-   `schema.json` is exactly the stored descriptor, read by the same one
-   reader as a live record, so the seed door and the store door
-   cannot drift; `main` becomes the stored implementation. Traversal
-   and validation belong to composition; admitted records retain no
-   paths; a different seed changes composition, never the waist. The
+   The extension is the CODEC and never enters the key: `.md` is one
+   text content value, `.json` or `.yaml` one parsed JSON value (the
+   bought parser, the vendor rule), a bare directory
+   a namespace, a `<name>.tree/` directory one file tree under one
+   key — each file a blob with its descriptor, gathered by the one
+   §11.10 manifest, the bytes riding the bundle's own blob region.
+   `skills/` is the STANDARD skills layout — a plain set of skill
+   folders, drop-in compatible with other harnesses' packs, each
+   folder one tree under `skills/<name>`; the bake knows the LAYOUT
+   only, never the format (no `SKILL.md` requirement, no frontmatter
+   reading — the convention is content's, taught by the skills
+   manual, so a seed skill and one downloaded at runtime install by
+   the same one store). A
+   `tools/<name>/` directory is read by the KEY CLASS — the same
+   classifier the write door consults — as `schema.json` (exactly the
+   stored descriptor) plus `main` (the implementation block). Role
+   never comes from LOCATION: it comes from the KEY the location
+   spells, and renaming a file is renaming a key — the retired
+   manifest (`image.json`) guarded a drift between two representations
+   of which only one now exists. Dot-prefixed names are the bake's own
+   and load nothing; a key collision (`x.md` beside `x.json`), an
+   unknown extension or a malformed descriptor refuses AT BAKE — every
+   entry passes the one write door (`admitStoreWrite` with machine
+   provenance), so the bake and the store door cannot drift and a
+   defective seed never boots an invisible tool. Thus the seed may
+   choose free content under any names, run specs, or even
+   `model/config` through the ordinary Store contract; Machine knows
+   only the resulting Blocks and keys. The fixed root name `main`, the
+   composition's default/admitted ModelRefs and external adapters are
+   the reset address and attached hardware (§19.1/§19.3), not
+   seed-program variables; a standing `model/config` binding lawfully
+   overrides the default for that Head and every pass stamps the
+   actual ModelRef (§10.10). Traversal and validation belong to
+   composition; admitted records retain no paths; a different seed
+   changes composition, never the waist. The
    seed's `mcp_gateway`/`mcp_client` pair is ordinary user-tool content
    under this law: the gateway implementation is spawned raw as the
    persistent stdio owner, while the bounded client calls it through a
@@ -3011,24 +3080,25 @@ Constructions from the waist alone — proofs, not features.
 body })`: `body` carries the implementation — text, digest or key.
 Re-store the key to update or redescribe, null to remove.
 
-**Prompt execution** — `sys_run(value, input)`: the standing prompt in
-`value` — its text, or a stored one by key. A file-authored prompt
-imports as a blob and runs by its key — its UTF-8 text is the standing
-prompt.
+**Prompt execution** — `sys_run(context: [prompt], input)`: the
+standing instruction as the declaration's last entry — literal text,
+or a stored one by key. A file-authored prompt imports as a blob and
+runs by its key — its UTF-8 text is the standing instruction.
 
-**Process or daemon** — `sys_spawn(value, args)`: the `#!` program in
+**Process** — `sys_spawn(value, args)`: the `#!` program in
 `value` — text, digest or key; `sys_stdin` feeds it; ordered process
 blocks land on the launching Head; a program touches files and
 devices, but those locations never enter Berry's addressing model.
 
-**Prefix segment** — `sys_store("prefix/task", value)`: the standing
-text, or a link to the block that holds it. The entry is the segment;
-no Segment class.
+**Standing band** — `sys_store("context", [refs…])`: one ordered
+declaration of what stands before the model, each reference a key, a
+digest or a literal. The declaration is the band; no Segment class.
 
-**Compaction** — emit summary; store `prefix/memory` with its text and
-`window/after` with the summary block's id. The boundary removes
-covered history; the summary enters once through Prefix. Policy and
-timing stay above the core.
+**Compaction** — emit summary; store it under a key of yours,
+re-store `context` with that key declared, and set `window/after` to
+the summary block's id. The boundary removes covered history; the
+summary enters once through the band. Policy and timing stay above
+the core.
 
 **Agent** — an entry message plus the inherited store plus a named
 Head plus future input (§13.3). **Multi-agent** — several such Heads;
@@ -3044,12 +3114,22 @@ same one address read by different consumers. Into the graph: a
 materializes a tree through egress-fed pipes (§10.6, §11.15), the
 blocks remaining the source of truth.
 
-**Agent Skills** (FUTURE — an arrangement the primitives prove, rendered by no code yet) — a bundle is a file tree; `SKILL.md` a message block.
-Progressive disclosure is composed projection: name + description bound
-as standing prefix content; full text via `sys_load` on activation;
-referenced files on request; a script as a user tool or `sys_spawn`.
-`allowed-tools` is instruction metadata — it narrows advice, never
-grants. No Skill type, no directory API.
+**Agent Skills** — a skill is a folder carried whole as one §11.10
+file tree under a free `skills/<name>` key; `SKILL.md` at its root is
+the entry point, its frontmatter (`name`, `description`) content
+convention taught by the seed's skills manual — nothing below that
+manual knows the format: not the machine, not the seed bake (which
+carries the LAYOUT only, §19.5). Progressive disclosure is composed
+projection as it already stands: the §10.9 STORE listing states every
+`skills/*` key with its glimpse (the tree's clipped file map); the
+body via `sys_load` on activation, `SKILL.md` first; referenced files
+on request; a script materialized to the workspace runs by `sys_spawn` or
+installs as a user tool. Installing is ONE ordinary store whoever
+performs it — a workspace-built folder pinned by the seed's tree-framed
+`pin_tree`, an arrived closure adopted by linking its listed root —
+so a seed skill and a downloaded one share one road. `allowed-tools`
+is instruction metadata — it narrows advice, never grants
+(`table/held` grants). No Skill type, no directory API.
 
 **MCP** — a stdio client is a persistent process plus a protocol
 component: server block → `sys_spawn`; JSON-RPC lines → `sys_stdin`;
@@ -3261,6 +3341,6 @@ inside a live refusal text and the suite protected it).
 15. A live interface belongs to a live process: its address dies with
     the process, direct input on it never becomes record content, and
     record content never acquires a live address (§11.17, §12.7 hold
-    the two natures apart).
+    the two glimpses apart).
 16. Every law is taught from one home; a rule repeated in a second
     place is a second truth waiting to drift.

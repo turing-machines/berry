@@ -60,6 +60,19 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
 })
 const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
+/** §13.3: the child's standing prompt — the second-to-last pin of its
+ * `context` declaration (band = [...refs, entry, note]). */
+const bandEntryOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldStoreView>): BlockId | undefined => {
+  const declared = store.get(storeKeyFrom("context"))
+  if (declared === undefined) return undefined
+  const block = read(declared.block)
+  if (block === undefined) return undefined
+  const message = decodeMessage(block.payload)
+  if (message.role === "tool_call" || message.role === "tool_result") return undefined
+  const pins = message.parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
+  return pins[pins.length - 2]
+}
+
 const main = headNameFrom("main")
 
 const rig = async (...passes: ModelEvent[][]) => {
@@ -103,7 +116,7 @@ test("§14.3 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungr
     // The hidden instruction is called anyway (a hallucinated name) —
     // it must NOT execute: a dial that only trimmed the prompt was a
     // filter, never a right.
-    [call(0, "sys_run", { value: "You are a worker.", input: "do it", name: "escapee" }), end],
+    [call(0, "sys_run", { context: ["You are a worker."], input: "do it", name: "escapee" }), end],
     // The unhide, both spellings — a `true` and a clear — refuse: the
     // wider table lives on the spawner's line.
     [call(0, "sys_store", { key: "tools/sys_run", value: true }), end],
@@ -137,7 +150,7 @@ test("§14.3 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungr
 test("§14.3 THE HELD TABLE narrows and only narrows: exact-set projection, dispatch honors it, widening and clearing refuse", async () => {
   const { step, trajectory, enqueueUser } = await rig(
     [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close"] }), end],
-    [call(0, "sys_run", { value: "You are a worker.", input: "x" }), end], // outside the held set — must not execute
+    [call(0, "sys_run", { context: ["You are a worker."], input: "x" }), end], // outside the held set — must not execute
     [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close", "sys_run"] }), end], // widening
     [call(0, "sys_store", { key: "table/held", value: null }), end], // clearing a standing table
     [call(0, "sys_store", { key: "table/held", value: ["sys_close"] }), text("narrowed"), end], // narrowing further
@@ -257,14 +270,14 @@ test("§7.5 sys_send commits the source result and the target enqueue atomically
   assert.ok(message.role === "assistant")
 })
 
-test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "spawner" resolves through the spawn note — the machine\'s own vocabulary read back as an address', async () => {
+test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "caller" resolves through the spawn note — the machine\'s own vocabulary read back as an address', async () => {
   // The witness: a live line delegated exactly as taught — to:
-  // "spawner" — and was refused head_unknown with nothing taught; the
+  // "caller" — and was refused head_unknown with nothing taught; the
   // caller heard an apology for a "failure" that was the reader
   // rejecting the system's own projection as an address.
   const { records, root, step, scripted, enqueueUser, state, trajectory } = await rig()
-  scripted.push([call(0, "sys_run", { value: root.id, name: "workers/w1", input: "serve" }), end])
-  scripted.push([text("delegating"), call(0, "sys_send", { to: "spawner", value: "build the site" }), end])
+  scripted.push([call(0, "sys_run", { context: [root.id], name: "workers/w1", input: "serve" }), end])
+  scripted.push([text("delegating"), call(0, "sys_send", { to: "caller", value: "build the site" }), end])
   await enqueueUser("spawn a worker")
   assert.equal((await step.run(main)).kind, "settled")
   const worker = headNameFrom("workers/w1")
@@ -282,8 +295,8 @@ test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "spawner" resolves through the s
   assert.equal((result.extension["enqueued"] as { [k: string]: unknown })["head"], "main")
 })
 
-test('§7.5/§17 Priors 3 a send to an unknown head teaches where names come from; "spawner" without a note stays the refused literal', async () => {
-  const { step, enqueueUser, trajectory } = await rig([text("sending"), call(0, "sys_send", { to: "spawner", value: "hello" }), end])
+test('§7.5/§17 Priors 3 a send to an unknown head teaches where names come from; "caller" without a note stays the refused literal', async () => {
+  const { step, enqueueUser, trajectory } = await rig([text("sending"), call(0, "sys_send", { to: "caller", value: "hello" }), end])
   await enqueueUser("send it")
   assert.equal((await step.run(main)).kind, "settled")
   const chain = await trajectory()
@@ -295,7 +308,7 @@ test('§7.5/§17 Priors 3 a send to an unknown head teaches where names come fro
   assert.ok(isJsonObject(last.fault.detail))
   const mend = String(last.fault.detail["mend"] ?? "")
   assert.ok(mend.includes("copy an exact name"), "the refusal teaches the mending act")
-  assert.ok(!mend.includes('"spawner"'), "a noteless head is not taught an address that resolves to nothing")
+  assert.ok(!mend.includes('"caller"'), "a noteless head is not taught an address that resolves to nothing")
 })
 
 test("§7.1/§6.7 a send to a CLOSED line refuses teaching the one lawful ending — the sender's own words, never a retry", async () => {
@@ -393,7 +406,7 @@ test("§6.7 a self-close commits its own success there", async () => {
 
 test("§13.3 sys_run branches a Head whose window is empty and whose entry stands bound", async () => {
   const { records, root, step, scripted, enqueueUser } = await rig()
-  scripted.push([call(0, "sys_run", { value: root.id, name: "workers/w1", input: root.id }), end])
+  scripted.push([call(0, "sys_run", { context: [root.id], name: "workers/w1", input: root.id }), end])
   await enqueueUser("spawn a worker")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
@@ -403,15 +416,15 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   assert.equal(worker.inputQueue.length, 1)
   const reader = (id: BlockId) => at.block(id)
   const store = foldStoreView(reader, worker.tip)
-  assert.ok(store.get(storeKeyFrom("prefix/entry")) !== undefined)
-  const note = store.get(storeKeyFrom("prefix/head"))
+  assert.ok(bandEntryOf(reader, store) !== undefined)
+  const note = store.get(storeKeyFrom("head"))
   assert.ok(note !== undefined)
   const noteMessage = decodeMessage(at.block(note.block)!.payload)
   assert.ok(noteMessage.role === "system" && noteMessage.parts[0]?.kind === "json" && isJsonObject(noteMessage.parts[0].value))
   // §13.3/§6.7: the default lifecycle is one-shot and the note states
   // its ending law — the machine performs it, so no worker plans a
   // close "next step" that never comes
-  assert.ok(String(noteMessage.parts[0].value["ending"]).includes("IS your ending"))
+  assert.ok(String(noteMessage.parts[0].value["ending"]).includes("your rest is RETURN"))
   // §13.3/§7.5 WORDS ARE THE SPEAKER'S OWN: the note carries NO
   // standing reply road — an answer road is a property of an ASK,
   // stated once on the reply-awaiting delivery itself. A static
@@ -576,7 +589,7 @@ test("§10.3 the blob target of the sys_load being continued materializes; histo
   assert.equal((await step.run(main)).kind, "settled")
   const historic = JSON.stringify(model.contexts[2]?.window)
   assert.ok(!historic.includes("the file's own text")) // descriptor form again (§10.3)
-  assert.ok(historic.includes("text/plain")) // the compact nature still names it
+  assert.ok(historic.includes("text/plain")) // the compact glimpse still names it
 })
 
 test("§17.3 a granted contract without its handler refuses composition — never a projected tool that dispatches ungranted", async () => {
@@ -786,14 +799,14 @@ test("§14.1 the one-call tool: the descriptor's body carries the program; the d
   assert.ok(body !== undefined, "the minted body committed with the call")
   const bodyMessage = decodeMessage(body.payload)
   assert.ok(bodyMessage.role === "assistant" && bodyMessage.parts[0]?.kind === "text" && bodyMessage.parts[0].text === program)
-  // §14.6/§17.6: the stored result is the exact field; the natures the
+  // §14.6/§17.6: the stored result is the exact field; the glimpses the
   // ack must state derive at projection, never as a stored copy
   assert.equal(result.extension["target"], undefined)
   const ack = renderResult((id) => at.block(id), result)
   assert.ok(isJsonObject(ack) && isJsonObject(ack["store"]))
   const ackBody = ack["store"]["body"]
-  assert.ok(isJsonObject(ackBody) && isJsonObject(ackBody["nature"]))
-  assert.ok(String((ackBody["nature"] as { program?: string })["program"]).startsWith("#!"), "the ack states the wired body's program verdict")
+  assert.ok(isJsonObject(ackBody) && isJsonObject(ackBody["glimpse"]))
+  assert.ok(String((ackBody["glimpse"] as { program?: string })["program"]).startsWith("#!"), "the ack states the wired body's program verdict")
   const entry = foldStoreView((id) => at.block(id), (await state()).tip).get(storeKeyFrom("tools/hi"))
   assert.equal(entry?.block, record["block"])
 })
@@ -803,7 +816,7 @@ test("§14.1 create and run in ONE output: the store mints the tool, sys_run on 
   const { step, records, enqueueUser } = await rig([
     text("building and launching"),
     call(0, "sys_store", { key: "tools/agent", value: { description: "d", body: prompt } }),
-    call(1, "sys_run", { value: "tools/agent", name: "worker", input: "go" }),
+    call(1, "sys_run", { context: ["tools/agent"], name: "worker", input: "go" }),
     end,
   ])
   await enqueueUser("make an agent and run it")
@@ -811,9 +824,9 @@ test("§14.1 create and run in ONE output: the store mints the tool, sys_run on 
   const at = await records.snapshot()
   const worker = at.head(headNameFrom("worker"))
   assert.ok(worker !== undefined && worker.status === "open")
-  const entry = foldStoreView((id) => at.block(id), worker.tip).get(storeKeyFrom("prefix/entry"))
+  const entry = bandEntryOf((id) => at.block(id), foldStoreView((id) => at.block(id), worker.tip))
   assert.ok(entry !== undefined)
-  const standing = decodeMessage(at.block(entry.block)!.payload)
+  const standing = decodeMessage(at.block(entry)!.payload)
   assert.ok(
     standing.role === "assistant" && standing.parts[0]?.kind === "text" && standing.parts[0].text === prompt,
     "the worker stands on the tool's implementation, never on the descriptor metadata",
@@ -836,7 +849,7 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
   rigged.scripted.push([
     text("aliasing and running"),
     call(0, "sys_store", { key: "tools/twin", value: { description: "alias", body: body as string } }),
-    call(1, "sys_run", { value: "tools/agent", name: "worker", input: "go" }),
+    call(1, "sys_run", { context: ["tools/agent"], name: "worker", input: "go" }),
     end,
   ])
   await rigged.enqueueUser("alias it and run it")
@@ -847,7 +860,7 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
   const workerStore = foldStoreView((id) => at2.block(id), worker.tip)
   assert.equal(workerStore.get(storeKeyFrom("tools/agent")), undefined, "a live run head saw itself in its own table and called itself")
   assert.equal(workerStore.get(storeKeyFrom("tools/twin")), undefined, "an alias twin under another name is the same mirror")
-  assert.equal(workerStore.get(storeKeyFrom("prefix/entry"))?.block, body)
+  assert.equal(bandEntryOf((id) => at2.block(id), workerStore), body)
   const mainStore = foldStoreView((id) => at2.block(id), (await rigged.state()).tip)
   assert.ok(mainStore.get(storeKeyFrom("tools/agent")) !== undefined, "the spawner keeps its tools — the clear is the branch's")
   assert.ok(mainStore.get(storeKeyFrom("tools/twin")) !== undefined)
@@ -855,7 +868,7 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
 
 test("§6.7 the closure delivers along the link: a spawned head's self-close hands its last word to the spawner", async () => {
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "do it" }), end],
     [text("the final report"), call(0, "sys_close", { head: "worker" }), end],
   )
   await enqueueUser("spawn and wait")
@@ -885,7 +898,7 @@ test("§6.7 the last word is never a delivery: a call-only closing pass delivers
   // words back, hunted the filesystem for the report standing one block
   // behind the pin
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "do it" }), end],
     [call(0, "sys_store", { key: "notes/progress", value: "working" }), text("the standing report"), end],
     [call(0, "sys_close", { head: "worker" }), end],
   )
@@ -911,7 +924,7 @@ test("§13.3 a spawned head is one-shot by default: the first call-free pass IS 
   // three live lines ended with a finished report asleep in an open head
   // and a spawner waiting on nothing — the two-act ending died here
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "workers/os", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/os", input: "do it" }), end],
     [call(0, "sys_store", { key: "notes/progress", value: "working" }), end],
     [text("the finished answer"), end],
   )
@@ -932,9 +945,9 @@ test("§13.3 a spawned head is one-shot by default: the first call-free pass IS 
   assert.ok(lastWord.role === "assistant" && lastWord.parts[0]?.kind === "text" && lastWord.parts[0].text === "the finished answer")
 })
 
-test("§13.3 daemon: true keeps the head open — words are sleep, not an ending, and nothing delivers", async () => {
+test("§13.3 wait: true keeps the head open — words are sleep, not an ending, and nothing delivers", async () => {
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You serve.", name: "workers/d", input: "hi", daemon: true }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You serve."], name: "workers/d", input: "hi", wait: true }), end],
     [text("at your service"), end],
   )
   await enqueueUser("spawn a service")
@@ -945,20 +958,20 @@ test("§13.3 daemon: true keeps the head open — words are sleep, not an ending
   assert.ok(worker !== undefined && worker.status === "open", "a daemon sleeps instead of ending")
   assert.equal((await state()).inputQueue.length, 0, "no closure delivered — the daemon lives")
   const store = foldStoreView((id) => at.block(id), worker.tip)
-  const note = store.get(storeKeyFrom("prefix/head"))
+  const note = store.get(storeKeyFrom("head"))
   assert.ok(note !== undefined)
   const value = decodeMessage(at.block(note.block)!.payload)
   assert.ok(value.role === "system" && value.parts[0]?.kind === "json" && isJsonObject(value.parts[0].value))
-  assert.equal(value.parts[0].value["daemon"], true) // the note is the one durable truth of the lifecycle
-  assert.ok(String(value.parts[0].value["ending"]).includes("keep serving"))
+  assert.equal(value.parts[0].value["wait"], true) // the note is the one durable truth of the lifecycle
+  assert.ok(String(value.parts[0].value["ending"]).includes("your rest is WAIT"))
 })
 
-test("§6.7 a foreign close delivers too, and clearing prefix/head is unlink — the closure then tells nobody", async () => {
+test("§6.7 a foreign close delivers too, and clearing the head note is unlink — the closure then tells nobody", async () => {
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "workers/a", input: "go" }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/a", input: "go" }), end],
     [text("closing it"), call(0, "sys_close", { head: "workers/a" }), end],
-    [text("spawning two"), call(0, "sys_run", { value: "You are a worker.", name: "workers/b", input: "go" }), end],
-    [call(0, "sys_store", { key: "prefix/head", value: null }), call(1, "sys_close", { head: "workers/b" }), end],
+    [text("spawning two"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/b", input: "go" }), end],
+    [call(0, "sys_store", { key: "head", value: null }), call(1, "sys_close", { head: "workers/b" }), end],
   )
   await enqueueUser("spawn a")
   assert.equal((await step.run(main)).kind, "settled")
@@ -978,11 +991,11 @@ test("§6.7 a foreign close delivers too, and clearing prefix/head is unlink —
   assert.equal((await state()).inputQueue.length, 0, "an unlinked closure delivers nothing")
 })
 
-test("§10.9 a live spawned head stands in the SPAWNED region and leaves with its close — the record is the ledger, never a stored list", async () => {
+test("§10.9 a live spawned head stands in the RUNS region and leaves with its close — the record is the ledger, never a stored list", async () => {
   // a live spawner hand-kept a sys_store ledger of the four research
   // lines it had launched, bookkeeping the record already held
   const { step, model, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You are a worker.", name: "worker", input: "go" }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "go" }), end],
     [text("watching"), end],
     [text("the answer"), end],
     [text("received"), end],
@@ -992,17 +1005,17 @@ test("§10.9 a live spawned head stands in the SPAWNED region and leaves with it
   await enqueueUser("how is it going?")
   assert.equal((await step.run(main)).kind, "settled")
   const during = JSON.stringify(model.contexts.at(-1)?.system ?? [])
-  assert.ok(during.includes("SPAWNED") && during.includes("worker — LIVE"), "the live spawned head is stated where the spawner looks")
+  assert.ok(during.includes("RUNS") && during.includes("worker — LIVE"), "the live spawned head is stated where the spawner looks")
   assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // one-shot: answering IS the ending
   assert.equal((await step.run(main)).kind, "settled") // reads the delivered last word
   const after = JSON.stringify(model.contexts.at(-1)?.system ?? [])
-  assert.ok(!after.includes("SPAWNED"), "a closed head leaves the region in the same truth that delivered its word")
+  assert.ok(!after.includes("RUNS"), "a closed head leaves the region in the same truth that delivered its word")
 })
 
-test("§10.9 the note is the link for the region too: a live head that cleared prefix/head stands on nobody's SPAWNED region", async () => {
+test("§10.9 the note is the link for the region too: a live head that cleared its head note stands on nobody's RUNS region", async () => {
   const { step, model, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { value: "You serve.", name: "svc", input: "hi", daemon: true }), end],
-    [call(0, "sys_store", { key: "prefix/head", value: null }), end],
+    [text("spawning"), call(0, "sys_run", { context: ["You serve."], name: "svc", input: "hi", wait: true }), end],
+    [call(0, "sys_store", { key: "head", value: null }), end],
     [text("checking"), end],
   )
   await enqueueUser("spawn a service")
@@ -1011,13 +1024,13 @@ test("§10.9 the note is the link for the region too: a live head that cleared p
   await enqueueUser("who is mine?")
   assert.equal((await step.run(main)).kind, "settled")
   const composed = JSON.stringify(model.contexts.at(-1)?.system ?? [])
-  assert.ok(!composed.includes("SPAWNED"), "an unlinked head is nobody's — the note IS the link, for the region as for the closure")
+  assert.ok(!composed.includes("RUNS"), "an unlinked head is nobody's — the note IS the link, for the region as for the closure")
 })
 
-test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's nature rides the ack", async () => {
+test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's glimpse rides the ack", async () => {
   const { step, records, enqueueUser } = await rig([
     text("spawning"),
-    call(0, "sys_run", { value: "You are a worker head.", name: "worker", input: "do the first thing" }),
+    call(0, "sys_run", { context: ["You are a worker head."], name: "worker", input: "do the first thing" }),
     end,
   ])
   await enqueueUser("make a worker")
@@ -1032,7 +1045,7 @@ test("§15.5 the one-call agent: sys_run with task text mints the first input; t
   assert.ok(message.role === "user" && message.parts[0]?.kind === "text" && message.parts[0].text === "do the first thing")
 })
 
-test("§14.6 the store ack states the target's nature — an entry aimed at the user's own message is visible in one pass", async () => {
+test("§14.6 the store ack states the target's glimpse — an entry aimed at the user's own message is visible in one pass", async () => {
   const rigged = await rig()
   const input = await rigged.enqueueUser("hello there")
   rigged.scripted.push([text("naming it"), call(0, "sys_store", { key: "notes/tool", value: input.id }), end])
@@ -1047,13 +1060,13 @@ test("§14.6 the store ack states the target's nature — an entry aimed at the 
   const at = await rigged.records.snapshot()
   const ack = renderResult((id) => at.block(id), result)
   assert.ok(isJsonObject(ack) && isJsonObject(ack["store"]))
-  const nature = ack["store"]["nature"]
-  assert.ok(isJsonObject(nature) && nature["role"] === "user", "the ack must state it wired a USER message — six passes died without this")
+  const glimpse = ack["store"]["glimpse"]
+  assert.ok(isJsonObject(glimpse) && glimpse["role"] === "user", "the ack must state it wired a USER message — six passes died without this")
 })
 
 test("§15.2 no implicit operand: a store without value settles value_missing — deixis is dead, the refusal teaches the parameter", async () => {
-  const { step, enqueueUser, trajectory } = await rig([text("The persona prompt."), call(0, "sys_store", { key: "notes/persona" }), end])
-  await enqueueUser("write the persona")
+  const { step, enqueueUser, trajectory } = await rig([text("The standing prompt."), call(0, "sys_store", { key: "notes/persona" }), end])
+  await enqueueUser("write the prompt")
   assert.equal((await step.run(main)).kind, "settled")
   const chain = await trajectory()
   const result = chain.flatMap((b) => {

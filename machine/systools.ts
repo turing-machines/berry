@@ -1,4 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
@@ -9,13 +10,13 @@ import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, decodeToolDescriptor, foldStoreView, inCanonicalKeyOrder, PREFIX_ENTRY_KEY, PREFIX_HEAD_KEY, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
+import { classifyKey, CONTEXT_KEY, decodeToolDescriptor, foldStoreView, HEAD_NOTE_KEY, inCanonicalKeyOrder, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { successFieldOf, SYS_CLOSE, SYS_RUN, SYS_SEND } from "./systool-table.ts"
 import { readKeyInput } from "./admission.ts"
-import { BRANCH_OP, closeWithTerminals, closureDelivery, spawnNoteOf, spawnerAddressed } from "./unfinished.ts"
+import { BRANCH_OP, closeWithTerminals, closureDelivery, headNoteOf, callerAddressed } from "./unfinished.ts"
 
 /**
  * Systool handlers (§15): each turns one admitted call into the exact
@@ -110,20 +111,38 @@ export const machineStorePair = (
 }
 
 /**
- * §13.3/§14.11: the one entry+boundary tail every branch setup ends
- * with — machine-authored pairs land the pinned entry as `prefix/entry`,
- * let the caller add its own note pairs, then set `window/after` past
- * everything so the setup never enters Window. Per-law differences (the
- * callee's prefix clears, the spawn note) stay at the call sites. The
- * call inputs teach the taught spelling — `value` links by digest
- * (§8.2) — and the records carry the resolved pin.
+ * §9.2/§13.3: THE ONE BAND MINTER — a head's standing band is ONE
+ * `context` declaration: a message block whose ordered parts pin the
+ * standing content, the pins its parents, so a closure carries the
+ * whole band and projection reads the list in its declared order.
+ */
+export const contextDeclaration = (pins: readonly BlockId[]): Block =>
+  BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) },
+    provenance: machineProvenance(BRANCH_OP),
+    parents: [...pins],
+  })
+
+/**
+ * §13.3/§14.11: the one declaration+boundary tail every branch setup ends
+ * with — machine-authored pairs land the composed `context`
+ * declaration (shadowing the inherited one, so THE SYSTEM REGION IS A BIRTH
+ * STATEMENT with no sweep at all), let the caller add its own note
+ * pairs, then set `window/after` past everything so the setup never
+ * enters Window. Per-law differences (the callee's mirror clears, the
+ * spawn note) stay at the call sites.
  */
 export const branchTail = (
   tip: BlockId,
-  entry: BlockId,
+  declaration: Block,
   note?: (ops: Readonly<{ store: (input: JsonValue, targets: ToolTargets, record: JsonValue) => void; mint: (block: Block) => void }>) => void,
+  /** Blocks the declaration PINS (§5.4: a parent exists earlier in
+   * the same topologically ordered commit) — the spawn note rides
+   * here, minted before the declaration that names it. */
+  before: readonly Block[] = [],
 ): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
-  const blocks: Block[] = []
+  const blocks: Block[] = [...before]
   let cursor = tip
   const store = (input: JsonValue, targets: ToolTargets, record: JsonValue): void => {
     const pair = machineStorePair(cursor, BRANCH_OP, input, targets, record)
@@ -133,7 +152,8 @@ export const branchTail = (
   const mint = (block: Block): void => {
     blocks.push(block)
   }
-  store({ key: PREFIX_ENTRY_KEY, value: entry }, { block: entry }, { key: PREFIX_ENTRY_KEY, block: entry })
+  mint(declaration)
+  store({ key: CONTEXT_KEY, value: declaration.id }, { block: declaration.id }, { key: CONTEXT_KEY, block: declaration.id })
   note?.({ store, mint })
   const boundary = cursor
   store({ key: WINDOW_AFTER_KEY, value: boundary }, { block: boundary }, { key: WINDOW_AFTER_KEY, block: boundary })
@@ -149,15 +169,15 @@ const freshHead = async (records: RecordStore, name: HeadName) => {
 /** §14.11 COMPLETED for the spawn road: the child inherits the store
  * AS IT STANDS AT DISPATCH. The branch bases on the call block, and a
  * barrier earlier in the same output has its result only on the
- * spawner's continuation — invisible to the child's fold — so the
+ * caller's continuation — invisible to the child's fold — so the
  * taught sandwich (store → run → restore, the head patterns) once
  * delivered nothing: a live dial's `model/config` never reached the
- * call head and the callee stepped on the spawner's model. The
+ * call head and the callee stepped on the caller's model. The
  * differing entries re-store on the child's own segment, gated on the
  * difference itself (self-verifying: an entry the child's fold
  * already speaks is never copied); the keys the branch setup itself
  * owns stay its own. */
-const SETUP_OWNED_KEYS: ReadonlySet<string> = new Set([PREFIX_ENTRY_KEY as string, PREFIX_HEAD_KEY as string, WINDOW_AFTER_KEY as string])
+const SETUP_OWNED_KEYS: ReadonlySet<string> = new Set([CONTEXT_KEY as string, HEAD_NOTE_KEY as string, WINDOW_AFTER_KEY as string])
 
 export const dispatchCarries = (
   live: StoreView,
@@ -210,26 +230,52 @@ export const mirrorToolKeys = (
  * delivers along — clearing it is unlink. The note carries NO standing
  * reply road: an answer road is a property of an ASK, and the one
  * statement of it rides each reply-awaiting delivery (§7.5) — a static
- * `reply → spawner` here was a second rendering of that concept, wrong
+ * `reply → caller` here was a second rendering of that concept, wrong
  * for every head whose asks arrive from elsewhere, and a voice line
  * obeyed it over its own law, reporting the caller's words to its
- * spawner as "The user said: …". Default is
+ * caller as "The user said: …". Default is
  * ONE-SHOT: the first settled call-free pass is the ending, performed
  * by the machine (three live lines ended with a finished report asleep
- * in an open head); `daemon: true` declares the serving lifecycle,
+ * in an open head); `wait: true` declares the waiting rest,
  * whose ending stays the model's own ONE pass — final words AND
  * sys_close together, because words alone are sleep, and a sleeping
  * head gets no next step. */
 export const runSetup = (
   callId: BlockId,
-  entry: BlockId,
+  declared: readonly BlockId[],
   name: HeadName,
-  spawner: HeadName,
+  caller: HeadName,
   clears: readonly StoreKey[],
-  daemon: boolean,
+  wait: boolean,
   carries: readonly Readonly<{ key: StoreKey; block: BlockId | null }>[] = [],
-): Readonly<{ blocks: readonly Block[]; tip: BlockId }> =>
-  branchTail(callId, entry, ({ store, mint }) => {
+): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
+  const note = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: {
+      role: "system",
+      parts: [
+        {
+          kind: "json",
+          value: {
+            head: name,
+            caller,
+            ...(wait ? { wait: true } : {}),
+            ending: wait
+              ? "your rest is WAIT: you stay open between turns; when your service is DONE, your ending is ONE pass — the final words AND the sys_close of your own head together, because words alone put this head to sleep instead of ending it. Nobody awaits a waiting head's ending: the close is quiet (the record keeps your trajectory), so anything the caller must LEARN you send with sys_send before closing"
+              : "your rest is RETURN: your first settled pass WITHOUT tool calls IS your ending — the machine closes this head then, and the closure returns that pass's words to the caller; a pass WITH calls continues the work, so work through calls and let your final words end you",
+          },
+        },
+      ],
+    },
+    provenance: machineProvenance(BRANCH_OP),
+    parents: [],
+  })
+  // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: the head's declaration =
+  // the birth's ordered references plus its note, the note last. It
+  // SHADOWS the inherited `context`, so the region is
+  // bare-by-construction: no sweep, one key.
+  const declaration = contextDeclaration([...declared, note.id])
+  return branchTail(callId, declaration, ({ store }) => {
     // §14.11 completed: dispatch-time store differences land first, so
     // the mirror clears below still win over any carried tool entry.
     for (const carried of carries) {
@@ -237,30 +283,9 @@ export const runSetup = (
       else store({ key: carried.key, value: carried.block }, { block: carried.block }, { key: carried.key, block: carried.block })
     }
     for (const key of clears) store({ key, value: null }, {}, { key, block: null }) // §13.3: the mirror clear
-    const note = BlockClass.create({
-      type: MESSAGE_TYPE,
-      payload: {
-        role: "system",
-        parts: [
-          {
-            kind: "json",
-            value: {
-              head: name,
-              spawner,
-              ...(daemon ? { daemon: true } : {}),
-              ending: daemon
-                ? "you stay open between turns to keep serving; when your service is DONE, your ending is ONE pass: the final words AND the sys_close of your own head together — words alone put this head to sleep instead of ending it. Nobody awaits a daemon's ending: the close is quiet (the record keeps your trajectory), so anything the spawner must LEARN you send with sys_send before closing"
-                : "your first settled pass WITHOUT tool calls IS your ending: the machine closes this head then, and the closure delivers that pass's words to the spawner — a pass WITH calls continues the work, so work through calls and let your final words end you",
-            },
-          },
-        ],
-      },
-      provenance: machineProvenance(BRANCH_OP),
-      parents: [],
-    })
-    mint(note)
-    store({ key: PREFIX_HEAD_KEY, value: note.id }, { block: note.id }, { key: PREFIX_HEAD_KEY, block: note.id })
-  })
+    store({ key: HEAD_NOTE_KEY, value: note.id }, { block: note.id }, { key: HEAD_NOTE_KEY, block: note.id })
+  }, [note])
+}
 
 
 export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
@@ -313,13 +338,24 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * The entry's nature the ack must state (§15.9) derives at
    * projection from the call's pin (§17.6). */
   [SYS_RUN]: async ({ call, message, ownHead, block, store }) => {
-    const entry = requirePin(message.targets, "block")
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
       typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
-    const daemon = input["daemon"] === true || input["daemon"] === "true" // §17 Priors 2: the spelled boolean reads
+    const wait = input["wait"] === true || input["wait"] === "true" // §17 Priors 2: the spelled boolean reads
     const live = store()
-    const setup = runSetup(call.id, entry, name, ownHead, mirrorToolKeys(live, block, entry), daemon, dispatchCarries(live, block, call.id))
+    const carries = dispatchCarries(live, block, call.id)
+    // §13.3: the admitted context0..N pins, in declaration order — the
+    // head's WHOLE standing statement.
+    const declared: BlockId[] = []
+    for (let at = 0; ; at += 1) {
+      const pin = message.targets[`context${at}`]
+      if (pin === undefined) break
+      declared.push(pin)
+    }
+    // §13.3/§14.11: every mirror tool clears, judged per declared pin —
+    // a head that sees its own implementation in its table calls itself.
+    const mirrors = [...new Set(declared.flatMap((pin) => mirrorToolKeys(live, block, pin)))]
+    const setup = runSetup(call.id, declared, name, ownHead, mirrors, wait, carries)
     // §15.5: a pinned block delivers as the first input; task TEXT mints
     // its own user message — the model states the assignment inline and
     // the machine lands it, no pre-materialized block required.
@@ -355,10 +391,10 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * silence. The sent block's nature derives at projection (§15.9). */
   [SYS_SEND]: async ({ message, ownHead, records, block: reader, store, owed }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
-    // §7.5 THE ROLE IS AN ADDRESS: "spawner" resolves through this
+    // §7.5 THE ROLE IS AN ADDRESS: "caller" resolves through this
     // head's own spawn note before the debt check and the enqueue —
     // the ack states the resolved name, what the system will see.
-    const to = headNameFrom(spawnerAddressed(typeof input["to"] === "string" ? input["to"] : "", spawnNoteOf(reader, store())))
+    const to = headNameFrom(callerAddressed(typeof input["to"] === "string" ? input["to"] : "", headNoteOf(reader, store())))
     const block = requirePin(message.targets, "block")
     // §7.5 the ROLE decides the default: a send to a head whose ask
     // stands unanswered IS the answer — one-way, or a polite echo

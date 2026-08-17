@@ -63,7 +63,7 @@ export type FeedItem =
    * full record, one tap away. */
   | Readonly<{ kind: "card"; id: string; title: string; preview: string; body: string; tone: "ok" | "bad" | "pending" | "info" }>
   /** §13.3: a settled sys_run row IS the spawned head — the chip stands
-   * where the spawn happened, chronological in the spawner's feed, and
+   * where the spawn happened, chronological in the caller's feed, and
    * the surface it opens is the same one component every head uses. */
   | Readonly<{ kind: "head"; id: string; head: string }>
   /** §12.4: landing is evidence — a result's minted files stand as
@@ -471,7 +471,7 @@ const actsOf = (page: RecordPage): ReadonlyMap<string, readonly JsonValue[]> => 
  * read — the transient (the record's streaming remainder) dies exactly
  * when the page's tip MOVED: the record itself acknowledges the
  * settlement, whichever notice arrives first. Notice order is a wire
- * accident: a daemon's stdout queue notice once re-read the record
+ * accident: a waiting head's stdout queue notice once re-read the record
  * inside the commit→settled window, and the landed words stood twice
  * beside their own stream. `restore` re-syncs from the register only
  * on an unmoved tip outside any settlement wait — never resurrecting

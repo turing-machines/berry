@@ -35,18 +35,21 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_RUN,
     description:
-      "Start a new head on a standing prompt. input optionally carries the first assignment as plain text. One-shot by default: the head's first settled pass without tool calls is its ending — the machine closes it and delivers those words to you. daemon: true keeps it open between turns to serve.",
+      "Start a new head. context is its WHOLE standing declaration, in order — put the instruction it runs under last, closest to its conversation; a tools/* key dereferences to that tool's implementation. input optionally carries the first assignment as plain text. Rest is RETURN by default: the head's first settled pass without tool calls is its ending — the machine closes it and returns those words to you. wait: true makes rest WAIT: it sleeps between turns and serves until its own sys_close. The head inherits your whole store (data, tools, skills); only the standing declaration starts empty.",
     input: {
       type: "object",
       properties: {
-        value: { description: `the standing prompt — ${VALUE_DESCRIPTION}` },
+        context: {
+          type: "array",
+          description:
+            'the head\'s standing declaration, IN ORDER — references read by the one value reader (a sha256 id or a STANDING key links, any other entry mints a literal), e.g. ["prompts/machine", "You research one question and end with the ids that matter."]; last stands closest to the conversation',
+        },
         input: { type: "string", description: "optional first input: the assignment text" },
         name: { type: "string", description: "optional durable head name" },
-        daemon: { type: "boolean", description: "true keeps the head open between turns (a service); absent or false, answering ends it" },
+        wait: { type: "boolean", description: "true: rest is WAIT — the head sleeps between turns and serves; absent or false: rest is RETURN — answering ends it" },
       },
-      required: ["value"],
     },
-    pins: ["block", "input"],
+    pins: ["input", "context*"],
     success: "head",
     requires: null,
   },
@@ -86,7 +89,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     input: {
       type: "object",
       properties: {
-        to: { type: "string", description: 'target head name; your own spawner also answers to the role address "spawner"' },
+        to: { type: "string", description: 'target head name; your own caller also answers to the role address "caller"' },
         value: { description: `the delivery — ${VALUE_DESCRIPTION}` },
         reply: { type: "boolean", description: "override the role default: true awaits an answer even on an answer (a counter-question); false sends one-way even on an ask" },
       },
@@ -117,7 +120,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_CLOSE,
     description:
-      "Close a head permanently. Its name never returns; queued input stays readable. Closing a spawned head delivers its last word to its spawner — a one-shot head ends by closing itself.",
+      "Close a head permanently. Its name never returns; queued input stays readable. Closing a spawned head delivers its last word to its caller — a one-shot head ends by closing itself.",
     input: { type: "object", properties: { head: { type: "string" } }, required: ["head"] },
     pins: [],
     success: "closed",

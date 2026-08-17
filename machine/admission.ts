@@ -11,19 +11,19 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import type { StoreKey, ToolName } from "../core/names.ts"
 import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, storeKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
-import { classifyKey, decodeToolDescriptor, PREFIX_HEAD_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
+import { classifyKey, CONTEXT_KEY, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { ModelConfig } from "../ports/model.ts"
 import { VALUE_DESCRIPTION } from "../core/contracts.ts"
-import { PREFIX_ENTRY_INVALID } from "../mmi/context.ts"
+import { CONTEXT_ENTRY_INVALID } from "../mmi/context.ts"
 import { toolDeclarationFault, VALUE_FORMAT } from "../mmi/teachings.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 import { SYS_CLOSE, SYS_RUN, SYS_SEND, SYS_SIGN, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
 import type { StepView } from "./step-view.ts"
 import { KEY_UNKNOWN } from "./step-view.ts"
-import { spawnNoteFrom, spawnerAddressed } from "./unfinished.ts"
+import { headNoteFrom, callerAddressed } from "./unfinished.ts"
 
 /**
  * Systool admission (§14.6): every contract input resolves in the
@@ -179,7 +179,7 @@ export type ValueOperand = Readonly<{
  * writes one thing and the machine delivers content the way each
  * consumer can read it.
  */
-const readValueOperand = (view: StepView, raw: JsonValue, path: string, provenance?: Provenance): ValueOperand => {
+export const readValueOperand = (view: StepView, raw: JsonValue, path: string, provenance?: Provenance): ValueOperand => {
   if (raw === null) {
     throw fault(VALUE_MISSING, { path, expected: VALUE_DESCRIPTION })
   }
@@ -384,18 +384,6 @@ export const admitStoreWrite = (
     refuseUnhide(view, key, keyClass) // a clear returns the default — for a hidden systool that IS amplification
     return { block: null, minted: [] }
   }
-  // `prefix` is projected into every provider request. It has never been
-  // a vault (§8.3/§11.16); reserve the misleading legacy spelling so a
-  // model cannot receive an "ok" while publishing a credential as
-  // standing immutable content. A null clear is intentionally admitted
-  // above so old names can be retired (history still requires rotation).
-  if (key === "prefix/secret" || key.startsWith("prefix/secret/")) {
-    throw fault("secret_store_forbidden", {
-      key,
-      expected: "secrets are composition authority and arrive through the process environment, never through Store content",
-      mend: "export the credential in the host environment and restart/recompose; use value: null only to clear a legacy key; rotate any credential already pasted",
-    })
-  }
   let value = raw
   // §17 Priors 2 (a live tape): a JSON-encoded object inside a string
   // husk reads as the object it is — a constrained emitter stringified
@@ -419,7 +407,7 @@ export const admitStoreWrite = (
     // §9.1/§14.3 THE HELD TABLE: the head's table holds EXACTLY these
     // names. ATTENUATION IS MONOTONE — a standing list can only
     // narrow; widening (or clearing, handled above) is amplification
-    // and refuses toward the spawner's wider line.
+    // and refuses toward the caller's wider line.
     const names = Array.isArray(value) && value.every((name) => typeof name === "string") ? (value as string[]) : undefined
     if (names === undefined) {
       throw fault("table_held_invalid", {
@@ -445,7 +433,7 @@ export const admitStoreWrite = (
           key,
           observed: escapees,
           expected: "attenuation is monotone — the held table can only narrow",
-          mend: "keep a subset of the standing list; wider work belongs to the spawner's line (sys_send)",
+          mend: "keep a subset of the standing list; wider work belongs to the caller's line (sys_send)",
         })
       }
     }
@@ -454,37 +442,56 @@ export const admitStoreWrite = (
     return { block: minted.id, minted: [minted] }
   }
   if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance, blobText)
-  if (keyClass.kind === "prefix") {
-    // §9.2: prefix is standing content. A boolean is the tools/* dial
-    // vocabulary aimed at a non-dial key: on a live tape `value: true`
-    // acked ok, projected as the literal text "true" and silently
-    // replaced the machine's own instruction file (§19.4).
+  if (keyClass.kind === "context") {
+    // §9.2 THE LIST IS THE LAW OF THE BAND: `context` is the head's one
+    // ordered declaration of its standing band. The value is an array
+    // of references, each read by the ONE §8.2 reader — a sha256 digest
+    // or a STANDING key LINKS, any other JSON mints a literal — and the
+    // door mints ONE message block whose ordered block parts pin them
+    // (resolution at the write, §8.2: no late binding, and the pins are
+    // parents, so a closure carries the whole band). A single string
+    // reads as a one-entry list; a boolean is the dial vocabulary aimed
+    // at a non-dial key and refuses.
     if (typeof value === "boolean") {
-      throw fault("prefix_store_invalid", {
+      throw fault("context_store_invalid", {
         key,
         observed: `value: ${String(value)}`,
-        expected: "standing content — literal text, a sha256:… block id, or a standing key; there is no prefix dial",
-        mend: "send the standing text itself as value, or link the block that holds it; value: null clears the key",
+        expected: "an ordered array of references — sha256 ids, standing keys, or literal text entries",
+        mend: "send the ordered list as value; value: null clears the band whole",
       })
     }
-    const operand = readValueOperand(view, value, "$.value", provenance)
-    // §9.2 at the write: a prefix entry linking a call or result block
-    // would fault EVERY later projection (§9.2) — a brick, refused now.
-    if (operand.linked) {
-      const target = view.block(operand.block)
-      if (target !== undefined && target.type === MESSAGE_TYPE) {
-        const message = decodeMessage(target.payload)
-        if (message.role === "tool_call" || message.role === "tool_result") {
-          throw fault(PREFIX_ENTRY_INVALID, {
-            key,
-            observed: message.role,
-            expected: "standing content — a system/user/assistant message or a UTF-8 blob (§9.2)",
-            mend: "link a content block, or send the standing text itself as value",
-          })
+    const listed = Array.isArray(value) ? value : [value]
+    if (listed.length === 0) return { block: null, minted: [] } // an empty list IS a bare band
+    const minted: Block[] = []
+    const pins: BlockId[] = []
+    for (const [at, element] of listed.entries()) {
+      const operand = readValueOperand(view, element as JsonValue, `$.value[${at}]`, provenance)
+      if (operand.linked) {
+        const target = view.block(operand.block)
+        if (target !== undefined && target.type === MESSAGE_TYPE) {
+          const message = decodeMessage(target.payload)
+          if (message.role === "tool_call" || message.role === "tool_result") {
+            throw fault(CONTEXT_ENTRY_INVALID, {
+              key,
+              at,
+              observed: message.role,
+              expected: "standing content — a system/user/assistant message or a UTF-8 blob (§9.2)",
+              mend: "declare a content block, or send the standing text itself as a list element",
+            })
+          }
         }
       }
+      minted.push(...operand.minted)
+      pins.push(operand.block)
     }
-    return { block: operand.block, minted: operand.minted }
+    const declaration = BlockClass.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) },
+      provenance: provenance ?? modelProvenance,
+      parents: pins,
+    })
+    view.addBlock(declaration)
+    return { block: declaration.id, minted: [...minted, declaration] }
   }
   if (keyClass.kind === "window-after") {
     const operand = typeof value === "string" ? readValueOperand(view, value, "$.value") : undefined
@@ -501,7 +508,7 @@ export const admitStoreWrite = (
   if (keyClass.kind === "model-config") {
     // §17 Priors 3 (a live tape, 2026-08-16): "" IS absence — a model
     // restoring the sandwich spelled the clear as an empty string, the
-    // refusal left the LIVE config standing on the spawner, and the
+    // refusal left the LIVE config standing on the caller, and the
     // root line was covered as a live head. The charitable read makes
     // the natural spelling of "back to the default" lawful.
     if (value === "") return { block: null, minted: [] }
@@ -552,7 +559,7 @@ export const admitStoreWrite = (
 /** §14.3 ATTENUATION IS MONOTONE: a head may dial its own
  * instructions OFF, never back on — a hidden systool restored by its
  * own holder would make the dial a suggestion, not a right. The wider
- * table lives on the spawner's line. Restating `false` and touching an
+ * table lives on the caller's line. Restating `false` and touching an
  * unhidden dial stay lawful; only the unhide (a `true` or a clear over
  * a standing `false`) refuses. */
 const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof classifyKey>): void => {
@@ -565,7 +572,7 @@ const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof
     throw fault("tool_dial_monotone", {
       key,
       expected: "attenuation is monotone — a standing held table cannot be cleared by its own head",
-      mend: "narrow the list instead (a subset), or hand the work to the spawner's wider line (sys_send)",
+      mend: "narrow the list instead (a subset), or hand the work to the caller's wider line (sys_send)",
     })
   }
   if (keyClass.kind !== "tool" || !isSystoolName(keyClass.tool)) return
@@ -580,7 +587,7 @@ const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof
     throw fault("tool_dial_monotone", {
       key,
       expected: "attenuation is monotone — a hidden systool cannot be restored by its own head",
-      mend: "hand the work to the spawner's wider line (sys_send); only a freshly spawned head can hold a wider table",
+      mend: "hand the work to the caller's wider line (sys_send); only a freshly spawned head can hold a wider table",
     })
   }
 }
@@ -794,10 +801,32 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   },
 
   [SYS_RUN]: (view, input) => {
-    // §14.1: execution dereferences a descriptor — running a tool's key
-    // runs its implementation, never the metadata as a prompt.
-    const operand = derefExecution(view, contentOperand(view, input, "the standing prompt"))
-    const targets: { [field: string]: BlockId } = { block: operand.block }
+    const targets: { [field: string]: BlockId } = {}
+    const minted: Block[] = []
+    // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: `context` is the
+    // child's whole standing declaration — an ordered list of
+    // references, each read by the one §8.2 reader NOW (no late
+    // binding: a digest or a STANDING key links, any other JSON mints
+    // a literal) and pinned into targets as context0..N. §14.1 rides
+    // each element: a `tools/*` key dereferences to its
+    // IMPLEMENTATION — running a tool's key runs its implementation,
+    // never the metadata as a prompt. No list means a bare head whose
+    // standing region is its note alone.
+    const declared = input["context"]
+    if (declared !== undefined) {
+      if (!Array.isArray(declared)) {
+        throw fault("tool_input_invalid", {
+          path: "$.context",
+          expected: "an ordered array of references — sha256 ids, standing keys, or literal text entries — the head's whole standing declaration",
+          observed: typeof declared,
+        })
+      }
+      for (const [at, element] of declared.entries()) {
+        const ref = derefExecution(view, readValueOperand(view, element as JsonValue, `$.context[${at}]`))
+        targets[`context${at}`] = ref.block
+        minted.push(...ref.minted)
+      }
+    }
     // §13.3: `input` is CONTENT — the first assignment's text, which the
     // handler lands as the new head's first message; a digest is the
     // charitable delivery of an existing block.
@@ -807,14 +836,16 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     }
     const delivered = typeof first === "string" ? readDigestText(first) : undefined
     if (delivered !== undefined) targets["input"] = view.resolveBlock(delivered.text as BlockId)
-    // §13.3: the lifecycle dial — absent or false is one-shot; a boolean
-    // position spelled "true"/"false" reads as the boolean (§17 Priors 2).
-    const daemon = input["daemon"]
-    if (daemon !== undefined && typeof daemon !== "boolean" && daemon !== "true" && daemon !== "false") {
+    // §13.3: the rest dial — absent or false, rest is RETURN (the first
+    // call-free pass ends the head); `wait: true` makes rest WAIT
+    // (sleep until input). A boolean position spelled "true"/"false"
+    // reads as the boolean (§17 Priors 2).
+    const wait = input["wait"]
+    if (wait !== undefined && typeof wait !== "boolean" && wait !== "true" && wait !== "false") {
       throw fault("tool_input_invalid", {
-        path: "$.daemon",
-        expected: "true keeps the head open between turns to serve; absent or false, its first call-free pass is its ending",
-        observed: typeof daemon,
+        path: "$.wait",
+        expected: "true makes rest WAIT — the head sleeps between turns and serves; absent or false, rest is RETURN — its first call-free pass is its ending",
+        observed: typeof wait,
       })
     }
     if (input["name"] !== undefined) {
@@ -824,7 +855,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       }
       view.reserveHead(name) // §14.7
     }
-    return { targets, ...(operand.minted.length === 0 ? {} : { minted: operand.minted }) }
+    return { targets, ...(minted.length === 0 ? {} : { minted }) }
   },
 
   [SYS_SPAWN]: (view, input) => {
@@ -871,11 +902,11 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   },
 
   [SYS_SEND]: (view, input) => {
-    // §7.5 THE ROLE IS AN ADDRESS: "spawner" resolves through the
+    // §7.5 THE ROLE IS AN ADDRESS: "caller" resolves through the
     // sender's own standing note — the machine's vocabulary read back
     // as an address; a head without a note keeps the literal.
-    const note = spawnNoteFrom((id) => view.block(id), tryStandingKey(view, PREFIX_HEAD_KEY as string))
-    const to = headNameFrom(spawnerAddressed(typeof input["to"] === "string" ? input["to"] : "", note))
+    const note = headNoteFrom((id) => view.block(id), tryStandingKey(view, HEAD_NOTE_KEY as string))
+    const to = headNameFrom(callerAddressed(typeof input["to"] === "string" ? input["to"] : "", note))
     const target = view.headFor(to)
     if (target === undefined) {
       // §17 Priors 3: the refusal teaches where exact names come from —
@@ -883,7 +914,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       // failure happened" and rested on a promise to retry.
       throw fault(HEAD_UNKNOWN, {
         head: to,
-        mend: `no open head bears this name — copy an exact name from your system context (SPAWNED lists heads you launched)${note === undefined ? "" : '; your own spawner answers to the address "spawner"'}`,
+        mend: `no open head bears this name — copy an exact name from your system context (RUNS lists heads you started)${note === undefined ? "" : '; your own caller answers to the address "caller"'}`,
       })
     }
     if (target.kind === "committed" && target.state.status !== "open") {
@@ -994,8 +1025,22 @@ export const admitSystoolCall = (
     view.beginAdmission(at)
     const admitted = admit(view, input, facts)
     const pins = CONTRACT_PINS.get(tool as string)
+    // §14.6: a trailing `*` in a contract pin declares an INDEXED
+    // family (`context*` → context0..N) — the ordered pins an
+    // admission mints one per list element; the family is the
+    // contract's own statement, never a validator loophole.
+    const pinAllowed = (field: string): boolean => {
+      if (pins === undefined) return false
+      if (pins.has(field)) return true
+      for (const pin of pins) {
+        if (!pin.endsWith("*")) continue
+        const stem = pin.slice(0, -1)
+        if (field.startsWith(stem) && /^\d+$/.test(field.slice(stem.length))) return true
+      }
+      return false
+    }
     for (const field of Object.keys(admitted.targets)) {
-      if (pins === undefined || !pins.has(field)) {
+      if (!pinAllowed(field)) {
         throw fault("systool_contract_violated", { tool, field, expected: pins === undefined ? [] : [...pins] })
       }
     }

@@ -12,7 +12,7 @@ import type { StoreView } from "../core/store.ts"
 import { classifyKey, foldStoreView, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName, storeKeyFrom } from "../core/names.ts"
-import { checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
+import { checkProvider, readExecutionValue, readModelConfigValue, readValueOperand } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
 import { SYS_RUN } from "./systool-table.ts"
@@ -488,16 +488,9 @@ export type RunIngressDeps = IngressDeps &
     liveCapable?: (model: Readonly<{ provider: string; model: string }>) => Promise<boolean>
   }>
 
-export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: JsonValue): Promise<RunIngress> => {
-  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ value, input: string, name?, daemon?, config? }" })
-  const value = body["value"]
+export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: JsonValue): Promise<RunIngress> => {
+  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ context?: [refs], input: string, name?, wait?, config?, store? }" })
   const opening = body["input"]
-  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
-    throw fault("run_invalid", {
-      observed: typeof value,
-      expected: "value: the standing prompt — literal content, a sha256:… block id, or a standing key (a tool's key runs its body)",
-    })
-  }
   if (typeof opening !== "string") {
     throw fault("run_invalid", { observed: typeof opening, expected: "input: the opening ask — a head with no first input is never scheduled" })
   }
@@ -518,32 +511,32 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
       })
     }
   }
-  const daemon = body["daemon"] === true
+  const wait = body["wait"] === true
   // §6.9: a lost fence here is congestion — the re-read recomposes,
   // paced by the one fence delay; a bare `continue` once spun hot.
   for (let lost = 0; ; lost += 1) {
     if (lost > 0) await sleepUnlessAborted(fenceDelayMs(lost - 1))
     const at = await deps.records.snapshot()
-    const state = at.head(spawner)
-    if (state === undefined) throw fault("head_unknown", { head: spawner })
-    if (state.status !== "open") throw fault("head_closed", { head: spawner })
+    const state = at.head(caller)
+    if (state === undefined) throw fault("head_unknown", { head: caller })
+    if (state.status !== "open") throw fault("head_closed", { head: caller })
 
     // THE STANDING PROMPT rides THE VALUE READER (§8.2) with the §14.1
     // execution dereference — the exact reading sys_run's admission
-    // performs, over the spawner's fold at the branch point: an
+    // performs, over the caller's fold at the branch point: an
     // instruction a model runs under is a BLOCK, the same for every
-    // modality; a door names it (a standing key like the boot image's
-    // prompts/*, or a digest) or mints a literal, scrubbed like every
-    // ingress — never a second text lane.
-    const base = state.tip // the branch point: the child inherits the spawner's store, the spawner's own chain never moves
+    // modality; a door names it (a standing key like a run module's
+    // `run/<name>/prompt`, or a digest) or mints a literal, scrubbed
+    // like every ingress — never a second text lane.
+    const base = state.tip // the branch point: the child inherits the caller's store, the caller's own chain never moves
     const read = (id: BlockId): Block | undefined => at.block(id)
     const fold = foldStoreView(read, base)
     const view = new StepView(at, fold)
-    const entry = readExecutionValue(view, redactJson(deps.redact, value as JsonValue), viaHttp())
+
     // A carried model/config validates through the ONE reader (§10.18)
     // and rides the child's setup exactly as a dispatch carry would.
     const carries: { key: StoreKey; block: BlockId | null }[] = []
-    const extra: Block[] = [...entry.minted]
+    const extra: Block[] = []
     // §14.3: the door DIALS the child's table at birth — the
     // store's own dial vocabulary only: `tools/<name> = false|true`
     // hides one instruction, `table/held = [names]` holds EXACTLY the
@@ -573,6 +566,22 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
         carries.push({ key: dialKey, block: dial.id })
       }
     }
+    // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: `context` is the
+    // head's WHOLE standing declaration — an ordered list of
+    // references, each read by the one §8.2 reader NOW with the §14.1
+    // execution dereference (a tools/* key names its implementation).
+    // No list means a bare head whose standing region is its note.
+    const declared: BlockId[] = []
+    if (body["context"] !== undefined) {
+      if (!Array.isArray(body["context"])) {
+        throw fault("run_invalid", { expected: "context: an ordered array of references — sha256 ids, standing keys, or literal text entries" })
+      }
+      for (const [at, element] of body["context"].entries()) {
+        const ref = readExecutionValue(view, redactJson(deps.redact, element as JsonValue), viaHttp())
+        extra.push(...ref.minted)
+        declared.push(ref.block)
+      }
+    }
     if (body["config"] !== undefined) {
       const config = readModelConfigValue(body["config"] as JsonValue)
       if (config === undefined) throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object }" })
@@ -589,7 +598,7 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
       carries.push({ key: MODEL_CONFIG_KEY, block: configBlock.id })
     }
     // The opening ask anchors at the branch point — the same gesture
-    // at a moved spawner is a NEW block, so a minted name never
+    // at a moved caller is a NEW block, so a minted name never
     // collides across repeats of one ask (§6.6: names are never
     // reused; the first dial once claimed run/<hash> forever and every
     // later dial of the same words answered head_name_reused).
@@ -601,7 +610,7 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
     })
     // An explicit name is the caller's own claim — taken means taken
     // (the model path's law). A MINTED name climbs deterministically
-    // past spent names: the same ask at an unmoved spawner is a new
+    // past spent names: the same ask at an unmoved caller is a new
     // head, not a replay.
     let name: HeadName
     if (typeof body["name"] === "string" && body["name"] !== "") {
@@ -611,12 +620,13 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
       for (let n = 2; at.head(claim) !== undefined; n += 1) claim = headNameFrom(`${mintedHeadName("run", input.id) as string}-${n}`)
       name = claim
     }
-    const setup = runSetup(base, entry.block, name, spawner, mirrorToolKeys(fold, read, entry.block), daemon, carries)
+    const mirrors = [...new Set(declared.flatMap((pin) => mirrorToolKeys(fold, read, pin)))]
+    const setup = runSetup(base, declared, name, caller, mirrors, wait, carries)
     // §7.2/§13.3: THE ONE FOOTPRINT — a spawn is visible WHERE IT
     // HAPPENED. The model's sys_run lands a call/result pair on the
-    // spawner's chain and every projection (the glass's head chip, the
+    // caller's chain and every projection (the glass's head chip, the
     // window's exchange) derives from that one record; a door's run
-    // once left the spawner's chain untouched and the call button's
+    // once left the caller's chain untouched and the call button's
     // line was invisible in the very history that spawned it. The SAME
     // pair lands here, wearing the door's provenance — only the author
     // differs, exactly the gesture's law.
@@ -626,15 +636,15 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
         role: "tool_call",
         tool: SYS_RUN,
         input: redactJson(deps.redact, {
-          value: value as JsonValue,
+          ...(Array.isArray(body["context"]) ? { context: body["context"] as JsonValue } : {}),
           input: opening,
           ...(typeof body["name"] === "string" && body["name"] !== "" ? { name: body["name"] } : {}),
-          ...(daemon ? { daemon: true } : {}),
+          ...(wait ? { wait: true } : {}),
         }),
-        targets: { block: entry.block },
+        targets: Object.fromEntries(declared.map((pin, at) => [`context${at}`, pin])),
       },
       provenance: viaHttp(),
-      parents: [base, entry.block],
+      parents: [base, ...declared],
     })
     const ack = Block.create({
       type: MESSAGE_TYPE,
@@ -655,7 +665,7 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
       })
     } catch (error) {
       // A rival door claimed the name between snapshot and commit, or
-      // the spawner's own pass moved the chain under the footprint —
+      // the caller's own pass moved the chain under the footprint —
       // re-read and land again; an explicit name's collision is the
       // caller's to hear.
       if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) continue
@@ -742,7 +752,7 @@ export const ingressModel = async (deps: ModelIngressDeps, head: HeadName, confi
 
 /** §7.2's close gesture from a door: EXTERNAL CLOSE INGRESS — §6.7's one close
  * mechanism performed from a door: terminals for anything unfinished,
- * the advance-close, the closure delivery to the spawner, all in one
+ * the advance-close, the closure delivery to the caller, all in one
  * commit — exactly what sys_close performs, with the door's own
  * provenance and no model pass. Idempotent: a head already closed
  * answers its state instead of faulting. */

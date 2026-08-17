@@ -11,7 +11,7 @@ import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import type { StoreView } from "../core/store.ts"
-import { foldStoreEntry, foldStoreView, PREFIX_HEAD_KEY, readStoredJson } from "../core/store.ts"
+import { foldStoreEntry, foldStoreView, HEAD_NOTE_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
 import { routeOfMessage } from "./projection.ts"
 import { BOUNDARY_TOOLS, SYS_SEND } from "./systool-table.ts"
@@ -56,49 +56,49 @@ export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call",
 
 /** §13.3: what a standing `prefix/head` note says about this head's
  * birth and lifecycle — the ONE decoder the §6.7 closure delivery, the
- * one-shot ending and the §10.9 SPAWNED region consult. A note without
- * a spawner (a callee's law note, a mangled import) answers nothing:
+ * one-shot ending and the §10.9 RUNS region consult. A note without
+ * a caller (a callee's law note, a mangled import) answers nothing:
  * the callee completes through its driver, and a peer holds no note at
  * all. */
-export type SpawnNote = Readonly<{ spawner: HeadName; daemon: boolean }>
+export type HeadNote = Readonly<{ caller: HeadName; wait: boolean }>
 
 /** The same decoder from a bare entry block — admission resolves the
  * standing `prefix/head` key through its own view door and hands the
  * block here, so the note has ONE reader whatever the seat. */
-export const spawnNoteFrom = (read: BlockReader, entryBlock: BlockId | undefined): SpawnNote | undefined => {
+export const headNoteFrom = (read: BlockReader, entryBlock: BlockId | undefined): HeadNote | undefined => {
   if (entryBlock === undefined) return undefined
   const block = read(entryBlock)
   const note = block === undefined ? undefined : readStoredJson(block)
-  if (!isJsonObject(note) || typeof note["spawner"] !== "string") return undefined
+  if (!isJsonObject(note) || typeof note["caller"] !== "string") return undefined
   try {
-    return { spawner: headNameFrom(note["spawner"]), daemon: note["daemon"] === true }
+    return { caller: headNameFrom(note["caller"]), wait: note["wait"] === true }
   } catch {
     return undefined // a mangled note is inert, never a crash out of an ending
   }
 }
 
-export const spawnNoteOf = (read: BlockReader, store: StoreView): SpawnNote | undefined =>
-  spawnNoteFrom(read, store.get(PREFIX_HEAD_KEY)?.block)
+export const headNoteOf = (read: BlockReader, store: StoreView): HeadNote | undefined =>
+  headNoteFrom(read, store.get(HEAD_NOTE_KEY)?.block)
 
-/** §7.5 THE ROLE IS AN ADDRESS: "spawner" names a spawned head's own
- * spawner wherever a head name is expected — the standing `prefix/head`
+/** §7.5 THE ROLE IS AN ADDRESS: "caller" names a run head's own
+ * caller wherever a head name is expected — the standing `head`
  * note resolves it; a head without a note keeps the literal. The word
- * is the machine's own vocabulary (the note says `spawner`, the
- * projection says SPAWNED), and a live line addressed its delegation
- * exactly so — `to: "spawner"` — and was refused `head_unknown` with
+ * is the machine's own vocabulary (the note says `caller`, the
+ * projection says RUNS), and a live line addressed its delegation
+ * exactly so — `to: "caller"` — and was refused `head_unknown` with
  * nothing taught: the caller heard an apology for a "failure" that was
  * this reader rejecting the system's own projection as an address. */
-export const SPAWNER_ADDRESS = "spawner"
+export const CALLER_ADDRESS = "caller"
 
-export const spawnerAddressed = (to: string, note: SpawnNote | undefined): string =>
-  to === SPAWNER_ADDRESS && note !== undefined ? (note.spawner as string) : to
+export const callerAddressed = (to: string, note: HeadNote | undefined): string =>
+  to === CALLER_ADDRESS && note !== undefined ? (note.caller as string) : to
 
 /** The same note read from a tip by the bounded single-key fold: the
- * §10.9 SPAWNED region asks it of every open head on every
+ * §10.9 RUNS region asks it of every open head on every
  * composition, so the walk must stop at the deciding record instead of
  * folding whole foreign stores. */
-export const spawnNoteAt = (read: BlockReader, tip: BlockId): SpawnNote | undefined =>
-  spawnNoteFrom(read, foldStoreEntry(read, tip, PREFIX_HEAD_KEY)?.block)
+export const headNoteAt = (read: BlockReader, tip: BlockId): HeadNote | undefined =>
+  headNoteFrom(read, foldStoreEntry(read, tip, HEAD_NOTE_KEY)?.block)
 
 const atBranchBase = (block: Block): boolean =>
   block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
@@ -232,13 +232,13 @@ export const terminalChain = (
 
 /**
  * §6.7: THE CLOSURE DELIVERS ALONG THE LINK — the exit-signal law. A
- * closing Head whose standing `prefix/head` note names a spawner with
- * an open Head enqueues one evidence block on that spawner: the closed
+ * closing Head whose standing `prefix/head` note names a caller with
+ * an open Head enqueues one evidence block on that caller: the closed
  * name plus the Head's LAST WORD (its tip before the closing
  * machinery), pinned and loadable — a spawned computation's death is
  * never silent to its launcher, mirroring the delivered process
  * terminal (§11.13). The note IS the link: clearing it is unlink, and
- * a note naming no spawner delivers nothing — a peer holds none, and a
+ * a note naming no caller delivers nothing — a peer holds none, and a
  * callee's §14.11 law note deliberately omits the field (a callee
  * returns by the §14.11 merge, never twice). No parent field, no exit
  * value: the link is standing data, the return value is the
@@ -263,7 +263,7 @@ export const restingAnswers = (
   /** The chain tip the pairs extend (the assistant block). */
   tip: BlockId,
   owed: ReadonlySet<string>,
-  /** The spawner a one-shot ending already serves through the closure
+  /** The caller a one-shot ending already serves through the closure
    * delivery — the same words must not arrive twice. */
   skip?: string,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[]; tip: BlockId; targets: readonly HeadName[] }> | undefined => {
@@ -319,25 +319,25 @@ export const closureDelivery = (
    * the tip fold for a foreign one. */
   store: StoreView,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> | undefined => {
-  const note = spawnNoteOf(read, store)
-  if (note === undefined || note.spawner === closed) return undefined
+  const note = headNoteOf(read, store)
+  if (note === undefined || note.caller === closed) return undefined
   // THE FORK OF THE CLOSURE (§6.7): a closure is WORK RETURNED — the
-  // spawner awaits a worker's ending, so the delivery lands as input
+  // caller awaits a worker's ending, so the delivery lands as input
   // and provokes the receiving pass. A DAEMON is awaited by NOBODY:
   // its close is a fact the record already states (the head leaves
-  // the spawner's live region by construction, the trajectory stays
+  // the caller's live region by construction, the trajectory stays
   // readable), so nothing delivers and no pass is spent — a phone
-  // line's hang-up once cost the spawner a full model pass just to
-  // nod at it, and a quiet enqueue instead would pin the spawner's
+  // line's hang-up once cost the caller a full model pass just to
+  // nod at it, and a quiet enqueue instead would pin the caller's
   // glass on a spinner for input nobody was going to answer.
-  if (note.daemon) return undefined
-  const target = heads(note.spawner)
+  if (note.wait) return undefined
+  const target = heads(note.caller)
   if (target === undefined || target.status !== "open") return undefined
   // §6.7: the LAST WORD is the head's own last block — a delivery is
   // closing-pass machinery, not the word. A driven worker whose closing
   // pass consumed "close now" and emitted only the sys_close call
   // delivered the wrap of that very nudge on a live record, while
-  // its report stood one block behind; the spawner, handed its own
+  // its report stood one block behind; the caller, handed its own
   // words back, hunted the filesystem for the report the closure was
   // supposed to hand it.
   let word = lastWord

@@ -1,6 +1,0 @@
-{
-  "value": "line/voice",
-  "input": "",
-  "daemon": true,
-  "store": [{ "key": "table/held", "value": ["sys_send", "sys_close", "recall"] }]
-}

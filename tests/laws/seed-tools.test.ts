@@ -233,10 +233,56 @@ test("§11.7 pin_file is the bench-to-graph half — a program-made file lands a
     }
     const canonical = await typesOf("write_file")
     assert.equal(await typesOf("pin_file"), canonical)
+    assert.equal(await typesOf("pin_tree"), canonical)
     assert.equal(await typesOf("edit_file"), canonical)
     // .cjs is JavaScript to edit_file's syntax gate, so the one table
     // must type it — a table without it pinned .cjs as text/plain
     assert.ok(canonical.includes("cjs: 'text/javascript'"), "the table types .cjs as JavaScript")
+  } finally {
+    await close()
+  }
+})
+
+test("§11.10-11 pin_tree pins a bench folder whole: one unit per file in byte path order, typed by the one table; refusals name the mend", async () => {
+  const { dir, close } = await rig()
+  try {
+    await mkdir(join(dir, "pack", "scripts"), { recursive: true })
+    await writeFile(join(dir, "pack", "SKILL.md"), "# know-how\n")
+    await writeFile(join(dir, "pack", "scripts", "run.py"), "print('hi')\n")
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00])
+    await writeFile(join(dir, "pack", "logo.png"), png)
+    const pinned = await call("pin_tree", { dir: "pack" }, dir)
+    assert.equal(pinned.code, 0)
+    const lines = pinned.stdout.trim().split("\n")
+    assert.deepEqual(JSON.parse(lines[0]!), { dir: "pack", files: 3, bytes: 28 })
+    const units = lines.slice(1).map((line) => JSON.parse(line) as { path: string; mediaType: string })
+    assert.deepEqual(
+      units.map((unit) => unit.path),
+      ["SKILL.md", "logo.png", "scripts/run.py"],
+      "byte path order — host readdir order never decides",
+    )
+    assert.equal(units[1]!.mediaType, "image/png")
+    assert.ok(lines[2]!.includes(Buffer.from(png).toString("base64")), "binary rides the base64 envelope")
+    // refusals: a missing folder names the neighbors, a file names
+    // pin_file, an empty folder pins nothing, a symlink names the mend
+    const missing = await call("pin_tree", { dir: "gone" }, dir)
+    assert.equal(missing.code, 1)
+    assert.ok(missing.stderr.includes("pack"), "the refusal names the neighbors")
+    const file = await call("pin_tree", { dir: "pack/SKILL.md" }, dir)
+    assert.equal(file.code, 1)
+    assert.ok(file.stderr.includes("pin_file"), "a file names the single-file road")
+    await mkdir(join(dir, "empty"))
+    const empty = await call("pin_tree", { dir: "empty" }, dir)
+    assert.equal(empty.code, 1)
+    assert.ok(empty.stderr.includes("empty folder pins nothing"))
+    await symlink(join(dir, "pack", "SKILL.md"), join(dir, "pack", "alias.md"))
+    const linked = await call("pin_tree", { dir: "pack" }, dir)
+    assert.equal(linked.code, 1)
+    assert.ok(linked.stderr.includes("symbolic link"), "a symlink refuses with its mend")
+    // the workspace fence holds for folders exactly as for files
+    const outside = await call("pin_tree", { dir: ".." }, dir)
+    assert.equal(outside.code, 1)
+    assert.ok(outside.stderr.includes("escapes the Computer workspace"))
   } finally {
     await close()
   }

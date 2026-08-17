@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { CODEC } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
@@ -33,7 +34,7 @@ import type { Clock } from "../ports/clock.ts"
 import { foldRecordUsage } from "../core/usage.ts"
 import { TokenMeter } from "../adapters/meter/token-meter.ts"
 import { buildRedactor } from "./redactor.ts"
-import { loadSeedImage } from "./seed.ts"
+import { bakeBundle } from "./bake.ts"
 import { boot } from "./boot.ts"
 import { identitySigners, loadOrMintIdentity, parsePeers } from "./identity.ts"
 import { renderMarkdown } from "../adapters/markdown/render.ts"
@@ -46,7 +47,9 @@ import { startRecall } from "../indexer/serve.ts"
  * fixed operational limits are supplied here and only here — none of it
  * is portable graph state.
  *
- * Environment: BERRY_DIR (seed/ and .berry/ live under it), BERRY_MODEL,
+ * Environment: BERRY_DIR (seed/ and .berry/ live under it), BERRY_BUNDLE
+ * (a baked seed bundle to boot from; absent, the seed/ source tree is
+ * baked in-process — the same bytes by construction, §19.5), BERRY_MODEL,
  * BERRY_TOKEN_BUDGET (line-lifetime token ceiling, unmetered absent),
  * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT,
  * BERRY_ORIGINS (extra browser origins the HTTP door grants),
@@ -75,6 +78,7 @@ import { startRecall } from "../indexer/serve.ts"
  * behind it. */
 const MACHINE_KNOBS = [
   "BERRY_DIR",
+  "BERRY_BUNDLE",
   "BERRY_MODEL",
   "BERRY_PROVIDER",
   "BERRY_LIVE_MODEL",
@@ -161,8 +165,14 @@ export const run = async (): Promise<void> => {
   // machine's name among peers. The grant follows the key.
   const signers = identitySigners(await loadOrMintIdentity(join(dir, ".berry", "identity.key")))
   const table = SystoolTable.build(new Set([COMPUTER_CAPABILITY, SIGN_CAPABILITY]))
-  await boot(records, await loadSeedImage(join(dir, "seed")))
-  berryLog.info("booted", { dir })
+  // §19.5: boot consumes only the baked byte form; the in-process bake
+  // of the source tree emits the identical bytes, so the two roads are
+  // one bundle. The tip in the log IS the seed version.
+  const bundlePath = knob("BERRY_BUNDLE")
+  const bundle =
+    bundlePath !== undefined ? new Uint8Array(await readFile(bundlePath)) : (await bakeBundle(join(dir, "seed"))).bytes
+  const seeded = await boot(records, blobs, bundle)
+  berryLog.info("booted", { dir, bundle: seeded })
 
   // §10.20: the meter — the seed is the record's own usage fold, so the
   // gauge and the gate survive restart from evidence alone; the ceiling
@@ -271,10 +281,10 @@ export const run = async (): Promise<void> => {
     attaches,
     records,
     blobs,
-    // §11.3: the bench is the model's, not machine-lived — it sits BESIDE
+    // §11.3: the workspace is the model's, not machine-lived — it sits BESIDE
     // .berry, so the machine's own record store is never one hop from a
     // spawned program's cwd (the industry floor: orchestrator state never
-    // lives next to the bench).
+    // lives next to the workspace).
     computer: new HostComputer({
       workspace: join(dir, "workspace"),
       // §11.3/§10.6: BERRY_URL names the machine's own loopback surface
@@ -439,7 +449,7 @@ export const run = async (): Promise<void> => {
     manager,
     ...machineLimits,
     clock: hostClock, // §10.14/§19.3: the brief states the host's civil time — the machine's one time sense, supplied HERE
-    bench: resolve(join(dir, "workspace")), // §10.9: the bench root stated in every brief — the same resolved path the Computer operates in, so no model ever guesses it
+    workspace: resolve(join(dir, "workspace")), // §10.9: the workspace root stated in every brief — the same resolved path the Computer operates in, so no model ever guesses it
     meter, // §10.20: usage reported per pass, the gauge in the brief, the gate at the scheduler
     log: hub.channel("machine.step"),
     schedulerLog: hub.channel("machine.scheduler"),

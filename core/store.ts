@@ -142,7 +142,7 @@ export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): St
  * same law by construction; a cleared key answers undefined exactly as
  * the full view omits it. The early stop is the point: a branched
  * head's setup keys (§13.3) decide within its own segment, so a reader
- * asking one question never walks the spawner's whole past.
+ * asking one question never walks the caller's whole past.
  */
 export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, key: StoreKey): StoreEntry | undefined => {
   let entry: StoreEntry | undefined
@@ -155,15 +155,18 @@ export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, ke
 }
 
 /**
- * Recognized key classes (§9.1): `prefix/*` (ordered standing system
- * content), `tools/*` (tool declaration — one canonical descriptor
- * block whose `body` names the implementation), `window/after`
- * (exclusive Window boundary), `model/config` (the config block),
- * `table/held` (the head's HELD TABLE, §14.3).
+ * Recognized key classes (§9.1): `context` (the head's ONE ordered
+ * band declaration — what projects into its system band, in the
+ * declaration's order), `tools/*` (tool declaration — one canonical
+ * descriptor block whose `body` names the implementation),
+ * `window/after` (exclusive Window boundary), `model/config` (the
+ * config block), `table/held` (the head's HELD TABLE, §14.3).
  * Every other key is FREE storage — first-class, listed in the STORE
- * region (§10.9), read back with `sys_load`. A tools key whose suffix
- * is no lawful ToolName is a malformed declaration, not a free one
- * (§14.5).
+ * region (§10.9), read back with `sys_load`; standing content
+ * (prompts, manuals) lies under ANY free key and enters a band only
+ * through a `context` declaration that names it. A tools key whose
+ * suffix is no lawful ToolName is a malformed declaration, not a
+ * free one (§14.5).
  */
 export const WINDOW_AFTER_KEY = storeKeyFrom("window/after")
 export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
@@ -174,12 +177,18 @@ export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
  * here does not exist for this head — and a tool added to the machine
  * tomorrow does not leak into an attenuated head by default. */
 export const TABLE_HELD_KEY = storeKeyFrom("table/held")
-export const PREFIX_NAMESPACE = "prefix/"
 export const TOOLS_NAMESPACE = "tools/"
-/** The machine-authored Prefix keys (§13.3): the branch entry and the
- * spawn note — writers name them from here, never as literals. */
-export const PREFIX_ENTRY_KEY = storeKeyFrom(`${PREFIX_NAMESPACE}entry`)
-export const PREFIX_HEAD_KEY = storeKeyFrom(`${PREFIX_NAMESPACE}head`)
+/** §9.1/§9.2: the head's CONTEXT — ONE standing declaration of what
+ * enters its system band and in what ORDER: a message block whose
+ * ordered parts pin the standing content (records lie under ANY free
+ * key — the declaration alone decides what projects). No namespace
+ * scans, no name conventions, no ordering by key spelling: the list
+ * is the law of the band. */
+export const CONTEXT_KEY = storeKeyFrom("context")
+/** §13.3/§6.7: the head's birth note — caller, lifecycle, ending law.
+ * A free-shaped key the machinery reads by name; the closure delivery
+ * and the SPAWNED region consult it, and clearing it is unlink. */
+export const HEAD_NOTE_KEY = storeKeyFrom("head")
 
 /** StoreKey for a tool declaration (§14.1): `tools/<name>`. */
 export const toolStoreKey = (tool: ToolName): StoreKey => storeKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
@@ -192,14 +201,14 @@ export const toolStoreKey = (tool: ToolName): StoreKey => storeKeyFrom(`${TOOLS_
  * the one place it looks). */
 export const SYSTEM_KEY_SPELLINGS: readonly string[] = [
   `${TOOLS_NAMESPACE}*`,
-  `${PREFIX_NAMESPACE}*`,
+  CONTEXT_KEY as string,
   MODEL_CONFIG_KEY as string,
   WINDOW_AFTER_KEY as string,
   TABLE_HELD_KEY as string,
 ]
 
 export type KeyClass =
-  | Readonly<{ kind: "prefix" }>
+  | Readonly<{ kind: "context" }>
   | Readonly<{ kind: "tool"; tool: ToolName }>
   | Readonly<{ kind: "tool-malformed" }>
   | Readonly<{ kind: "window-after" }>
@@ -208,7 +217,7 @@ export type KeyClass =
   | Readonly<{ kind: "free" }>
 
 export const classifyKey = (key: StoreKey): KeyClass => {
-  if (key.startsWith(PREFIX_NAMESPACE)) return { kind: "prefix" }
+  if (key === CONTEXT_KEY) return { kind: "context" }
   if (key.startsWith(TOOLS_NAMESPACE)) {
     try {
       return { kind: "tool", tool: toolNameFrom(key.slice(TOOLS_NAMESPACE.length)) }

@@ -10,7 +10,7 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { MessagePart } from "../core/message.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder, PREFIX_ENTRY_KEY } from "../core/store.ts"
+import { CONTEXT_KEY } from "../core/store.ts"
 import type { ProjectedTool } from "../core/contracts.ts"
 import { projectParts } from "./result-render.ts"
 import type { ModelContext, ToolDeclaration, WindowMessage } from "../ports/model.ts"
@@ -19,9 +19,10 @@ import type { MeterReading } from "../ports/meter.ts"
 import type { WindowFill } from "../core/window.ts"
 
 /**
- * The identity prefix stays minimal (§17.8): what the machine is, and the
- * one behavioural law of an ending — operational guidance lives in
- * `prefix/*` content, exact schemas come only from the filtered table.
+ * The identity kernel stays minimal (§17.8): what the machine is, and the
+ * one behavioural law of an ending — operational guidance lives in the
+ * standing content the head's `context` declares; exact schemas come
+ * only from the filtered table.
  */
 export const IDENTITY =
   "You operate one head of a record machine: every settled block is immutable, " +
@@ -56,11 +57,11 @@ export type BriefGauges = Readonly<{
   clock?: ClockReading | undefined
   meter?: MeterReading | undefined
   window?: WindowFill | undefined
-  /** §10.9: the bench root is invisible state — a live model composed
+  /** §10.9: the workspace root is invisible state — a live model composed
    * an absolute wrapper path from a GUESSED workspace root and burned
    * three passes hunting the real one; the brief states it, so no path
    * is ever guessed. */
-  bench?: string | undefined
+  workspace?: string | undefined
   /** docs/LIVE.md: the composition's admitted STREAMING model is
    * invisible state — no door lists which refs stream, so without the
    * statement the dial gesture is a guess; stated, the sandwich
@@ -93,13 +94,13 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
       : `Window: ${window.size} of ${window.max} ${window.unit} (${Math.round((window.size / window.max) * 100)}%). `
   const pressure =
     window !== undefined && window.max > 0 && window.size * 100 >= window.max * WINDOW_PRESSURE_PERCENT
-      ? "Window pressure is high: before unrelated work, emit a concise continuity summary, store it under prefix/memory/*, then set window/after to that store ack's block id; keep on-demand manuals under free keys such as skills/* and load them only when needed. "
+      ? "Window pressure is high: before unrelated work, emit a concise continuity summary, store it under a key of yours, re-store `context` with that key in the list, then set window/after to that store ack's block id; keep on-demand manuals under free keys such as skills/* and load them only when needed. "
       : ""
-  const bench = gauges.bench === undefined ? "" : `Bench root: ${gauges.bench} (file-tool paths are relative to it; bash starts there). `
+  const workspace = gauges.workspace === undefined ? "" : `Workspace root: ${gauges.workspace} (file-tool paths are relative to it; bash starts there). `
   const live =
     gauges.live === undefined
       ? ""
-      : `Live model: a head whose model/config selects {"model":{"provider":"${gauges.live.provider}","model":"${gauges.live.model}"}} STREAMS speech both ways — every vendor turn is this head's ordinary pass, input and output transcripts land as its own user and assistant blocks, and a client attaches through the stream door. Open one with the equip sandwich in ONE output: sys_store model/config to that value, sys_run (value: any standing key, block id or literal instruction; input: the opening ask — REQUIRED, a head with no first input is never scheduled and never appears; daemon true to serve across turns; name it to address it later), sys_store model/config value "" to restore. Close it later with sys_close. `
+      : `Live model: a head whose model/config selects {"model":{"provider":"${gauges.live.provider}","model":"${gauges.live.model}"}} STREAMS speech both ways — every vendor turn is this head's ordinary pass, input and output transcripts land as its own user and assistant blocks, and a client attaches through the stream door. Open one with the equip sandwich in ONE output: sys_store model/config to that value, sys_run (context: [any standing key, block id or literal instruction]; input: the opening ask — REQUIRED, a head with no first input is never scheduled and never appears; wait true to serve across turns; name it to address it later), sys_store model/config value "" to restore. Close it later with sys_close. `
   const answering =
     question === "input"
       ? "This pass answers the input that just landed above."
@@ -109,7 +110,7 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
     spend +
     fill +
     pressure +
-    bench +
+    workspace +
     live +
     answering +
     " Calls keep the work alive; words without a call put this head to sleep, " +
@@ -119,9 +120,9 @@ export const composeBrief = (question: "input" | "results", gauges: BriefGauges 
 
 /** §9.2's refusal code, minted once beside its owner — the write door
  * (machine/admission.ts) refuses the same class with the same word. */
-export const PREFIX_ENTRY_INVALID = "prefix_entry_invalid"
+export const CONTEXT_ENTRY_INVALID = "context_entry_invalid"
 
-export type PrefixSources = Readonly<{
+export type ContextSources = Readonly<{
   block: (id: BlockId) => Block | undefined
   /** §10.4: the byte loader — blob-addressed standing text loads and
    * prices here, BEFORE any provider call; a missing blob faults. */
@@ -133,54 +134,76 @@ export type PrefixSources = Readonly<{
   sizeOf?: (block: Block) => number
 }>
 
-export type ProjectedPrefix = Readonly<{ entries: readonly MessagePart[]; notices: readonly Fault[] }>
+export type ProjectedContext = Readonly<{ entries: readonly MessagePart[]; notices: readonly Fault[] }>
 
 /**
- * Prefix projection (§9.2) — ONE walk prices and projects: accepts
- * addressed `system`, `user` or `assistant` messages — ordered parts as
- * system entries — and a blob whose bytes decode as UTF-8 text as one
- * system entry; any other blob faults; `tool_call` and `tool_result`
- * never project. Every entry is a block (§8.1). §10.5: each entry draws
- * the pool as it projects — an over-window entry is SKIPPED with its
- * stated notice, a lawful degrade, never a structural fault. The old
- * form walked twice — a pricer that stayed silent so a second walk
- * could fault, each deferring to the other.
+ * Band projection (§9.2) — the head's `context` entry is ONE message
+ * block whose ordered parts declare the band: each block part pins
+ * standing content (an addressed `system`/`user`/`assistant` message —
+ * ordered parts as system entries — or a blob whose bytes decode as
+ * UTF-8 text; `tool_call`/`tool_result` never project), each text part
+ * is its own system entry. THE LIST IS THE ORDER — no namespace scan,
+ * no key spelling, no forced tail. Records lie under ANY free key; the
+ * declaration alone decides what stands. §10.5: each entry draws the
+ * pool as it projects — an over-window entry is SKIPPED with its
+ * stated notice, a lawful degrade, never a structural fault. No
+ * `context` entry means a bare band.
  */
-export const projectPrefix = async (view: StoreView, sources: PrefixSources): Promise<ProjectedPrefix> => {
-  const projected: { key: string; parts: readonly MessagePart[] }[] = []
+export const projectContext = async (view: StoreView, sources: ContextSources): Promise<ProjectedContext> => {
+  const declared = view.get(CONTEXT_KEY)
+  if (declared === undefined) return { entries: [], notices: [] }
+  const root = sources.block(declared.block)
+  if (root === undefined) throw fault("block_unknown", { block: declared.block })
+  if (root.type !== MESSAGE_TYPE) {
+    throw fault(CONTEXT_ENTRY_INVALID, { key: CONTEXT_KEY, observed: root.type, expected: "one message block of ordered parts" })
+  }
+  const declaration = decodeMessage(root.payload)
+  if (declaration.role === "tool_call" || declaration.role === "tool_result") {
+    throw fault(CONTEXT_ENTRY_INVALID, { key: CONTEXT_KEY, observed: declaration.role, expected: "a content message" })
+  }
+  const projected: MessagePart[] = []
   const notices: Fault[] = []
-  const overWindow = (key: string, block: BlockId, chars: number): void => {
+  const overWindow = (at: number, block: BlockId | undefined, chars: number): void => {
     notices.push({
-      code: "prefix_over_window",
+      code: "context_over_window",
       detail: {
-        key,
-        block,
+        key: CONTEXT_KEY as string,
+        at,
+        ...(block === undefined ? {} : { block }),
         chars,
         window: sources.pool?.remaining() ?? 0,
-        mend: "the standing entry exceeds the window — store a distilled note under the key (or clear it); the full content stays addressable at its block",
+        mend: "the declared entry exceeds the window — declare a distilled note in its place; the full content stays addressable at its block",
       },
     })
   }
-  // §9.3: pricing walks canonical key byte order — the pool grants in
-  // one deterministic order however the output is arranged below.
-  for (const entry of inCanonicalKeyOrder(view)) {
-    if (classifyKey(entry.key).kind !== "prefix") continue
-    const block = sources.block(entry.block)
-    if (block === undefined) throw fault("block_unknown", { block: entry.block })
+  for (const [at, part] of declaration.parts.entries()) {
+    if (part.kind === "text") {
+      if (sources.pool !== undefined && !sources.pool.draw(part.text.length)) {
+        overWindow(at, undefined, part.text.length)
+        continue
+      }
+      projected.push({ kind: "text", text: part.text })
+      continue
+    }
+    if (part.kind !== "block") {
+      throw fault(CONTEXT_ENTRY_INVALID, { key: CONTEXT_KEY, observed: part.kind, expected: "block or text parts" })
+    }
+    const block = sources.block(part.block)
+    if (block === undefined) throw fault("block_unknown", { block: part.block })
     if (block.type === MESSAGE_TYPE) {
       const message = decodeMessage(block.payload)
       if (message.role === "tool_call" || message.role === "tool_result") {
-        throw fault(PREFIX_ENTRY_INVALID, { key: entry.key, observed: message.role, expected: "system|user|assistant" })
+        throw fault(CONTEXT_ENTRY_INVALID, { key: CONTEXT_KEY, observed: message.role, expected: "system|user|assistant" })
       }
       const chars = sources.sizeOf?.(block) ?? 0
       if (sources.pool !== undefined && !sources.pool.draw(chars)) {
-        overWindow(entry.key as string, entry.block, chars)
+        overWindow(at, part.block, chars)
         continue
       }
       // §10.2: stored parts carry pins only — a block part projects as
       // its canonical structured view, never a bare bracketed id on the
       // wire.
-      projected.push({ key: entry.key as string, parts: projectParts(sources.block, message.parts) })
+      projected.push(...projectParts(sources.block, message.parts))
       continue
     }
     if (block.type === BLOB_TYPE) {
@@ -191,32 +214,26 @@ export const projectPrefix = async (view: StoreView, sources: PrefixSources): Pr
       try {
         text = utf8Strict.decode(bytes)
       } catch {
-        throw fault("prefix_blob_not_text", { key: entry.key, blob: record.blob, mediaType: record.mediaType })
+        throw fault("context_blob_not_text", { key: CONTEXT_KEY as string, blob: record.blob, mediaType: record.mediaType })
       }
       if (sources.pool !== undefined && !sources.pool.draw(text.length)) {
-        overWindow(entry.key as string, entry.block, text.length)
+        overWindow(at, part.block, text.length)
         continue
       }
-      projected.push({ key: entry.key as string, parts: [{ kind: "text", text }] })
+      projected.push({ kind: "text", text })
       continue
     }
-    throw fault(PREFIX_ENTRY_INVALID, { key: entry.key, observed: block.type, expected: "message or blob" })
+    throw fault(CONTEXT_ENTRY_INVALID, { key: CONTEXT_KEY, observed: block.type, expected: "message or blob" })
   }
-  // §9.3/§10.9: the head's OWN entry stands LAST — closest to the
-  // conversation. The entry is the head's standing prompt (§13.3);
-  // alphabetical order buried a spawned head's persona under fifteen
-  // thousand characters of inherited machine law on a live trajectory,
-  // and the head answered as the manual instead of as itself.
-  projected.sort((a, b) => Number(a.key === (PREFIX_ENTRY_KEY as string)) - Number(b.key === (PREFIX_ENTRY_KEY as string)))
-  return { entries: projected.flatMap((p) => p.parts), notices }
+  return { entries: projected, notices }
 }
 
-/** §10.9: one line of the STORE region — a free key and its nature. */
-export type StoreListing = Readonly<{ key: string; nature: JsonValue }>
+/** §10.9: one line of the STORE region — a free key and its glimpse. */
+export type StoreListing = Readonly<{ key: string; glimpse: JsonValue }>
 
 /** §10.9: one line of the SPAWNED region — a live spawned head and the
  * lifecycle its standing note declares. */
-export type SpawnedHead = Readonly<{ head: string; daemon: boolean }>
+export type SpawnedHead = Readonly<{ head: string; wait: boolean }>
 
 /** §12.13: one structural attach offer a client announced — opaque
  * strings end to end: the machine matches `offer` by equality at the
@@ -243,8 +260,10 @@ const renderTool = (projected: ProjectedTool): ToolDeclaration => {
 }
 
 export type ContextInputs = Readonly<{
-  prefix: readonly MessagePart[]
-  /** §10.9: the STORE region — every standing free key with its nature,
+  /** §9.2: the projected band — the head's `context` declaration
+   * resolved in ITS order. */
+  band: readonly MessagePart[]
+  /** §10.9: the STORE region — every standing free key with its glimpse,
    * canonical order. The head's own memory index is invisible state and
    * invisible state must be stated where the model looks: without it a
    * model burns calls re-discovering what it already holds. */
@@ -272,7 +291,7 @@ export type ContextInputs = Readonly<{
     }>
   }>[]
   /** §10.9: the SPAWNED region — the head's own LIVE spawned heads, the
-   * same invisible-state law: a live spawner hand-kept a store ledger
+   * same invisible-state law: a live caller hand-kept a store ledger
    * of the four research lines it had launched, bookkeeping the record
    * already held. Derived at composition (§8.4), never stored: the
    * note IS the link (§6.7), so a cleared note unlinks and a closed
@@ -304,17 +323,17 @@ const viewEvidence = (view: Readonly<{ attach?: Readonly<{ offer: string; host?:
 }
 
 /**
- * One composed message order (§10.9): the identity prefix, then Prefix
- * entries in canonical key order, then the STORE, PROCESSES, SPAWNED,
+ * One composed message order (§10.9): the identity kernel, then the
+ * band in its declared order, then the STORE, PROCESSES, SPAWNED,
  * ANNOUNCEMENTS and NOTICES regions (each absent when empty), then Window
  * messages oldest to newest ending with the prepared deliveries, then the
  * turn brief. Nothing else enters the composed messages; tools ride
  * beside them as the filtered table.
  */
 export const composeContext = (inputs: ContextInputs): ModelContext => {
-  const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.prefix]
+  const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.band]
   if (inputs.store !== undefined && inputs.store.length > 0) {
-    const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.nature)}`).join("\n")
+    const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.glimpse)}`).join("\n")
     system.push({ kind: "text", text: `STORE\n${region}` })
   }
   if (inputs.processes !== undefined && inputs.processes.length > 0) {
@@ -339,8 +358,8 @@ export const composeContext = (inputs: ContextInputs): ModelContext => {
     system.push({ kind: "text", text: `PROCESSES\n${region}\nsys_stdin feeds one, sys_stop ends one; a port a LIVE server holds stays held until you stop it.` })
   }
   if (inputs.spawned !== undefined && inputs.spawned.length > 0) {
-    const region = inputs.spawned.map((s) => `${s.head} — LIVE${s.daemon ? " (daemon)" : ""}`).join("\n")
-    system.push({ kind: "text", text: `SPAWNED\n${region}\nsys_send feeds one, sys_close ends one; a closing head delivers its last word here on its own.` })
+    const region = inputs.spawned.map((s) => `${s.head} — LIVE${s.wait ? " (wait)" : ""}`).join("\n")
+    system.push({ kind: "text", text: `RUNS\n${region}\nsys_send feeds one, sys_close ends one; a closing head delivers its last word here on its own.` })
   }
   if (inputs.announcements.length > 0) {
     // §12.13: offers render structurally — the model copies an offer

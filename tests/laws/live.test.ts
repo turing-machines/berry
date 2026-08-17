@@ -14,6 +14,7 @@ import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { machineStorePair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { foldStoreView } from "../../core/store.ts"
+import { decodeMessage } from "../../core/message.ts"
 import { StreamRegister } from "../../machine/display/stream.ts"
 import { LivePump } from "../../machine/live.ts"
 import { envelopeText } from "../../adapters/model/gemini/live.ts"
@@ -182,7 +183,7 @@ const rig = async (chatPasses: ModelEvent[][], turnScripts: ModelEvent[][]) => {
 const SPAWN_PASS: ModelEvent[] = [
   text("spawning the live line"),
   call(0, "sys_store", { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } }),
-  call(1, "sys_run", { value: "You are the voice of this line.", input: "the opening ask", name: LIVE_NAME, daemon: true }),
+  call(1, "sys_run", { context: ["You are the voice of this line."], input: "the opening ask", name: LIVE_NAME, wait: true }),
   call(2, "sys_store", { key: "model/config", value: "" }),
   end,
 ]
@@ -195,7 +196,7 @@ test("a live turn IS a pass: the sandwich births an ordinary head, the pass ride
   const ask = msg({ role: "user", parts: [{ kind: "text", text: "open the line" }] })
   await records.commit({ blocks: [ask], headChanges: [] })
   await machine.send(main, ask.id)
-  await machine.quiesce()
+  await machine.idle()
 
   // The first pass on the live head ran through wire.turn — the one
   // stepper, no second mechanism.
@@ -226,7 +227,7 @@ test("ASR is the keyboard: a settled input transcript rides ordinary ingress and
   const ask = msg({ role: "user", parts: [{ kind: "text", text: "open the line" }] })
   await records.commit({ blocks: [ask], headChanges: [] })
   await machine.send(main, ask.id)
-  await machine.quiesce()
+  await machine.idle()
 
   // The caller speaks: the byte plane settles a transcript — the pump
   // lands it as ordinary ingress, the head wakes, the pass answers.
@@ -235,7 +236,7 @@ test("ASR is the keyboard: a settled input transcript rides ordinary ingress and
     const at = await records.snapshot()
     return [...at.blockIds()].some((id) => JSON.stringify(at.block(id)?.payload ?? null).includes("find me three posters"))
   })
-  await machine.quiesce()
+  await machine.idle()
   const words = await wordsOf(liveHead)
   assert.ok(words.some((held) => held.text.includes("handing this to the machine")), "the answering turn settled")
   // The sys_send dispatched through the ONE settlement — main heard it.
@@ -244,7 +245,7 @@ test("ASR is the keyboard: a settled input transcript rides ordinary ingress and
     const everyBlock = [...at.blockIds()].map((id) => JSON.stringify(at.block(id)?.payload ?? null))
     return everyBlock.some((payload) => payload.includes("three posters") && payload.includes("sys_send"))
   })
-  await machine.quiesce()
+  await machine.idle()
   assert.ok(liveModel.turnContexts.length >= 2, "each answer is one ordinary pass")
 })
 
@@ -259,14 +260,14 @@ test("the daemon ends itself by the ordinary daemon law — final words AND sys_
   const ask = msg({ role: "user", parts: [{ kind: "text", text: "open the line" }] })
   await records.commit({ blocks: [ask], headChanges: [] })
   await machine.send(main, ask.id)
-  await machine.quiesce()
+  await machine.idle()
 
   liveModel.pushByte({ kind: "transcript", text: "bye now" })
   await until(async () => (await records.snapshot()).head(liveHead)?.status === "closed")
   const words = await wordsOf(liveHead)
   assert.ok(words.some((held) => held.text.includes("goodbye — closing the line")), "the farewell settled as ordinary words")
   machine.wake(liveHead)
-  await machine.quiesce()
+  await machine.idle()
   await until(() => streams.sessionOf(liveHead) === undefined)
   // The closure delivered by the ONE close mechanism — main's record
   // holds the evidence naming the closed head.
@@ -286,7 +287,7 @@ test("a dead vendor wire is invisible to the machinery: the pump drops it and th
   const ask = msg({ role: "user", parts: [{ kind: "text", text: "open the line" }] })
   await records.commit({ blocks: [ask], headChanges: [] })
   await machine.send(main, ask.id)
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(liveModel.wires, 1)
 
   // The vendor leg dies; nothing lands, nothing closes.
@@ -298,7 +299,7 @@ test("a dead vendor wire is invisible to the machinery: the pump drops it and th
   const spoken = msg({ role: "user", parts: [{ kind: "text", text: "still there?" }] })
   await records.commit({ blocks: [spoken], headChanges: [] })
   await machine.send(liveHead, spoken.id)
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(liveModel.wires, 2, "the next pass reopened the standing wire")
   assert.ok((await wordsOf(liveHead)).some((held) => held.text === "back again"))
 })
@@ -319,7 +320,7 @@ test("THE WIRE FOLLOWS THE BYTES: input arriving with no wire standing buffers a
   const ask = msg({ role: "user", parts: [{ kind: "text", text: "open the line" }] })
   await records.commit({ blocks: [ask], headChanges: [] })
   await machine.send(main, ask.id)
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(liveModel.wires, 1)
 
   // The vendor idles the session out; the head stays open, the door stands.
@@ -357,14 +358,14 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
     ],
   )
   const born = await machine.ingressRun(main, {
-    value: "You are the voice of this line.",
+    context: ["You are the voice of this line."],
     input: "The user pressed the call button — greet them.",
     name: "run-ingress-line",
-    daemon: true,
+    wait: true,
     config: { model: { provider: "live", model: "scripted-live" } },
   })
   assert.equal(born.head as string, "run-ingress-line")
-  await machine.quiesce()
+  await machine.idle()
 
   const bornHead = headNameFrom("run-ingress-line")
   assert.equal(liveModel.wires, 1, "the pass rode the wire — the run door carried the config as a dispatch carry")
@@ -387,7 +388,7 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
   // the spawner's glass on a spinner instead).
   liveModel.pushByte({ kind: "transcript", text: "bye" })
   await until(async () => (await records.snapshot()).head(bornHead)?.status === "closed")
-  await machine.quiesce()
+  await machine.idle()
   const after = (await records.snapshot()).head(main)!
   assert.equal(after.inputQueue.length, 0, "the daemon's closure is a fact of the record, never an input")
   assert.equal(after.epoch, 1, "the footprint's own advance stands alone — the hang-up spent nothing on the spawner")
@@ -402,10 +403,10 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   const notices: string[] = []
   const unsubscribe = machine.observation.subscribe((notice) => notices.push("head" in notice ? `${notice.kind}:${notice.head as string}` : notice.kind))
   const born = await machine.ingressRun(main, {
-    value: "You are the voice of this line.",
+    context: ["You are the voice of this line."],
     input: "",
     name: "waiting-line",
-    daemon: true,
+    wait: true,
     config: { model: { provider: "live", model: "scripted-live" } },
     // §9.1/§14.3 THE HELD TABLE: the door dials the child's table at
     // birth — the line holds EXACTLY this set; everything else does
@@ -428,7 +429,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   const declared = liveModel.contexts[0]!.tools.map((t) => t.name as string)
   assert.ok(declared.includes("sys_send") && declared.includes("sys_close"), "the kept instructions declare")
   assert.ok(!declared.includes("sys_run") && !declared.includes("sys_spawn") && !declared.includes("sys_store"), "the dialed-off instructions never reach the vendor")
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(liveModel.turnContexts.length, 0, "no pass ran — the line waits for the caller")
   assert.ok((await wordsOf(born.head)).every((held) => held.role !== "assistant"), "the record carries no opening word")
 
@@ -442,7 +443,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   // The empty opening is the LIVE line's alone: a chat head with no
   // first input would be a ghost nothing ever wakes — refused whole.
   await assert.rejects(
-    machine.ingressRun(main, { value: "You are a chat head.", input: "" }),
+    machine.ingressRun(main, { context: ["You are a chat head."], input: "" }),
     (error: unknown) => (error as { fault?: { code?: string } }).fault?.code === "run_invalid",
   )
 })
@@ -455,24 +456,28 @@ test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded
   const { records, machine, liveModel } = await rig([], [[text("hello"), end]])
   const at0 = await records.snapshot()
   const state = at0.head(main)!
-  const persona = msg({ role: "system", parts: [{ kind: "text", text: "You are the voice on a live line." }] })
-  const key = "line/persona"
-  const pair = machineStorePair(state.tip, "seed", { key, value: persona.id as string }, { block: persona.id }, { key, block: persona.id })
-  await records.commit({ blocks: [persona, pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
+  const prompt = msg({ role: "system", parts: [{ kind: "text", text: "You are the voice on a live line." }] })
+  const key = "line/prompt"
+  const pair = machineStorePair(state.tip, "seed", { key, value: prompt.id as string }, { block: prompt.id }, { key, block: prompt.id })
+  await records.commit({ blocks: [prompt, pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
 
   const born = await machine.ingressRun(main, {
-    value: key,
+    context: [key],
     input: "greet the caller",
     name: "keyed-line",
-    daemon: true,
+    wait: true,
     config: { model: { provider: "live", model: "scripted-live" } },
   })
-  await machine.quiesce()
+  await machine.idle()
   const at = await records.snapshot()
   const child = at.head(born.head)!
   const fold = foldStoreView((id) => at.block(id), child.tip)
-  const entry = [...fold.values()].find((held) => (held.key as string) === "prefix/entry")
-  assert.equal(entry?.block, persona.id, "the standing key LINKED the seeded block — the entry is the block itself, never a re-mint")
+  const declared = [...fold.values()].find((held) => (held.key as string) === "context")
+  assert.ok(declared !== undefined)
+  const declaration = decodeMessage(at.block(declared.block)!.payload)
+  assert.ok(declaration.role === "system")
+  const pins = declaration.parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
+  assert.equal(pins[pins.length - 2], prompt.id, "the standing key LINKED the seeded block — the entry pin is the block itself, never a re-mint")
   assert.ok(JSON.stringify(liveModel.contexts[0]!.system).includes("You are the voice on a live line"), "the wire opened under the seeded instruction")
 })
 
@@ -488,13 +493,13 @@ test("THE SAME ASK DIALS AGAIN: a minted run name climbs past spent names — on
   const ask = {
     value: "You are the voice of this line.",
     input: "the same opening ask",
-    daemon: true,
+    wait: true,
     config: { model: { provider: "live", model: "scripted-live" } },
   }
   const first = await machine.ingressRun(main, ask)
   const second = await machine.ingressRun(main, ask) // the spawner never moved — same base, same words
   assert.notEqual(first.head, second.head, "each dial is a NEW head")
-  await machine.quiesce()
+  await machine.idle()
 })
 
 test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass instead of hanging it forever — no other wall covers the connect", async () => {

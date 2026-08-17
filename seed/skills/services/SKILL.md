@@ -1,3 +1,7 @@
+---
+name: services
+description: Speaking a foreign protocol — JSON-RPC over stdio, a line protocol, a local HTTP daemon.
+---
 # Foreign services: speaking an outside protocol
 
 An outside system that speaks a protocol — JSON-RPC over stdio, a
@@ -25,7 +29,7 @@ this road to LEARN a server, not to drive it call by call.
 
 SERVICE, tool-fronted — the durable shape: ONE `sys_spawn` daemon
 holds the live state (sessions, connections, open documents) and
-listens on a bench address — a unix socket or a local port; a thin
+listens on a workspace address — a unix socket or a local port; a thin
 PROGRAM TOOL is the per-call client: connect, send one request, print
 the result, exit. The daemon must live OUTSIDE the tool, because a
 tool process dies with its call and its children die with it — state
@@ -49,7 +53,7 @@ daemon; a machine restart revives it.
   package runner's cold start downloads before it runs. Provision
   first — install into the workspace, run the local binary — then
   handshake.
-- Instruments are BENCH FILES: write probes and clients with
+- Instruments are WORKSPACE FILES: write probes and clients with
   `write_file`, so the record holds the exact code that ran and its
   block is one pointer away. A heredoc into /tmp leaves the line blind
   to what it executed.
@@ -76,7 +80,7 @@ daemon; a machine restart revives it.
 - Binary content inside a protocol answer — base64 in JSON — is not
   an image: nobody's eyes read it. NEVER retype it: the answer
   already stands in the graph as the result's blob — land it on the
-  bench BY POINTER (`write_file` with `content: "<that sha256 id>"`
+  workspace BY POINTER (`write_file` with `content: "<that sha256 id>"`
   writes the exact bytes), decode base64 there with one command, and
   `pin_file` the decoded file: the typed block stands as a tile in
   the feed at the pin's place — that IS showing it — and rides your
@@ -85,7 +89,7 @@ daemon; a machine restart revives it.
   display. Better still, spare the envelope: declare
   `files: true` on the tool and emit the file envelope, or have the
   daemon write the file and print its path.
-- What crosses a bench socket stays off the record: the record holds
+- What crosses a workspace socket stays off the record: the record holds
   the tool call and its printed result — when an exchange matters,
   the tool prints it.
 - Discover once, then wire. Before building a client face from
@@ -119,7 +123,7 @@ a desktop app" select nothing:
   live user shouted through five turns before this road was found;
 - an application living ON THE CLIENT, rendered natively → ATTACH:
   ask at spawn with an announced offer (below);
-- a bench application whose OWN renderer must be seen (a browser, any
+- a workspace application whose OWN renderer must be seen (a browser, any
   GL/D3D output) → CAST: the program feeds frames (below).
 
 A running program may publish its OWN interface for the user: print
@@ -135,9 +139,9 @@ sees anything: the PROCESSES region states the view's evidence, and
 only that evidence supports "presented". Input the user types into a
 live view goes DIRECTLY to your program and never lands on the
 record — that is the seam's point: a password typed there stays out
-of the append-only history. A page is the opposite nature: a recorded
+of the append-only history. A page is the opposite glimpse: a recorded
 document, replayable forever, with one report channel. Choose by
-nature, never both at once.
+glimpse, never both at once.
 
 When the interface must be SHARED — the user watching and operating
 the same application your program drives — declare the CAST road of
@@ -191,9 +195,9 @@ serially; the client waits through the cold start).
 ## Credentials stay in composition
 
 Never ask the user to paste a token into chat, a tool argument, source
-code, `sys_spawn` command text, or any Store key. There is no
-`prefix/secret` vault: prefix content is sent to the model on every
-pass and literals are immutable. The user exports the provider's
+code, `sys_spawn` command text, or any Store key. The store is no
+vault: declared band content is sent to the model on every pass and
+literals are immutable. The user exports the provider's
 credential in the host environment and restarts/recomposes the
 machine; spawned programs inherit that environment and read the named
 variable internally without printing it. A reusable client schema may

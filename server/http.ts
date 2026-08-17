@@ -384,7 +384,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
 
   // §7.2's run gesture from a door (docs/LIVE.md): deterministic —
   // the same branch machinery sys_run rides, no model pass spent; the
-  // spawner's chain never moves and the closure will deliver to it.
+  // caller's chain never moves and the closure will deliver to it.
   if (route === "POST /run") {
     const body = await readBody(req)
     const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" && body["head"] !== "" ? body["head"] : (ROOT_HEAD as string))
@@ -1137,7 +1137,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // §9.4: the page is the head's VISIBLE trajectory — the first-parent
     // history back to its exclusive `window/after` boundary, the same
     // one derivation and fold composition uses. A spawned head's chain
-    // runs through the spawner's whole past by construction (§13.3);
+    // runs through the caller's whole past by construction (§13.3);
     // a door that walked to the root served main's record as the
     // child's own on a live glass.
     const reader = (id: BlockId) => at.block(id)

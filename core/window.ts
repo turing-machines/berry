@@ -23,8 +23,8 @@ export type WindowBoundary = Readonly<{
  * `window/after` entry — Step's composition and every reader's fold of
  * "what this head sees" consume it, so no reader can disagree with the
  * machine. A spawned head's first-parent history runs through the
- * spawner's whole past by construction (§13.3); the boundary is what
- * makes that past the spawner's alone — a door that ignored it served
+ * caller's whole past by construction (§13.3); the boundary is what
+ * makes that past the caller's alone — a door that ignored it served
  * main's trajectory as the child's. Resolution is the caller's: Step
  * resolves through its view (overlay included), a door through the
  * snapshot.

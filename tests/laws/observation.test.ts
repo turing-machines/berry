@@ -71,7 +71,7 @@ test("§10.6 the channel streams deltas and the settlement carries only the comm
     [{ kind: "reasoning", tokens: 5 }, { kind: "text", delta: "Hel" }, { kind: "text", delta: "lo" }, { kind: "end", carry: null, usage: null }],
   ])
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   const deltas = notices.filter((n) => n.kind === "delta").map((n) => (n.kind === "delta" ? n.text : ""))
   assert.deepEqual(deltas, ["Hel", "lo"])
   const settled = notices.find((n) => n.kind === "settled")
@@ -89,7 +89,7 @@ test("§10.7 settlement clears the activity register — already at the settled 
     if (notice.kind === "settled") atSettlement = machine.observation.activityOf(main)
   })
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(atSettlement, idle)
   assert.deepEqual(machine.observation.activityOf(main), idle)
   assert.ok(notices.some((n) => n.kind === "settled"))
@@ -98,7 +98,7 @@ test("§10.7 settlement clears the activity register — already at the settled 
 test("§16.4 a scheduler failure emits its structured fault before the idle notification", async () => {
   const { machine, notices, input } = await rig([[{ kind: "end", carry: null, usage: null }], [{ kind: "text", delta: "recovered" }, { kind: "end", carry: null, usage: null }]])
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   const faultIndex = notices.findIndex((n) => n.kind === "fault" && n.fault.code === "model_empty_pass")
   const idleIndex = notices.findIndex((n) => n.kind === "state" && n.state.phase === "idle")
   assert.ok(faultIndex >= 0)
@@ -134,7 +134,7 @@ test("§10.10 the heartbeat reaches the subscriber: reasoning and call token cou
     () => (clock += 2000),
   )
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   const ticks = states(notices).filter((s) => s.phase === "reasoning").map((s) => s.reasoningTokens)
   assert.deepEqual(ticks, [5, 12], "a live head reasoning for minutes must tick where the user looks, not freeze at zero")
 })
@@ -143,7 +143,7 @@ test("§10.10 the provider's usage lands in the register with the terminal event
   const usage = { input: 1200, output: 89, reasoning: 40 }
   const { machine, notices, input } = await rig([[{ kind: "text", delta: "done" }, { kind: "end", carry: null, usage }]])
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   const stated = states(notices).filter((s) => s.usage !== null).map((s) => s.usage)
   assert.deepEqual(stated, [usage], "the provider's word must reach the surface, not die inside the fold")
   assert.equal(machine.observation.activityOf(main).usage, null, "settlement clears the register, usage included")
@@ -152,7 +152,7 @@ test("§10.10 the provider's usage lands in the register with the terminal event
 test("§10.13 THE ROAD IS VISIBLE: a timed-out delivery states retrying with its fault and delay through the in-stream weather, and the next attempt clears it", async () => {
   const { machine, notices, input } = await rig(["throw-timeout", [{ kind: "text", delta: "alive" }, { kind: "end", carry: null, usage: null }]])
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   const retrying = states(notices).find((s) => s.phase === "retrying")
   assert.ok(retrying !== undefined, "the silent rung must be silent toward the record, never toward the surface")
   assert.equal(retrying.fault?.code, "model_timeout")
@@ -166,7 +166,7 @@ test("§10.13 a rested head keeps its stall readable in the register until ingre
   const empty: ModelEvent[] = [{ kind: "end", carry: null, usage: null }]
   const { machine, records, input } = await rig([empty, empty, empty, empty, empty, empty, good])
   await machine.send(main, input.id)
-  await machine.quiesce()
+  await machine.idle()
   const rested = machine.observation.activityOf(main)
   assert.equal(rested.busy, false)
   assert.equal(rested.phase, "idle")
@@ -174,7 +174,7 @@ test("§10.13 a rested head keeps its stall readable in the register until ingre
   const prod = msg({ role: "user", parts: [{ kind: "text", text: "are you there" }] })
   await records.commit({ blocks: [prod], headChanges: [] })
   await machine.send(main, prod.id)
-  await machine.quiesce()
+  await machine.idle()
   const rearmed = machine.observation.activityOf(main)
   assert.equal(rearmed.fault, null)
   assert.equal(rearmed.busy, false)

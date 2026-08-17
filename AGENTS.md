@@ -47,11 +47,11 @@ four (ARCHITECTURE.md §21 proves it).
 | `indexer/` | "Recall" semantic search — a pure HTTP *client* of the doors, nothing from inside the walls. |
 | `composition/` | The one assembly root (`main.ts`): secrets, adapters, authority, randomness, limits, the env knob table live here and only here. |
 | `clients/` | `glass` (the one product UI), `desktop` (Electron shell), `attach-host` (browser/app bridge), `packages/{shell-api,protocol,ui}` (the shared product packages). Clients reach the repo only through the packages and `server/wire.ts`. |
-| `seed/` | Plain-file seed image loaded at boot: identity, prefix instructions, user tools. |
+| `seed/` | The seed source tree — THE PATH IS THE KEY (§19.5): `prompts/machine.md` → `prompts/machine`, `run/<name>/spec.yaml` → the head spec, `tools/<name>/` → `tools/<name>`, `<name>.tree/` → one file tree. Baked to one §5.6 bundle (`npm run bake`, or in-process at boot); the tip's id is the seed version. |
 | `tests/` | `laws/` — one witness file per architectural law; `contracts/` — port conformance suites shared by adapters. |
 | `scripts/` | `arch-check.ts` (dependency walls, executable), `dev.sh`, `infra.ts`, `trajectory-audit.ts`, `cloc.sh`. |
 | `infra/` | docker-compose for the local embedder (`berry-embed`, port 8600). |
-| `workspace/` | Runtime bench for spawned programs — gitignored, never commit. |
+| `workspace/` | Runtime workspace for spawned programs — gitignored, never commit. |
 | `.berry/` | Machine state (records, blobs, recall, identity key) — gitignored, never commit or hand-edit. |
 
 ## Toolchain
@@ -86,6 +86,7 @@ npm run dev:fresh     # same, wiping .berry/ and workspace/ first
 npm run desktop       # the Electron shell's dev run (clients/desktop)
 npm start             # server only: node composition/main.ts
 npm run audit:trajectory   # scripts/trajectory-audit.ts over a live record
+npm run bake -- <src> <out.bundle>   # bake a seed source tree to its §5.6 bundle
 ```
 
 Tests use **node's built-in runner** — no jest/vitest. New architectural

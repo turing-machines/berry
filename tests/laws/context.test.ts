@@ -7,10 +7,10 @@ import { CODEC } from "../../core/codec.ts"
 import { storeKeyFrom, toolNameFrom } from "../../core/names.ts"
 import type { StoreEntry, StoreView } from "../../core/store.ts"
 import { isFault } from "../../core/fault.ts"
-import { IDENTITY, WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectPrefix } from "../../mmi/context.ts"
+import { IDENTITY, WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectContext } from "../../mmi/context.ts"
 import { unansweredSendersOf } from "../../machine/compose.ts"
 import { sendProvenance } from "../../core/block.ts"
-import type { PrefixSources } from "../../mmi/context.ts"
+import type { ContextSources } from "../../mmi/context.ts"
 
 const provenance = { kind: "machine", data: null }
 
@@ -22,11 +22,16 @@ const rig = () => {
     blocks.set(block.id, block)
     return block
   }
-  const sources: PrefixSources = {
-    block: (id) => blocks.get(id),
-    blobBytes: async (id) => blobs.get(id),
+  const sources: ContextSources = {
+    block: (id: BlockId) => blocks.get(id),
+    blobBytes: async (id: string) => blobs.get(id),
   }
-  return { add, blobs, sources }
+  /** The band declaration: one message block of ordered pins (§9.2). */
+  const declare = (...pins: readonly BlockId[]): StoreView => {
+    const declaration = add(MESSAGE_TYPE, { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) })
+    return new Map([bindAt("context", declaration.id)])
+  }
+  return { add, blobs, sources, declare }
 }
 
 const bindAt = (key: string, block: BlockId): [StoreEntry["key"], StoreEntry] => {
@@ -34,8 +39,8 @@ const bindAt = (key: string, block: BlockId): [StoreEntry["key"], StoreEntry] =>
   return [k, { key: k, block, result: block }]
 }
 
-test("§9.2 prefix projection: message parts become system entries, a UTF-8 blob one entry, in canonical key order", async () => {
-  const { add, blobs, sources } = rig()
+test("§9.2 band projection: the declaration's ordered parts decide — THE LIST IS THE ORDER; an absent declaration is a bare band", async () => {
+  const { add, blobs, sources, declare } = rig()
   const memo = add(MESSAGE_TYPE, {
     role: "user",
     parts: [{ kind: "text", text: "first" }, { kind: "text", text: "second" }],
@@ -44,49 +49,45 @@ test("§9.2 prefix projection: message parts become system entries, a UTF-8 blob
   const blobId = CODEC.blobId(bytes)
   blobs.set(blobId, bytes)
   const descriptor = add(BLOB_TYPE, { blob: blobId, mediaType: "text/markdown", size: bytes.byteLength })
-  const view: StoreView = new Map([bindAt("prefix/zz-memo", memo.id), bindAt("prefix/aa-file", descriptor.id)])
-  const entries = (await projectPrefix(view, sources)).entries
+  const entries = (await projectContext(declare(memo.id, descriptor.id), sources)).entries
   assert.deepEqual(entries, [
-    { kind: "text", text: "from a file" },
     { kind: "text", text: "first" },
     { kind: "text", text: "second" },
+    { kind: "text", text: "from a file" },
   ])
+  assert.deepEqual((await projectContext(new Map(), sources)).entries, [])
 })
 
 test("§9.2 tool_call never projects; a non-text blob faults", async () => {
-  const { add, blobs, sources } = rig()
+  const { add, blobs, sources, declare } = rig()
   const call = add(MESSAGE_TYPE, { role: "tool_call", tool: "search", input: {}, targets: {} })
   await assert.rejects(
-    () => projectPrefix(new Map([bindAt("prefix/x", call.id)]), sources),
-    (e: unknown) => isFault(e) && e.fault.code === "prefix_entry_invalid",
+    () => projectContext(declare(call.id), sources),
+    (e: unknown) => isFault(e) && e.fault.code === "context_entry_invalid",
   )
-  // REAL invalid UTF-8 (a lone continuation byte): the old fixture was
-  // NUL-prefixed text, which decodes fine — it passed only because the
-  // pricer never loaded it, not because the reader refused it.
   const bytes = new Uint8Array([0xff, 0xfe, 0xc3, 0x28])
   const blobId = CODEC.blobId(bytes)
   blobs.set(blobId, bytes)
   const image = add(BLOB_TYPE, { blob: blobId, mediaType: "image/png", size: bytes.byteLength })
   await assert.rejects(
-    () => projectPrefix(new Map([bindAt("prefix/x", image.id)]), sources),
-    (e: unknown) => isFault(e) && e.fault.code === "prefix_blob_not_text",
+    () => projectContext(declare(image.id), sources),
+    (e: unknown) => isFault(e) && e.fault.code === "context_blob_not_text",
   )
 })
 
-test("§9.2/§8.1 every prefix entry is a block — a minted literal projects as the content it holds; the machine's own prefix/head note is a json block", async () => {
-  const { add, sources } = rig()
+test("§9.2/§8.1 every declared entry is a block — a minted literal projects as the content it holds; the machine's own head note is a json block", async () => {
+  const { add, sources, declare } = rig()
   const inline = add(MESSAGE_TYPE, { role: "assistant", parts: [{ kind: "text", text: "just text" }] })
-  const note = add(MESSAGE_TYPE, { role: "system", parts: [{ kind: "json", value: { head: "run-a", spawner: "main" } }] })
-  const view: StoreView = new Map([bindAt("prefix/inline", inline.id), bindAt("prefix/head", note.id)])
-  assert.deepEqual((await projectPrefix(view, sources)).entries, [
-    { kind: "json", value: { head: "run-a", spawner: "main" } },
+  const note = add(MESSAGE_TYPE, { role: "system", parts: [{ kind: "json", value: { head: "run-a", caller: "main" } }] })
+  assert.deepEqual((await projectContext(declare(note.id, inline.id), sources)).entries, [
+    { kind: "json", value: { head: "run-a", caller: "main" } },
     { kind: "text", text: "just text" },
   ])
 })
 
 test("§10.9 one composed order: identity, prefix, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
   const context = composeContext({
-    prefix: [{ kind: "text", text: "standing" }],
+    band: [{ kind: "text", text: "standing" }],
     announcements: [{ client: "app", statement: "renders chat and pages" }],
     window: [],
     brief: composeBrief("input"),
@@ -103,7 +104,7 @@ test("§10.9 one composed order: identity, prefix, ANNOUNCEMENTS; window untouch
 
 test("§17.3 rendering adds wording, never semantics: declarations come from contracts and descriptors", () => {
   const context = composeContext({
-    prefix: [],
+    band: [],
     announcements: [],
     window: [],
     brief: "",
@@ -118,20 +119,15 @@ test("§17.3 rendering adds wording, never semantics: declarations come from con
   assert.deepEqual(context.tools, [{ name: "search", description: "find things", input: { type: "object" } }])
 })
 
-test("§9.3/§10.9 the head's own entry projects LAST — the standing prompt stands closest to the conversation", async () => {
-  const { add, sources } = rig()
-  const persona = add(MESSAGE_TYPE, { role: "assistant", parts: [{ kind: "text", text: "You build tools." }] })
+test("§9.2/§13.3 the standing prompt stands where the declaration puts it — the setup declares it last, closest to the conversation", async () => {
+  const { add, sources, declare } = rig()
+  const prompt = add(MESSAGE_TYPE, { role: "assistant", parts: [{ kind: "text", text: "You build tools." }] })
   const identity = add(MESSAGE_TYPE, { role: "system", parts: [{ kind: "text", text: "You are the machine." }] })
   const manual = add(MESSAGE_TYPE, { role: "system", parts: [{ kind: "text", text: "Operating law." }] })
-  const view: StoreView = new Map([
-    bindAt("prefix/entry", persona.id),
-    bindAt("prefix/identity", identity.id),
-    bindAt("prefix/manual/machine", manual.id),
-  ])
-  const texts = (await projectPrefix(view, sources)).entries.flatMap((part) => (part.kind === "text" ? [part.text] : []))
-  // inherited law first, in canonical key order; the entry dead last: a
-  // spawned head's persona drowned under fifteen thousand inherited
+  // the §13.3 setup composes [...band, entry, note] — the entry last:
+  // a spawned head's standing prompt drowned under fifteen thousand inherited
   // characters on a live trajectory and the head answered as the manual
+  const texts = (await projectContext(declare(identity.id, manual.id, prompt.id), sources)).entries.flatMap((part) => (part.kind === "text" ? [part.text] : []))
   assert.deepEqual(texts, ["You are the machine.", "Operating law.", "You build tools."])
 })
 
@@ -146,7 +142,7 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
   const two = `proc:main:sha256:${"d".repeat(64)}`
   const face = '#!/bin/sh exec server "$@"'
   const context = composeContext({
-    prefix: [],
+    band: [],
     processes: [
       { process: one, face },
       { process: two, face },
@@ -165,29 +161,29 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
     "twin faces are counted in words",
   )
   assert.ok(system.includes("sys_stop"), "the region names the ending gesture at the point of use")
-  const faceless = composeContext({ prefix: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const faceless = composeContext({ band: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
   const bare = faceless.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
   assert.ok(bare.includes(`${one} — LIVE\n`), "an empty face states nothing instead of a dangling dash")
-  const empty = composeContext({ prefix: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const empty = composeContext({ band: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("PROCESSES"), "no region when nothing lives")
 })
 
 test("§10.9/§10.14 the brief states the bench root — a live model built a wrapper on a GUESSED workspace root and hunted the real one for three passes", () => {
-  const stated = composeBrief("input", { bench: "/home/u/berry/workspace" })
-  assert.ok(stated.includes("Bench root: /home/u/berry/workspace"), "the root is a stated fact, never a guess")
+  const stated = composeBrief("input", { workspace: "/home/u/berry/workspace" })
+  assert.ok(stated.includes("Workspace root: /home/u/berry/workspace"), "the root is a stated fact, never a guess")
   assert.ok(stated.includes("relative to it"), "the relation to the file tools is taught in place")
-  assert.ok(!composeBrief("input", {}).includes("Bench root"), "an unwired bench states nothing")
+  assert.ok(!composeBrief("input", {}).includes("Workspace root"), "an unwired bench states nothing")
 })
 
-test("§10.9 the SPAWNED region states the head's own live spawned heads with their lifecycle — invisible state where the model looks", () => {
+test("§10.9 the RUNS region states the head's own live spawned heads with their lifecycle — invisible state where the model looks", () => {
   // A live spawner hand-kept a store ledger of the four research lines
   // it had launched — bookkeeping the record already held, and a ledger
   // that survives while its heads close is a standing lie.
   const context = composeContext({
-    prefix: [],
+    band: [],
     spawned: [
-      { head: "run/a", daemon: false },
-      { head: "svc", daemon: true },
+      { head: "run/a", wait: false },
+      { head: "svc", wait: true },
     ],
     announcements: [],
     window: [],
@@ -196,10 +192,10 @@ test("§10.9 the SPAWNED region states the head's own live spawned heads with th
     carry: null,
   })
   const system = context.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
-  assert.ok(system.includes("SPAWNED\nrun/a — LIVE\nsvc — LIVE (daemon)"), system)
+  assert.ok(system.includes("RUNS\nrun/a — LIVE\nsvc — LIVE (wait)"), system)
   assert.ok(system.includes("sys_send") && system.includes("last word"), "the region names the feeding gesture and the closure law at the point of use")
-  const empty = composeContext({ prefix: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
-  assert.ok(!JSON.stringify(empty.system).includes("SPAWNED"), "no region when nothing lives")
+  const empty = composeContext({ band: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  assert.ok(!JSON.stringify(empty.system).includes("RUNS"), "no region when nothing lives")
 })
 
 test("§10.14 the brief states the clock: a pure civil rendering over the reading, weekday included; unwired states no time", () => {
@@ -253,7 +249,7 @@ test("§10.14/§21 high window pressure teaches a concrete compaction gesture wi
   assert.ok(!below.includes("Window pressure is high"))
   const high = composeBrief("results", { window: { size: 700, max: 1000, unit: "chars" } })
   assert.match(high, /Window pressure is high/)
-  assert.match(high, /prefix\/memory\/\*/)
+  assert.match(high, /re-store `context`/)
   assert.match(high, /window\/after/)
   assert.match(high, /skills\/\*/)
 })
@@ -261,7 +257,7 @@ test("§10.14/§21 high window pressure teaches a concrete compaction gesture wi
 test("§12.12 the PROCESSES region states a view's EVIDENCE, never a claim — a fallback window once read as dock success through an unconditional 'shown beside'", () => {
   const id = `proc:main:sha256:${"e".repeat(64)}`
   const compose = (view: NonNullable<NonNullable<Parameters<typeof composeContext>[0]["processes"]>[number]["view"]>): string =>
-    composeContext({ prefix: [], processes: [{ process: id, face: "#!app", view }], announcements: [], window: [], brief: "b", tools: [], carry: null })
+    composeContext({ band: [], processes: [{ process: id, face: "#!app", view }], announcements: [], window: [], brief: "b", tools: [], carry: null })
       .system.map((part) => (part.kind === "text" ? part.text : ""))
       .join("\n")
 
@@ -293,7 +289,7 @@ test("§12.12 the PROCESSES region states a view's EVIDENCE, never a claim — a
 
 test("§12.13 the ANNOUNCEMENTS region renders attach offers structurally — the model copies an offer name instead of inferring hosting from prose", () => {
   const context = composeContext({
-    prefix: [],
+    band: [],
     announcements: [
       { client: "berry-desktop", statement: "renders everything", attach: [{ offer: "desktop-pane", wire: "cdp/1.3", presentation: "in-dock" }] },
       { client: "plain", statement: "just a glass" },
@@ -330,9 +326,9 @@ test("§7.5 THE ASKED ANSWER RETURNS — the debt derivation: only a reply-await
   const note = wrap(oneway)
   // §7.5/§15.9: the debt clears by the send's ACK — `enqueued.head` is
   // the one RESOLVED name the record states. The spelled input may say
-  // "spawner" (§7.5 THE ROLE IS AN ADDRESS) and a faulted send
+  // "caller" (§7.5 THE ROLE IS AN ADDRESS) and a faulted send
   // delivered nothing, so the input is neither the name nor the fact.
-  const answerCall = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "spawner", value: "done" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
+  const answerCall = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "caller", value: "done" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
   const answer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_result", call: answerCall.id, status: "ok", enqueued: { head: "run/line-1", block: sent.id } }, provenance: { kind: "machine", data: { op: "result" } }, parents: [answerCall.id] }))
   const refused = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "d" }, targets: null, fault: { code: "x" } }, provenance: { kind: "model", data: null }, parents: [] }))
 

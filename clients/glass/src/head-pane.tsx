@@ -34,7 +34,7 @@ const TAIL_GAP = 64
  * the glass exactly as they are in the machine — send, stop and the
  * streaming transient all belong to this instance's head and no
  * other; `main` is just the instance the root mounts. A
- * spawned head appears as its sys_run chip in the spawner's feed
+ * spawned head appears as its sys_run chip in the caller's feed
  * (§13.3), chronological like any row; the chip toggles the head in
  * the dock through `onToggleHead` — where a surface opens is the
  * shell's decision, never this component's.

@@ -6,7 +6,8 @@ import { isJsonObject } from "../../core/json.ts"
 import { fault, isFault } from "../../core/fault.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE, machineProvenance, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { headNameFrom, processIdFor } from "../../core/names.ts"
+import { headNameFrom, processIdFor, storeKeyFrom } from "../../core/names.ts"
+import { foldStoreView } from "../../core/store.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { Model, ModelCard, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { bytesToBase64 } from "../../machine/media.ts"
@@ -201,7 +202,7 @@ const isTeaching = (payload: JsonValue, code: string): boolean => {
 test("§7.5 send makes an idle head runnable and the machine answers", async () => {
   const { machine, state, sendUser } = await rig([{ events: [text("answered"), end] }])
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   const after = await state()
   assert.deepEqual(after.inputQueue, [])
   assert.equal(after.epoch >= 1, true)
@@ -210,7 +211,7 @@ test("§7.5 send makes an idle head runnable and the machine answers", async () 
 test("§10.13 an empty pass costs one silent rung; the second over the same window lands as input", async () => {
   const { machine, sleeps, sendUser, landedInputs } = await rig([{ events: [end] }, { events: [end] }, { events: [text("recovered"), end] }])
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(sleeps, [10]) // exactly one silent doubling delay
   const landed = await landedInputs()
   assert.ok(landed.some((p) => isTeaching(p, "model_empty_pass"))) // the failure became ordinary input
@@ -227,7 +228,7 @@ test("§10.12 SILENCE ANSWERS RESULTS: an empty continuation pass rests the run 
     { events: [end] }, // the continuation answers with lawful silence
   ])
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(sleeps, [], "silence over results climbs no rung")
   const landed = await landedInputs()
   assert.ok(!landed.some((p) => isTeaching(p, "model_empty_pass")), "no teaching lands — the run simply rests")
@@ -243,7 +244,7 @@ test("§10.13 the carrier retries transport below the port — its own backoff, 
     { events: [text("back"), end] },
   ])
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(sleeps, [500, 1000], "the carrier's own backoff, jitter pinned — the machine never saw transport")
   const landed = await landedInputs()
   assert.ok(!landed.some((p) => isTeaching(p, "model_transport")))
@@ -255,7 +256,7 @@ test("§10.11/§10.13 model_no_progress skips the silent rung and teaches from t
     { silenceMs: 1000, progressMs: 40 },
   )
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(sleeps, []) // no silent rung
   const landed = await landedInputs()
   assert.ok(landed.some((p) => isTeaching(p, "model_no_progress")))
@@ -272,12 +273,12 @@ test("§10.13 the top rung is rest: two unheeded teachings end the loop; user in
     if (notice.kind === "fault") faults.push(notice.fault.code)
   })
   await sendUser("hello")
-  await machine.quiesce() // resolves BECAUSE the head rests instead of looping forever
+  await machine.idle() // resolves BECAUSE the head rests instead of looping forever
   assert.ok(faults.includes("model_stalled"))
   const rested = await state()
   assert.equal(rested.inputQueue.length, 3) // the debt stays readable: the input and both teachings
   await sendUser("wake up")
-  await machine.quiesce()
+  await machine.idle()
   const woken = await state()
   assert.deepEqual(woken.inputQueue, []) // re-armed: the pass settled and consumed the whole debt
   assert.ok(woken.epoch > rested.epoch)
@@ -293,7 +294,7 @@ test("§7.7 interrupt fires the running Step's signal and its cause lands throug
   const cause = msg({ role: "user", parts: [{ kind: "text", text: "changed my mind" }] })
   await records.commit({ blocks: [cause], headChanges: [] })
   await machine.interrupt(main, cause.id)
-  await machine.quiesce()
+  await machine.idle()
   const landed = await landedInputs()
   const texts = landed
     .filter(isJsonObject)
@@ -315,20 +316,21 @@ test("§10.13 a compose fault is deterministic: no silent rung, teaching from th
     provenance: { kind: "machine", data: null },
     parents: [],
   })
+  const declaration = msg({ role: "system", parts: [{ kind: "block", block: descriptor.id }] }, [descriptor.id])
   const call = msg(
-    { role: "tool_call", tool: "sys_store", input: { key: "prefix/broken", value: descriptor.id }, targets: { block: descriptor.id } },
-    [before.tip, descriptor.id],
+    { role: "tool_call", tool: "sys_store", input: { key: "context", value: [descriptor.id] }, targets: { block: declaration.id } },
+    [before.tip, declaration.id],
   )
-  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "prefix/broken", block: descriptor.id } }, [call.id, descriptor.id])
-  await records.commit({ blocks: [descriptor, call, result], headChanges: [new Head(before).advance(result.id, 0)] })
+  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "context", block: declaration.id } }, [call.id, declaration.id])
+  await records.commit({ blocks: [descriptor, declaration, call, result], headChanges: [new Head(before).advance(result.id, 0)] })
   const faults: string[] = []
   machine.observation.subscribe((notice) => {
     if (notice.kind === "fault") faults.push(notice.fault.code)
   })
   await sendUser("hello")
-  await machine.quiesce() // resolves BECAUSE the head rests instead of retrying the identical composition forever
+  await machine.idle() // resolves BECAUSE the head rests instead of retrying the identical composition forever
   assert.deepEqual(sleeps, []) // the silent rung is skipped: an unchanged rerun ends identically by construction
-  assert.ok(faults.includes("prefix_blob_not_text"))
+  assert.ok(faults.includes("context_blob_not_text"))
   assert.ok(faults.includes("model_stalled")) // the top rung
   const rested = await state()
   assert.equal(rested.inputQueue.length, 3) // the input and both teachings stay readable
@@ -342,7 +344,7 @@ test("§10.13 an output fault takes the empty class: one silent rung, then the f
     { events: [text("recovered"), end] },
   ])
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(sleeps, [10]) // exactly one silent doubling delay — a rerun samples anew
   const landed = await landedInputs()
   assert.ok(landed.some((p) => isTeaching(p, "block_too_large"))) // the failure became ordinary input naming the bound
@@ -377,7 +379,7 @@ test("§9.4 the write refuses an off-path window boundary — the projection wed
   ])
   await records.commit({ blocks: [stray], headChanges: [] })
   await sendUser("bound the window")
-  await machine.quiesce()
+  await machine.idle()
   const chain = await payloads(records)
   const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
   // the foreign boundary refused at the write, teaching the mend
@@ -408,7 +410,7 @@ test("§10.3/§10.5 the prepared input materializes media the adapter's model re
     const message = msg({ role: "user", parts: [{ kind: "text", text: "what is this?" }, { kind: "block", block: descriptor.id }] }, [descriptor.id])
     await rigged.records.commit({ blocks: [descriptor, message], headChanges: [] })
     await rigged.machine.send(main, message.id)
-    await rigged.machine.quiesce()
+    await rigged.machine.idle()
   }
 
   // the adapter declares image input for its model — the pass sees the pixels
@@ -418,9 +420,9 @@ test("§10.3/§10.5 the prepared input materializes media the adapter's model re
   assert.deepEqual(media, [{ kind: "media", mediaType: "image/png", data: bytesToBase64(bytes), name: "shot.png" }])
   // §10.3: history returns to the compact descriptor — the next pass carries no bytes
   await seeing.sendUser("and now?")
-  await seeing.machine.quiesce()
+  await seeing.machine.idle()
   assert.deepEqual(mediaPartsOf(seeing.model.contexts[1]), [])
-  assert.ok(JSON.stringify(seeing.model.contexts[1]).includes('"type":"blob"')) // the address and nature remain
+  assert.ok(JSON.stringify(seeing.model.contexts[1]).includes('"type":"blob"')) // the address and glimpse remain
 
   // a text-only model materializes nothing — visible degradation, never a guess
   const blind = await rig([{ events: [text("I hold a descriptor"), end] }])
@@ -449,7 +451,7 @@ test("§10.3/§10.5 the continued sys_load of accepted binary bytes rides as med
   await rigged.blobs.put(bytes)
   await rigged.records.commit({ blocks: [descriptor], headChanges: [] })
   await rigged.sendUser("look at the photo")
-  await rigged.machine.quiesce()
+  await rigged.machine.idle()
   const continuation = rigged.model.contexts[1] as { window: readonly ({ media?: readonly JsonValue[] } & JsonValue)[] }
   const carried = continuation.window.flatMap((entry) => entry.media ?? [])
   assert.deepEqual(carried, [{ kind: "media", mediaType: "image/jpeg", data: bytesToBase64(bytes), name: "photo.jpg" }])
@@ -469,12 +471,12 @@ test("§7.7 the user's interrupt is an ACT, never a failure: a pass folding EMPT
   await sendUser("start")
   await sleepMs(30) // the first pass is mid-generation
   await machine.interrupt(main) // the stop button: no cause
-  await machine.quiesce()
+  await machine.idle()
   unsubscribe()
   assert.ok(!notices.includes("fault"), "a cancel is never dressed as model_empty_pass")
   assert.equal(machine.observation.activityOf(main).fault, null, "no stalled pill stands on a healthy line")
   await sendUser("continue")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual((await state()).inputQueue, [], "the next ask ran clean — no ladder, no rest")
 })
 
@@ -491,12 +493,12 @@ test("§7.7/§16.3 a bare interrupt cancels the WHOLE debt: the queue flushes, n
   await sendUser("start")
   await sleepMs(30) // the first pass is mid-generation
   await machine.interrupt(main) // the stop button: no cause
-  await machine.quiesce() // resolves BECAUSE the head idles instead of re-running the pass
+  await machine.idle() // resolves BECAUSE the head idles instead of re-running the pass
   const rested = await state()
   assert.deepEqual(rested.inputQueue, []) // §7.7: the cancel flushed the debt — nothing left to fire later
   assert.equal(model.contexts.length, 1) // the cancelled generation was not restarted
   await sendUser("continue")
-  await machine.quiesce()
+  await machine.idle()
   const landed = await landedInputs()
   const texts = landed
     .filter(isJsonObject)
@@ -535,12 +537,12 @@ test("§7.7/§5.12 a stop survives restart: boot re-arms nothing the cancel flus
   await running // the settlement committed; the call is executing
   await machine.interrupt(main) // the stop button: no cause
   release()
-  await machine.quiesce() // the strand settles call_interrupted; the queue flushed with the fence
+  await machine.idle() // the strand settles call_interrupted; the queue flushed with the fence
   const calls = model.contexts.length
   // a fresh machine over the same record — the §5.12 boot path
   const reborn = new Machine({ now: () => Date.now(), records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10 })
   await reborn.start()
-  await reborn.quiesce()
+  await reborn.idle()
   assert.equal(model.contexts.length, calls) // boot scheduled no pass: the record itself carries the cancel
   const after = (await records.snapshot()).head(main)
   assert.ok(after !== undefined)
@@ -582,7 +584,7 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
   await running // the settlement committed; the first barrier is executing
   await machine.interrupt(main) // the epoch bump is the fence (§7.7)
   release()
-  await machine.quiesce() // resolves BECAUSE the bare interrupt rests the head after terminalizing (§7.7)
+  await machine.idle() // resolves BECAUSE the bare interrupt rests the head after terminalizing (§7.7)
   const chain = await payloads(records)
   const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
   // the ok result composed under the stale fence never landed — both
@@ -594,7 +596,7 @@ test("§7.7/§7.9 an interrupt fences the executing batch: the fenced result nev
   // never a pass the cancelled head runs on its own
   assert.ok(!chain.some((p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "acknowledged"))
   await sendUser("go on")
-  await machine.quiesce()
+  await machine.idle()
   const after = await payloads(records)
   // the re-armed pass read the cancellations and the new input together
   assert.ok(after.some((p) => isJsonObject(p) && p["role"] === "assistant" && Array.isArray(p["parts"]) && isJsonObject(p["parts"][0]) && p["parts"][0]["text"] === "acknowledged"))
@@ -606,7 +608,7 @@ test("§7.5 a send to the sending head itself is one advance carrying its own ar
     { events: [text("read it"), end] },
   ])
   await sendUser("go")
-  await machine.quiesce() // resolves BECAUSE the commit carries one change for the one name — never commit_head_repeated
+  await machine.idle() // resolves BECAUSE the commit carries one change for the one name — never commit_head_repeated
   const landed = await landedInputs()
   assert.ok(
     landed.some(
@@ -627,7 +629,7 @@ test("§7.5/§21 a settled sys_send wakes the idle target: the second head answe
     { worker: true },
   )
   await sendUser("go")
-  await machine.quiesce()
+  await machine.idle()
   const w = (await records.snapshot()).head(worker)
   assert.ok(w !== undefined)
   assert.equal(w.inputQueue.length, 0) // delivered AND consumed: the woken target ran its own pass
@@ -659,7 +661,7 @@ test("§7.5 a target that advanced between the handler's read and the commit los
     },
   )
   await sendUser("go")
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(raced, true)
   // the message landed despite the race — the send settled ok, nothing stranded
   const chain = await payloads(records)
@@ -694,7 +696,7 @@ test("§11.13 boot is boot: the machine's housekeeping LEAVES the input queue at
   // A fresh machine over the same record — the §5.12 boot path.
   const reborn = new Machine({ now: () => Date.now(), records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10, sleep: async () => {} })
   await reborn.start()
-  await reborn.quiesce()
+  await reborn.idle()
   assert.equal(model.contexts.length, 0) // the machine kept quiet — data in the graph, nobody poked
   // §11.13: BOOT HEALS the queue by reading — the housekeeping entry
   // left it at start(), so every reader of the bare length (the feed,
@@ -708,7 +710,7 @@ test("§11.13 boot is boot: the machine's housekeeping LEAVES the input queue at
   const word = msg({ role: "user", parts: [{ kind: "text", text: "are we back?" }] })
   await records.commit({ blocks: [word], headChanges: [] })
   await reborn.send(main, word.id)
-  await reborn.quiesce()
+  await reborn.idle()
   assert.equal(model.contexts.length, 1)
   const window = JSON.stringify(model.contexts[0])
   assert.ok(!window.includes('"suspended"'), "housekeeping lives in the graph, never in the pass")
@@ -722,7 +724,7 @@ test("§10.8 an announced client enters the system region as ANNOUNCEMENTS, keye
   machine.announce("glass", "renders plaintext only")
   machine.announce("glass", "renders markdown and images")
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   const composed = JSON.stringify(model.contexts[0])
   assert.ok(composed.includes("ANNOUNCEMENTS"))
   assert.ok(composed.includes("glass: renders markdown and images"))
@@ -764,7 +766,7 @@ test("§14.15 a settlement the store refuses settles as the call's own fault —
     },
   )
   await sendUser("start")
-  await machine.quiesce() // resolves BECAUSE the refused settlement recomposed instead of rethrowing forever
+  await machine.idle() // resolves BECAUSE the refused settlement recomposed instead of rethrowing forever
   assert.equal(raced, true)
   const chain = await payloads(records)
   const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
@@ -789,7 +791,7 @@ test("§14.15 a settlement the store refuses settles as the call's own fault —
     sleep: async () => {},
   })
   await restarted.start()
-  await restarted.quiesce()
+  await restarted.idle()
 })
 
 test("§7.7 an interrupt landing between loop entry and Step start prevents the pass — the flags are re-checked once the live controller registers", async () => {
@@ -821,7 +823,7 @@ test("§7.7 an interrupt landing between loop entry and Step start prevents the 
   )
   armed = () => machine.interrupt(main)
   await sendUser("start")
-  await machine.quiesce() // resolves BECAUSE the re-check rests the head instead of running the cancelled pass
+  await machine.idle() // resolves BECAUSE the re-check rests the head instead of running the cancelled pass
   assert.equal(armed, undefined) // the interrupt fired inside the window
   assert.equal(model.contexts.length, 0) // the cancelled pass never started — no provider spend, no settled assistant
   assert.deepEqual((await state()).inputQueue, []) // §7.7: the cancel flushed the debt with its own fence
@@ -849,7 +851,7 @@ test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out 
   for (let i = 0; i < 500 && machine.observation.activityOf(main).phase !== "retrying"; i += 1) await sleepMs(2)
   assert.equal(machine.observation.activityOf(main).phase, "retrying") // the wire rung began its 60s delay
   await machine.interrupt(main)
-  await machine.quiesce() // resolves BECAUSE the interrupt cut the sleep
+  await machine.idle() // resolves BECAUSE the interrupt cut the sleep
   assert.ok(Date.now() - started < 5_000)
 })
 
@@ -886,7 +888,7 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   await records.commit({ blocks: [input], headChanges: [] })
   await machine.send(main, input.id)
   explode = true // the loop's next snapshot read rejects the whole loop
-  await machine.quiesce()
+  await machine.idle()
   assert.ok(notices.includes("fault"))
   // §16.4: the structured fault lands BEFORE the idle notification — the
   // register never reads clean-idle ahead of the failure it swallowed.
@@ -894,7 +896,7 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   assert.equal(notices.filter((kind) => kind !== "queue")[0], "fault")
   const after = machine.observation.activityOf(main)
   assert.equal(after.busy, false)
-  assert.equal(after.fault?.code, "scheduler_failed") // the governing fault survives quiescence
+  assert.equal(after.fault?.code, "scheduler_failed") // the governing fault survives idlence
 })
 
 test("§10.13 model_rejected skips the silent rung — a provider's 4xx refusal teaches from the first strike, never spins", async () => {
@@ -903,7 +905,7 @@ test("§10.13 model_rejected skips the silent rung — a provider's 4xx refusal 
     { events: [text("mended"), end] },
   ])
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   assert.deepEqual(sleeps, []) // no silent doubling delay: deterministic, not the wire's
   const landed = await landedInputs()
   assert.ok(landed.some((p) => isTeaching(p, "model_rejected")))
@@ -936,7 +938,7 @@ test("§10.20 an exhausted budget rests the head BEFORE any spend; a topped-up c
   )
   const before = await state()
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   // the gate refused before the provider: nothing settled, the debt
   // stays owed and readable, no teaching landed
   const rested = await state()
@@ -948,7 +950,7 @@ test("§10.20 an exhausted budget rests the head BEFORE any spend; a topped-up c
   // the meter hears the provider's word
   budget = null
   machine.wake(main)
-  await machine.quiesce()
+  await machine.idle()
   const after = await state()
   assert.deepEqual(after.inputQueue, [])
   assert.ok(after.epoch > rested.epoch)
@@ -970,11 +972,13 @@ test("§10.5 the whole image prices from one pool: an over-window literal prefix
     blocks.push(target, call, result)
     cursor = result.id
   }
-  pair("prefix/keep", msg({ role: "assistant", parts: [{ kind: "text", text: "keep this rule close" }] }))
-  pair("prefix/flood", msg({ role: "assistant", parts: [{ kind: "text", text: "flood ".repeat(1_000) }] })) // ~6k chars — over the whole pool
+  const keep = msg({ role: "assistant", parts: [{ kind: "text", text: "keep this rule close" }] })
+  const flood = msg({ role: "assistant", parts: [{ kind: "text", text: "flood ".repeat(1_000) }] }) // ~6k chars — over the whole pool
+  blocks.push(keep, flood)
+  pair("context", msg({ role: "system", parts: [{ kind: "block", block: keep.id }, { kind: "block", block: flood.id }] }, [keep.id, flood.id]))
   pair("tools/fat", msg({ role: "assistant", parts: [{ kind: "json", value: { description: "fat ".repeat(1_500), input: { type: "object" }, body: `sha256:${"ab".repeat(32)}` } }] }))
   for (let i = 0; i < 12; i += 1) {
-    pair(`notes/${String(i).padStart(2, "0")}`, msg({ role: "assistant", parts: [{ kind: "text", text: `standing note number ${i} with enough words to carry a nature` }] }))
+    pair(`notes/${String(i).padStart(2, "0")}`, msg({ role: "assistant", parts: [{ kind: "text", text: `standing note number ${i} with enough words to carry a glimpse` }] }))
   }
   // §19.2-style boundary: composition starts past the setup, so the
   // pairs above are store, not window — the pool is the wall's own
@@ -984,13 +988,13 @@ test("§10.5 the whole image prices from one pool: an over-window literal prefix
   await records.commit({ blocks, headChanges: [new Head(before).advance(bresult.id, 0)] })
 
   await sendUser("hello")
-  await machine.quiesce()
+  await machine.idle()
   const context = model.contexts[0] as Readonly<{ system: readonly JsonValue[]; tools: readonly { name: string }[]; brief: string }> | undefined
   assert.ok(context !== undefined)
   const system = JSON.stringify(context.system)
   assert.ok(system.includes("keep this rule close")) // the fitting entry stands
   assert.ok(!system.includes("flood flood")) // the over-window literal is out of the image
-  assert.ok(system.includes("prefix_over_window") && system.includes("prefix/flood")) // the skip is a stated notice naming the key
+  assert.ok(system.includes("context_over_window")) // the skip is a stated notice naming the declaration slot
   assert.ok(!context.tools.some((t) => t.name === "fat")) // the fat declaration is omitted from projection...
   assert.ok(context.tools.some((t) => t.name === "sys_store")) // ...while the kernel's vectors never price
   assert.ok(system.includes("tool_over_window"))
@@ -1014,13 +1018,13 @@ test("§10.14 eviction states itself: history the size cut removed is a NOTICE, 
   }
   await records.commit({ blocks, headChanges: [new Head(before).advance(cursor, 0)] })
   await sendUser("now")
-  await machine.quiesce()
+  await machine.idle()
   const context = model.contexts[0] as Readonly<{ system: readonly JsonValue[] }> | undefined
   assert.ok(context !== undefined)
   const system = JSON.stringify(context.system)
   assert.ok(system.includes("window_evicted"), "the loss is a stated notice")
   assert.match(system, /\\?"blocks\\?":\d/) // the count of what left rides the notice
-  assert.ok(system.includes("prefix/memory"), "the notice teaches the compaction road")
+  assert.ok(system.includes("declare it in `context`"), "the notice teaches the compaction road")
 })
 
 test("§10.6 the event model is TOTAL over the queue: send, a landed teaching and an interrupt's flush each fire a queue notice — a silent write strands every mirror", async () => {
@@ -1046,10 +1050,10 @@ test("§10.6 the event model is TOTAL over the queue: send, a landed teaching an
   await sleepMs(30)
   await machine.interrupt(main)
   assert.equal(queueNotices.length, 2, "the flush is announced, not silent")
-  await machine.quiesce()
+  await machine.idle()
   // 3. A landed teaching enqueues machine-authored input — same law.
   await sendUser("again")
-  await machine.quiesce()
+  await machine.idle()
   assert.ok(queueNotices.length >= 4, `the teaching's enqueue notified too (saw ${queueNotices.length})`)
   assert.ok(queueNotices.every((head) => head === "main"))
   void model
@@ -1070,13 +1074,58 @@ test("§10.22 THE CLIENT SELECTS THE MODEL: the door writes model/config through
   const picked = await machine.ingressModel(main, { model: { provider: "fake", model: "fake-2" } })
   assert.deepEqual(picked.model, { provider: "fake", model: "fake-2" })
   await sendUser("go")
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(model.configs.at(-1)?.model.model, "fake-2", "the pass composed the client's selection — one resolution, applied at once")
   const served = await machine.headModels()
   assert.deepEqual(served.get("main"), { provider: "fake", model: "fake-2" }, "the index door serves the same resolved fact the pass composes")
   const cleared = await machine.ingressModel(main, null)
   assert.equal(cleared.model, null)
   await sendUser("again")
-  await machine.quiesce()
+  await machine.idle()
   assert.equal(model.configs.at(-1)?.model.model, "fake-1", "the clear returns the composition default")
 })
+
+test("§13.3 the band is a birth statement: a child's declaration shadows the inherited one — its band is exactly what its birth declared", async () => {
+  const { records, machine, sendUser, state } = await rig([
+    {
+      events: [
+        text("equipping"),
+        call(0, "sys_store", { key: "notes/guide", value: "the long bench manual" }),
+        call(1, "sys_store", { key: "notes/keep", value: "keep me standing" }),
+        call(2, "sys_store", { key: "context", value: ["notes/guide"] }),
+        end,
+      ],
+    },
+    { events: [text("noted"), end] },
+    {
+      events: [text("spawning"), call(0, "sys_run", { context: ["notes/keep", "You are the worker."], name: "workers/w" }), end],
+    },
+    { events: [text("spawned"), end] },
+  ])
+  await sendUser("equip the ground")
+  await machine.idle()
+  await sendUser("now spawn")
+  await machine.idle()
+  const at = await records.snapshot()
+  const child = at.head(headNameFrom("workers/w"))
+  assert.ok(child !== undefined, "the child was born")
+  const read = (id: BlockId) => at.block(id)
+  const fold = foldStoreView(read, child.tip)
+  const declared = fold.get(storeKeyFrom("context"))
+  assert.ok(declared !== undefined, "the setup declared the child's band")
+  const declaration = decodeMessage(at.block(declared.block)!.payload)
+  assert.ok(declaration.role === "system")
+  const pins = declaration.parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
+  const keep = fold.get(storeKeyFrom("notes/keep"))
+  assert.ok(keep !== undefined && pins[0] === keep.block, "the declared reference stands first")
+  assert.equal(pins.length, 3, "band = [declared ref, entry, note] — nothing inherited rides along")
+  const guide = fold.get(storeKeyFrom("notes/guide"))
+  assert.ok(guide !== undefined, "the fold beneath inherits whole — data hands down")
+  assert.ok(!pins.includes(guide.block), "the inherited band entry is NOT in the child's declaration")
+  // the parent's own declaration is untouched
+  const parent = await state()
+  const parentFold = foldStoreView(read, parent.tip)
+  const parentDeclared = parentFold.get(storeKeyFrom("context"))
+  assert.ok(parentDeclared !== undefined && parentDeclared.block !== declared.block)
+})
+
