@@ -1424,7 +1424,7 @@ type ProcessEvent =
                signal: string | null }>
 
 type Program = Readonly<{ bytes: Bytes; mediaType?: string }>
-type ProgramHome = "bench" | "isolated"
+type ProgramHome = "workspace" | "isolated"
 
 interface Computer {
   spawn(id: ProcessId, program: Program, args: readonly string[],
@@ -1533,7 +1533,7 @@ interface ProcessBridge {
    service on escaped nohup orphans. The working directory stays the
    workspace root and package resolution walks up into the workspace's own
    `node_modules`; file-location-derived paths point at the seat, and
-   the teaching absorbs that prior at the point of use (address bench
+   the teaching absorbs that prior at the point of use (address workspace
    files cwd-relative — an earlier live static server served 500s
    from the old copy-store seat on exactly the `__dirname` prior). A workspace copy
    lives exactly as long as a process runs it: the adapter unlinks it

@@ -137,7 +137,7 @@ test("§11.1-2 launch mints the ProcessId before the start; a duplicate faults",
   const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, ["a"])
   assert.equal(id, processIdFor(main, call.id))
   // §11.3: a sys_spawn program lands on the bench — the model's program, the model's manifest
-  assert.deepEqual(computer.launches[0], { id, program: { bytes: utf8.encode("#!x") }, args: ["a"], home: "bench" })
+  assert.deepEqual(computer.launches[0], { id, program: { bytes: utf8.encode("#!x") }, args: ["a"], home: "workspace" })
   await assert.rejects(manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, []), (e: unknown) => isFault(e) && e.fault.code === "process_duplicate")
 })
 

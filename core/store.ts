@@ -156,14 +156,14 @@ export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, ke
 
 /**
  * Recognized key classes (§9.1): `context` (the head's ONE ordered
- * band declaration — what projects into its system band, in the
+ * declaration — what projects into its system region, in the
  * declaration's order), `tools/*` (tool declaration — one canonical
  * descriptor block whose `body` names the implementation),
  * `window/after` (exclusive Window boundary), `model/config` (the
  * config block), `table/held` (the head's HELD TABLE, §14.3).
  * Every other key is FREE storage — first-class, listed in the STORE
  * region (§10.9), read back with `sys_load`; standing content
- * (prompts, manuals) lies under ANY free key and enters a band only
+ * (prompts, manuals) lies under ANY free key and enters the system region only
  * through a `context` declaration that names it. A tools key whose
  * suffix is no lawful ToolName is a malformed declaration, not a
  * free one (§14.5).
@@ -179,7 +179,7 @@ export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
 export const TABLE_HELD_KEY = storeKeyFrom("table/held")
 export const TOOLS_NAMESPACE = "tools/"
 /** §9.1/§9.2: the head's CONTEXT — ONE standing declaration of what
- * enters its system band and in what ORDER: a message block whose
+ * enters its system region and in what ORDER: a message block whose
  * ordered parts pin the standing content (records lie under ANY free
  * key — the declaration alone decides what projects). No namespace
  * scans, no name conventions, no ordering by key spelling: the list

@@ -46,7 +46,7 @@ test("§11.3 a relative workspace still executes — the adapter resolves it bef
     const relative = relativePath(process.cwd(), dir)
     assert.ok(!relative.startsWith("..")) // the trap only arms for an inward path
     const computer = new HostComputer({ workspace: relative, env: hostEnv() })
-    const proc = await computer.spawn(id, { bytes: utf8Encode.encode("#!/bin/sh\necho resolved") }, [], signal(), "bench")
+    const proc = await computer.spawn(id, { bytes: utf8Encode.encode("#!/bin/sh\necho resolved") }, [], signal(), "workspace")
     await proc.closeStdin()
     const seen = await drain(proc.events(signal()))
     assert.equal(textOf(seen, "stdout").trim(), "resolved")
@@ -73,7 +73,7 @@ test("§11.8 bytes that are not a program never spawn; the fault teaches the men
   const { computer, close } = await rig()
   try {
     await assert.rejects(
-      computer.spawn(id, { bytes: utf8Encode.encode("just prose") }, [], signal(), "bench"),
+      computer.spawn(id, { bytes: utf8Encode.encode("just prose") }, [], signal(), "workspace"),
       (e: unknown) => isFault(e) && e.fault.code === "program_not_executable",
     )
     // a declared type OUTSIDE the interpreter table grants nothing
@@ -96,7 +96,7 @@ test("§11.3 the bench is sealed: the host repository's module configuration nev
     await writeFile(join(dir, "package.json"), '{"type":"module"}\n')
     const computer = new HostComputer({ workspace: join(dir, "ws"), env: hostEnv() })
     const program = utf8Encode.encode('#!/usr/bin/env node\nconst http = require("node:http");\nconsole.log("cjs", typeof http.createServer)\n')
-    const process = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
+    const process = await computer.spawn(id, { bytes: program }, [], signal(), "workspace")
     await process.closeStdin()
     const seen = await drain(process.events(signal()))
     assert.equal(textOf(seen, "stderr"), "")
@@ -121,7 +121,7 @@ test("§11.3 the seal covers the environment — a program sees exactly the comp
     const program = utf8Encode.encode(
       '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ port: process.env.PORT ?? null, cred: process.env.USER_API_KEY ?? null }))\n',
     )
-    const child = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
+    const child = await computer.spawn(id, { bytes: program }, [], signal(), "workspace")
     await child.closeStdin()
     const seen = await drain(child.events(signal()))
     assert.equal(textOf(seen, "stderr"), "")
@@ -146,7 +146,7 @@ test("§11.8 a typed blob runs by its declared type — no #! demanded on an ide
       ['const http = require("node:http");\nconsole.log("cjs-typed", typeof http.createServer)\n', "cjs-typed"],
       ['import http from "node:http";\nconsole.log("esm-typed", typeof http.createServer)\n', "esm-typed"],
     ] as const) {
-      const process = await computer.spawn(id, { bytes: utf8Encode.encode(source), mediaType: "text/javascript" }, [], signal(), "bench")
+      const process = await computer.spawn(id, { bytes: utf8Encode.encode(source), mediaType: "text/javascript" }, [], signal(), "workspace")
       await process.closeStdin()
       const seen = await drain(process.events(signal()))
       assert.equal(textOf(seen, "stderr"), "")
@@ -168,7 +168,7 @@ test("§11.3 programs run from sealed seats: bench files reach them by CWD-relat
   try {
     await writeFile(join(dir, "asset.txt"), "bench asset")
     const byCwd = utf8Encode.encode('#!/usr/bin/env node\nconst fs = require("node:fs");\nconsole.log(fs.readFileSync("asset.txt", "utf8"))\n')
-    for (const home of ["bench", "isolated"] as const) {
+    for (const home of ["workspace", "isolated"] as const) {
       const proc = await computer.spawn(id, { bytes: byCwd }, [], signal(), home)
       await proc.closeStdin()
       const seen = await drain(proc.events(signal()))
@@ -179,7 +179,7 @@ test("§11.3 programs run from sealed seats: bench files reach them by CWD-relat
     const byDirname = utf8Encode.encode(
       '#!/usr/bin/env node\nconst fs = require("node:fs");\nconst path = require("node:path");\nconsole.log(fs.readFileSync(path.join(__dirname, "asset.txt"), "utf8"))\n',
     )
-    const seated = await computer.spawn(id, { bytes: byDirname }, [], signal(), "bench")
+    const seated = await computer.spawn(id, { bytes: byDirname }, [], signal(), "workspace")
     await seated.closeStdin()
     const lonely = await drain(seated.events(signal()))
     assert.equal((lonely.at(-1) as Readonly<{ code: number | null }>).code, 1)
@@ -193,8 +193,8 @@ test("§11.3 a bench copy lives exactly as long as a process runs it — shared 
   try {
     const program = utf8Encode.encode("#!/bin/sh\nexec sleep 30\n")
     const listRuns = async () => (await readdir(join(dir, ".run")).catch(() => [])).filter((name) => name !== "package.json")
-    const first = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
-    const second = await computer.spawn(id, { bytes: program }, [], signal(), "bench")
+    const first = await computer.spawn(id, { bytes: program }, [], signal(), "workspace")
+    const second = await computer.spawn(id, { bytes: program }, [], signal(), "workspace")
     assert.equal((await listRuns()).length, 1) // one content-addressed copy, two processes
     const firstDrained = drain(first.events(signal()))
     await first.stop()
@@ -219,7 +219,7 @@ test("§11.3 the seat shields module scope: an ESM program survives the model's 
   try {
     await writeFile(join(dir, "package.json"), JSON.stringify({ type: "commonjs" }))
     const esm = utf8Encode.encode('#!/usr/bin/env node\nimport net from "node:net";\nvoid net;\nconsole.log("esm alive");\n')
-    const proc = await computer.spawn(id, { bytes: esm }, [], signal(), "bench")
+    const proc = await computer.spawn(id, { bytes: esm }, [], signal(), "workspace")
     await proc.closeStdin()
     const seen = await drain(proc.events(signal()))
     assert.equal(textOf(seen, "stderr"), "")
@@ -227,7 +227,7 @@ test("§11.3 the seat shields module scope: an ESM program survives the model's 
     assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
     // and a CommonJS program lives under the same seat — detection reads both dialects
     const cjs = utf8Encode.encode('#!/usr/bin/env node\nconst net = require("node:net");\nvoid net;\nconsole.log("cjs alive");\n')
-    const legacy = await computer.spawn(id, { bytes: cjs }, [], signal(), "bench")
+    const legacy = await computer.spawn(id, { bytes: cjs }, [], signal(), "workspace")
     await legacy.closeStdin()
     const kept = await drain(legacy.events(signal()))
     assert.equal(textOf(kept, "stdout").trim(), "cjs alive")

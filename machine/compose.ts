@@ -44,7 +44,7 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
 
 /** §16.1 compose: the captured snapshot through the neutral
  * ModelContext — deliveries prepared uncommitted, StoreView folded
- * from the captured tip, band, tools, config and Window projected.
+ * from the captured tip, system region, tools, config and Window projected.
  * Deterministic for the StepView (§16.7); every fault it throws is
  * the `compose` class of §10.13. Carved beside the Step (§16.2): the
  * pass lifecycle runs it, never the other way around. */
@@ -170,11 +170,11 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     blobBytes: (blob) => parts.blobs.get(blob),
   })
 
-  // §10.4/§10.5: STANDING text draws the pool FIRST — the declared band
+  // §10.4/§10.5: STANDING text draws the pool FIRST — the declared system region
   // (blob or literal), then the user tool declarations, then the
   // store listing: the head's own chosen control text; incidental
   // output never starves it. One walk prices AND projects (§9.2).
-  const band = await projectContext(standingStore, {
+  const declared = await projectContext(standingStore, {
     block: reader,
     blobBytes: (blob) => parts.blobs.get(blob),
     ...(textPool === undefined ? {} : { pool: textPool }),
@@ -208,7 +208,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // declaration never projects on a machine without the capability;
   // the notice teaches instead of a dead tool. §13.1: composition
   // holds the bytes, so the one reader answers truthfully here.
-  const notices: Fault[] = [...projection.notices, ...band.notices, ...evictionNotices]
+  const notices: Fault[] = [...projection.notices, ...declared.notices, ...evictionNotices]
   const projectedTools: typeof projection.tools[number][] = []
   for (const t of projection.tools) {
     if (t.entry.kind === "user" && !computerGranted) {
@@ -341,7 +341,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   const context = redactJson(
     parts.redact,
     composeContext({
-      band: band.entries,
+      system: declared.entries,
       store: storeListing,
       // §10.9: the head's own LIVE processes — invisible state stated
       // where the model looks, like STORE.

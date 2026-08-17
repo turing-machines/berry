@@ -45,13 +45,13 @@ const spawnFault = (error: NodeJS.ErrnoException) =>
     mend: "the program file or its #! interpreter could not be executed on this host",
   })
 
-/** §11.3: the bench is sealed — an empty package.json at the boundary,
+/** §11.3: the workspace is sealed — an empty package.json at the boundary,
  * written only when absent, so the host repository's own module
  * configuration never reaches a program: a lawful CommonJS server died
  * "require is not defined in ES module scope" on a live machine because
  * Node walked up from the workspace into this repo's `type: module`.
  * Under the seal the runtime reads the module format from the program's
- * own bytes; a manifest the bench already holds rules unrevised. */
+ * own bytes; a manifest the workspace already holds rules unrevised. */
 const seal = async (dir: string): Promise<void> => {
   try {
     await writeFile(join(dir, "package.json"), "{}\n", { flag: "wx" })
@@ -81,7 +81,7 @@ export class HostComputer implements Computer {
    * them). The count covers concurrent spawns of one content-addressed
    * program: the copy dies with the LAST process. A machine killed
    * without shutdown leaves inert files a later spawn overwrites. */
-  private readonly benchCopies = new Map<string, number>()
+  private readonly workspaceCopies = new Map<string, number>()
   /** §11.8: uniquifies the atomic materialization's temporary sibling. */
   private spawnSeq = 0
 
@@ -107,7 +107,7 @@ export class HostComputer implements Computer {
     // directory stays the bench root, and package resolution still
     // walks up into the bench's own node_modules.
     const hex = CODEC.blobId(program.bytes).slice("sha256:".length)
-    const seat = join(this.workspace, home === "bench" ? ".run" : ".programs")
+    const seat = join(this.workspace, home === "workspace" ? ".run" : ".programs")
     await mkdir(seat, { recursive: true })
     await seal(seat)
     const path = join(seat, hex)
@@ -115,7 +115,7 @@ export class HostComputer implements Computer {
     const argv = launchArgv(program, path)
     // §11.3: retained BEFORE the write — a concurrent last-process close
     // between this write and the exec must not unlink the copy under us.
-    if (home === "bench") this.benchCopies.set(path, (this.benchCopies.get(path) ?? 0) + 1)
+    if (home === "workspace") this.workspaceCopies.set(path, (this.workspaceCopies.get(path) ?? 0) + 1)
     let child: ChildProcessByStdio<Writable, Readable, Readable>
     try {
       // §11.8: the copy materializes ATOMICALLY — bytes land in a
@@ -152,10 +152,10 @@ export class HostComputer implements Computer {
         child.once("error", (error: NodeJS.ErrnoException) => failed(spawnFault(error)))
       })
     } catch (error) {
-      if (home === "bench") this.releaseBenchCopy(path)
+      if (home === "workspace") this.releaseWorkspaceCopy(path)
       throw isFault(error) ? error : spawnFault(error as NodeJS.ErrnoException)
     }
-    if (home === "bench") child.once("close", () => this.releaseBenchCopy(path))
+    if (home === "workspace") child.once("close", () => this.releaseWorkspaceCopy(path))
     // §16.9: the lifetime signal ends the child — TERM, then KILL after a
     // short grace. Without a listener the shutdown abort was a signal
     // nothing heard: the child outlived its machine as an orphan and a
@@ -175,13 +175,13 @@ export class HostComputer implements Computer {
 
   /** The copy dies with the LAST process running it; a running process
    * keeps its inode, so the unlink never races an execution. */
-  private releaseBenchCopy(path: string): void {
-    const left = (this.benchCopies.get(path) ?? 1) - 1
+  private releaseWorkspaceCopy(path: string): void {
+    const left = (this.workspaceCopies.get(path) ?? 1) - 1
     if (left > 0) {
-      this.benchCopies.set(path, left)
+      this.workspaceCopies.set(path, left)
       return
     }
-    this.benchCopies.delete(path)
+    this.workspaceCopies.delete(path)
     void unlink(path).catch(() => undefined)
   }
 }

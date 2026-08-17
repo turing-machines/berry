@@ -391,7 +391,7 @@ export class ProcessManager {
     const env = view === undefined ? undefined : this.provisionView(head, id, view)
     let process: Process
     try {
-      process = await this.spawn(id, program, args, "bench", env) // §11.3: a spawned program is the model's, on the model's bench
+      process = await this.spawn(id, program, args, "workspace", env) // §11.3: a spawned program is the model's, on the model's bench
     } catch (error) {
       // A provisioned view must not outlive a launch that never was.
       if (view !== undefined) {

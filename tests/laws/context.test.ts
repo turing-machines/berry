@@ -87,7 +87,7 @@ test("§9.2/§8.1 every declared entry is a block — a minted literal projects 
 
 test("§10.9 one composed order: identity, prefix, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
   const context = composeContext({
-    band: [{ kind: "text", text: "standing" }],
+    system: [{ kind: "text", text: "standing" }],
     announcements: [{ client: "app", statement: "renders chat and pages" }],
     window: [],
     brief: composeBrief("input"),
@@ -104,7 +104,7 @@ test("§10.9 one composed order: identity, prefix, ANNOUNCEMENTS; window untouch
 
 test("§17.3 rendering adds wording, never semantics: declarations come from contracts and descriptors", () => {
   const context = composeContext({
-    band: [],
+    system: [],
     announcements: [],
     window: [],
     brief: "",
@@ -142,7 +142,7 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
   const two = `proc:main:sha256:${"d".repeat(64)}`
   const face = '#!/bin/sh exec server "$@"'
   const context = composeContext({
-    band: [],
+    system: [],
     processes: [
       { process: one, face },
       { process: two, face },
@@ -161,10 +161,10 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
     "twin faces are counted in words",
   )
   assert.ok(system.includes("sys_stop"), "the region names the ending gesture at the point of use")
-  const faceless = composeContext({ band: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const faceless = composeContext({ system: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
   const bare = faceless.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
   assert.ok(bare.includes(`${one} — LIVE\n`), "an empty face states nothing instead of a dangling dash")
-  const empty = composeContext({ band: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const empty = composeContext({ system: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("PROCESSES"), "no region when nothing lives")
 })
 
@@ -180,7 +180,7 @@ test("§10.9 the RUNS region states the head's own live spawned heads with their
   // it had launched — bookkeeping the record already held, and a ledger
   // that survives while its heads close is a standing lie.
   const context = composeContext({
-    band: [],
+    system: [],
     spawned: [
       { head: "run/a", wait: false },
       { head: "svc", wait: true },
@@ -194,7 +194,7 @@ test("§10.9 the RUNS region states the head's own live spawned heads with their
   const system = context.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
   assert.ok(system.includes("RUNS\nrun/a — LIVE\nsvc — LIVE (wait)"), system)
   assert.ok(system.includes("sys_send") && system.includes("last word"), "the region names the feeding gesture and the closure law at the point of use")
-  const empty = composeContext({ band: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const empty = composeContext({ system: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("RUNS"), "no region when nothing lives")
 })
 
@@ -257,7 +257,7 @@ test("§10.14/§21 high window pressure teaches a concrete compaction gesture wi
 test("§12.12 the PROCESSES region states a view's EVIDENCE, never a claim — a fallback window once read as dock success through an unconditional 'shown beside'", () => {
   const id = `proc:main:sha256:${"e".repeat(64)}`
   const compose = (view: NonNullable<NonNullable<Parameters<typeof composeContext>[0]["processes"]>[number]["view"]>): string =>
-    composeContext({ band: [], processes: [{ process: id, face: "#!app", view }], announcements: [], window: [], brief: "b", tools: [], carry: null })
+    composeContext({ system: [], processes: [{ process: id, face: "#!app", view }], announcements: [], window: [], brief: "b", tools: [], carry: null })
       .system.map((part) => (part.kind === "text" ? part.text : ""))
       .join("\n")
 
@@ -289,7 +289,7 @@ test("§12.12 the PROCESSES region states a view's EVIDENCE, never a claim — a
 
 test("§12.13 the ANNOUNCEMENTS region renders attach offers structurally — the model copies an offer name instead of inferring hosting from prose", () => {
   const context = composeContext({
-    band: [],
+    system: [],
     announcements: [
       { client: "berry-desktop", statement: "renders everything", attach: [{ offer: "desktop-pane", wire: "cdp/1.3", presentation: "in-dock" }] },
       { client: "plain", statement: "just a glass" },

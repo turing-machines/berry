@@ -151,7 +151,7 @@ export type StepObserver = (
 /** One barrier's dispatch inputs, bundled so a foreign fence loss can
  * re-derive the settlement from the same admitted facts. `store` is a
  * thunk over the live exec tip (§14.11): a barrier earlier in the same
- * output may have stored `prefix/*` since composition, and the callee's
+ * output may have stored standing content since composition, and the callee's
  * clears must derive from what stands at dispatch, never a stale fold. */
 type DispatchContext = Readonly<{
   call: Block

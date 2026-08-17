@@ -70,14 +70,14 @@ const inputOf = (read: BlockReader, key: StoreKey, entry: StoreEntry): JsonValue
   throw fault("seed_bundle_invalid", { key, expected: "a settled store pair behind every wired entry" })
 }
 
-/** §19.1 the reset derived from the bundle: the root head's band,
+/** §19.1 the reset derived from the bundle: the root head's system region,
  * assembled by the SAME minter every spawn uses (§13.3) from the same
  * spec shape — the spec's ordered `context` references, each
  * resolved through the one §8.2 reader over the bundle's own fold. No
  * spawn note: the root is nobody's spawn (§6.7). Boot reads the spec
  * NARROWLY — `context` only: the root's lifecycle is
  * §19.1's law, and `input`/`config`/`store` stay the run door's. A
- * seed without the spec boots a bare promptless daemon — lawful; a
+ * seed without the spec boots a bare head — lawful; a
  * malformed spec refuses HERE, before any machine serves. */
 const resetOf = (bundle: SeedBundle): Readonly<{ declaration: Block; minted: readonly Block[] }> | undefined => {
   const spec = bundle.fold.get(RESET_SPEC_KEY)
@@ -142,7 +142,7 @@ const latestEntryFor = (
  * byte form — the baked bundle — and returns its tip, the seed's
  * content-addressed version. BOOT IS A RUN: every head, the root
  * included, is assembled from ONE spec shape (the run door's own
- * RunInput) by ONE band machinery — a store with no local Heads lands
+ * RunInput) by ONE declaration machinery — a store with no local Heads lands
  * the ground, mints the root's `context` declaration from
  * `run/main/spec` (the same §13.3 minter every spawn rides), closes
  * `window/after` past the setup, and opens the head; without a reset
@@ -216,7 +216,7 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
     place(key, entry.block, inputOf(bundle.read, key, entry), closureOf(bundle.read, [entry.block]))
   }
   // §19.1: the reset's derived declaration reconciles as an ordinary
-  // seed entry — a changed spec or prompt re-declares the root's band;
+  // seed entry — a changed spec or prompt re-declares the root's region;
   // a model's own re-declaration relinquished the key and stands.
   if (reset !== undefined) {
     place(CONTEXT_KEY, reset.declaration.id, { key: CONTEXT_KEY, value: reset.declaration.id }, [

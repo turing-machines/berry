@@ -25,7 +25,7 @@ export type Program = Readonly<{ bytes: Bytes; mediaType?: string }>
  * on that prior served 500s for every asset from a hidden copy store.
  * `isolated` — the sealed program store: a tool body is the machine's
  * hands, never subject to the bench manifest. */
-export type ProgramHome = "bench" | "isolated"
+export type ProgramHome = "workspace" | "isolated"
 
 /**
  * §11.8/§13.1: the one program contract — what the Computer executes. A

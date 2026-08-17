@@ -51,7 +51,7 @@ export const projectMessageProgram = (message: ContentMessage): string => {
  * §13.2 at the SPAWN seat: the gesture itself declares EXECUTE — there
  * is no Model route to protect — so ONE line that is no `#!` text IS a
  * command, projecting as `#!/bin/sh` + `exec <line> "$@"`: the shell
- * resolves what the line names on the bench at run time (cwd is the
+ * resolves what the line names on the workspace at run time (cwd is the
  * workspace; the machine still resolves no paths, §14.13), and `args`
  * ride `"$@"`. The dominant prior convicted the old refusal: a live
  * model spawned `node node_modules/@playwright/mcp/cli.js --port 8765`,

@@ -54,7 +54,7 @@ export const DELIVERY_OP = "delivery"
  * re-typed op literal. */
 export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call", call)
 
-/** §13.3: what a standing `prefix/head` note says about this head's
+/** §13.3: what a standing `head` note says about this head's
  * birth and lifecycle — the ONE decoder the §6.7 closure delivery, the
  * one-shot ending and the §10.9 RUNS region consult. A note without
  * a caller (a callee's law note, a mangled import) answers nothing:
@@ -63,7 +63,7 @@ export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call",
 export type HeadNote = Readonly<{ caller: HeadName; wait: boolean }>
 
 /** The same decoder from a bare entry block — admission resolves the
- * standing `prefix/head` key through its own view door and hands the
+ * standing `head` key through its own view door and hands the
  * block here, so the note has ONE reader whatever the seat. */
 export const headNoteFrom = (read: BlockReader, entryBlock: BlockId | undefined): HeadNote | undefined => {
   if (entryBlock === undefined) return undefined
@@ -232,7 +232,7 @@ export const terminalChain = (
 
 /**
  * §6.7: THE CLOSURE DELIVERS ALONG THE LINK — the exit-signal law. A
- * closing Head whose standing `prefix/head` note names a caller with
+ * closing Head whose standing `head` note names a caller with
  * an open Head enqueues one evidence block on that caller: the closed
  * name plus the Head's LAST WORD (its tip before the closing
  * machinery), pinned and loadable — a spawned computation's death is

@@ -421,7 +421,7 @@ class AliveProcess implements Process {
 
 class AliveComputer implements Computer {
   readonly launches: { program: Uint8Array; args: readonly string[]; env?: Readonly<{ [name: string]: string }> }[] = []
-  async spawn(_id: ProcessId, program: Readonly<{ bytes: Bytes }>, args: readonly string[], _signal?: AbortSignal, _home?: "bench" | "isolated", env?: Readonly<{ [name: string]: string }>): Promise<Process> {
+  async spawn(_id: ProcessId, program: Readonly<{ bytes: Bytes }>, args: readonly string[], _signal?: AbortSignal, _home?: "workspace" | "isolated", env?: Readonly<{ [name: string]: string }>): Promise<Process> {
     this.launches.push({ program: new Uint8Array(program.bytes), args, ...(env === undefined ? {} : { env }) })
     return new AliveProcess()
   }

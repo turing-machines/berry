@@ -138,7 +138,7 @@ export type ProjectedContext = Readonly<{ entries: readonly MessagePart[]; notic
 
 /**
  * Band projection (§9.2) — the head's `context` entry is ONE message
- * block whose ordered parts declare the band: each block part pins
+ * block whose ordered parts declare the system region: each block part pins
  * standing content (an addressed `system`/`user`/`assistant` message —
  * ordered parts as system entries — or a blob whose bytes decode as
  * UTF-8 text; `tool_call`/`tool_result` never project), each text part
@@ -147,7 +147,7 @@ export type ProjectedContext = Readonly<{ entries: readonly MessagePart[]; notic
  * declaration alone decides what stands. §10.5: each entry draws the
  * pool as it projects — an over-window entry is SKIPPED with its
  * stated notice, a lawful degrade, never a structural fault. No
- * `context` entry means a bare band.
+ * `context` entry means a bare system region.
  */
 export const projectContext = async (view: StoreView, sources: ContextSources): Promise<ProjectedContext> => {
   const declared = view.get(CONTEXT_KEY)
@@ -260,9 +260,9 @@ const renderTool = (projected: ProjectedTool): ToolDeclaration => {
 }
 
 export type ContextInputs = Readonly<{
-  /** §9.2: the projected band — the head's `context` declaration
-   * resolved in ITS order. */
-  band: readonly MessagePart[]
+  /** §9.2: the projected system region — the head's `context`
+   * declaration resolved in ITS order. */
+  system: readonly MessagePart[]
   /** §10.9: the STORE region — every standing free key with its glimpse,
    * canonical order. The head's own memory index is invisible state and
    * invisible state must be stated where the model looks: without it a
@@ -324,14 +324,14 @@ const viewEvidence = (view: Readonly<{ attach?: Readonly<{ offer: string; host?:
 
 /**
  * One composed message order (§10.9): the identity kernel, then the
- * band in its declared order, then the STORE, PROCESSES, SPAWNED,
+ * system region in its declared order, then the STORE, PROCESSES, RUNS,
  * ANNOUNCEMENTS and NOTICES regions (each absent when empty), then Window
  * messages oldest to newest ending with the prepared deliveries, then the
  * turn brief. Nothing else enters the composed messages; tools ride
  * beside them as the filtered table.
  */
 export const composeContext = (inputs: ContextInputs): ModelContext => {
-  const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.band]
+  const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.system]
   if (inputs.store !== undefined && inputs.store.length > 0) {
     const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.glimpse)}`).join("\n")
     system.push({ kind: "text", text: `STORE\n${region}` })
