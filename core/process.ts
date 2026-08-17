@@ -29,7 +29,7 @@ import { decodeMessagePart } from "./message.ts"
  * client hosts can never depend on scheduling order (a live line's
  * fallback bridge once won the race against the desktop shell and
  * popped an external browser nobody asked for). `label` captions the
- * dock seat (an application's name, never page content — content
+ * dock slot (an application's name, never page content — content
  * names itself client-side); the machine mints the relay and hands
  * the program its capabilities through the environment. */
 export type SpawnViewAsk = Readonly<{ transport: "attach"; offer: string; label: string; raise: boolean }>

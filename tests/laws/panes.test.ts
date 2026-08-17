@@ -11,7 +11,7 @@ import {
   openPane,
   paneId,
   paneOfJson,
-  seatViewsOf,
+  slotViewsOf,
   surfacesOf,
   type LiveViewEntry,
   type Pane,
@@ -198,7 +198,7 @@ test("docs/LIVE.md: streamOf carries the page's stream door verbatim — one ent
   assert.deepEqual(held, [{ head: "h", line: "line-1", url: "http://127.0.0.1:1/stream/tok", label: "h", connected: true }])
 })
 
-test("§12.8 THE TAB IS THE EYE'S CLOSE: a seat stands while its tab does — a switch keeps it, a close extinguishes it, a foreign offer never seats", () => {
+test("§12.8 THE TAB IS THE EYE'S CLOSE: a slot stands while its tab does — a switch keeps it, a close extinguishes it, a foreign offer never slots", () => {
   const ours: LiveViewEntry = {
     head: "main",
     line: "l1",
@@ -213,13 +213,13 @@ test("§12.8 THE TAB IS THE EYE'S CLOSE: a seat stands while its tab does — a 
   const tab: Pane = { kind: "live-view", process: ours.process }
   const otherTab: Pane = { kind: "head", head: "workers/a" }
   assert.deepEqual(
-    seatViewsOf([ours, foreign], [tab, otherTab], "desktop-pane").map((view) => view.process),
+    slotViewsOf([ours, foreign], [tab, otherTab], "desktop-pane").map((view) => view.process),
     [ours.process],
-    "the seat follows the open tab; a foreign offer never seats here",
+    "the slot follows the open tab; a foreign offer never slots here",
   )
-  // switching the ACTIVE tab is not closing — the tab still stands, the seat lives (audio intact)
-  assert.equal(seatViewsOf([ours], [tab], "desktop-pane").length, 1)
-  // closing the tab removes it from the arrangement — the seat dies with it, like a real browser tab
-  assert.equal(seatViewsOf([ours], [otherTab], "desktop-pane").length, 0, "a closed tab extinguishes the guest — YouTube once kept playing behind a closed chip")
-  assert.equal(seatViewsOf([ours], [], "desktop-pane").length, 0)
+  // switching the ACTIVE tab is not closing — the tab still stands, the slot lives (audio intact)
+  assert.equal(slotViewsOf([ours], [tab], "desktop-pane").length, 1)
+  // closing the tab removes it from the arrangement — the slot dies with it, like a real browser tab
+  assert.equal(slotViewsOf([ours], [otherTab], "desktop-pane").length, 0, "a closed tab extinguishes the guest — YouTube once kept playing behind a closed chip")
+  assert.equal(slotViewsOf([ours], [], "desktop-pane").length, 0)
 })

@@ -41,7 +41,7 @@ when you are the backend.
   the block itself.
 - A corpus: store it under keys BEFORE spawning — the child inherits
   your store at the branch point, and its STORE region lists every key
-  with its glimpse. Storing IS handing.
+  with its preview. Storing IS handing.
 - Mid-life: `sys_send` — one block per send, literal or link.
 - Results back: the graph is shared — any block id the child's last
   word names is `sys_load`-able by you; its KEYS die with its line,
@@ -102,7 +102,7 @@ hold.
 
 ## Equip per head
 
-The child inherits your store whole — but its standing BAND starts
+The child inherits your store whole — but its standing PROMPT starts
 bare: its standing prompt only. Declare what else it carries, in
 order, with the run's `context` (`["prompts/machine"]`): a worker on
 the workspace needs the machine manual, a narrow line needs nothing. To

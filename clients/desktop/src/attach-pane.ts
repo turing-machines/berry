@@ -19,7 +19,7 @@ import { START_PAGE_URL } from "./pane-page.ts"
  * native session memory. The WebContentsView compositor era — bounds
  * plumbing, occlusion probing, frozen-face snapshots — is dead; a
  * native layer that could never sit under the page's own dialogs was
- * the wrong seat for remote content.
+ * the wrong slot for remote content.
  *
  * Laws rendered here:
  *  - the guest pane is REMOTE CONTENT: sandboxed, isolated, NO

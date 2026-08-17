@@ -135,7 +135,7 @@ export const routeOf = async (source: MaterializeSource, implementation: BlockId
  * (§11.8: the type may name the interpreter), a content message goes
  * through the §13.2 message reader and carries no type. A block neither
  * can project faults instead of being coerced or rerouted. Tool
- * implementations read STRICT; the spawn seat reads the command lane
+ * implementations read STRICT; the spawn door reads the command lane
  * too (§13.2 — the gesture itself declares EXECUTE).
  */
 const projectProgramWith = async (

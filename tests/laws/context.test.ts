@@ -26,7 +26,7 @@ const rig = () => {
     block: (id: BlockId) => blocks.get(id),
     blobBytes: async (id: string) => blobs.get(id),
   }
-  /** The band declaration: one message block of ordered pins (§9.2). */
+  /** The standing declaration: one message block of ordered pins (§9.2). */
   const declare = (...pins: readonly BlockId[]): StoreView => {
     const declaration = add(MESSAGE_TYPE, { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) })
     return new Map([bindAt("context", declaration.id)])
@@ -39,7 +39,7 @@ const bindAt = (key: string, block: BlockId): [StoreEntry["key"], StoreEntry] =>
   return [k, { key: k, block, result: block }]
 }
 
-test("§9.2 band projection: the declaration's ordered parts decide — THE LIST IS THE ORDER; an absent declaration is a bare band", async () => {
+test("§9.2 context projection: the declaration's ordered parts decide — THE LIST IS THE ORDER; an absent declaration is a bare prompt", async () => {
   const { add, blobs, sources, declare } = rig()
   const memo = add(MESSAGE_TYPE, {
     role: "user",
@@ -85,7 +85,7 @@ test("§9.2/§8.1 every declared entry is a block — a minted literal projects 
   ])
 })
 
-test("§10.9 one composed order: identity, the band, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
+test("§10.9 one composed order: identity, the prompt, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
   const context = composeContext({
     system: [{ kind: "text", text: "standing" }],
     announcements: [{ client: "app", statement: "renders chat and pages" }],
@@ -124,7 +124,7 @@ test("§9.2/§13.3 the standing prompt stands where the declaration puts it — 
   const prompt = add(MESSAGE_TYPE, { role: "assistant", parts: [{ kind: "text", text: "You build tools." }] })
   const identity = add(MESSAGE_TYPE, { role: "system", parts: [{ kind: "text", text: "You are the machine." }] })
   const manual = add(MESSAGE_TYPE, { role: "system", parts: [{ kind: "text", text: "Operating law." }] })
-  // the §13.3 setup composes [...band, entry, note] — the entry last:
+  // the §13.3 setup composes [...prompt, entry, note] — the entry last:
   // a spawned head's standing prompt drowned under fifteen thousand inherited
   // characters on a live trajectory and the head answered as the manual
   const texts = (await projectContext(declare(identity.id, manual.id, prompt.id), sources)).entries.flatMap((part) => (part.kind === "text" ? [part.text] : []))

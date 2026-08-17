@@ -2,8 +2,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-// The bench→graph half of the FOLDER seam (§11.10-11): a folder a
-// PROGRAM built on the bench is invisible to the record until pinned.
+// The workspace→graph half of the FOLDER seam (§11.10-11): a folder a
+// PROGRAM built in the workspace is invisible to the record until pinned.
 // One file envelope per file on stdout under the tree framing: the
 // machine lands every file blob-first and gathers the folder under ONE
 // minted manifest — the result's `tree` field names the one address.
@@ -32,7 +32,7 @@ async function walk(dir, prefix) {
   for (const entry of entries) {
     const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
     const target = path.join(dir, entry.name)
-    if (entry.isSymbolicLink()) fail(`${rel} is a symbolic link — resolve it on the bench first`)
+    if (entry.isSymbolicLink()) fail(`${rel} is a symbolic link — resolve it in the workspace first`)
     if (entry.isDirectory()) await walk(target, rel)
     else if (entry.isFile()) files.push({ path: rel, bytes: await fs.readFile(target) })
     else fail(`${rel} is neither a file nor a folder`)
@@ -79,7 +79,7 @@ async function pathOf(dir) {
   if (typeof dir !== 'string' || dir.length === 0) crash('dir is required')
   const root = path.resolve(process.cwd())
   const target = path.resolve(root, dir)
-  if (target === root || !inside(root, target)) fail('dir escapes the Computer workspace — the file tools work the bench; a host folder outside it is bash business')
+  if (target === root || !inside(root, target)) fail('dir escapes the Computer workspace — the file tools work the workspace; a host folder outside it is bash business')
   const realRoot = await fs.realpath(root)
   const realTarget = await fs.realpath(target).catch((error) => {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return undefined

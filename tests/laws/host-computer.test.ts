@@ -158,10 +158,10 @@ test("§11.8 a typed blob runs by its declared type — no #! demanded on an ide
   }
 })
 
-test("§11.3 programs run from sealed seats: workspace files reach them by CWD-relative paths, never by the copy's own location", async () => {
+test("§11.3 programs run from sealed sandboxes: workspace files reach them by CWD-relative paths, never by the copy's own location", async () => {
   // The old law placed workspace copies at the workspace root so __dirname
   // resolved — until a model's own `npm init -y` manifest silently
-  // killed every ESM spawn under that scope; the seat law won, and the
+  // killed every ESM spawn under that scope; the sandbox law won, and the
   // cwd teaching absorbs the __dirname prior (the static-server 500s
   // class) at the point of use.
   const { computer, dir, close } = await rig()
@@ -175,13 +175,13 @@ test("§11.3 programs run from sealed seats: workspace files reach them by CWD-r
       assert.equal(textOf(seen, "stdout").trim(), "workspace asset", `${home}: the workspace reaches the program through its cwd`)
       assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
     }
-    // the copy's own location is the seat, and the seat holds no assets
+    // the copy's own location is the sandbox, and the sandbox holds no assets
     const byDirname = utf8Encode.encode(
       '#!/usr/bin/env node\nconst fs = require("node:fs");\nconst path = require("node:path");\nconsole.log(fs.readFileSync(path.join(__dirname, "asset.txt"), "utf8"))\n',
     )
-    const seated = await computer.spawn(id, { bytes: byDirname }, [], signal(), "workspace")
-    await seated.closeStdin()
-    const lonely = await drain(seated.events(signal()))
+    const spawned = await computer.spawn(id, { bytes: byDirname }, [], signal(), "workspace")
+    await spawned.closeStdin()
+    const lonely = await drain(spawned.events(signal()))
     assert.equal((lonely.at(-1) as Readonly<{ code: number | null }>).code, 1)
   } finally {
     await close()
@@ -210,7 +210,7 @@ test("§11.3 a workspace copy lives exactly as long as a process runs it — sha
   }
 })
 
-test("§11.3 the seat shields module scope: an ESM program survives the model's own commonjs workspace manifest", async () => {
+test("§11.3 the sandbox shields module scope: an ESM program survives the model's own commonjs workspace manifest", async () => {
   // The live tape: `npm init -y` wrote `"type": "commonjs"` into the
   // workspace package.json, the extensionless root copy fell under that
   // scope, and every ESM daemon the machine spawned died SILENTLY with
@@ -225,7 +225,7 @@ test("§11.3 the seat shields module scope: an ESM program survives the model's 
     assert.equal(textOf(seen, "stderr"), "")
     assert.equal(textOf(seen, "stdout").trim(), "esm alive", "the ESM program speaks — never a silent exit 0")
     assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
-    // and a CommonJS program lives under the same seat — detection reads both dialects
+    // and a CommonJS program lives under the same sandbox — detection reads both dialects
     const cjs = utf8Encode.encode('#!/usr/bin/env node\nconst net = require("node:net");\nvoid net;\nconsole.log("cjs alive");\n')
     const legacy = await computer.spawn(id, { bytes: cjs }, [], signal(), "workspace")
     await legacy.closeStdin()

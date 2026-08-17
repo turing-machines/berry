@@ -18,8 +18,8 @@ export type CallRun = Readonly<{
   input: string
   wait?: boolean
   name?: string
-  /** §13.3: the child's standing band, in order — the run door's own
-   * vocabulary; absent means a bare band of the prompt alone. */
+  /** §13.3: the child's standing prompt, in order — the run door's own
+   * vocabulary; absent means the spec's own prompt alone. */
   context?: readonly string[]
   /** §14.3: the child's table dials — `tools/<name>` booleans hide one
    * instruction, `table/held` names the EXACT set the line holds (a

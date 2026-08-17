@@ -565,11 +565,11 @@ async function prepareSocket(path) {
   if (existing === undefined) return
   if (!existing.isSocket()) throw coded('socket_path_occupied', 'socket path already holds a non-socket file; refusing to delete it')
   if (await acceptsConnection(path)) {
-    // The fault names the WORLD and teaches BOTH mends: on a live tape
+    // The fault names the WORLD and teaches BOTH hints: on a live tape
     // the listener was another service's own door (an adapter's
     // socket), the old text presumed a prior gateway, and the model
     // burned a bash detour on a false diagnosis before guessing the
-    // fresh-path mend on its own.
+    // fresh-path hint on its own.
     throw coded(
       'socket_path_live',
       `socket already has a live listener at ${options.socket} — a prior mcp_gateway there is usable as-is (mcp_client against it) or stoppable (sys_stop); if the listener is another service's own door (an adapter's socket), it is not this gateway's to take: pass a FRESH --socket path and hand that door to --guard instead`,

@@ -449,7 +449,7 @@ test("THE WIRE SPEAKS WORDS, NOT ENVELOPES: a delivery envelope renders as the c
   const envelope: WindowMessage = {
     id: "sha256:w7" as BlockId,
     message: { role: "user", parts: [{ kind: "text", text: "hello there" }] },
-    projected: [{ kind: "json", value: { block: "sha256:w7", glimpse: "message", parts: [{ kind: "text", text: "hello there" }] } }],
+    projected: [{ kind: "json", value: { block: "sha256:w7", preview: "message", parts: [{ kind: "text", text: "hello there" }] } }],
   }
   const sends = vendor().sent.length
   const turning = drain(wire.turn(contextOf([envelope]), controller.signal))

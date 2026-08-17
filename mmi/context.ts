@@ -137,7 +137,7 @@ export type ContextSources = Readonly<{
 export type ProjectedContext = Readonly<{ entries: readonly MessagePart[]; notices: readonly Fault[] }>
 
 /**
- * Band projection (§9.2) — the head's `context` entry is ONE message
+ * Context projection (§9.2) — the head's `context` entry is ONE message
  * block whose ordered parts declare the system region: each block part pins
  * standing content (an addressed `system`/`user`/`assistant` message —
  * ordered parts as system entries — or a blob whose bytes decode as
@@ -228,10 +228,10 @@ export const projectContext = async (view: StoreView, sources: ContextSources): 
   return { entries: projected, notices }
 }
 
-/** §10.9: one line of the STORE region — a free key and its glimpse. */
-export type StoreListing = Readonly<{ key: string; glimpse: JsonValue }>
+/** §10.9: one line of the STORE region — a free key and its preview. */
+export type StoreListing = Readonly<{ key: string; preview: JsonValue }>
 
-/** §10.9: one line of the SPAWNED region — a live spawned head and the
+/** §10.9: one line of the RUNS region — a live spawned head and the
  * lifecycle its standing note declares. */
 export type SpawnedHead = Readonly<{ head: string; wait: boolean }>
 
@@ -263,7 +263,7 @@ export type ContextInputs = Readonly<{
   /** §9.2: the projected system region — the head's `context`
    * declaration resolved in ITS order. */
   system: readonly MessagePart[]
-  /** §10.9: the STORE region — every standing free key with its glimpse,
+  /** §10.9: the STORE region — every standing free key with its preview,
    * canonical order. The head's own memory index is invisible state and
    * invisible state must be stated where the model looks: without it a
    * model burns calls re-discovering what it already holds. */
@@ -290,7 +290,7 @@ export type ContextInputs = Readonly<{
       cast?: Readonly<{ watching: boolean }>
     }>
   }>[]
-  /** §10.9: the SPAWNED region — the head's own LIVE spawned heads, the
+  /** §10.9: the RUNS region — the head's own LIVE spawned heads, the
    * same invisible-state law: a live caller hand-kept a store ledger
    * of the four research lines it had launched, bookkeeping the record
    * already held. Derived at composition (§8.4), never stored: the
@@ -333,7 +333,7 @@ const viewEvidence = (view: Readonly<{ attach?: Readonly<{ offer: string; host?:
 export const composeContext = (inputs: ContextInputs): ModelContext => {
   const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.system]
   if (inputs.store !== undefined && inputs.store.length > 0) {
-    const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.glimpse)}`).join("\n")
+    const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.preview)}`).join("\n")
     system.push({ kind: "text", text: `STORE\n${region}` })
   }
   if (inputs.processes !== undefined && inputs.processes.length > 0) {

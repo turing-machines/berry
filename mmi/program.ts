@@ -6,9 +6,9 @@ import type { ContentMessage } from "../core/message.ts"
  * Markdown-fenced code block whose body begins `#!` with prose allowed
  * around the single fence. The source is never rewritten — only the
  * transient program text omits prose and fence. This reader is the
- * STRICT one — it serves routing and natures, where a prose message
+ * STRICT one — it serves routing and kinds, where a prose message
  * must stay a prompt (§13.2: never coerced, never falling through to
- * the Model route by accident). The SPAWN seat reads wider below.
+ * the Model route by accident). The spawn door reads wider below.
  */
 export const projectMessageProgram = (message: ContentMessage): string => {
   if (message.parts.length !== 1 || message.parts[0]?.kind !== "text") {
@@ -48,7 +48,7 @@ export const projectMessageProgram = (message: ContentMessage): string => {
 }
 
 /**
- * §13.2 at the SPAWN seat: the gesture itself declares EXECUTE — there
+ * §13.2 at the spawn door: the gesture itself declares EXECUTE — there
  * is no Model route to protect — so ONE line that is no `#!` text IS a
  * command, projecting as `#!/bin/sh` + `exec <line> "$@"`: the shell
  * resolves what the line names on the workspace at run time (cwd is the
@@ -57,7 +57,7 @@ export const projectMessageProgram = (message: ContentMessage): string => {
  * model spawned `node node_modules/@playwright/mcp/cli.js --port 8765`,
  * was refused by a hint DICTATING this exact wrapper, and burned passes
  * writing throwaway wrapper scripts — a deterministic hint is the
- * machine's own job to perform, never to dictate. Routing and natures
+ * machine's own job to perform, never to dictate. Routing and kinds
  * keep the strict reader above: a prose entry is a prompt, never
  * coerced into a command.
  */

@@ -211,7 +211,7 @@ export class Machine {
       if (head.status !== "open") continue
       // §11.13: BOOT HEALS the queue by reading — an earlier rendering
       // enqueued the machine's own housekeeping (suspensions, revivals,
-      // hushed boot output), and those entries have no place in an
+      // muted boot output), and those entries have no place in an
       // input queue: they leave it here, once, while the graph keeps
       // every block. The queue is thereafter loud by construction, so
       // the feed, the pulse and the wake all read its bare length
@@ -226,7 +226,7 @@ export class Machine {
   }
 
   /** §11.13: the ONE reading of a queued entry's nature — lifecycle
-   * records and a hushed revived session's output are the machine's
+   * records and a muted revived session's output are the machine's
    * own housekeeping, never conversation input. Used at exactly one
    * seam: boot's queue healing above. */
   private quietEntry(at: RecordSnapshot, id: BlockId): boolean {

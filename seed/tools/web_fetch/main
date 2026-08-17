@@ -54,7 +54,7 @@ const binary = !declared && strict === undefined
 // of the ANSWER, never a reason to hide the status behind a refusal.
 if (binary && answer.ok) {
   fail(
-    `the answer is ${type === '' ? 'untyped' : type} binary (${bytes.byteLength} bytes) — web_fetch reads text: land the bytes on the bench (bash: curl -L -o <file> '<url>') and pin_file them into the graph`,
+    `the answer is ${type === '' ? 'untyped' : type} binary (${bytes.byteLength} bytes) — web_fetch reads text: land the bytes in the workspace (bash: curl -L -o <file> '<url>') and pin_file them into the graph`,
   )
 }
 const raw = binary ? '' : (strict ?? new TextDecoder().decode(bytes))

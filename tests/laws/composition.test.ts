@@ -142,7 +142,7 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
     const genesis = decodeMessage(root!.payload)
     assert.ok(genesis.role === "system" && genesis.parts[0]?.kind === "text" && genesis.parts[0].text === "I am whoever sorts first.")
     // a promptless seed is not a blocker: a tools-only seed boots a
-    // machine with no standing band — the chain roots at whatever
+    // machine with no standing prompt — the chain roots at whatever
     // entry sorts first
     await rm(join(dir, "notes"), { recursive: true, force: true })
     await mkdir(join(dir, "tools", "echo"), { recursive: true })
@@ -156,7 +156,7 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
     assert.ok(bareState !== undefined)
     const bareStore = foldStoreView((id) => bareAt.block(id), bareState.tip)
     assert.ok(bareStore.get(storeKeyFrom("tools/echo")) !== undefined)
-    assert.equal(bareStore.get(storeKeyFrom("context")), undefined, "no standing band stands — a specless boot is bare by construction")
+    assert.equal(bareStore.get(storeKeyFrom("context")), undefined, "no standing prompt stands — a specless boot is bare by construction")
     // an entirely empty seed roots no chain — the one refusal left
     const empty = await mkdtemp(join(tmpdir(), "berry-seed-empty-"))
     try {
@@ -179,7 +179,7 @@ test("§19.1 the root's standing prompt is an ordinary seed entry — one store 
     const version = await boot(records, blobs, await bake())
     const { at, state, store } = await view()
     assert.ok(at.block(version) !== undefined, "the returned version is the bundle tip, a block on the record")
-    assert.ok(store.get(storeKeyFrom("context")) !== undefined, "boot is a run — the root's band is a minted `context` declaration")
+    assert.ok(store.get(storeKeyFrom("context")) !== undefined, "boot is a run — the root's prompt is a minted `context` declaration")
     const entry = store.get(storeKeyFrom("prompts/entry"))
     assert.ok(entry !== undefined)
     const prompt = decodeMessage((at.block(entry.block) as Block).payload)
@@ -455,7 +455,7 @@ test("§19.5 the bake and the store door cannot drift: a defective descriptor re
   }
 })
 
-test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through the standing band and the table", async () => {
+test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through the standing prompt and the table", async () => {
   const { records, blobs, bake, cleanup } = await rig()
   try {
     await boot(records, blobs, await bake())
@@ -494,7 +494,7 @@ test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never 
     assert.equal(context.window.length, 1) // only the delivery — no seed store pair replays as a message
     assert.ok(!JSON.stringify(context.window).includes("sys_store"))
     const system = JSON.stringify(context.system)
-    assert.ok(system.includes("I am the seeded machine.")) // identity stands through the band declaration (§19.1)
+    assert.ok(system.includes("I am the seeded machine.")) // identity stands through the standing declaration (§19.1)
     assert.ok(system.includes("Answer tersely.")) // instructions too
     assert.ok(context.tools.some((t) => t.name === "echo")) // tools ride as the table, never as history
   } finally {
@@ -534,7 +534,7 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   // the background line: an image's canonical id written as literal
   // content, and a static server 500ing every __dirname-relative asset
   assert.ok(machineMd.includes("graph:"), "the insertion pointer is taught at the workspace seam")
-  assert.ok(machineMd.includes("cwd-relative"), "workspace files reach a program through its cwd — the seat law, taught where the model spawns")
+  assert.ok(machineMd.includes("cwd-relative"), "workspace files reach a program through its cwd — the sandbox law, taught where the model spawns")
   assert.ok(toolsMd.includes("the call keeps the address"), "insertion never retypes content into the record")
   // the Ctrl+C line: a running server was simply gone after a dev restart
   assert.ok(machineMd.includes("revives them at boot"), "a service survives the machine — suspend at shutdown, revive at boot")

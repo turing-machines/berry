@@ -20,7 +20,7 @@ export type Hit = Readonly<{
   kind: string
   at: number
   score: number
-  glimpse: string
+  preview: string
 }>
 
 export type Chunk = Readonly<{
@@ -28,7 +28,7 @@ export type Chunk = Readonly<{
   block: string
   kind: string
   at: number
-  glimpse: string
+  preview: string
   v: Float32Array
 }>
 
@@ -96,7 +96,7 @@ export class Sidecar {
       this.ids.add(chunk.id)
       this.entries.push(chunk)
       const v = Buffer.from(chunk.v.buffer, chunk.v.byteOffset, chunk.v.byteLength).toString("base64")
-      lines += `${JSON.stringify({ id: chunk.id, block: chunk.block, kind: chunk.kind, at: chunk.at, glimpse: chunk.glimpse, v })}\n`
+      lines += `${JSON.stringify({ id: chunk.id, block: chunk.block, kind: chunk.kind, at: chunk.at, preview: chunk.preview, v })}\n`
     }
     if (lines !== "") appendFileSync(join(this.dir, "vectors.jsonl"), lines)
     this.meta = { ...this.meta, cursor }
@@ -112,7 +112,7 @@ export class Sidecar {
       let score = 0
       const n = Math.min(query.length, entry.v.length)
       for (let i = 0; i < n; i++) score += (query[i] as number) * (entry.v[i] as number)
-      scored.push({ block: entry.block, kind: entry.kind, at: entry.at, score, glimpse: entry.glimpse })
+      scored.push({ block: entry.block, kind: entry.kind, at: entry.at, score, preview: entry.preview })
     }
     scored.sort((a, b) => b.score - a.score)
     const seen = new Set<string>()

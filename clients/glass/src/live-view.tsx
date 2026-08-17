@@ -36,13 +36,13 @@ export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined
   const shell = shellOf()
   if (view.transport === "attach" && shell?.attach !== undefined && shell.capabilities.attachOffer === view.attach?.offer) {
     // §12.8 in-dock: this view is RESERVED to this shell's own offer —
-    // it lives in THE PERSISTENT SEAT (aux-dock.tsx), mounted for the
+    // it lives in THE PERSISTENT SLOT (aux-dock.tsx), mounted for the
     // VIEW's lifetime, never a tab's. This mount is only reached by a
     // secondary face (a surface slot naming the process); it points
-    // at the seat instead of raising a second guest.
+    // at the slot instead of raising a second guest.
     return (
       <View style={styles.empty}>
-        <Text style={styles.emptyText}>{`"${view.title}" is live in the side dock — one pane, one seat; open its pane to use it.`}</Text>
+        <Text style={styles.emptyText}>{`"${view.title}" is live in the side dock — one pane, one slot; open its pane to use it.`}</Text>
       </View>
     )
   }
@@ -51,7 +51,7 @@ export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined
     // application presents wherever that client presents it, never in
     // this panel. The pane's job is the seam's evidence (§12.12,
     // served on the view) and, while nobody hosts, the PERFORMABLE
-    // mend — the exact command, machine address and offer filled in
+    // hint — the exact command, machine address and offer filled in
     // (a live user asked "what do I even connect??" at a pane that
     // named no command). The wire's own absolute address carries the
     // machine's origin; a malformed one falls back to THE one
@@ -142,13 +142,13 @@ type WebviewElement = HTMLElement &
     removeEventListener: (name: string, handler: (event: unknown) => void) => void
   }>
 
-/** THE PERSISTENT SEAT's face (§12.8): the guest browser as a DOM
+/** THE PERSISTENT SLOT's face (§12.8): the guest browser as a DOM
  * <webview> — it composites INSIDE the page, so the occlusion law,
  * the frozen-face snapshots and the bounds plumbing of the native-
  * view era are simply gone; the settings sheet covers it the way any
  * sheet covers any box. The shell binds the machine's wire to this
  * guest (attach.connect) and owns what the DOM cannot: the drive
- * facade, the hand sense, the session memory. Mounted by the seat
+ * facade, the hand sense, the session memory. Mounted by the slot
  * for the VIEW's lifetime — never a tab's. */
 export const ShellAttachPane = ({ view }: { view: LiveViewEntry }) => {
   const [holder, setHolder] = useState<"user" | "model" | null>(null)

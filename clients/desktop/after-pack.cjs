@@ -26,7 +26,7 @@ module.exports = async (context) => {
   }
   // Wipe-and-copy: the deploy owns the folder whole, so a dead
   // renderer hash or a removed file can never linger as a live-looking
-  // leftover. A locked file means Berry is RUNNING — the mend is the
+  // leftover. A locked file means Berry is RUNNING — the fix is the
   // user's, stated at the point of failure.
   try {
     rmSync(target, { recursive: true, force: true })

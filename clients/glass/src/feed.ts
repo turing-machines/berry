@@ -179,7 +179,7 @@ const roleOf = (block: BlockView): string =>
 
 /** The one attachment reading (§3.6), the same for every role: a JSON
  * part carrying `closure` is a landed bundle (its roots resolve through
- * `referenced` into compact natures); a block part whose target is a
+ * `referenced` into compact kinds); a block part whose target is a
  * blob descriptor is media, its display name riding as descriptor
  * provenance (§3.7). Closure roots never double as media tiles. */
 export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["referenced"]): readonly AttachmentView[] => {

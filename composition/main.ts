@@ -494,7 +494,7 @@ export const run = async (): Promise<void> => {
 
   // §21 Recall: the projection beside the record — it reads the door
   // this composition just opened, never the store's private log; a
-  // failed seat degrades recall (the tool teaches the road), never the
+  // a failed start degrades recall (the tool teaches the road), never the
   // machine.
   let recall: Awaited<ReturnType<typeof startRecall>> | undefined
   if (recallPort !== undefined) {
@@ -506,7 +506,7 @@ export const run = async (): Promise<void> => {
       ...(embedUrl === undefined ? {} : { embedUrl }),
       log: hub.channel("indexer.recall"),
     }).catch((error: Error) => {
-      berryLog.error("recall failed to seat", { error: String(error.message ?? error) })
+      berryLog.error("recall failed to start", { error: String(error.message ?? error) })
       return undefined
     })
   }

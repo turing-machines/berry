@@ -16,7 +16,7 @@
 // evidence, never rewrapped — and one sys_stop is the complete
 // cleanup gesture: the wrapper owns the child, forwards signals, and
 // exits with the child's own code (the trajectory class this kills:
-// a bench service held only by ambient `pkill -f` patterns, one of
+// a workspace service held only by ambient `pkill -f` patterns, one of
 // which killed the operator's own shell). Credentials never ride
 // stdout or the URL: a child needing one reads its own environment or
 // config file (§11.16).

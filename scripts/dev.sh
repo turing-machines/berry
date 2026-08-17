@@ -55,8 +55,8 @@ if [[ -z "${OPENROUTER_API_KEY:-}" && -z "${OPENAI_API_KEY:-}" ]]; then
   exit 1
 fi
 
-# Machine-lived state — records/, blobs/ — is .berry; the bench sits
-# beside it as workspace/. A fresh machine resets both: bench files
+# Machine-lived state — records/, blobs/ — is .berry; the workspace sits
+# beside it as workspace/. A fresh machine resets both: workspace files
 # whose blocks died with the record would otherwise stand orphaned.
 if [[ "$FRESH" == "1" ]]; then
   rm -rf "${BERRY_DIR}/.berry" "${BERRY_DIR}/workspace"

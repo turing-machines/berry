@@ -309,13 +309,13 @@ const reviveSessions = async (parts: RecoveryParts, at: RecordSnapshot, state: H
   for (const id of family) {
     if (terminated.has(id) || suspended.has(id) || succeeded.has(id)) continue
     if (manager.active(id) !== undefined) continue // alive under THIS machine — the §20 registry is the truth
-    manager.hush(id) // §11.13: boot housekeeping — graph evidence, never a wake
+    manager.mute(id) // §11.13: boot housekeeping — graph evidence, never a wake
     await manager.markLost(id) // a crash cut it — uncertainty stated first
     suspended.add(id) // then revived like a suspended one
   }
   for (const id of suspended) {
     if (!family.has(id) || succeeded.has(id)) continue
-    manager.hush(id) // legacy queues may still hold this id's old frames — they read quiet
+    manager.mute(id) // legacy queues may still hold this id's old frames — they read quiet
     await revive(parts, at, state, id)
   }
 }

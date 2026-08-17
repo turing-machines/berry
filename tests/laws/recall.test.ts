@@ -105,10 +105,10 @@ test("§21 Recall end-to-end: door-fed indexing answers by meaning — words, re
       assert.equal(health.cursor, health.total) // caught up: the gauge states it
       assert.ok(health.indexed > 0)
 
-      const search = async (q: string) => (await (await fetch(`${recall.url}/search?q=${encodeURIComponent(q)}`)).json()) as { hits: { block: string; kind: string; at: number; glimpse: string; score: number }[] }
+      const search = async (q: string) => (await (await fetch(`${recall.url}/search?q=${encodeURIComponent(q)}`)).json()) as { hits: { block: string; kind: string; at: number; preview: string; score: number }[] }
       const keys = await search("deploy key rotation schedule")
       assert.ok(keys.hits.length > 0)
-      assert.ok(keys.hits[0]?.glimpse.includes("deploy key rotates")) // best match first, by meaning
+      assert.ok(keys.hits[0]?.preview.includes("deploy key rotates")) // best match first, by meaning
       assert.equal(keys.hits[0]?.kind, "user")
       const gate = await search("garden gate bronze handle")
       assert.equal(gate.hits[0]?.block, descriptor.id) // a hit names a block the record serves
@@ -150,8 +150,8 @@ test("§21 the checkpoint resumes — a restart embeds only what landed since, n
       const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as { cursor: number }
       const health = (await (await fetch(`${again.url}/health`)).json()) as { total: number }
       assert.equal(meta.cursor, health.total) // the durable checkpoint stands at the tail
-      const found = (await (await fetch(`${again.url}/search?q=beacons`)).json()) as { hits: { glimpse: string }[] }
-      assert.ok(found.hits[0]?.glimpse.includes("beacons"))
+      const found = (await (await fetch(`${again.url}/search?q=beacons`)).json()) as { hits: { preview: string }[] }
+      assert.ok(found.hits[0]?.preview.includes("beacons"))
     } finally {
       await again.close()
     }
@@ -164,7 +164,7 @@ test("§5.13/§21 the sidecar's scope is card × line: a changed embedder or a r
   const dir = await mkdtemp(join(tmpdir(), "berry-recall-side-"))
   const v = Float32Array.from([1, 0])
   const one = Sidecar.open(dir, "trigram-256|line-a")
-  one.add([{ id: "b:0", block: "b", kind: "user", at: 0, glimpse: "held", v }], 1)
+  one.add([{ id: "b:0", block: "b", kind: "user", at: 0, preview: "held", v }], 1)
   assert.equal(Sidecar.open(dir, "trigram-256|line-a").indexed, 1) // same identity: the index survives reopen
   assert.equal(Sidecar.open(dir, "tei:http://box|line-a").indexed, 0) // a new card is a new vector space
   const rescoped = Sidecar.open(dir, "trigram-256|line-b") // a reset machine is a fresh line (§5.13)
@@ -239,8 +239,8 @@ test("§10.7/§21 the projection LISTENS, never spins: a landing wakes the pump 
       await r.send("the comet returns over the observatory tonight")
       const deadline = Date.now() + 5_000
       for (;;) {
-        const found = (await (await fetch(`${recall.url}/search?q=comet observatory`)).json()) as { hits: { glimpse: string }[] }
-        if (found.hits[0]?.glimpse.includes("comet")) break
+        const found = (await (await fetch(`${recall.url}/search?q=comet observatory`)).json()) as { hits: { preview: string }[] }
+        if (found.hits[0]?.preview.includes("comet")) break
         assert.ok(Date.now() < deadline, "the notice stream never woke the pump")
         await new Promise((resolve) => setTimeout(resolve, 100))
       }
@@ -267,7 +267,7 @@ const runTool = (input: unknown, url: string): Promise<Readonly<{ code: number; 
     child.stdin.end(JSON.stringify(input))
   })
 
-test("§21 the recall instrument prints addresses with glimpses and teaches the adoption road", async () => {
+test("§21 the recall instrument prints addresses with previews and teaches the adoption road", async () => {
   const r = await machineRig()
   const dir = await mkdtemp(join(tmpdir(), "berry-recall-tool-"))
   try {
@@ -277,7 +277,7 @@ test("§21 the recall instrument prints addresses with glimpses and teaches the 
       await recall.caughtUp()
       const answer = await runTool({ query: "northern lighthouse migration" }, recall.url)
       assert.equal(answer.code, 0)
-      assert.match(answer.stdout, /\[sha256:[0-9a-f]{64}\] user #\d+ \(\d\.\d\d\) — .*lighthouse/) // an address, its kind, its place, its glimpse
+      assert.match(answer.stdout, /\[sha256:[0-9a-f]{64}\] user #\d+ \(\d\.\d\d\) — .*lighthouse/) // an address, its kind, its place, its preview
       assert.ok(answer.stdout.includes("sys_load")) // recall returns addresses; the record returns content
     } finally {
       await recall.close()

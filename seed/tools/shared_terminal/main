@@ -170,7 +170,7 @@ async function main() {
   // so a snapshot can state what is actually drawn. A live model
   // twice typed ex-commands into vim's INSERT mode because it could
   // not see "-- INSERT --" on the status line — keys alone were not
-  // the missing half. Absent the engine (a bench outside the
+  // the missing half. Absent the engine (a workspace outside the
   // composition's node_modules walk), the terminal degrades to the
   // stated-fact projection, never refuses.
   grid = screenGrid()
@@ -256,7 +256,7 @@ async function main() {
 }
 
 // PTY road: python3 bridge first (full resize), `script` second (no
-// resize — stated); the failure teaches the performable mend.
+// resize — stated); the failure teaches the performable repair.
 async function launchPty(shell) {
   // The contract says --shell <command> — a COMMAND, not only a bare
   // binary: `ssh user@host` and `docker exec -it app sh` are the whole
@@ -307,8 +307,8 @@ async function launchPty(shell) {
 // holds the PTY. The engine is BORROWED at the market's convergence
 // seam — @xterm/headless, the exact emulator the viewer itself runs —
 // never a hand-rolled VT subset whose fidelity bugs would teach lies.
-// Resolution walks up from the bench into the composition's own
-// node_modules; a bench without the package degrades to the
+// Resolution walks up from the workspace into the composition's own
+// node_modules; a workspace without the package degrades to the
 // stated-fact projection (the terminal never refuses over its eye).
 // The eye reads what is DRAWN, attributes included: a live model
 // navigated mc BLIND — the selection bar is a background attribute,
@@ -837,9 +837,9 @@ function wsSend(socket, payload, binary) {
 }
 
 /** The viewer's WebSocket server — the `ws` package resolved up from
- * the bench into the composition's node_modules (the same walk the
+ * the workspace into the composition's node_modules (the same walk the
  * screen grid takes). Absent, the tool refuses AT STARTUP teaching
- * the mend: a terminal whose viewer cannot open is not a terminal. */
+ * the hint: a terminal whose viewer cannot open is not a terminal. */
 function viewerServer() {
   let WebSocketServer
   try {
@@ -847,7 +847,7 @@ function viewerServer() {
     const loaded = req('ws')
     WebSocketServer = loaded.WebSocketServer ?? loaded.Server
   } catch {
-    fail('the `ws` package is unreachable from the bench — the viewer wire needs it; run npm install at the composition root so node_modules stands on the walk-up path')
+    fail('the `ws` package is unreachable from the workspace — the viewer wire needs it; run npm install at the composition root so node_modules stands on the walk-up path')
   }
   return new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 })
 }

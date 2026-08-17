@@ -94,15 +94,15 @@ if (response === null || typeof response !== 'object' || response.ok !== true) {
   reject('mcp_protocol_error', 'gateway returned an invalid response')
 }
 if (response.result !== null && typeof response.result === 'object' && response.result.isError === true) {
-  // §17 Priors: the mend rides the refusal — a foreign schema is not
+  // §17 Priors: the hint rides the refusal — a foreign schema is not
   // ours to guess (a live model shaped browser_click args by intuition,
   // missed a required field, then fell out of its tool channel on the
   // blind retry). `describe` returns the exact declaration.
   const message = messageOf(response.result, 'MCP tool rejected the operation')
-  const mended = /invalid (?:arguments|input|params)/i.test(message)
-    ? `${message}\n(mend: call this tool with {"describe": "${request.tool}"} for the exact input schema — never guess a foreign shape)`
+  const hinted = /invalid (?:arguments|input|params)/i.test(message)
+    ? `${message}\n(hint: call this tool with {"describe": "${request.tool}"} for the exact input schema — never guess a foreign shape)`
     : message
-  reject('mcp_tool_error', mended, response.result)
+  reject('mcp_tool_error', hinted, response.result)
 }
 if (request.op === 'list') {
   process.stdout.write(`${JSON.stringify(compactCatalog(response.result, input.cursor ?? 0))}\n`)
@@ -307,8 +307,8 @@ function clipUtf8(value, limit) {
 // own declaration states (exit: "operation") — a bare stderr line
 // once crossed as a raw process_exit with the machine nagging about a
 // missing report, and the model had to diagnose the shape itself
-// (then burn a listing pass to find the mend). One refusal path, one
-// code, every message teaching the mending call.
+// (then burn a listing pass to find the hint). One refusal path, one
+// code, every message teaching the repair call.
 function crash(message) {
   reject('input_invalid', message)
 }

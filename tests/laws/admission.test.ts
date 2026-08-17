@@ -290,7 +290,7 @@ test("§8.4 a free key never reinterprets: JSON text stays a text literal, an ob
   assert.ok(jsonMessage.role === "assistant" && jsonMessage.parts[0]?.kind === "json")
 })
 
-test("§9.2 a boolean on the context key refuses at the write — there is no band dial; a list, a single ref and the clear stand", () => {
+test("§9.2 a boolean on the context key refuses at the write — there is no prompt dial; a list, a single ref and the clear stand", () => {
   const { root, view } = rig()
   const dial = refused(admitSystoolCall(view, sys("sys_store"), { key: "context", value: true }))
   assert.equal(dial.fault.code, "context_store_invalid")
@@ -299,7 +299,7 @@ test("§9.2 a boolean on the context key refuses at the write — there is no ba
   admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: null }))
 })
 
-test("§9.2 a context declaration naming a call or result block refuses at the write — a band no projection could read is a brick", () => {
+test("§9.2 a context declaration naming a call or result block refuses at the write — a prompt no projection could read is a brick", () => {
   const { root, view } = rig()
   const call = Block.create({
     type: MESSAGE_TYPE,
@@ -459,7 +459,7 @@ test("§17 Priors 3/4 an unknown digest one character from a known block names i
   assert.equal((detail["nearest"] as { block?: string })["block"], root.id)
 })
 
-test("§14.13 THE COSTUME FAULTS: a declared pointer with a malformed digest refuses on every road — never minted as the words a caller would hear", () => {
+test("§14.13 THE DIGEST SHAPE FAULTS: a declared pointer with a malformed digest refuses on every road — never minted as the words a caller would hear", () => {
   // Witnessed live: a 65-hex memory-spelled digest slipped past the
   // strict parser, minted as the LITERAL "graph:sha256:…", and a voice
   // line read it aloud to the caller.
@@ -469,12 +469,12 @@ test("§14.13 THE COSTUME FAULTS: a declared pointer with a malformed digest ref
   assert.equal(graphed.fault.code, "graph_pointer_unknown")
   assert.ok(String((graphed.fault.detail as { hint?: string }).hint).includes("65 hex characters"), "the hint counts the invention")
   const bare = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: bad65 }))
-  assert.equal(bare.fault.code, "block_ref_invalid", "the bare costume faults too — the prefix IS the claim")
+  assert.equal(bare.fault.code, "block_ref_invalid", "the bare shape faults too — the prefix IS the claim")
   // prose that merely MENTIONS a digest stays the words it is
   const prose = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: `the id was sha256:abc — copy it from the record` }))
   assert.ok((prose.minted ?? []).length === 1, "prose around a digest mints as literal words")
   // the standing boundary holds: prose after the prefix (no address
-  // SHAPE) stays literal — only the address-shaped costume faults
+  // SHAPE) stays literal — only the address-shaped string faults
   const prose2 = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:no such address!!" }))
   assert.ok((prose2.minted ?? []).length === 1)
 })

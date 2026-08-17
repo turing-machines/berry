@@ -74,7 +74,7 @@ const viaHttp = (name?: string): ReturnType<typeof adapterProvenance> =>
  * door lands a closure with delivery composes the same parts: one JSON
  * part carrying the counts, the roots, the wiring the arrival brought
  * and the adoption teaching (mmi/teachings.ts), then the roots as block
- * parts (projection gives them natures).
+ * parts (projection gives them kinds).
  */
 const closureArrivalParts = (
   all: readonly Block[],

@@ -12,12 +12,12 @@ try {
 } catch (error) {
   if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
     // §17 Priors 3: answer from what the machine knows — a path that
-    // EMBEDS a block id names graph content, and the mend is the exact
+    // EMBEDS a block id names graph content, and the hint is the exact
     // gesture with the exact address (a live model invented
     // `stdin:daemon?block=sha256:…` and burned a pass on the generic
     // teaching before finding sys_load on its own).
     const embedded = /sha256:[0-9a-f]{64}/.exec(input.file)?.[0]
-    if (embedded !== undefined) fail(`the path names a graph block, not a bench file — sys_load { "key": "${embedded}" } reads it directly`)
+    if (embedded !== undefined) fail(`the path names a graph block, not a workspace file — sys_load { "key": "${embedded}" } reads it directly`)
     fail(`file does not exist${await nearestFiles(input.file)}; the workspace holds only files programs wrote — a tool or store entry is not a file: sys_load its key or block id`)
   }
   fail(String(error?.message ?? error))
@@ -82,7 +82,7 @@ async function pathOf(file) {
   if (typeof file !== 'string' || file.length === 0) crash('file is required')
   const root = path.resolve(process.cwd())
   const target = path.resolve(root, file)
-  if (target === root || !inside(root, target)) fail('file escapes the Computer workspace — the file tools work the bench; a host file outside it is bash business: read or change it there')
+  if (target === root || !inside(root, target)) fail('file escapes the Computer workspace — the file tools work the workspace; a host file outside it is bash business: read or change it there')
   const realRoot = await fs.realpath(root)
   const realTarget = await fs.realpath(target).catch((error) => {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return undefined

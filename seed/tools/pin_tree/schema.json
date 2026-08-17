@@ -1,5 +1,5 @@
 {
-  "description": "Pin a bench FOLDER into the graph as ONE addressed tree — every file inside lands as a typed block and the whole folder becomes a single manifest address: the result's tree field names it. Use it to package multi-file content — a skill folder, a site, a corpus — as one id: store that id under a key (skills/<name>, assets/<name>) and the folder is installed; sys_load of the key answers the file listing. Files pin under the same extension table write_file uses; ids are content-addressed, so identical bytes land identical ids. Symbolic links refuse — resolve them on the bench first; pin_file pins one file.",
+  "description": "Pin a workspace FOLDER into the graph as ONE addressed tree — every file inside lands as a typed block and the whole folder becomes a single manifest address: the result's tree field names it. Use it to package multi-file content — a skill folder, a site, a corpus — as one id: store that id under a key (skills/<name>, assets/<name>) and the folder is installed; sys_load of the key answers the file listing. Files pin under the same extension table write_file uses; ids are content-addressed, so identical bytes land identical ids. Symbolic links refuse — resolve them in the workspace first; pin_file pins one file.",
   "input": {
     "type": "object",
     "properties": {

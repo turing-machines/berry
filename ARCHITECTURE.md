@@ -35,7 +35,7 @@ UI. Each is an arrangement of the four primitives, and §21 proves it.
    the observation window, never a cursor.
 2. Head is the write cursor, Window the read aperture. Conflating them
    would turn a context change into a history mutation.
-3. The standing band is the prompt for the next stochastic pass, not
+3. The standing prompt is the prompt for the next stochastic pass, not
    machine authority. Tool calls are the structural control channel;
    generated prose stays inert until a structural act gives it a role.
 4. Tokens and media chunks are transient; the durable unit is a settled
@@ -697,11 +697,11 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    one block part, the ID preserved and the payload never copied; a
    digest handed to `sys_load` loads that block directly. StoreKey and
    HeadName are not interchangeable names.
-## 9 System keys, the Context band and Window
+## 9 System keys, the standing prompt and Window
 
-1. Recognized key classes: `context` (the head's ONE ordered band
+1. Recognized key classes: `context` (the head's ONE ordered standing
    declaration — a message block whose ordered parts pin the standing
-   content that projects into its system band; records lie under ANY
+   content that projects into its standing prompt; records lie under ANY
    free key, and the declaration alone decides what stands, in the
    declaration's own order), `tools/*` (tool declaration — one
    canonical descriptor block whose `body` names the implementation,
@@ -723,19 +723,19 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    model looks (the `sys_store` contract) and that teaching DERIVES
    from the one classifier — a hand-restated list once taught four
    classes while the machine recognized five.
-2. Band projection reads the `context` declaration's ordered parts:
+2. Context projection reads the `context` declaration's ordered parts:
    each block part pins standing content — an addressed `system`,
    `user` or `assistant` message (ordered parts as `system` entries)
    or a blob whose bytes decode as UTF-8 text (one `system` entry);
    each text part is its own `system` entry; any other blob faults;
    `tool_call` and `tool_result` never project. THE LIST IS THE LAW OF
-   THE BAND: no namespace scan, no ordering by key spelling, no forced
-   tail — an absent declaration is a bare band, never a fault. The
+   THE PROMPT: no namespace scan, no ordering by key spelling, no forced
+   tail — an absent declaration is a bare prompt, never a fault. The
    write door admits the declaration as an ordered array of
    references, each read by the one §8.2 reader NOW (a digest or a
    STANDING key links, any other JSON mints a literal; no late
    binding), and mints ONE message block whose ordered block parts pin
-   them — the pins its parents, so a closure carries the whole band. A
+   them — the pins its parents, so a closure carries the whole prompt. A
    boolean value refuses at the write (`context_store_invalid` — the
    dial vocabulary aimed at a non-dial key once acked ok, projected
    the literal text "true" over the machine's own instruction file and
@@ -744,12 +744,12 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    door and projection refuse the same class with the same words. Long
    on-demand manuals and skills stand under FREE keys such as
    `skills/*` and enter one pass through `sys_load` — declaring one in
-   the band taxes every future request. An over-window entry is
+   the prompt taxes every future request. An over-window entry is
    SKIPPED with a stated notice (§10.5) — a size condition with a
    lawful degrade, never a structural fault: the head keeps its passes
    to repair its own declaration.
 3. Tools and the STORE region order by canonical key byte order; the
-   band orders by its declaration alone. No Map iteration, filesystem
+   prompt orders by its declaration alone. No Map iteration, filesystem
    order or adapter changes the composed ModelContext.
 4. `window/after` names a block on the first-parent path and
    excludes it with every predecessor. It emits no message. An off-path
@@ -855,7 +855,7 @@ are not one shared execution abstraction.
    reference never injects a second tool-protocol sequence, and
    providers never interpret BlockIds.
 3. Materialization is derived, with no mutable hydration flag: bytes
-   load only for the prepared input, declared band entries, or the
+   load only for the prepared input, declared prompt entries, or the
    blob parts pinned by the results the next pass is continuing — the
    `sys_load` target and a tool's fresh oversized output alike, fault
    diagnostics included, because the pass answering a result must read
@@ -881,7 +881,7 @@ are not one shared execution abstraction.
    explicit read.
 4. Machine loads selected bytes before composition; a missing or
    mismatched blob faults before any provider call, so the adapter needs
-   no storage dependency. Band entries arrive already projected as
+   no storage dependency. Prompt entries arrive already projected as
    `system`; Window messages keep their canonical roles.
 5. Media support is a provider capability the adapter itself declares,
    per model: the card's `modalities` fields (§10.22 — the ONE
@@ -905,14 +905,14 @@ are not one shared execution abstraction.
    a Core branch on model brand or modality. The WHOLE IMAGE pays the WINDOW budget: one pool — the
    effective ceiling minus the composed blocks — is drawn by every
    text unit the request will carry, standing before incidental:
-   band entries first (blob text by its decoded chars, a literal by
+   prompt entries first (blob text by its decoded chars, a literal by
    the same measure that cuts the window), then user tool
    declarations (an over-window descriptor is omitted from projection
    while dispatch keeps the route, §14.4), then the store listing
    (priced line by line in canonical order, a dry pool eliding the
    TAIL with a stated count — never a silently shorter index), then
    the §10.3 live materializations. A unit that does not fit stays
-   the compact descriptor — a declared band entry is skipped, never
+   the compact descriptor — a declared prompt entry is skipped, never
    a composition fault, because a head must keep its passes to repair
    its own store — with a stated notice carrying the hint; the
    kernel's own vectors (systools) and the brief never price, so the
@@ -964,12 +964,12 @@ are not one shared execution abstraction.
    behalf; restart forgets it and clients re-announce, so no claim outlives its
    hardware and no catalog or component vocabulary is ever stored.
 9. One composed message order: the identity prefix (§17.8), then the
-   band — the `context` declaration's parts in THEIR OWN order
+   prompt — the `context` declaration's parts in THEIR OWN order
    (§9/§13.3 — THE LIST IS THE LAW; a fixed alphabetical order once
    buried a spawned head's standing prompt
    under fifteen thousand inherited characters and the head answered
    as the manual), then the STORE region — every standing free key
-   with its glimpse, canonical order: the head's own memory index is
+   with its preview, canonical order: the head's own memory index is
    invisible state, and invisible state is stated where the model
    looks (§9.1) — then the PROCESSES region — the head's own LIVE
    processes, the same invisible-state law: a live model spawned a
@@ -1521,9 +1521,9 @@ interface ProcessBridge {
    downloading); and because the child leads its own process group, a
    stop signals the WHOLE group — a sh-parented command line dies with
    its children instead of orphaning them as escapees. Every copy runs
-   from a SEALED SEAT (`ProgramHome` names it: `.run/` for a spawned
+   from a SEALED SANDBOX (`ProgramHome` names it: `.run/` for a spawned
    program, `.programs/` for a tool body — the lifetime semantics
-   differ, the seat law does not): a hidden directory under the workspace
+   differ, the sandbox law does not): a hidden directory under the workspace
    with its own empty manifest, so the machine's execution semantics
    never depend on a workspace file the model owns. The copy is
    extensionless and Node reads its dialect by SCOPE: a live model ran
@@ -1532,10 +1532,10 @@ interface ProcessBridge {
    with exit 0 — the model confabulated a stdin theory and rebuilt its
    service on escaped nohup orphans. The working directory stays the
    workspace root and package resolution walks up into the workspace's own
-   `node_modules`; file-location-derived paths point at the seat, and
+   `node_modules`; file-location-derived paths point at the sandbox, and
    the teaching absorbs that prior at the point of use (address workspace
    files cwd-relative — an earlier live static server served 500s
-   from the old copy-store seat on exactly the `__dirname` prior). A workspace copy
+   from the old copy-store sandbox on exactly the `__dirname` prior). A workspace copy
    lives exactly as long as a process runs it: the adapter unlinks it
    on the last close (concurrent spawns of one program share one
    counted copy; a running process keeps its inode), so the workspace
@@ -1990,7 +1990,7 @@ interface is content, not a machine concept.
     interprets.
 14. A placement label in a slot is OPAQUE to the machine: clients map
     it to their own outputs, arrangement inside an output is the
-    client's own, and the machine holds no monitor, screen or seat
+    client's own, and the machine holds no monitor, screen or slot
     entity — applications do not see monitors on any platform.
 15. Lanes are per-medium and CLOSED: frames and input today; audio,
     clipboard and file transfer are admitted as lanes of the same
@@ -2032,11 +2032,11 @@ tool_call, tool_result, custom block     -> not directly executable
 2. A message program is one text part beginning `#!`, or one
    Markdown-fenced code block whose body begins `#!` with prose allowed
    around the single fence — the STRICT reader, serving routing and
-   glimpses: a prose entry stays a prompt, never coerced into a command.
-   At the SPAWN seat the gesture itself declares EXECUTE — there is no
+   previews: a prose entry stays a prompt, never coerced into a command.
+   At the spawn door the gesture itself declares EXECUTE — there is no
    Model route to protect — so ONE line that is no `#!` text IS a
    command: a simple command projects as `#!/bin/sh` +
-   `exec <line> "$@"` (args appended, the command IS the seat process),
+   `exec <line> "$@"` (args appended, the command IS the spawned process),
    while a line carrying a control operator or redirection runs as the
    sh script it is, args standing as its own `$1…` — exec would
    replace the shell at the first simple command and murder the rest
@@ -2069,14 +2069,14 @@ tool_call, tool_result, custom block     -> not directly executable
    branch never inherits a tool whose implementation is its own entry,
    read by BODY: a spawned head that sees itself in its own tool table
    calls itself, as a live run head did; the callee's invoked-name
-   clear, §14.11, is this law's special case), then THE BAND —
-   THE BAND IS A BIRTH STATEMENT: the setup mints the child's own
+   clear, §14.11, is this law's special case), then THE PROMPT —
+   THE PROMPT IS A BIRTH STATEMENT: the setup mints the child's own
    `context` declaration from the birth's ordered `context` references
    plus the entry plus the note, in that order — the entry and note
    closest to the conversation — and stores it, SHADOWING the
-   inherited declaration, so the band is bare-by-construction: no
+   inherited declaration, so the prompt is bare-by-construction: no
    sweep, one key; the fold beneath inherits whole — data, tools,
-   skills hand down as ever, only the PROJECTED band is a birth
+   skills hand down as ever, only the PROJECTED prompt is a birth
    statement, because standing text taxes every pass of the child's
    life (a three-tool voice line once carried the whole workspace manual
    it could not act on). The setup lands a
@@ -2291,7 +2291,7 @@ type ToolEntry =
     never includes a composition secret.
 11. Model callee: a temporary Head branches at the call block; the input
     lands as one `user` message with one JSON part. Internal pairs store
-    the pinned implementation as the callee's band (its `context`
+    the pinned implementation as the callee's prompt (its `context`
     declaration shadows the inherited one) and clear every MIRROR
     tool — §13.3: a branch never inherits a
     tool whose implementation is its own entry; the invoked name is the
@@ -2534,7 +2534,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    already held for eight passes. The stored result stays the exact field; the nature
    derives at projection, so already-written records heal by reading.
 10. A standing name states its price when it is named: the ack of the
-    gesture that makes bytes ride every future pass — a band
+    gesture that makes bytes ride every future pass — a prompt
     entry, a `tools/*` declaration — carries the recurring size those
     bytes will cost each window, the same gauge the closure export
     already states before anything leaves. Free keys stay unpriced.
@@ -2607,7 +2607,7 @@ are its own.
 
 1. Sequence: capture snapshot, tip, epoch and queue prefix → prepare
    delivery blocks uncommitted → fold the StoreView from the captured tip →
-   project the band, tools, config and Window including prepared inputs →
+   project the prompt, tools, config and Window including prepared inputs →
    compose neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving
    targets in emission order (the value readers minting their literal
@@ -2868,7 +2868,7 @@ no layer speaks.
 
 1. BOOT IS A RUN. Every head, the root included, is assembled from
    ONE spec shape — the run door's own RunInput (§13.3/§7.2) — by ONE
-   band machinery. A store with no local Heads lands the seed
+   declaration machinery. A store with no local Heads lands the seed
    bundle's chain (the ground every head inherits), reads the reset
    spec `run/<root>/spec` — the root head's own run spec, its address
    derived from the reset name — and mints the root's `context`
@@ -2897,7 +2897,7 @@ no layer speaks.
    format, and no second mechanism for portable records or entries
    exists. Genesis ends by establishing `window/after` past the whole
    setup — the §13.3 gesture — so boot plumbing never enters a composed
-   window: the seed speaks through the standing band and the tool
+   window: the seed speaks through the standing prompt and the tool
    table, never as
    replayed messages. The boundary is genesis's alone: reopen
    seed-reconciliation pairs (§19.4) are ordinary visible trajectory
@@ -3091,14 +3091,14 @@ runs by its key — its UTF-8 text is the standing instruction.
 blocks land on the launching Head; a program touches files and
 devices, but those locations never enter Berry's addressing model.
 
-**Standing band** — `sys_store("context", [refs…])`: one ordered
+**Standing prompt** — `sys_store("context", [refs…])`: one ordered
 declaration of what stands before the model, each reference a key, a
-digest or a literal. The declaration is the band; no Segment class.
+digest or a literal. The declaration is the prompt; no Segment class.
 
 **Compaction** — emit summary; store it under a key of yours,
 re-store `context` with that key declared, and set `window/after` to
 the summary block's id. The boundary removes covered history; the
-summary enters once through the band. Policy and timing stay above
+summary enters once through the prompt. Policy and timing stay above
 the core.
 
 **Agent** — an entry message plus the inherited store plus a named
@@ -3122,7 +3122,7 @@ convention taught by the seed's skills manual — nothing below that
 manual knows the format: not the machine, not the seed bake (which
 carries the LAYOUT only, §19.5). Progressive disclosure is composed
 projection as it already stands: the §10.9 STORE listing states every
-`skills/*` key with its glimpse (the tree's clipped file map); the
+`skills/*` key with its preview (the tree's clipped file map); the
 body via `sys_load` on activation, `SKILL.md` first; referenced files
 on request; a script materialized to the workspace runs by `sys_spawn` or
 installs as a user tool. Installing is ONE ordinary store whoever
@@ -3194,7 +3194,7 @@ cadence). Its sidecar is
 derived state scoped to embedder card × record line (§5.13): either
 changing wipes it, so a reset record can never serve stale hits, and
 deleting it loses nothing but time. The model asks through an
-ordinary seed tool: recall returns ADDRESSES with glimpses, the
+ordinary seed tool: recall returns ADDRESSES with previews, the
 record returns content — the answer is followed with `sys_load`, and
 the tool fails honestly when no indexer is seated. What is indexed is
 the card's tuning, never law; coverage is stated, never assumed
@@ -3342,6 +3342,6 @@ inside a live refusal text and the suite protected it).
 15. A live interface belongs to a live process: its address dies with
     the process, direct input on it never becomes record content, and
     record content never acquires a live address (§11.17, §12.7 hold
-    the two glimpses apart).
+    the two previews apart).
 16. Every law is taught from one home; a rule repeated in a second
     place is a second truth waiting to drift.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Attach host — CLIENT software (runs beside the user, never on the
-// model's bench). It makes a real, headed browser hostable on the
+// model's workspace). It makes a real, headed browser hostable on the
 // machine's attach road (§12.8):
 //
 //   your browser (CDP)  <->  this bridge  <->  machine /attach/<host>
@@ -114,7 +114,7 @@ const versionAt = async (base) => {
   return await answer.json()
 }
 
-// A headed browser, found the same way the bench adapter finds its
+// A headed browser, found the same way the workspace adapter finds its
 // headless one — PATH names first, then the Playwright shelf (full
 // chromium builds only: headless_shell cannot open a window).
 const browserExecutable = async () => {

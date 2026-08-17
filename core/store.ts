@@ -183,11 +183,11 @@ export const TOOLS_NAMESPACE = "tools/"
  * ordered parts pin the standing content (records lie under ANY free
  * key — the declaration alone decides what projects). No namespace
  * scans, no name conventions, no ordering by key spelling: the list
- * is the law of the band. */
+ * is the law of the prompt. */
 export const CONTEXT_KEY = storeKeyFrom("context")
 /** §13.3/§6.7: the head's birth note — caller, lifecycle, ending law.
  * A free-shaped key the machinery reads by name; the closure delivery
- * and the SPAWNED region consult it, and clearing it is unlink. */
+ * and the RUNS region consult it, and clearing it is unlink. */
 export const HEAD_NOTE_KEY = storeKeyFrom("head")
 
 /** StoreKey for a tool declaration (§14.1): `tools/<name>`. */

@@ -143,7 +143,7 @@ export const startRecall = async (deps: RecallDeps): Promise<Recall> => {
         chunksOf(text).forEach((piece, i) => {
           const id = `${envelope.id}:${i}`
           if (sidecar !== undefined && !sidecar.has(id)) {
-            pending.push({ id, block: envelope.id, kind: kindOf(envelope), at: envelope.at, glimpse: piece.slice(0, 200).replace(/\s+/g, " ").trim(), v: new Float32Array(0) })
+            pending.push({ id, block: envelope.id, kind: kindOf(envelope), at: envelope.at, preview: piece.slice(0, 200).replace(/\s+/g, " ").trim(), v: new Float32Array(0) })
             texts.push(piece)
           }
         })

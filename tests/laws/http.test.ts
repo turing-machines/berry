@@ -1823,7 +1823,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     // working implementation sat addressable inside the closure
     assert.ok(String(evidence["note"]).includes("adopt content by storing its block id under your own key"))
     assert.ok(String(evidence["note"]).includes("never by rebuilding"))
-    assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them glimpses
+    assert.deepEqual(parts[1], { kind: "block", block: tool.id }) // the roots ride as parts — projection gives them previews
     assert.deepEqual([...notice.parents], [tool.id]) // graph linkage: the notice reaches its closure
 
     // the head answered the delivery — arrival is on the trajectory now

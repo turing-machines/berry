@@ -171,8 +171,8 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
   // §14.11: every mirror tool clears (§13.3: a branch never inherits a
   // tool whose implementation is its own entry; the invoked name is
   // the special case, an alias twin clears with it). The inherited
-  // band needs no clearing at all: the callee's own `context`
-  // declaration below SHADOWS it — the band is a birth statement.
+  // prompt needs no clearing at all: the callee's own `context`
+  // declaration below SHADOWS it — the prompt is a birth statement.
   const callerStore = deps.callerStore()
   for (const key of mirrorToolKeys(callerStore, deps.read, deps.implementation)) {
     store({ key, value: null }, {}, { key, block: null })

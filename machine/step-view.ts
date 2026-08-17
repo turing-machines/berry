@@ -6,7 +6,7 @@ import type { HeadName, StoreKey } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { StoreEntry, StoreView } from "../core/store.ts"
-import { glimpseOf } from "../mmi/result-render.ts"
+import { previewOf } from "../mmi/result-render.ts"
 
 /** §8.3: the one code a set round may retry — a key can be stored by
  * another call of the same output; nothing else resolves by waiting. */
@@ -15,7 +15,7 @@ export const KEY_UNKNOWN = "key_unknown"
 /** §17 Priors 3/4: an unknown digest within two hex characters of
  * exactly one known block is a copy typo, answerable from the machine's
  * own knowledge — 64 hex characters make a near-collision astronomical.
- * The refusal names that block and its glimpse so the hint is one
+ * The refusal names that block and its preview so the hint is one
  * re-send; it never resolves silently (a hash pin never heals a typo).
  * A live machine copied one digit wrong, read a bare dead end, decided
  * the digest path was impossible and hunted its own bytes through a
@@ -51,10 +51,10 @@ export const unknownBlockFault = (
         "no known block wears this id and none is near it — a digest is COPIED from the record, never spelled from memory; if the content is your own words, send them as literal text (and an answer to an ask needs no send at all: write the words and rest, the machine delivers them)",
     })
   }
-  const glimpse = glimpseOf(read, best.block)
+  const preview = previewOf(read, best.block)
   return fault("block_unknown", {
     block: miss,
-    nearest: { block: best.block, differs: best.differs, ...(glimpse === undefined ? {} : { glimpse }) },
+    nearest: { block: best.block, differs: best.differs, ...(preview === undefined ? {} : { preview }) },
     hint: "no block has this id; the nearest known one differs by the counted hex characters — a copy typo reads that way; re-send with the nearest id if it is the block you copied (a hash pin never heals a typo by itself)",
   })
 }

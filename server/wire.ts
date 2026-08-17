@@ -176,7 +176,7 @@ export type ProcessesPage = Readonly<{
      * the client CONNECTS (its `url` upgrades to the host WebSocket),
      * because the application lives client-side. Stated, never
      * inferred from the address's shape. `title` is the view's ONE
-     * caption — the seat's name: an attach ask states it as `label`,
+     * caption — the slot's name: an attach ask states it as `label`,
      * an embed/cast program declares its own. §12.12: the evidence
      * rides as ONE snapshot shared with the MMI region — on attach
      * the reserved `offer` (only a host stating it may host — the

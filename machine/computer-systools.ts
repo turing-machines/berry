@@ -35,8 +35,8 @@ export const computerSystools = (
      * ack follows the §11.5 launch watch, so a launch death lands its
      * exit before this call settles. */
     [SYS_SPAWN]: async ({ call, message, ownHead, records }) => {
-      // §13.2: the spawn seat reads the command lane — ONE line IS a
-      // command; routing and natures keep the strict reader.
+      // §13.2: the spawn door reads the command lane — ONE line IS a
+      // command; routing and kinds keep the strict reader.
       const program = await projectSpawnProgram(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)

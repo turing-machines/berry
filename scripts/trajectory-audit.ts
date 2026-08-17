@@ -60,7 +60,7 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
   let toolCalls = 0
   let windowAfterWrites = 0
   let modelWindowAfterWrites = 0
-  let declaredBand: readonly unknown[] = []
+  let declaredPrompt: readonly unknown[] = []
   let lost = 0
   let revived = 0
   const callsByName: { [name: string]: number } = {}
@@ -100,12 +100,12 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
       windowAfterWrites += 1
       if (modelAuthored) modelWindowAfterWrites += 1
     }
-    // The standing band is the `context` declaration (§9): the declared
+    // The standing prompt is the `context` declaration (§9): the declared
     // list rides the call's own input — the latest declaration governs.
     if (key === "context") {
       const callPayload = object(call?.["payload"]) ? call["payload"] : undefined
       const input = callPayload !== undefined && object(callPayload["input"]) ? callPayload["input"] : undefined
-      declaredBand = value === null ? [] : Array.isArray(input?.["value"]) ? input["value"] : declaredBand
+      declaredPrompt = value === null ? [] : Array.isArray(input?.["value"]) ? input["value"] : declaredPrompt
     }
     if (value === null) current.delete(key)
     else if (typeof value === "string") current.set(key, { block: value, modelAuthored })
@@ -116,7 +116,7 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
     .map(([key]) => key.slice("tools/".length))
     .sort()
   const neverCalled = currentModelInstalled.filter((name) => (callsByName[name] ?? 0) === 0)
-  const alwaysOnSkills = declaredBand
+  const alwaysOnSkills = declaredPrompt
     .filter((element): element is string => typeof element === "string" && element.startsWith("skills/"))
     .map((key) => ({ key, chars: contentChars(blockById.get(current.get(key)?.block ?? "")) }))
     .sort((a, b) => a.key.localeCompare(b.key))

@@ -15,7 +15,7 @@
 // counts (screencast runs only while somebody watches); bridges the
 // gateway's guard socket to the cast's guard door. The CDP endpoint is written
 // to <socket>.cdp for the backend command's {file:...} placeholder — a
-// bench capability, never record content.
+// workspace capability, never record content.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
@@ -92,7 +92,7 @@ async function main() {
     await cdp.connect()
     await cdp.attachPage()
     // The endpoint file: the backend server command reads it through the
-    // gateway's {file:<path>} placeholder. 0600 — bench-local capability.
+    // gateway's {file:<path>} placeholder. 0600 — workspace-local capability.
     await writeFile(endpointPath, `${browser.wsUrl}\n`, { mode: 0o600 })
 
     // The guard socket for an mcp_gateway spawned with --guard: every
@@ -290,7 +290,7 @@ async function chromiumExecutable() {
   if (process.platform === 'darwin' && (await lstat(macApp).catch(() => undefined)) !== undefined) return macApp
   const cached = await playwrightChromium()
   if (cached !== undefined) return cached
-  // The mending act must be PERFORMABLE by the caller: a live line was
+  // The hinted repair must be PERFORMABLE by the caller: a live line was
   // told to "set BERRY_CHROMIUM" — an operator-only gesture — and
   // burned five spawns working around it.
   throw new Error('no Chromium found: none on PATH and the Playwright browser cache is empty — install one with `npx playwright install chromium` and respawn, or the operator exports BERRY_CHROMIUM with a browser path')

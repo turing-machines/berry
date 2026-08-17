@@ -111,10 +111,10 @@ export const machineStorePair = (
 }
 
 /**
- * §9.2/§13.3: THE ONE BAND MINTER — a head's standing band is ONE
+ * §9.2/§13.3: THE ONE PROMPT MINTER — a head's standing prompt is ONE
  * `context` declaration: a message block whose ordered parts pin the
  * standing content, the pins its parents, so a closure carries the
- * whole band and projection reads the list in its declared order.
+ * whole prompt and projection reads the list in its declared order.
  */
 export const contextDeclaration = (pins: readonly BlockId[]): Block =>
   BlockClass.create({

@@ -128,11 +128,11 @@ const mintContentBlock = (value: JsonValue, provenance: Provenance = modelProven
     parents: [],
   })
 
-/** §14.13: a string that is NOTHING BUT the digest costume — `sha256:`
+/** §14.13: a string that is NOTHING BUT the digest shape — `sha256:`
  * followed exclusively by hex of the wrong count. Returns the hex
  * count for the hint, undefined for everything else (prose that
  * mentions a digest stays prose). */
-const malformedDigestCostume = (text: string): number | undefined => {
+const malformedDigestHexCount = (text: string): number | undefined => {
   const match = /^sha256:([0-9a-fA-F]+)$/.exec(text)
   return match !== null && match[1] !== undefined && match[1].length !== 64 ? match[1].length : undefined
 }
@@ -194,13 +194,13 @@ export const readValueOperand = (view: StepView, raw: JsonValue, path: string, p
     if (digest !== undefined) {
       return { block: view.resolveBlock(digest.text as BlockId), minted: [], linked: true }
     }
-    // §14.13: the bare digest COSTUME (sha256: followed by nothing but
+    // §14.13: the bare digest shape (sha256: followed by nothing but
     // the wrong count of hex) is a spelled pointer too — it faults,
     // never mints; real prose merely mentioning a digest never matches.
-    if (malformedDigestCostume(raw) !== undefined) {
+    if (malformedDigestHexCount(raw) !== undefined) {
       throw fault("block_ref_invalid", {
         observed: raw.slice(0, 90),
-        hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(raw)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or send the words themselves`,
+        hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestHexCount(raw)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or send the words themselves`,
       })
     }
     const standing = tryStandingKey(view, raw)
@@ -251,10 +251,10 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
   // inside it FAULTS, never degrades to literal: a 65-hex memory-
   // spelled digest once slipped past the strict parser here, minted as
   // the words "graph:sha256:…", and a caller heard them read aloud.
-  if (malformedDigestCostume(rest) !== undefined) {
+  if (malformedDigestHexCount(rest) !== undefined) {
     throw fault("graph_pointer_unknown", {
       pointer: text.slice(0, 90),
-      hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(rest)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or drop the graph: prefix and send the words themselves`,
+      hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestHexCount(rest)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or drop the graph: prefix and send the words themselves`,
     })
   }
   let key: StoreKey
@@ -443,13 +443,13 @@ export const admitStoreWrite = (
   }
   if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance, blobText)
   if (keyClass.kind === "context") {
-    // §9.2 THE LIST IS THE LAW OF THE BAND: `context` is the head's one
-    // ordered declaration of its standing band. The value is an array
+    // §9.2 THE LIST IS THE LAW OF THE PROMPT: `context` is the head's one
+    // ordered declaration of its standing prompt. The value is an array
     // of references, each read by the ONE §8.2 reader — a sha256 digest
     // or a STANDING key LINKS, any other JSON mints a literal — and the
     // door mints ONE message block whose ordered block parts pin them
     // (resolution at the write, §8.2: no late binding, and the pins are
-    // parents, so a closure carries the whole band). A single string
+    // parents, so a closure carries the whole prompt). A single string
     // reads as a one-entry list; a boolean is the dial vocabulary aimed
     // at a non-dial key and refuses.
     if (typeof value === "boolean") {
@@ -457,11 +457,11 @@ export const admitStoreWrite = (
         key,
         observed: `value: ${String(value)}`,
         expected: "an ordered array of references — sha256 ids, standing keys, or literal text entries",
-        hint: "send the ordered list as value; value: null clears the band whole",
+        hint: "send the ordered list as value; value: null clears the whole declaration",
       })
     }
     const listed = Array.isArray(value) ? value : [value]
-    if (listed.length === 0) return { block: null, minted: [] } // an empty list IS a bare band
+    if (listed.length === 0) return { block: null, minted: [] } // an empty list IS a bare prompt
     const minted: Block[] = []
     const pins: BlockId[] = []
     for (const [at, element] of listed.entries()) {

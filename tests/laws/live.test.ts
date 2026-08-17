@@ -450,7 +450,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
 
 test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded prompt block and the born head's entry IS that block — no instruction text crosses the door", async () => {
   // The paradigm: the boot image seeds the trajectory; an application
-  // gesture births a head whose band fills from BLOCKS already in
+  // gesture births a head whose prompt fills from BLOCKS already in
   // the graph. A door carrying prompt prose of its own was a second
   // text lane beside THE VALUE READER — drift, refused here.
   const { records, machine, liveModel } = await rig([], [[text("hello"), end]])
@@ -598,5 +598,5 @@ test("§7.5 at the live wire WHO SPEAKS IS PART OF THE WORDS: a foreign head's d
   assert.ok(foreign !== undefined && foreign.startsWith("[message from main"), "the source rides the words")
   assert.ok(foreign.includes("not the caller"), "the wire states whose side speaks")
   const own = envelopeText({ block: "sha256:y", parts: [{ kind: "text", text: "privet" }] })
-  assert.equal(own, "privet", "the caller's own transcript wears no costume")
+  assert.equal(own, "privet", "the caller's own transcript arrives verbatim — no wrap")
 })

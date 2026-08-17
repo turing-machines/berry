@@ -13,7 +13,7 @@ import { effectiveBudget, foldWindow, windowBoundaryOf } from "../core/window.ts
 import type { ModelConfig, WindowMessage } from "../ports/model.ts"
 import { redactJson } from "../ports/log.ts"
 import { composeBrief, composeContext, projectContext } from "../mmi/context.ts"
-import { glimpseOf, projectParts, renderResult } from "../mmi/result-render.ts"
+import { previewOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
 import { readModelConfigValue } from "./admission.ts"
@@ -250,10 +250,10 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   }
 
   // §10.9: the STORE region — every standing free key with its
-  // glimpse, canonical order: the head's own memory index, stated
+  // preview, canonical order: the head's own memory index, stated
   // where the model looks so no call is ever burned re-discovering
   // what it already holds. The entry's block id rides beside the
-  // glimpse — it is the linkable name a later value parameter speaks.
+  // preview — it is the linkable name a later value parameter speaks.
   // §10.5: the listing prices line by line in canonical order; a dry
   // pool elides the TAIL with a stated count, never a silently
   // shorter index.
@@ -261,7 +261,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     .filter((entry) => classifyKey(entry.key).kind === "free")
     .map((entry) => ({
       key: entry.key as string,
-      glimpse: glimpseOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
+      preview: previewOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
     }))
   let storeListing = listing
   if (textPool !== undefined) {

@@ -118,7 +118,7 @@ export type AttachParts = Readonly<{
 }>
 
 /** §12.8: the spawn ask as the register receives it — `offer` is the
- * reservation, `label` captions the dock seat (an application's name,
+ * reservation, `label` captions the dock slot (an application's name,
  * never page content). */
 export type AttachAsk = Readonly<{ offer: string; label: string; raise: boolean }>
 

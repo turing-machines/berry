@@ -11,7 +11,7 @@ import type { ToolResult } from "../../core/message.ts"
 import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
-import { exposedMediaDescriptors, glimpseOf, projectParts, projectReference, renderResult } from "../../mmi/result-render.ts"
+import { exposedMediaDescriptors, previewOf, projectParts, projectReference, renderResult } from "../../mmi/result-render.ts"
 import { wireMessages } from "../../adapters/model/openai-wire.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
@@ -56,12 +56,12 @@ const okResult = (extension: JsonValue): ToolResult => {
   return decoded
 }
 
-test("§15.9/§17.6 a result part names a block: the ack carries its glimpse and the pinned target's projection", () => {
+test("§15.9/§17.6 a result part names a block: the ack carries its preview and the pinned target's projection", () => {
   const rendered = renderResult(read, okResult({ parts: [{ kind: "block", block: assistant.id }] }))
   assert.ok(isJsonObject(rendered))
   const parts = rendered["parts"]
   assert.ok(Array.isArray(parts) && isJsonObject(parts[0]))
-  assert.deepEqual(parts[0]["glimpse"], { type: "message", role: "assistant", text: "the answer" })
+  assert.deepEqual(parts[0]["preview"], { type: "message", role: "assistant", text: "the answer" })
   assert.deepEqual(parts[0]["parts"], [{ kind: "text", text: "the answer" }]) // the historical projection, not a copy in the record
 })
 
@@ -104,11 +104,11 @@ test("§10.3 a blob reference stays a compact descriptor — media type, size an
   const projected = projectReference(read, blobBlock.id)
   assert.deepEqual(projected, {
     block: blobBlock.id,
-    glimpse: { type: "blob", mediaType: "image/png", size: 3, bytes: `graph:${blobBlock.id}` },
+    preview: { type: "blob", mediaType: "image/png", size: 3, bytes: `graph:${blobBlock.id}` },
   })
 })
 
-test("§3.7 the name the bytes wore at their door rides as descriptor provenance — the glimpse surfaces it, never resolves it", () => {
+test("§3.7 the name the bytes wore at their door rides as descriptor provenance — the preview surfaces it, never resolves it", () => {
   const named = put(
     Block.create({
       type: BLOB_TYPE,
@@ -117,29 +117,29 @@ test("§3.7 the name the bytes wore at their door rides as descriptor provenance
       parents: [],
     }),
   )
-  assert.deepEqual(glimpseOf(read, named.id), { type: "blob", mediaType: "image/png", size: 3, name: "shot.png", bytes: `graph:${named.id}` })
+  assert.deepEqual(previewOf(read, named.id), { type: "blob", mediaType: "image/png", size: 3, name: "shot.png", bytes: `graph:${named.id}` })
 })
 
-test("§15.9 the glimpse's leading text tells a program from a narration — the live tape's exact miswire", () => {
+test("§15.9 the preview's leading text tells a program from a narration — the live tape's exact miswire", () => {
   // a live machine emitted "wiring it up now" prose and wired the
   // narration as its tool's implementation; role alone blessed it —
   // the leading text convicts it
   const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Works. Wiring it up as a tool now." }] })
   const prose = renderResult(read, okResult({ store: { key: "notes/wiring", block: narration.id } }))
-  assert.ok(isJsonObject(prose) && isJsonObject(prose["store"]) && isJsonObject(prose["store"]["glimpse"]))
-  assert.equal(prose["store"]["glimpse"]["text"], "Works. Wiring it up as a tool now.")
+  assert.ok(isJsonObject(prose) && isJsonObject(prose["store"]) && isJsonObject(prose["store"]["preview"]))
+  assert.equal(prose["store"]["preview"]["text"], "Works. Wiring it up as a tool now.")
 
   // the lawful flow pins the same role — its text says #! and confirms
   const program = msg({ role: "assistant", parts: [{ kind: "text", text: `#!/usr/bin/env python3\n${"x".repeat(80)}` }] })
   const lawful = renderResult(read, okResult({ store: { key: "notes/tool", block: program.id } }))
-  assert.ok(isJsonObject(lawful) && isJsonObject(lawful["store"]) && isJsonObject(lawful["store"]["glimpse"]))
-  const glimpse = lawful["store"]["glimpse"] as { text: string; chars: number }
-  assert.ok(glimpse.text.startsWith("#!/usr/bin/env python3"))
-  assert.equal(glimpse.text.length, 64) // clipped, with the full length stated
-  assert.equal(glimpse.chars, 103)
+  assert.ok(isJsonObject(lawful) && isJsonObject(lawful["store"]) && isJsonObject(lawful["store"]["preview"]))
+  const preview = lawful["store"]["preview"] as { text: string; chars: number }
+  assert.ok(preview.text.startsWith("#!/usr/bin/env python3"))
+  assert.equal(preview.text.length, 64) // clipped, with the full length stated
+  assert.equal(preview.chars, 103)
 })
 
-test("§15.9 the glimpse states the program reader's verdict — prose around one #! fence no longer convicts a working implementation", () => {
+test("§15.9 the preview states the program reader's verdict — prose around one #! fence no longer convicts a working implementation", () => {
   // a live machine narrated, fenced a #! script below the prose, and read
   // its own leading prose in ack after ack as "the wrong block" — eight
   // passes hunting a success it already held; `program` IS the verdict of
@@ -149,26 +149,26 @@ test("§15.9 the glimpse states the program reader's verdict — prose around on
     parts: [{ kind: "text", text: "Doing it now — the script only, then store.\n\n```\n#!/usr/bin/env python3\nprint(1)\n```" }],
   })
   const rendered = renderResult(read, okResult({ store: { key: "notes/web_search", block: wired.id } }))
-  assert.ok(isJsonObject(rendered) && isJsonObject(rendered["store"]) && isJsonObject(rendered["store"]["glimpse"]))
-  const glimpse = rendered["store"]["glimpse"]
-  assert.ok((glimpse["text"] as string).startsWith("Doing it now"))
-  assert.equal(glimpse["program"], "#!/usr/bin/env python3")
+  assert.ok(isJsonObject(rendered) && isJsonObject(rendered["store"]) && isJsonObject(rendered["store"]["preview"]))
+  const preview = rendered["store"]["preview"]
+  assert.ok((preview["text"] as string).startsWith("Doing it now"))
+  assert.equal(preview["program"], "#!/usr/bin/env python3")
 
   // pure narration earns no verdict — its absence is the conviction
   const narration = msg({ role: "assistant", parts: [{ kind: "text", text: "Wiring it up now." }] })
   const prose = renderResult(read, okResult({ store: { key: "notes/web_search", block: narration.id } }))
-  assert.ok(isJsonObject(prose) && isJsonObject(prose["store"]) && isJsonObject(prose["store"]["glimpse"]))
-  assert.equal("program" in (prose["store"]["glimpse"] as object), false)
+  assert.ok(isJsonObject(prose) && isJsonObject(prose["store"]) && isJsonObject(prose["store"]["preview"]))
+  assert.equal("program" in (prose["store"]["preview"] as object), false)
 })
 
-test("§15.9 store and enqueued acks gain the pinned target's glimpse", () => {
+test("§15.9 store and enqueued acks gain the pinned target's preview", () => {
   const stored = renderResult(read, okResult({ store: { key: "notes/entry", block: assistant.id } }))
   assert.ok(isJsonObject(stored) && isJsonObject(stored["store"]))
-  assert.deepEqual(stored["store"]["glimpse"], { type: "message", role: "assistant", text: "the answer" })
+  assert.deepEqual(stored["store"]["preview"], { type: "message", role: "assistant", text: "the answer" })
 
   const enqueued = renderResult(read, okResult({ enqueued: { head: "worker", block: assistant.id } }))
   assert.ok(isJsonObject(enqueued) && isJsonObject(enqueued["enqueued"]))
-  assert.deepEqual(enqueued["enqueued"]["glimpse"], { type: "message", role: "assistant", text: "the answer" })
+  assert.deepEqual(enqueued["enqueued"]["preview"], { type: "message", role: "assistant", text: "the answer" })
 })
 
 test("§10.2 a delivery projects its process record whole — event and decoded unit beside the pin", () => {
@@ -176,7 +176,7 @@ test("§10.2 a delivery projects its process record whole — event and decoded 
   assert.equal(projected.length, 1)
   const part = projected[0]
   assert.ok(part !== undefined && part.kind === "json" && isJsonObject(part.value))
-  assert.deepEqual(part.value["glimpse"], { type: "process", event: "stdout" })
+  assert.deepEqual(part.value["preview"], { type: "process", event: "stdout" })
   assert.deepEqual(part.value["part"], { kind: "text", text: "beat" })
 })
 
@@ -187,7 +187,7 @@ test("§10.2 nested references stay compact — one level of projection, never a
   const inner = projected["parts"][0]
   assert.ok(isJsonObject(inner))
   assert.equal(inner["kind"], "block")
-  assert.deepEqual(inner["glimpse"], { type: "message", role: "assistant", text: "the answer" })
+  assert.deepEqual(inner["preview"], { type: "message", role: "assistant", text: "the answer" })
   assert.equal(inner["parts"], undefined) // nested content requires its own read (§10.3)
 })
 
@@ -204,13 +204,13 @@ test("§15.9 non-success diagnostics parts project the same way — evidence rea
   assert.ok(isJsonObject(rendered) && Array.isArray(rendered["parts"]))
   const part = rendered["parts"][0]
   assert.ok(isJsonObject(part))
-  assert.deepEqual(part["glimpse"], { type: "process", event: "stdout" })
+  assert.deepEqual(part["preview"], { type: "process", event: "stdout" })
 })
 
 test("§10.2 a block the reader cannot see projects as its id alone — never a guess", () => {
   const unknown = `sha256:${"e".repeat(64)}` as BlockId
   assert.deepEqual(projectReference(read, unknown), { block: unknown })
-  assert.equal(glimpseOf(read, unknown), undefined)
+  assert.equal(previewOf(read, unknown), undefined)
 })
 
 test("§15.9 the adapter serializes the derived projection — the wire result is the enriched value", () => {
@@ -226,7 +226,7 @@ test("§15.9 the adapter serializes the derived projection — the wire result i
   const tool = wire.find((m) => m.role === "tool")
   assert.ok(tool !== undefined)
   assert.ok(typeof tool.content === "string") // a result without media stays one string
-  assert.ok(tool.content.includes('"glimpse"') && tool.content.includes("the answer"))
+  assert.ok(tool.content.includes('"preview"') && tool.content.includes("the answer"))
 })
 
 test("§10.2 the Step derives projections at context build — a landed block reaches the provider whole", async () => {
@@ -265,7 +265,7 @@ test("§10.2 the Step derives projections at context build — a landed block re
   assert.ok(delivery !== undefined && "projected" in delivery)
   const part = delivery.projected[0]
   assert.ok(part !== undefined && part.kind === "json" && isJsonObject(part.value))
-  assert.deepEqual(part.value["glimpse"], { type: "message", role: "user", text: "the landed question" })
+  assert.deepEqual(part.value["preview"], { type: "message", role: "user", text: "the landed question" })
   const wireText = JSON.stringify(wireMessages(seen))
   assert.ok(wireText.includes("the landed question")) // the model reads the input, not a bare id
 })
@@ -332,7 +332,7 @@ test("§13.1/§15.9 the store ack's delivery claim follows the body's own verdic
   assert.ok(projectsOf(blobBlock.id).includes("bytes decide")) // unread bytes stay undecided here
 })
 
-test("§15.9 a stdin ack names what actually flowed: the pinned source's glimpse rides beside the count", () => {
+test("§15.9 a stdin ack names what actually flowed: the pinned source's preview rides beside the count", () => {
   const call = msg({
     role: "tool_call",
     tool: "sys_stdin",
@@ -345,7 +345,7 @@ test("§15.9 a stdin ack names what actually flowed: the pinned source's glimpse
   assert.ok(isJsonObject(rendered))
   const source = rendered["source"]
   assert.ok(isJsonObject(source) && source["block"] === blobBlock.id)
-  assert.ok(isJsonObject(source["glimpse"]) && source["glimpse"]["mediaType"] === "image/png") // a program piped its own source would show here
+  assert.ok(isJsonObject(source["preview"]) && source["preview"]["mediaType"] === "image/png") // a program piped its own source would show here
 })
 
 test("§15.6/§15.9 a stdin ack derives the framing fact: an unterminated tail and an empty write state themselves; a closed or newline-ended write stays quiet", () => {
@@ -387,7 +387,7 @@ test("§15.6/§15.9 a stdin ack derives the framing fact: an unterminated tail a
   assert.ok(isJsonObject(binary) && binary["framing"] === undefined)
 })
 
-test("§15.9 a quoted act discriminates in its glimpse — an imported closure's interior no longer answers bare role", () => {
+test("§15.9 a quoted act discriminates in its preview — an imported closure's interior no longer answers bare role", () => {
   // the live tape: a machine imported the history closure of a foreign
   // tool call, and every call and result inside answered `role` alone —
   // the descriptor it needed sat unreadable in the very chain it held
@@ -397,26 +397,26 @@ test("§15.9 a quoted act discriminates in its glimpse — an imported closure's
     input: { q: "a question long enough to clip past the sixty-four character teaser" },
     targets: { implementation: blobBlock.id },
   })
-  const callGlimpse = glimpseOf(read, call.id)
-  assert.ok(isJsonObject(callGlimpse))
-  assert.equal(callGlimpse["tool"], "search")
-  assert.equal(String(callGlimpse["input"]).length, 64)
-  assert.equal(callGlimpse["chars"], JSON.stringify({ q: "a question long enough to clip past the sixty-four character teaser" }).length)
+  const callPreview = previewOf(read, call.id)
+  assert.ok(isJsonObject(callPreview))
+  assert.equal(callPreview["tool"], "search")
+  assert.equal(String(callPreview["input"]).length, 64)
+  assert.equal(callPreview["chars"], JSON.stringify({ q: "a question long enough to clip past the sixty-four character teaser" }).length)
 
   const bound = msg(
     { role: "tool_result", call: call.id, status: "ok", store: { key: "tools/search", value: { description: "d" } } },
     [call.id],
   )
-  assert.deepEqual(glimpseOf(read, bound.id), { type: "message", role: "tool_result", status: "ok", field: "store" })
+  assert.deepEqual(previewOf(read, bound.id), { type: "message", role: "tool_result", status: "ok", field: "store" })
 
   const failed = msg(
     { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_unknown", detail: {} } },
     [call.id],
   )
-  assert.deepEqual(glimpseOf(read, failed.id), { type: "message", role: "tool_result", status: "fault", code: "tool_unknown" })
+  assert.deepEqual(previewOf(read, failed.id), { type: "message", role: "tool_result", status: "fault", code: "tool_unknown" })
 })
 
-test("§10.3 the live read opens a quoted act whole; history collapses it back to glimpse", () => {
+test("§10.3 the live read opens a quoted act whole; history collapses it back to preview", () => {
   const storeCall = msg({
     role: "tool_call",
     tool: "sys_store",
@@ -453,14 +453,14 @@ test("§10.3 the live read opens a quoted act whole; history collapses it back t
   assert.ok(isJsonObject(callQuote["targets"]) && isJsonObject(callQuote["targets"]["block"]))
   assert.equal(callQuote["targets"]["block"]["block"], blobBlock.id)
 
-  // history moved on: the same stored record projects glimpse-only again
+  // history moved on: the same stored record projects preview-only again
   const historical = renderResult(read, reading)
   assert.ok(isJsonObject(historical) && Array.isArray(historical["parts"]) && isJsonObject(historical["parts"][0]))
   assert.equal(historical["parts"][0]["quote"], undefined)
-  assert.ok(isJsonObject(historical["parts"][0]["glimpse"]))
+  assert.ok(isJsonObject(historical["parts"][0]["preview"]))
 })
 
-test("§14.6/§17.6 a head ack derives the entry's glimpse from the call's own pin — the stored result carries no copy", () => {
+test("§14.6/§17.6 a head ack derives the entry's preview from the call's own pin — the stored result carries no copy", () => {
   const entry = msg({ role: "assistant", parts: [{ kind: "text", text: "You are a worker head." }] })
   const runCall = msg({ role: "tool_call", tool: "sys_run", input: { name: "worker" }, targets: { block: entry.id } }, [entry.id])
   const runResult = msg({ role: "tool_result", call: runCall.id, status: "ok", head: "worker" }, [runCall.id])
@@ -472,11 +472,11 @@ test("§14.6/§17.6 a head ack derives the entry's glimpse from the call's own p
   assert.equal(ack["head"], "worker")
   const entryRef = ack["entry"]
   assert.ok(isJsonObject(entryRef) && entryRef["block"] === entry.id)
-  assert.ok(isJsonObject(entryRef["glimpse"]) && entryRef["glimpse"]["role"] === "assistant")
+  assert.ok(isJsonObject(entryRef["preview"]) && entryRef["preview"]["role"] === "assistant")
 })
 
 test("§15.10 a standing name states its price when it is named — the context declaration and tool acks carry the recurring chars", () => {
-  // the band declaration: its whole projection rides every window until re-declared
+  // the standing declaration: its whole projection rides every window until re-declared
   const rule = msg({ role: "assistant", parts: [{ kind: "text", text: "always answer in haiku" }] })
   const declaration = msg({ role: "system", parts: [{ kind: "block", block: rule.id }] }, [rule.id])
   const banded = renderResult(read, okResult({ store: { key: "context", block: declaration.id } }))
@@ -501,7 +501,7 @@ test("§15.10 a standing name states its price when it is named — the context 
 })
 
 test("\u00a77.5 THE SENDER RIDES THE DELIVERY: a send envelope projects transparently \u2014 inner message at full depth, sender and reply road from provenance; media exposure spends no depth on the wrap", () => {
-  const sent = msg({ role: "assistant", parts: [{ kind: "text", text: "Please open YouTube in a browser \u2014 the caller is waiting on the line and this text is far longer than any 64-character glimpse clip." }, { kind: "block", block: blobBlock.id }] })
+  const sent = msg({ role: "assistant", parts: [{ kind: "text", text: "Please open YouTube in a browser \u2014 the caller is waiting on the line and this text is far longer than any 64-character preview clip." }, { kind: "block", block: blobBlock.id }] })
   const envelope = put(
     Block.create({
       type: MESSAGE_TYPE,
@@ -530,7 +530,7 @@ test("\u00a77.5 THE SENDER RIDES THE DELIVERY: a send envelope projects transpar
   const parts = projected["parts"]
   assert.ok(Array.isArray(parts))
   const words = parts.find((p) => isJsonObject(p) && p["kind"] === "text") as { text?: string }
-  assert.ok(typeof words?.text === "string" && words.text.includes("64-character glimpse clip"), "the inner message projects WHOLE \u2014 a wrapping layer once clipped it to its glimpse")
+  assert.ok(typeof words?.text === "string" && words.text.includes("64-character preview clip"), "the inner message projects WHOLE \u2014 a wrapping layer once clipped it to its preview")
   // the delivery wrap (compose mints it) sees the envelope one deep \u2014 the sent message's blob must still expose
   const exposed = exposedMediaDescriptors(read, [{ kind: "block", block: envelope.id }])
   assert.deepEqual(exposed.map((b) => b.id), [blobBlock.id], "the envelope spends no media depth \u2014 projection and exposure cannot drift")

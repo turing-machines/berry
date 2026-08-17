@@ -330,27 +330,27 @@ export class ProcessManager {
    * dies at launch has its exit and output durable and enqueued before
    * the call settles: the same view that says ok shows the death. A live
    * machine narrated "successfully launched" over a corpse in the gap. */
-  /** §11.13: sessions hushed by revival — deliveries enqueue but never
+  /** §11.13: sessions muted by revival — deliveries enqueue but never
    * wake, until the owner's next pass hears them (`heard`). */
-  private readonly hushed = new Set<ProcessId>()
+  private readonly muted = new Set<ProcessId>()
 
-  /** §11.13: boot recovery HUSHES a session before stating its crash —
+  /** §11.13: boot recovery MUTES a session before stating its crash —
    * the lost mark is restart housekeeping like the rest; a runtime
    * loss (a live daemon dying mid-operation) stays loud. */
-  hush(id: ProcessId): void {
-    this.hushed.add(id)
+  mute(id: ProcessId): void {
+    this.muted.add(id)
   }
 
   isQuiet(id: ProcessId): boolean {
-    return this.hushed.has(id)
+    return this.muted.has(id)
   }
 
   /** §11.13: a pass on the owning head delivers everything held — the
    * model has now SEEN the revived state, and its sessions speak loud
    * again. */
   heard(head: HeadName): void {
-    for (const id of this.hushed) {
-      if (decodeProcessId(id).head === head) this.hushed.delete(id)
+    for (const id of this.muted) {
+      if (decodeProcessId(id).head === head) this.muted.delete(id)
     }
   }
 
@@ -361,7 +361,7 @@ export class ProcessManager {
     args: readonly string[],
     options?: Readonly<{ revived?: boolean; view?: SpawnViewAsk }>,
   ): Promise<ProcessId> {
-    if (options?.revived === true) this.hushed.add(processIdFor(head, call))
+    if (options?.revived === true) this.muted.add(processIdFor(head, call))
     return this.launchLoud(head, call, program, args, options?.view)
   }
 
@@ -565,7 +565,7 @@ export class ProcessManager {
         this.sessions.delete(id)
         this.faces.delete(id)
         this.persistent.delete(id)
-        this.hushed.delete(id)
+        this.muted.delete(id)
         // §11.17/§12: death disconnects — the registry forgets the
         // view and its relay sessions with the process, and a dead
         // process's historical address never shows again.
@@ -595,7 +595,7 @@ export class ProcessManager {
   private async deliverOne(head: HeadName, call: BlockId, id: ProcessId, delivery: SessionDelivery): Promise<void> {
     const made = await this.recordFor(call, id, delivery)
     // §11.13: BOOT IS BOOT — the machine's own lifecycle bookkeeping (a
-    // suspension at shutdown) and everything a hushed revived session
+    // suspension at shutdown) and everything a muted revived session
     // says land as UNATTACHED graph evidence: never the head's input,
     // never the feed, never a wake. Whoever cares reads the graph. The
     // model meets the present through the PROCESSES region; the session

@@ -3,7 +3,7 @@ import { mediaKindOf, type MediaKind } from "./reading.ts"
 
 /**
  * THE DISPLAY MODEL of an addressed artifact — the ONE entry shape
- * every seat draws from (feed gallery, composer strip, viewer, dock
+ * every slot draws from (feed gallery, composer strip, viewer, dock
  * pane, restored arrangement) and the pure builders that project feed
  * facts into it. React-free so the model witnesses without a browser;
  * the drawing lives in attachments.tsx. This module hides one

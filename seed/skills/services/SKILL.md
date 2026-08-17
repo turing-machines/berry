@@ -139,9 +139,9 @@ sees anything: the PROCESSES region states the view's evidence, and
 only that evidence supports "presented". Input the user types into a
 live view goes DIRECTLY to your program and never lands on the
 record — that is the seam's point: a password typed there stays out
-of the append-only history. A page is the opposite glimpse: a recorded
+of the append-only history. A page is the opposite preview: a recorded
 document, replayable forever, with one report channel. Choose by
-glimpse, never both at once.
+preview, never both at once.
 
 When the interface must be SHARED — the user watching and operating
 the same application your program drives — declare the CAST road of
@@ -196,7 +196,7 @@ serially; the client waits through the cold start).
 
 Never ask the user to paste a token into chat, a tool argument, source
 code, `sys_spawn` command text, or any Store key. The store is no
-vault: declared band content is sent to the model on every pass and
+vault: declared standing content is sent to the model on every pass and
 literals are immutable. The user exports the provider's
 credential in the host environment and restarts/recomposes the
 machine; spawned programs inherit that environment and read the named

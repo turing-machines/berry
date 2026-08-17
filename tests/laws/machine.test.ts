@@ -304,7 +304,7 @@ test("§7.7 interrupt fires the running Step's signal and its cause lands throug
 
 test("§10.13 a compose fault is deterministic: no silent rung, teaching from the first strike, rest after two", async () => {
   const { records, blobs, machine, sleeps, state, sendUser } = await rig([]) // the provider is never reached
-  // an already-declared band entry over binary bytes: the door cannot
+  // an already-declared prompt entry over binary bytes: the door cannot
   // read blob bytes at admission, so projection is where it faults —
   // deterministically, the same way on every rerun
   const before = await state()
@@ -422,7 +422,7 @@ test("§10.3/§10.5 the prepared input materializes media the adapter's model re
   await seeing.sendUser("and now?")
   await seeing.machine.idle()
   assert.deepEqual(mediaPartsOf(seeing.model.contexts[1]), [])
-  assert.ok(JSON.stringify(seeing.model.contexts[1]).includes('"type":"blob"')) // the address and glimpse remain
+  assert.ok(JSON.stringify(seeing.model.contexts[1]).includes('"type":"blob"')) // the address and preview remain
 
   // a text-only model materializes nothing — visible degradation, never a guess
   const blind = await rig([{ events: [text("I hold a descriptor"), end] }])
@@ -957,7 +957,7 @@ test("§10.20 an exhausted budget rests the head BEFORE any spend; a topped-up c
   assert.equal(spent, 20) // 10 seeded + 7 in + 3 out
 })
 
-test("§10.5 the whole image prices from one pool: an over-window literal band entry skips, a fat tool omits, the listing elides — each with its stated notice", async () => {
+test("§10.5 the whole image prices from one pool: an over-window literal prompt entry skips, a fat tool omits, the listing elides — each with its stated notice", async () => {
   const sizeOf = (block: Block): number => JSON.stringify(block.payload).length
   const { records, machine, model, state, sendUser } = await rig([{ events: [text("ok"), end] }], undefined, {
     budget: { max: 1_200, sizeOf, unit: "chars", perToken: 3 },
@@ -978,7 +978,7 @@ test("§10.5 the whole image prices from one pool: an over-window literal band e
   pair("context", msg({ role: "system", parts: [{ kind: "block", block: keep.id }, { kind: "block", block: flood.id }] }, [keep.id, flood.id]))
   pair("tools/fat", msg({ role: "assistant", parts: [{ kind: "json", value: { description: "fat ".repeat(1_500), input: { type: "object" }, body: `sha256:${"ab".repeat(32)}` } }] }))
   for (let i = 0; i < 12; i += 1) {
-    pair(`notes/${String(i).padStart(2, "0")}`, msg({ role: "assistant", parts: [{ kind: "text", text: `standing note number ${i} with enough words to carry a glimpse` }] }))
+    pair(`notes/${String(i).padStart(2, "0")}`, msg({ role: "assistant", parts: [{ kind: "text", text: `standing note number ${i} with enough words to carry a preview` }] }))
   }
   // §19.2-style boundary: composition starts past the setup, so the
   // pairs above are store, not window — the pool is the wall's own
@@ -1085,7 +1085,7 @@ test("§10.22 THE CLIENT SELECTS THE MODEL: the door writes model/config through
   assert.equal(model.configs.at(-1)?.model.model, "fake-1", "the clear returns the composition default")
 })
 
-test("§13.3 the band is a birth statement: a child's declaration shadows the inherited one — its band is exactly what its birth declared", async () => {
+test("§13.3 the prompt is a birth statement: a child's declaration shadows the inherited one — its prompt is exactly what its birth declared", async () => {
   const { records, machine, sendUser, state } = await rig([
     {
       events: [
@@ -1112,16 +1112,16 @@ test("§13.3 the band is a birth statement: a child's declaration shadows the in
   const read = (id: BlockId) => at.block(id)
   const fold = foldStoreView(read, child.tip)
   const declared = fold.get(storeKeyFrom("context"))
-  assert.ok(declared !== undefined, "the setup declared the child's band")
+  assert.ok(declared !== undefined, "the setup declared the child's prompt")
   const declaration = decodeMessage(at.block(declared.block)!.payload)
   assert.ok(declaration.role === "system")
   const pins = declaration.parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
   const keep = fold.get(storeKeyFrom("notes/keep"))
   assert.ok(keep !== undefined && pins[0] === keep.block, "the declared reference stands first")
-  assert.equal(pins.length, 3, "band = [declared ref, entry, note] — nothing inherited rides along")
+  assert.equal(pins.length, 3, "prompt = [declared ref, entry, note] — nothing inherited rides along")
   const guide = fold.get(storeKeyFrom("notes/guide"))
   assert.ok(guide !== undefined, "the fold beneath inherits whole — data hands down")
-  assert.ok(!pins.includes(guide.block), "the inherited band entry is NOT in the child's declaration")
+  assert.ok(!pins.includes(guide.block), "the inherited prompt entry is NOT in the child's declaration")
   // the parent's own declaration is untouched
   const parent = await state()
   const parentFold = foldStoreView(read, parent.tip)

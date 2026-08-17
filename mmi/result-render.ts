@@ -19,14 +19,14 @@ import { projectMessageProgram } from "./program.ts"
  * Result rendering (§17.1 `result-render`): the provider-facing view of
  * stored records. Stored parts carry pins only (§10.2); projection
  * derives what the model sees — acks enriched with the named block's
- * compact glimpse (§15.9) and result parts carrying the pinned target's
+ * compact preview (§15.9) and result parts carrying the pinned target's
  * historical projection (§17.6). The stored record never changes: the
- * glimpse derives at projection, so already-written records heal by
+ * preview derives at projection, so already-written records heal by
  * reading. Providers never interpret BlockIds.
  */
 
 
-/** §15.9: the glimpse states the one program reader's verdict, never a
+/** §15.9: the preview states the one program reader's verdict, never a
  * guess from the prefix. Leading text alone convicted a lawful
  * implementation on a live tape: the model fenced a `#!` script below
  * its narration — a shape `projectMessageProgram` accepts — but every
@@ -43,7 +43,7 @@ const programVerdict = (message: Message): Readonly<{ program?: string }> => {
   }
 }
 
-/** §15.9: the compact glimpse of a named block — type, role and leading
+/** §15.9: the compact preview of a named block — type, role and leading
  * text for a message, process event, or blob descriptor — so a misread
  * wiring shows at the moment of naming, not at the next failed use.
  * Role alone discriminates nothing: the lawful `#!`-message flow and a
@@ -52,9 +52,9 @@ const programVerdict = (message: Message): Readonly<{ program?: string }> => {
  * blessed it; the leading text and the program verdict are the facts
  * that tell them apart. A quoted act discriminates the same way: an
  * imported closure's root read as bare `role: "tool_call"` on a live
- * record — a sealed room — so a call's glimpse states its tool and
+ * record — a sealed room — so a call's preview states its tool and
  * clipped input, a result's its status and exact field. */
-export const glimpseOf = (read: BlockReader, id: BlockId): JsonValue | undefined => {
+export const previewOf = (read: BlockReader, id: BlockId): JsonValue | undefined => {
   const block = read(id)
   if (block === undefined) return undefined
   if (block.type === MESSAGE_TYPE) {
@@ -107,7 +107,7 @@ export const glimpseOf = (read: BlockReader, id: BlockId): JsonValue | undefined
   if (block.type === BLOB_TYPE) {
     const record = decodeBlobRecord(block.payload)
     // §3.7: the name the bytes wore at their door rides as descriptor
-    // provenance — the glimpse surfaces it as presentation metadata,
+    // provenance — the preview surfaces it as presentation metadata,
     // never identity.
     const data = block.provenance.data
     const name = isJsonObject(data) && typeof data["name"] === "string" ? data["name"] : undefined
@@ -142,8 +142,8 @@ const classifyOrInert = (key: string): ReturnType<typeof classifyKey> | undefine
 }
 
 const compactReference = (read: BlockReader, id: BlockId): Readonly<{ [key: string]: JsonValue }> => {
-  const glimpse = glimpseOf(read, id)
-  return glimpse === undefined ? { block: id } : { block: id, glimpse }
+  const preview = previewOf(read, id)
+  return preview === undefined ? { block: id } : { block: id, preview }
 }
 
 /**
@@ -151,18 +151,18 @@ const compactReference = (read: BlockReader, id: BlockId): Readonly<{ [key: stri
  * its ordered parts with nested references staying compact, a process
  * record through its event and decoded unit, a blob as its compact
  * descriptor (historical Window references never load bytes, §10.3);
- * call and result targets stay glimpse-only. A block the reader cannot
+ * call and result targets stay preview-only. A block the reader cannot
  * see projects as its id alone — never a guess.
  */
 export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
   const block = read(id)
   if (block === undefined) return { block: id }
-  const glimpse = glimpseOf(read, id) as JsonValue
+  const preview = previewOf(read, id) as JsonValue
   if (block.type === MESSAGE_TYPE) {
     const message = decodeMessage(block.payload)
     // §7.5 THE SENDER RIDES THE DELIVERY: a send envelope projects
     // TRANSPARENTLY — the inner message at full depth (a wrapping layer
-    // once clipped a phoned-in request to its 64-char glimpse), plus the
+    // once clipped a phoned-in request to its 64-char preview), plus the
     // sender and its declared reply intent, derived from provenance the
     // payload cannot forge (§12.6).
     const sender = sendSenderOf(block.provenance)
@@ -185,11 +185,11 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
       }
     }
     if (message.role === "tool_call" || message.role === "tool_result") {
-      return { block: id, glimpse }
+      return { block: id, preview }
     }
     return {
       block: id,
-      glimpse,
+      preview,
       // §12.6: a page act's projection STATES the report's standing —
       // derived from the door's own provenance mark and the parent edge
       // (facts the page cannot forge), stated in projection only: the
@@ -212,14 +212,14 @@ export const projectReference = (read: BlockReader, id: BlockId): JsonValue => {
     const named = from === undefined ? {} : { from }
     if (record.event === "stdout" || record.event === "stderr") {
       const part = record.part.kind === "block" ? { kind: "block", ...compactReference(read, record.part.block) } : (record.part as unknown as JsonValue)
-      return { block: id, glimpse, ...named, part, ...(record.path === undefined ? {} : { path: record.path }) } // §11.7: the unit's own name travels with it
+      return { block: id, preview, ...named, part, ...(record.path === undefined ? {} : { path: record.path }) } // §11.7: the unit's own name travels with it
     }
     if (record.event === "exit") {
-      return { block: id, glimpse, ...named, code: record.code, signal: record.signal }
+      return { block: id, preview, ...named, code: record.code, signal: record.signal }
     }
-    return { block: id, glimpse, ...named }
+    return { block: id, preview, ...named }
   }
-  return { block: id, glimpse }
+  return { block: id, preview }
 }
 
 /** §12.6: the door's own mark on a page act — adapter provenance the
@@ -370,8 +370,8 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
   if (field === "enqueued") {
     const target = typeof value["block"] === "string" ? readBlockId(value["block"]) : undefined
     if (target !== undefined) {
-      const glimpse = glimpseOf(read, target)
-      return glimpse === undefined ? value : { ...value, glimpse }
+      const preview = previewOf(read, target)
+      return preview === undefined ? value : { ...value, preview }
     }
     return value
   }
@@ -379,8 +379,8 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     let enriched = value
     const block = typeof value["block"] === "string" ? readBlockId(value["block"]) : undefined
     if (block !== undefined) {
-      const glimpse = glimpseOf(read, block)
-      if (glimpse !== undefined) enriched = { ...enriched, glimpse }
+      const preview = previewOf(read, block)
+      if (preview !== undefined) enriched = { ...enriched, preview }
     }
     // §15.9: the ack states what the system will see — a live machine
     // stored its tool lawfully, then narrated "running it via tools/…"
@@ -402,11 +402,11 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
           // message answers as a Model callee, and an unread blob's
           // bytes decide at dispatch; the old unconditional stdin claim
           // lied over every prompt-bodied tool.
-          const glimpse = body["glimpse"]
+          const preview = body["preview"]
           const delivery =
-            isJsonObject(glimpse) && typeof glimpse["program"] === "string"
+            isJsonObject(preview) && typeof preview["program"] === "string"
               ? "a call's input JSON arrives on the program's stdin"
-              : isJsonObject(glimpse) && glimpse["type"] === "message"
+              : isJsonObject(preview) && preview["type"] === "message"
                 ? "a call's input arrives as the callee's first message"
                 : "its body's bytes decide the route at dispatch (§13.1)"
           // §15.10: a standing name states its price WHEN IT IS NAMED —
@@ -423,7 +423,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
           }
         } catch {
           // not a descriptor block — a dial or a malformed entry; the
-          // glimpse above already states what stands
+          // preview above already states what stands
         }
       }
     }
@@ -485,10 +485,10 @@ const stdinFraming = (read: BlockReader, pin: BlockId, input: JsonValue, written
 /**
  * §15.9/§17.6: the provider-facing result value — the stored fields
  * verbatim with every named block enriched: ack fields gain the target's
- * compact glimpse, result parts carry the pinned target's historical
+ * compact preview, result parts carry the pinned target's historical
  * projection, and non-success diagnostics parts project the same way so
  * evidence reads without another call. Never a claim beyond the pinned
- * block — every glimpse derives from it.
+ * block — every preview derives from it.
  */
 export const renderResult = (read: BlockReader, message: ToolResult, blobText?: (id: BlobId) => string | undefined): JsonValue => {
   // §17 Priors 5: the ack states the collapse — the count derives from
@@ -521,7 +521,7 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
           ? "the call budget elapsed with the program still running, so it detached into this process — records keep arriving as queued input in later passes, sys_stop ends it; a request/reply tool answers and EXITS: a live child or open handle holds the event loop past the answer. To wait, END THE PASS — the next record wakes you; sleeping or polling in a call burns passes. A SILENT counterpart wakes nobody: awaiting a reply that may not come, arm a ticker first (sys_spawn a sleep-then-print) so silence has a deadline"
           : "the success is the launch alone; records keep arriving on this head as queued input in later passes — sys_stop ends the stream; nothing returns in this result. To wait, END THE PASS — the next record wakes you; sleeping or polling in a call burns passes. A SILENT counterpart wakes nobody: awaiting a reply that may not come, arm a ticker first (sys_spawn a sleep-then-print) so silence has a deadline"
     }
-    // §15.9/§17.6: the ONE road for an ack glimpse the success value
+    // §15.9/§17.6: the ONE road for an ack preview the success value
     // itself cannot carry — derived from the invoking call's pin at
     // projection, never a stored copy. sys_stdin's ack names what
     // actually flowed (a live machine piped a program its own source

@@ -95,22 +95,22 @@ export class HostComputer implements Computer {
   }
 
   async spawn(_id: ProcessId, program: Program, args: readonly string[], signal: AbortSignal, home: ProgramHome, env?: Readonly<{ [name: string]: string }>): Promise<Process> {
-    // §11.3: EVERY copy runs from a sealed seat with its own neutral
+    // §11.3: EVERY copy runs from a sealed sandbox with its own neutral
     // manifest — the machine's execution semantics never depend on a
     // workspace file the model owns. The copy is extensionless, so Node
     // resolves its dialect by SCOPE: a live model ran `npm init -y`,
     // npm wrote `"type": "commonjs"` into the workspace manifest, and from
     // that moment every ESM daemon the machine spawned died SILENTLY
     // with exit 0 — the model confabulated a stdin theory and rebuilt
-    // its service on escaped nohup orphans. The seat's `{}` manifest
+    // its service on escaped nohup orphans. The sandbox's `{}` manifest
     // keeps Node's syntax detection on for both dialects; the working
     // directory stays the workspace root, and package resolution still
     // walks up into the workspace's own node_modules.
     const hex = CODEC.blobId(program.bytes).slice("sha256:".length)
-    const seat = join(this.workspace, home === "workspace" ? ".run" : ".programs")
-    await mkdir(seat, { recursive: true })
-    await seal(seat)
-    const path = join(seat, hex)
+    const sandbox = join(this.workspace, home === "workspace" ? ".run" : ".programs")
+    await mkdir(sandbox, { recursive: true })
+    await seal(sandbox)
+    const path = join(sandbox, hex)
     await seal(this.workspace) // §11.3: sealed before the first byte of any program ever runs
     const argv = launchArgv(program, path)
     // §11.3: retained BEFORE the write — a concurrent last-process close
@@ -127,7 +127,7 @@ export class HostComputer implements Computer {
       await writeFile(tmp, program.bytes)
       await chmod(tmp, 0o755)
       await rename(tmp, path)
-      // §11.3: `detached` seats the child in its OWN session — no
+      // §11.3: `detached` puts the child in its OWN session — no
       // controlling terminal, so an interactive prompt fails fast and
       // honestly instead of seizing the operator's console (a live
       // `npx playwright install --with-deps` ran sudo, the password

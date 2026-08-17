@@ -61,7 +61,7 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
 const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 /** §13.3: the child's standing prompt — the second-to-last pin of its
- * `context` declaration (band = [...refs, entry, note]). */
+ * `context` declaration (prompt = [...refs, entry, note]). */
 const bandEntryOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldStoreView>): BlockId | undefined => {
   const declared = store.get(storeKeyFrom("context"))
   if (declared === undefined) return undefined
@@ -589,7 +589,7 @@ test("§10.3 the blob target of the sys_load being continued materializes; histo
   assert.equal((await step.run(main)).kind, "settled")
   const historic = JSON.stringify(model.contexts[2]?.window)
   assert.ok(!historic.includes("the file's own text")) // descriptor form again (§10.3)
-  assert.ok(historic.includes("text/plain")) // the compact glimpse still names it
+  assert.ok(historic.includes("text/plain")) // the compact preview still names it
 })
 
 test("§17.3 a granted contract without its handler refuses composition — never a projected tool that dispatches ungranted", async () => {
@@ -799,14 +799,14 @@ test("§14.1 the one-call tool: the descriptor's body carries the program; the d
   assert.ok(body !== undefined, "the minted body committed with the call")
   const bodyMessage = decodeMessage(body.payload)
   assert.ok(bodyMessage.role === "assistant" && bodyMessage.parts[0]?.kind === "text" && bodyMessage.parts[0].text === program)
-  // §14.6/§17.6: the stored result is the exact field; the glimpses the
+  // §14.6/§17.6: the stored result is the exact field; the previews the
   // ack must state derive at projection, never as a stored copy
   assert.equal(result.extension["target"], undefined)
   const ack = renderResult((id) => at.block(id), result)
   assert.ok(isJsonObject(ack) && isJsonObject(ack["store"]))
   const ackBody = ack["store"]["body"]
-  assert.ok(isJsonObject(ackBody) && isJsonObject(ackBody["glimpse"]))
-  assert.ok(String((ackBody["glimpse"] as { program?: string })["program"]).startsWith("#!"), "the ack states the wired body's program verdict")
+  assert.ok(isJsonObject(ackBody) && isJsonObject(ackBody["preview"]))
+  assert.ok(String((ackBody["preview"] as { program?: string })["program"]).startsWith("#!"), "the ack states the wired body's program verdict")
   const entry = foldStoreView((id) => at.block(id), (await state()).tip).get(storeKeyFrom("tools/hi"))
   assert.equal(entry?.block, record["block"])
 })
@@ -1027,7 +1027,7 @@ test("§10.9 the note is the link for the region too: a live head that cleared i
   assert.ok(!composed.includes("RUNS"), "an unlinked head is nobody's — the note IS the link, for the region as for the closure")
 })
 
-test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's glimpse rides the ack", async () => {
+test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's preview rides the ack", async () => {
   const { step, records, enqueueUser } = await rig([
     text("spawning"),
     call(0, "sys_run", { context: ["You are a worker head."], name: "worker", input: "do the first thing" }),
@@ -1045,7 +1045,7 @@ test("§15.5 the one-call agent: sys_run with task text mints the first input; t
   assert.ok(message.role === "user" && message.parts[0]?.kind === "text" && message.parts[0].text === "do the first thing")
 })
 
-test("§14.6 the store ack states the target's glimpse — an entry aimed at the user's own message is visible in one pass", async () => {
+test("§14.6 the store ack states the target's preview — an entry aimed at the user's own message is visible in one pass", async () => {
   const rigged = await rig()
   const input = await rigged.enqueueUser("hello there")
   rigged.scripted.push([text("naming it"), call(0, "sys_store", { key: "notes/tool", value: input.id }), end])
@@ -1060,8 +1060,8 @@ test("§14.6 the store ack states the target's glimpse — an entry aimed at the
   const at = await rigged.records.snapshot()
   const ack = renderResult((id) => at.block(id), result)
   assert.ok(isJsonObject(ack) && isJsonObject(ack["store"]))
-  const glimpse = ack["store"]["glimpse"]
-  assert.ok(isJsonObject(glimpse) && glimpse["role"] === "user", "the ack must state it wired a USER message — six passes died without this")
+  const preview = ack["store"]["preview"]
+  assert.ok(isJsonObject(preview) && preview["role"] === "user", "the ack must state it wired a USER message — six passes died without this")
 })
 
 test("§15.2 no implicit operand: a store without value settles value_missing — deixis is dead, the refusal teaches the parameter", async () => {

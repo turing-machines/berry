@@ -144,11 +144,11 @@ test("§10.5 the pool is one across lanes: what an earlier unit drew, a later un
   assert.equal(reader.notices().filter((f) => f.code === "text_over_window").length, 1)
 })
 
-test("§10.5 standing text draws the pool first, and an over-window band entry is SKIPPED with a notice — never a composition fault", async () => {
+test("§10.5 standing text draws the pool first, and an over-window prompt entry is SKIPPED with a notice — never a composition fault", async () => {
   const { projectContext } = await import("../../mmi/context.ts")
   const { storeKeyFrom } = await import("../../core/names.ts")
   const blobs = new MemoryBlobs()
-  const huge = "standing megabytes ".repeat(300_000) // ~5.7 MB declared in the band
+  const huge = "standing megabytes ".repeat(300_000) // ~5.7 MB declared in the prompt
   const small = "a short standing rule that fits"
   const mk = async (text: string) => {
     const blob = await blobs.put(utf8.encode(text))

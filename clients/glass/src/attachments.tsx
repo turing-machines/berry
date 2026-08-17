@@ -248,7 +248,7 @@ export const ComposerStrip = ({
 }
 
 /** §12.2 at the glass: a pdf is on the substrate-drawn list — the
- * frame door redirects its face to byte egress, and this seat hands
+ * frame door redirects its face to byte egress, and this slot hands
  * the same byte road to the browser's own pdf raster in a frame,
  * re-deciding nothing. Web only; elsewhere the identity card's Open
  * serves. */
@@ -260,8 +260,8 @@ export const DomPdf = ({ uri, title }: { uri: string; title: string }) =>
   })
 
 /** Web renders real <video>/<audio>; other platforms open externally. */
-/** `autoPlay` is for click-opened seats (viewer, pane) — the open IS
- * the user's gesture, so playback starts at once; an inline seat in
+/** `autoPlay` is for click-opened slots (viewer, pane) — the open IS
+ * the user's gesture, so playback starts at once; an inline slot in
  * the feed never autoplays. Seeking rides the §10.6 Range door. */
 export const DomMedia = ({ tag, uri, autoPlay }: { tag: "video" | "audio"; uri: string; autoPlay?: boolean }) =>
   createElement(tag, {
@@ -279,10 +279,10 @@ const openExternally = (url: string): void => {
   void Linking.openURL(url)
 }
 
-/** The chain's terminal — one identity card for every seat: icon,
+/** The chain's terminal — one identity card for every slot: icon,
  * name, meta, the byte road one tap away. Two terminals once diverged
  * (the viewer's and the dock's grew different capabilities); the tone
- * only picks the dress for the seat's ground. */
+ * only picks the dress for the slot's ground. */
 const IdentityCard = ({ entry, tone }: { entry: FileEntry; tone: "overlay" | "panel" }) => {
   const overlay = tone === "overlay"
   return (
@@ -305,9 +305,9 @@ const IdentityCard = ({ entry, tone }: { entry: FileEntry; tone: "overlay" | "pa
 /**
  * THE ONE fallback chain (§12: the typed-registry canon — declared
  * type → renderer, ending at the identity card): image → pdf →
- * playable media → live page → textual reading → identity. Every seat
- * (the viewer, the dock's file pane) walks THIS chain; seats differ
- * only in dress and in the page seat's own instruments (the dock's
+ * playable media → live page → textual reading → identity. Every slot
+ * (the viewer, the dock's file pane) walks THIS chain; slots differ
+ * only in dress and in the page slot's own instruments (the dock's
  * Live|Raw toggle). Two chains once diverged — the dock read a
  * fallen-through file as text while the viewer showed a bare icon for
  * the same block — and the reading rule was gated on `kind === "file"`
@@ -316,22 +316,22 @@ const IdentityCard = ({ entry, tone }: { entry: FileEntry; tone: "overlay" | "pa
  */
 export const EntryPreview = ({
   entry,
-  seat,
+  slot,
   onReport,
   raw,
   onRaw,
 }: {
   entry: FileEntry
-  seat: "viewer" | "pane"
+  slot: "viewer" | "pane"
   /** §12.2: a page's report returns as an act on the entry's block. */
   onReport?: (block: string, report: PageReport) => void
-  /** The dock's Live|Raw instrument — provided by the pane seat only;
+  /** The dock's Live|Raw instrument — provided by the pane slot only;
    * the viewer's read gesture is opening the entry beside. */
   raw?: boolean
   onRaw?: (raw: boolean) => void
 }) => {
   const [broken, setBroken] = useState(false)
-  const viewer = seat === "viewer"
+  const viewer = slot === "viewer"
   if (entry.kind === "image" && entry.uri !== undefined && !broken) {
     return (
       <Image
@@ -363,7 +363,7 @@ export const EntryPreview = ({
     const block = entry.block
     const report = block === undefined || onReport === undefined ? undefined : (held: PageReport) => onReport(block, held)
     // The page shows its live face; the SOURCE stands one toggle away
-    // where the seat carries the instrument — the door's one source
+    // where the slot carries the instrument — the door's one source
     // gesture (§12.4): an html blob's text, a tree's own manifest.
     const source = entry.read
     if (onRaw !== undefined && Platform.OS === "web") {
@@ -440,14 +440,14 @@ const ClosureDetail = ({ entry }: { entry: ClosureEntry }) => (
 
 const ViewerBody = ({ entry, onPageAct }: { entry: GalleryEntry; onPageAct?: (block: string, report: PageReport) => void }) => {
   if (entry.kind === "closure") return <ClosureDetail entry={entry} />
-  return <EntryPreview entry={entry} seat="viewer" onReport={onPageAct} />
+  return <EntryPreview entry={entry} slot="viewer" onReport={onPageAct} />
 }
 
 /**
  * The viewer: one modal over the feed for any attachment — an image at
  * full size, playable video and audio on web, file identity with an open
  * action, and a bundle as its metadata: counts, roots with their
- * natures, and export. Arrow keys and Escape drive it on web.
+ * kinds, and export. Arrow keys and Escape drive it on web.
  */
 export const AttachmentViewer = ({
   entries,
@@ -625,9 +625,9 @@ const styles = StyleSheet.create({
   viewerPage: { width: "100%", maxWidth: 900, alignSelf: "center" },
   viewerPdf: { flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", borderRadius: 12, overflow: "hidden", marginVertical: 10 },
   audioInline: { alignSelf: "stretch", width: 300 },
-  // The media seat is BOUNDED by the body's own height (flex + minHeight
+  // The media slot is BOUNDED by the body's own height (flex + minHeight
   // 0), so the DOM element's maxHeight:100% has a real ceiling — an
-  // unbounded seat once let a portrait video render at natural height,
+  // unbounded slot once let a portrait video render at natural height,
   // past the pane, with its controls off-screen.
   viewerMedia: { flex: 1, minHeight: 0, width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
   paneMedia: { flex: 1, alignItems: "center", justifyContent: "center", padding: 12 },

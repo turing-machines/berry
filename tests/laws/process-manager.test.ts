@@ -465,7 +465,7 @@ test("§11.9 fence congestion never marks a live session lost: the delivery retr
   assert.equal(landed[1]["event"], "exit") // the session stayed healthy to its recorded exit — never lost
 })
 
-test("§11.13 a hushed revived session speaks into the GRAPH alone — no input, no feed, no wake — until the owner's next pass hears it", async () => {
+test("§11.13 a muted revived session speaks into the GRAPH alone — no input, no feed, no wake — until the owner's next pass hears it", async () => {
   const { records, computer, manager, call, woken, queue, until } = await rig({ bridge: true })
   await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, [], { revived: true })
   computer.process.emit({ kind: "stdout", bytes: utf8.encode("ready\n") })

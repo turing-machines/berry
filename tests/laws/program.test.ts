@@ -30,7 +30,7 @@ test("§13.2 multiple, stray or unterminated fences fault — never guessed", ()
   )
 })
 
-test("§13.2 at the spawn seat ONE line IS a command — the machine performs the wrapper it once dictated", () => {
+test("§13.2 at the spawn door ONE line IS a command — the machine performs the wrapper it once dictated", () => {
   // The witness: a live model spawned this exact line, was refused with
   // a hint spelling out `#!/bin/sh` + `exec <command> "$@"`, and burned
   // passes writing throwaway wrapper scripts the machine can write
@@ -53,10 +53,10 @@ test("§13.2 at the spawn seat ONE line IS a command — the machine performs th
   assert.equal(projectSpawnMessageProgram(msg("prose\n```sh\n#!/bin/sh\necho hi\n```")), "#!/bin/sh\necho hi")
 })
 
-test("§13.2 the strict reader keeps routing and glimpses honest — a prose line stays a prompt, never a coerced command", () => {
-  // routeOf and glimpseOf read through THIS reader: a single-line prose
+test("§13.2 the strict reader keeps routing and previews honest — a prose line stays a prompt, never a coerced command", () => {
+  // routeOf and previewOf read through THIS reader: a single-line prose
   // entry is an agent's prompt (the Model route), and every assistant
-  // one-liner must not wear a program glimpse.
+  // one-liner must not wear a program preview.
   assert.throws(() => projectMessageProgram(msg("just prose")), (e: unknown) => isFault(e) && e.fault.code === "program_invalid")
   assert.throws(
     () => projectMessageProgram(msg("just prose\nover two lines")),

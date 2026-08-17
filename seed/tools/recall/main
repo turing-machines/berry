@@ -3,7 +3,7 @@
 // document {"query": "...", "k"?: n, "before"?: n}. Queries the recall
 // indexer — a projection service reading this machine's record door
 // (RECALL_URL, default http://127.0.0.1:7787). Prints a page of
-// ADDRESSES with glimpses: recall returns addresses, the record
+// ADDRESSES with previews: recall returns addresses, the record
 // returns content — follow with sys_load on the hits that matter.
 
 const chunks = []
@@ -56,7 +56,7 @@ if (hits.length === 0) {
   console.log('no hits — the record holds nothing near this meaning (or the index is young; /health states coverage)')
 }
 for (const hit of hits) {
-  console.log(`[${hit.block}] ${hit.kind} #${hit.at} (${hit.score.toFixed(2)}) — ${hit.glimpse}`)
+  console.log(`[${hit.block}] ${hit.kind} #${hit.at} (${hit.score.toFixed(2)}) — ${hit.preview}`)
 }
 console.log(
   `\n(index: ${data.indexed ?? 0} chunks over ${data.total ?? 0} blocks, embedder ${data.embedder ?? '?'}; sys_load a hit's id for the full content)`,
