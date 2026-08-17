@@ -6,6 +6,7 @@ import { FileBlobs } from "../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../adapters/storage/file-records.ts"
 import { OpenAiChat } from "../adapters/model/openai/chat.ts"
 import { OpenRouterChat } from "../adapters/model/openrouter/chat.ts"
+import { AnthropicChat } from "../adapters/model/anthropic/chat.ts"
 import { LogHub } from "../adapters/log/console-hub.ts"
 import { HostComputer } from "../adapters/computer/host.ts"
 import { FileBridge } from "../adapters/computer/file-bridge.ts"
@@ -72,7 +73,7 @@ import { startRecall } from "../indexer/serve.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_PROVIDER", "BERRY_LIVE_MODEL", "BERRY_LIVE_LANGUAGE", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_PROVIDER", "BERRY_LIVE_MODEL", "BERRY_LIVE_LANGUAGE", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -283,6 +284,10 @@ export const run = async (): Promise<void> => {
   if (openaiKey !== undefined) {
     adapters.set("openai", new OpenAiChat({ apiKey: openaiKey, ...(baseURL === undefined ? {} : { baseURL }), ...sheetOf("openai"), log: hub.channel("model.openai") }))
   }
+  const anthropicKey = process.env["ANTHROPIC_API_KEY"]
+  if (anthropicKey !== undefined && anthropicKey !== "") {
+    adapters.set("anthropic", new AnthropicChat({ apiKey: anthropicKey, ...sheetOf("anthropic"), log: hub.channel("model.anthropic") }))
+  }
   if (geminiKey !== undefined && geminiKey !== "") {
     adapters.set("gemini", new GeminiLive({ apiKey: geminiKey, ...sheetOf("gemini"), log: hub.channel("model.gemini") }))
   }
@@ -327,6 +332,14 @@ export const run = async (): Promise<void> => {
   // transport; the walls' numbers are the composition's patience,
   // wired into the layer that enforces them (§10.11).
   const models: Model = carrier(registry, { walls: { silenceMs: 60_000, progressMs: 180_000 }, log: hub.channel("model.carrier") })
+  // §10.22: the catalog warms AT BOOT, in the background — the
+  // picker's first open must never pay the catalog's first fetch (a
+  // cold /models once held the glass behind a ten-second knife).
+  // Concurrent askers share the one in-flight fetch by construction,
+  // so a glass asking mid-warm waits the remainder, never a second
+  // round trip; a failed warm degrades exactly as any failed catalog
+  // ask (logged, uncached, re-asked) and never delays the boot.
+  void models.list?.()
   // docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
   // beside the ONE stepper; a streaming model's turn is an ordinary
   // pass through the standing wire.

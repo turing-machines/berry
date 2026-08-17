@@ -523,3 +523,49 @@ test("§10.22 the curated catalog answers from the same one sheet — a listed r
     assert.deepEqual(entry.card, await adapter.card(entry.ref), "one table answers both roads")
   }
 })
+
+test("§10.22 one catalog fetch serves every concurrent asker — the boot's warm and a glass's first /models share the in-flight round trip, and a warmed catalog answers at once", async () => {
+  const { createServer } = await import("node:http")
+  const { setTimeout: delay } = await import("node:timers/promises")
+  const { OpenRouterChat } = await import("../../adapters/model/openrouter/chat.ts")
+  let hits = 0
+  const server = createServer((req, res) => {
+    hits += 1
+    void delay(40).then(() => {
+      if (req.url?.endsWith("/models") === true) {
+        res.setHeader("content-type", "application/json")
+        res.end(
+          JSON.stringify({
+            data: [{ id: "minimax/minimax-m3", context_length: 1000, architecture: { input_modalities: ["image"] }, supported_parameters: ["temperature"] }],
+          }),
+        )
+      } else {
+        res.statusCode = 404
+        res.end()
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = (server.address() as { port: number }).port
+  try {
+    const sheet = (await loadCatalogDir(CATALOG_DIR)).get("openrouter")
+    assert.ok(sheet !== undefined)
+    const adapter = new OpenRouterChat({ apiKey: "test", baseURL: `http://127.0.0.1:${port}`, sheet })
+    // The warm and two concurrent askers — one round trip for all three.
+    const [warmed, listed, card] = await Promise.all([adapter.list(), adapter.list(), adapter.card({ provider: "openrouter", model: "minimax/minimax-m3" })])
+    assert.equal(hits, 1, "concurrent askers share the one in-flight fetch — the warm pays the trip, the glass rides it")
+    assert.deepEqual(
+      listed.map((entry) => entry.ref.model),
+      ["minimax/minimax-m3"],
+      "the live catalog is the authority: curated ids it no longer lists are not offered",
+    )
+    assert.equal(card?.contextWindow, 1000)
+    assert.equal(card?.temperature, true)
+    assert.deepEqual(warmed, listed)
+    // A later ask answers from the warmed catalog — no second trip.
+    await adapter.list()
+    assert.equal(hits, 1, "a warmed catalog answers at once for the adapter's lifetime")
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})

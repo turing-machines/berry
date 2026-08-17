@@ -4,6 +4,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 
 import type { HeadEntry, StoreEntryView } from "../../packages/protocol/api"
 import type { LiveViewEntry, SurfaceName } from "./panes"
+import type { StoreTreeNode } from "./store-tree"
+import { storeTreeOf, treeHoldsBlock } from "./store-tree"
 import { color, font } from "../../packages/ui/theme"
 
 /**
@@ -80,6 +82,80 @@ const HeadRow = ({
   )
 }
 
+/** The STORE section's tree rows (store-tree.ts): a branching node
+ * (two or more children) folds; a single-child chain compresses into
+ * one full-path row — nothing a fold would hide. Groups start folded
+ * (which is the point of grouping); the eye's open set is the only
+ * state, and a folded group holding the SHOWING block wears the fill
+ * so a selection never goes invisible. */
+const StoreRows = ({
+  nodes,
+  depth,
+  opened,
+  onToggle,
+  activePaneId,
+  besideIds,
+  onOpenStoreBlock,
+}: {
+  nodes: readonly StoreTreeNode[]
+  depth: number
+  opened: ReadonlySet<string>
+  onToggle: (path: string) => void
+  activePaneId: string
+  besideIds: ReadonlySet<string>
+  onOpenStoreBlock: (block: string) => void
+}) => (
+  <>
+    {nodes.map((node) =>
+      node.kind === "leaf" ? (
+        <Pressable
+          key={`leaf:${node.entry.key}`}
+          accessibilityLabel={`store entry ${node.entry.key}`}
+          style={[styles.row, depth > 0 && { paddingLeft: 10 + depth * 14 }, activePaneId === `block:${node.entry.block}` && styles.rowSelected]}
+          onPress={() => onOpenStoreBlock(node.entry.block)}
+        >
+          <Ionicons name="cube-outline" size={13} color={besideIds.has(`block:${node.entry.block}`) ? color.accent : color.inkMuted} />
+          <Text style={styles.rowName} numberOfLines={1}>
+            {node.label}
+          </Text>
+          <Text style={styles.rowId} numberOfLines={1}>
+            {node.entry.block.slice("sha256:".length, "sha256:".length + 8)}
+          </Text>
+        </Pressable>
+      ) : (
+        <View key={`group:${node.path}`}>
+          <Pressable
+            accessibilityLabel={`${opened.has(node.path) ? "fold" : "unfold"} store group ${node.label}`}
+            style={[
+              styles.row,
+              depth > 0 && { paddingLeft: 10 + depth * 14 },
+              !opened.has(node.path) && activePaneId.startsWith("block:") && treeHoldsBlock(node, activePaneId.slice("block:".length)) && styles.rowSelected,
+            ]}
+            onPress={() => onToggle(node.path)}
+          >
+            <Ionicons name={opened.has(node.path) ? "chevron-down" : "chevron-forward"} size={11} color={color.inkMuted} />
+            <Text style={styles.rowName} numberOfLines={1}>
+              {node.label}
+            </Text>
+            <Text style={styles.rowNote}>{node.count}</Text>
+          </Pressable>
+          {opened.has(node.path) && (
+            <StoreRows
+              nodes={node.children}
+              depth={depth + 1}
+              opened={opened}
+              onToggle={onToggle}
+              activePaneId={activePaneId}
+              besideIds={besideIds}
+              onOpenStoreBlock={onOpenStoreBlock}
+            />
+          )}
+        </View>
+      ),
+    )}
+  </>
+)
+
 /** The fill marks what is SHOWING (the active pane) — one row at most;
  * a name merely standing open in the dock keeps only the accent icon,
  * so two open surfaces can never both read as selected. */
@@ -148,6 +224,15 @@ export const Navigator = ({
   // graph) is the audit road, and every closed line stays readable
   // there.
   const open = heads?.filter((entry) => entry.status === "open")
+  // The eye's open store groups — ephemeral, never machine state.
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
+  const toggleGroup = (path: string): void =>
+    setOpenGroups((prior) => {
+      const next = new Set(prior)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
   return (
   <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
     <Section title={NAV_SECTION_HEADS} folded={folded.includes(NAV_SECTION_HEADS)} onToggle={() => onToggleFolded(NAV_SECTION_HEADS)}>
@@ -215,22 +300,15 @@ export const Navigator = ({
       {(stores.get(center) ?? []).length === 0 ? (
         <Text style={styles.hint}>Nothing standing yet</Text>
       ) : (
-        (stores.get(center) ?? []).map((entry) => (
-          <Pressable
-            key={entry.key}
-            accessibilityLabel={`store entry ${entry.key}`}
-            style={[styles.row, activePaneId === `block:${entry.block}` && styles.rowSelected]}
-            onPress={() => onOpenStoreBlock(entry.block)}
-          >
-            <Ionicons name="cube-outline" size={13} color={besideIds.has(`block:${entry.block}`) ? color.accent : color.inkMuted} />
-            <Text style={styles.rowName} numberOfLines={1}>
-              {entry.key}
-            </Text>
-            <Text style={styles.rowId} numberOfLines={1}>
-              {entry.block.slice("sha256:".length, "sha256:".length + 8)}
-            </Text>
-          </Pressable>
-        ))
+        <StoreRows
+          nodes={storeTreeOf(stores.get(center) ?? [])}
+          depth={0}
+          opened={openGroups}
+          onToggle={toggleGroup}
+          activePaneId={activePaneId}
+          besideIds={besideIds}
+          onOpenStoreBlock={onOpenStoreBlock}
+        />
       )}
     </Section>
   </ScrollView>

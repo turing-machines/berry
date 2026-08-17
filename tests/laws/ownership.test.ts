@@ -107,6 +107,9 @@ test("§20 the mutable-state owners are exactly the named list — a new statefu
       "adapters/computer/host.ts#HostProcess",
       "adapters/computer/line-bridge.ts#LineBridge",
       "adapters/meter/token-meter.ts#TokenMeter",
+      // §10.17: the Messages-dialect stream fold — one pass's
+      // accumulation, born and dying with its generate call.
+      "adapters/model/anthropic/chat.ts#AnthropicFold",
       // docs/LIVE.md: the live dialect's push queue — a framing buffer
       // between vendor callbacks and the pass/byte iterables.
       "adapters/model/gemini/live.ts#Queue",
