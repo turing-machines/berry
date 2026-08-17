@@ -3,10 +3,10 @@ import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { asFault, fault, isFault, jsonOf } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
-import { readBlockId, utf8Strict } from "../core/codec.ts"
+import { readDigestText, utf8Strict } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, Block as BlockClass, machineProvenance, MESSAGE_TYPE, modelProvenance, passProvenance } from "../core/block.ts"
-import type { HeadName } from "../core/names.ts"
+import type { HeadName, ToolName } from "../core/names.ts"
 import { toolNameFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
@@ -272,8 +272,9 @@ export class Step {
     // modality — the verdict is the pass's shape, never the model's
     // kind: a live vendor that said everything before its call owes
     // no generation for the toolResponse.
-    const silentRest = pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0 && prefix.length === 0
-    if (pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0 && !silentRest) {
+    const emptyPass = pass.text.length === 0 && pass.calls.length === 0 && pass.media.length === 0
+    const silentRest = emptyPass && prefix.length === 0
+    if (emptyPass && !silentRest) {
       return { kind: "empty", fault: { code: "model_empty_pass", detail: { head: headName } } }
     }
 
@@ -356,9 +357,9 @@ export class Step {
       const value = isJsonObject(decoded.input) ? decoded.input["value"] : undefined
       if (typeof value !== "string") continue
       const spelled = value.trim()
-      const digest = readBlockId(spelled.startsWith(GRAPH_POINTER_PREFIX) ? spelled.slice(GRAPH_POINTER_PREFIX.length) : spelled)
+      const digest = readDigestText(spelled.startsWith(GRAPH_POINTER_PREFIX) ? spelled.slice(GRAPH_POINTER_PREFIX.length) : spelled)
       if (digest === undefined) continue
-      const linked = view.block(digest)
+      const linked = view.block(digest.text as BlockId)
       if (linked === undefined || linked.type !== BLOB_TYPE) continue
       try {
         const record = decodeBlobRecord(linked.payload)
@@ -369,48 +370,15 @@ export class Step {
       }
     }
     const preparedCalls: { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> }[] = []
+    const facts = {
+      ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
+      ...(this.parts.signers === undefined ? {} : { signers: this.parts.signers }),
+      ...(storeBlobTexts.size === 0 ? {} : { blobText: (blob: string) => storeBlobTexts.get(blob) }),
+    }
     const admitOne = (decoded: (typeof bounded)[number], at: number): { toolText: string; input: JsonValue; admitted: ReturnType<typeof admitSystoolCall> } => {
-      const facts = {
-        ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
-        ...(this.parts.signers === undefined ? {} : { signers: this.parts.signers }),
-        ...(storeBlobTexts.size === 0 ? {} : { blobText: (blob: string) => storeBlobTexts.get(blob) }),
-      }
+      let tool: ToolName
       try {
-        const tool = toolNameFrom(decoded.tool)
-        if (this.parts.table.contract(tool) !== undefined) {
-          // §14.3: a dialed-off instruction DOES NOT EXIST for
-          // this head — dispatch honors the projection the model saw.
-          // A hidden systool that still executed on a hallucinated
-          // name made the dial a prompt filter instead of a right.
-          if (hiddenSystools.has(tool as string)) {
-            return {
-              toolText: tool,
-              input: decoded.input,
-              admitted: {
-                targets: null,
-                fault: { code: "tool_ungranted", detail: { tool, hint: "this head's table dials the instruction off (tools/<name> = false); hand the work to the caller's wider line instead (sys_send)" } },
-              },
-            }
-          }
-          return { toolText: tool, input: decoded.input, admitted: admitSystoolCall(view, tool, decoded.input, facts, at) }
-        }
-        const declared = userTools.get(tool)
-        if (declared === undefined) {
-          return { toolText: tool, input: decoded.input, admitted: { targets: null, fault: { code: "tool_ungranted", detail: { tool } } } }
-        }
-        // §14.4: the declared schema answers a defective input pointedly
-        // before any engine runs — the machine already holds the descriptor.
-        // §17 Priors 2 first: a lone value in a declared-array position
-        // reads as the one-element list, and the healed form is what the
-        // record stores and the engine receives.
-        const schema = isJsonObject(declared.descriptor) ? (declared.descriptor["input"] as JsonValue) ?? null : null
-        const input = readDeclaredInput(decoded.input, schema)
-        const hint = pointedInputFault(tool, input, schema)
-        return {
-          toolText: tool,
-          input,
-          admitted: hint !== undefined ? { targets: null, fault: hint } : admitUserCall(view, declared.block, at),
-        }
+        tool = toolNameFrom(decoded.tool)
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
         // capped, never interpreted; the fault teaches the hint.
@@ -429,6 +397,40 @@ export class Step {
           },
         }
       }
+      if (this.parts.table.contract(tool) !== undefined) {
+        // §14.3: a dialed-off instruction DOES NOT EXIST for
+        // this head — dispatch honors the projection the model saw.
+        // A hidden systool that still executed on a hallucinated
+        // name made the dial a prompt filter instead of a right.
+        if (hiddenSystools.has(tool as string)) {
+          return {
+            toolText: tool,
+            input: decoded.input,
+            admitted: {
+              targets: null,
+              fault: { code: "tool_ungranted", detail: { tool, hint: "this head's table dials the instruction off (tools/<name> = false); hand the work to the caller's wider line instead (sys_send)" } },
+            },
+          }
+        }
+        return { toolText: tool, input: decoded.input, admitted: admitSystoolCall(view, tool, decoded.input, facts, at) }
+      }
+      const declared = userTools.get(tool)
+      if (declared === undefined) {
+        return { toolText: tool, input: decoded.input, admitted: { targets: null, fault: { code: "tool_ungranted", detail: { tool } } } }
+      }
+      // §14.4: the declared schema answers a defective input pointedly
+      // before any engine runs — the machine already holds the descriptor.
+      // §17 Priors 2 first: a lone value in a declared-array position
+      // reads as the one-element list, and the healed form is what the
+      // record stores and the engine receives.
+      const schema = isJsonObject(declared.descriptor) ? (declared.descriptor["input"] as JsonValue) ?? null : null
+      const input = readDeclaredInput(decoded.input, schema)
+      const hint = pointedInputFault(tool, input, schema)
+      return {
+        toolText: tool,
+        input,
+        admitted: hint !== undefined ? { targets: null, fault: hint } : admitUserCall(view, declared.block, at),
+      }
     }
     for (const [at, decoded] of bounded.entries()) {
       const entry = admitOne(decoded, at)
@@ -441,7 +443,6 @@ export class Step {
         const entry = preparedCalls[at]
         if (entry === undefined || entry.admitted.targets !== null) continue
         if (entry.admitted.fault.code !== KEY_UNKNOWN) continue
-        view.discardAdmission(at)
         const again = admitOne(decoded, at)
         if (again.admitted.targets === null) view.discardAdmission(at)
         else progress = true
@@ -486,7 +487,7 @@ export class Step {
 
     const firstDropped = droppedCalls[0]
     if (firstDropped !== undefined) {
-      const overflowFault: JsonValue = {
+      const overflowFault: Fault = {
         code: "pass_output_overflow",
         detail: {
           limit: limit ?? 0,
@@ -500,11 +501,11 @@ export class Step {
         tool: overflowTool,
         input: firstDropped.input,
         targets: null,
-        fault: overflowFault,
+        fault: jsonOf(overflowFault),
       }
       const block = BlockClass.create({ type: MESSAGE_TYPE, payload, provenance: machineProvenance("overflow"), parents: [chainTip] })
       view.addBlock(block)
-      calls.push({ block, admitted: { targets: null, fault: overflowFault as unknown as Fault }, tool: overflowTool })
+      calls.push({ block, admitted: { targets: null, fault: overflowFault }, tool: overflowTool })
       chainTip = block.id
     }
     } catch (error) {
@@ -723,13 +724,16 @@ export class Step {
             tool: entry.tool,
             status: settledResult.role === "tool_result" ? settledResult.status : "",
           })
-          // §8.4: compaction is the checkpoint's moment — the boundary
-          // just moved, so the machine lays the whole fold beside it.
+          // §8.4: compaction is the checkpoint's moment — THIS head's
+          // boundary just moved, so the machine lays the whole fold
+          // beside it. Only the call's OWN result decides: a callee's
+          // branch-setup boundary pair rides sys_run's extraBlocks and
+          // is the CHILD's boundary — scanning the whole commit once
+          // laid a spurious caller checkpoint after every sys_run.
           // Cache, not law: a refused lay skips silently and the next
           // reader only walks farther; it never fails the pass.
           const compacted =
-            !dispatched.closeSelf &&
-            settlement.commit.blocks.some((one) => readSettledStore(one, (id) => view.block(id))?.key === WINDOW_AFTER_KEY)
+            !dispatched.closeSelf && readSettledStore(settlement.result, (id) => view.block(id))?.key === WINDOW_AFTER_KEY
           if (compacted) {
             const laid = mapCheckpointBlocks((id) => view.block(id), execTip)
             try {
@@ -774,14 +778,16 @@ export class Step {
       const fixed: DispatchedCall = { ...settled, recompose: async () => fixed }
       return fixed
     }
-    if (admitted.targets === null) {
-      return still({
-        payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(admitted.fault) },
+    // The inert refusal every authority and admission failure reduces
+    // to — fixed under recomposition, no side changes (§14.6/§14.9).
+    const refuse = (failure: Fault): DispatchedCall =>
+      still({
+        payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(failure) },
         extraBlocks: [],
         otherHeads: [],
         closeSelf: false,
       })
-    }
+    if (admitted.targets === null) return refuse(admitted.fault)
     const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
     const userImplementation = message.targets["implementation"]
     if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
@@ -792,23 +798,13 @@ export class Step {
       } catch (error) {
         // §13.2: a broken fence faults as the call's own teaching — never
         // guessed into a route, never a crash out of dispatch.
-        return still({
-          payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_implementation_invalid")) },
-          extraBlocks: [],
-          otherHeads: [],
-          closeSelf: false,
-        })
+        return refuse(asFault(error, "tool_implementation_invalid"))
       }
       if (route === "computer") {
         // §14.4: dispatch consumes the pin and rechecks authority.
         const manager = this.parts.manager
         if (manager === undefined) {
-          return still({
-            payload: { role: "tool_result", call: call.id, status: "fault", fault: { code: TOOL_ROUTE_UNGRANTED, detail: { route: "computer" } } },
-            extraBlocks: [],
-            otherHeads: [],
-            closeSelf: false,
-          })
+          return refuse({ code: TOOL_ROUTE_UNGRANTED, detail: { route: "computer" } })
         }
         const outcome = await runComputerTool({
           manager,
@@ -921,12 +917,7 @@ export class Step {
     const handler = this.parts.handlers[message.tool as string]
     if (handler === undefined) {
       // §14.4: dispatch rechecks authority.
-      return still({
-        payload: { role: "tool_result", call: call.id, status: "fault", fault: { code: "tool_ungranted", detail: { tool: message.tool } } },
-        extraBlocks: [],
-        otherHeads: [],
-        closeSelf: false,
-      })
+      return refuse({ code: "tool_ungranted", detail: { tool: message.tool } })
     }
     try {
       const outcome = await handler({
@@ -956,12 +947,7 @@ export class Step {
       }
       return { ...settled, recompose: () => this.dispatchCall(ctx) }
     } catch (error) {
-      return still({
-        payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_failed")) },
-        extraBlocks: [],
-        otherHeads: [],
-        closeSelf: false,
-      })
+      return refuse(asFault(error, "tool_failed"))
     }
   }
 

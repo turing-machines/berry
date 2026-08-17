@@ -758,6 +758,27 @@ test("§8.3 one output is a SET: a load emitted before the store that mints its 
   assert.deepEqual(results.map((r) => r.status), ["ok", "ok"], "emission order carried a protocol the set admission was built to erase")
 })
 
+test("§8.3/§14.13 one pointer vocabulary in the set: a graph:<key> emitted before the store that mints the key resolves through the whole batch", async () => {
+  // The class: the explicit pointer spelling once recoded key_unknown
+  // into a pointer-only fault, so graph:<key> waited on nothing while
+  // the bare key resolved — emission order carried a protocol for one
+  // spelling of the same address.
+  const { step, enqueueUser, trajectory } = await rig([
+    text("sending the note"),
+    call(0, "sys_send", { to: "main", value: "graph:notes/echo" }), // emitted BEFORE the store that mints the key
+    call(1, "sys_store", { key: "notes/echo", value: "the echo text" }),
+    end,
+  ])
+  await enqueueUser("go")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const results = chain.flatMap((b) => {
+    const m = decodeMessage(b.payload)
+    return m.role === "tool_result" ? [m] : []
+  })
+  assert.deepEqual(results.map((r) => r.status), ["ok", "ok"], "the explicit pointer must resolve exactly as the bare key does")
+})
+
 test("§8.3 a key only a faulted call would mint never resolves — the dependent keeps its truthful refusal", async () => {
   const { step, enqueueUser, trajectory } = await rig([
     text("content"),
@@ -1114,6 +1135,25 @@ test("§9.1 compaction in one output: notes/memory takes the literal, window/aft
   assert.equal(op, CHECKPOINT_OP, "the compaction pass ends at the machine's own checkpoint pair")
   assert.equal(store.get(MAP_CHECKPOINT_KEY), undefined, "the cache never enters the view")
   assert.deepEqual(new Map(store), new Map(refoldMap((id) => at.block(id), tip)), "fold through the checkpoint equals the whole-chain refold")
+})
+
+test("§8.4 the checkpoint follows the OWN boundary: a sys_run's branch-setup boundary lays nothing on the caller's chain", async () => {
+  // The class: the compaction trigger once scanned every block of the
+  // settlement commit, and the CHILD's window/after pair riding
+  // sys_run's extraBlocks laid a spurious caller checkpoint after
+  // every spawn — the caller's own boundary never moved.
+  const { records, step, state, enqueueUser } = await rig([
+    text("spawning"),
+    call(0, "sys_run", { context: ["You are a worker."], input: "do it", name: "worker" }),
+    end,
+  ])
+  await enqueueUser("spawn")
+  assert.equal((await step.run(main)).kind, "settled")
+  const at = await records.snapshot()
+  const tipBlock = at.block((await state()).tip)
+  assert.ok(tipBlock !== undefined)
+  const op = isJsonObject(tipBlock.provenance.data) ? tipBlock.provenance.data["op"] : undefined
+  assert.notEqual(op, CHECKPOINT_OP, "the caller's boundary never moved — no checkpoint may lie on its chain")
 })
 
 test("§8.2 a key stored one pass loads the next: the standing map lives inside the StepView", async () => {

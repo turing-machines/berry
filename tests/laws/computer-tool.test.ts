@@ -655,13 +655,14 @@ test("§14.13 a dangling graph: pointer faults the call before any process spawn
   assert.ok(message.role === "tool_result" && message.status === "fault")
   assert.equal(r.computer.launches.length, 0) // no process ever spawned
 
-  // a key-shaped pointer that is not standing faults with its own lesson
+  // a key-shaped pointer that is not standing faults with its own lesson,
+  // wearing the key_unknown identity the §8.3 set round retries
   const keyed = await rig({ passes: [[call(0, "run", { word: "graph:keys/nothing" }), end]] })
   await keyed.enqueueUser("use run")
   await keyed.step.run(main)
   const { message: keyedMessage } = await keyed.lastResult()
   assert.ok(keyedMessage.role === "tool_result" && keyedMessage.status === "fault")
-  assert.equal(keyedMessage.fault.code, "graph_pointer_unknown")
+  assert.equal(keyedMessage.fault.code, "key_unknown")
 })
 
 test("§14.13 binary bytes cannot ride a JSON string — the fault names the bytes road, never mints mojibake", async () => {

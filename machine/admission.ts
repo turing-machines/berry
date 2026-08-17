@@ -224,8 +224,10 @@ export { GRAPH_POINTER_PREFIX }
  * names; `undefined` means the string is not a pointer and stays
  * literal content. Because the prefix declares intent, dangling never
  * degrades to literal: an unknown id faults through the view, and a
- * key-shaped address that is not standing faults here — a silent
- * fallback would reintroduce graph-state-dependent semantics. A live
+ * key-shaped address that is not standing faults AS `key_unknown` —
+ * the class identity the §8.3 set round retries, so a same-output
+ * store can still resolve it; a silent fallback would reintroduce
+ * graph-state-dependent semantics. A live
  * model named an image's canonical descriptor id as write_file content
  * and the workspace received 71 bytes of text: the machine's address
  * vocabulary used to die at exactly this seam. */
@@ -267,12 +269,17 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
     return view.resolveKey(key)
   } catch (error) {
     if (isFault(error) && error.fault.code === KEY_UNKNOWN) {
+      // §8.3: the refusal KEEPS the key_unknown identity — it is the one
+      // code the set round retries, so a graph:<key> naming a key another
+      // call of this output stores resolves exactly as the bare form does
+      // (§14.13: one pointer vocabulary; the recode to a pointer-only
+      // fault once made emission order carry a protocol here).
       // §17 Priors 3: the hint follows the observed shape — a live model
       // wrote `graph:bin/pw-mcp-daemon.sh`, a workspace path, and the generic
       // hint never said that the write which made the file had already
       // pinned its block in the result's `files` field.
       const pathShaped = /[/.]/.test(rest)
-      throw fault("graph_pointer_unknown", {
+      throw fault(KEY_UNKNOWN, {
         pointer: text,
         hint: `graph:<address> claims insertion — name a committed sha256:… id or a STANDING key; for the literal text, drop the graph: prefix${pathShaped ? ". A workspace PATH is never a graph address: the write that made the file pinned its block in the result's files field — name that sha256:… id" : ""}`,
       })

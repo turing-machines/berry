@@ -85,14 +85,17 @@ test("§8.2/§14.13 one pointer vocabulary: graph:<address> in a value LINKS the
   admitted(admitSystoolCall(view, sys("sys_store"), { key: "notes/prompt", value: root.id }))
   const byKey = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:notes/prompt" }))
   assert.deepEqual(byKey.targets, { block: root.id })
-  // explicit intent never degrades: a not-standing key behind graph: faults, never a literal
+  // explicit intent never degrades: a not-standing key behind graph:
+  // faults, never a literal — and it KEEPS the key_unknown identity,
+  // the one code the §8.3 set round retries (§14.13: one pointer
+  // vocabulary, so the explicit spelling waits exactly as the bare one)
   const dangling = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:notes/never-stored" }))
-  assert.equal(dangling.fault.code, "graph_pointer_unknown")
+  assert.equal(dangling.fault.code, "key_unknown")
   // §17 Priors 3: a path-shaped address teaches the files-field road — a
   // live model wrote graph:bin/pw-mcp-daemon.sh and the generic hint
   // never said the write had already pinned that path's block
   const pathShaped = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:bin/pw-mcp-daemon.sh" }))
-  assert.equal(pathShaped.fault.code, "graph_pointer_unknown")
+  assert.equal(pathShaped.fault.code, "key_unknown")
   assert.ok(String((pathShaped.fault.detail as { hint: string }).hint).includes("files field"), "the path hint names the pinned road")
   // a graph:-prefixed string that is no address shape stays a literal
   const prose = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph: not an address" }))
