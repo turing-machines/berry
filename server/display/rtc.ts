@@ -5,6 +5,10 @@ import { isJsonObject } from "../../core/json.ts"
 import type { Log } from "../../ports/log.ts"
 import { SILENT } from "../../ports/log.ts"
 import type { StreamSession } from "../../machine/display/stream.ts"
+import { unframeOf } from "../../machine/display/stream.ts"
+// The control vocabulary is the wire's ONE statement (StreamControlFrame)
+// — this bridge and the glass client read the same spellings.
+import { DEFAULT_STUN_URL, STREAM_SIGNAL_ANSWER, STREAM_SIGNAL_ICE, STREAM_SIGNAL_OFFER } from "../wire.ts"
 import { Pacer } from "./pace.ts"
 import { resamplePcm16 } from "./resample.ts"
 
@@ -62,8 +66,11 @@ type Werift = {
 const W = werift as unknown as Werift
 
 const PEER_RATE = 48000 // WebRTC-native, both directions at this seam
-const FRAME = 960 // 20 ms @ 48 kHz mono — the Opus frame
 const FRAME_MS = 20
+// The Opus frame DERIVES from the pace and the rate — a FRAME_MS
+// change must move the encode size with it, or Opus frames desync
+// from pacer frames.
+const FRAME = (PEER_RATE * FRAME_MS) / 1000
 const PAYLOAD_TYPE = 111
 
 export type RtcBridgeParts = Readonly<{
@@ -94,7 +101,13 @@ export type RtcBridge = Readonly<{
 const DRAIN_WALL_MS = 10_000
 const LINGER_MS = 250
 
-let ssrcMint = 1000
+/** The outbound track's RTP source id. One bridge is one RTP session
+ * (its own peer connection), so a constant serves every bridge and
+ * RFC 3550 uniqueness holds within each session by construction — the
+ * module-level mint that once stood here was shared mutable state
+ * outside every §20 owner, invisible to the ownership witness, bought
+ * for a cross-session uniqueness no law required. */
+const OUTBOUND_SSRC = 1001
 
 /** One peer bridging one door session. The door stays the SSOT: this
  * transport only carries its items — [len][item][bytes] frames unpack
@@ -104,7 +117,7 @@ export const rtcBridge = (session: StreamSession, parts: RtcBridgeParts): RtcBri
   const log = parts.log ?? SILENT
   const codec = new OpusScript(PEER_RATE, 1, 2049) as unknown as Codec // 2049 = OPUS_APPLICATION_AUDIO, mono
   const pacer = new Pacer({ rate: PEER_RATE, frameMs: FRAME_MS })
-  const ssrc = (ssrcMint += 1)
+  const ssrc = OUTBOUND_SSRC
   let closed = false // intake stopped — the accepted tail still drains
   let dead = false // the peer is down; nothing moves again
   let dying: Promise<void> | undefined
@@ -116,8 +129,8 @@ export const rtcBridge = (session: StreamSession, parts: RtcBridgeParts): RtcBri
   let outputRate = PEER_RATE
 
   const signalOut = (method: string, params?: JsonValue): void => parts.send({ type: "signal", method, ...(params === undefined ? {} : { params }) })
-  const pc = new W.RTCPeerConnection({ iceServers: [...(parts.iceServers ?? [{ urls: "stun:stun.l.google.com:19302" }])] })
-  pc.onIceCandidate.subscribe((c) => signalOut("ice", { candidate: { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex } }))
+  const pc = new W.RTCPeerConnection({ iceServers: [...(parts.iceServers ?? [{ urls: DEFAULT_STUN_URL }])] })
+  pc.onIceCandidate.subscribe((c) => signalOut(STREAM_SIGNAL_ICE, { candidate: { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex } }))
   pc.iceConnectionStateChange.subscribe((s) => {
     if (s === "connected" || s === "completed") {
       signalOut("connected")
@@ -200,13 +213,13 @@ export const rtcBridge = (session: StreamSession, parts: RtcBridgeParts): RtcBri
   return {
     signal: (method, params) => {
       if (dead) return // a dying door still signals — ICE may finish carrying the tail
-      if (method === "offer" && isJsonObject(params) && typeof params["sdp"] === "string") {
+      if (method === STREAM_SIGNAL_OFFER && isJsonObject(params) && typeof params["sdp"] === "string") {
         void acceptOffer(params["sdp"])
-          .then((answer) => signalOut("answer", { sdp: answer }))
+          .then((answer) => signalOut(STREAM_SIGNAL_ANSWER, { sdp: answer }))
           .catch((error) => log.warn("rtc offer refused", { error: String(error) }))
         return
       }
-      if (method === "ice" && isJsonObject(params)) {
+      if (method === STREAM_SIGNAL_ICE && isJsonObject(params)) {
         void pc.addIceCandidate(params["candidate"]).catch(() => undefined) // a stale/duplicate candidate
         return
       }
@@ -215,11 +228,10 @@ export const rtcBridge = (session: StreamSession, parts: RtcBridgeParts): RtcBri
     sink: {
       chunk: (framed) => {
         if (closed) return // a dying door accepts nothing new
-        // The door's frame: [1 byte item length][item utf8][PCM16 at
-        // the owner's output rate] — unpacked here, paced onto RTP.
-        const n = framed[0] ?? 0
-        const item = new TextDecoder().decode(framed.subarray(1, 1 + n))
-        const pcm = framed.subarray(1 + n)
+        // The door's frame decodes through the ONE codec beside its
+        // encoder (machine/display/stream.ts) — a hand-decode here was
+        // one spelling change away from silent desync.
+        const { item, bytes: pcm } = unframeOf(framed)
         pacer.push(item, resamplePcm16(pcm, outputRate, PEER_RATE), Date.now())
         start()
       },

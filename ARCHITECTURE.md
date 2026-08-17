@@ -162,8 +162,13 @@ type ProcessRecord =
   | Readonly<{ process: ProcessId; event: "lost" }>
   | Readonly<{ process: ProcessId; event: "suspended" }>
   | Readonly<{ process: ProcessId; event: "revived"
-               program: BlockId; args: readonly string[] }>
+               program: BlockId; args: readonly string[]
+               view?: SpawnViewAsk }>
 ```
+
+(`view` is the recorded display offer §12.8's revival re-provisions —
+the one decoder answers the spawn handler and the revival chain
+alike.)
 
 1. Initial BlockTypes: `message`, `blob`, `process`. The set is open;
    unknown types are transportable and inert.
@@ -226,7 +231,10 @@ type ProcessRecord =
    revived process record's `program` (§11.13) — is a direct parent
    unless that ID is already present. Every pin's reachability
    guarantee is LOCAL — exposure or a §5.7 gate rule — never an
-   ancestry accident a recomposition could sever.
+   ancestry accident a recomposition could sever. An admission
+   refusal NAMES the block it refused — the fault carries the id,
+   because a whole-commit refusal over many blocks otherwise hides
+   its culprit.
 8. A merge is a Head advance whose block carries another trajectory's
    tip as an additional parent; that tip commits to its whole fragment
    through its own parents, and the other head is unchanged. Content
@@ -268,6 +276,7 @@ interface RecordSnapshot {
 }
 
 interface RecordStore {
+  readonly line: string   // §5.13: the store's LIFE, minted at birth
   snapshot(): Promise<RecordSnapshot>
   commit(change: RecordCommit): Promise<void>
 }
@@ -462,7 +471,12 @@ type HeadState = Readonly<{
    link: clearing it is unlink; a note naming no spawner — a peer holds
    none, a callee's §14.11 law note deliberately omits the field —
    delivers nothing, because a callee returns by the §14.11 merge
-   and never twice. There is no parent field and no exit value: the
+   and never twice. THE FORK OF THE CLOSURE: a daemon head — its note
+   declaring the serving lifecycle (§13.3) — is awaited by NOBODY;
+   its close is a fact of the record, never a delivery, and no pass
+   is spent on the spawner to acknowledge a hang-up: the record
+   already states the close, and a caller that hung up must not be
+   woken to hear it. There is no parent field and no exit value: the
    link is standing data, the return value is the trajectory's own
    last block.
 8. Every Head is a Model cursor. Computer execution never creates or
@@ -481,13 +495,20 @@ send(to: HeadName, block: BlockId)
 interrupt(head: HeadName, cause?: BlockId)
 ```
 
-1. `send` resolves its target once, enqueues the BlockId on the target
-   and never copies the block. Two sends are two entries. A closed
+1. `send` resolves its target once, enqueues one BlockId on the target
+   and never copies the sent content. Two sends are two entries. The
+   enqueued block may itself be machinery: `sys_send` enqueues its §7.5
+   envelope, which — like the §7.3 delivery wrap — is never mistaken
+   for the head's own word. A closed
    target faults — input is never silently dropped; exhaustion is a
    storage fault, not a hidden capacity policy.
 2. `enqueue(head, block)` is the Head mutation. `sys_send` is its
    Model-facing entry; external adapters enqueue through Machine ingress
-   and synthesize no call.
+   and synthesize no call for a send. The other door gestures — run,
+   model, close (§10.D2) — are deterministic machinery and leave their
+   own machine-authored call/result footprint pairs, the same shape the
+   model's gesture leaves, so the record reads one vocabulary whoever
+   performed the act.
 3. Delivery: at the next settlement the captured queue prefix becomes
    chained first-parent `user` blocks in queue order, each holding one
    `block` part naming the transferred block and attaching it as an
@@ -507,10 +528,30 @@ interrupt(head: HeadName, cause?: BlockId)
    truth: the record door carries it as blocks, so no client invents
    a pending mirror.
 5. A successful `sys_send` commits its source result and the target
-   enqueue atomically. An idle target becomes runnable; a busy one
-   includes the message next Step. The contract is ordered asynchronous
-   delivery, not real-time scheduling. Channels, topics, request/reply,
-   routing and actors are compositions of Heads, blocks and `send`.
+   enqueue atomically. THE SENDER RIDES THE DELIVERY: what enqueues is
+   a machine-minted envelope — one `block` part naming the sent
+   message, with the sending head in machine provenance
+   (`op: "send"`, `from`), the fact of the ACT no payload can forge
+   (§12.6's provenance discipline at the send seat). Projection
+   renders the envelope transparently — the inner message at full
+   depth; without the sender's mark a receiver answered a phoned-in
+   request into its own chat and the caller on the line never heard
+   back. WHO SPEAKS IS PART OF THE WORDS: words are the speaker's
+   own — no head asks another what to say; a foreign head's delivery
+   wears its source and the head's own words stay bare. THE ASKED
+   ANSWER RETURNS: `reply` on the envelope is the sender's DECLARED
+   intent — the one party who knows whether an answer is awaited says
+   so at the call, and `reply: true` opens exactly ONE return slot:
+   the receiver answers with its own `sys_send`, or — should it come
+   to rest in words without one — the machine delivers its resting
+   words back for it, as a machine-composed `sys_send` call/result
+   pair riding the settlement commit (§16.1's commit is amended by
+   exactly this pair). A machine relay never awaits a reply, so
+   answer loops are unrepresentable. An idle target
+   becomes runnable; a busy one includes the message next Step. The
+   contract is ordered asynchronous delivery, not real-time
+   scheduling. Channels, topics, request/reply, routing and actors are
+   compositions of Heads, blocks and `send`.
 6. Accepted input is answered input: a failed Step with a debt owed
    climbs the failure ladder (§10.13), so no accepted input is ever
    silently abandoned while the machine reports itself idle.
@@ -657,14 +698,21 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    Window boundary — its value must LINK: a literal cannot be a
    position on a trajectory, refused at the write), `model/config`
    (the config block, read by the same reader the write door refused
-   with, so model and parameters change atomically). Every other key
+   with, so model and parameters change atomically), `table/held`
+   (the head's HELD TABLE — a standing JSON array of tool names this
+   head's table holds EXACTLY, §14.3's scalable attenuation form;
+   absent, the granted-minus-hidden default stands whole). Every
+   other key
    is FREE storage — first-class, whatever its suffix: listed with its
    nature and block id in the STORE region of the composed context
    (§10.9), read back with `sys_load`. The head's own memory index is
    invisible state, and invisible state is stated where the model
    looks — a model must never burn calls re-discovering what it
    already holds. System keys admit charitable readings (§17 Priors);
-   free keys never reinterpret.
+   free keys never reinterpret. The class list is taught where the
+   model looks (the `sys_store` contract) and that teaching DERIVES
+   from the one classifier — a hand-restated list once taught four
+   classes while the machine recognized five.
 2. Prefix projection accepts addressed `system`, `user` or `assistant`
    messages — ordered parts as `system` entries — and a blob whose bytes
    decode as UTF-8 text as one `system` entry; any other blob faults;
@@ -746,6 +794,8 @@ type ModelEvent =
   | Readonly<{ kind: "call"; index: number; tool: string
                inputDelta: string; tokens: number }>
   | Readonly<{ kind: "media"; mediaType: string; bytes: Bytes }>
+  | Readonly<{ kind: "retry"; attempt: number; delayMs: number
+               fault: Fault }>
   | Readonly<{ kind: "end"; carry: JsonValue | null
                usage: ModelUsage | null }>
 
@@ -772,10 +822,15 @@ are not one shared execution abstraction.
 1. The port streams because text, audio, tool fragments and media share
    no one response shape, and `ModelEvent` is the whole alphabet: text
    deltas, cumulative reasoning and call-input token counts, call
-   fragments correlated by index, complete media units, and one terminal
+   fragments correlated by index, complete media units, the carrier's
+   in-stream `retry` statement (§10.11 — each rung stated before its
+   sleep, so head attribution rides the one observe channel), and one
+   terminal
    `end` bearing the continuation carry (§10.15) and the provider-stated
    usage, either possibly null. Faults are thrown, never
-   events. MMI folds the ordered provider-neutral events; Machine
+   events — the `retry` event CARRIES a fault the carrier already
+   absorbed, as data naming the rung's cause; it never throws one.
+   MMI folds the ordered provider-neutral events; Machine
    persists transient bytes blob-first (§5.9); no Model adapter writes a
    store.
 2. Stored parts carry pins only. MMI projects a referenced message
@@ -813,12 +868,14 @@ are not one shared execution abstraction.
    no storage dependency. Prefix entries arrive already projected as
    `system`; Window messages keep their canonical roles.
 5. Media support is a provider capability the adapter itself declares,
-   per model: `modalities(ref)` answers the selected model's input
+   per model: the card's `modalities` fields (§10.22 — the ONE
+   per-model record; a second method or flag restating it is the very
+   thing §10.22 outlaws) answer the selected model's input
    modalities as media-type patterns ("image/*", "application/pdf") —
    the adapter's own zoo knowledge, a family table or the provider's
    catalog, already narrowed to what its wire can carry end-to-end —
    so the answer follows the ModelRef by construction and switching
-   `model/config` switches modalities with it; an absent method, an
+   `model/config` switches modalities with it; an absent card, an
    unknown model or an unreachable catalog reads text-only. Machine
    materializes only matching bytes, only in the §10.3 regions, under
    a composition-fixed size budget whose skip is stated as a context
@@ -971,22 +1028,59 @@ are not one shared execution abstraction.
 11. Two walls, two owners. The configured deadline measures silence —
     every arriving chunk refreshes it, so length never kills healthy
     work; only a stopped stream is `model_timeout`, the wire's fault.
+    After the stream's first event the mid-stream silence wall stands
+    ALONE — raised per model by the card's stall floor (§10.22) and
+    never clamped by the pre-flow wall: min()-mixing the two once cut
+    every card-raised floor to composition's universal patience, and
+    each redo burned a fresh generation into the same wall.
     Aliveness without output past its wall is `model_no_progress`, the
     window's fault — and reasoning deltas do not refresh the progress
     wall: they are aliveness, not output, so a model thinking forever
     still meets the wall. An outer abort is never reported as a stall;
     each wall's consequence is its rung on the failure ladder (§10.13).
-12. A pass that produced nothing is unlawful on every Head: a quiescent
-    pass without an `assistant` block is a fault, and nothing empty
-    reaches the record.
+    THE CARRIER stands below the port and owns transport whole: a
+    provider stream FLOWS, ENDS or FAULTS within the walls — never a
+    hang. Before the first event, transport failures, rate limits and
+    empty responses retry below the port with jittered doubling
+    backoff (a server-stated Retry-After honored and clamped), each
+    rung stated IN the stream as a `retry` event before its sleep —
+    nothing silent, no side channel — and the cumulative scheduled
+    backoff of one delivery is bounded by the patience wall:
+    exhaustion is a terminal `no_carrier`, because an unquenchable
+    retry is a known bug class in this house. A stream that failed
+    AFTER its first event is never restarted or spliced (two
+    generations inside one pass are unrepresentable): the terminal
+    `no_carrier` crosses the port and re-running the whole PASS is
+    the machine's own §10.13 redo rung, exactly like a lost fence.
+    Deterministic model conduct (`model_rejected`,
+    `model_no_progress`, an unsupported modality, a gone head)
+    crosses untouched — retrying it would end identically forever.
+    The pass's own abort cuts any rung early (§7.7); the carrier is
+    vendor-blind by construction and reads exactly one card fact
+    (§10.22).
+12. A pass that produced nothing answers for the question it was asked
+    — THE SILENT SETTLEMENT: an empty answer to DELIVERED input is the
+    fault it always was (the delivery never landed; a quiescent pass
+    without an `assistant` block faults and the ladder climbs), while
+    an empty answer to the pass's OWN returning results is the model
+    lawfully closing its run, and that silence LANDS as an empty
+    `assistant` block — the record's own fact, so recovery reads a
+    finished run instead of re-owing the continuation forever (a
+    runtime-only rest was re-run every loop: the §16.5 walk saw
+    trailing results and re-armed each time, and a restart would have
+    done the same). The verdict is the pass's SHAPE, never the model's
+    kind — a live vendor that said everything before its call owes no
+    generation for the tool response.
 13. One failure ladder answers every failed pass. It climbs only for a
     debt — queued input or a continuation Machine itself asked for —
     remembered across attempts, because a fresh scheduler loop holds no
     memory of its cause; a failure with nothing owed is reported once
     and stays quiet, and the first settlement resets the ladder. The
-    rung is the class's: a wire fault — transport failure or
-    `model_timeout` — retries with a doubling delay while failures
-    continue and never lands as input, because no act of the window
+    rung is the class's: the wire's fault reaches the machine as the
+    carrier's terminal `no_carrier` (§10.11 — transport weather never
+    surfaces itself), and the redo rung re-runs the whole pass with a
+    doubling delay while failures continue, never landing as input,
+    because no act of the window
     changes a dead wire; an empty pass (§10.12) costs one such delay,
     and a second over the same unchanged window becomes ordinary input
     the next pass reads, carrying the one act that can change it;
@@ -1135,9 +1229,17 @@ are not one shared execution abstraction.
     one transient byte plane carries input PCM and item-tagged output
     PCM through a capability door. Bytes die there: the pump records no
     audio and owns no turn policy. Vendor transcription is independent
-    of model-turn ordering: in each direction its structural
-    `finished` marker is the one boundary — neither silence nor answer
-    onset nor generation-level `turnComplete` may cut it. A settled INPUT transcript re-enters
+    of model-turn ordering, and its boundaries are DERIVED from the
+    vendor's own acts: production vendors omit the structural
+    `finished` marker (witnessed live — a boundary waiting on the
+    flag alone never settled once and the silence wall killed every
+    pass), so a gathered INPUT utterance settles the moment the
+    vendor starts answering — the answer names the utterance's end —
+    or at transcription quiet, never split by a timer mid-flight;
+    the OUTPUT transcript closes exactly with its generation
+    (`generationComplete` closes the text plane; `turnComplete`,
+    trailing by seconds, splits no answer). A stated `finished` is
+    honored where it does arrive. A settled INPUT transcript re-enters
     through ordinary ingress as a user message — ASR is the keyboard —
     while the output transcript is the pass's text deltas and its whole
     tail settles in the assistant block. Thus live heads branch, merge,
@@ -1310,7 +1412,11 @@ type ProgramHome = "bench" | "isolated"
 
 interface Computer {
   spawn(id: ProcessId, program: Program, args: readonly string[],
-       signal: AbortSignal, home: ProgramHome): Promise<Process>
+       signal: AbortSignal, home: ProgramHome,
+       env?: Readonly<{ [name: string]: string }>): Promise<Process>
+       // env: per-process capability HANDOVER (§12.8) merged over the
+       // sealed program environment — the one lawful road for a value
+       // that must reach exactly one program and never a block
 }
 
 interface Process {
@@ -1318,6 +1424,8 @@ interface Process {
   closeStdin(): Promise<void>
   events(signal: AbortSignal): AsyncIterable<ProcessEvent>
   stop(): Promise<void>
+  lingers?(): boolean  // §11.12: post-exit — does the group still hold
+                       // live members? Absent means unknowable
 }
 
 type ProcessFrame = Readonly<{
@@ -1929,7 +2037,18 @@ tool_call, tool_result, custom block     -> not directly executable
    loader format; Core contains no language, binary-format or media
    runners, and the adapter faults honestly on bytes it cannot execute.
 3. `sys_run` branch setup: a new Head branches at the creation site and
-   inherits the StoreView through the first-parent chain. Machine
+   inherits the StoreView through the first-parent chain — AS IT
+   STANDS AT DISPATCH: the branch bases on the call block, and a
+   barrier earlier in the same output has its result only on the
+   spawner's continuation, invisible to the child's fold, so the
+   taught sandwich (store → run → restore) once delivered nothing — a
+   live dial's `model/config` never reached the call head and the
+   callee stepped on the spawner's model. The entries differing
+   between the live dispatch view and the child's inherited fold
+   re-store on the child's own segment, gated on the difference
+   itself (self-verifying: an entry the child's fold already speaks
+   is never copied); the keys the branch setup itself owns stay its
+   own. Machine
    records internal `sys_store` pairs — THE MIRROR CLEAR first (a
    branch never inherits a tool whose implementation is its own entry,
    read by BODY: a spawned head that sees itself in its own tool table
@@ -2027,7 +2146,26 @@ type ToolEntry =
    its name can only hide it (`value: false`) or restate the default
    (`value: true`), and an ungranted name never projects regardless of
    entries — the projected table is the granted set minus the hidden,
-   plus the declared user tools. No content — descriptor, blob or
+   plus the declared user tools. THE HELD TABLE is the scalable
+   attenuation form: a standing `table/held` entry (§9.1) is the one
+   source — the table holds EXACTLY the named set, an instruction
+   outside it does not exist for this head, and a tool added to the
+   machine tomorrow never leaks into an attenuated head; absent, the
+   granted-minus-hidden default stands whole, and a malformed list is
+   a context notice, never a silently different table. ATTENUATION IS
+   MONOTONE: a head may narrow its own table — dial an instruction
+   off, narrow a standing held list — and never widen it; an unhide
+   (`value: true` or a clear over a standing `false` systool dial), a
+   held-table clear, or a held list naming an escapee refuses
+   `tool_dial_monotone` — a dial its own holder could lift would be a
+   suggestion, not a right; the wider table lives on the spawner's
+   line. A spawner dials a child's table at birth through the run
+   gestures' store carries — dials only, attenuation only. THE DIAL
+   BINDS DISPATCH, not just the prompt: a dialed-off instruction does
+   not exist for this head, so a call on its bare name settles inert
+   `tool_ungranted` — a dial that only trimmed the projection while
+   dispatch still honored the hallucinated name was a filter, never a
+   right. No content — descriptor, blob or
    reserved key — mints Computer, storage or process authority.
 4. User-tool admission pins the declared descriptor's `body` block as
    the `implementation` target — and never routes: a blob's route is
@@ -2060,8 +2198,10 @@ type ToolEntry =
    granted systool — the restated default and the hide. Anything else
    is omitted with a structured fault included as a deterministic
    context notice — one malformed optional projection never blocks
-   Window or the remaining tools. `value: null` stays the clear — back
-   to the default. The write door admits three tool values: the dial
+   Window or the remaining tools. `value: null` clears a user
+   declaration or an unset dial back to the default; over a standing
+   `false` systool dial or a standing held table the clear is an
+   UNHIDE and refuses by §14.3's monotone law. The write door admits three tool values: the dial
    boolean, the descriptor object (its input schema through the §17
    Priors readings — only the canonical form is minted; what no
    reading disambiguates refuses naming each defective path), or a
@@ -2397,11 +2537,15 @@ S1. `signer` names a composition-granted signing capability; omitted, it
 S2. A key carries its discipline at composition; there is no per-call
    algorithm switch. An attestation key signs the domain-tagged pinned
    BlockId — and because a BlockId hashes its parents, one signature
-   over a tip attests the entire trajectory beneath it. An
-   external-format key — granted for an external system's signature
-   scheme — signs the materialized bytes of a pinned blob under that
-   scheme; a non-blob target under such a key faults at admission,
-   never coerced.
+   over a tip attests the entire trajectory beneath it. RESERVED, not
+   rendered: an external-format key — granted for an external
+   system's signature scheme, signing the materialized bytes of a
+   pinned blob under that scheme, a non-blob target refusing at
+   admission — is the proved extension shape; today the Signer port
+   signs BlockIds only and composition grants no external-format key,
+   so the branch stands here as design, admitted through §22 when a
+   real scheme demands it — an unimplemented law dressed as current
+   fact taught a lie.
 S3. The signed content follows the one content-operand rule (§15.2):
    `value` through the value reader (§8.2) — resolved at admission
    into `targets.block`. What was signed is therefore pinned forever,
@@ -2440,7 +2584,10 @@ are its own.
    prepared `user`, `assistant`, minted content and `tool_call` blocks
    that dequeues the captured prefix and advances the Head — closing it
    when a one-shot spawned head settles call-free (§13.3), the closure
-   delivery riding the same commit → execute barriers
+   delivery riding the same commit, and the §7.5 resting-answer pairs
+   riding it too: a machine-composed `sys_send` call/result per open
+   asker still owed a declared reply, delivering the resting words
+   back for the head that came to rest without sending them → execute barriers
    and fan out batches under the Step signal → commit results in
    emission order and advance → if the Head is open, schedule the
    continuation for committed results or a remaining queue tail.
@@ -2452,10 +2599,14 @@ are its own.
    part beside the composer hiding one decision; parts re-enter only
    through a passed callback, never by importing the composer.
 3. There is no durable landed-but-not-generated state: queued inputs are
-   consumed only by a valid settlement commit. Empty, invalid or faulted
+   consumed only by a valid settlement commit. Empty output answering
+   delivered input, invalid or faulted
    output — and an aborted stream (§1.4) — commits nothing, leaves
    inputs queued and puts the Head idle, retried only by the failure
-   ladder (§10.13), explicit scheduling or recovery, never a busy loop.
+   ladder (§10.13), explicit scheduling or recovery, never a busy
+   loop. The §10.12 silent settlement is the one lawful empty commit:
+   an empty answer to the pass's OWN results lands as the record's
+   closing fact, so recovery reads a finished run.
 4. Scheduler failures emit structured runtime faults before the `idle`
    notification — never swallowed as apparent work.
 5. Recovery schedules an open Head whose last committed result answers
@@ -2662,11 +2813,18 @@ no layer speaks.
 3. Channels: `berry` (boot, listening, shutdown; every fault logged once
    at its cause), `machine.scheduler` (input, wake, verdicts, retries,
    interrupts), `machine.step` (what settled; each call's dispatch and
-   outcome), `machine.process` (launch, detach, exit),
+   outcome), `machine.process` (launch, detach, exit), the display and
+   live plumbing (`machine.cast`, `machine.attach`, `machine.stream`,
+   `machine.live`),
    `model.<provider>` (request size, stream open, per-delta at `trace`,
-   what closed), `server.http` (method, path, status, ms),
+   what closed) beside the model plumbing's own (`model.carrier`,
+   `model.catalog`, `model.registry`), `server.http` (method, path,
+   status, ms),
    `server.federation` (the outward door's knocks and verdicts),
-   `indexer.recall` (the projection's seat and pump).
+   `indexer.recall` (the projection's seat and pump). The roster is
+   composition's wiring, not a closed set — a new owner brings its
+   channel; the LAW is §18.1's: one hub, constant messages, silence
+   when unwired.
 4. `LOG` dials levels (`LOG=debug`, `LOG=info,model.openrouter=trace`, a
    prefix lifts everything under it); levels are fixed at construction;
    `LOG_FORMAT=json` renders the same records as NDJSON.
@@ -2702,7 +2860,15 @@ no layer speaks.
    — who may knock at the outward door (§10), each key wearing the
    composition's own label, an empty set a lawful hermit, and a
    malformed set refusing boot loudly because a silently dropped peer
-   is a door that lies.
+   is a door that lies. The limits law reaches POLICY knobs — budgets,
+   patience, grace, ceilings an operator may tune — each named in
+   composition's one limits block, importing the owning module's
+   default rather than restating it. TRANSPORT-PROTOCOL constants are
+   the carve-out: a framing bound, a congestion pace, a refusal cap
+   whose change would mean a DIFFERENT WIRE rather than a different
+   policy (a door's body cap, the backpressure sever, the fence's
+   doubling base) lives at its seam with a stated default — hoisting
+   it here would only add a second spelling of a number nobody tunes.
 4. Seeds: a user tool is one immutable implementation message plus one
    ordinary `tools/*` store record. On reopening, composition adds a missing
    image binding or replaces one whose latest valid store call is still
@@ -2772,18 +2938,18 @@ no layer speaks.
 Machine-side classes owning mutable state — each owns one mutable
 responsibility, and the list is EXECUTABLE: the ownership witness
 (tests/laws/ownership.test.ts) derives the owners from the tree and
-pins them, so a new stateful class is a conscious amendment here, never
-an accretion. (A prose count once said "seven" while the tree held
-more.)
-
-```text
-Machine         scheduling and Step coordination
-ProcessManager  active ProcessId registry and process-record admission
-ProcessSession  one active process and its ordered event drain
-Observation     per-Head activity register and notice derivation (§10.7)
-Carries         continuation-carry register (§10.15)
-StepView        one Step output's admission overlay and predictions (§8.3)
-```
+pins them — THE WITNESS IS THE LIST; this prose only names the kinds,
+because a hand-restated enumeration rots one class at a time (a prose
+count once said "seven" while the tree held more, and a later "six"
+stood while the tree held fourteen). The kinds: the scheduler and Step
+coordination (Machine), the process plane (ProcessManager,
+ProcessSession), the observation and carry registers (Observation,
+Carries, StepView's per-output overlay), and the display/live plumbing
+the §12 doors own (the attach, cast and stream registers with their
+sessions, Focus, LivePump — plus the server's Pacer, the one
+server-side owner, a pacing buffer of the stream door's transport).
+A new stateful class is a conscious amendment of the witness, never
+an accretion here.
 
 `Head` performs pure transitions over captured HeadState values and
 owns nothing mutable. The Meter (§10.20) is composition-supplied and
@@ -2923,10 +3089,14 @@ indexer that reads the machine's own doors — `GET /graph` is the feed
 /bytes` the text of blobs, never the store adapter's private log — so
 the projection works over any adapter or a remote machine unchanged
 and inherits the landing redaction by construction. It LISTENS, never
-spins: the wake is the notice stream (`GET /events`, §10.7), and the
-interval poll is only the slow safety net for what no notice
-announces — a silent closure landing — and for the stream's own
-death. Its sidecar is
+spins: the wake is the notice stream (`GET /events`, §10.7), and
+there is NO polling road — every write notifies (a landed closure
+fires the `graph` notice, §5.6), the door's beat proves liveness,
+silence past a few beats tears the wire, and the reconnect pumps
+once with the cursor deciding what actually moved (a 400ms poll once
+wrote two log lines per beat into every dev terminal over an idle
+machine, and a 30s "safety" poll was the same class at a politer
+cadence). Its sidecar is
 derived state scoped to embedder card × record line (§5.13): either
 changing wipes it, so a reset record can never serve stale hits, and
 deleting it loses nothing but time. The model asks through an

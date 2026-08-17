@@ -58,7 +58,7 @@ const proc = (): ProcessId => processIdFor(main, Block.create({ type: MESSAGE_TY
 
 const register = (rendezvousMs?: number): AttachRegister => {
   let counter = 0
-  return new AttachRegister({ mint: () => `hosttoken-${(counter += 1)}-0123456789abcdef`, ...(rendezvousMs === undefined ? {} : { rendezvousMs }) })
+  return new AttachRegister({ now: () => Date.now(), mint: () => `hosttoken-${(counter += 1)}-0123456789abcdef`, ...(rendezvousMs === undefined ? {} : { rendezvousMs }) })
 }
 
 /** §12.8: the ONE entrance — provision mints the DRIVE token first,
@@ -119,6 +119,7 @@ test("§11.16 an accepted attach teaches BOTH its tokens to the record plane —
   const concealed: string[][] = []
   let counter = 0
   const attaches = new AttachRegister({
+    now: () => Date.now(),
     mint: () => `hosttoken-${(counter += 1)}-0123456789abcdef`,
     conceal: (name, token) => void concealed.push([name, token]),
   })
@@ -136,7 +137,7 @@ test("§12 a token names exactly one live session: the register SKIPS a collidin
   // A mint that repeats itself: collisions are unrepresentable because
   // the register re-mints until both capabilities are unique.
   const minted = ["dup-token-0123456789abcdef", "dup-token-0123456789abcdef", "second-token-0123456789abcdef", "dup-token-0123456789abcdef", "third-token-0123456789abcdef", "fourth-token-0123456789abcdef"]
-  const attaches = new AttachRegister({ mint: () => minted.shift() ?? "spent-token-0123456789abcdef" })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => minted.shift() ?? "spent-token-0123456789abcdef" })
   const owner = procOf("owner")
   const first = attaches.provision(main, owner, ASK)
   assert.equal(first.drivePath, "/attach/dup-token-0123456789abcdef")
@@ -554,7 +555,7 @@ test("the composed door refuses a foreign page's upgrade whole — the same orig
   const root = Block.create({ type: MESSAGE_TYPE, payload: { role: "system", parts: [{ kind: "text", text: "identity" }] }, provenance: { kind: "machine", data: { op: "seed" } }, parents: [] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const attaches = register()
   attaches.provision(main, proc(), ASK)
   const http = await startHttp({ records, blobs, machine, port: 0, attaches })
@@ -576,7 +577,7 @@ test("§12.12 the ONE snapshot at the glass door: /processes serves offer, tenan
   // invalidation, so a waiting pane turns live without polling blind.
   const changed: HeadName[] = []
   let counter = 0
-  const attaches = new AttachRegister({ mint: () => `hosttoken-${(counter += 1)}-0123456789abcdef`, changed: (head) => changed.push(head), rendezvousMs: 60_000 })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => `hosttoken-${(counter += 1)}-0123456789abcdef`, changed: (head) => changed.push(head), rendezvousMs: 60_000 })
   const { manager, call, waitFor } = await rig(attaches)
   await manager.launch(main, call.id, { bytes: utf8.encode("#!app") }, [], { view: { transport: "attach", offer: "desktop-pane", label: "Browser", raise: true } })
   await waitFor(() => manager.liveViewsFor(main).length === 1)
@@ -586,7 +587,7 @@ test("§12.12 the ONE snapshot at the glass door: /processes serves offer, tenan
   const root = Block.create({ type: MESSAGE_TYPE, payload: { role: "system", parts: [{ kind: "text", text: "identity" }] }, provenance: { kind: "machine", data: { op: "seed" } }, parents: [] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, manager })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, manager })
   const http = await startHttp({ records, blobs, machine, port: 0, attaches })
   const processesView = async (): Promise<{ url: string; transport: string; attach?: { offer: string; host?: string; hostConnected: boolean; driverConnected: boolean } }> => {
     const page = (await (await fetch(`http://127.0.0.1:${http.port}/processes?head=main`)).json()) as {
@@ -672,7 +673,7 @@ const rig = async (given?: AttachRegister) => {
   const computer = new FakeComputer()
   const attaches = given ?? register()
   let castCounter = 0
-  const casts = new CastRegister({ mint: () => `castview-${(castCounter += 1)}-0123456789abcdef` })
+  const casts = new CastRegister({ now: () => Date.now(), mint: () => `castview-${(castCounter += 1)}-0123456789abcdef` })
   const manager = new ProcessManager({
     records,
     blobs,

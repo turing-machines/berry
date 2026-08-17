@@ -182,7 +182,9 @@ export const startRecall = async (deps: RecallDeps): Promise<Recall> => {
   // wire lives — silence past a few beats tears it — and every
   // (re)connect pumps once to cover whatever a torn wire dropped.
   const STREAM_RETRY_MS = 2000
-  const SILENCE_MS = 90_000
+  const SILENCE_MS = 90_000 // = server/wire.ts NOTICE_SILENCE_MS, pinned by dependencies.test.ts (the indexer is walled off)
+  /** A liveness timer never holds the process open — one spelling. */
+  const unrefTimer = (timer: ReturnType<typeof setTimeout>): void => (timer as unknown as { unref?: () => void }).unref?.()
   let stopped = false
   let wire: WebSocket | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
@@ -198,7 +200,7 @@ export const startRecall = async (deps: RecallDeps): Promise<Recall> => {
     const armSilence = (): void => {
       if (silence !== undefined) clearTimeout(silence)
       silence = setTimeout(() => socket.close(), SILENCE_MS)
-      ;(silence as unknown as { unref?: () => void }).unref?.()
+      unrefTimer(silence)
     }
     socket.onopen = () => {
       armSilence()
@@ -220,7 +222,7 @@ export const startRecall = async (deps: RecallDeps): Promise<Recall> => {
       if (stopped || wire !== socket) return
       wire = undefined
       retry = setTimeout(connect, STREAM_RETRY_MS)
-      ;(retry as unknown as { unref?: () => void }).unref?.()
+      unrefTimer(retry)
     }
   }
   connect()

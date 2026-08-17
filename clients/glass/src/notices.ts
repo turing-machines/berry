@@ -1,4 +1,5 @@
 import type { Notice } from "../../packages/protocol/api"
+import { NOTICE_SILENCE_MS } from "../../../server/wire"
 
 /**
  * THE ONE LIVE SUBSCRIPTION: GET /events upgrades to one WebSocket
@@ -29,8 +30,7 @@ type Hub = {
 const hubs = new Map<string, Hub>()
 
 const RETRY_MS = 1500
-/** A few missed beats (server/wire.ts NOTICE_BEAT_MS = 25s). */
-const SILENCE_MS = 90_000
+const SILENCE_MS = NOTICE_SILENCE_MS
 
 const openWire = (serverUrl: string, hub: Hub): void => {
   const socket = new WebSocket(`${serverUrl.replace(/^http/, "ws")}/events`)

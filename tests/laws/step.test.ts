@@ -97,7 +97,7 @@ const rig = async (...passes: ModelEvent[][]) => {
   return { records, blobs, root, step, model, scripted, state, enqueueUser, trajectory }
 }
 
-test("§14.3/§19.6 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungranted instead of executing, and ATTENUATION IS MONOTONE — the head can never dial itself back on", async () => {
+test("§14.3 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungranted instead of executing, and ATTENUATION IS MONOTONE — the head can never dial itself back on", async () => {
   const { records, step, trajectory, enqueueUser } = await rig(
     [call(0, "sys_store", { key: "tools/sys_run", value: false }), end],
     // The hidden instruction is called anyway (a hallucinated name) —
@@ -134,7 +134,7 @@ test("§14.3/§19.6 a dialed-off instruction DOES NOT EXIST: its call settles to
   assert.notEqual((await lastCall()).targets, null, "restating the narrow state is lawful")
 })
 
-test("§14.3/§19.6 THE HELD TABLE narrows and only narrows: exact-set projection, dispatch honors it, widening and clearing refuse", async () => {
+test("§14.3 THE HELD TABLE narrows and only narrows: exact-set projection, dispatch honors it, widening and clearing refuse", async () => {
   const { step, trajectory, enqueueUser } = await rig(
     [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close"] }), end],
     [call(0, "sys_run", { value: "You are a worker.", input: "x" }), end], // outside the held set — must not execute

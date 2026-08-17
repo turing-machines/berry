@@ -1,6 +1,6 @@
 import { Platform } from "react-native"
 
-import { LIGHT, themeCss, varTokens, type ColorTokens } from "./palette"
+import { LIGHT, MONO_STACK, themeCss, varTokens, type ColorTokens } from "./palette"
 
 /**
  * THE DESIGN TOKENS: one statement of the glass's palette, type and
@@ -19,7 +19,7 @@ export const color: ColorTokens = Platform.OS === "web" ? varTokens() : LIGHT
 export const THEME_CSS = Platform.OS === "web" ? themeCss() : ""
 
 export const font = {
-  mono: Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, Menlo, monospace" }),
+  mono: Platform.select({ ios: "Menlo", android: "monospace", default: MONO_STACK }),
 } as const
 
 export const layout = {

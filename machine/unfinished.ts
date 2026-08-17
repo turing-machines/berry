@@ -1,7 +1,7 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import { asFault, fault } from "../core/fault.ts"
+import { asFault, fault, jsonOf } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
@@ -14,7 +14,7 @@ import type { StoreEntry, StoreView } from "../core/store.ts"
 import { foldStoreEntry, foldStoreView, PREFIX_HEAD_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
 import { routeOfMessage } from "./projection.ts"
-import { BOUNDARY_TOOLS } from "./systool-table.ts"
+import { BOUNDARY_TOOLS, SYS_SEND } from "./systool-table.ts"
 import type { BlockReader } from "../core/store.ts"
 
 /**
@@ -145,7 +145,7 @@ export const terminalFor = (read: BlockReader, heads: HeadReader, call: Block, c
     role: "tool_result",
     call: call.id,
     status,
-    fault: failure as unknown as JsonValue,
+    fault: jsonOf(failure),
   })
   if (message.targets === null) {
     return { payload: settle("fault", message.fault), blocks: [], changes: [] } // §14.6: the recorded fault, forever
@@ -273,7 +273,7 @@ export const restingAnswers = (
     })
     const call = BlockClass.create({
       type: MESSAGE_TYPE,
-      payload: { role: "tool_call", tool: "sys_send", input: { to: asker, value: `graph:${answer}`, reply: false }, targets: { block: answer } },
+      payload: { role: "tool_call", tool: SYS_SEND as string, input: { to: asker, value: `graph:${answer}`, reply: false }, targets: { block: answer } },
       provenance: machineProvenance(RESTING_ANSWER_OP),
       parents: [chain],
     })

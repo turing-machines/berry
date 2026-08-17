@@ -1,4 +1,5 @@
 import { isObject, type JsonValue } from "../../../server/wire.ts"
+import { coalescedStore } from "./coalesced-store.ts"
 
 /**
  * PER-HEAD COMPOSER DRAFTS: the words not yet sent survive a dock
@@ -53,68 +54,23 @@ export const rebindDrafts = (record: DraftsRecord, line: string): DraftsRecord =
   return { line, drafts: {} }
 }
 
-type TextStore = Readonly<{ read: () => string | null; write: (text: string) => void }>
-
-const textStore = (): TextStore => {
-  const scope = globalThis as { localStorage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void } }
-  const local = scope.localStorage
-  if (local !== undefined) {
-    return {
-      read: () => {
-        try {
-          return local.getItem(STORAGE_KEY)
-        } catch {
-          return null
-        }
-      },
-      write: (text) => {
-        try {
-          local.setItem(STORAGE_KEY, text)
-        } catch {
-          // a full or forbidden storage loses persistence, never the surface
-        }
-      },
-    }
-  }
-  let held: string | null = null
-  return {
-    read: () => held,
-    write: (text) => {
-      held = text
-    },
-  }
-}
-
-const store = textStore()
-
-const SAVE_DELAY_MS = 400
-
-let pending: ReturnType<typeof setTimeout> | undefined
-let latest: DraftsRecord | undefined
-
-const held = (): DraftsRecord => latest ?? readDrafts(store.read())
+const store = coalescedStore<DraftsRecord>(STORAGE_KEY, readDrafts, writeDrafts)
 
 /** §5.13: the shell binds the drafts to the line the machine names —
  * a differing line drops them at once, before any composer reads. */
 export const bindDraftsLine = (line: string): void => {
-  const next = rebindDrafts(held(), line)
-  if (next === latest) return
-  latest = next
-  store.write(writeDrafts(next))
+  const next = rebindDrafts(store.held(), line)
+  if (next === store.held()) return
+  store.flush(next) // the drop must not lose a race to a reload
 }
 
-export const loadDraft = (head: string): string => held().drafts[head] ?? ""
+export const loadDraft = (head: string): string => store.held().drafts[head] ?? ""
 
 /** Writes coalesce per keystroke burst; an empty text clears the entry. */
 export const saveDraft = (head: string, text: string): void => {
-  const record = held()
+  const record = store.held()
   const drafts: { [head: string]: string } = { ...record.drafts }
   if (text === "") delete drafts[head]
   else drafts[head] = text
-  latest = { line: record.line, drafts }
-  if (pending !== undefined) return
-  pending = setTimeout(() => {
-    pending = undefined
-    if (latest !== undefined) store.write(writeDrafts(latest))
-  }, SAVE_DELAY_MS)
+  store.save({ line: record.line, drafts })
 }

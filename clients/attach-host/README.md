@@ -42,7 +42,10 @@ node clients/attach-host/main.mjs --machine http://127.0.0.1:4400 --cdp http://1
 
 Flags: `--machine`, `--offer <name>` (the announced offer views are
 reserved to), `--cdp` (disables launching), `--head main`,
-`--profile <dir>`, `--client attach-host` (the announcement name).
+`--profile <dir>`, `--client attach-host` (the announcement name),
+`--launch "<cmd>"` (generic bridge: the on-demand launch recipe) and
+`--wire-file <path>` (the file the launched app writes its wire
+address into).
 
 WSL note: a Windows-side Chrome binds CDP to Windows localhost — from
 WSL2 use mirrored networking (Windows 11) or pass the Windows host

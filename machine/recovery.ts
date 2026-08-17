@@ -1,6 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import { asFault, isFault } from "../core/fault.ts"
+import { asFault, isFault, jsonOf } from "../core/fault.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
 import { Block, machineProvenance, MESSAGE_TYPE, MODEL_KIND, PROCESS_TYPE } from "../core/block.ts"
@@ -186,7 +186,7 @@ const resume = async (
               closeSelf: outcome.closeSelf === true,
             }
     } catch (error) {
-      settled = inert({ role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue })
+      settled = inert({ role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_failed")) })
     }
   }
   const settlement = composeCallSettlement({
@@ -215,7 +215,7 @@ const resume = async (
       state,
       fromTip: state.tip,
       provenance,
-      settled: inert({ role: "tool_result", call: call.id, status: "fault", fault: error.fault as unknown as JsonValue }),
+      settled: inert({ role: "tool_result", call: call.id, status: "fault", fault: jsonOf(error.fault) }),
       remaining,
       closeCause: { code: HEAD_CLOSED, detail: { head: state.name } },
     })

@@ -34,13 +34,25 @@ import { SILENT } from "../../ports/log.ts"
  *    mirror ride the one existing observe channel; no side channels,
  *    nothing silent.
  *
- * Retries never give up (jittered backoff 0.5s to the 60s cap,
- * Retry-After honored and clamped) — only the pass's own abort cuts
- * them (§7.7: a stop never waits out a backoff). Vendor quirks stay
- * in the adapters' declared absorbers (§10.17); this layer is
- * vendor-blind by construction.
+ * Retries are bounded (jittered backoff 0.5s to the 60s cap,
+ * Retry-After honored and clamped): the cumulative scheduled backoff
+ * of one delivery never exceeds the patience wall — exhaustion is a
+ * terminal `no_carrier`, and §10.13's ladder above the port owns the
+ * pass-level story. An unquenchable retry is a known bug class in
+ * this house; every loop here carries its terminal. The pass's own
+ * abort cuts any rung early (§7.7: a stop never waits out a backoff).
+ * Vendor quirks stay in the adapters' declared absorbers (§10.17);
+ * this layer is vendor-blind by construction.
  */
-export type CarrierWalls = Readonly<{ silenceMs: number; progressMs: number; midSilenceMs?: number }>
+export type CarrierWalls = Readonly<{
+  silenceMs: number
+  progressMs: number
+  midSilenceMs?: number
+  /** The cumulative pre-flow backoff budget for one delivery —
+   * summed scheduled delays, so the bound is deterministic under an
+   * injected sleep. Exhaustion faults `no_carrier` terminally. */
+  patienceMs?: number
+}>
 
 /** The default mid-stream silence wall. Reasoning models lawfully
  * pause for tens of seconds between deltas (interleaved thinking): a
@@ -51,6 +63,13 @@ export type CarrierWalls = Readonly<{ silenceMs: number; progressMs: number; mid
  * that follows the ref, staying vendor-blind); 120s is the default
  * for a cardless model. */
 export const MID_STREAM_SILENCE_MS = 120_000
+
+/** The default pre-flow patience: the summed backoff a delivery may
+ * schedule before a stream's first event. Ten minutes outlasts any
+ * real provider incident worth waiting through inside ONE pass;
+ * beyond it the delivery is dead, not slow — the terminal
+ * `no_carrier` hands the story to §10.13's ladder. */
+export const PRE_FLOW_PATIENCE_MS = 600_000
 
 const MODEL_TIMEOUT = "model_timeout"
 const MODEL_NO_PROGRESS = "model_no_progress"
@@ -127,7 +146,11 @@ async function* wallEvents(events: AsyncIterable<ModelEvent>, walls: CarrierWall
   let spoke = false
   try {
     while (true) {
-      const result = await race(iterator.next(), spoke ? Math.min(walls.silenceMs, walls.midSilenceMs ?? MID_STREAM_SILENCE_MS) : walls.silenceMs, progressDeadline)
+      // After the first event the mid wall stands ALONE — min()-mixing
+      // it with the pre-flow wall once clamped every card-raised floor
+      // (600s reasoning stalls included) to composition's 60s, and
+      // each redo burned a fresh generation into the same wall.
+      const result = await race(iterator.next(), spoke ? walls.midSilenceMs ?? MID_STREAM_SILENCE_MS : walls.silenceMs, progressDeadline)
       if (result.done === true) return
       const event = result.value
       spoke = true
@@ -193,8 +216,9 @@ const effectiveWalls = async (inner: Model, config: ModelConfig, walls: CarrierW
   return { ...walls, midSilenceMs: Math.max(walls.midSilenceMs ?? MID_STREAM_SILENCE_MS, floor) }
 }
 
-/** One attempt after another until the stream succeeds — the
- * generator the machine consumes in place of the raw adapter stream. */
+/** One attempt after another until the stream succeeds or the
+ * patience wall exhausts — the generator the machine consumes in
+ * place of the raw adapter stream. */
 async function* deliver(
   inner: Model,
   config: ModelConfig,
@@ -204,6 +228,8 @@ async function* deliver(
 ): AsyncIterable<ModelEvent> {
   const log = opts.log ?? SILENT
   const walls = await effectiveWalls(inner, config, opts.walls)
+  const patienceMs = walls.patienceMs ?? PRE_FLOW_PATIENCE_MS
+  let scheduledMs = 0
   for (let attempt = 1; ; attempt += 1) {
     if (signal.aborted) return
     // Each attempt gets its own abort seam chained to the pass's: the
@@ -242,6 +268,18 @@ async function* deliver(
         throw fault(NO_CARRIER, { after: failure.code, ...(silence === undefined ? {} : { silenceMs: silence }), message })
       }
       const delayMs = retryDelayMs(attempt, error, opts.random ?? Math.random)
+      // Exhaustion is TERMINAL: the summed schedule is the bound, so an
+      // injected sleep witnesses it deterministically. Beyond the
+      // patience wall the delivery is dead, not slow.
+      if (scheduledMs + delayMs > patienceMs) {
+        throw fault(NO_CARRIER, {
+          after: failure.code,
+          attempts: attempt,
+          scheduledMs,
+          message: `the provider never opened a stream — ${attempt} attempts exhausted the carrier's patience (${patienceMs}ms of backoff); the pass re-runs`,
+        })
+      }
+      scheduledMs += delayMs
       log.warn("carrier retry", { attempt, delayMs, code: failure.code })
       // The retry states itself IN the stream: head attribution and
       // the register mirror ride the one observe channel.

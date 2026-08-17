@@ -13,6 +13,14 @@
 # are deliberately absent.
 provider: openrouter
 
+# §10.22: how long a reasoning model behind this endpoint lawfully
+# pauses mid-stream while thinking — production stall walls for the
+# reasoning families run 180–600s; the carrier takes the max of this
+# floor and its universal wall. The live catalog states WHETHER a row
+# reasons, never how long it stalls — this floor is the sheet's DATA,
+# filled by the adapter onto every reasoning row.
+reasoningStallFloorMs: 300000
+
 curated:
   # The baseline: this machine's default line.
   - minimax/minimax-m3

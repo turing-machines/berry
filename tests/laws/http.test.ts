@@ -41,7 +41,7 @@ test("the http surface: ingress enqueues through Machine, reads serve committed 
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const sent = await fetch(`http://127.0.0.1:${http.port}/send`, {
@@ -100,7 +100,7 @@ test("§10.6 byte egress: an addressed block and a descriptor's bytes under its 
     parents: [],
   })
   await records.commit({ blocks: [descriptor], headChanges: [Head.create(main, descriptor.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`)
@@ -178,7 +178,7 @@ test("§12.7 svg is an executable type: the wall rides its bytes at every door; 
     parents: [],
   })
   await records.commit({ blocks: [svg], headChanges: [Head.create(main, svg.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${svg.id}`)
@@ -204,7 +204,7 @@ test("§10.8 the announce door: a client's statement is accepted, a malformed on
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const first = await fetch(`http://127.0.0.1:${http.port}/announce`, { method: "POST", body: JSON.stringify({ client: "glass", statement: "renders pages" }) })
@@ -246,7 +246,7 @@ test("§12.2 the frame door projects html with the report prelude — /bytes sta
     parents: [],
   })
   await records.commit({ blocks: [page, bare, plain], headChanges: [Head.create(main, plain.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const framed = await fetch(`http://127.0.0.1:${http.port}/page?block=${page.id}`)
@@ -307,7 +307,7 @@ test("§12.2 a user act lands as one user message with one JSON part — scrubbe
     parents: [],
   })
   await records.commit({ blocks: [source], headChanges: [Head.create(main, source.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const acted = await fetch(`http://127.0.0.1:${http.port}/send`, {
@@ -392,7 +392,7 @@ test("§11.10 GET /tree serves a manifest as one origin — html rides the prelu
     { path: "pic.png", block: pngDescriptor.id },
   ])
   await records.commit({ blocks: [htmlDescriptor, pngDescriptor, manifest], headChanges: [Head.create(main, manifest.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     // the page loads from the manifest origin, prelude riding, so its
@@ -454,7 +454,7 @@ test("§12.2 the frame door decides the road — a manifest redirects to its tre
     parents: [],
   })
   await records.commit({ blocks: [htmlDescriptor, manifest, prose, immediate, fenced], headChanges: [Head.create(main, manifest.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0, markdown: renderMarkdown })
   try {
     // ONE address opens the manifest: the door redirects to the tree
@@ -555,7 +555,7 @@ test("§12.2 the face is TOTAL — markdown renders inert, native types redirect
     parents: [clip.id],
   })
   await records.commit({ blocks: [md, png, bin, wordless, clip, letter], headChanges: [Head.create(main, letter.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0, markdown: renderMarkdown })
   try {
     // markdown projects as a rendered document wearing the prelude —
@@ -636,7 +636,7 @@ test("§10.9 GET /processes serves the head's live registry — what the model's
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const page = (await (await fetch(`http://127.0.0.1:${http.port}/processes?head=main`)).json()) as JsonValue
@@ -649,6 +649,47 @@ test("§10.9 GET /processes serves the head's live registry — what the model's
     assert.ok(JSON.stringify(await empty.json()).includes('"main"'))
     const unknown = await fetch(`http://127.0.0.1:${http.port}/processes?head=ghost`)
     assert.equal(unknown.status, 404)
+  } finally {
+    await http.close()
+  }
+})
+
+test("§10.D4 ONE status decider: an unknown head answers 404 from every door it surfaces at — no door hardcodes its own status", async () => {
+  // /close once answered 400 for a ghost while /interrupt answered
+  // 404, and /activity served a 200 IDLE register for a head that was
+  // never admitted — three doors, three truths. The decider is one.
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "user", parts: [{ kind: "text", text: "root" }] },
+    provenance: { kind: "machine", data: null },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    // /send stands apart by its own law: the message block lands
+    // BEFORE delivery, so a ghost target answers 409 separating the
+    // two facts — the block committed, the delivery refused by name.
+    const sent = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ head: "ghost", text: "x" }) })
+    assert.equal(sent.status, 409, "/send: the block landed; only the delivery failed")
+    const separated = (await sent.json()) as { block?: string; fault?: { code?: string } }
+    assert.ok(typeof separated.block === "string" && separated.fault?.code === "head_unknown")
+    const asks: readonly Readonly<{ door: string; init: RequestInit }>[] = [
+      { door: "/run", init: { method: "POST", body: JSON.stringify({ head: "ghost", value: "x", input: "open", name: "workers/w" }) } },
+      { door: "/model", init: { method: "POST", body: JSON.stringify({ head: "ghost", config: null }) } },
+      { door: "/close", init: { method: "POST", body: JSON.stringify({ head: "ghost" }) } },
+      { door: "/activity?head=ghost", init: {} },
+      { door: "/usage?head=ghost", init: {} },
+    ]
+    for (const ask of asks) {
+      const answer = await fetch(`http://127.0.0.1:${http.port}${ask.door}`, ask.init)
+      assert.equal(answer.status, 404, `${ask.door}: an unknown head is 404 everywhere`)
+      const body = (await answer.json()) as { fault?: { code?: string } }
+      assert.equal(body.fault?.code, "head_unknown", `${ask.door}: the fault names the class`)
+    }
   } finally {
     await http.close()
   }
@@ -679,7 +720,7 @@ test("§17 Priors: POST /closure with an EMPTY head lands only — unset never b
     () => Promise.resolve(undefined),
     [foreign.id],
   )
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     // §5.6/§10.6: the ONE formerly-silent write notifies — a landed
@@ -713,7 +754,7 @@ test("§10.6 an /events subscriber that stops reading is severed — the queue n
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const { connect } = await import("node:net")
@@ -762,7 +803,7 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const taughtDoors = [
@@ -830,7 +871,7 @@ test("§7.4 GET /record serves the queue as blocks — accepted input not yet la
     parents: [descriptor.id], // §3.6: a referenced descriptor rides as a parent
   })
   await records.commit({ blocks: [root, descriptor, sent], headChanges: [Head.create(main, root.id, [sent.id])] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const page = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as JsonValue
@@ -876,7 +917,7 @@ test("§10.6 GET /graph pages the whole record newest-first by the stable commit
     parents: [second.id],
   })
   await records.commit({ blocks: [first, second, third], headChanges: [Head.create(main, third.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const whole = (await (await fetch(`http://127.0.0.1:${http.port}/graph`)).json()) as JsonValue
@@ -922,7 +963,7 @@ test("§8.4 GET /store serves the head's folded view and core-read inline values
   })
   const pair = machineStorePair(face.id, "test", { key: "surface/main", value: face.id }, { value: face.id }, { key: "surface/main", block: face.id })
   await records.commit({ blocks: [face, pair.call, pair.result], headChanges: [Head.create(main, pair.tip)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const page = (await (await fetch(`http://127.0.0.1:${http.port}/store?head=main`)).json()) as JsonValue
@@ -964,7 +1005,7 @@ test("§10.6/§8.4 GET /standing answers a block's roles: named by keys, body of
     { key: "tools/calc", block: descriptor.id },
   )
   await records.commit({ blocks: [body, descriptor, pair.call, pair.result], headChanges: [Head.create(main, pair.tip)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const ofBody = (await (await fetch(`http://127.0.0.1:${http.port}/standing?block=${body.id}`)).json()) as JsonValue
@@ -1008,7 +1049,7 @@ test("§10.6/§5.6 byte egress: an addressed closure as its bundle bytes — the
     parents: [],
   })
   await records.commit({ blocks: [descriptor, tool, personal], headChanges: [Head.create(main, personal.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/closure?root=${tool.id}`)
@@ -1071,7 +1112,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
     parents: [],
   })
   await aRecords.commit({ blocks: [descriptor, tool, personal], headChanges: [Head.create(main, personal.id)] })
-  const machineA = new Machine({ records: aRecords, blobs: aBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machineA = new Machine({ now: () => Date.now(), records: aRecords, blobs: aBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const doorA = await startHttp({ records: aRecords, blobs: aBlobs, machine: machineA, port: 0 })
 
   // door B: another machine living its own history
@@ -1086,7 +1127,7 @@ test("§5.6/§5.9 bundle ingress: a closure lands door to door — refused whole
   await bRecords.commit({ blocks: [rootB], headChanges: [Head.create(main, rootB.id)] })
   const before = (await bRecords.snapshot()).head(main)
   assert.ok(before !== undefined)
-  const machineB = new Machine({ records: bRecords, blobs: bBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machineB = new Machine({ now: () => Date.now(), records: bRecords, blobs: bBlobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const doorB = await startHttp({ records: bRecords, blobs: bBlobs, machine: machineB, port: 0 })
   try {
     const exported = await fetch(`http://127.0.0.1:${doorA.port}/closure?root=${tool.id}`)
@@ -1134,7 +1175,7 @@ test("§12/§18.1 the door refuses a foreign browser origin whole and reflects o
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0, allowedOrigins: ["https://glass.example"] })
   try {
     const evil = await fetch(`http://127.0.0.1:${http.port}/send`, {
@@ -1173,6 +1214,7 @@ test("§12.2/§18.2 external input is scrubbed at the door: a pasted secret beco
   // §12.2: the door's scrub is Machine ingress state now — the HTTP
   // surface is transport only and holds no redactor of its own.
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new OnceModel(),
@@ -1213,7 +1255,7 @@ test("§3.6/§3.7 attachments: bytes land blob-first through POST /blob and a se
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
@@ -1325,7 +1367,7 @@ test("§5.6 a bundle attachment is closure ingress: content lands inert and the 
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     // the upload detects the closure reading — pure detection, nothing lands
@@ -1401,7 +1443,7 @@ test("a malformed head name answers 400 with the grammar's own fault, never a 50
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const bad = await fetch(`http://127.0.0.1:${http.port}/record?head=not%20a%20name%21`)
@@ -1534,7 +1576,7 @@ test("§5.6 the arrival evidence lists adoptable wiring the head does not hold: 
     blocks: [root, descriptor, echoDescriptor, local.call, local.result],
     headChanges: [Head.create(main, local.tip)],
   })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const delivered = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
@@ -1596,7 +1638,7 @@ test("§10.6 the event WIRE: notices arrive as JSON frames only on change, a pla
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   let wire: WebSocket | undefined
   try {
@@ -1667,7 +1709,7 @@ test("§3.7 a non-Latin-1 attachment name serves as RFC 5987 filename* beside an
     parents: [],
   })
   await records.commit({ blocks: [descriptor], headChanges: [Head.create(main, descriptor.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const served = await fetch(`http://127.0.0.1:${http.port}/bytes?block=${descriptor.id}`)
@@ -1691,7 +1733,7 @@ test("§12.2 the caller's defect answers its own status: malformed JSON 400, an 
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     // truncated JSON is the caller's defect — never a thrown 500
@@ -1753,7 +1795,7 @@ test("§5.6/§7.1 closure ingress with a delivery target: the arrival lands as e
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const delivered = await fetch(`http://127.0.0.1:${http.port}/closure?head=main`, { method: "POST", body: bytes })
@@ -1851,7 +1893,7 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
       { kind: "end", carry: null, usage: null },
     ],
   ])
-  const machine = new Machine({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const sent = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ text: "spawn the worker" }) })
@@ -1901,7 +1943,7 @@ test("§10.20/§10.10 GET /usage: the record's and the head's folds beside the m
     parents: [root.id],
   })
   await records.commit({ blocks: [root, stamped], headChanges: [Head.create(main, stamped.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const meter = { record: () => {}, reading: () => ({ spent: 15, budget: 1000, unit: "tokens" }) }
   const http = await startHttp({ records, blobs, machine, meter, port: 0 })
   try {
@@ -1926,7 +1968,7 @@ test("§10.20/§10.10 GET /usage: the record's and the head's folds beside the m
 test("§10.D3 the surface listener binds loopback only — a LAN address refuses the connection outright", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     const { networkInterfaces } = await import("node:os")
@@ -1953,7 +1995,7 @@ test("docs/LIVE.md: GET /processes carries the head's stream door — the ONE pl
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const { StreamRegister } = await import("../../machine/display/stream.ts")
   const streams = new StreamRegister({ mint: () => "door-witness-token" })
   const http = await startHttp({ records, blobs, machine, streams, port: 0 })
@@ -1985,6 +2027,7 @@ test("docs/LIVE.md: POST /run births a head deterministically at the door, and G
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new OnceModel(),
@@ -2033,7 +2076,7 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
     await fetch(`http://127.0.0.1:${http.port}/run`, {
@@ -2064,8 +2107,11 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
     const again = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
     assert.equal(again.status, 202)
     assert.ok(JSON.stringify(await again.json()).includes("already-closed"))
+    // §10.D4: an unknown head is 404 from EVERY door — /close once
+    // answered 400 here and this witness pinned the lie.
     const ghost = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/ghost" }) })
-    assert.equal(ghost.status, 400)
+    assert.equal(ghost.status, 404)
+    assert.equal((((await ghost.json()) as { fault?: { code?: string } }).fault ?? {}).code, "head_unknown")
   } finally {
     await http.close()
   }
@@ -2090,6 +2136,7 @@ test("§10.22 the model doors: GET /models serves the catalog, /heads rides each
     ],
   }
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: catalogued,

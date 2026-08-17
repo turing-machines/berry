@@ -33,6 +33,15 @@ runBlobStoreSuite("file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "berry-blobs-"))
   return {
     blobs: await FileBlobs.open(dir),
+    // §5.3's tamper: rewrite whichever file holds the blob — layout
+    // stays the adapter's private detail, so the hook only assumes
+    // "some file under the directory changed".
+    tamper: async () => {
+      for (const name of await readdir(dir)) {
+        const path = join(dir, name)
+        if ((await stat(path)).isFile()) await writeFile(path, new TextEncoder().encode("altered bytes"))
+      }
+    },
     close: async () => rm(dir, { recursive: true, force: true }),
   }
 })
@@ -187,6 +196,38 @@ test("§5.10 a blob read failure other than absence surfaces as storage_failed n
         isFault(e) &&
         e.fault.code === "storage_failed" &&
         /^E[A-Z]+$/.test(String((e.fault.detail as { cause?: string }).cause)), // detail caps to the errno code alone
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§5.3 a records read failure other than absence is storage_failed at open — never a fresh line or an empty replay", async () => {
+  // EISDIR is a deterministic non-ENOENT failure on every platform: a
+  // directory standing where the log (or line) file belongs. The old
+  // catch-all read absence into EVERY error — a transient EIO minted a
+  // fresh line id (a store-identity change, §5.13) or replayed an
+  // empty model over a populated log and then appended onto it.
+  const dir = await mkdtemp(join(tmpdir(), "berry-store-"))
+  try {
+    const blobs = await FileBlobs.open(join(dir, "blobs"))
+    await mkdir(join(dir, "records"), { recursive: true })
+    await mkdir(join(dir, "records", "log.ndjson"))
+    await assert.rejects(
+      FileRecords.open(join(dir, "records"), blobs),
+      (e: unknown) => isFault(e) && e.fault.code === "storage_failed" && String((e.fault.detail as { cause?: string }).cause) === "EISDIR",
+      "a failed log read is a storage fault, never an empty store",
+    )
+    // The failed open released its claim (acquire/release symmetry) —
+    // no lock cleanup here; a leaked claim would answer storage_locked
+    // and mask the true fault.
+    await rm(join(dir, "records", "log.ndjson"), { recursive: true, force: true })
+    await rm(join(dir, "records", "line"), { recursive: true, force: true })
+    await mkdir(join(dir, "records", "line"))
+    await assert.rejects(
+      FileRecords.open(join(dir, "records"), blobs),
+      (e: unknown) => isFault(e) && e.fault.code === "storage_failed",
+      "a failed line read is a storage fault, never a fresh line id",
     )
   } finally {
     await rm(dir, { recursive: true, force: true })

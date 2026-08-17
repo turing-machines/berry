@@ -235,7 +235,7 @@ export class SystoolTable {
     const notices: Fault[] = []
     const hidden = new Set<ToolName>()
     const users: ProjectedTool[] = []
-    // §14.3/§19.6: the HELD TABLE — standing, it is the one source:
+    // §9.1/§14.3: the HELD TABLE — standing, it is the one source:
     // the table holds EXACTLY these names, and a tool added to the
     // machine tomorrow does not leak into an attenuated head. Absent,
     // the hardware-first default stands whole. A malformed list is a

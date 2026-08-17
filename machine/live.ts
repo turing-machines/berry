@@ -1,6 +1,7 @@
 import { fault } from "../core/fault.ts"
 import type { HeadName } from "../core/names.ts"
 import type { LiveWire, Model, ModelConfig, ModelContext } from "../ports/model.ts"
+import { NO_CARRIER } from "../ports/model.ts"
 import type { Log } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { StreamRegister, StreamSession } from "./display/stream.ts"
@@ -34,7 +35,11 @@ import type { StreamRegister, StreamSession } from "./display/stream.ts"
  */
 
 export type LivePumpParts = Readonly<{
-  model: Model
+  /** The live dial itself, never a maybe: the port marks `live`
+   * optional, but a pump over a dial-less surface was a raw TypeError
+   * waiting on a card that lied — the type carries the proof and the
+   * `!` is deleted; composition narrows once at boot. */
+  live: NonNullable<Model["live"]>
   streams: StreamRegister
   /** Machine.ingressTranscript — the keyboard's one landing road. */
   transcript: (to: HeadName, text: string) => Promise<void>
@@ -127,8 +132,12 @@ export class LivePump {
     if (held.opening !== undefined) return held.opening
     const config = held.config
     const context = held.context
+    // §10.13: the pump's own walls speak the CARRIER'S class — a
+    // delivery that never happened is no_carrier and the machine
+    // re-runs the pass; model_timeout minted here once skipped the
+    // redo rung and landed as teaching input.
     if (config === undefined || context === undefined) {
-      return Promise.reject(fault("model_timeout", { head: head as string, detail: "no composed context to open the live wire over" }))
+      return Promise.reject(fault(NO_CARRIER, { head: head as string, detail: "no composed context to open the live wire over" }))
     }
     held.controller = new AbortController()
     const controller = held.controller
@@ -138,11 +147,11 @@ export class LivePump {
     // call died mid-greeting to the machine's own timer).
     let wall: ReturnType<typeof setTimeout> | undefined
     held.opening = Promise.race([
-      this.parts.model.live!(config, context, controller.signal),
+      this.parts.live(config, context, controller.signal),
       new Promise<never>((_, reject) => {
         wall = setTimeout(() => {
           controller.abort() // the abandoned connect must not leak a session
-          reject(fault("model_timeout", { head: head as string, detail: `the live wire answered nothing within ${this.parts.dialMs ?? DEFAULT_DIAL_MS}ms` }))
+          reject(fault(NO_CARRIER, { head: head as string, detail: `the live wire answered nothing within ${this.parts.dialMs ?? DEFAULT_DIAL_MS}ms` }))
         }, this.parts.dialMs ?? DEFAULT_DIAL_MS)
         wall.unref?.()
       }),

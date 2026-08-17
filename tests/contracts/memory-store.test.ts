@@ -12,7 +12,11 @@ runRecordStoreSuite("memory", async () => {
   }
 })
 
-runBlobStoreSuite("memory", async () => ({
-  blobs: new MemoryBlobs(),
-  close: async () => undefined,
-}))
+runBlobStoreSuite("memory", async () => {
+  const blobs = new MemoryBlobs()
+  return {
+    blobs,
+    tamper: async (id) => blobs.corrupt(id),
+    close: async () => undefined,
+  }
+})

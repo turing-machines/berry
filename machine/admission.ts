@@ -415,7 +415,7 @@ export const admitStoreWrite = (
     }
   }
   if (keyClass.kind === "table-held") {
-    // §14.3/§19.6 THE HELD TABLE: the head's table holds EXACTLY these
+    // §9.1/§14.3 THE HELD TABLE: the head's table holds EXACTLY these
     // names. ATTENUATION IS MONOTONE — a standing list can only
     // narrow; widening (or clearing, handled above) is amplification
     // and refuses toward the spawner's wider line.
@@ -548,7 +548,7 @@ export const admitStoreWrite = (
  * canonical descriptor block, so projection and dispatch read one shape
  * through one decoder and a mangled schema can never be stored raw.
  */
-/** §14.3/§19.6 ATTENUATION IS MONOTONE: a head may dial its own
+/** §14.3 ATTENUATION IS MONOTONE: a head may dial its own
  * instructions OFF, never back on — a hidden systool restored by its
  * own holder would make the dial a suggestion, not a right. The wider
  * table lives on the spawner's line. Restating `false` and touching an

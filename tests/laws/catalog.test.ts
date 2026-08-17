@@ -83,6 +83,10 @@ test("§10.22 the SHIPPED sheets stand: openai families answer, gemini declares 
   assert.equal(gemini?.card("gemini-3-flash"), undefined)
   const openrouter = catalog.get("openrouter")
   assert.ok((openrouter?.curated.length ?? 0) >= 8, "the picker has a cross-vendor spread to offer")
+  // §10.22: the reasoning stall floor is the SHEET's data — a number
+  // once hardcoded in the adapter, the exact "static half in source"
+  // the card law outlaws.
+  assert.ok((openrouter?.reasoningStallFloorMs ?? 0) >= 180_000, "the provider-wide stall floor rides the sheet, not the source")
   const missing = await loadCatalogDir(fileURLToPath(new URL("./no-such-catalog", import.meta.url)))
   assert.equal(missing.size, 0, "a missing directory is a lawful empty catalog")
 })

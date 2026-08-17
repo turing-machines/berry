@@ -17,6 +17,9 @@
  * candidates buffer and flush.
  */
 
+import type { JsonValue, StreamControlFrame } from "../../../server/wire"
+import { DEFAULT_STUN_URL, STREAM_SIGNAL_ANSWER, STREAM_SIGNAL_ICE, STREAM_SIGNAL_OFFER } from "../../../server/wire"
+
 export type StreamClientView = Readonly<{
   status: "connecting" | "live" | "closed"
   muted: boolean
@@ -102,12 +105,16 @@ export const attachStream = (url: string, onChange: (view: StreamClientView) => 
     return mediaHeld
   }
 
+  // The control vocabulary is the wire's ONE statement — both this
+  // client and the server bridge read StreamControlFrame; a spelling
+  // restated per side was silent drift waiting.
   const sendSignal = (method: string, params?: unknown): void => {
-    if (ws !== null && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "signal", method, ...(params === undefined ? {} : { params }) }))
+    const frame: StreamControlFrame = { type: "signal", method, ...(params === undefined ? {} : { params: params as JsonValue }) }
+    if (ws !== null && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
   }
   const openPeer = async (stream: MediaStream | null): Promise<void> => {
     if (pc !== null) return
-    pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] })
+    pc = new RTCPeerConnection({ iceServers: [{ urls: DEFAULT_STUN_URL }] })
     if (stream !== null) for (const track of stream.getAudioTracks()) pc.addTrack(track, stream)
     pc.ontrack = (event) => {
       const doc = (globalThis as { document?: Document }).document
@@ -118,7 +125,7 @@ export const attachStream = (url: string, onChange: (view: StreamClientView) => 
       void remoteAudio.play().catch(() => undefined) // the attach gesture already unlocked audio
     }
     pc.onicecandidate = (event) => {
-      if (event.candidate !== null) sendSignal("ice", { candidate: event.candidate.toJSON() })
+      if (event.candidate !== null) sendSignal(STREAM_SIGNAL_ICE, { candidate: event.candidate.toJSON() })
     }
     pc.onconnectionstatechange = () => {
       if (pc?.connectionState === "connected" && status === "connecting") {
@@ -129,20 +136,20 @@ export const attachStream = (url: string, onChange: (view: StreamClientView) => 
     }
     const offer = await pc.createOffer({ offerToReceiveAudio: true })
     await pc.setLocalDescription(offer)
-    sendSignal("offer", { sdp: offer.sdp })
+    sendSignal(STREAM_SIGNAL_OFFER, { sdp: offer.sdp })
   }
   const onSignal = async (method: string, params?: { sdp?: string; candidate?: RTCIceCandidateInit }): Promise<void> => {
     if (pc === null) return
     // Server ICE routinely beats the answer — addIceCandidate before
     // setRemoteDescription throws, so buffer then flush (the proven
     // gotcha of the prior renderings).
-    if (method === "answer" && params?.sdp !== undefined) {
+    if (method === STREAM_SIGNAL_ANSWER && params?.sdp !== undefined) {
       await pc.setRemoteDescription({ type: "answer", sdp: params.sdp }).catch(() => ended("peer-refused"))
       remoteSet = true
       for (const held of pendingIce.splice(0)) await pc.addIceCandidate(held).catch(() => undefined)
       return
     }
-    if (method === "ice" && params?.candidate !== undefined) {
+    if (method === STREAM_SIGNAL_ICE && params?.candidate !== undefined) {
       if (remoteSet) await pc.addIceCandidate(params.candidate).catch(() => undefined)
       else pendingIce.push(params.candidate)
     }

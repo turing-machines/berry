@@ -41,9 +41,11 @@ export type MachineParts = Omit<StepParts, "signal"> &
     /** Injectable for witnesses; real machines sleep — and the head's
      * interrupt cuts the sleep (§7.7: a stop never waits out a backoff). */
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
-    /** Injectable for witnesses; real machines read the clock. Paces
+    /** §19.3/§10.14: the machine's ONE time sense, supplied by the
+     * assembly — never ambient (a `= Date.now` default once ran
+     * production on a second clock the witnesses never saw). Paces
      * the observation heartbeat (§10.10), never a record. */
-    now?: () => number
+    now: () => number
     /** §18.3: the `machine.scheduler` channel — input, wake, verdicts,
      * retries, interrupts; unwired says nothing. */
     schedulerLog?: Log
@@ -52,6 +54,12 @@ export type MachineParts = Omit<StepParts, "signal"> &
 /** §10.13: the failure ladder's base silent delay — the one home of the
  * number; composition names it, tests may override. */
 export const DEFAULT_BASE_DELAY_MS = 1000
+
+/** §10.8: an announcement's statement cap — exported so a client
+ * building a statement can HOLD itself under the slice instead of
+ * trusting a comment ("must stay under 2048" once held only by
+ * prose while the machine cut silently). */
+export const ANNOUNCE_STATEMENT_CAP = 2048
 
 type LadderState = { delayMs: number; strikes: number; fingerprint: string }
 
@@ -150,7 +158,7 @@ export class Machine {
       .slice(0, 8)
       .map((held) => ({ offer: held.offer.slice(0, 64), wire: held.wire.slice(0, 64), presentation: held.presentation.slice(0, 64) }))
       .filter((held) => held.offer !== "")
-    this.announced.set(client.slice(0, 64), { statement: scrubbed.slice(0, 2048), ...(offers.length === 0 ? {} : { attach: offers }) })
+    this.announced.set(client.slice(0, 64), { statement: scrubbed.slice(0, ANNOUNCE_STATEMENT_CAP), ...(offers.length === 0 ? {} : { attach: offers }) })
   }
 
   private announcements(): readonly Announcement[] {

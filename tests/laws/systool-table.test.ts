@@ -45,6 +45,20 @@ test("§19.6/§14.3 composition exposes only entries whose capability it supplie
   }
 })
 
+test("§9.1 the class list is taught where the model looks and DERIVES from the one classifier — a hand-restated list once taught four classes while the machine recognized five", async () => {
+  const { SYS_STORE_CONTRACT } = await import("../../core/contracts.ts")
+  const { SYSTEM_KEY_SPELLINGS, classifyKey } = await import("../../core/store.ts")
+  const { storeKeyFrom } = await import("../../core/names.ts")
+  for (const spelling of SYSTEM_KEY_SPELLINGS) {
+    assert.ok(SYS_STORE_CONTRACT.description.includes(spelling), `the sys_store teaching names ${spelling}`)
+    // Every spelling classifies as a SYSTEM class — a free key in the
+    // taught list would teach configuration where none exists.
+    const representative = storeKeyFrom(spelling.replace("*", "x"))
+    assert.notEqual(classifyKey(representative).kind, "free", `${spelling} is a recognized class`)
+  }
+  assert.ok(SYSTEM_KEY_SPELLINGS.includes("table/held"), "the fifth class stands in the taught list — its absence was the drift")
+})
+
 test("§14.3 hardware projects by default: an empty view already shows every granted systool", () => {
   const bare = SystoolTable.build(new Set())
   const names = bare.project(view(), read).tools.map((t) => t.tool)
@@ -168,4 +182,18 @@ test("§8.1 every contract input field declares one scalar shape and the at voca
     walk(contract.input, contract.name as string)
     assert.ok(!contract.pins.includes("at"), `${contract.name}: pins speak block`)
   }
+})
+
+test("§9.1/§14.3 a malformed held table is a NOTICE, never a silently different table — the default stands whole", () => {
+  const table = SystoolTable.build(new Set([COMPUTER_CAPABILITY]))
+  const whole = table.project(view(), read).tools.map((t) => t.tool as string)
+  const projection = table.project(view(["table/held", mint({ not: "a list" })]), read)
+  assert.deepEqual(
+    projection.tools.map((t) => t.tool as string),
+    whole,
+    "the granted-minus-hidden default stands whole beside the malformed list",
+  )
+  const notice = projection.notices.find((n) => n.code === "table_held_malformed")
+  assert.ok(notice !== undefined, "the malformation is stated where the model looks")
+  assert.ok(JSON.stringify(notice.detail).includes("table/held"), "the notice names the key and the mend")
 })

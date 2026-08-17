@@ -4,7 +4,7 @@ import { fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import { blockIdFromText } from "./codec.ts"
 import type { Block } from "./block.ts"
-import { MESSAGE_TYPE } from "./block.ts"
+import { GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
 import type { StoreKey, ToolName } from "./names.ts"
 import { storeKeyFrom, toolNameFrom } from "./names.ts"
 import { decodeMessage } from "./message.ts"
@@ -20,7 +20,7 @@ import { decodeMessage } from "./message.ts"
  * points at a block, and the value-vs-block dual entry that trapped a
  * live model (`key_not_content`) is unrepresentable. System key classes
  * configure the machine (`tools/*`, `prefix/*`, `model/config`,
- * `window/after`); every other key is the head's free storage, listed
+ * `window/after`, `table/held`); every other key is the head's free storage, listed
  * in the STORE region (§10.9). One table, one write gesture
  * (`sys_store`), one read gesture (`sys_load`) — there is no second
  * naming system.
@@ -30,7 +30,7 @@ import { decodeMessage } from "./message.ts"
  * null` clears; otherwise the RESOLVED block — the record layer speaks
  * identities so the fold never resolves; the model layer never has to.
  * Core owns this contract (§17.5); a field named `store` on any other
- * result is inert (§8.2). */
+ * result is inert (§8.4). */
 export type StoreRecord = Readonly<{
   key: StoreKey
   block: BlockId | null
@@ -114,7 +114,7 @@ const walkStoreRecords = (
   let cursor = tip
   while (cursor !== undefined) {
     const block = reader(cursor)
-    if (block === undefined) throw fault("graph_parent_unknown", { parent: cursor })
+    if (block === undefined) throw fault(GRAPH_PARENT_UNKNOWN, { parent: cursor })
     const record = readSettledStore(block, reader)
     if (record !== undefined && visit(record, block.id)) return
     cursor = block.parents[0]
@@ -158,7 +158,8 @@ export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, ke
  * Recognized key classes (§9.1): `prefix/*` (ordered standing system
  * content), `tools/*` (tool declaration — one canonical descriptor
  * block whose `body` names the implementation), `window/after`
- * (exclusive Window boundary), `model/config` (the config block).
+ * (exclusive Window boundary), `model/config` (the config block),
+ * `table/held` (the head's HELD TABLE, §14.3).
  * Every other key is FREE storage — first-class, listed in the STORE
  * region (§10.9), read back with `sys_load`. A tools key whose suffix
  * is no lawful ToolName is a malformed declaration, not a free one
@@ -166,7 +167,7 @@ export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, ke
  */
 export const WINDOW_AFTER_KEY = storeKeyFrom("window/after")
 export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
-/** §14.3/§19.6: the head's HELD TABLE — a standing list of tool names
+/** §9.1/§14.3: the head's HELD TABLE — a standing list of tool names
  * this head's table holds, EXACTLY. Absent, the §14.3 default stands
  * (every granted systool plus every declared user tool, per-tool dials
  * apply). Standing, it is the one source: an instruction not named
@@ -182,6 +183,20 @@ export const PREFIX_HEAD_KEY = storeKeyFrom(`${PREFIX_NAMESPACE}head`)
 
 /** StoreKey for a tool declaration (§14.1): `tools/<name>`. */
 export const toolStoreKey = (tool: ToolName): StoreKey => storeKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
+
+/** §9.1: the recognized system-key classes as ONE spoken list, derived
+ * from the very constants the classifier below reads — every teaching
+ * that names the classes composes from here, never restates them (a
+ * hand-restated list once taught four classes while the machine
+ * recognized five, and the model could not learn `table/held` from
+ * the one place it looks). */
+export const SYSTEM_KEY_SPELLINGS: readonly string[] = [
+  `${TOOLS_NAMESPACE}*`,
+  `${PREFIX_NAMESPACE}*`,
+  MODEL_CONFIG_KEY as string,
+  WINDOW_AFTER_KEY as string,
+  TABLE_HELD_KEY as string,
+]
 
 export type KeyClass =
   | Readonly<{ kind: "prefix" }>

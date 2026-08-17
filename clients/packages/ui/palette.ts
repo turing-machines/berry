@@ -6,6 +6,12 @@
  * families never flip — the viewer's dark overlay, the media tile,
  * the scrims and the ink on accent look the same under either sky.
  */
+/** The one WEB monospace stack — theme.ts derives its native
+ * `font.mono` from it; a pure module (markdown's CSS) reads it
+ * directly, because this file carries no react-native import. Three
+ * spellings once lived across the glass. */
+export const MONO_STACK = "ui-monospace, Menlo, monospace"
+
 export const LIGHT = {
   accent: "#1d6ef2",
   /** The accent as a SURFACE (the user bubble) with its own ink:

@@ -14,7 +14,7 @@ import { redactJson } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import { natureOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { ToolEntry } from "../core/contracts.ts"
-import { COMPUTER_CAPABILITY } from "./systool-table.ts"
+import { COMPUTER_CAPABILITY, SYS_SEND } from "./systool-table.ts"
 import { readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import type { StepParts } from "./step.ts"
@@ -68,7 +68,7 @@ export const unansweredSendersOf = (
     if (block.type !== MESSAGE_TYPE) continue
     const message = decodeMessage(block.payload)
     if (message.role === "tool_call") {
-      if ((message.tool as string) === "sys_send" && message.targets !== null) {
+      if ((message.tool as string) === (SYS_SEND as string) && message.targets !== null) {
         const to = (message.input as Readonly<{ to?: unknown }>).to
         if (typeof to === "string") awaiting.set(to, false)
       }
@@ -362,7 +362,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     }),
   )
 
-  // §14.3/§19.6: the DIALED-OFF instructions — granted by composition
+  // §14.3: the DIALED-OFF instructions — granted by composition
   // but hidden by this head's own store dials. Dispatch honors the
   // same set the projection cut, so a hidden systool cannot run on a
   // bare hallucinated name (a dial that only trimmed the prompt was a

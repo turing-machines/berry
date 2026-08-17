@@ -101,6 +101,10 @@ const RENDEZVOUS_BUFFER_BYTES = 4 * 1024 * 1024
 export type AttachParts = Readonly<{
   /** Capability minting is composition's randomness, handed in. */
   mint: () => string
+  /** §19.3/§10.14: the machine's ONE time sense is supplied, never
+   * ambient — a `= Date.now` default here left production on a second
+   * clock the witnesses never saw. */
+  now: () => number
   /** §11.16 at the relay: composition's record-plane redactor learns
    * every live token the moment it exists (see CastParts.conceal). */
   conceal?: (name: string, token: string) => void
@@ -153,7 +157,7 @@ export class AttachSession {
     hostToken: string,
     log: Log,
     changed: () => void = () => undefined,
-    now: () => number = Date.now,
+    now: () => number,
     rendezvousMs: number = DEFAULT_RENDEZVOUS_MS,
   ) {
     this.head = head
@@ -418,7 +422,7 @@ export class AttachRegister {
       hostToken,
       this.parts.log ?? SILENT,
       () => this.parts.changed?.(head),
-      Date.now,
+      this.parts.now,
       this.parts.rendezvousMs ?? DEFAULT_RENDEZVOUS_MS,
     )
     this.byProcess.set(process, session)

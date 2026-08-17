@@ -1,6 +1,6 @@
 import MarkdownIt from "markdown-it"
 
-import { varTokens } from "../../packages/ui/palette.ts"
+import { MONO_STACK, varTokens } from "../../packages/ui/palette.ts"
 
 /**
  * THE ONE MARKDOWN PIPELINE, as a factory: markdown-it parses, the
@@ -39,7 +39,7 @@ export const buildMarkdown = (color: FenceColorer) => {
 }
 
 const color = varTokens()
-const MONO = "ui-monospace, Menlo, monospace"
+const MONO = MONO_STACK
 
 /** The prose typography and the highlight palette (github theme values
  * from highlight.js, stated once) — scoped under .doc so the page

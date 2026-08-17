@@ -130,3 +130,47 @@ test("§20 the mutable-state owners are exactly the named list — a new statefu
   const actual = Object.fromEntries(found)
   assert.deepEqual(actual, expected)
 })
+
+test("§20 no mutable state hides at module level — a top-level `let` is shared state outside every owner, invisible to the class predicate", () => {
+  // The witnessed class: `let ssrcMint = 1000` stood in server/ for a
+  // release — a shared mutable counter no owner declared and the
+  // class-property predicate above could never see. The predicate is
+  // narrow and total: backend layers hold NO top-level `let`/`var`;
+  // module constants stay values, owners stay classes.
+  const offenders: string[] = []
+  for (const layer of LAYERS) {
+    for (const path of listSources(join(ROOT, layer))) {
+      const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, false)
+      for (const statement of source.statements) {
+        if (!ts.isVariableStatement(statement)) continue
+        const flags = statement.declarationList.flags
+        const isConst = (flags & ts.NodeFlags.Const) !== 0
+        if (!isConst) offenders.push(relative(ROOT, path).split("\\").join("/"))
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], "top-level let/var in a backend layer — mint an owner class or derive a constant")
+})
+
+test("§19.3/§10.14 the pure layers hold no ambient time or randomness — Date.now and Math.random are composition's to supply", () => {
+  // A `= Date.now` parameter default once ran production's display
+  // registers on a second clock the witnesses never saw: every test
+  // injected `now`, so no witness could redden. The pure layers
+  // (core, ports, mmi, machine) name neither source at all; adapters
+  // and server own transport and may pace themselves.
+  const offenders: string[] = []
+  for (const layer of ["core", "ports", "mmi", "machine"]) {
+    for (const path of listSources(join(ROOT, layer))) {
+      const source = readFileSync(path, "utf8")
+      for (const [index, line] of source.split("\n").entries()) {
+        const lead = line.trimStart()
+        if (lead.startsWith("*") || lead.startsWith("/*") || lead.startsWith("//")) continue // law prose may NAME the forbidden source
+        const code = line.split("//")[0] ?? ""
+        if (code.includes("Date.now") || code.includes("Math.random")) {
+          offenders.push(`${relative(ROOT, path).split("\\").join("/")}:${index + 1}`)
+        }
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], "ambient time/randomness in a pure layer — take it as an explicit constructor part")
+})

@@ -1,8 +1,7 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import { asFault, isFault } from "../core/fault.ts"
-import { fault } from "../core/fault.ts"
+import { asFault, fault, isFault, jsonOf } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readBlockId, utf8Strict } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
@@ -344,7 +343,7 @@ export class Step {
     // resolution, it never re-reads what already admitted. Settlement
     // still executes in emission order (§14.8); a forward resolution
     // rides §14.7 as its barrier's dependent.
-    // §14.5: a store value naming a pinned FILE hydrates its bytes
+    // §14.1: a store value naming a pinned FILE hydrates its bytes
     // BEFORE the sync admission door — write_file's own ack teaches
     // "store it" over the files-field id, and a live model obeying it
     // was refused twice into retyping its whole descriptor inline.
@@ -379,7 +378,7 @@ export class Step {
       try {
         const tool = toolNameFrom(decoded.tool)
         if (this.parts.table.contract(tool) !== undefined) {
-          // §14.3/§19.6: a dialed-off instruction DOES NOT EXIST for
+          // §14.3: a dialed-off instruction DOES NOT EXIST for
           // this head — dispatch honors the projection the model saw.
           // A hidden systool that still executed on a hallucinated
           // name made the dial a prompt filter instead of a right.
@@ -472,7 +471,7 @@ export class Step {
       const counted = decoded.repeated > 1 ? { repeated: decoded.repeated } : {}
       const payload: JsonValue =
         admitted.targets === null
-          ? { role: "tool_call", tool: toolText, input, targets: null, fault: admitted.fault as unknown as JsonValue, ...counted }
+          ? { role: "tool_call", tool: toolText, input, targets: null, fault: jsonOf(admitted.fault), ...counted }
           : { role: "tool_call", tool: toolText, input, targets: admitted.targets, ...counted }
       const block = BlockClass.create({
         type: MESSAGE_TYPE,
@@ -701,7 +700,7 @@ export class Step {
             // bricking boot.
             if (inertized) throw error
             inertized = true
-            const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: error.fault as unknown as JsonValue }
+            const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(error.fault) }
             const fixed: DispatchedCall = { payload, extraBlocks: [], otherHeads: [], closeSelf: false, recompose: async () => fixed }
             dispatched = fixed
             continue
@@ -759,7 +758,7 @@ export class Step {
     }
     if (admitted.targets === null) {
       return still({
-        payload: { role: "tool_result", call: call.id, status: "fault", fault: admitted.fault as unknown as JsonValue },
+        payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(admitted.fault) },
         extraBlocks: [],
         otherHeads: [],
         closeSelf: false,
@@ -776,7 +775,7 @@ export class Step {
         // §13.2: a broken fence faults as the call's own teaching — never
         // guessed into a route, never a crash out of dispatch.
         return still({
-          payload: { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_implementation_invalid") as unknown as JsonValue },
+          payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_implementation_invalid")) },
           extraBlocks: [],
           otherHeads: [],
           closeSelf: false,
@@ -836,7 +835,7 @@ export class Step {
                 role: "tool_result",
                 call: call.id,
                 status: outcome.status,
-                fault: outcome.fault as unknown as JsonValue,
+                fault: jsonOf(outcome.fault),
                 ...(outcome.parts.length === 0 ? {} : { parts: outcome.parts }),
               }
         return still({
@@ -878,7 +877,7 @@ export class Step {
       } catch (error) {
         // §14.12: a throw out of the callee driver settles the call as
         // its fault and closes the stranded callee in the same commit.
-        const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue }
+        const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_failed")) }
         const closure = await closeStrandedCallee(records, call.id, closeCause)
         return { payload, extraBlocks: closure.blocks, otherHeads: closure.changes, closeSelf: false, recompose: recomposeClose(payload) }
       } finally {
@@ -891,7 +890,7 @@ export class Step {
           // law (§4.7) makes it the second parent — the only merge in the
           // machine needs no second mechanism.
           { role: "tool_result", call: call.id, status: "ok", parts: outcome.parts }
-        : { role: "tool_result", call: call.id, status: "fault", fault: outcome.fault as unknown as JsonValue }
+        : { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(outcome.fault) }
       return {
         payload,
         extraBlocks: [],
@@ -940,7 +939,7 @@ export class Step {
       return { ...settled, recompose: () => this.dispatchCall(ctx) }
     } catch (error) {
       return still({
-        payload: { role: "tool_result", call: call.id, status: "fault", fault: asFault(error, "tool_failed") as unknown as JsonValue },
+        payload: { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_failed")) },
         extraBlocks: [],
         otherHeads: [],
         closeSelf: false,

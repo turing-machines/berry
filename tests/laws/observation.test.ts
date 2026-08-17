@@ -45,6 +45,7 @@ const rig = async (passes: (ModelEvent[] | "throw-timeout")[], now?: () => numbe
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: carrier(new ScriptedModel(passes), { walls: { silenceMs: 5_000, progressMs: 30_000 }, sleep: async () => undefined, random: () => 0 }),

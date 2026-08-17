@@ -6,6 +6,7 @@ import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
 import type { LeadTransform } from "../openai-wire.ts"
 import { DeltaFold, runChat } from "../openai-wire.ts"
+import { approxTokens } from "../dialect.ts"
 import type { ProviderSheet } from "../catalog.ts"
 import { mergeCards } from "../catalog.ts"
 
@@ -226,7 +227,7 @@ export async function* recoverMiniMaxToolText(
           const call = calls[index] as RecoveredCall
           const inputDelta = JSON.stringify(call.input)
           chars += inputDelta.length
-          yield { kind: "call", index, tool: call.tool, inputDelta, tokens: Math.ceil(chars / 4) }
+          yield { kind: "call", index, tool: call.tool, inputDelta, tokens: approxTokens(chars) }
         }
         recovered?.(calls.length)
       }
@@ -269,11 +270,6 @@ const CATALOG_MODALITIES: Readonly<{ [name: string]: string }> = {
   file: "application/pdf",
 }
 
-/** §10.22: how long a reasoning model behind this endpoint lawfully
- * pauses mid-stream while thinking — production stale walls for the
- * reasoning families run 180–600s; the carrier takes the max of this
- * floor and its universal wall. */
-const REASONING_STALL_FLOOR_MS = 300_000
 
 /** One raw catalog row as the provider serves it (GET /models). */
 type CatalogRow = Readonly<{
@@ -293,7 +289,7 @@ const positive = (value: number | null | undefined): number | undefined =>
  * facts only. `supported_parameters` is authoritative when present:
  * temperature absent from a stated list means the model rejects the
  * param (the o-series/gpt-5 encoding); an absent list states nothing. */
-const cardOfRow = (row: CatalogRow): ModelCard | undefined => {
+const cardOfRow = (row: CatalogRow, stallFloorMs?: number): ModelCard | undefined => {
   const inputs = row.architecture?.input_modalities ?? []
   const modalities = inputs.flatMap((name) => (CATALOG_MODALITIES[name] === undefined ? [] : [CATALOG_MODALITIES[name] as string]))
   const outputs = (row.architecture?.output_modalities ?? []).flatMap((name) =>
@@ -316,7 +312,11 @@ const cardOfRow = (row: CatalogRow): ModelCard | undefined => {
           reasoning: {
             ...(efforts.length === 0 ? { dial: { kind: "toggle" } as const } : { dial: { kind: "effort", levels: efforts } as const }),
             ...(row.reasoning?.mandatory === true ? { mandatory: true } : {}),
-            stallFloorMs: REASONING_STALL_FLOOR_MS,
+            // §10.22: the floor is the SHEET's data (the live catalog
+            // states whether a row reasons, never how long it stalls);
+            // a number hardcoded here was the "static half in source"
+            // the card law outlaws.
+            ...(stallFloorMs === undefined ? {} : { stallFloorMs }),
           },
         }
       : {}),
@@ -373,7 +373,7 @@ export class OpenRouterChat implements Model {
       const map = new Map<string, ModelCard>()
       for (const row of body.data ?? []) {
         if (typeof row.id !== "string") continue
-        const card = cardOfRow(row)
+        const card = cardOfRow(row, this.sheet?.reasoningStallFloorMs)
         if (card !== undefined) map.set(row.id, card)
       }
       this.log.info("model catalog", { models: map.size })

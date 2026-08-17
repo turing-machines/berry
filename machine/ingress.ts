@@ -9,7 +9,7 @@ import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { adapterProvenance, BLOB_TYPE, Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import type { SignatureValue } from "../core/sign.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, foldStoreView, readSettledStore, SYS_STORE } from "../core/store.ts"
+import { classifyKey, foldStoreView, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName, storeKeyFrom } from "../core/names.ts"
 import { checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
@@ -18,6 +18,8 @@ import { mirrorToolKeys, runSetup } from "./systools.ts"
 import { SYS_RUN } from "./systool-table.ts"
 import { closeWithTerminals } from "./unfinished.ts"
 import { Head } from "./head.ts"
+import { fenceDelayMs } from "./fence.ts"
+import { sleepUnlessAborted } from "./sleep.ts"
 import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -466,7 +468,7 @@ export const ingressTranscript = async (deps: IngressDeps, head: HeadName, text:
   return { block: block.id }
 }
 
-/** §7.2's third gesture: EXTERNAL RUN INGRESS — the run gesture the
+/** §7.2's run gesture from a door: EXTERNAL RUN INGRESS — the run gesture the
  * model performs through sys_run, performed deterministically from a
  * door: same branch, same setup tail, same spawn note, same dispatch
  * carries; only the author differs (the door's own provenance, never
@@ -517,7 +519,10 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
     }
   }
   const daemon = body["daemon"] === true
-  for (;;) {
+  // §6.9: a lost fence here is congestion — the re-read recomposes,
+  // paced by the one fence delay; a bare `continue` once spun hot.
+  for (let lost = 0; ; lost += 1) {
+    if (lost > 0) await sleepUnlessAborted(fenceDelayMs(lost - 1))
     const at = await deps.records.snapshot()
     const state = at.head(spawner)
     if (state === undefined) throw fault("head_unknown", { head: spawner })
@@ -539,7 +544,7 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
     // and rides the child's setup exactly as a dispatch carry would.
     const carries: { key: StoreKey; block: BlockId | null }[] = []
     const extra: Block[] = [...entry.minted]
-    // §14.3/§19.6: the door DIALS the child's table at birth — the
+    // §14.3: the door DIALS the child's table at birth — the
     // store's own dial vocabulary only: `tools/<name> = false|true`
     // hides one instruction, `table/held = [names]` holds EXACTLY the
     // named set (the scalable form — a tool added tomorrow does not
@@ -581,7 +586,7 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
         parents: [],
       })
       extra.push(configBlock)
-      carries.push({ key: "model/config" as StoreKey, block: configBlock.id })
+      carries.push({ key: MODEL_CONFIG_KEY, block: configBlock.id })
     }
     // The opening ask anchors at the branch point — the same gesture
     // at a moved spawner is a NEW block, so a minted name never
@@ -687,7 +692,9 @@ export const ingressModel = async (deps: ModelIngressDeps, head: HeadName, confi
     }
     checkProvider(read, deps.providers)
   }
-  for (;;) {
+  // §6.9: the lost-fence re-read is paced, never a hot spin.
+  for (let lost = 0; ; lost += 1) {
+    if (lost > 0) await sleepUnlessAborted(fenceDelayMs(lost - 1))
     const at = await deps.records.snapshot()
     const state = at.head(head)
     if (state === undefined) throw fault("head_unknown", { head })
@@ -695,7 +702,7 @@ export const ingressModel = async (deps: ModelIngressDeps, head: HeadName, confi
     const blocks: Block[] = []
     let value: JsonValue = ""
     let targets: Readonly<{ [field: string]: BlockId }> = {}
-    let record: JsonValue = { key: "model/config", block: null }
+    let record: JsonValue = { key: MODEL_CONFIG_KEY as string, block: null }
     if (!clearing) {
       // The same content shape admission's own write mints (§8.1): the
       // config object as one json part — readStoredJson reads it back.
@@ -708,11 +715,11 @@ export const ingressModel = async (deps: ModelIngressDeps, head: HeadName, confi
       blocks.push(minted)
       value = minted.id
       targets = { block: minted.id }
-      record = { key: "model/config", block: minted.id }
+      record = { key: MODEL_CONFIG_KEY as string, block: minted.id }
     }
     const call = Block.create({
       type: MESSAGE_TYPE,
-      payload: { role: "tool_call", tool: SYS_STORE, input: { key: "model/config", value }, targets },
+      payload: { role: "tool_call", tool: SYS_STORE, input: { key: MODEL_CONFIG_KEY as string, value }, targets },
       provenance: viaHttp(),
       parents: [state.tip, ...Object.values(targets)],
     })
@@ -733,7 +740,7 @@ export const ingressModel = async (deps: ModelIngressDeps, head: HeadName, confi
   }
 }
 
-/** §7.2's fourth gesture: EXTERNAL CLOSE INGRESS — §6.7's one close
+/** §7.2's close gesture from a door: EXTERNAL CLOSE INGRESS — §6.7's one close
  * mechanism performed from a door: terminals for anything unfinished,
  * the advance-close, the closure delivery to the spawner, all in one
  * commit — exactly what sys_close performs, with the door's own
@@ -749,7 +756,9 @@ export type CloseIngressDeps = Readonly<{
 }>
 
 export const ingressClose = async (deps: CloseIngressDeps, head: HeadName): Promise<CloseIngress> => {
-  for (;;) {
+  // §6.9: the lost-fence re-read is paced, never a hot spin.
+  for (let lost = 0; ; lost += 1) {
+    if (lost > 0) await sleepUnlessAborted(fenceDelayMs(lost - 1))
     const at = await deps.records.snapshot()
     const state = at.head(head)
     if (state === undefined) throw fault("head_unknown", { head })

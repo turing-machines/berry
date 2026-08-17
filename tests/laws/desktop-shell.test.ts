@@ -318,7 +318,7 @@ test("the whole chain: a driver crosses the machine relay into the shell's pane 
   }
   // The machine's part: the real attach register and door.
   let chainMint = 0
-  const attaches = new AttachRegister({ mint: () => `chaintoken-${(chainMint += 1)}-0123456789ab` })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => `chaintoken-${(chainMint += 1)}-0123456789ab` })
   const server = createServer((_req, res) => {
     res.writeHead(404)
     res.end()
@@ -405,7 +405,7 @@ test("the standard driving tool crosses whole: Playwright connectOverCDP through
     return
   }
   let pwMint = 0
-  const attaches = new AttachRegister({ mint: () => `pwtoken-${(pwMint += 1)}-0123456789abcd` })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => `pwtoken-${(pwMint += 1)}-0123456789abcd` })
   const server = createServer((_req, res) => {
     res.writeHead(404)
     res.end()

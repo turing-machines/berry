@@ -18,10 +18,12 @@ curated:
 
 families:
   # The audio families stand before the vision ones — first match wins.
+  # No outputModalities row: §10.5/§10.22 narrow a card to what the
+  # wire carries END TO END, and the chat dialect consumes no audio
+  # output channel — a claimed modality the fold would drop is a lie.
   - match: "-audio"
     card:
       modalities: [audio/*]
-      outputModalities: [audio/*]
       contextWindow: 128000
       outputLimit: 16384
   - match: "^gpt-5"

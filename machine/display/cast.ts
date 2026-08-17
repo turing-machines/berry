@@ -30,6 +30,8 @@ import { Focus, MODEL_FOCUS_WALL_MS, USER_FOCUS_TTL_MS } from "./focus.ts"
 
 const DEFAULT_GEOMETRY = { width: 1280, height: 800 }
 const PROOF_WAIT_MS = 1500
+/** The presentation race's re-check pace — named, like every pace. */
+const PROOF_TICK_MS = 50
 const MISMATCH_NOTE_MS = 2000
 
 const MOUSE_TYPES = new Set(["mousePressed", "mouseReleased", "mouseMoved", "mouseWheel"])
@@ -41,6 +43,10 @@ export type CastSink = (event: string, data: JsonValue) => void
 export type CastParts = Readonly<{
   /** Capability minting is composition's randomness, handed in. */
   mint: () => string
+  /** §19.3/§10.14: the machine's ONE time sense is supplied, never
+   * ambient — a `= Date.now` default here left production on a second
+   * clock the witnesses never saw. */
+  now: () => number
   /** §11.16 at the relay: composition's record-plane redactor learns
    * every live token the moment it exists — a bench program that reads
    * /processes and prints it must land a mask, never the capability
@@ -117,7 +123,7 @@ export class CastSession {
   private readonly log: Log
   private readonly now: () => number
 
-  constructor(head: HeadName, process: ProcessId, declaration: CastDeclaration, viewToken: string, log: Log, now: () => number = Date.now) {
+  constructor(head: HeadName, process: ProcessId, declaration: CastDeclaration, viewToken: string, log: Log, now: () => number) {
     this.head = head
     this.process = process
     this.title = declaration.title
@@ -261,7 +267,7 @@ export class CastSession {
       this.toViewers("status", this.statusData())
       const deadline = this.now() + PROOF_WAIT_MS
       while (this.viewers.size > 0 && this.ackSeq <= this.pendingSeq && this.now() < deadline && !this.closed) {
-        await new Promise((resolveTick) => setTimeout(resolveTick, 50))
+        await new Promise((resolveTick) => setTimeout(resolveTick, PROOF_TICK_MS))
       }
       const frame = this.ackSeq > this.pendingSeq ? "presented" : this.frameSeq > this.pendingSeq ? "available" : "pending"
       return { attach: { live: { connected: this.viewers.size > 0, frame } } }
@@ -314,7 +320,7 @@ export class CastRegister {
     while (this.byToken.has(viewToken) || viewToken === declaration.feed) viewToken = this.parts.mint()
     this.parts.conceal?.("cast view token", viewToken)
     this.parts.conceal?.("cast feed token", declaration.feed)
-    const session = new CastSession(head, process, declaration, viewToken, this.parts.log ?? SILENT)
+    const session = new CastSession(head, process, declaration, viewToken, this.parts.log ?? SILENT, this.parts.now)
     this.byProcess.set(process, session)
     this.byToken.set(session.viewToken, { side: "view", session })
     this.byToken.set(session.feedToken, { side: "feed", session })

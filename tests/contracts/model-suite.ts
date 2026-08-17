@@ -20,7 +20,65 @@ export type ModelRig = Readonly<{
   make: (baseURL: string) => Model
   provider: string
   model: string
+  /** The provider's WIRE DIALECT — how the fake serves a stream, an
+   * error and a hang. The LAWS are wire-neutral; only the fixtures
+   * speak a vendor's shapes. Absent, the OpenAI chat dialect. */
+  dialect?: WireDialect
 }>
+
+/** One provider wire's fixture speech — the suite's laws stay neutral. */
+export type WireDialect = Readonly<{
+  stream: (res: ServerResponse, script: Readonly<{ deltas: readonly string[]; usage: Readonly<{ input: number; output: number }> }>) => void
+  error: (res: ServerResponse, status: number, message: string) => void
+  /** One delta, then a hang — the abort law's fixture. */
+  hang: (res: ServerResponse, delta: string) => void
+}>
+
+const OPENAI_DIALECT: WireDialect = {
+  stream: (res, script) =>
+    sse(res, [
+      ...script.deltas.map((delta) => ({ choices: [{ delta: { content: delta } }] })),
+      { choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: script.usage.input, completion_tokens: script.usage.output } },
+    ]),
+  error: (res, status, message) => {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end(JSON.stringify({ error: { message, code: status } }))
+  },
+  hang: (res, delta) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`)
+    // then hang — the abort must cut the read
+  },
+}
+
+/** The Messages-API speech: typed SSE events, usage split across
+ * message_start (input) and message_delta (output). */
+export const ANTHROPIC_DIALECT: WireDialect = {
+  stream: (res, script) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    const frame = (event: Readonly<{ type: string }> & Record<string, unknown>): void => {
+      res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    }
+    frame({ type: "message_start", message: { usage: { input_tokens: script.usage.input, output_tokens: 0 } } })
+    frame({ type: "content_block_start", index: 0, content_block: { type: "text" } })
+    for (const delta of script.deltas) frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta } })
+    frame({ type: "content_block_stop", index: 0 })
+    frame({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: script.usage.output } })
+    frame({ type: "message_stop" })
+    res.end()
+  },
+  error: (res, status, message) => {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end(JSON.stringify({ type: "error", error: { type: status < 500 ? "invalid_request_error" : "api_error", message } }))
+  },
+  hang: (res, delta) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { usage: { input_tokens: 1, output_tokens: 0 } } })}\n\n`)
+    res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text" } })}\n\n`)
+    res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta } })}\n\n`)
+    // then hang — the abort must cut the read
+  },
+}
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void
 
@@ -64,15 +122,10 @@ const collect = async (events: AsyncIterable<ModelEvent>): Promise<readonly Mode
 
 export const runModelSuite = (name: string, rig: ModelRig): void => {
   const config = { model: { provider: rig.provider, model: rig.model } }
+  const dialect = rig.dialect ?? OPENAI_DIALECT
 
   test(`${name} §10.1 grammar: text deltas fold in order, exactly one terminal end carries the provider usage`, async () => {
-    const door = await serve((_req, res) =>
-      sse(res, [
-        { choices: [{ delta: { content: "Hel" } }] },
-        { choices: [{ delta: { content: "lo" } }] },
-        { choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 7, completion_tokens: 2 } },
-      ]),
-    )
+    const door = await serve((_req, res) => dialect.stream(res, { deltas: ["Hel", "lo"], usage: { input: 7, output: 2 } }))
     try {
       const events = await collect(rig.make(door.url).generate(config, context, new AbortController().signal))
       const text = events.filter((e) => e.kind === "text").map((e) => (e.kind === "text" ? e.delta : "")).join("")
@@ -89,10 +142,7 @@ export const runModelSuite = (name: string, rig: ModelRig): void => {
   })
 
   test(`${name} §10.13 a 4xx refusal classifies model_rejected — deterministic, never the wire's retry`, async () => {
-    const door = await serve((_req, res) => {
-      res.writeHead(400, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: { message: "maximum context length exceeded", code: 400 } }))
-    })
+    const door = await serve((_req, res) => dialect.error(res, 400, "maximum context length exceeded"))
     try {
       await assert.rejects(
         () => collect(rig.make(door.url).generate(config, context, new AbortController().signal)),
@@ -104,10 +154,7 @@ export const runModelSuite = (name: string, rig: ModelRig): void => {
   })
 
   test(`${name} §10.13 a 5xx stays the wire's — model_transport, retried by the ladder`, async () => {
-    const door = await serve((_req, res) => {
-      res.writeHead(502, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: { message: "bad gateway" } }))
-    })
+    const door = await serve((_req, res) => dialect.error(res, 502, "bad gateway"))
     try {
       await assert.rejects(
         () => collect(rig.make(door.url).generate(config, context, new AbortController().signal)),
@@ -120,11 +167,7 @@ export const runModelSuite = (name: string, rig: ModelRig): void => {
 
   test(`${name} §7.10 the caller's abort is the caller's — the stream ends or rethrows raw, never dressed as a machine fault`, async () => {
     const abort = new AbortController()
-    const door = await serve((_req, res) => {
-      res.writeHead(200, { "content-type": "text/event-stream" })
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "one " } }] })}\n\n`)
-      // then hang — the abort must cut the read
-    })
+    const door = await serve((_req, res) => dialect.hang(res, "one "))
     try {
       let sawText = false
       try {

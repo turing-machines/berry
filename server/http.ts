@@ -2,7 +2,8 @@ import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
-import { asFault, fault, isFault } from "../core/fault.ts"
+import type { Fault } from "../core/fault.ts"
+import { asFault, fault, isFault, jsonOf } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readBlockId as readBlockIdOf, utf8Strict } from "../core/codec.ts"
 import { documentFace, escapeHtml, EXECUTABLE_WALL, executableType, htmlDocumentOf, injectPrelude, messageParts, provenanceName, recordFace, shortId, wordsOf } from "./display/face.ts"
@@ -30,13 +31,16 @@ import { handleCast } from "./display/cast-door.ts"
 import { handleAttach, handleAttachUpgrade } from "./display/attach-door.ts"
 import { handleStreamUpgrade } from "./display/stream-door.ts"
 import { acceptWebSocket } from "./ws.ts"
-import { NOTICE_BEAT_MS, textualMediaType } from "./wire.ts"
-import type { Activity, BlockView, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, ModelCardView, ModelSelectAnswer, ModelsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer } from "./wire.ts"
+import { json } from "./door-util.ts"
+import { EVENTS_KINDS_PARAM, NOTICE_BEAT_MS, textualMediaType } from "./wire.ts"
+import type { Activity, AnnounceInput, BlockView, CloseAnswer, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, InterruptAnswer, ModelCardView, ModelSelectAnswer, ModelsPage, Notice, ProcessesPage, RecordPage, RunAnswer, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer, UsagePage } from "./wire.ts"
 
 /**
  * The HTTP surface — transport only (§11.14): parse bytes and JSON, call
  * Machine's ingress and reads, map faults to statuses. External ingress
- * enqueues through Machine and synthesizes no call (§7.2); no store
+ * enqueues through Machine and synthesizes no call for a send (§7.2 —
+ * the deterministic door gestures leave their own machine-authored
+ * footprints); no store
  * commit happens here — machine/ingress.ts owns the landing. Reads serve
  * committed records and the observation channel; byte egress is
  * Machine's one read-only outward door (§10.6) — addressed blocks, blob
@@ -110,12 +114,10 @@ const contentDisposition = (name: string): string => {
   return `inline; filename="${fallback}"; filename*=UTF-8''${encoded}`
 }
 
-/** One answerer for every door — the loopback surface and the outward
- * listener speak the same JSON envelope. */
-export const json = (res: ServerResponse, status: number, body: JsonValue): void => {
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8" })
-  res.end(JSON.stringify(body))
-}
+/** One answerer for every door — the home is door-util.ts; re-exported
+ * so the outward listener (federation.ts) reads it from the surface it
+ * mirrors. */
+export { json } from "./door-util.ts"
 
 /** §10.6: the ONE decider of a served content-type — a stored media
  * type leaves the door with its charset STATED when the type is
@@ -177,6 +179,16 @@ const FAULT_STATUS: Readonly<{ [code: string]: number }> = {
   [HEAD_CLOSED]: 409,
 }
 
+/** §10.D4: ONE status decider for every door's caught ingress fault —
+ * an unknown head is 404 from every door it surfaces at, a closed
+ * head 409, an unnamed code the caller's defect at 400; the blanket
+ * 500 stays reserved for faults no door caught. Hardcoded per-door
+ * statuses drifted: /close answered 400 for a ghost head while
+ * /interrupt answered 404, and the witness pinned the lie. */
+const answerFault = (res: ServerResponse, failure: Fault): void => {
+  json(res, FAULT_STATUS[failure.code] ?? 400, { fault: jsonOf(failure) })
+}
+
 /** The one lenient digest reading (§2.5) widened to the web's nullable
  * query parameter — the codec's reader decides, this only spells null. */
 const readBlockId = (text: string | null): BlockId | undefined => (text === null ? undefined : readBlockIdOf(text))
@@ -196,7 +208,7 @@ const readHeadName = (text: string): Readonly<{ head: HeadName }> | Readonly<{ f
   try {
     return { head: headNameFrom(text) }
   } catch (error) {
-    return { fault: asFault(error, "head_name_invalid") as unknown as JsonValue }
+    return { fault: jsonOf(asFault(error, "head_name_invalid")) }
   }
 }
 
@@ -245,7 +257,7 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
         res.end()
         return
       }
-      json(res, FAULT_STATUS[failure.code] ?? 500, { fault: failure as unknown as JsonValue })
+      json(res, FAULT_STATUS[failure.code] ?? 500, { fault: jsonOf(failure) })
     })
   })
   // §12: the attach wires are WebSocket upgrades — the same origin
@@ -289,7 +301,7 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
       // one streaming pass the delta/state torrent once woke every
       // subscriber into a read per second). Absent means all; unknown
       // names are inert; the beat always rides (liveness).
-      const asked = (url.searchParams.get("kinds") ?? "").split(",").map((kind) => kind.trim()).filter((kind) => kind !== "")
+      const asked = (url.searchParams.get(EVENTS_KINDS_PARAM) ?? "").split(",").map((kind) => kind.trim()).filter((kind) => kind !== "")
       const kinds = asked.length === 0 ? undefined : new Set(asked)
       const push = (notice: Notice): void => {
         if (kinds !== undefined && notice.kind !== "beat" && !kinds.has(notice.kind)) return
@@ -359,12 +371,12 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       landed = await deps.machine.ingressSend(named.head, body)
     } catch (error) {
       if (!isFault(error)) throw error
-      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+      return answerFault(res, error.fault)
     }
     if (landed.delivery !== undefined) {
       // The message and its content landed; only the delivery failed —
       // the answer separates the two facts instead of undoing the first.
-      return json(res, 409, { block: landed.block, head: named.head, fault: landed.delivery as unknown as JsonValue })
+      return json(res, 409, { block: landed.block, head: named.head, fault: jsonOf(landed.delivery) })
     }
     const answer: SendAnswer = { block: landed.block, head: named.head }
     return json(res, 202, answer as unknown as JsonValue)
@@ -379,10 +391,11 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     try {
       const born = await deps.machine.ingressRun(named.head, body)
-      return json(res, 202, { head: born.head as string })
+      const answer: RunAnswer = { head: born.head as string }
+      return json(res, 202, answer as unknown as JsonValue)
     } catch (error) {
       if (!isFault(error)) throw error
-      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+      return answerFault(res, error.fault)
     }
   }
 
@@ -419,7 +432,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       return json(res, 202, answer as unknown as JsonValue)
     } catch (error) {
       if (!isFault(error)) throw error
-      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+      return answerFault(res, error.fault)
     }
   }
 
@@ -432,10 +445,11 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     try {
       const closed = await deps.machine.ingressClose(named.head)
-      return json(res, 202, { head: closed.head as string, status: closed.status })
+      const answer: CloseAnswer = { head: closed.head as string, status: closed.status }
+      return json(res, 202, answer as unknown as JsonValue)
     } catch (error) {
       if (!isFault(error)) throw error
-      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+      return answerFault(res, error.fault)
     }
   }
 
@@ -446,7 +460,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     try {
       bytes = await readBytes(req, BLOB_BODY)
     } catch (error) {
-      return json(res, 413, { fault: asFault(error, "blob_too_large") as unknown as JsonValue })
+      return json(res, 413, { fault: jsonOf(asFault(error, "blob_too_large")) })
     }
     const declared = (req.headers["content-type"] ?? "").split(";")[0]?.trim() ?? ""
     const mediaType = declared.length === 0 ? "application/octet-stream" : declared
@@ -455,7 +469,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       held = await deps.machine.ingressBlob(bytes, mediaType)
     } catch (error) {
       if (!isFault(error)) throw error
-      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+      return answerFault(res, error.fault)
     }
     const answer: UploadAnswer = held
     return json(res, 200, answer as unknown as JsonValue)
@@ -778,7 +792,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       entries = decodeTree(manifest.payload)
     } catch (error) {
       if (!isFault(error)) throw error
-      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+      return answerFault(res, error.fault)
     }
     const entry = entries.find((candidate) => candidate.path === path)
     if (entry === undefined) {
@@ -959,7 +973,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       } catch (error) {
         const failure = asFault(error, "server_failed")
         if (failure.code !== "block_unknown") throw error
-        return json(res, 404, { fault: failure as unknown as JsonValue })
+        return json(res, 404, { fault: jsonOf(failure) })
       }
     }
     let bytes: Uint8Array
@@ -972,7 +986,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     } catch (error) {
       const failure = asFault(error, "server_failed")
       if (failure.code !== "block_unknown" && failure.code !== "blob_bytes_missing") throw error
-      return json(res, 404, { fault: failure as unknown as JsonValue })
+      return json(res, 404, { fault: jsonOf(failure) })
     }
     res.writeHead(200, {
       "content-type": "application/octet-stream",
@@ -1000,24 +1014,24 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     try {
       body = await readBytes(req, BUNDLE_BODY)
     } catch (error) {
-      return json(res, 413, { fault: asFault(error, "bundle_too_large") as unknown as JsonValue })
+      return json(res, 413, { fault: jsonOf(asFault(error, "bundle_too_large")) })
     }
     let bundle: ReturnType<typeof decodeBundle>
     try {
       bundle = decodeBundle(body)
     } catch (error) {
-      return json(res, 400, { fault: asFault(error, "bundle_undecodable") as unknown as JsonValue })
+      return json(res, 400, { fault: jsonOf(asFault(error, "bundle_undecodable")) })
     }
     let landed
     try {
       landed = await deps.machine.ingressClosure(bundle, named?.head)
     } catch (error) {
-      return json(res, 400, { fault: asFault(error, "bundle_refused") as unknown as JsonValue })
+      return json(res, 400, { fault: jsonOf(asFault(error, "bundle_refused")) })
     }
     if (landed.delivery !== undefined) {
       // The closure landed; only the delivery failed — the response
       // separates the two facts instead of undoing the first.
-      return json(res, 409, { roots: [...landed.roots], fault: landed.delivery as unknown as JsonValue })
+      return json(res, 409, { roots: [...landed.roots], fault: jsonOf(landed.delivery) })
     }
     const answer: ClosureAnswer = { roots: landed.roots, ...(landed.delivered === undefined ? {} : { delivered: landed.delivered }) }
     return json(res, 200, answer as unknown as JsonValue)
@@ -1043,7 +1057,10 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       }
       offers = declaredOffers.map((held) => ({ offer: held["offer"] as string, wire: held["wire"] as string, presentation: held["presentation"] as string }))
     }
-    deps.machine.announce(body["client"], body["statement"], offers)
+    // §23.3: the validated body IS the wire's AnnounceInput — the tie
+    // that keeps the door's reader and the contract one shape.
+    const input: AnnounceInput = { client: body["client"], statement: body["statement"], ...(offers === undefined ? {} : { attach: offers }) }
+    deps.machine.announce(input.client, input.statement, input.attach === undefined ? undefined : [...input.attach])
     return json(res, 202, { client: body["client"] })
   }
 
@@ -1055,7 +1072,8 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     const named = readHeadName(body["head"])
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     await deps.machine.interrupt(named.head)
-    return json(res, 202, { head: named.head })
+    const answer: InterruptAnswer = { head: named.head as string }
+    return json(res, 202, answer as unknown as JsonValue)
   }
 
   if (route === "GET /heads") {
@@ -1146,6 +1164,11 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   if (route === "GET /activity") {
     const named = readHeadParam(url)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
+    // §10.D4: an unknown head is 404 at every head door. The register
+    // is a mirror over ADMITTED heads, so the address resolves against
+    // the record first — a 200 IDLE for a ghost once read as truth.
+    const at = await deps.records.snapshot()
+    if (at.head(named.head) === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
     const activity: Activity = deps.machine.observation.activityOf(named.head)
     return json(res, 200, activity as unknown as JsonValue)
   }
@@ -1169,9 +1192,17 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     const state = at.head(named.head)
     if (state === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
-    const head = { name: named.head as string, usage: foldTrajectoryUsage((id: BlockId) => at.block(id), state.tip) }
-    const meter = deps.meter === undefined ? null : deps.meter.reading()
-    return json(res, 200, { line: deps.records.line, meter, record, head } as unknown as JsonValue)
+    // §23.3 UNCAST on purpose: typing the port's readings against the
+    // wire's UsagePage is what ties the two shapes — a drifted field
+    // fails tsc here, never at a client (the ModelsPage pattern).
+    const meter: UsagePage["meter"] = deps.meter === undefined ? null : deps.meter.reading()
+    const page: UsagePage = {
+      line: deps.records.line,
+      meter,
+      record,
+      head: { name: named.head as string, usage: foldTrajectoryUsage((id: BlockId) => at.block(id), state.tip) },
+    }
+    return json(res, 200, page as unknown as JsonValue)
   }
 
   if (route === "GET /events") {

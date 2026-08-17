@@ -5,7 +5,7 @@ import type { LiveViewEntry } from "./panes"
 import { EMBED_AUTHORITY } from "./page"
 import { serverUrl } from "../../packages/protocol/server-url"
 import { shellOf } from "../../packages/shell-api/shell-api"
-import { color } from "../../packages/ui/theme"
+import { color, font } from "../../packages/ui/theme"
 
 /**
  * THE LIVE-VIEW MOUNT (§11.17): a live process's own interface at its
@@ -262,5 +262,5 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
   emptyText: { fontSize: 13, color: color.inkMuted, textAlign: "center" },
   attachHelp: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 10 },
-  command: { fontSize: 12, fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace", color: color.ink, backgroundColor: color.surface, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 4, borderWidth: 1, borderColor: color.border },
+  command: { fontSize: 12, fontFamily: font.mono, color: color.ink, backgroundColor: color.surface, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 4, borderWidth: 1, borderColor: color.border },
 })

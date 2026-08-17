@@ -8,7 +8,10 @@ Berry is a **language machine**: an agent runtime whose entire memory is
 an append-only DAG of immutable, content-addressed blocks. One Model
 generation is its native compute pass; a "Computer" (host process) is an
 external peripheral reached through a port. A loopback HTTP server
-exposes the machine; an Expo app (`app/`) is the UI.
+exposes the machine; the clients under `clients/` render it — one
+universal Expo UI (`clients/glass`, compiled to web/iOS/Android) plus
+platform shells (`clients/desktop`, an Electron host) and bridges
+(`clients/attach-host`).
 
 Four primitives — **Block**, **Blob**, **Store**, **Head** — express
 everything. There is deliberately *no* core type for agent, tool,
@@ -25,23 +28,28 @@ four (ARCHITECTURE.md §21 proves it).
   and canonical codec. Never edit it; witnesses pin its digest.
 - Before adding anything to the core, walk the §22 admission checklist
   (can existing primitives express it? why isn't it composed content?).
+- A principle of this house: a bug fixed by ADDING code is a patch;
+  the fix is deriving the invariant and DELETING code. Prose that
+  restates an executable fact is drift on a timer — point at the
+  executable source instead (this file tries to practice that).
 
 ## Layout
 
 | Dir | Role |
 |---|---|
-| `core/` | Pure domain: block, canonical codec + sha256, graph, store, head, window, sign. Only host import: `node:crypto`. |
+| `core/` | Pure domain: block, canonical codec + sha256, graph, store, head, window, message, blob, bundle, tree, sign, usage, fault. Only host import: `node:crypto`. |
 | `ports/` | Interface boundaries (record/blob store, model, computer, clock, log, meter, signer). No implementations. |
-| `mmi/` | Machine–Model Interface: blocks → model context, event-stream decode, program extraction. Model-neutral. |
-| `machine/` | The orchestrator: scheduling, step, ingress (owns every write), admission, systools, process sessions, recovery. |
-| `adapters/` | The only backend layer allowed npm imports: file/memory storage, OpenAI/OpenRouter model, host computer, log, meter, markdown. |
-| `server/` | Transport only: `http.ts` (loopback door, JSON+SSE), `federation.ts` (signed outward door), `wire.ts` (app↔server contract, zero imports). |
+| `mmi/` | Machine–Model Interface: blocks → model context, event-stream decode, program extraction, teachings. Model-neutral. |
+| `machine/` | The orchestrator: scheduling, step, ingress (owns every write), admission, systools, process sessions, recovery — plus `machine/display/` (attach/cast/stream registers, focus) and the live pump. |
+| `adapters/` | The only backend layer with a blanket npm grant: file/memory storage, the model dialects (`adapters/model/`: openai, openrouter, anthropic, gemini live, the carrier, the catalog loader), host computer, log, meter, markdown. |
+| `catalog/` | Per-provider YAML sheets of per-model facts (§10.22) — the static half of every model card is DATA here, never source. |
+| `server/` | Transport only: `http.ts` (loopback door, JSON+SSE+WebSocket), `ws.ts`, `federation.ts` (signed outward door), `server/display/` (cast/attach/stream doors, the WebRTC bridge), `wire.ts` (client contract, zero imports). |
 | `indexer/` | "Recall" semantic search — a pure HTTP *client* of the doors, nothing from inside the walls. |
-| `composition/` | The one assembly root (`main.ts`): secrets, adapters, authority, randomness, limits live here and only here. |
-| `app/` | Expo (web/iOS/Android) UI, separate package. Imports nothing from the backend except `server/wire.ts`. |
+| `composition/` | The one assembly root (`main.ts`): secrets, adapters, authority, randomness, limits, the env knob table live here and only here. |
+| `clients/` | `glass` (the one product UI), `desktop` (Electron shell), `attach-host` (browser/app bridge), `packages/{shell-api,protocol,ui}` (the shared product packages). Clients reach the repo only through the packages and `server/wire.ts`. |
 | `seed/` | Plain-file seed image loaded at boot: identity, prefix instructions, user tools. |
 | `tests/` | `laws/` — one witness file per architectural law; `contracts/` — port conformance suites shared by adapters. |
-| `scripts/` | `arch-check.ts` (dependency walls, executable), `dev.sh`, `infra.ts`, `trajectory-audit.ts`. |
+| `scripts/` | `arch-check.ts` (dependency walls, executable), `dev.sh`, `infra.ts`, `trajectory-audit.ts`, `cloc.sh`. |
 | `infra/` | docker-compose for the local embedder (`berry-embed`, port 8600). |
 | `workspace/` | Runtime bench for spawned programs — gitignored, never commit. |
 | `.berry/` | Machine state (records, blobs, recall, identity key) — gitignored, never commit or hand-edit. |
@@ -55,53 +63,50 @@ four (ARCHITECTURE.md §21 proves it).
     that needs transpilation.
 - Strict tsconfig: `strict`, `exactOptionalPropertyTypes`,
   `noUncheckedIndexedAccess`, `verbatimModuleSyntax`, …
-- Root npm deps are just `openai` and `markdown-it`. Adding a dependency
-  is an architectural decision, not a convenience.
-- `app/` has its own tsconfig (extends `expo/tsconfig.base`) and is
-  **not** covered by root typecheck; imports there omit extensions.
+- Root npm dependencies are `package.json`'s SSOT — each one is an
+  architectural decision, not a convenience; per-layer grants are
+  conscious amendments annotated in `scripts/arch-check.ts` (the `ws`,
+  `werift` and `opusscript` server grants are proven protocol automata,
+  bought, never hand-rolled).
+- `clients/*` have their own tsconfigs (glass extends
+  `expo/tsconfig.base`); imports there omit extensions and are covered
+  by `typecheck:glass` / `typecheck:desktop`, not the root typecheck.
 
 ## Commands
 
 ```sh
-npm run check       # typecheck + app typecheck + arch + test — run before finishing any work
-npm run typecheck   # tsc --noEmit (backend)
-npm run typecheck:app # tsc -p app --noEmit (part of check)
-npm run arch        # dependency-wall enforcement (scripts/arch-check.ts)
-npm test            # node --test, tests/**/*.test.ts (node:test + node:assert/strict)
-npm run dev         # full dev stack: server (4400) + Expo web (8081), loads .env
-npm run dev:fresh   # same, wiping .berry/ and workspace/ first
-npm start           # server only: node composition/main.ts
+npm run check         # typecheck + glass + desktop + arch + test — run before finishing any work
+npm run typecheck     # tsc --noEmit (backend)
+npm run typecheck:glass    # tsc -p clients/glass --noEmit
+npm run typecheck:desktop  # tsc -p clients/desktop --noEmit
+npm run arch          # dependency-wall enforcement (scripts/arch-check.ts)
+npm test              # node --test, tests/**/*.test.ts (node:test + node:assert/strict)
+npm run dev           # full dev stack: server (4400) + Expo web (8081), loads .env
+npm run dev:fresh     # same, wiping .berry/ and workspace/ first
+npm run desktop       # the Electron shell's dev run (clients/desktop)
+npm start             # server only: node composition/main.ts
+npm run audit:trajectory   # scripts/trajectory-audit.ts over a live record
 ```
 
 Tests use **node's built-in runner** — no jest/vitest. New architectural
-laws get a witness in `tests/laws/`; new port implementations run the
+laws get a witness in `tests/laws/`; new port implementations sign the
 shared suites in `tests/contracts/`.
 
 ## Dependency walls (enforced by `npm run arch`)
 
-The executable table in `scripts/arch-check.ts` is the SSOT. Summary:
-
-| Layer | May import | `node:*` | npm |
-|---|---|---|---|
-| core | core | `node:crypto` only | no |
-| ports | core, ports | none | no |
-| mmi | core, ports, mmi | none | no |
-| machine | core, ports, mmi, machine | none | no |
-| adapters | core, ports, adapters | any | **yes** |
-| server | core, ports, machine, server | any | no |
-| indexer | indexer only (HTTP client of the doors) | any | no |
-| composition | everything | any | no |
-| app | app + the single exception `server/wire.ts` | none | yes |
-| scripts | everything backend + scripts | any | yes |
-| tests | everything, app and scripts included | any | yes |
-
-Also enforced: no value-import cycles (convert to `import type` or break
-the edge; dynamic `import()`/`require` count as value edges, computed
-specifiers refuse outright); `server/wire.ts` has zero imports and its
-mirrored constants/shapes are pinned by `tests/laws/dependencies.test.ts`;
-NO server module commits, writes blobs or mints blocks — the check is
-symbol-resolved through the type checker, so aliases and helper modules
-evade nothing; `machine/ingress.ts` owns every landing. The walls law is
+The executable `LAYERS` table in `scripts/arch-check.ts` is the SSOT —
+read it there; a summary restated here went stale within a week of the
+last layer change. The shape: core is pure; ports state boundaries; mmi
+composes over both; machine orchestrates below the adapters; adapters
+absorb vendor wire; server is transport over machine; indexer is walled
+to itself (an HTTP client of the doors); composition reaches everything;
+the client layers reach only their packages and the zero-import
+`server/wire.ts` (granted to `clients/glass` and `clients/packages/protocol`).
+Also enforced: no value-import cycles; `server/wire.ts` stays
+zero-import with its mirrored shapes pinned by
+`tests/laws/dependencies.test.ts`; NO server module commits, writes
+blobs or mints blocks (symbol-resolved through the type checker) —
+`machine/ingress.ts` owns every landing. The walls law is
 ARCHITECTURE.md §23.
 
 ## Invariants that must survive any change
@@ -115,20 +120,25 @@ ARCHITECTURE.md §23.
 3. **Head is the write cursor, Window the read aperture** — never
    conflate them.
 4. **Ownership (§20).** The mutable-state owners are an exact,
-   EXECUTABLE list (`tests/laws/ownership.test.ts` derives and pins it):
-   six machine classes (Machine, ProcessManager, ProcessSession,
-   Observation, Carries, StepView), the adapters' transport state, and
-   the indexer's Sidecar. Everything else is immutable values and pure
-   functions. Dependencies are explicit constructor params — no service
-   locators, no ambient state.
-5. **Composition-only authority.** Secrets, adapters, randomness and
-   operational limits are supplied in `composition/` and nowhere else.
+   EXECUTABLE list — `tests/laws/ownership.test.ts` derives and pins it
+   (do not trust any prose enumeration, including this file's past
+   ones). The witness also refuses module-level `let`/`var` in backend
+   layers and ambient `Date.now`/`Math.random` in the pure layers.
+   Dependencies are explicit constructor params — no service locators,
+   no ambient state.
+5. **Composition-only authority.** Secrets, adapters, randomness,
+   policy limits and the machine's time sense are supplied in
+   `composition/` and nowhere else; every env knob goes through its one
+   `MACHINE_KNOBS` table (the §11.3 seal subtracts the same table).
    Core never mints a secret.
 6. **Systools are firmware** — defined in `machine/`, never loaded from
    seed; each declares a required capability.
 7. **Diagnostics (§18).** One log port; unwired parts are silent; the
    message is a constant and everything variable is a field; every line
    passes the composition redactor.
+8. **Retries carry terminals.** An unquenchable retry is a known bug
+   class here: every loop states its bound (a patience wall, a retry
+   limit, a caller's signal) — see the carrier, the fence, the doors.
 
 ## Style
 
@@ -137,14 +147,17 @@ ARCHITECTURE.md §23.
 - Comments explain *why* and cite laws (`§N.M`), sometimes with
   postmortems of real failures. Match this register; don't add comments
   that narrate the code.
+- Repository language is English throughout — code, UI strings, canned
+  messages, docs.
 
 ## Environment
 
-Boot requires `BERRY_MODEL` and one of `OPENROUTER_API_KEY` /
-`OPENAI_API_KEY` (the key selects the model adapter). `.env` at the repo
-root is loaded by `scripts/dev.sh` (real shell env wins). Notable knobs:
-`BERRY_DIR`, `PORT` (main door, default 4400), `BERRY_FEDERATION_PORT`
-(closed if unset), `BERRY_RECALL_PORT` (recall, default 7787, `"off"`
-disables), `BERRY_EMBED_URL`, `LOG`/`LOG_FORMAT`,
-`EXPO_PUBLIC_BERRY_URL` (app → server, default `http://127.0.0.1:4400`).
-Never commit `.env` or print its values.
+Boot requires `BERRY_MODEL` and one provider key (`OPENROUTER_API_KEY`,
+`OPENAI_API_KEY`; `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` mount their
+providers alongside). The default provider follows `BERRY_PROVIDER`
+when set. The FULL knob list is executable: `MACHINE_KNOBS` in
+`composition/main.ts` — every knob composition consumes, and exactly
+what the §11.3 program-environment seal subtracts (witnessed by
+`tests/laws/program-env.test.ts`). `.env` at the repo root is loaded by
+`scripts/dev.sh` (real shell env wins). Never commit `.env` or print
+its values.

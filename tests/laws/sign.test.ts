@@ -152,7 +152,7 @@ test("§15 sys_sign settles the verified canonical value, and the signed block i
   assert.deepEqual(Object.keys(message.extension), ["signature"]) // §14.9: the exact field
   const value = decodeSignatureValue(message.extension["signature"] as JsonValue)
   assert.equal(value.key, PUBLIC_HEX)
-  assert.equal(verifySignature(value), true) // §15.4: verified before commit — re-verifiable forever
+  assert.equal(verifySignature(value), true) // §15.S4: verified before commit — re-verifiable forever
   // §8.2: the literal minted its own content block, and that block IS what was signed
   const signed = (await r.records.snapshot()).block(value.over)
   assert.ok(signed !== undefined)
@@ -214,7 +214,7 @@ test("§17.3 a granted sign contract without its handler refuses Step constructi
   )
 })
 
-test("§15.4 a defective signer settles the call as its fault — an unverifiable signature never commits", async () => {
+test("§15.S4 a defective signer settles the call as its fault — an unverifiable signature never commits", async () => {
   const good = attestationSigner(PRIVATE)
   const forged = { key: good.key, sign: (over: BlockId) => ({ ...good.sign(over), sig: "00".repeat(64) }) }
   const handler = signSystools({ [IDENTITY_SIGNER]: forged })["sys_sign"]

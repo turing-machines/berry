@@ -130,13 +130,14 @@ const rig = async (chatPasses: ModelEvent[][], turnScripts: ModelEvent[][]) => {
   let machine!: Machine
   const streams = new StreamRegister({ mint: () => `stream-token-${Math.random().toString(16).slice(2)}` })
   const pump = new LivePump({
-    model,
+    live: (config, context, signal) => liveModel.live(config, context, signal),
     streams,
     transcript: async (to, text) => {
       await machine.ingressTranscript(to, text)
     },
   })
   machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model,
@@ -406,7 +407,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
     name: "waiting-line",
     daemon: true,
     config: { model: { provider: "live", model: "scripted-live" } },
-    // §14.3/§19.6 THE HELD TABLE: the door dials the child's table at
+    // §9.1/§14.3 THE HELD TABLE: the door dials the child's table at
     // birth — the line holds EXACTLY this set; everything else does
     // not exist for it (and never reaches the vendor's declarations),
     // including every tool added to the machine later.
@@ -500,15 +501,19 @@ test("THE DIAL WALL: a vendor handshake that answers nothing faults the pass ins
   const { LivePump } = await import("../../machine/live.ts")
   const { StreamRegister } = await import("../../machine/display/stream.ts")
   const streams = new StreamRegister({ mint: () => "wall-token" })
-  const model: Model = {
-    generate: () => (async function* () {})(),
+  const pump = new LivePump({
     live: () => new Promise(() => undefined), // the witnessed class: connect never resolves, never rejects
-  }
-  const pump = new LivePump({ model, streams, transcript: async () => undefined, dialMs: 50 })
+    streams,
+    transcript: async () => undefined,
+    dialMs: 50,
+  })
   const t0 = Date.now()
   await assert.rejects(
     pump.ensure(headNameFrom("walled"), { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null }),
-    (error: unknown) => (error as { fault?: { code?: string } }).fault?.code === "model_timeout",
+    // §10.13: the dial wall speaks the carrier's class — no_carrier
+    // re-runs the pass; model_timeout minted here once landed as
+    // teaching input and skipped the redo rung.
+    (error: unknown) => (error as { fault?: { code?: string } }).fault?.code === "no_carrier",
     "the wall faults — the ladder retries visibly instead of an eternal silent hang",
   )
   assert.ok(Date.now() - t0 < 3000, "the wall is the pump's own bound")
@@ -519,12 +524,8 @@ test("A REFUSED WITNESS NEVER MUTES THE LINE: a transcript landing that faults (
   const { StreamRegister } = await import("../../machine/display/stream.ts")
   const streams = new StreamRegister({ mint: () => `mute-token-${Math.random().toString(16).slice(2)}` })
   const liveModel = new ScriptedLiveModel()
-  const model: Model = {
-    generate: () => (async function* () {})(),
-    live: (config, context, signal) => liveModel.live(config, context, signal),
-  }
   const pump = new LivePump({
-    model,
+    live: (config, context, signal) => liveModel.live(config, context, signal),
     streams,
     transcript: async () => {
       throw fault("head_closed", { head: "muted" }) // the landing refuses — the head is closing under a hang-up
@@ -558,8 +559,7 @@ test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — t
   const { StreamRegister } = await import("../../machine/display/stream.ts")
   const streams = new StreamRegister({ mint: () => "outlive-token" })
   let closed = false
-  const model: Model = {
-    generate: () => (async function* () {})(),
+  const pump = new LivePump({
     live: async (_config, _context, signal) => {
       signal.addEventListener("abort", () => {
         closed = true
@@ -574,8 +574,10 @@ test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — t
         },
       }
     },
-  }
-  const pump = new LivePump({ model, streams, transcript: async () => undefined, dialMs: 40 })
+    streams,
+    transcript: async () => undefined,
+    dialMs: 40,
+  })
   await pump.ensure(headNameFrom("outlived"), { model: { provider: "live", model: "x" } }, { system: [], window: [], brief: "", tools: [], carry: null })
   await new Promise((tick) => setTimeout(tick, 120)) // three walls past the dial
   assert.equal(closed, false, "the wall cleared when the race settled — the session stands")

@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { JsonValue } from "../core/json.ts"
-import { asFault, isFault } from "../core/fault.ts"
+import { asFault, fault, isFault, jsonOf } from "../core/fault.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import type { SignatureValue } from "../core/sign.ts"
 import { decodeSignatureValue, verifySignature } from "../core/sign.ts"
@@ -76,7 +76,7 @@ const readSignatureHeader = (raw: string | readonly string[] | undefined): SealR
   try {
     return { signature: decodeSignatureValue(parsed) }
   } catch (error) {
-    return { status: 400, fault: asFault(error, "signature_invalid") as unknown as JsonValue }
+    return { status: 400, fault: jsonOf(asFault(error, "signature_invalid")) }
   }
 }
 
@@ -94,7 +94,7 @@ export const startFederationDoor = async (deps: FederationDeps): Promise<Readonl
         res.end()
         return
       }
-      json(res, 500, { fault: failure as unknown as JsonValue })
+      json(res, 500, { fault: jsonOf(failure) })
     })
   })
   await new Promise<void>((resolve) => server.listen(deps.port, deps.host ?? "0.0.0.0", resolve))
@@ -120,7 +120,7 @@ const handle = async (deps: FederationDeps, head: HeadName, req: IncomingMessage
       },
     })
   }
-  // Order at the threshold: cap → seal present → bundle whole → one
+  // Order at the threshold (§10.D5): seal present → cap → bundle whole → one
   // root equal to `over` → key admitted → seal verifies → the one
   // ingress. Cheap checks first; nothing lands before the last.
   const read = readSignatureHeader(req.headers[SIGNATURE_HEADER])
@@ -130,13 +130,13 @@ const handle = async (deps: FederationDeps, head: HeadName, req: IncomingMessage
   try {
     body = await readBytes(req, BUNDLE_BODY)
   } catch (error) {
-    return json(res, 413, { fault: asFault(error, "bundle_too_large") as unknown as JsonValue })
+    return json(res, 413, { fault: jsonOf(asFault(error, "bundle_too_large")) })
   }
   let bundle: ReturnType<typeof decodeBundle>
   try {
     bundle = decodeBundle(body) // §5.6: self-verifying — a flipped byte is undecodable, not a smaller bundle
   } catch (error) {
-    return json(res, 400, { fault: asFault(error, "bundle_undecodable") as unknown as JsonValue })
+    return json(res, 400, { fault: jsonOf(asFault(error, "bundle_undecodable")) })
   }
   const roots = rootsOf(bundle.blocks)
   if (roots.length !== 1 || roots[0] !== sealed.over) {
@@ -173,11 +173,19 @@ const handle = async (deps: FederationDeps, head: HeadName, req: IncomingMessage
     landed = await deps.machine.ingressClosure(bundle, head, { signature: sealed, ...(peer.label === undefined ? {} : { peer: peer.label }) })
   } catch (error) {
     if (!isFault(error)) throw error
-    return json(res, 400, { fault: error.fault as unknown as JsonValue })
+    return json(res, 400, { fault: jsonOf(error.fault) })
   }
-  if (landed.delivery !== undefined || landed.delivered === undefined) {
+  if (landed.delivery !== undefined) {
     // The closure landed; only the delivery failed — two facts, separated.
-    return json(res, 409, { roots: [...landed.roots], fault: (landed.delivery ?? { code: "delivery_refused" }) as unknown as JsonValue })
+    return json(res, 409, { roots: [...landed.roots], fault: jsonOf(landed.delivery) })
+  }
+  if (landed.delivered === undefined) {
+    // Unreachable by construction: this door ALWAYS asks delivery to
+    // the reception head, so the machine answers delivered xor
+    // delivery. A third state is the machine's own defect — asserted
+    // as such (the 500 road), never dressed as a lawful refusal the
+    // sender could act on.
+    throw fault("closure_answer_incomplete", { expected: "delivered xor delivery when a delivery head was asked" })
   }
   // The receipt: the arrival evidence block's own id — the sender's
   // courier prints it and the sending model reads a durable claim.

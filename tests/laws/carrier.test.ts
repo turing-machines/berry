@@ -200,6 +200,43 @@ test("§10.11 THE SPOKEN STREAM DIES FAST: a stream that spoke and stopped cuts 
   birth.abort() // leave nothing pending
 })
 
+test("§10.22 the raised mid wall stands ALONE — a card floor above the pre-flow wall holds; min()-mixing once clamped every floor to composition's 60s", async () => {
+  // The pre-flow wall (40ms) is BELOW the card's floor (250ms): the
+  // clamp bug would cut the spoken stream at 40ms; the law holds the
+  // wall open past a 120ms probe and still fires by the floor.
+  const carded: Model = {
+    generate: scripted([{ events: [text("thinking")], hangAfter: true }]).generate,
+    card: async () => ({ reasoning: { stallFloorMs: 250 } }),
+  }
+  const carried = carrier(carded, { walls: { silenceMs: 40, progressMs: 60_000, midSilenceMs: 40 }, sleep: async () => undefined })
+  const running = consume(carried.generate(config, context, wide.signal))
+  const probed = await Promise.race([running, sleepMs(120).then(() => "patient" as const)])
+  assert.equal(probed, "patient", "after the first event the mid wall stands alone — the pre-flow wall never clamps it")
+  const outcome = await Promise.race([running, sleepMs(2_000).then(() => "wedged" as const)])
+  assert.notEqual(outcome, "wedged", "the raised wall still fires — patience is bounded")
+  assert.ok(typeof outcome === "object" && isFault(outcome.error) && outcome.error.fault.code === NO_CARRIER)
+})
+
+test("pre-flow patience is TERMINAL — the summed backoff schedule exhausts into no_carrier; an unquenchable retry is a known bug class in this house", async () => {
+  const sleeps: number[] = []
+  const carried = carrier(
+    scripted([{ error: new Error("reset") }, { error: new Error("reset") }, { error: new Error("reset") }, { events: [text("never"), end] }]),
+    {
+      walls: { silenceMs: 5_000, progressMs: 30_000, patienceMs: 2_000 },
+      sleep: async (ms) => void sleeps.push(ms),
+      random: () => 0,
+    },
+  )
+  const { events, error } = await consume(carried.generate(config, context, wide.signal))
+  assert.deepEqual(sleeps, [500, 1000], "500+1000 fit the 2000ms budget; the next rung (2000) would burst it")
+  assert.equal(events.filter((event) => event.kind === "retry").length, 2, "every rung that ran was stated in-stream")
+  assert.ok(isFault(error) && error.fault.code === NO_CARRIER, "exhaustion is terminal, never one more rung")
+  const detail = error.fault.detail as { after?: string; attempts?: number; message?: string }
+  assert.equal(detail.after, "model_transport")
+  assert.equal(detail.attempts, 3)
+  assert.ok(String(detail.message).includes("patience"), "the fault names the wall it died on")
+})
+
 test("§10.22 the card raises the mid-stream wall per model — a reasoning family's stall floor beats the universal wall; the carrier reads a number, never a name", async () => {
   // Without a card the tiny mid wall (40ms) kills a spoken-then-silent
   // stream almost at once; the card's floor (250ms) must outlast a

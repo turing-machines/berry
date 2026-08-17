@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import type { JsonValue } from "../../../core/json.ts"
 import { isJsonObject } from "../../../core/json.ts"
 import { fault } from "../../../core/fault.ts"
+import { approxTokens, wireCallId } from "../dialect.ts"
 import type { MediaPart, Model, ModelCard, ModelConfig, ModelContext, ModelEntry, ModelEvent, ModelUsage, ProjectedPart } from "../../../ports/model.ts"
 import { MODEL_MEDIA_UNSUPPORTED } from "../../../ports/model.ts"
 import type { Log } from "../../../ports/log.ts"
@@ -84,7 +85,6 @@ const contentBlocks = (parts: readonly ProjectedPart[]): ContentBlock[] => {
 
 /** §10.16: the digest hex supplies wire correlation, the `sha256:` tag
  * stays home — the same one law as the chat dialect. */
-const wireCallId = (id: string): string => (id.startsWith("sha256:") ? id.slice("sha256:".length) : id)
 
 /** The carry's one shape (§10.15): the thinking blocks EXACTLY as the
  * provider streamed them, signatures included. */
@@ -166,7 +166,6 @@ export const anthropicRequest = (config: ModelConfig, context: ModelContext, car
   }
 }
 
-const approxTokens = (chars: number): number => Math.ceil(chars / 4)
 
 /** The stream-event shape this fold reads — structural, so the fold
  * is witnessed without the SDK (the SDK's RawMessageStreamEvent is a

@@ -139,6 +139,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     random: () => 0,
   })
   const machine = new Machine({
+    now: () => Date.now(),
     records: door,
     blobs,
     model: carried,
@@ -537,7 +538,7 @@ test("§7.7/§5.12 a stop survives restart: boot re-arms nothing the cancel flus
   await machine.quiesce() // the strand settles call_interrupted; the queue flushed with the fence
   const calls = model.contexts.length
   // a fresh machine over the same record — the §5.12 boot path
-  const reborn = new Machine({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10 })
+  const reborn = new Machine({ now: () => Date.now(), records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10 })
   await reborn.start()
   await reborn.quiesce()
   assert.equal(model.contexts.length, calls) // boot scheduled no pass: the record itself carries the cancel
@@ -691,7 +692,7 @@ test("§11.13 boot is boot: the machine's housekeeping LEAVES the input queue at
   })
   await records.commit({ blocks: [spawn, suspended], headChanges: [new Head(state).enqueue([suspended.id])] })
   // A fresh machine over the same record — the §5.12 boot path.
-  const reborn = new Machine({ records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10, sleep: async () => {} })
+  const reborn = new Machine({ now: () => Date.now(), records, blobs, model, config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS, baseDelayMs: 10, sleep: async () => {} })
   await reborn.start()
   await reborn.quiesce()
   assert.equal(model.contexts.length, 0) // the machine kept quiet — data in the graph, nobody poked
@@ -778,6 +779,7 @@ test("§14.15 a settlement the store refuses settles as the call's own fault —
   )
   // a restart over the same store boots cleanly — recovery keeps the settled fault, no throw
   const restarted = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new ScriptedModel([]),
@@ -831,6 +833,7 @@ test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out 
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new ScriptedModel([{ error: "connection reset" }]),
@@ -868,6 +871,7 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
   const machine = new Machine({
+    now: () => Date.now(),
     records: door,
     blobs,
     model: new ScriptedModel([]),

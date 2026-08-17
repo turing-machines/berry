@@ -35,6 +35,13 @@ export const MESSAGE_TYPE = blockTypeFrom("message")
 export const BLOB_TYPE = blockTypeFrom("blob")
 export const PROCESS_TYPE = blockTypeFrom("process")
 
+/** The chain walkers' one fault code — a parent the reader cannot
+ * resolve (§4.4). Minted here beside the block it convicts and
+ * imported by every fold; core's own discipline (core/head.ts) is
+ * codes minted once, never re-typed, and this one once lived as a
+ * literal in three files. */
+export const GRAPH_PARENT_UNKNOWN = "graph_parent_unknown"
+
 /** The known provenance kinds (§3.4), minted only through the
  * constructors below — every writer and every dispatch names them from
  * here, never as a free literal. Unknown kinds ride as metadata. */

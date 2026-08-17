@@ -18,8 +18,12 @@ import type { JsonValue } from "../core/json.ts"
  *    buffered unbounded.
  */
 
+/** The ONE JSON answerer — every door imports it (http.ts re-exports
+ * for the outward listener). Two copies once stood and their headers
+ * had already diverged: one stated the charset, one left the reader
+ * to guess. UTF-8 is the machine's byte plane throughout (§2). */
 export const json = (res: ServerResponse, status: number, body: JsonValue): void => {
-  res.writeHead(status, { "content-type": "application/json" })
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" })
   res.end(JSON.stringify(body))
 }
 

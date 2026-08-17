@@ -82,7 +82,7 @@ export class Observation {
   private readonly listeners = new Set<(notice: Notice) => void>()
   private readonly now: () => number
 
-  constructor(now: () => number = Date.now) {
+  constructor(now: () => number) {
     this.now = now
   }
 

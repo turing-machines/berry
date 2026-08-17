@@ -1,6 +1,7 @@
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
+import { approxTokens, wireCallId } from "./dialect.ts"
 import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ModelUsage, ProjectedPart } from "../../ports/model.ts"
 import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
@@ -80,7 +81,6 @@ export type WireMessage = Readonly<{
  * stays home: a live machine's 71-char tagged id drew a deterministic
  * 400 on every pass. The digest alone stays unique and both correlation
  * sides derive it from the same block, so pairing cannot drift. */
-const wireCallId = (id: string): string => (id.startsWith("sha256:") ? id.slice("sha256:".length) : id)
 
 /**
  * §10.16: the adapter reconstructs each pass as the one assistant message
@@ -336,7 +336,6 @@ export type LeadTransform = (lead: string) => string | undefined
  * is this one estimate over the accumulated characters, always computed
  * on the cumulative count (never summed per delta), and the terminal
  * usage is the provider's word that corrects it. */
-const approxTokens = (chars: number): number => Math.ceil(chars / 4)
 
 /**
  * The stream fold. Without a LeadTransform the content channel opens

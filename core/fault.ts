@@ -49,3 +49,11 @@ export const asFault = (error: unknown, fallbackCode: string): Fault => {
   const message = error instanceof Error ? error.message : String(error)
   return { code: fallbackCode, detail: message }
 }
+
+/** A Fault AS the JSON it already is — the ONE crossing from the fault
+ * record to a JsonValue seam (a wire body, a payload field). Every
+ * Fault is JSON by construction (§14.10: a code plus optional JSON
+ * detail); TypeScript alone cannot carry the named shape into an
+ * index signature, and before this function sixty-odd double-casts
+ * (`as unknown as JsonValue`) restated that fact at every seam. */
+export const jsonOf = (failure: Fault): JsonValue => (failure.detail === undefined ? { code: failure.code } : { code: failure.code, detail: failure.detail })

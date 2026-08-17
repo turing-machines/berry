@@ -10,7 +10,7 @@ seam, the typed `window.berryShell` face (`clients/packages/shell-api/shell-api.
 ## Run (dev)
 
 ```sh
-npm run dev          # terminal 1: machine + app dev server + attach host
+npm run dev          # terminal 1: machine + app dev server (BERRY_ATTACH_HOST=on adds the attach host)
 npm run desktop      # terminal 2: this shell, pointed at both
 ```
 
@@ -23,7 +23,7 @@ launchers are node scripts — the same commands work on Windows
 **Windows 11 against a WSL dev backend** (the model-2 rehearsal):
 keep `npm run dev` running in WSL; on Windows clone the repo
 separately (node_modules are platform-native), then
-`cd apps\desktop && npm install && npm run dev` — WSL2's localhost
+`cd clients\desktop && npm install && npm run dev` — WSL2's localhost
 forwarding makes the default addresses reach the WSL machine. Full
 walkthrough: docs/OVERVIEW.md §5.
 

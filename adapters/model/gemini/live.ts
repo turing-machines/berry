@@ -12,6 +12,7 @@ import type {
   ModelConfig,
   ModelContext,
   ModelEvent,
+  ModelUsage,
   ProjectedPart,
   WindowMessage,
 } from "../../../ports/model.ts"
@@ -465,6 +466,33 @@ export class GeminiLive implements Model {
     const pendingCalls: { id?: string; name: string; revoked?: true }[] = []
     let callIndex = 0
 
+    // ── THE PROVIDER'S WORD ON SPEND (§10.20): every usageMetadata the
+    // wire states accumulates here and drains into the NEXT pass's end
+    // event — the pass that consumed the answers pays for them. A
+    // silently vanished channel is a lie by the chat fold's own law;
+    // this adapter once ended every live turn `{usage: null}` and the
+    // meter gauged the whole modality as free.
+    const spent = { input: 0, output: 0, reasoning: null as number | null, seen: false }
+    const foldUsage = (metadata: Record<string, unknown> | undefined): void => {
+      if (metadata === undefined || metadata === null) return
+      const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0)
+      spent.input += count(metadata["promptTokenCount"])
+      spent.output += count(metadata["responseTokenCount"])
+      if (typeof metadata["thoughtsTokenCount"] === "number") spent.reasoning = (spent.reasoning ?? 0) + count(metadata["thoughtsTokenCount"])
+      spent.seen = true
+    }
+    /** Drained per pass: reported the moment the stream ends, then the
+     * counter starts the next pass at zero. */
+    const drainUsage = (): ModelUsage | null => {
+      if (!spent.seen) return null
+      const usage: ModelUsage = { input: spent.input, output: spent.output, reasoning: spent.reasoning }
+      spent.input = 0
+      spent.output = 0
+      spent.reasoning = null
+      spent.seen = false
+      return usage
+    }
+
     // THE WIRE SPEAKS IN THE LOG: every vendor message and every act
     // of this dialect lands on the model.gemini debug channel — when
     // speech and record disagree, the disagreement is READ here, never
@@ -486,6 +514,10 @@ export class GeminiLive implements Model {
         }
         if (clone["sessionResumptionUpdate"] == null) trace("wire", clone)
       }
+      // Usage is read FIRST: it may ride any message shape (a toolCall,
+      // a serverContent tail) and the early returns below must not
+      // drop the provider's stated spend.
+      foldUsage(held["usageMetadata"])
       const resumption = held["sessionResumptionUpdate"]
       if (resumption != null) {
         if (resumption.resumable === true && typeof resumption.newHandle === "string" && resumption.newHandle !== "") handle = resumption.newHandle
@@ -803,7 +835,7 @@ export class GeminiLive implements Model {
             break
           }
         }
-        events.push({ kind: "end", carry: null, usage: null })
+        events.push({ kind: "end", carry: null, usage: drainUsage() })
         events.end()
         turnSignal.removeEventListener("abort", abort)
       })().catch(() => events.end())

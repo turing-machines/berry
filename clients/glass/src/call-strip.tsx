@@ -130,7 +130,7 @@ export const CallPanel = ({
     <View style={styles.wrap} pointerEvents="box-none">
       <View style={[styles.panel, ringing ? styles.panelRinging : undefined]}>
         <View style={[styles.badge, live ? styles.badgeLive : undefined]}>
-          <Ionicons name="call" size={14} color="#fff" />
+          <Ionicons name="call" size={14} color={color.onAccent} />
         </View>
         <View style={styles.words}>
           <Text style={styles.label} numberOfLines={1}>
@@ -154,7 +154,7 @@ export const CallPanel = ({
           )}
           {!joined && (
             <Pressable role="button" accessibilityLabel="answer" onPress={answer} hitSlop={8} style={[styles.round, styles.pick]}>
-              <Ionicons name="call" size={15} color="#fff" />
+              <Ionicons name="call" size={15} color={color.onAccent} />
             </Pressable>
           )}
           {/* THE HANG-UP STANDS ALWAYS: joined, ringing or half-open,
@@ -162,7 +162,7 @@ export const CallPanel = ({
               joined state once left an unanswerable line no glass
               could put down. */}
           <Pressable role="button" accessibilityLabel="hang up" onPress={hangUp} hitSlop={8} style={[styles.round, styles.hang]}>
-            <Ionicons name="call" size={15} color="#fff" style={styles.hangIcon} />
+            <Ionicons name="call" size={15} color={color.onAccent} style={styles.hangIcon} />
           </Pressable>
         </View>
       </View>
@@ -184,7 +184,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.panel,
     borderWidth: 1,
     borderColor: color.border,
-    shadowColor: "#000",
+    shadowColor: color.shadow,
     shadowOpacity: 0.25,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
@@ -192,14 +192,14 @@ const styles = StyleSheet.create({
   },
   panelRinging: { borderColor: color.accent },
   badge: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: color.inkFaint },
-  badgeLive: { backgroundColor: "#2e9e5b" },
+  badgeLive: { backgroundColor: color.ok },
   words: { flexShrink: 1, minWidth: 0 },
   label: { fontSize: 13, fontWeight: "600", color: color.ink },
   meta: { fontSize: 12, color: color.inkSecondary },
   actions: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto" },
   round: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   plain: { backgroundColor: "transparent" },
-  pick: { backgroundColor: "#2e9e5b" },
-  hang: { backgroundColor: "#d4494f" },
+  pick: { backgroundColor: color.ok },
+  hang: { backgroundColor: color.danger },
   hangIcon: { transform: [{ rotate: "135deg" }] },
 })

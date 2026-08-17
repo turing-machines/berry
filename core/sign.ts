@@ -38,9 +38,19 @@ const SIG_HEX = /^[0-9a-f]{128}$/
  * peer reader consumes this instead of restating the pattern. */
 export const isPublicKeyHex = (text: string): boolean => PUBLIC_HEX.test(text)
 
+/** Pure hex ↔ bytes — core's one host grant is node:crypto (§23.1),
+ * and the Buffer GLOBAL that once did this here was a second host
+ * surface the grant never named. */
+const fromHex = (hex: string): Uint8Array => {
+  const out = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < out.length; i += 1) out[i] = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16)
+  return out
+}
+const toHex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")
+
 /** The 12-byte SPKI prefix that turns a raw ed25519 public key into the
  * DER form the host crypto reads — a constant of the algorithm. */
-const SPKI_PREFIX = Uint8Array.from(Buffer.from("302a300506032b6570032100", "hex"))
+const SPKI_PREFIX = fromHex("302a300506032b6570032100")
 
 /** The one strict reader of a stored signature value — the §4.7
  * exposure, the door and every later verification decode through it, so
@@ -81,12 +91,14 @@ export const decodeSignatureValue = (value: JsonValue): SignatureValue => {
  */
 export const verifySignature = (value: SignatureValue): boolean => {
   try {
-    const raw = Uint8Array.from(Buffer.from(value.key, "hex"))
+    const raw = fromHex(value.key)
     const spki = new Uint8Array(SPKI_PREFIX.byteLength + raw.byteLength)
     spki.set(SPKI_PREFIX, 0)
     spki.set(raw, SPKI_PREFIX.byteLength)
-    const key = createPublicKey({ key: Buffer.from(spki), format: "der", type: "spki" })
-    return hostVerify(null, preimageOf(value.over), key, Buffer.from(value.sig, "hex"))
+    // node accepts any TypedArray for DER at runtime; only @types/node
+    // spells Buffer — the cast bridges the typing, not the platform.
+    const key = createPublicKey({ key: spki as unknown as Buffer, format: "der", type: "spki" })
+    return hostVerify(null, preimageOf(value.over), key, fromHex(value.sig))
   } catch {
     return false
   }
@@ -96,7 +108,7 @@ export const verifySignature = (value: SignatureValue): boolean => {
  * of its SPKI form, the same bytes `verifySignature` reconstructs. */
 const publicKeyHexOf = (privateKey: KeyObject): string => {
   const spki = createPublicKey(privateKey).export({ format: "der", type: "spki" })
-  return Buffer.from(spki.subarray(spki.byteLength - 32)).toString("hex")
+  return toHex(new Uint8Array(spki.buffer, spki.byteOffset, spki.byteLength).subarray(spki.byteLength - 32))
 }
 
 /**

@@ -151,7 +151,7 @@ type Gateway = Readonly<{ child: ChildProcess; ready: Readonly<{ event: string; 
 // composition, minus the record.
 const startDoor = async (): Promise<Door> => {
   let counter = 0
-  const casts = new CastRegister({ mint: () => `view-${(counter += 1)}-0123456789abcdef` })
+  const casts = new CastRegister({ now: () => Date.now(), mint: () => `view-${(counter += 1)}-0123456789abcdef` })
   const server = createServer((req, res) => void handleCast(casts, req, res, new URL(req.url ?? "/", "http://t")))
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()

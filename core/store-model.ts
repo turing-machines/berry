@@ -2,7 +2,7 @@ import { fault, isFault } from "./fault.ts"
 import { isJsonObject } from "./json.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
-import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
+import { BLOB_TYPE, GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
 import type { HeadName } from "./names.ts"
 import { decodeProcessId } from "./names.ts"
 import type { HeadState } from "./head.ts"
@@ -146,7 +146,7 @@ export class StoreModel implements RecordSnapshot {
   private admitBlockBody(block: Block, pending: ReadonlyMap<string, Block>, blobSizes: BlobSizes): void {
     for (const parent of block.parents) {
       if (!pending.has(parent)) {
-        throw fault("graph_parent_unknown", { block: block.id, parent }) // §4.4
+        throw fault(GRAPH_PARENT_UNKNOWN, { block: block.id, parent }) // §4.4
       }
     }
     checkExposedParents(block.type, block.payload, block.parents) // §4.7
@@ -203,7 +203,7 @@ export class StoreModel implements RecordSnapshot {
         return
       }
       const step = pending.get(cursor)
-      if (step === undefined) throw fault("graph_parent_unknown", { block: block.id, parent: cursor })
+      if (step === undefined) throw fault(GRAPH_PARENT_UNKNOWN, { block: block.id, parent: cursor })
       if (step.type === MESSAGE_TYPE) {
         const message: Message = decodeMessage(step.payload)
         if (message.role === "tool_result" && message.call === result.call) {

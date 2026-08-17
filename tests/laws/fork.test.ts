@@ -64,6 +64,7 @@ const openStores = async (dir: string) => {
 
 const machineWith = (records: RecordStore, blobs: BlobStore, passes: ModelEvent[][]): Machine =>
   new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new ScriptedModel(passes),

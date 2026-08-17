@@ -161,6 +161,29 @@ test("the session opens on the head's own table and physics; a TURN delivers the
   wire.close()
 })
 
+test("§10.20 THE PROVIDER'S WORD ON SPEND: every usageMetadata folds into the pass's end event and drains per pass — the meter once gauged the whole live modality as free", async () => {
+  const { wire, vendor, controller } = await rig()
+  const turning = drain(wire.turn(contextOf([userMsg("sha256:u1", "count for me")]), controller.signal))
+  await sleep(5)
+  // Usage rides ANY message shape — a content tail, a bare statement —
+  // and every statement accumulates into the pass that consumed it.
+  vendor().cb.onmessage({ usageMetadata: { promptTokenCount: 7, responseTokenCount: 3 }, serverContent: { outputTranscription: { text: "one " } } })
+  vendor().cb.onmessage({ usageMetadata: { promptTokenCount: 2, responseTokenCount: 5, thoughtsTokenCount: 4 } })
+  vendor().cb.onmessage({ serverContent: { outputTranscription: { text: "two", finished: true }, generationComplete: true } })
+  const events = await turning
+  const endEvent = events.at(-1)
+  assert.ok(endEvent !== undefined && endEvent.kind === "end")
+  assert.deepEqual(endEvent.usage, { input: 9, output: 8, reasoning: 4 }, "stated spend rides the end — never null while the provider spoke")
+  // Drained per pass: the next turn starts at zero, and a provider
+  // that stated nothing stays an honest null — never a stale carry.
+  const second = drain(wire.turn(contextOf([userMsg("sha256:u2", "again")]), controller.signal))
+  await sleep(5)
+  vendor().cb.onmessage({ serverContent: { outputTranscription: { text: "three", finished: true }, generationComplete: true } })
+  const nextEnd = (await second).at(-1)
+  assert.ok(nextEnd !== undefined && nextEnd.kind === "end" && nextEnd.usage === null, "unstated spend is null, never a stale carry")
+  wire.close()
+})
+
 const until = async (condition: () => boolean, ms = 3000): Promise<void> => {
   const deadline = Date.now() + ms
   while (Date.now() < deadline) {

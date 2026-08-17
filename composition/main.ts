@@ -29,7 +29,7 @@ import { loadCatalogDir } from "../adapters/model/catalog.ts"
 import { DEFAULT_BASE_DELAY_MS, Machine } from "../machine/machine.ts"
 import { DEFAULT_MEDIA_BUDGET_BYTES } from "../machine/media.ts"
 import { DEFAULT_DOOR_PORT, DEFAULT_RECALL_PORT } from "../server/wire.ts"
-import { hostClock } from "../ports/clock.ts"
+import type { Clock } from "../ports/clock.ts"
 import { foldRecordUsage } from "../core/usage.ts"
 import { TokenMeter } from "../adapters/meter/token-meter.ts"
 import { buildRedactor } from "./redactor.ts"
@@ -73,24 +73,70 @@ import { startRecall } from "../indexer/serve.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_PROVIDER", "BERRY_LIVE_MODEL", "BERRY_LIVE_LANGUAGE", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
+const MACHINE_KNOBS = [
+  "BERRY_DIR",
+  "BERRY_MODEL",
+  "BERRY_PROVIDER",
+  "BERRY_LIVE_MODEL",
+  "BERRY_LIVE_LANGUAGE",
+  "BERRY_BASE_URL",
+  "BERRY_ORIGINS",
+  "BERRY_CAST",
+  "PORT",
+  "LOG",
+  "LOG_FORMAT",
+  "OPENROUTER_API_KEY",
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GEMINI_API_KEY",
+  "BERRY_TOKEN_BUDGET",
+  "BERRY_FEDERATION_PORT",
+  "BERRY_PEERS",
+  "BERRY_RECALL_PORT",
+  "BERRY_EMBED_URL",
+] as const
+
+/** The program-facing seams — consumed here only to be RE-STATED for
+ * programs with the operator's exported value winning (§21/§10.6);
+ * they stay visible through the seal by that law. */
+const PROGRAM_SEAMS = ["BERRY_URL", "RECALL_URL"] as const
+
+type MachineKnob = (typeof MACHINE_KNOBS)[number] | (typeof PROGRAM_SEAMS)[number]
+
+/** The ONE environment reader: a knob consumed anywhere below must
+ * stand in the table above, or tsc refuses the read — the seal
+ * subtracts the table whole, so consumption and subtraction cannot
+ * drift apart (BERRY_CAST was once read here yet absent from the
+ * subtraction list, and every spawned program inherited the machine's
+ * own cast knob). */
+const knob = (name: MachineKnob): string | undefined => process.env[name]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-  Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
+  Object.fromEntries(Object.entries(env).filter(([key]) => !(MACHINE_KNOBS as readonly string[]).includes(key)))
+
+/** §10.14/§19.3: the host's own civil clock — the epoch instant plus
+ * the local UTC offset at that instant, so DST shifts follow the
+ * host. An IMPLEMENTATION, so it lives in the assembly root, not in
+ * the port file that states the boundary. */
+const hostClock: Clock = () => {
+  const now = new Date()
+  return { epochMs: now.getTime(), offsetMinutes: -now.getTimezoneOffset() }
+}
 
 export const run = async (): Promise<void> => {
-  const dir = process.env["BERRY_DIR"] ?? "."
-  const model = process.env["BERRY_MODEL"]
-  const apiKey = process.env["OPENROUTER_API_KEY"] ?? process.env["OPENAI_API_KEY"]
+  const dir = knob("BERRY_DIR") ?? "."
+  const model = knob("BERRY_MODEL")
+  const apiKey = knob("OPENROUTER_API_KEY") ?? knob("OPENAI_API_KEY")
   // §18.2/§11.16: the one composition redactor — built from every
   // credential-shaped environment value, passed to each door a live
   // value could cross: log lines, process frames entering the record,
   // the composed ModelContext leaving for a provider.
   const redactor = buildRedactor(process.env)
   // §18.4: LOG dials the levels.
+  const logLevels = knob("LOG")
   const hub = new LogHub({
-    ...(process.env["LOG"] === undefined ? {} : { levels: process.env["LOG"] }),
-    ...(process.env["LOG_FORMAT"] === "json" ? { format: "json" as const } : {}),
+    ...(logLevels === undefined ? {} : { levels: logLevels }),
+    ...(knob("LOG_FORMAT") === "json" ? { format: "json" as const } : {}),
     redact: (line) => redactor.text(line),
   })
   const berryLog = hub.channel("berry")
@@ -105,8 +151,8 @@ export const run = async (): Promise<void> => {
   // mounted keys (openrouter first); model/config selects among ALL
   // mounted providers (§10.18) whatever the default.
   const provider =
-    process.env["BERRY_PROVIDER"] ?? (process.env["OPENROUTER_API_KEY"] !== undefined ? "openrouter" : "openai")
-  const baseURL = process.env["BERRY_BASE_URL"]
+    knob("BERRY_PROVIDER") ?? (knob("OPENROUTER_API_KEY") !== undefined ? "openrouter" : "openai")
+  const baseURL = knob("BERRY_BASE_URL")
 
   const blobs = await FileBlobs.open(join(dir, ".berry", "blobs"))
   const records = await FileRecords.open(join(dir, ".berry", "records"), blobs)
@@ -132,7 +178,7 @@ export const run = async (): Promise<void> => {
       }
     })(),
   )
-  const budgetKnob = process.env["BERRY_TOKEN_BUDGET"]
+  const budgetKnob = knob("BERRY_TOKEN_BUDGET")
   const tokenBudget = budgetKnob === undefined ? null : Number(budgetKnob)
   const meter = new TokenMeter({
     seed: recorded.input + recorded.output,
@@ -164,15 +210,15 @@ export const run = async (): Promise<void> => {
   // already exported) wins and the composition raises none; otherwise
   // the port is fixed here (default 7787, "off" unseats recall) so the
   // programs' RECALL_URL and the service bind cannot disagree.
-  const recallKnob = process.env["BERRY_RECALL_PORT"]
-  const recallPort = process.env["RECALL_URL"] !== undefined || recallKnob === "off" ? undefined : Number(recallKnob ?? DEFAULT_RECALL_PORT)
+  const recallKnob = knob("BERRY_RECALL_PORT")
+  const recallPort = knob("RECALL_URL") !== undefined || recallKnob === "off" ? undefined : Number(recallKnob ?? DEFAULT_RECALL_PORT)
   // §10.6: the surface port, fixed before the same seal for BERRY_URL.
-  const port = Number(process.env["PORT"] ?? DEFAULT_DOOR_PORT)
+  const port = Number(knob("PORT") ?? DEFAULT_DOOR_PORT)
   // §12.8: ONE statement of the machine's own door — the address sealed
   // into every program's BERRY_URL and the base attach provisioning
   // hands capabilities from; two spellings here would let a program and
   // its provisioned wire disagree about the same machine.
-  const doorUrl = process.env["BERRY_URL"] ?? `http://127.0.0.1:${port}`
+  const doorUrl = knob("BERRY_URL") ?? `http://127.0.0.1:${port}`
 
   // §11.3: the host Computer operates inside a configured workspace;
   // §12: the cast register — capability minting is composition's
@@ -184,10 +230,14 @@ export const run = async (): Promise<void> => {
   // over the native in-dock pane (live tapes 2026-08-15). Unwired,
   // the one view admission refuses teaching the lawful roads.
   const casts =
-    process.env["BERRY_CAST"] !== "on"
+    knob("BERRY_CAST") !== "on"
       ? undefined
       : new CastRegister({
           mint: () => randomBytes(16).toString("hex"),
+          // §19.3/§10.14: the display registers' time sense is supplied
+          // HERE — an ambient Date.now default once ran production on a
+          // second clock the witnesses never saw.
+          now: () => Date.now(),
           // §11.16: the record plane learns every live token — a frame
           // that carries one lands a mask, never the capability.
           conceal: (name, token) => redactor.learn(name, token),
@@ -198,6 +248,7 @@ export const run = async (): Promise<void> => {
   // projection a view change does (§12.12: presence is evidence).
   const attaches = new AttachRegister({
     mint: () => randomBytes(16).toString("hex"),
+    now: () => Date.now(),
     conceal: (name, token) => redactor.learn(name, token),
     changed: (head) => machine.observation.processesChanged(head),
     log: hub.channel("machine.attach"),
@@ -274,9 +325,9 @@ export const run = async (): Promise<void> => {
     const sheet = sheets.get(named)
     return sheet === undefined ? {} : { sheet }
   }
-  const openrouterKey = process.env["OPENROUTER_API_KEY"]
-  const openaiKey = process.env["OPENAI_API_KEY"]
-  const geminiKey = process.env["GEMINI_API_KEY"]
+  const openrouterKey = knob("OPENROUTER_API_KEY")
+  const openaiKey = knob("OPENAI_API_KEY")
+  const geminiKey = knob("GEMINI_API_KEY")
   const adapters = new Map<string, Model>()
   if (openrouterKey !== undefined) {
     adapters.set("openrouter", new OpenRouterChat({ apiKey: openrouterKey, ...(baseURL === undefined ? {} : { baseURL }), ...sheetOf("openrouter"), log: hub.channel("model.openrouter") }))
@@ -284,7 +335,7 @@ export const run = async (): Promise<void> => {
   if (openaiKey !== undefined) {
     adapters.set("openai", new OpenAiChat({ apiKey: openaiKey, ...(baseURL === undefined ? {} : { baseURL }), ...sheetOf("openai"), log: hub.channel("model.openai") }))
   }
-  const anthropicKey = process.env["ANTHROPIC_API_KEY"]
+  const anthropicKey = knob("ANTHROPIC_API_KEY")
   if (anthropicKey !== undefined && anthropicKey !== "") {
     adapters.set("anthropic", new AnthropicChat({ apiKey: anthropicKey, ...sheetOf("anthropic"), log: hub.channel("model.anthropic") }))
   }
@@ -298,7 +349,6 @@ export const run = async (): Promise<void> => {
     }
     return held
   }
-  const anyLive = [...adapters.values()].some((held) => held.live !== undefined)
   const registryLog = hub.channel("model.registry")
   const registry: Model = {
     generate: (config, context, signal) => adapterOf(config.model.provider).generate(config, context, signal),
@@ -316,15 +366,16 @@ export const run = async (): Promise<void> => {
           ),
         )
       ).flat(),
-    ...(anyLive
-      ? {
-          live: (config, context, signal) => {
-            const held = adapterOf(config.model.provider)
-            if (held.live === undefined) throw fault(MODEL_REJECTED, { provider: config.model.provider, expected: "a provider with a live dialect (§10.21)" })
-            return held.live(config, context, signal)
-          },
-        }
-      : {}),
+    // The registry's surface is TOTAL: `live` always declares, and a
+    // provider without the dialect refuses teachably inside it — the
+    // old absent-method special case for the zero-live composition was
+    // a patch; the card discriminant (§10.22) is the one capability
+    // answer and it never read method presence.
+    live: (config, context, signal) => {
+      const held = adapterOf(config.model.provider)
+      if (held.live === undefined) throw fault(MODEL_REJECTED, { provider: config.model.provider, expected: "a provider with a live dialect (§10.21)" })
+      return held.live(config, context, signal)
+    },
   }
   // THE CARRIER (adapters/model/carrier.ts): the resource-delivery
   // layer over every adapter — walls, transport retries, the
@@ -343,8 +394,13 @@ export const run = async (): Promise<void> => {
   // docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
   // beside the ONE stepper; a streaming model's turn is an ordinary
   // pass through the standing wire.
+  // §10.21: the pump receives the dial ITSELF, never a maybe — the
+  // registry above always declares it, so this narrowing states a
+  // boot invariant once instead of a `!` guessing at run time.
+  const dialLive = models.live
+  if (dialLive === undefined) throw fault(MODEL_REJECTED, { expected: "a live-capable model surface — the registry always declares the dial (§10.21)" })
   const livePump = new LivePump({
-    model: models,
+    live: dialLive,
     streams,
     transcript: async (to, text) => {
       await machine.ingressTranscript(to, text)
@@ -352,6 +408,7 @@ export const run = async (): Promise<void> => {
     log: hub.channel("machine.live"),
   })
   machine = new Machine({
+    now: () => Date.now(), // §19.3/§10.14: the machine's one time sense, stated here
     records,
     blobs,
     model: models,
@@ -367,13 +424,13 @@ export const run = async (): Promise<void> => {
       : {
           liveModel: {
             provider: "gemini",
-            model: process.env["BERRY_LIVE_MODEL"] ?? "gemini-3.1-flash-live-preview",
+            model: knob("BERRY_LIVE_MODEL") ?? "gemini-3.1-flash-live-preview",
             // The line's language, pinned MACHINE-side (BCP-47): a
             // client locale is a guess (an Electron shell answers
             // en-US whatever the caller speaks), and unpinned ASR
             // auto-detects per utterance — one Russian call drifted
             // through Japanese and Portuguese.
-            ...(process.env["BERRY_LIVE_LANGUAGE"] === undefined ? {} : { language: process.env["BERRY_LIVE_LANGUAGE"] }),
+            ...(knob("BERRY_LIVE_LANGUAGE") === undefined ? {} : { language: knob("BERRY_LIVE_LANGUAGE") }),
           },
         }),
     table,
@@ -381,7 +438,7 @@ export const run = async (): Promise<void> => {
     signers: Object.keys(signers), // §15 sys_sign: an unknown signer refuses at admission
     manager,
     ...machineLimits,
-    clock: hostClock, // §10.14: the brief states the host's civil time — the machine's one time sense
+    clock: hostClock, // §10.14/§19.3: the brief states the host's civil time — the machine's one time sense, supplied HERE
     bench: resolve(join(dir, "workspace")), // §10.9: the bench root stated in every brief — the same resolved path the Computer operates in, so no model ever guesses it
     meter, // §10.20: usage reported per pass, the gauge in the brief, the gate at the scheduler
     log: hub.channel("machine.step"),
@@ -390,7 +447,7 @@ export const run = async (): Promise<void> => {
   })
   await machine.start()
 
-  const origins = process.env["BERRY_ORIGINS"]
+  const origins = knob("BERRY_ORIGINS")
   // §12.2: the door's scrub rides with Machine's ingress (machine/ingress.ts)
   // through the redactor the Machine already holds — the HTTP surface is
   // transport only.
@@ -413,13 +470,13 @@ export const run = async (): Promise<void> => {
   // §10 the outward listener: ONE door open to the network — the signed
   // closure landing, nothing else; peers are the composition authority
   // and an empty set refuses every knock (a hermit machine is lawful).
-  const federationPort = process.env["BERRY_FEDERATION_PORT"]
+  const federationPort = knob("BERRY_FEDERATION_PORT")
   let federation: Awaited<ReturnType<typeof startFederationDoor>> | undefined
   if (federationPort !== undefined) {
     federation = await startFederationDoor({
       machine,
       port: Number(federationPort),
-      peers: parsePeers(process.env["BERRY_PEERS"]),
+      peers: parsePeers(knob("BERRY_PEERS")),
       log: hub.channel("server.federation"),
     })
     berryLog.info("federation listening", { port: federation.port })
@@ -431,7 +488,7 @@ export const run = async (): Promise<void> => {
   // machine.
   let recall: Awaited<ReturnType<typeof startRecall>> | undefined
   if (recallPort !== undefined) {
-    const embedUrl = process.env["BERRY_EMBED_URL"]
+    const embedUrl = knob("BERRY_EMBED_URL")
     recall = await startRecall({
       door: `http://127.0.0.1:${http.port}`,
       dir: join(dir, ".berry", "recall"),

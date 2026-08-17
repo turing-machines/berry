@@ -326,7 +326,8 @@ const announce = async () => {
       }),
     })
   } catch {
-    // the machine being down is the poll loop's news, not the announcer's
+    // the machine being down is the notice wire's news (the reconnect
+    // re-announces), not the announcer's
   }
 }
 

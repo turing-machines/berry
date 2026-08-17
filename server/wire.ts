@@ -240,6 +240,13 @@ export type Activity = ActivityState & Readonly<{ text: string }>
  * alone is unconditional and carries nothing. */
 export const NOTICE_BEAT_MS = 25_000
 
+/** Silence past a FEW missed beats means a torn wire — tear and
+ * reconnect (the reconnect re-reads the doors). One home for the
+ * window; the walled consumers (indexer, attach-host) restate it and
+ * dependencies.test.ts pins the restatements, the same law as the
+ * port defaults. */
+export const NOTICE_SILENCE_MS = 90_000
+
 export type Notice =
   | Readonly<{ kind: "state"; head: string; state: ActivityState }>
   | Readonly<{ kind: "delta"; head: string; text: string }>
@@ -276,7 +283,10 @@ export type UploadAnswer = Readonly<{
  * upload's own answer, the name from the picked file. */
 export type SendAttachment = Readonly<{ blob: string; mediaType: string; size: number; name?: string }>
 
-export type SendInput = Readonly<{ text?: string; attachments?: readonly SendAttachment[] }>
+/** POST /send request: the target head (absent or EMPTY reads as the
+ * root head, §17 Priors), plus text and/or attachments — or a §12.2
+ * page act (PageAct below) riding the same door. */
+export type SendInput = Readonly<{ head?: string; text?: string; attachments?: readonly SendAttachment[] }>
 
 /** POST /send — a page act (§12.2): the page's report returning
  * through ordinary ingress as one user message with one JSON part.
@@ -322,6 +332,12 @@ export type HostAppearance = Readonly<{
   host: Readonly<{ theme: "light" | "dark"; tokens: Readonly<{ [name: string]: string }> }>
 }>
 
+/** §10.8: the machine slices a statement here — a client composes
+ * UNDER it or its tail vanishes from the model's ANNOUNCEMENTS
+ * unstated. Mirrored from the machine's own cap and pinned by
+ * dependencies.test.ts like every cross-wall restatement. */
+export const ANNOUNCE_STATEMENT_CAP = 2048
+
 /** POST /announce — a client's ephemeral self-statement (§10.8) with
  * optional structural attach offers (§12.13): opaque strings the
  * machine stores verbatim and the attach reservation matches by
@@ -346,3 +362,72 @@ export type ClosureAnswer = Readonly<{
  * numbers are the teaching: a root on a trajectory line measures the
  * whole line. */
 export type ClosureMeasure = Readonly<{ roots: readonly string[]; blocks: number; blobs: number; bytes: number }>
+
+/** POST /run — §7.2's run gesture from a door: deterministically birth
+ * a sub-agent head through the same branch machinery sys_run rides, no
+ * model pass spent. `store` carries the child's birth dials (§14.3 —
+ * attenuation only: `tools/<name> = boolean` or
+ * `table/held = [names]`). */
+export type RunInput = Readonly<{
+  head?: string
+  value: JsonValue
+  input: string
+  name?: string
+  daemon?: boolean
+  config?: JsonValue
+  store?: readonly Readonly<{ key: string; value: JsonValue }>[]
+}>
+
+/** POST /run 202. */
+export type RunAnswer = Readonly<{ head: string }>
+
+/** POST /close — §6.7's one close mechanism from a door; idempotent. */
+export type CloseInput = Readonly<{ head?: string }>
+export type CloseAnswer = Readonly<{ head: string; status: "closed" | "already-closed" }>
+
+/** POST /interrupt — §7.7: the user's cancel; a bare interrupt cancels
+ * the whole debt and flushes the queue. */
+export type InterruptInput = Readonly<{ head?: string }>
+export type InterruptAnswer = Readonly<{ head: string }>
+
+/** GET /usage — the accounting door (§10.20/§10.10): every number a
+ * derived fold over pass stamps, never stored state, beside the live
+ * meter reading. `unstated` counts stamped passes whose provider said
+ * nothing — visible absence, never a silent zero. */
+export type UsageTotalsView = Readonly<{ passes: number; unstated: number; input: number; output: number; reasoning: number }>
+export type UsageBreakdownView = UsageTotalsView & Readonly<{ models: Readonly<{ [ref: string]: UsageTotalsView }> }>
+export type MeterView = Readonly<{ spent: number; budget: number | null; unit: string }>
+export type UsagePage = Readonly<{
+  line: string
+  meter: MeterView | null
+  record: UsageBreakdownView
+  head: Readonly<{ name: string; usage: UsageBreakdownView }>
+}>
+
+/** GET /events `?kinds=` — the subscriber narrows the wire to the
+ * notice kinds its cursor actually moves on (`?kinds=processes,graph`),
+ * filtered AT THE DOOR so an irrelevant notice never leaves the
+ * machine. Absent means all; unknown names are inert; the beat always
+ * rides (liveness is unconditional). */
+export const EVENTS_KINDS_PARAM = "kinds"
+
+/** The stream door's control vocabulary (docs/LIVE.md): one WebSocket
+ * carries lifecycle frames and blind WebRTC signaling both ways —
+ * these spellings are the ONE statement the server bridge and the
+ * glass client both read; a vocabulary restated per side was silent
+ * drift waiting. `signal` relays `{method, params}` transport-opaque;
+ * unknown methods stay inert (forward-compatible signaling). */
+export type StreamControlFrame =
+  | Readonly<{ type: "ready"; rate: Readonly<{ input: number; output: number }>; transport?: string }>
+  | Readonly<{ type: "cut"; item: string }>
+  | Readonly<{ type: "end"; cause?: string; message?: string }>
+  | Readonly<{ type: "signal"; method: string; params?: JsonValue }>
+export const STREAM_SIGNAL_OFFER = "offer"
+export const STREAM_SIGNAL_ANSWER = "answer"
+export const STREAM_SIGNAL_ICE = "ice"
+
+/** The default STUN both peer legs fall back to when composition
+ * supplies no ice servers — ONE spelling of one external dependency,
+ * stated here rather than smuggled per side (loopback media flows
+ * without it; NAT'd remote clients need it or an operator's own). */
+export const DEFAULT_STUN_URL = "stun:stun.l.google.com:19302"

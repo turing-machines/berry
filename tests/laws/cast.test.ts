@@ -36,7 +36,7 @@ const provenance = { kind: "machine", data: null }
 
 const register = (): CastRegister => {
   let counter = 0
-  return new CastRegister({ mint: () => `viewtoken-${(counter += 1)}-0123456789abcdef` })
+  return new CastRegister({ now: () => Date.now(), mint: () => `viewtoken-${(counter += 1)}-0123456789abcdef` })
 }
 
 const declared = { feed: "feedtoken-0123456789abcdef", title: "Surface", raise: true }
@@ -133,6 +133,7 @@ test("§11.16 an accepted cast teaches BOTH its tokens to the record plane — a
   const concealed: string[][] = []
   let counter = 0
   const casts = new CastRegister({
+    now: () => Date.now(),
     mint: () => `viewtoken-${(counter += 1)}-0123456789abcdef`,
     conceal: (name, token) => void concealed.push([name, token]),
   })
@@ -199,6 +200,7 @@ test("one geometry, one owner: a mismatched frame is discarded, STATED, and the 
   const warned: string[] = []
   let counter = 0
   const casts = new CastRegister({
+    now: () => Date.now(),
     mint: () => `viewtoken-${(counter += 1)}-0123456789abcdef`,
     log: { ...SILENT, warn: (message) => void warned.push(message) },
   })
@@ -520,7 +522,7 @@ test("STRICTLY OPT-IN: the composition wires the cast register only on the opera
   // lawful transports.
   const { readFile } = await import("node:fs/promises")
   const source = await readFile(new URL("../../composition/main.ts", import.meta.url).pathname, "utf8")
-  const gate = source.split("\n").find((line) => line.includes('process.env["BERRY_CAST"]'))
-  assert.ok(gate !== undefined, "the cast register construction stands behind a BERRY_CAST gate")
+  const gate = source.split("\n").find((line) => line.includes('knob("BERRY_CAST")'))
+  assert.ok(gate !== undefined, "the cast register construction stands behind a BERRY_CAST gate (read through the one knob table)")
   assert.match(gate, /!== "on"\s*$|!== "on"/, 'anything but the explicit "on" leaves the register unwired')
 })

@@ -1,4 +1,5 @@
 import { isObject, type JsonValue } from "../../../server/wire.ts"
+import { coalescedStore } from "./coalesced-store.ts"
 
 /**
  * GLASS-LOCAL UI STATE: what the user arranged — which head stands in
@@ -130,57 +131,11 @@ export const readUiState = (text: string | null): UiState => {
 
 export const writeUiState = (state: UiState): string => JSON.stringify({ v: 1, ...state })
 
-/** Web persists in localStorage; a platform without it keeps the
- * arrangement for the session only — same reader, same writer. */
-type TextStore = Readonly<{ read: () => string | null; write: (text: string) => void }>
-
 const STORAGE_KEY = "berry.ui"
 
-const textStore = (): TextStore => {
-  const scope = globalThis as { localStorage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void } }
-  const local = scope.localStorage
-  if (local !== undefined) {
-    return {
-      read: () => {
-        try {
-          return local.getItem(STORAGE_KEY)
-        } catch {
-          return null
-        }
-      },
-      write: (text) => {
-        try {
-          local.setItem(STORAGE_KEY, text)
-        } catch {
-          // a full or forbidden storage loses persistence, never the surface
-        }
-      },
-    }
-  }
-  let held: string | null = null
-  return {
-    read: () => held,
-    write: (text) => {
-      held = text
-    },
-  }
-}
+const store = coalescedStore<UiState>(STORAGE_KEY, readUiState, writeUiState)
 
-const store = textStore()
-
-const SAVE_DELAY_MS = 300
-
-let pending: ReturnType<typeof setTimeout> | undefined
-let latest: UiState | undefined
-
-export const loadUiState = (): UiState => readUiState(store.read())
+export const loadUiState = (): UiState => store.held()
 
 /** Saves coalesce: a drag emits dozens of widths, the store sees one. */
-export const saveUiState = (state: UiState): void => {
-  latest = state
-  if (pending !== undefined) return
-  pending = setTimeout(() => {
-    pending = undefined
-    if (latest !== undefined) store.write(writeUiState(latest))
-  }, SAVE_DELAY_MS)
-}
+export const saveUiState = (state: UiState): void => store.save(state)

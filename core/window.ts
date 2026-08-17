@@ -1,7 +1,7 @@
 import { fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
-import { MESSAGE_TYPE } from "./block.ts"
+import { GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
 import { decodeMessage } from "./message.ts"
 import type { BlockReader, StoreView } from "./store.ts"
 import { WINDOW_AFTER_KEY } from "./store.ts"
@@ -103,7 +103,7 @@ export const foldWindow = (
       break
     }
     const block = reader(cursor)
-    if (block === undefined) throw fault("graph_parent_unknown", { parent: cursor })
+    if (block === undefined) throw fault(GRAPH_PARENT_UNKNOWN, { parent: cursor })
     newestFirst.push(block)
     cursor = block.parents[0]
   }

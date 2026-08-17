@@ -3,7 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 import { Ionicons } from "@expo/vector-icons"
 
 import type { BerryApi, HeadEntry, ModelEntryView } from "../../packages/protocol/api"
-import { color } from "../../packages/ui/theme"
+import { color, font } from "../../packages/ui/theme"
 
 /**
  * THE MODEL BAR (§10.22): one thin strip along the shell's floor
@@ -130,7 +130,7 @@ const styles = StyleSheet.create({
     minHeight: 24,
   },
   currentPress: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 },
-  current: { fontSize: 11, color: color.inkSecondary, ...(Platform.OS === "web" ? { fontFamily: "ui-monospace, monospace" } : {}) },
+  current: { fontSize: 11, color: color.inkSecondary, ...(Platform.OS === "web" ? { fontFamily: font.mono } : {}) },
   currentOpen: { color: color.accent },
   noticePress: { flexShrink: 1, minWidth: 0 },
   notice: { fontSize: 11, color: color.noticeText },

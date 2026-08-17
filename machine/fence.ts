@@ -13,6 +13,13 @@ import { sleepUnlessAborted } from "./sleep.ts"
 const RETRY_BASE_MS = 1
 const RETRY_MAX_MS = 50
 
+/** §6.9's congestion pace as ONE statement, shared by every
+ * out-of-Step CAS loop: the delay after the n-th lost fence (doubling
+ * from 1ms, capped). The doors' own recompose loops — which mint fresh
+ * blocks per attempt and so cannot ride commitWithFenceRetry — pace
+ * themselves with this instead of spinning hot. */
+export const fenceDelayMs = (lost: number): number => Math.min(RETRY_BASE_MS * 2 ** lost, RETRY_MAX_MS)
+
 /** §6.9: the one bound on foreign-fence catch-up — how many times a
  * settlement whose FOREIGN target moved re-reads and recomposes before
  * conceding. One decision, one home; dispatch and recovery consume it.

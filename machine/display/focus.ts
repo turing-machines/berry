@@ -43,7 +43,7 @@ export class Focus {
   private held: { holder: FocusHolder; until: number } | undefined
   private readonly now: () => number
 
-  constructor(now: () => number = Date.now) {
+  constructor(now: () => number) {
     this.now = now
   }
 

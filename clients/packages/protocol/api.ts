@@ -3,7 +3,7 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, BlockEnvelopeView, ClosureMeasure, GraphPage, HeadsPage, JsonValue, ModelSelectAnswer, ModelSelectInput, ModelsPage, ProcessesPage, RecordPage, SendInput, StandingPage, StorePage, UploadAnswer } from "../../../server/wire"
+import type { Activity, AnnounceInput, BlockEnvelopeView, CloseAnswer, ClosureMeasure, GraphPage, HeadsPage, InterruptAnswer, JsonValue, ModelSelectAnswer, ModelSelectInput, ModelsPage, ProcessesPage, RecordPage, RunAnswer, RunInput, SendInput, StandingPage, StorePage, UploadAnswer } from "../../../server/wire"
 import { isObject } from "../../../server/wire"
 import { sharedRead } from "./shared-read"
 export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, ModelCardView, ModelEntryView, ModelSelectAnswer, ModelsPage, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, StoreEntryView, StorePage, UploadAnswer } from "../../../server/wire"
@@ -26,7 +26,11 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 const UPLOAD_ATTEMPTS = 3
 
 export class BerryApi {
-  constructor(private readonly serverUrl: string) {}
+  private readonly serverUrl: string
+
+  constructor(serverUrl: string) {
+    this.serverUrl = serverUrl
+  }
 
   private async json<T>(path: string, init?: RequestInit): Promise<T> {
     const address = `${this.serverUrl}${path}`
@@ -37,7 +41,13 @@ export class BerryApi {
 
   private async readJson<T>(address: string, path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(address, init)
-    if (!response.ok) throw new Error(`${path} -> ${response.status}`)
+    if (!response.ok) {
+      // §14.10: ONE refusal reader for every verb — a refusal carries
+      // the door's own code and mend; a bare "path -> status" once
+      // taught GET callers nothing while every POST already spoke.
+      const body = (await response.json().catch(() => null)) as JsonValue | null
+      throw new Error(faultText(body, `${path} -> ${response.status}`))
+    }
     return (await response.json()) as T
   }
 
@@ -106,7 +116,8 @@ export class BerryApi {
   /** One send: text, attachments or both — the door composes the message
    * and its descriptors; a refusal surfaces its own teaching. */
   async send(head: string, input: SendInput): Promise<Readonly<{ block: string }>> {
-    const response = await fetch(`${this.serverUrl}/send`, { method: "POST", body: JSON.stringify({ head, ...input }) })
+    const ask: SendInput = { ...input, head }
+    const response = await fetch(`${this.serverUrl}/send`, { method: "POST", body: JSON.stringify(ask) })
     const body = (await response.json().catch(() => null)) as JsonValue | null
     if (!response.ok) throw new Error(faultText(body, `/send -> ${response.status}`))
     if (body === null || !isObject(body) || typeof body["block"] !== "string") throw new Error("/send -> malformed answer")
@@ -116,11 +127,9 @@ export class BerryApi {
   /** The run gesture from the door (docs/LIVE.md): deterministically
    * birth a sub-agent head — same branch machinery as sys_run, no
    * model pass; the closure will deliver to the spawner. */
-  async run(
-    spawner: string,
-    input: Readonly<{ value: string; input: string; name?: string; daemon?: boolean; config?: JsonValue }>,
-  ): Promise<Readonly<{ head: string }>> {
-    const response = await fetch(`${this.serverUrl}/run`, { method: "POST", body: JSON.stringify({ head: spawner, ...input }) })
+  async run(spawner: string, input: Omit<RunInput, "head">): Promise<RunAnswer> {
+    const ask: RunInput = { head: spawner, ...input }
+    const response = await fetch(`${this.serverUrl}/run`, { method: "POST", body: JSON.stringify(ask) })
     const body = (await response.json().catch(() => null)) as JsonValue | null
     if (!response.ok) throw new Error(faultText(body, `/run -> ${response.status}`))
     if (body === null || !isObject(body) || typeof body["head"] !== "string") throw new Error("/run -> malformed answer")
@@ -129,11 +138,11 @@ export class BerryApi {
 
   /** The close gesture from the door (docs/LIVE.md): deterministic —
    * the one close mechanism, the closure delivering to the spawner. */
-  close(head: string): Promise<Readonly<{ head: string; status: string }>> {
+  close(head: string): Promise<CloseAnswer> {
     return this.json("/close", { method: "POST", body: JSON.stringify({ head }) })
   }
 
-  interrupt(head: string): Promise<Readonly<{ head: string }>> {
+  interrupt(head: string): Promise<InterruptAnswer> {
     return this.json("/interrupt", { method: "POST", body: JSON.stringify({ head }) })
   }
 
@@ -153,7 +162,8 @@ export class BerryApi {
    * a runtime register the machine forgets on restart, so the client
    * re-announces whenever its connection stands. */
   async announce(client: string, statement: string): Promise<void> {
-    const response = await fetch(`${this.serverUrl}/announce`, { method: "POST", body: JSON.stringify({ client, statement }) })
+    const ask: AnnounceInput = { client, statement }
+    const response = await fetch(`${this.serverUrl}/announce`, { method: "POST", body: JSON.stringify(ask) })
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as JsonValue | null
       throw new Error(faultText(body, `/announce -> ${response.status}`))

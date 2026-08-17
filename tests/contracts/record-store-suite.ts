@@ -62,7 +62,23 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       assert.equal(at.block(good.id), undefined)
     }))
 
-  test(`${adapter}: §4.7/§22 an admission refusal names the block it refused — a retired-vocabulary store record convicts its block, not the whole closure`, () =>
+  test(`${adapter}: §5.2 one composed HeadChange per Head — a commit repeating a head refuses whole, never an implicit mutation order`, () =>
+    withRig(async ({ records }) => {
+      const root = user("root")
+      const next = user("next", [root.id])
+      await assert.rejects(
+        records.commit({
+          blocks: [root, next],
+          headChanges: [createHead("twice", root.id), { ...createHead("twice", next.id), expect: { tip: root.id, epoch: 0 } }],
+        }),
+        (e: unknown) => isFault(e) && e.fault.code === "commit_head_repeated",
+        "two changes for one head in one commit is an implicit order — refused whole",
+      )
+      const at = await records.snapshot()
+      assert.equal(at.head(headNameFrom("twice")), undefined, "the refusal applied nothing")
+    }))
+
+  test(`${adapter}: §4.7 an admission refusal names the block it refused — a retired-vocabulary store record convicts its block, not the whole closure`, () =>
     withRig(async ({ records }) => {
       const root = user("root")
       const call = msg({ role: "tool_call", tool: "sys_store", input: {}, targets: {} }, [root.id])

@@ -81,7 +81,7 @@ const receiver = async (peers: readonly Peer[], head?: string) => {
   const records = new MemoryRecords(blobs)
   const root = msg({ role: "system", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const door = await startFederationDoor({
     machine,
     port: 0,

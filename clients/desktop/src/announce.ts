@@ -10,6 +10,12 @@ import type { ShellCapabilities } from "../../packages/shell-api/shell-api.ts"
 
 export type Announcement = Readonly<{ client: string; statement: string; attach?: readonly Readonly<{ offer: string; wire: string; presentation: string }>[] }>
 
+/** THE PINNED DRIVING RECIPE — one spelling (§24.16: every law taught
+ * from one home). The attach-host bridge restates it in its walled
+ * .mjs; the twin-pin witness (tests/laws/attach-host.test.ts) keeps
+ * the two statements one, so a version bump cannot teach two truths. */
+export const DRIVE_RECIPE = "npx -y @playwright/mcp@0.0.79 --cdp-endpoint {env:BERRY_VIEW_WIRE}"
+
 /** The statement ENUMERATES the render roster — "the web glass in an
  * Electron window" once left the model to infer which transports this
  * client renders, and it confabulated "embed is web-only" to the
@@ -21,7 +27,7 @@ export type Announcement = Readonly<{ client: string; statement: string; attach?
 export const buildAnnouncement = (version: string, capabilities: ShellCapabilities): Announcement => ({
   client: "berry-desktop",
   statement: capabilities.attachHost
-    ? `berry desktop shell ${version}: renders pages, embed views and cast views in-dock; attach hosting in-dock (offer "${capabilities.attachOffer}"). Drive a hosted pane with exactly: npx -y @playwright/mcp@0.0.79 --cdp-endpoint {env:BERRY_VIEW_WIRE} — never --isolated or any new-context mode (the facade serves exactly one pane and refuses Target.createBrowserContext), and never an own-browser launch (--browser without --cdp-endpoint opens a window OUTSIDE the dock: the wrong assembly, not a fallback)`
+    ? `berry desktop shell ${version}: renders pages, embed views and cast views in-dock; attach hosting in-dock (offer "${capabilities.attachOffer}"). Drive a hosted pane with exactly: ${DRIVE_RECIPE} — never --isolated or any new-context mode (the facade serves exactly one pane and refuses Target.createBrowserContext), and never an own-browser launch (--browser without --cdp-endpoint opens a window OUTSIDE the dock: the wrong assembly, not a fallback)`
     : `berry desktop shell ${version}: renders pages, embed views and cast views in-dock; attach hosting not offered by this shell`,
   ...(capabilities.attachHost ? { attach: [{ offer: capabilities.attachOffer, wire: capabilities.attachWire, presentation: capabilities.attachPresentation }] } : {}),
 })

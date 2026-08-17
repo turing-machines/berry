@@ -52,19 +52,31 @@ export class FileRecords implements RecordStore {
   static async open(dir: string, blobs: BlobStore): Promise<FileRecords> {
     await mkdir(dir, { recursive: true })
     const lockPath = await acquireLock(dir)
+    try {
+      return await FileRecords.openLocked(dir, blobs, lockPath)
+    } catch (error) {
+      // Acquire/release symmetry: a failed open releases its claim, or
+      // the next open in this very process would answer storage_locked
+      // and mask the true fault behind its own residue.
+      await unlink(lockPath).catch(() => undefined)
+      throw error
+    }
+  }
+
+  private static async openLocked(dir: string, blobs: BlobStore, lockPath: string): Promise<FileRecords> {
     // §5.13: the line file names the store's LIFE — minted once when
     // the directory is born, read back on every reopen, wiped with it.
     // Content-derived ids cannot serve here: two fresh boots of one
     // seed are byte-identical, and a glass scoping its memory to such
     // an id would survive the very reset it must not.
     const linePath = join(dir, "line")
-    let line = (await readFile(linePath, "utf8").catch(() => "")).trim()
+    let line = (await readFile(linePath, "utf8").catch(absentAs(""))).trim()
     if (line === "") {
       line = randomUUID()
       await writeFile(linePath, `${line}\n`, "utf8")
     }
     const path = join(dir, "log.ndjson")
-    const raw = await readFile(path).catch(() => Buffer.alloc(0))
+    const raw = await readFile(path).catch(absentAs(Buffer.alloc(0)))
     // JSON escapes every control character, so the only newline bytes in
     // the log are the line terminators: the durable prefix ends at the
     // last one, and everything after it is a commit that never finished —
@@ -125,6 +137,19 @@ export class FileRecords implements RecordStore {
   }
 }
 
+/** Absence is ENOENT and nothing else (§5.3): a transient EIO/EACCES
+ * once read as "missing" would mint a fresh line id — a store-identity
+ * change the glass scopes its whole memory to (§5.13) — or replay an
+ * EMPTY model over a populated log and then append onto it. Any other
+ * error is a storage fault, distinct from missing, exactly as the
+ * blob adapter rules. */
+const absentAs =
+  <T>(fallback: T) =>
+  (error: unknown): T => {
+    if (errnoCode(error) === "ENOENT") return fallback
+    throw fault("storage_failed", { cause: errnoCode(error), mend: "the records read failed; absence is ENOENT and nothing else — fix the filesystem and reopen" })
+  }
+
 /**
  * §5.10: the adapter-private ownership claim. The lock names this
  * process and this resolved directory; a claim naming another directory
@@ -141,7 +166,7 @@ const acquireLock = async (dir: string): Promise<string> => {
       await writeFile(path, claim, { flag: "wx", flush: true })
       return path
     } catch {
-      const held = await readFile(path, "utf8").catch(() => "")
+      const held = await readFile(path, "utf8").catch(absentAs(""))
       if (!lockIsStale(held, resolved)) {
         // §5.10: layout stays private — the refusal names the live
         // owner's pid, never the resolved path or the raw claim bytes.

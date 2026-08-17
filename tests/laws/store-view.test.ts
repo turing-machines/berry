@@ -141,3 +141,20 @@ test("§9.3 canonical key byte order, never insertion order", () => {
   const keys = inCanonicalKeyOrder(foldStoreView(reader, a.id)).map((b) => b.key)
   assert.deepEqual(keys, ["prefix/alpha", "prefix/zulu"])
 })
+
+test("§9.7 a store entry affects the NEXT Step: the fold answers from the captured tip, so a running request's composition never moves", () => {
+  // The Step folds from the tip it CAPTURED (§16.1); an entry landing
+  // after the capture changes the next fold, never the standing one —
+  // the same reader over the same tip is one answer forever.
+  const { add, content, put, reader } = rig()
+  const root = add({ role: "user", parts: [] }, [])
+  const held = content(1)
+  const captured = put(root.id, "notes/plan", held.id)
+  const before = foldStoreView(reader, captured.id)
+  // A later entry lands PAST the captured tip while the pass runs.
+  const later = content(2)
+  put(captured.id, "notes/plan", later.id)
+  const during = foldStoreView(reader, captured.id)
+  assert.deepEqual(during, before, "the captured tip's fold is immutable — a running request cannot be modified")
+  assert.equal(during.get(storeKeyFrom("notes/plan"))?.block, held.id)
+})

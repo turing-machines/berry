@@ -76,7 +76,7 @@ test("npm-run-dev road: the bridge launches the browser on demand, hosts the vie
   // notice a real register change would fire (plus a beat, which must
   // never wake a sweep).
   let minted = 0
-  const attaches = new AttachRegister({ mint: () => `token-${(minted += 1)}-0123456789abcdef` })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => `token-${(minted += 1)}-0123456789abcdef` })
   const views: Array<{ url: string; title: string; transport: string }> = []
   let processesHits = 0
   const noticeClients = new Set<WsConnection>()
@@ -215,7 +215,7 @@ process.on('SIGTERM', () => process.exit(0))
 `,
   )
   let minted = 0
-  const attaches = new AttachRegister({ mint: () => `generic-${(minted += 1)}-0123456789abcdef` })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => `generic-${(minted += 1)}-0123456789abcdef` })
   const views: Array<{ url: string; title: string; transport: string }> = []
   const noticeClients = new Set<WsConnection>()
   const notify = (): void => {
@@ -314,4 +314,12 @@ test("STRICTLY OPT-IN: the dev stack starts the bridge only on the user's explic
   const gate = dev.split("\n").find((line) => line.includes("BERRY_ATTACH_HOST") && line.includes("if"))
   assert.ok(gate !== undefined, "the bridge launch stands behind a BERRY_ATTACH_HOST gate")
   assert.match(gate, /"\$\{BERRY_ATTACH_HOST:-\}" == "on"/, "absent means OFF: only the explicit =on opens the channel")
+})
+
+test("§24.16 THE PINNED DRIVING RECIPE has one spelling — the desktop constant and the bridge's restatement are twins, so a version bump cannot teach two truths", async () => {
+  const { readFile } = await import("node:fs/promises")
+  const { DRIVE_RECIPE } = await import("../../clients/desktop/src/announce.ts")
+  const bridge = await readFile(new URL("../../clients/attach-host/main.mjs", import.meta.url), "utf8")
+  assert.ok(bridge.includes(DRIVE_RECIPE), "the bridge's announced recipe restates the desktop's one spelling verbatim")
+  assert.equal(bridge.split("@playwright/mcp@").length, 2, "one recipe statement in the bridge — a second spelling is a second truth")
 })

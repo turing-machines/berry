@@ -1,5 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
+import { jsonOf } from "../core/fault.ts"
 import type { BlobId, BlockId } from "../core/codec.ts"
 import { readBlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
@@ -334,7 +335,7 @@ const materializeTarget = (
         tool: message.tool,
         input: message.input,
         ...(Object.keys(targets).length === 0 ? {} : { targets }),
-        ...("fault" in message ? { fault: message.fault as unknown as JsonValue } : {}),
+        ...("fault" in message ? { fault: jsonOf(message.fault) } : {}),
       },
     }
   }
@@ -539,7 +540,7 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
     }
     return { status: "ok", ...enriched, ...counted }
   }
-  const base: { [key: string]: JsonValue } = { status: message.status, fault: message.fault as unknown as JsonValue, ...counted }
+  const base: { [key: string]: JsonValue } = { status: message.status, fault: jsonOf(message.fault), ...counted }
   if (message.parts !== undefined) {
     // §10.3: the continued read opens non-success diagnostics too — the
     // pass answering a fault reads the evidence whole; history compacts.

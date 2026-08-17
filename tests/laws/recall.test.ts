@@ -52,7 +52,7 @@ const machineRig = async () => {
     parents: [],
   })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
-  const machine = new Machine({ records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
+  const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   const door = `http://127.0.0.1:${http.port}`
   const send = async (text: string) => {

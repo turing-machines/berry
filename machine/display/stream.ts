@@ -55,13 +55,24 @@ export type StreamOwnerSink = Readonly<{
 
 export type StreamFacts = Readonly<{ connected: boolean; label: string }>
 
-const frameOf = (item: string, bytes: Uint8Array): Uint8Array => {
+/** The item frame's ONE codec (docs/LIVE.md): [1 byte item length]
+ * [item utf8][payload bytes]. Encoded here and decoded by every
+ * transport through `unframeOf` below — a transport hand-decoding the
+ * same bytes was one spelling change away from silent desync. */
+export const frameOf = (item: string, bytes: Uint8Array): Uint8Array => {
   const name = new TextEncoder().encode(item).subarray(0, 255)
   const out = new Uint8Array(1 + name.byteLength + bytes.byteLength)
   out[0] = name.byteLength
   out.set(name, 1)
   out.set(bytes, 1 + name.byteLength)
   return out
+}
+
+/** The decode half of the one frame codec — the exact inverse of
+ * `frameOf`, stated beside it so the pair cannot drift. */
+export const unframeOf = (framed: Uint8Array): Readonly<{ item: string; bytes: Uint8Array }> => {
+  const n = framed[0] ?? 0
+  return { item: new TextDecoder().decode(framed.subarray(1, 1 + n)), bytes: framed.subarray(1 + n) }
 }
 
 export class StreamSession {

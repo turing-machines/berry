@@ -107,6 +107,29 @@ test("§14.15 a boundary systool terminalizes indeterminate — an uncertain eff
   assert.equal(message.fault.code, "machine_restarted")
 })
 
+test("§6.9 foreign-fence catch-up is BOUNDED: eight recompositions, then the loser stops and reports — a target moving forever is a livelock, not a race", async () => {
+  const { FOREIGN_FENCE_RETRY_LIMIT } = await import("../../machine/fence.ts")
+  const { fault } = await import("../../core/fault.ts")
+  const { records, root } = await rig()
+  const program = block({ role: "user", parts: [{ kind: "text", text: "#!/bin/sh\necho hi" }] }, [])
+  const call = block({ role: "tool_call", tool: "sys_spawn", input: { value: program.id }, targets: { block: program.id } }, [root.id, program.id], model)
+  await records.commit({ blocks: [root, program, call], headChanges: [Head.create(main, call.id)] })
+  // Every recovery commit loses its fence to a FOREIGN head that never
+  // stops moving — the one bound is the limit, or this loop never ends.
+  let attempts = 0
+  const restless: import("../../ports/record-store.ts").RecordStore = {
+    line: records.line,
+    snapshot: () => records.snapshot(),
+    commit: async () => {
+      attempts += 1
+      throw fault("head_fence_lost", { head: "workers/restless", expected: null, observed: null })
+    },
+  }
+  const debt = await recoverHead({ records: restless, handlers: SYSTOOL_HANDLERS }, main)
+  assert.deepEqual(debt, { continuation: false }, "the loser concedes and reports — never a hang")
+  assert.equal(attempts, FOREIGN_FENCE_RETRY_LIMIT + 1, "exactly the limit's recompositions, then the stop")
+})
+
 test("§14.6 an inert call recovers with its exact recorded admission fault", async () => {
   const { records, root, tipMessage } = await rig()
   const call = block(
@@ -132,6 +155,7 @@ test("§16.5 boot schedules the continuation a crash stranded; machine-authored 
   await records.commit({ blocks: [root, call, result], headChanges: [Head.create(main, result.id)] })
 
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null, usage: null }]]),
@@ -360,6 +384,7 @@ test("§16.5 the overflow record does not strand the continuation: the walk pass
   await records.commit({ blocks: [root, content, modelCall, overflowCall, modelResult], headChanges: [Head.create(main, modelResult.id)] })
 
   const machine = new Machine({
+    now: () => Date.now(),
     records,
     blobs,
     model: new FakeModel([[{ kind: "text", delta: "picked up" }, { kind: "end", carry: null, usage: null }]]),
@@ -471,7 +496,7 @@ test("§12.8 revival RE-PROVISIONS the attach view before relaunching: fresh cap
 
   const computer = new AliveComputer()
   let minted = 0
-  const attaches = new AttachRegister({ mint: () => `revivetoken-${(minted += 1)}-0123456789ab` })
+  const attaches = new AttachRegister({ now: () => Date.now(), mint: () => `revivetoken-${(minted += 1)}-0123456789ab` })
   const manager = new ProcessManager({ records, blobs, computer, launchWindowMs: 0, attaches, doorUrl: "http://127.0.0.1:7" })
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager, blobs }, main, { scanLost: true })
 

@@ -24,10 +24,10 @@ const MACHINE_IDLE: Activity = { busy: false, phase: "idle", text: "", reasoning
 
 /** §10.8: the glass's own statement — composed beside the renderers it
  * promises (page.tsx owns the page half), so promise and switch
- * cannot drift. The machine CAPS a statement at 2048 chars and slices
- * silently — this one must stay under, or its tail (the card
- * vocabulary) would vanish from the model's ANNOUNCEMENTS unstated
- * (composed today: ~1.8k). */
+ * cannot drift. The machine CAPS a statement at the wire's
+ * ANNOUNCE_STATEMENT_CAP and slices silently — this one must stay
+ * under, or its tail (the card vocabulary) would vanish from the
+ * model's ANNOUNCEMENTS unstated (composed today: ~1.8k). */
 const GLASS_STATEMENT = `berry glass (${Platform.OS}): renders the record as a chat feed with tool cards and head chips; images inline; ${
   Platform.OS === "web" ? "video and audio play in place" : "video and audio open externally"
 }; files and closure bundles as tiles; a surface/<name> store key raises that block's face beside the chat, and a slot value {"process": "proc:…"} shows that process's live view there for exactly its lifetime (a dead process reads "ended"); published live views (embed, cast and attach roads) render beside the chat; ${PAGE_STATEMENT}; ${CARD_STATEMENT}`

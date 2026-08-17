@@ -40,6 +40,12 @@ export type ProviderSheet = Readonly<{
   provider: string
   curated: readonly string[]
   card(model: string): ModelCard | undefined
+  /** §10.22: the provider-wide stall floor for reasoning rows whose
+   * live catalog states WHETHER but never HOW LONG — the sheet's
+   * DATA, filled by the adapter onto rows that reason; a floor
+   * hardcoded in adapter source was the very "static half in source"
+   * the card law outlaws. */
+  reasoningStallFloorMs?: number
 }>
 
 export type Catalog = ReadonlyMap<string, ProviderSheet>
@@ -115,7 +121,7 @@ export const mergeCards = (sheet: ModelCard | undefined, live: ModelCard | undef
 
 type Family = Readonly<{ match: RegExp; card: ModelCard }>
 
-type Building = { curated: string[]; models: Map<string, ModelCard>; families: Family[] }
+type Building = { curated: string[]; models: Map<string, ModelCard>; families: Family[]; reasoningStallFloorMs?: number }
 
 const compile = (provider: string, built: Building): ProviderSheet => ({
   provider,
@@ -129,6 +135,7 @@ const compile = (provider: string, built: Building): ProviderSheet => ({
     }
     return undefined
   },
+  ...(built.reasoningStallFloorMs === undefined ? {} : { reasoningStallFloorMs: built.reasoningStallFloorMs }),
 })
 
 /** Fold one parsed sheet document into a provider's building state. */
@@ -140,6 +147,8 @@ const foldSheet = (raw: unknown, into: Map<string, Building>, warn: (note: strin
   const provider = raw["provider"]
   const built = into.get(provider) ?? { curated: [], models: new Map<string, ModelCard>(), families: [] }
   for (const id of strings(raw["curated"]) ?? []) built.curated.push(id)
+  const floor = positive(raw["reasoningStallFloorMs"])
+  if (floor !== undefined) built.reasoningStallFloorMs = floor // later files override by name
   if (isJsonObject(raw["models"])) {
     for (const [id, held] of Object.entries(raw["models"])) {
       const card = readCard(held)

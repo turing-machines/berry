@@ -9,10 +9,3 @@
 export type ClockReading = Readonly<{ epochMs: number; offsetMinutes: number }>
 
 export type Clock = () => ClockReading
-
-/** The host's own civil clock: the epoch instant plus the local UTC
- * offset at that instant, so DST shifts follow the host. */
-export const hostClock: Clock = () => {
-  const now = new Date()
-  return { epochMs: now.getTime(), offsetMinutes: -now.getTimezoneOffset() }
-}
