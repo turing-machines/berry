@@ -82,7 +82,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_SEND,
     description:
-      "Send to another head. The receiver sees your head name. ANSWERING NEEDS NO SEND: when you owe an answer, write it and rest — the machine delivers your resting words to the asker automatically, like a function's return value. Call sys_send only to START an exchange (an ask — the answer returns the same way) or to note something EARLY while you keep working. The ROLE decides the reply default: a send to a head whose ask you have not yet answered goes one-way; any other send awaits an answer; set reply explicitly to override. value carries literal text; forward an existing block only by an id COPIED from the record, never spelled from memory.",
+      "Send to another head. The receiver sees your head name. ANSWERING NEEDS NO SEND: when you owe an answer, write it and rest — the machine delivers your resting words to the asker automatically, like a function's return value. Call sys_send only to START an exchange (an ask — the answer returns the same way) or to note something EARLY while you keep working — never to ask what to say or how to phrase something: speaking is your own work. The ROLE decides the reply default: a send to a head whose ask you have not yet answered goes one-way; any other send awaits an answer; set reply explicitly to override. value carries literal text; forward an existing block only by an id COPIED from the record, never spelled from memory.",
     input: {
       type: "object",
       properties: {
