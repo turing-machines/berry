@@ -621,7 +621,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
       name = claim
     }
     const mirrors = [...new Set(declared.flatMap((pin) => mirrorToolKeys(fold, read, pin)))]
-    const setup = runSetup(base, declared, name, caller, mirrors, wait, carries)
+    const setup = runSetup(read, base, declared, name, caller, mirrors, wait, carries)
     // §7.2/§13.3: THE ONE FOOTPRINT — a spawn is visible WHERE IT
     // HAPPENED. The model's sys_run lands a call/result pair on the
     // caller's chain and every projection (the glass's head chip, the

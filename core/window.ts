@@ -1,10 +1,11 @@
 import { fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
-import { GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
+import { GRAPH_PARENT_UNKNOWN, MACHINE_KIND, MESSAGE_TYPE } from "./block.ts"
+import { isJsonObject } from "./json.ts"
 import { decodeMessage } from "./message.ts"
 import type { BlockReader, StoreView } from "./store.ts"
-import { WINDOW_AFTER_KEY } from "./store.ts"
+import { CHECKPOINT_OP, WINDOW_AFTER_KEY } from "./store.ts"
 
 /**
  * The exclusive Window boundary (§9.4): the addressed block with every
@@ -112,6 +113,9 @@ export const foldWindow = (
   }
 
   let oldestFirst = newestFirst.reverse()
+  // §8.4/§9.4: a checkpoint pair is the fold's cache, not conversation —
+  // it never projects, the same invisibility the establishing pair has.
+  oldestFirst = oldestFirst.filter((block) => !isCheckpointPair(block))
   if (boundary?.establishedBy !== undefined) {
     const pair = establishingPair(reader, boundary.establishedBy)
     oldestFirst = oldestFirst.filter((block) => !pair.has(block.id))
@@ -183,6 +187,9 @@ export const foldWindow = (
   const blocks = oldestFirst.slice(start)
   return { blocks, size: blocks.reduce((sum, block) => sum + budget.sizeOf(block), 0), evicted: start }
 }
+
+const isCheckpointPair = (block: Block): boolean =>
+  block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === CHECKPOINT_OP
 
 const establishingPair = (reader: BlockReader, result: BlockId): ReadonlySet<string> => {
   const pair = new Set<string>([result])

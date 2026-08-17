@@ -692,7 +692,20 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    is unconditional — across commits the later entry is current. Only
    system key classes admit the enumerated §17 Priors readings at the
    write; a free key's value is never reinterpreted — `""` and `{}`
-   mint their own blocks.
+   mint their own blocks. THE CHECKPOINT IS A CACHE THAT LIVES BY THE
+   LAWS OF DATA: the machine — and only the machine; every door
+   refuses the key — lays a `store/checkpoint` pair whose content
+   block carries the complete folded view in canonical key order
+   (deterministic: one view, one id), at birth (§13.3, before the
+   boundary), at genesis (§19.2) and at each compaction. The fold may
+   terminate at it; the key never enters any view, listing or window;
+   an unreadable checkpoint is INERT and the walk continues — remove
+   every checkpoint and the machine is slower, never different. It
+   establishes nothing: the witness is refold equality — the pure
+   whole-chain fold that honors no cache answers byte-identically on
+   every trajectory. An in-process fold memo below the port shares the
+   same law: a chain is content-addressed, so the fold is a pure
+   function of its tip and no bounded memo can disagree with the walk.
 5. `sys_load` answers the key's exact content — the pinned block as
    one block part, the ID preserved and the payload never copied; a
    digest handed to `sys_load` loads that block directly. StoreKey and
@@ -756,7 +769,9 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    or malformed address is a projection fault, never a guessed boundary.
    The call/result pair that established the current boundary is
    excluded too — setting a boundary never becomes the only visible
-   content above it. The write refuses what projection could never
+   content above it — and so is every checkpoint pair (§8.4): the
+   fold's cache is machinery, never conversation, and holds no seat
+   in any window. The write refuses what projection could never
    read: a live `sys_store` of `window/after` whose pinned resolution
    is not on the call's own first-parent ancestry faults at the handler
    (`window_after_off_path`) — an off-path boundary faults every later

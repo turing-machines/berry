@@ -9,8 +9,21 @@ import type { HeadName, StoreKey, ToolName } from "../core/names.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
-import type { StoreView } from "../core/store.ts"
-import { classifyKey, CONTEXT_KEY, decodeToolDescriptor, foldStoreView, HEAD_NOTE_KEY, inCanonicalKeyOrder, SYS_LOAD, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
+import type { BlockReader, StoreView } from "../core/store.ts"
+import {
+  CHECKPOINT_OP,
+  classifyKey,
+  CONTEXT_KEY,
+  decodeToolDescriptor,
+  encodeStoreCheckpoint,
+  foldStoreView,
+  HEAD_NOTE_KEY,
+  inCanonicalKeyOrder,
+  STORE_CHECKPOINT_KEY,
+  SYS_LOAD,
+  SYS_STORE,
+  WINDOW_AFTER_KEY,
+} from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
@@ -111,6 +124,34 @@ export const machineStorePair = (
 }
 
 /**
+ * §8.4: THE ONE CHECKPOINT MINTER — one machine pair whose content
+ * block carries the complete folded view at `tip`, entries in key
+ * order (deterministic: one view, one id). `read` must cover the
+ * committed chain; `locals` covers blocks minted this frame. The pair
+ * wears CHECKPOINT_OP so projection can refuse it a seat in any
+ * window; the fold terminates at it; refold equality is the witness.
+ */
+export const storeCheckpointBlocks = (read: BlockReader, tip: BlockId, locals: readonly Block[] = []): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
+  const local = new Map<string, Block>(locals.map((one) => [one.id as string, one]))
+  const reader: BlockReader = (id) => local.get(id as string) ?? read(id)
+  const view = foldStoreView(reader, tip)
+  const content = BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "json", value: encodeStoreCheckpoint(view) }] },
+    provenance: machineProvenance(CHECKPOINT_OP),
+    parents: [],
+  })
+  const pair = machineStorePair(
+    tip,
+    CHECKPOINT_OP,
+    { key: STORE_CHECKPOINT_KEY as string, value: content.id as string },
+    { block: content.id },
+    { key: STORE_CHECKPOINT_KEY as string, block: content.id },
+  )
+  return { blocks: [content, pair.call, pair.result], tip: pair.tip }
+}
+
+/**
  * §9.2/§13.3: THE ONE PROMPT MINTER — a head's standing prompt is ONE
  * `context` declaration: a message block whose ordered parts pin the
  * standing content, the pins its parents, so a closure carries the
@@ -141,6 +182,12 @@ export const branchTail = (
    * the same topologically ordered commit) — the spawn note rides
    * here, minted before the declaration that names it. */
   before: readonly Block[] = [],
+  /** §8.4: a reader covering the committed chain beneath `tip` lays a
+   * fold checkpoint at the end of the setup — before the boundary, so
+   * a birth checkpoint never enters any window. A long-lived head
+   * (sys_run, boot) is born checkpointed; the ephemeral callee passes
+   * nothing and rides the in-process memo alone. */
+  checkpoint?: BlockReader,
 ): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
   const blocks: Block[] = [...before]
   let cursor = tip
@@ -155,6 +202,11 @@ export const branchTail = (
   mint(declaration)
   store({ key: CONTEXT_KEY, value: declaration.id }, { block: declaration.id }, { key: CONTEXT_KEY, block: declaration.id })
   note?.({ store, mint })
+  if (checkpoint !== undefined) {
+    const laid = storeCheckpointBlocks(checkpoint, cursor, blocks)
+    blocks.push(...laid.blocks)
+    cursor = laid.tip
+  }
   const boundary = cursor
   store({ key: WINDOW_AFTER_KEY, value: boundary }, { block: boundary }, { key: WINDOW_AFTER_KEY, block: boundary })
   return { blocks, tip: cursor }
@@ -241,6 +293,7 @@ export const mirrorToolKeys = (
  * sys_close together, because words alone are sleep, and a sleeping
  * head gets no next step. */
 export const runSetup = (
+  read: BlockReader,
   callId: BlockId,
   declared: readonly BlockId[],
   name: HeadName,
@@ -284,7 +337,7 @@ export const runSetup = (
     }
     for (const key of clears) store({ key, value: null }, {}, { key, block: null }) // §13.3: the mirror clear
     store({ key: HEAD_NOTE_KEY, value: note.id }, { block: note.id }, { key: HEAD_NOTE_KEY, block: note.id })
-  }, [note])
+  }, [note], read) // §8.4: a run-born head is long-lived — born checkpointed
 }
 
 
@@ -355,7 +408,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     // §13.3/§14.11: every mirror tool clears, judged per declared pin —
     // a head that sees its own implementation in its table calls itself.
     const mirrors = [...new Set(declared.flatMap((pin) => mirrorToolKeys(live, block, pin)))]
-    const setup = runSetup(call.id, declared, name, ownHead, mirrors, wait, carries)
+    const setup = runSetup(block, call.id, declared, name, ownHead, mirrors, wait, carries)
     // §15.5: a pinned block delivers as the first input; task TEXT mints
     // its own user message — the model states the assignment inline and
     // the machine lands it, no pre-materialized block required.

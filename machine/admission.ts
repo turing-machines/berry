@@ -380,6 +380,16 @@ export const admitStoreWrite = (
       expected: "tools/<name> where <name> is a lawful ToolName: lowercase [a-z0-9_-], starting with a letter",
     })
   }
+  if (keyClass.kind === "checkpoint") {
+    // §8.4: the checkpoint is the fold's own cache — machine-minted at
+    // birth and compaction, never written through any door: a written
+    // one would let a claim rewire the store the chain established.
+    throw fault("key_invalid", {
+      key,
+      observed: "a write to the machine's fold checkpoint",
+      hint: "the machine lays store/checkpoint itself; standing content belongs under any free key",
+    })
+  }
   if (raw === null) {
     refuseUnhide(view, key, keyClass) // a clear returns the default — for a hidden systool that IS amplification
     return { block: null, minted: [] }

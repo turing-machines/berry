@@ -14,7 +14,7 @@ import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { foldStoreView, SYS_STORE } from "../core/store.ts"
+import { foldStoreView, readSettledStore, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -36,7 +36,7 @@ import { pointedInputFault, readDeclaredInput } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import type { SystoolTable } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
-import { settledPayload } from "./systools.ts"
+import { settledPayload, storeCheckpointBlocks } from "./systools.ts"
 import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
@@ -723,6 +723,24 @@ export class Step {
             tool: entry.tool,
             status: settledResult.role === "tool_result" ? settledResult.status : "",
           })
+          // §8.4: compaction is the checkpoint's moment — the boundary
+          // just moved, so the machine lays the whole fold beside it.
+          // Cache, not law: a refused lay skips silently and the next
+          // reader only walks farther; it never fails the pass.
+          const compacted =
+            !dispatched.closeSelf &&
+            settlement.commit.blocks.some((one) => readSettledStore(one, (id) => view.block(id))?.key === WINDOW_AFTER_KEY)
+          if (compacted) {
+            const laid = storeCheckpointBlocks((id) => view.block(id), execTip)
+            try {
+              await records.commit({ blocks: [...laid.blocks], headChanges: [new Head(expected).advance(laid.tip, 0, [])] })
+              for (const one of laid.blocks) view.addBlock(one)
+              execTip = laid.tip
+              expected = { name: headName, tip: laid.tip, epoch: expected.epoch + 1, status: "open", inputQueue: [] }
+            } catch {
+              // the fence moved or the store refused — the cache is optional
+            }
+          }
           break
         }
         if (dispatched.closeSelf) return { kind: "settled", tip: execTip, calls: calls.length, continuation: false }

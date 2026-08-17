@@ -15,7 +15,7 @@ import { closureOf } from "../core/graph.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import { Head } from "../machine/head.ts"
-import { contextDeclaration, machineStorePair } from "../machine/systools.ts"
+import { contextDeclaration, machineStorePair, storeCheckpointBlocks } from "../machine/systools.ts"
 import { readValueOperand } from "../machine/admission.ts"
 import { StepView } from "../machine/step-view.ts"
 import { SEED_BOUNDARY_OP, SEED_ENTRY_OP } from "./bake.ts"
@@ -174,17 +174,21 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
       { block: reset.declaration.id },
       { key: CONTEXT_KEY, block: reset.declaration.id },
     )
+    // §8.4: the seed is born checkpointed — the machine lays the fold
+    // beside genesis, so the root's cold walk ends here, not at the
+    // first entry.
+    const checkpoint = storeCheckpointBlocks(bundle.read, context.tip, [...reset.minted, reset.declaration, context.call, context.result])
     // §19.2: genesis ends by establishing the boundary past the whole
     // setup — the same gesture every branch setup performs.
     const boundary = machineStorePair(
-      context.tip,
+      checkpoint.tip,
       SEED_BOUNDARY_OP,
-      { key: WINDOW_AFTER_KEY, value: context.tip },
-      { block: context.tip },
-      { key: WINDOW_AFTER_KEY, block: context.tip },
+      { key: WINDOW_AFTER_KEY, value: checkpoint.tip },
+      { block: checkpoint.tip },
+      { key: WINDOW_AFTER_KEY, block: checkpoint.tip },
     )
     await records.commit({
-      blocks: [...bundle.blocks, ...reset.minted, reset.declaration, context.call, context.result, boundary.call, boundary.result],
+      blocks: [...bundle.blocks, ...reset.minted, reset.declaration, context.call, context.result, ...checkpoint.blocks, boundary.call, boundary.result],
       headChanges: [Head.create(ROOT_HEAD, boundary.tip, [])],
     })
     return bundle.tip

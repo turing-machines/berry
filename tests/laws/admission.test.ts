@@ -290,6 +290,14 @@ test("§8.4 a free key never reinterprets: JSON text stays a text literal, an ob
   assert.ok(jsonMessage.role === "assistant" && jsonMessage.parts[0]?.kind === "json")
 })
 
+test("§8.4 the checkpoint key refuses every door — the fold's cache is the machine's own, and a written one would rewire the store by claim", () => {
+  const { view } = rig()
+  const write = refused(admitSystoolCall(view, sys("sys_store"), { key: "store/checkpoint", value: "anything" }))
+  assert.equal(write.fault.code, "key_invalid")
+  const clear = refused(admitSystoolCall(view, sys("sys_store"), { key: "store/checkpoint", value: null }))
+  assert.equal(clear.fault.code, "key_invalid")
+})
+
 test("§9.2 a boolean on the context key refuses at the write — there is no prompt dial; a list, a single ref and the clear stand", () => {
   const { root, view } = rig()
   const dial = refused(admitSystoolCall(view, sys("sys_store"), { key: "context", value: true }))

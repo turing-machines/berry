@@ -101,27 +101,111 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
  * through the chain and diverges after (§13.3); an import never
  * applies (§5.6). Non-success changes no view.
  */
-/** The one first-parent walk both folds ride (§8.4): each settled
+/** The checkpoint content codec (§8.4): the complete view as one
+ * canonical json part, entries in key order — two mints of one view
+ * are byte-identical, so the checkpoint block's id is deterministic. */
+export const encodeStoreCheckpoint = (view: StoreView): JsonValue => ({
+  entries: inCanonicalKeyOrder(view).map((entry) => ({ key: entry.key as string, block: entry.block as string, result: entry.result as string })),
+})
+
+/** Charity total (§8.4): a checkpoint the reader cannot decode is
+ * INERT — the walk continues past it and the machine is merely slower,
+ * never different. */
+const decodeStoreCheckpoint = (block: Block | undefined): StoreView | undefined => {
+  if (block === undefined) return undefined
+  const inline = readStoredJson(block)
+  if (!isJsonObject(inline) || !Array.isArray(inline["entries"])) return undefined
+  const view = new Map<StoreKey, StoreEntry>()
+  for (const raw of inline["entries"]) {
+    if (!isJsonObject(raw) || typeof raw["key"] !== "string" || typeof raw["block"] !== "string" || typeof raw["result"] !== "string") return undefined
+    try {
+      const key = storeKeyFrom(raw["key"])
+      view.set(key, { key, block: blockIdFromText(raw["block"]), result: blockIdFromText(raw["result"]) })
+    } catch {
+      return undefined
+    }
+  }
+  return view
+}
+
+/** The in-process fold memo — below the port, deletable, invisible
+ * (§8.4): a chain is content-addressed, so the fold is a pure function
+ * of its tip and a bounded memo can never disagree with the walk. */
+const FOLD_MEMO_LIMIT = 256
+const foldMemo = new Map<string, StoreView>()
+
+/** The one first-parent walk every fold rides (§8.4): each settled
  * record is offered to the visitor exactly once, newest first; a true
- * answer ends the walk. The chain discipline — parents[0] only, a
- * missing parent faults — lives here and nowhere else, so the full
- * fold and the single-key fold cannot drift apart. */
+ * answer ends the walk. When `atBase` is given, the walk may end early
+ * at a memoized tip or a decodable checkpoint — both hand the caller a
+ * complete view of everything beneath. Checkpoint records themselves
+ * are never offered as entries: the cache is machinery, not state.
+ * The chain discipline — parents[0] only, a missing parent faults —
+ * lives here and nowhere else, so no two folds can drift apart. */
 const walkStoreRecords = (
   reader: BlockReader,
   tip: BlockId | undefined,
   visit: (record: StoreRecord, result: BlockId) => boolean,
+  atBase?: (view: StoreView) => void,
 ): void => {
   let cursor = tip
   while (cursor !== undefined) {
+    if (atBase !== undefined) {
+      const memoized = foldMemo.get(cursor as string)
+      if (memoized !== undefined) {
+        atBase(memoized)
+        return
+      }
+    }
     const block = reader(cursor)
     if (block === undefined) throw fault(GRAPH_PARENT_UNKNOWN, { parent: cursor })
     const record = readSettledStore(block, reader)
-    if (record !== undefined && visit(record, block.id)) return
+    if (record !== undefined) {
+      if ((record.key as string) === (STORE_CHECKPOINT_KEY as string)) {
+        if (atBase !== undefined && record.block !== null) {
+          const checkpointed = decodeStoreCheckpoint(reader(record.block))
+          if (checkpointed !== undefined) {
+            atBase(checkpointed)
+            return
+          }
+        }
+        // inert: an unreadable checkpoint (or a verifying walk) is walked past
+      } else if (visit(record, block.id)) return
+    }
     cursor = block.parents[0]
   }
 }
 
 export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): StoreView => {
+  if (tip === undefined) return new Map()
+  const deltas: Readonly<{ record: StoreRecord; result: BlockId }>[] = []
+  let base: StoreView | undefined
+  walkStoreRecords(
+    reader,
+    tip,
+    (record, result) => {
+      deltas.push({ record, result })
+      return false
+    },
+    (view) => {
+      base = view
+    },
+  )
+  const view = new Map<StoreKey, StoreEntry>(base)
+  for (let at = deltas.length - 1; at >= 0; at -= 1) {
+    const { record, result } = deltas[at] as { record: StoreRecord; result: BlockId }
+    if (record.block === null) view.delete(record.key)
+    else view.set(record.key, { key: record.key, block: record.block, result })
+  }
+  foldMemo.set(tip as string, view)
+  if (foldMemo.size > FOLD_MEMO_LIMIT) foldMemo.delete(foldMemo.keys().next().value as string)
+  return view
+}
+
+/** The §8.4 verifier: the pure whole-chain fold that honors NO cache —
+ * neither checkpoint pairs nor the in-process memo. `foldStoreView ===
+ * refoldStoreView` on every trajectory is the checkpoint law's witness. */
+export const refoldStoreView = (reader: BlockReader, tip: BlockId | undefined): StoreView => {
   const decided = new Set<string>()
   const view = new Map<StoreKey, StoreEntry>()
   walkStoreRecords(reader, tip, (record, result) => {
@@ -146,11 +230,18 @@ export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): St
  */
 export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, key: StoreKey): StoreEntry | undefined => {
   let entry: StoreEntry | undefined
-  walkStoreRecords(reader, tip, (record, result) => {
-    if (record.key !== key) return false
-    entry = record.block === null ? undefined : { key: record.key, block: record.block, result }
-    return true
-  })
+  walkStoreRecords(
+    reader,
+    tip,
+    (record, result) => {
+      if (record.key !== key) return false
+      entry = record.block === null ? undefined : { key: record.key, block: record.block, result }
+      return true
+    },
+    (view) => {
+      entry = view.get(key)
+    },
+  )
   return entry
 }
 
@@ -189,6 +280,15 @@ export const CONTEXT_KEY = storeKeyFrom("context")
  * A free-shaped key the machinery reads by name; the closure delivery
  * and the RUNS region consult it, and clearing it is unlink. */
 export const HEAD_NOTE_KEY = storeKeyFrom("head")
+/** §8.4 THE CHECKPOINT IS A CACHE THAT LIVES BY THE LAWS OF DATA: a
+ * machine-minted pair whose content block carries the complete folded
+ * view at its point on the chain. The fold may terminate at it; it
+ * establishes nothing — remove it and the machine is slower, never
+ * different. It never enters any view, listing or window; only the
+ * machine writes it (admission refuses the key); the witness is
+ * refold equality. */
+export const STORE_CHECKPOINT_KEY = storeKeyFrom("store/checkpoint")
+export const CHECKPOINT_OP = "store.checkpoint"
 
 /** StoreKey for a tool declaration (§14.1): `tools/<name>`. */
 export const toolStoreKey = (tool: ToolName): StoreKey => storeKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
@@ -214,10 +314,12 @@ export type KeyClass =
   | Readonly<{ kind: "window-after" }>
   | Readonly<{ kind: "model-config" }>
   | Readonly<{ kind: "table-held" }>
+  | Readonly<{ kind: "checkpoint" }>
   | Readonly<{ kind: "free" }>
 
 export const classifyKey = (key: StoreKey): KeyClass => {
   if (key === CONTEXT_KEY) return { kind: "context" }
+  if (key === STORE_CHECKPOINT_KEY) return { kind: "checkpoint" }
   if (key.startsWith(TOOLS_NAMESPACE)) {
     try {
       return { kind: "tool", tool: toolNameFrom(key.slice(TOOLS_NAMESPACE.length)) }

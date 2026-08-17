@@ -9,7 +9,7 @@ import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { renderResult } from "../../mmi/result-render.ts"
 import { isFault } from "../../core/fault.ts"
-import { decodeToolDescriptor, foldStoreView } from "../../core/store.ts"
+import { CHECKPOINT_OP, decodeToolDescriptor, foldStoreView, refoldStoreView, STORE_CHECKPOINT_KEY } from "../../core/store.ts"
 import { foldTrajectoryUsage, readPassStamp } from "../../core/usage.ts"
 import type { SystoolContract } from "../../core/contracts.ts"
 import { foldWindow } from "../../core/window.ts"
@@ -1105,6 +1105,15 @@ test("§9.1 compaction in one output: notes/memory takes the literal, window/aft
   const summary = decodeMessage(at.block(memory.block)!.payload)
   assert.ok(summary.role === "assistant" && summary.parts[0]?.kind === "text" && summary.parts[0].text === "The standing summary.")
   assert.equal(store.get(storeKeyFrom("window/after"))?.block, root.id)
+  // §8.4: compaction is the checkpoint's moment — the machine laid the
+  // fold right past the boundary move, invisible to every view and
+  // exactly equal to the whole-chain refold.
+  const tip = (await state()).tip
+  const newest = at.block(tip)!
+  const op = isJsonObject(newest.provenance.data) ? newest.provenance.data["op"] : undefined
+  assert.equal(op, CHECKPOINT_OP, "the compaction pass ends at the machine's own checkpoint pair")
+  assert.equal(store.get(STORE_CHECKPOINT_KEY), undefined, "the cache never enters the view")
+  assert.deepEqual(new Map(store), new Map(refoldStoreView((id) => at.block(id), tip)), "fold through the checkpoint equals the whole-chain refold")
 })
 
 test("§8.2 a key stored one pass loads the next: the standing store lives inside the StepView", async () => {
