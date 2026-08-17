@@ -22,7 +22,7 @@ import type { RecordStore } from "../ports/record-store.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
 import { composePass, modelConfigOf } from "./compose.ts"
-import { foldStoreEntry, MODEL_CONFIG_KEY } from "../core/store.ts"
+import { foldMapEntry, MODEL_CONFIG_KEY } from "../core/store.ts"
 import type { ModelEntry } from "../ports/model.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
@@ -621,7 +621,7 @@ export class Machine {
       try {
         // The single-key fold — one early-exit walk per head, not the
         // composer's full fold; core keeps the two from drifting (§8.4).
-        out.set(state.name, modelConfigOf(this.parts.config, foldStoreEntry(reader, state.tip, MODEL_CONFIG_KEY), reader).model)
+        out.set(state.name, modelConfigOf(this.parts.config, foldMapEntry(reader, state.tip, MODEL_CONFIG_KEY), reader).model)
       } catch {
         // a torn chain names no model for that head; the row stands
       }

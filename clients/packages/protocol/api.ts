@@ -3,10 +3,10 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, AnnounceInput, BlockEnvelopeView, CloseAnswer, ClosureMeasure, GraphPage, HeadsPage, InterruptAnswer, JsonValue, ModelSelectAnswer, ModelSelectInput, ModelsPage, ProcessesPage, RecordPage, RunAnswer, RunInput, SendInput, StandingPage, StorePage, UploadAnswer } from "../../../server/wire"
+import type { Activity, AnnounceInput, BlockEnvelopeView, CloseAnswer, ClosureMeasure, GraphPage, HeadsPage, InterruptAnswer, JsonValue, ModelSelectAnswer, ModelSelectInput, ModelsPage, ProcessesPage, RecordPage, RunAnswer, RunInput, SendInput, StandingPage, MapPage, UploadAnswer } from "../../../server/wire"
 import { isObject } from "../../../server/wire"
 import { sharedRead } from "./shared-read"
-export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, ModelCardView, ModelEntryView, ModelSelectAnswer, ModelsPage, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, StoreEntryView, StorePage, UploadAnswer } from "../../../server/wire"
+export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, ModelCardView, ModelEntryView, ModelSelectAnswer, ModelsPage, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, MapEntryView, MapPage, UploadAnswer } from "../../../server/wire"
 export { isObject } from "../../../server/wire"
 
 /** §14.10: a refusal teaches — surface the fault's own code and hint,
@@ -88,10 +88,10 @@ export class BerryApi {
     return body as unknown as ModelSelectAnswer
   }
 
-  /** §8.4: the head's folded StoreView — the machine's ONE fold served
+  /** §8.4: the head's folded MapView — the machine's ONE fold served
    * whole, so the glass never re-folds the chain. */
-  store(head: string): Promise<StorePage> {
-    return this.json(`/store?head=${encodeURIComponent(head)}`)
+  map(head: string): Promise<MapPage> {
+    return this.json(`/map?head=${encodeURIComponent(head)}`)
   }
 
   /** GET /block — one stored envelope, parents included. */

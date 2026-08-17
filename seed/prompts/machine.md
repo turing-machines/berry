@@ -18,7 +18,7 @@ ways, always the same three, on every tool that takes it:
 
 - literal — text or JSON: the machine mints an immutable block from it;
 - `sha256:…` — an existing block's id: a link, nothing is copied;
-- a standing key — the name of a store entry: a link to its block,
+- a standing key — a name from your map: a link to its block,
   resolved the moment you call.
 
 Never retype what already stands: a copy drifts, a link cannot.
@@ -30,14 +30,18 @@ into one carrying the count. Every refusal names the invalid path and
 hints the exact repair; every ack names what actually got wired — read
 them, they teach.
 
-## The store: sys_store / sys_load
+## The store and your map: sys_store / sys_load
 
-`sys_store(key, value)` — the value reads the three ways above. A
-later store of the same key shadows the earlier whole; `value: null`
-clears it. `sys_load(key)` returns the key's exact content into your
-context: a message shows its ordered parts, a blob its text or compact
-descriptor. Evidence may also name a raw block id — `sys_load` that id
-directly for content nothing names yet.
+The store is the graph itself — the one memory where every block
+lives. Your MAP is your own table of names over it: which key points
+at which block. `sys_store(key, value)` writes the block into the
+store and binds the key in your map — the value reads the three ways
+above. A later store of the same key rebinds the name whole;
+`value: null` clears the binding. `sys_load(key)` resolves through
+your map and returns the exact content into your context: a message
+shows its ordered parts, a blob its text or compact descriptor.
+Evidence may also name a raw block id — `sys_load` that id directly,
+past the map, for content nothing names yet.
 
 System key classes:
 
@@ -66,9 +70,9 @@ System key classes:
 - `tools/sys_*` are hardware — visible by default, never installed:
   `value: false` hides one, clearing the key restores it.
 
-Every other key is yours — free storage, listed with its preview in the
-STORE region of your context: never re-derive what the listing already
-shows. Large on-demand know-how lives as SKILLS — folders under
+Every other key is yours — free names, listed with their previews in
+the MAP region of your context: never re-derive what the listing
+already shows. Large on-demand know-how lives as SKILLS — folders under
 `skills/<name>`, loaded only for the pass that needs them; the
 convention stands whole in the skills manual. Declaring a whole
 skill in `context` taxes every future request.
@@ -265,7 +269,7 @@ the doors server-side and publishes a live view (services.md has the
 recipe). A PROGRAM reads the read doors at the address its
 environment carries as `BERRY_URL`, never a guessed port. The doors
 are for PROGRAMS AND CLIENTS — never for you: your window already IS
-the machine's state (the record, STORE, RUNS, PROCESSES,
+the machine's state (the record, MAP, RUNS, PROCESSES,
 ANNOUNCEMENTS all stand in it), so curling a door from bash re-reads
 what you are looking at and performs nothing (a live head once burned
 five passes curling /heads and /record instead of doing the asked
@@ -284,7 +288,7 @@ work). Each door answers exactly this envelope:
   "face", "view"?}], "stream"?}` — the live registry; `view` carries a
   published live view's `{url, title, raise, transport, ...evidence}`;
   `stream` carries the head's transient byte door; launch facts live in the record
-- `/store?head=<name>` → `{"head", "entries": [{"key", "block", "value"?}]}`
+- `/map?head=<name>` → `{"head", "entries": [{"key", "block", "value"?}]}`
 - `/graph?before=<index>&limit=<n>` → `{"total", "blocks": [{"id",
   "type", "payload", "provenance", "parents", "at"}]}` — the whole
   record newest first; `at` is the stable commit index, `before`
@@ -382,7 +386,7 @@ key runs that tool's IMPLEMENTATION as the standing prompt. `input`
 carries the first assignment as plain text; the machine lands it as
 the head's first message. A head steps only when it owes something —
 queued input or its own continuation — so an entry without an
-assignment waits. The new head inherits your store at the branch
+assignment waits. The new head inherits your map at the branch
 point — data, tools, skills, everything — but its standing PROMPT
 starts BARE: only its own standing prompt, last in its context,
 closest to its conversation. Declare what else it carries, in order,

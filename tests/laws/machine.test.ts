@@ -6,8 +6,8 @@ import { isJsonObject } from "../../core/json.ts"
 import { fault, isFault } from "../../core/fault.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE, machineProvenance, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { headNameFrom, processIdFor, storeKeyFrom } from "../../core/names.ts"
-import { foldStoreView } from "../../core/store.ts"
+import { headNameFrom, processIdFor, mapKeyFrom } from "../../core/names.ts"
+import { foldMap } from "../../core/store.ts"
 import { decodeMessage } from "../../core/message.ts"
 import type { Model, ModelCard, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { bytesToBase64 } from "../../machine/media.ts"
@@ -963,7 +963,7 @@ test("§10.5 the whole image prices from one pool: an over-window literal prompt
     budget: { max: 1_200, sizeOf, unit: "chars", perToken: 3 },
   })
   const before = await state()
-  // an already-standing store: one committed chain of call/result pairs
+  // an already-standing map: one committed chain of call/result pairs
   const blocks: Block[] = []
   let cursor = before.tip
   const pair = (key: string, target: Block): void => {
@@ -1110,22 +1110,22 @@ test("§13.3 the prompt is a birth statement: a child's declaration shadows the 
   const child = at.head(headNameFrom("workers/w"))
   assert.ok(child !== undefined, "the child was born")
   const read = (id: BlockId) => at.block(id)
-  const fold = foldStoreView(read, child.tip)
-  const declared = fold.get(storeKeyFrom("context"))
+  const fold = foldMap(read, child.tip)
+  const declared = fold.get(mapKeyFrom("context"))
   assert.ok(declared !== undefined, "the setup declared the child's prompt")
   const declaration = decodeMessage(at.block(declared.block)!.payload)
   assert.ok(declaration.role === "system")
   const pins = declaration.parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
-  const keep = fold.get(storeKeyFrom("notes/keep"))
+  const keep = fold.get(mapKeyFrom("notes/keep"))
   assert.ok(keep !== undefined && pins[0] === keep.block, "the declared reference stands first")
   assert.equal(pins.length, 3, "prompt = [declared ref, entry, note] — nothing inherited rides along")
-  const guide = fold.get(storeKeyFrom("notes/guide"))
+  const guide = fold.get(mapKeyFrom("notes/guide"))
   assert.ok(guide !== undefined, "the fold beneath inherits whole — data hands down")
   assert.ok(!pins.includes(guide.block), "the inherited prompt entry is NOT in the child's declaration")
   // the parent's own declaration is untouched
   const parent = await state()
-  const parentFold = foldStoreView(read, parent.tip)
-  const parentDeclared = parentFold.get(storeKeyFrom("context"))
+  const parentFold = foldMap(read, parent.tip)
+  const parentDeclared = parentFold.get(mapKeyFrom("context"))
   assert.ok(parentDeclared !== undefined && parentDeclared.block !== declared.block)
 })
 

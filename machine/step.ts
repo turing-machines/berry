@@ -14,7 +14,7 @@ import { HEAD_FENCE_LOST } from "../core/store-model.ts"
 import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
-import { foldStoreView, readSettledStore, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
+import { foldMap, readSettledStore, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -36,7 +36,7 @@ import { pointedInputFault, readDeclaredInput } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import type { SystoolTable } from "./systool-table.ts"
 import type { SystoolHandler } from "./systools.ts"
-import { settledPayload, storeCheckpointBlocks } from "./systools.ts"
+import { settledPayload, mapCheckpointBlocks } from "./systools.ts"
 import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
@@ -159,7 +159,7 @@ type DispatchContext = Readonly<{
   view: StepView
   headName: HeadName
   userTools: ReadonlyMap<string, Extract<ToolEntry, { kind: "user" }>>
-  store: () => ReturnType<typeof foldStoreView>
+  map: () => ReturnType<typeof foldMap>
   signal: AbortSignal
   /** §7.5: the pass's own debt derivation — a sys_send to an owed
    * asker IS the answer and defaults one-way. */
@@ -521,7 +521,7 @@ export class Step {
     // head and a caller waiting on nothing before this law.
     const reader2 = (id: BlockId) => view.block(id)
     const restingWords = calls.length === 0 ? assistant : undefined
-    const spawn = restingWords !== undefined ? headNoteOf(reader2, composed.store) : undefined
+    const spawn = restingWords !== undefined ? headNoteOf(reader2, composed.map) : undefined
     const ending = spawn !== undefined && !spawn.wait
     // §6.7 + §7.5: the settlement's TAIL — the closure's last word to
     // the caller, and THE ASKED ANSWER RETURNS: the resting words to
@@ -529,7 +529,7 @@ export class Step {
     // one atomic commit, and recompose together on a foreign fence.
     const restTip = chainTip
     const tail = (heads: (n: typeof headName) => HeadState | undefined) => ({
-      delivery: ending ? closureDelivery(reader2, heads, headName, restTip, composed.store) : undefined,
+      delivery: ending ? closureDelivery(reader2, heads, headName, restTip, composed.map) : undefined,
       answers:
         // Silence pays no debts — an empty answer is never relayed to
         // an asker; the debt stands until words exist.
@@ -627,7 +627,7 @@ export class Step {
       const batch = calls.slice(index, index + width)
       // §14.11: the callee's clears derive from what stands at dispatch.
       const dispatchTip = execTip
-      const liveStore = (): ReturnType<typeof foldStoreView> => foldStoreView((id) => view.block(id), dispatchTip)
+      const liveMap = (): ReturnType<typeof foldMap> => foldMap((id) => view.block(id), dispatchTip)
       const dispatchedBatch = await Promise.all(
         batch.map(({ block: call, admitted }) => {
           const barrier = admitted.targets !== null ? admitted.dependsOn?.find((at) => failedBarriers.has(at)) : undefined
@@ -650,7 +650,7 @@ export class Step {
             const fixed: DispatchedCall = { payload, extraBlocks: [], otherHeads: [], closeSelf: false, recompose: async () => fixed }
             return Promise.resolve(fixed)
           }
-          return this.dispatchCall({ call, admitted, view, headName, userTools, store: liveStore, signal, owed: composed.owed, ...(observe === undefined ? {} : { observe }) })
+          return this.dispatchCall({ call, admitted, view, headName, userTools, map: liveMap, signal, owed: composed.owed, ...(observe === undefined ? {} : { observe }) })
         }),
       )
       for (const [offset, first] of dispatchedBatch.entries()) {
@@ -731,7 +731,7 @@ export class Step {
             !dispatched.closeSelf &&
             settlement.commit.blocks.some((one) => readSettledStore(one, (id) => view.block(id))?.key === WINDOW_AFTER_KEY)
           if (compacted) {
-            const laid = storeCheckpointBlocks((id) => view.block(id), execTip)
+            const laid = mapCheckpointBlocks((id) => view.block(id), execTip)
             try {
               await records.commit({ blocks: [...laid.blocks], headChanges: [new Head(expected).advance(laid.tip, 0, [])] })
               for (const one of laid.blocks) view.addBlock(one)
@@ -888,7 +888,7 @@ export class Step {
           tool: message.tool,
           implementation: userImplementation,
           input: message.input,
-          callerStore: ctx.store,
+          callerMap: ctx.map,
           read: (id) => view.block(id),
           signal: ctx.signal, // §7.10
         })
@@ -935,7 +935,7 @@ export class Step {
         ownHead: headName,
         records,
         block: (id) => view.block(id),
-        store: ctx.store,
+        map: ctx.map,
         signal: ctx.signal,
         hasActiveProcess: (h) => this.parts.manager?.hasActiveFor(h) ?? false,
         owed: ctx.owed,

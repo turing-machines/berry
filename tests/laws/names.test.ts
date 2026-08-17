@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  storeKeyFrom,
+  mapKeyFrom,
   blockTypeFrom,
   decodeProcessId,
   headNameFrom,
@@ -14,11 +14,11 @@ import { CODEC } from "../../core/codec.ts"
 import { isFault } from "../../core/fault.ts"
 
 test("§2.5 path names convert only through validating boundary constructors", () => {
-  assert.equal(storeKeyFrom("code/search"), "code/search")
+  assert.equal(mapKeyFrom("code/search"), "code/search")
   assert.equal(headNameFrom("agents/researcher-1"), "agents/researcher-1")
-  assert.equal(storeKeyFrom("notes/task"), "notes/task")
+  assert.equal(mapKeyFrom("notes/task"), "notes/task")
   for (const bad of ["", "/lead", "trail/", "a//b", "a b", "a:b"]) {
-    assert.throws(() => storeKeyFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "store_key_invalid")
+    assert.throws(() => mapKeyFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "store_key_invalid")
   }
 })
 

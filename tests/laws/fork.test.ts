@@ -7,8 +7,8 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
-import { headNameFrom, storeKeyFrom } from "../../core/names.ts"
-import { foldStoreView } from "../../core/store.ts"
+import { headNameFrom, mapKeyFrom } from "../../core/names.ts"
+import { foldMap } from "../../core/store.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { encodeBundle, decodeBundle } from "../../core/bundle.ts"
@@ -120,7 +120,7 @@ test("§5.6/§6.6 a copied record directory is a fork: IDs re-verify, the second
     assert.equal(headB.epoch, afterA.epoch)
 
     // §8.2: the store is a fold of the chain itself — the copy carries it whole
-    const entry = foldStoreView((id) => atB.block(id), headB.tip).get(storeKeyFrom("code/answer"))
+    const entry = foldMap((id) => atB.block(id), headB.tip).get(mapKeyFrom("code/answer"))
     assert.ok(entry !== undefined)
     assert.equal(entry.block, descriptor.id)
 
@@ -233,7 +233,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   await machineB.idle()
   const before = await headState(bRecords)
   const atB0 = await bRecords.snapshot()
-  const mineEntry = foldStoreView((id) => atB0.block(id), before.tip).get(storeKeyFrom("mine/thing"))
+  const mineEntry = foldMap((id) => atB0.block(id), before.tip).get(mapKeyFrom("mine/thing"))
   assert.ok(mineEntry !== undefined)
 
   // -- import is one blocks-only commit: bytes first (§5.9), overlap idempotent (§5.3) --
@@ -249,9 +249,9 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   let heads = 0
   for (const _ of atB.headsInNameOrder()) heads += 1
   assert.equal(heads, 1) // imported blocks alone created no Head
-  const foldedAfter = foldStoreView((id) => atB.block(id), after.tip)
-  assert.deepEqual(foldedAfter.get(storeKeyFrom("mine/thing")), mineEntry) // the local store untouched
-  assert.equal(foldedAfter.get(storeKeyFrom("notes/greeting")), undefined) // the import brought no names (§5.6)
+  const foldedAfter = foldMap((id) => atB.block(id), after.tip)
+  assert.deepEqual(foldedAfter.get(mapKeyFrom("mine/thing")), mineEntry) // the local store untouched
+  assert.equal(foldedAfter.get(mapKeyFrom("notes/greeting")), undefined) // the import brought no names (§5.6)
 
   // -- the owner's own gesture: name it, read it --
   const install = msg({ role: "user", parts: [{ kind: "text", text: "install the shared tool" }] })
@@ -259,7 +259,7 @@ test("§5.5/§5.6 a closure lands into a living history inert; the owner's own g
   await machineB.send(main, install.id)
   await machineB.idle()
   const atB2 = await bRecords.snapshot()
-  const named = foldStoreView((id) => atB2.block(id), (await headState(bRecords)).tip).get(storeKeyFrom("notes/greeting"))
+  const named = foldMap((id) => atB2.block(id), (await headState(bRecords)).tip).get(mapKeyFrom("notes/greeting"))
   assert.ok(named !== undefined)
   assert.equal(named.block, tool.id)
   let usedImported = false

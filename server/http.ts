@@ -14,7 +14,7 @@ import { BLOB_TYPE, blockEnvelope, MESSAGE_TYPE } from "../core/block.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { HeadName } from "../core/names.ts"
 import { headNameFrom, ROOT_HEAD } from "../core/names.ts"
-import { classifyKey, decodeToolDescriptor, foldStoreView, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, foldMap, inCanonicalKeyOrder, readStoredJson } from "../core/store.ts"
 import { decodeTree } from "../core/tree.ts"
 import { foldRecordUsage, foldTrajectoryUsage } from "../core/usage.ts"
 import { foldWindow, windowBoundaryOf } from "../core/window.ts"
@@ -33,7 +33,7 @@ import { handleStreamUpgrade } from "./display/stream-door.ts"
 import { acceptWebSocket } from "./ws.ts"
 import { json } from "./door-util.ts"
 import { EVENTS_KINDS_PARAM, NOTICE_BEAT_MS, textualMediaType } from "./wire.ts"
-import type { Activity, AnnounceInput, BlockView, CloseAnswer, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, InterruptAnswer, ModelCardView, ModelSelectAnswer, ModelsPage, Notice, ProcessesPage, RecordPage, RunAnswer, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer, UsagePage } from "./wire.ts"
+import type { Activity, AnnounceInput, BlockView, CloseAnswer, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, InterruptAnswer, ModelCardView, ModelSelectAnswer, ModelsPage, Notice, ProcessesPage, RecordPage, RunAnswer, SendAnswer, StandingPage, StandingRole, MapPage, UploadAnswer, UsagePage } from "./wire.ts"
 
 /**
  * The HTTP surface — transport only (§11.14): parse bytes and JSON, call
@@ -885,22 +885,22 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     return json(res, 200, page as unknown as JsonValue)
   }
 
-  // §8.4/§10.6: the head's folded StoreView served whole. Inline values
+  // §8.4/§10.6: the head's folded MapView served whole. Inline values
   // use core's ONE stored-value reader — a surface never re-folds the
   // chain or grows a competing message decoder for image settings.
-  if (route === "GET /store") {
+  if (route === "GET /map") {
     const named = readHeadParam(url)
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     const at = await deps.records.snapshot()
     const state = at.head(named.head)
     if (state === undefined) return json(res, 404, { fault: { code: HEAD_UNKNOWN, detail: { head: named.head } } })
-    const view = foldStoreView((id: BlockId) => at.block(id), state.tip)
+    const view = foldMap((id: BlockId) => at.block(id), state.tip)
     const entries = inCanonicalKeyOrder(view).map((entry) => {
       const block = at.block(entry.block)
       const value = block === undefined ? undefined : readStoredJson(block)
       return { key: entry.key as string, block: entry.block as string, ...(value === undefined ? {} : { value }) }
     })
-    const page: StorePage = { head: named.head, entries }
+    const page: MapPage = { head: named.head, entries }
     return json(res, 200, page as unknown as JsonValue)
   }
 
@@ -921,7 +921,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if (at.block(id) === undefined) return json(res, 404, { fault: { code: "block_unknown", detail: { block: id } } })
     const roles: StandingRole[] = []
     for (const head of at.headsInNameOrder()) {
-      const view = foldStoreView((b: BlockId) => at.block(b), head.tip)
+      const view = foldMap((b: BlockId) => at.block(b), head.tip)
       for (const entry of inCanonicalKeyOrder(view)) {
         if ((entry.block as string) === (id as string)) {
           roles.push({ head: head.name as string, key: entry.key as string, role: "named" })
@@ -1141,7 +1141,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     // a door that walked to the root served main's record as the
     // child's own on a live glass.
     const reader = (id: BlockId) => at.block(id)
-    const boundary = windowBoundaryOf(foldStoreView(reader, state.tip))
+    const boundary = windowBoundaryOf(foldMap(reader, state.tip))
     for (const block of foldWindow(reader, state.tip, boundary, undefined).blocks) {
       chain.push({ id: block.id, type: block.type, payload: block.payload, provenance: block.provenance })
       for (const parent of block.parents.slice(1)) addReference(parent, 1)

@@ -8,10 +8,10 @@ import { MAX_MEDIA_TYPE } from "../core/blob.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { adapterProvenance, BLOB_TYPE, Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import type { SignatureValue } from "../core/sign.ts"
-import type { StoreView } from "../core/store.ts"
-import { classifyKey, foldStoreView, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
-import type { HeadName, StoreKey } from "../core/names.ts"
-import { headNameFrom, mintedHeadName, storeKeyFrom } from "../core/names.ts"
+import type { MapView } from "../core/store.ts"
+import { classifyKey, foldMap, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
+import type { HeadName, MapKey } from "../core/names.ts"
+import { headNameFrom, mintedHeadName, mapKeyFrom } from "../core/names.ts"
 import { checkProvider, readExecutionValue, readModelConfigValue, readValueOperand } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
@@ -80,7 +80,7 @@ const closureArrivalParts = (
   all: readonly Block[],
   fresh: readonly Block[],
   roots: readonly BlockId[],
-  standing: StoreView | undefined,
+  standing: MapView | undefined,
 ): JsonValue[] => {
   // §8.4 semantics over the arrival's own blocks: the one settled-record
   // reader, folded in closure order — later shadows earlier, null
@@ -96,7 +96,7 @@ const closureArrivalParts = (
   // entry is its block, and blocks are content-addressed, so a
   // re-recorded twin carries the same block id.
   const byId = new Map<string, Block>(all.map((block) => [block.id as string, block]))
-  const decided = new Map<string, Readonly<{ key: StoreKey; block: string; record: string }>>()
+  const decided = new Map<string, Readonly<{ key: MapKey; block: string; record: string }>>()
   for (const block of fresh) {
     const record = readSettledStore(block, (id) => byId.get(id))
     if (record === undefined) continue
@@ -133,9 +133,9 @@ const closureArrivalParts = (
 /** §5.6: the delivery head's standing view — folded once, only when a
  * closure actually arrives. An unknown head filters nothing; delivery
  * answers that separately. */
-const standingViewOf = (at: RecordSnapshot, head: HeadName): StoreView | undefined => {
+const standingViewOf = (at: RecordSnapshot, head: HeadName): MapView | undefined => {
   const state = at.head(head)
-  return state === undefined ? undefined : foldStoreView((id) => at.block(id), state.tip)
+  return state === undefined ? undefined : foldMap((id) => at.block(id), state.tip)
 }
 
 export type BlobIngress = Readonly<{
@@ -354,9 +354,9 @@ const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): 
       composed.add(block.id)
       blocks.push(block)
     }
-    let standing: StoreView | undefined
+    let standing: MapView | undefined
     let standingFolded = false
-    const standingView = (): StoreView | undefined => {
+    const standingView = (): MapView | undefined => {
       if (!standingFolded) {
         standingFolded = true
         standing = standingViewOf(at, head)
@@ -530,12 +530,12 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
     // like every ingress — never a second text lane.
     const base = state.tip // the branch point: the child inherits the caller's store, the caller's own chain never moves
     const read = (id: BlockId): Block | undefined => at.block(id)
-    const fold = foldStoreView(read, base)
+    const fold = foldMap(read, base)
     const view = new StepView(at, fold)
 
     // A carried model/config validates through the ONE reader (§10.18)
     // and rides the child's setup exactly as a dispatch carry would.
-    const carries: { key: StoreKey; block: BlockId | null }[] = []
+    const carries: { key: MapKey; block: BlockId | null }[] = []
     const extra: Block[] = []
     // §14.3: the door DIALS the child's table at birth — the
     // store's own dial vocabulary only: `tools/<name> = false|true`
@@ -549,7 +549,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
       if (!Array.isArray(body["store"])) throw fault("run_invalid", { expected: DIALS_EXPECTED })
       for (const held of body["store"]) {
         if (!isJsonObject(held) || typeof held["key"] !== "string") throw fault("run_invalid", { expected: DIALS_EXPECTED })
-        const dialKey = storeKeyFrom(held["key"])
+        const dialKey = mapKeyFrom(held["key"])
         const kind = classifyKey(dialKey).kind
         const dialValue = held["value"]
         const lawful =

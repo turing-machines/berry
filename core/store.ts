@@ -5,13 +5,15 @@ import type { BlockId } from "./codec.ts"
 import { blockIdFromText } from "./codec.ts"
 import type { Block } from "./block.ts"
 import { GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
-import type { StoreKey, ToolName } from "./names.ts"
-import { storeKeyFrom, toolNameFrom } from "./names.ts"
+import type { MapKey, ToolName } from "./names.ts"
+import { mapKeyFrom, toolNameFrom } from "./names.ts"
 import { decodeMessage } from "./message.ts"
 
 /**
- * THE STORE (§8): the one trajectory-local table of names — one mapping
- * from key to block. A model speaks keys and values; block identities
+ * THE STORE AND THE MAP (§8): the record is the machine's store — its
+ * one physical, content-addressed memory; each head holds a MAP, its
+ * trajectory-local address space over it — one binding from key to
+ * block. A model speaks keys and values; block identities
  * (digests) live in the layer below — the graph, its verification and
  * its transport — surfacing to the model only as evidence. Content
  * always travels in a systool's `value` parameter through the one value
@@ -20,8 +22,8 @@ import { decodeMessage } from "./message.ts"
  * points at a block, and the value-vs-block dual entry that trapped a
  * live model (`key_not_content`) is unrepresentable. System key classes
  * configure the machine (`tools/*`, `context`, `model/config`,
- * `window/after`, `table/held`); every other key is the head's free storage, listed
- * in the STORE region (§10.9). One table, one write gesture
+ * `window/after`, `table/held`); every other key is the head's free name, listed
+ * in the MAP region (§10.9). One map per head, one write gesture
  * (`sys_store`), one read gesture (`sys_load`) — there is no second
  * naming system.
  */
@@ -32,7 +34,7 @@ import { decodeMessage } from "./message.ts"
  * Core owns this contract (§17.5); a field named `store` on any other
  * result is inert (§8.4). */
 export type StoreRecord = Readonly<{
-  key: StoreKey
+  key: MapKey
   block: BlockId | null
 }>
 
@@ -47,20 +49,20 @@ export const decodeStoreRecord = (value: JsonValue): StoreRecord => {
   if (keys.length !== 2 || keys[0] !== "block" || keys[1] !== "key") {
     throw fault(STORE_RECORD_INVALID, { expected: "exactly { key, block } (block: null clears)", observed: keys })
   }
-  const key = storeKeyFrom(typeof value["key"] === "string" ? value["key"] : "")
+  const key = mapKeyFrom(typeof value["key"] === "string" ? value["key"] : "")
   if (value["block"] === null) return { key, block: null }
   return { key, block: blockIdFromText(typeof value["block"] === "string" ? value["block"] : "") }
 }
 
 /** A settled entry as the view holds it: the block the key names plus
  * the result block that carries the record. */
-export type StoreEntry = Readonly<{
-  key: StoreKey
+export type MapEntry = Readonly<{
+  key: MapKey
   block: BlockId
   result: BlockId
 }>
 
-export type StoreView = ReadonlyMap<StoreKey, StoreEntry>
+export type MapView = ReadonlyMap<MapKey, MapEntry>
 
 export type BlockReader = (id: BlockId) => Block | undefined
 
@@ -94,7 +96,7 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
 }
 
 /**
- * StoreView is derived, never stored (§8.4): a pure fold along
+ * MapView is derived, never stored (§8.4): a pure fold along
  * `parents[0]` of successful `sys_store` results. Later results shadow
  * earlier; null removes; merge parents import nothing — the walk never
  * leaves the first-parent path. A branch child inherits the view
@@ -104,22 +106,22 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
 /** The checkpoint content codec (§8.4): the complete view as one
  * canonical json part, entries in key order — two mints of one view
  * are byte-identical, so the checkpoint block's id is deterministic. */
-export const encodeStoreCheckpoint = (view: StoreView): JsonValue => ({
+export const encodeMapCheckpoint = (view: MapView): JsonValue => ({
   entries: inCanonicalKeyOrder(view).map((entry) => ({ key: entry.key as string, block: entry.block as string, result: entry.result as string })),
 })
 
 /** Charity total (§8.4): a checkpoint the reader cannot decode is
  * INERT — the walk continues past it and the machine is merely slower,
  * never different. */
-const decodeStoreCheckpoint = (block: Block | undefined): StoreView | undefined => {
+const decodeMapCheckpoint = (block: Block | undefined): MapView | undefined => {
   if (block === undefined) return undefined
   const inline = readStoredJson(block)
   if (!isJsonObject(inline) || !Array.isArray(inline["entries"])) return undefined
-  const view = new Map<StoreKey, StoreEntry>()
+  const view = new Map<MapKey, MapEntry>()
   for (const raw of inline["entries"]) {
     if (!isJsonObject(raw) || typeof raw["key"] !== "string" || typeof raw["block"] !== "string" || typeof raw["result"] !== "string") return undefined
     try {
-      const key = storeKeyFrom(raw["key"])
+      const key = mapKeyFrom(raw["key"])
       view.set(key, { key, block: blockIdFromText(raw["block"]), result: blockIdFromText(raw["result"]) })
     } catch {
       return undefined
@@ -132,7 +134,7 @@ const decodeStoreCheckpoint = (block: Block | undefined): StoreView | undefined 
  * (§8.4): a chain is content-addressed, so the fold is a pure function
  * of its tip and a bounded memo can never disagree with the walk. */
 const FOLD_MEMO_LIMIT = 256
-const foldMemo = new Map<string, StoreView>()
+const foldMemo = new Map<string, MapView>()
 
 /** The one first-parent walk every fold rides (§8.4): each settled
  * record is offered to the visitor exactly once, newest first; a true
@@ -146,7 +148,7 @@ const walkStoreRecords = (
   reader: BlockReader,
   tip: BlockId | undefined,
   visit: (record: StoreRecord, result: BlockId) => boolean,
-  atBase?: (view: StoreView) => void,
+  atBase?: (view: MapView) => void,
 ): void => {
   let cursor = tip
   while (cursor !== undefined) {
@@ -161,9 +163,9 @@ const walkStoreRecords = (
     if (block === undefined) throw fault(GRAPH_PARENT_UNKNOWN, { parent: cursor })
     const record = readSettledStore(block, reader)
     if (record !== undefined) {
-      if ((record.key as string) === (STORE_CHECKPOINT_KEY as string)) {
+      if ((record.key as string) === (MAP_CHECKPOINT_KEY as string)) {
         if (atBase !== undefined && record.block !== null) {
-          const checkpointed = decodeStoreCheckpoint(reader(record.block))
+          const checkpointed = decodeMapCheckpoint(reader(record.block))
           if (checkpointed !== undefined) {
             atBase(checkpointed)
             return
@@ -176,10 +178,10 @@ const walkStoreRecords = (
   }
 }
 
-export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): StoreView => {
+export const foldMap = (reader: BlockReader, tip: BlockId | undefined): MapView => {
   if (tip === undefined) return new Map()
   const deltas: Readonly<{ record: StoreRecord; result: BlockId }>[] = []
-  let base: StoreView | undefined
+  let base: MapView | undefined
   walkStoreRecords(
     reader,
     tip,
@@ -191,7 +193,7 @@ export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): St
       base = view
     },
   )
-  const view = new Map<StoreKey, StoreEntry>(base)
+  const view = new Map<MapKey, MapEntry>(base)
   for (let at = deltas.length - 1; at >= 0; at -= 1) {
     const { record, result } = deltas[at] as { record: StoreRecord; result: BlockId }
     if (record.block === null) view.delete(record.key)
@@ -203,11 +205,11 @@ export const foldStoreView = (reader: BlockReader, tip: BlockId | undefined): St
 }
 
 /** The §8.4 verifier: the pure whole-chain fold that honors NO cache —
- * neither checkpoint pairs nor the in-process memo. `foldStoreView ===
- * refoldStoreView` on every trajectory is the checkpoint law's witness. */
-export const refoldStoreView = (reader: BlockReader, tip: BlockId | undefined): StoreView => {
+ * neither checkpoint pairs nor the in-process memo. `foldMap ===
+ * refoldMap` on every trajectory is the checkpoint law's witness. */
+export const refoldMap = (reader: BlockReader, tip: BlockId | undefined): MapView => {
   const decided = new Set<string>()
-  const view = new Map<StoreKey, StoreEntry>()
+  const view = new Map<MapKey, MapEntry>()
   walkStoreRecords(reader, tip, (record, result) => {
     if (!decided.has(record.key)) {
       decided.add(record.key)
@@ -228,8 +230,8 @@ export const refoldStoreView = (reader: BlockReader, tip: BlockId | undefined): 
  * head's setup keys (§13.3) decide within its own segment, so a reader
  * asking one question never walks the caller's whole past.
  */
-export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, key: StoreKey): StoreEntry | undefined => {
-  let entry: StoreEntry | undefined
+export const foldMapEntry = (reader: BlockReader, tip: BlockId | undefined, key: MapKey): MapEntry | undefined => {
+  let entry: MapEntry | undefined
   walkStoreRecords(
     reader,
     tip,
@@ -252,22 +254,22 @@ export const foldStoreEntry = (reader: BlockReader, tip: BlockId | undefined, ke
  * descriptor block whose `body` names the implementation),
  * `window/after` (exclusive Window boundary), `model/config` (the
  * config block), `table/held` (the head's HELD TABLE, §14.3).
- * Every other key is FREE storage — first-class, listed in the STORE
+ * Every other key is a FREE name — first-class, listed in the MAP
  * region (§10.9), read back with `sys_load`; standing content
  * (prompts, manuals) lies under ANY free key and enters the system region only
  * through a `context` declaration that names it. A tools key whose
  * suffix is no lawful ToolName is a malformed declaration, not a
  * free one (§14.5).
  */
-export const WINDOW_AFTER_KEY = storeKeyFrom("window/after")
-export const MODEL_CONFIG_KEY = storeKeyFrom("model/config")
+export const WINDOW_AFTER_KEY = mapKeyFrom("window/after")
+export const MODEL_CONFIG_KEY = mapKeyFrom("model/config")
 /** §9.1/§14.3: the head's HELD TABLE — a standing list of tool names
  * this head's table holds, EXACTLY. Absent, the §14.3 default stands
  * (every granted systool plus every declared user tool, per-tool dials
  * apply). Standing, it is the one source: an instruction not named
  * here does not exist for this head — and a tool added to the machine
  * tomorrow does not leak into an attenuated head by default. */
-export const TABLE_HELD_KEY = storeKeyFrom("table/held")
+export const TABLE_HELD_KEY = mapKeyFrom("table/held")
 export const TOOLS_NAMESPACE = "tools/"
 /** §9.1/§9.2: the head's CONTEXT — ONE standing declaration of what
  * enters its system region and in what ORDER: a message block whose
@@ -275,11 +277,11 @@ export const TOOLS_NAMESPACE = "tools/"
  * key — the declaration alone decides what projects). No namespace
  * scans, no name conventions, no ordering by key spelling: the list
  * is the law of the prompt. */
-export const CONTEXT_KEY = storeKeyFrom("context")
+export const CONTEXT_KEY = mapKeyFrom("context")
 /** §13.3/§6.7: the head's birth note — caller, lifecycle, ending law.
  * A free-shaped key the machinery reads by name; the closure delivery
  * and the RUNS region consult it, and clearing it is unlink. */
-export const HEAD_NOTE_KEY = storeKeyFrom("head")
+export const HEAD_NOTE_KEY = mapKeyFrom("head")
 /** §8.4 THE CHECKPOINT IS A CACHE THAT LIVES BY THE LAWS OF DATA: a
  * machine-minted pair whose content block carries the complete folded
  * view at its point on the chain. The fold may terminate at it; it
@@ -287,11 +289,11 @@ export const HEAD_NOTE_KEY = storeKeyFrom("head")
  * different. It never enters any view, listing or window; only the
  * machine writes it (admission refuses the key); the witness is
  * refold equality. */
-export const STORE_CHECKPOINT_KEY = storeKeyFrom("store/checkpoint")
-export const CHECKPOINT_OP = "store.checkpoint"
+export const MAP_CHECKPOINT_KEY = mapKeyFrom("map/checkpoint")
+export const CHECKPOINT_OP = "map.checkpoint"
 
-/** StoreKey for a tool declaration (§14.1): `tools/<name>`. */
-export const toolStoreKey = (tool: ToolName): StoreKey => storeKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
+/** MapKey for a tool declaration (§14.1): `tools/<name>`. */
+export const toolStoreKey = (tool: ToolName): MapKey => mapKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
 
 /** §9.1: the recognized system-key classes as ONE spoken list, derived
  * from the very constants the classifier below reads — every teaching
@@ -317,9 +319,9 @@ export type KeyClass =
   | Readonly<{ kind: "checkpoint" }>
   | Readonly<{ kind: "free" }>
 
-export const classifyKey = (key: StoreKey): KeyClass => {
+export const classifyKey = (key: MapKey): KeyClass => {
   if (key === CONTEXT_KEY) return { kind: "context" }
-  if (key === STORE_CHECKPOINT_KEY) return { kind: "checkpoint" }
+  if (key === MAP_CHECKPOINT_KEY) return { kind: "checkpoint" }
   if (key.startsWith(TOOLS_NAMESPACE)) {
     try {
       return { kind: "tool", tool: toolNameFrom(key.slice(TOOLS_NAMESPACE.length)) }
@@ -333,16 +335,16 @@ export const classifyKey = (key: StoreKey): KeyClass => {
   return { kind: "free" }
 }
 
-/** The tool table and the STORE region order by canonical key byte order
+/** The tool table and the MAP region order by canonical key byte order
  * (§9) — never Map iteration, filesystem order or adapter whim. Key
  * names are ASCII, so UTF-16 compare is byte compare. */
-export const inCanonicalKeyOrder = (view: StoreView): readonly StoreEntry[] =>
+export const inCanonicalKeyOrder = (view: MapView): readonly MapEntry[] =>
   [...view.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 
 /** §9.1: the one reading of what a content block SAYS inline — a
  * message holding exactly one part: a json part answers its value, a
  * text part its text; anything else answers nothing. Dial blocks
- * (`tools/sys_*`), `model/config` and the STORE listing read here, so
+ * (`tools/sys_*`), `model/config` and the MAP listing read here, so
  * no two readers can disagree about a block's inline content. */
 export const readStoredJson = (block: Block): JsonValue | undefined => {
   if (block.type !== MESSAGE_TYPE) return undefined

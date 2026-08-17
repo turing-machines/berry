@@ -5,21 +5,21 @@ import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
-import type { HeadName, StoreKey, ToolName } from "../core/names.ts"
+import type { HeadName, MapKey, ToolName } from "../core/names.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
-import type { BlockReader, StoreView } from "../core/store.ts"
+import type { BlockReader, MapView } from "../core/store.ts"
 import {
   CHECKPOINT_OP,
   classifyKey,
   CONTEXT_KEY,
   decodeToolDescriptor,
-  encodeStoreCheckpoint,
-  foldStoreView,
+  encodeMapCheckpoint,
+  foldMap,
   HEAD_NOTE_KEY,
   inCanonicalKeyOrder,
-  STORE_CHECKPOINT_KEY,
+  MAP_CHECKPOINT_KEY,
   SYS_LOAD,
   SYS_STORE,
   WINDOW_AFTER_KEY,
@@ -52,7 +52,7 @@ export type HandlerContext = Readonly<{
   signal: AbortSignal
   /** §14.11: the store as it stands at dispatch — the callee's clears
    * derive from it; block pins never re-resolve (§8.2). */
-  store: () => StoreView
+  map: () => MapView
   /** §6.7: a Head owning an active persistent ProcessSession cannot
    * close — the ephemeral registry answers here (§20). */
   hasActiveProcess: (head: HeadName) => boolean
@@ -131,22 +131,22 @@ export const machineStorePair = (
  * wears CHECKPOINT_OP so projection can refuse it a seat in any
  * window; the fold terminates at it; refold equality is the witness.
  */
-export const storeCheckpointBlocks = (read: BlockReader, tip: BlockId, locals: readonly Block[] = []): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
+export const mapCheckpointBlocks = (read: BlockReader, tip: BlockId, locals: readonly Block[] = []): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
   const local = new Map<string, Block>(locals.map((one) => [one.id as string, one]))
   const reader: BlockReader = (id) => local.get(id as string) ?? read(id)
-  const view = foldStoreView(reader, tip)
+  const view = foldMap(reader, tip)
   const content = BlockClass.create({
     type: MESSAGE_TYPE,
-    payload: { role: "system", parts: [{ kind: "json", value: encodeStoreCheckpoint(view) }] },
+    payload: { role: "system", parts: [{ kind: "json", value: encodeMapCheckpoint(view) }] },
     provenance: machineProvenance(CHECKPOINT_OP),
     parents: [],
   })
   const pair = machineStorePair(
     tip,
     CHECKPOINT_OP,
-    { key: STORE_CHECKPOINT_KEY as string, value: content.id as string },
+    { key: MAP_CHECKPOINT_KEY as string, value: content.id as string },
     { block: content.id },
-    { key: STORE_CHECKPOINT_KEY as string, block: content.id },
+    { key: MAP_CHECKPOINT_KEY as string, block: content.id },
   )
   return { blocks: [content, pair.call, pair.result], tip: pair.tip }
 }
@@ -203,7 +203,7 @@ export const branchTail = (
   store({ key: CONTEXT_KEY, value: declaration.id }, { block: declaration.id }, { key: CONTEXT_KEY, block: declaration.id })
   note?.({ store, mint })
   if (checkpoint !== undefined) {
-    const laid = storeCheckpointBlocks(checkpoint, cursor, blocks)
+    const laid = mapCheckpointBlocks(checkpoint, cursor, blocks)
     blocks.push(...laid.blocks)
     cursor = laid.tip
   }
@@ -232,12 +232,12 @@ const freshHead = async (records: RecordStore, name: HeadName) => {
 const SETUP_OWNED_KEYS: ReadonlySet<string> = new Set([CONTEXT_KEY as string, HEAD_NOTE_KEY as string, WINDOW_AFTER_KEY as string])
 
 export const dispatchCarries = (
-  live: StoreView,
+  live: MapView,
   read: (id: BlockId) => Block | undefined,
   base: BlockId,
-): readonly Readonly<{ key: StoreKey; block: BlockId | null }>[] => {
-  const inherited = foldStoreView(read, base)
-  const carries: Readonly<{ key: StoreKey; block: BlockId | null }>[] = []
+): readonly Readonly<{ key: MapKey; block: BlockId | null }>[] => {
+  const inherited = foldMap(read, base)
+  const carries: Readonly<{ key: MapKey; block: BlockId | null }>[] = []
   for (const entry of inCanonicalKeyOrder(live)) {
     if (SETUP_OWNED_KEYS.has(entry.key as string)) continue
     if (inherited.get(entry.key)?.block !== entry.block) carries.push({ key: entry.key, block: entry.block })
@@ -257,11 +257,11 @@ export const dispatchCarries = (
  * (the invoked tool's body IS the entry by construction), and an
  * alias twin under another name clears with it. */
 export const mirrorToolKeys = (
-  store: StoreView,
+  store: MapView,
   read: (id: BlockId) => Block | undefined,
   entry: BlockId,
-): readonly StoreKey[] => {
-  const keys: StoreKey[] = []
+): readonly MapKey[] => {
+  const keys: MapKey[] = []
   for (const inherited of inCanonicalKeyOrder(store)) {
     if (classifyKey(inherited.key).kind !== "tool") continue
     const block = read(inherited.block)
@@ -298,9 +298,9 @@ export const runSetup = (
   declared: readonly BlockId[],
   name: HeadName,
   caller: HeadName,
-  clears: readonly StoreKey[],
+  clears: readonly MapKey[],
   wait: boolean,
-  carries: readonly Readonly<{ key: StoreKey; block: BlockId | null }>[] = [],
+  carries: readonly Readonly<{ key: MapKey; block: BlockId | null }>[] = [],
 ): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
   const note = BlockClass.create({
     type: MESSAGE_TYPE,
@@ -390,12 +390,12 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * alone schedules nothing — a Head steps only for a debt (§10.13).
    * The entry's nature the ack must state (§15.9) derives at
    * projection from the call's pin (§17.6). */
-  [SYS_RUN]: async ({ call, message, ownHead, block, store }) => {
+  [SYS_RUN]: async ({ call, message, ownHead, block, map }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
       typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
     const wait = input["wait"] === true || input["wait"] === "true" // §17 Priors 2: the spelled boolean reads
-    const live = store()
+    const live = map()
     const carries = dispatchCarries(live, block, call.id)
     // §13.3: the admitted context0..N pins, in declaration order — the
     // head's WHOLE standing statement.
@@ -442,12 +442,12 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * delivers its resting words back — a forgotten opt-out costs one
    * harmless echo where a forgotten opt-in once cost a caller total
    * silence. The sent block's nature derives at projection (§15.9). */
-  [SYS_SEND]: async ({ message, ownHead, records, block: reader, store, owed }) => {
+  [SYS_SEND]: async ({ message, ownHead, records, block: reader, map, owed }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     // §7.5 THE ROLE IS AN ADDRESS: "caller" resolves through this
     // head's own spawn note before the debt check and the enqueue —
     // the ack states the resolved name, what the system will see.
-    const to = headNameFrom(callerAddressed(typeof input["to"] === "string" ? input["to"] : "", headNoteOf(reader, store())))
+    const to = headNameFrom(callerAddressed(typeof input["to"] === "string" ? input["to"] : "", headNoteOf(reader, map())))
     const block = requirePin(message.targets, "block")
     // §7.5 the ROLE decides the default: a send to a head whose ask
     // stands unanswered IS the answer — one-way, or a polite echo
@@ -478,7 +478,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * cannot close; a self-close commits its own success there while the
    * Step terminalizes only the others. The link delivery rides the same
    * commit: a spawned Head's death is never silent to its launcher. */
-  [SYS_CLOSE]: async ({ call, message, ownHead, records, block, store, hasActiveProcess }) => {
+  [SYS_CLOSE]: async ({ call, message, ownHead, records, block, map, hasActiveProcess }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
     if (hasActiveProcess(head)) {
@@ -491,7 +491,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
       // LIVE dispatch view (§14.11), so a same-output unlink counts.
       const at = await records.snapshot()
       const lastWord = call.parents[0] as BlockId
-      const delivery = closureDelivery(block, (name) => at.head(name), ownHead, lastWord, store())
+      const delivery = closureDelivery(block, (name) => at.head(name), ownHead, lastWord, map())
       return {
         value: head,
         closeSelf: true,

@@ -8,7 +8,7 @@ import { fault } from "../core/fault.ts"
 import type { HeadName, ToolName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { StoreView } from "../core/store.ts"
+import type { MapView } from "../core/store.ts"
 import { classifyKey, inCanonicalKeyOrder, HEAD_NOTE_KEY } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
@@ -40,7 +40,7 @@ export type CalleeDeps = Readonly<{
    * a thunk, because a barrier earlier in the same output may have bound
    * `tools/*` since composition, and the clears must match the live
    * view. */
-  callerStore: () => StoreView
+  callerMap: () => MapView
   /** The Step's own view reader — the mirror clear (§13.3) decodes
    * inherited descriptors through it. */
   read: (id: BlockId) => Block | undefined
@@ -173,7 +173,7 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
   // the special case, an alias twin clears with it). The inherited
   // prompt needs no clearing at all: the callee's own `context`
   // declaration below SHADOWS it — the prompt is a birth statement.
-  const callerStore = deps.callerStore()
+  const callerStore = deps.callerMap()
   for (const key of mirrorToolKeys(callerStore, deps.read, deps.implementation)) {
     store({ key, value: null }, {}, { key, block: null })
   }

@@ -7,9 +7,9 @@ import { isJsonObject } from "../../core/json.ts"
 import { isFault } from "../../core/fault.ts"
 import { Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { storeKeyFrom, headNameFrom } from "../../core/names.ts"
+import { mapKeyFrom, headNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
-import { decodeToolDescriptor, foldStoreView } from "../../core/store.ts"
+import { decodeToolDescriptor, foldMap } from "../../core/store.ts"
 import { decodeTree } from "../../core/tree.ts"
 import { decodeBlobRecord } from "../../core/blob.ts"
 import { decodeBundle } from "../../core/bundle.ts"
@@ -46,7 +46,7 @@ const rig = async () => {
     const at = await records.snapshot()
     const state = at.head(main)
     assert.ok(state !== undefined)
-    return { at, state, store: foldStoreView((id) => at.block(id), state.tip) }
+    return { at, state, store: foldMap((id) => at.block(id), state.tip) }
   }
   return { dir, records, blobs, bake, view, cleanup: () => rm(dir, { recursive: true, force: true }) }
 }
@@ -86,9 +86,9 @@ test("§19.1/§19.5 an empty store boots one root Head at the bundle's genesis t
     assert.ok(onChain, "the returned version is the bundle tip on the head's own chain")
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
-    const instruction = store.get(storeKeyFrom("prompts/style"))
+    const instruction = store.get(mapKeyFrom("prompts/style"))
     assert.ok(instruction !== undefined)
-    const echo = store.get(storeKeyFrom("tools/echo"))
+    const echo = store.get(mapKeyFrom("tools/echo"))
     assert.ok(echo !== undefined)
     const descriptor = decodeToolDescriptor(at.block(echo.block) as Block)
     assert.equal(descriptor.value["description"], "echo a word")
@@ -107,13 +107,13 @@ test("§19.5 the path is the key: the extension is the codec and never enters th
     await writeFile(join(dir, ".notes.md"), "the bake's own — loads nothing")
     await boot(records, blobs, await bake())
     const { at, store } = await view()
-    const setting = store.get(storeKeyFrom("run/call/spec"))
+    const setting = store.get(mapKeyFrom("run/call/spec"))
     assert.ok(setting !== undefined)
     const message = decodeMessage((at.block(setting.block) as Block).payload)
     assert.ok(message.role === "system")
     assert.deepEqual(message.parts, [{ kind: "json", value: { context: ["run/call/prompt"], wait: true } }])
-    assert.equal(store.has(storeKeyFrom("notes")), false, "a dot-prefixed name is the bake's own")
-    assert.equal(store.has(storeKeyFrom(".notes")), false)
+    assert.equal(store.has(mapKeyFrom("notes")), false, "a dot-prefixed name is the bake's own")
+    assert.equal(store.has(mapKeyFrom(".notes")), false)
   } finally {
     await cleanup()
   }
@@ -154,9 +154,9 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
     const bareAt = await bareRecords.snapshot()
     const bareState = bareAt.head(main)
     assert.ok(bareState !== undefined)
-    const bareStore = foldStoreView((id) => bareAt.block(id), bareState.tip)
-    assert.ok(bareStore.get(storeKeyFrom("tools/echo")) !== undefined)
-    assert.equal(bareStore.get(storeKeyFrom("context")), undefined, "no standing prompt stands — a specless boot is bare by construction")
+    const bareStore = foldMap((id) => bareAt.block(id), bareState.tip)
+    assert.ok(bareStore.get(mapKeyFrom("tools/echo")) !== undefined)
+    assert.equal(bareStore.get(mapKeyFrom("context")), undefined, "no standing prompt stands — a specless boot is bare by construction")
     // an entirely empty seed roots no chain — the one refusal left
     const empty = await mkdtemp(join(tmpdir(), "berry-seed-empty-"))
     try {
@@ -179,30 +179,30 @@ test("§19.1 the root's standing prompt is an ordinary seed entry — one store 
     const version = await boot(records, blobs, await bake())
     const { at, state, store } = await view()
     assert.ok(at.block(version) !== undefined, "the returned version is the bundle tip, a block on the record")
-    assert.ok(store.get(storeKeyFrom("context")) !== undefined, "boot is a run — the root's prompt is a minted `context` declaration")
-    const entry = store.get(storeKeyFrom("prompts/entry"))
+    assert.ok(store.get(mapKeyFrom("context")) !== undefined, "boot is a run — the root's prompt is a minted `context` declaration")
+    const entry = store.get(mapKeyFrom("prompts/entry"))
     assert.ok(entry !== undefined)
     const prompt = decodeMessage((at.block(entry.block) as Block).payload)
     assert.ok(prompt.role === "system" && prompt.parts[0]?.kind === "text" && prompt.parts[0].text === "I am the root line.")
-    assert.equal(store.get(storeKeyFrom("head")), undefined, "the root carries no head note — it is nobody's spawn")
-    assert.ok(store.get(storeKeyFrom("window/after")) !== undefined, "the bundle's own boundary closes genesis")
+    assert.equal(store.get(mapKeyFrom("head")), undefined, "the root carries no head note — it is nobody's spawn")
+    assert.ok(store.get(mapKeyFrom("window/after")) !== undefined, "the bundle's own boundary closes genesis")
     // a reopen on the SAME bundle is a no-op — and the boundary is
     // never the seed's to take down (a swept window/after once
     // re-exposed genesis plumbing to the window)
     await boot(records, blobs, await bake())
     const rescanned = await view()
     assert.equal(rescanned.state.tip, state.tip, "reopen on the same bundle moves nothing")
-    assert.ok(rescanned.store.get(storeKeyFrom("window/after")) !== undefined)
+    assert.ok(rescanned.store.get(mapKeyFrom("window/after")) !== undefined)
     // a reseed with a sharpened prompt re-pins the entry through the
     // ordinary §19.4 road — no reset machinery exists to bypass it
     await writeFile(join(dir, "prompts", "entry.md"), "I am the root line, sharpened.")
     await boot(records, blobs, await bake())
     const again = await view()
-    const repinned = again.store.get(storeKeyFrom("prompts/entry"))
+    const repinned = again.store.get(mapKeyFrom("prompts/entry"))
     assert.ok(repinned !== undefined && repinned.block !== entry.block)
     const sharp = decodeMessage((again.at.block(repinned.block) as Block).payload)
     assert.ok(sharp.role === "system" && sharp.parts[0]?.kind === "text" && sharp.parts[0].text === "I am the root line, sharpened.")
-    assert.ok(again.store.get(storeKeyFrom("window/after")) !== undefined, "the boundary survives every reconciliation")
+    assert.ok(again.store.get(mapKeyFrom("window/after")) !== undefined, "the boundary survives every reconciliation")
     // idempotent: a rescan moves nothing twice
     const tipAfter = again.state.tip
     await boot(records, blobs, await bake())
@@ -235,7 +235,7 @@ test("§19.5/§11.10 a <name>.tree/ directory is one file tree under one key —
     await writeFile(join(dir, "assets", "pack.tree", "logo.png"), png)
     await boot(records, blobs, await bake())
     const { at, store } = await view()
-    const pack = store.get(storeKeyFrom("assets/pack"))
+    const pack = store.get(mapKeyFrom("assets/pack"))
     assert.ok(pack !== undefined, "the .tree suffix is the codec, never part of the key")
     const entries = decodeTree((at.block(pack.block) as Block).payload)
     assert.deepEqual(
@@ -267,13 +267,13 @@ test("§19.5 the standard skills layout: a plain folder under skills/ travels wh
     await writeFile(join(dir, "skills", "raw", "notes.txt"), "no entry point, still one tree")
     await boot(records, blobs, await bake())
     const { at, store } = await view()
-    const greet = store.get(storeKeyFrom("skills/greet"))
+    const greet = store.get(mapKeyFrom("skills/greet"))
     assert.ok(greet !== undefined)
     assert.deepEqual(
       decodeTree((at.block(greet.block) as Block).payload).map((entry) => entry.path),
       ["SKILL.md", "scripts/hello.sh"],
     )
-    assert.ok(store.get(storeKeyFrom("skills/raw")) !== undefined)
+    assert.ok(store.get(mapKeyFrom("skills/raw")) !== undefined)
   } finally {
     await cleanup()
   }
@@ -306,7 +306,7 @@ test("§19.2 boot stores through ordinary machine-authored sys_store pairs — n
   try {
     await boot(records, blobs, await bake())
     const { at, store } = await view()
-    const echo = store.get(storeKeyFrom("tools/echo"))
+    const echo = store.get(mapKeyFrom("tools/echo"))
     assert.ok(echo !== undefined)
     const result = at.block(echo.result)
     assert.ok(result !== undefined)
@@ -330,13 +330,13 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
     await writeFile(join(dir, "tools", "shout", "main"), "You shout the given word.")
     await boot(records, blobs, await bake())
     const after = await view()
-    assert.ok(after.store.get(storeKeyFrom("tools/shout")) !== undefined) // added
-    const instructionBefore = before.store.get(storeKeyFrom("prompts/style"))
-    const instructionAfter = after.store.get(storeKeyFrom("prompts/style"))
+    assert.ok(after.store.get(mapKeyFrom("tools/shout")) !== undefined) // added
+    const instructionBefore = before.store.get(mapKeyFrom("prompts/style"))
+    const instructionAfter = after.store.get(mapKeyFrom("prompts/style"))
     assert.ok(instructionBefore?.block !== undefined && instructionAfter?.block !== undefined)
     assert.notDeepEqual(instructionAfter.block, instructionBefore.block) // replaced at new content
-    const echoBefore = before.store.get(storeKeyFrom("tools/echo"))
-    const echoAfter = after.store.get(storeKeyFrom("tools/echo"))
+    const echoBefore = before.store.get(mapKeyFrom("tools/echo"))
+    const echoAfter = after.store.get(mapKeyFrom("tools/echo"))
     assert.deepEqual(echoAfter?.block, echoBefore?.block) // unchanged content stays untouched
   } finally {
     await cleanup()
@@ -375,7 +375,7 @@ test("§19.4 a Model-authored change or clear relinquishes ownership and is neve
     await records.commit({ blocks: [own, call, result], headChanges: [new Head(state).advance(result.id, 0)] })
     await boot(records, blobs, bundle)
     const after = await view()
-    const echo = after.store.get(storeKeyFrom("tools/echo"))
+    const echo = after.store.get(mapKeyFrom("tools/echo"))
     assert.deepEqual(echo?.block, own.id) // the Model's change stands
   } finally {
     await cleanup()
@@ -413,9 +413,9 @@ test("§19.5 the seed's other half: a machine-authored entry the seed no longer 
     await rm(join(dir, "tools", "echo"), { recursive: true, force: true })
     await boot(records, blobs, await bake())
     const after = await view()
-    assert.equal(after.store.get(storeKeyFrom("tools/echo")), undefined, "the machine-authored entry cleared with its seed")
-    assert.deepEqual(after.store.get(storeKeyFrom("tools/mine"))?.block, own.id, "the model's own standing entry is not the seed's to take down")
-    assert.ok(after.store.get(storeKeyFrom("prompts/style")) !== undefined, "seeded entries stand untouched")
+    assert.equal(after.store.get(mapKeyFrom("tools/echo")), undefined, "the machine-authored entry cleared with its seed")
+    assert.deepEqual(after.store.get(mapKeyFrom("tools/mine"))?.block, own.id, "the model's own standing entry is not the seed's to take down")
+    assert.ok(after.store.get(mapKeyFrom("prompts/style")) !== undefined, "seeded entries stand untouched")
     // Idempotent: a rescan clears nothing twice.
     const tipAfter = after.state.tip
     await boot(records, blobs, await bake())
@@ -443,7 +443,7 @@ test("§19.5 the bake and the store door cannot drift: a defective descriptor re
     )
     await boot(records, blobs, await bake())
     const { at, store } = await view()
-    const bound = store.get(storeKeyFrom("tools/echo"))
+    const bound = store.get(mapKeyFrom("tools/echo"))
     assert.ok(bound !== undefined)
     const descriptor = decodeToolDescriptor(at.block(bound.block) as Block)
     assert.equal(descriptor.value["name"], undefined) // the equal name dropped — no second copy

@@ -1,5 +1,5 @@
 import { FILE_KINDS, type FileEntry, type FileKind } from "./entry.ts"
-import { isObject, type JsonValue, type ProcessesPage, type StoreEntryView } from "../../../server/wire.ts"
+import { isObject, type JsonValue, type ProcessesPage, type MapEntryView } from "../../../server/wire.ts"
 
 /**
  * THE PANE MODEL: what can stand beside the conversation. A pane is a
@@ -108,7 +108,7 @@ export const dockOpenAfter = (act: DockAct, count: number, stood: boolean): bool
  * and re-reads have their road. */
 export type SurfaceName = Readonly<{ head: string; key: string; name: string; block: string }>
 
-export const surfacesOf = (head: string, entries: readonly StoreEntryView[]): readonly SurfaceName[] =>
+export const surfacesOf = (head: string, entries: readonly MapEntryView[]): readonly SurfaceName[] =>
   entries.filter((entry) => entry.key.startsWith("surface/")).map((entry) => ({ head, key: entry.key, name: entry.key.slice("surface/".length), block: entry.block }))
 
 /** machine.md's promise, kept: "store the page's block under a

@@ -9,7 +9,7 @@ import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { MessagePart } from "../core/message.ts"
-import type { StoreView } from "../core/store.ts"
+import type { MapView } from "../core/store.ts"
 import { CONTEXT_KEY } from "../core/store.ts"
 import type { ProjectedTool } from "../core/contracts.ts"
 import { projectParts } from "./result-render.ts"
@@ -149,7 +149,7 @@ export type ProjectedContext = Readonly<{ entries: readonly MessagePart[]; notic
  * stated notice, a lawful degrade, never a structural fault. No
  * `context` entry means a bare system region.
  */
-export const projectContext = async (view: StoreView, sources: ContextSources): Promise<ProjectedContext> => {
+export const projectContext = async (view: MapView, sources: ContextSources): Promise<ProjectedContext> => {
   const declared = view.get(CONTEXT_KEY)
   if (declared === undefined) return { entries: [], notices: [] }
   const root = sources.block(declared.block)
@@ -228,8 +228,8 @@ export const projectContext = async (view: StoreView, sources: ContextSources): 
   return { entries: projected, notices }
 }
 
-/** §10.9: one line of the STORE region — a free key and its preview. */
-export type StoreListing = Readonly<{ key: string; preview: JsonValue }>
+/** §10.9: one line of the MAP region — a free key and its preview. */
+export type MapListing = Readonly<{ key: string; preview: JsonValue }>
 
 /** §10.9: one line of the RUNS region — a live spawned head and the
  * lifecycle its standing note declares. */
@@ -263,13 +263,13 @@ export type ContextInputs = Readonly<{
   /** §9.2: the projected system region — the head's `context`
    * declaration resolved in ITS order. */
   system: readonly MessagePart[]
-  /** §10.9: the STORE region — every standing free key with its preview,
+  /** §10.9: the MAP region — every standing free key with its preview,
    * canonical order. The head's own memory index is invisible state and
    * invisible state must be stated where the model looks: without it a
    * model burns calls re-discovering what it already holds. */
-  store?: readonly StoreListing[]
+  map?: readonly MapListing[]
   /** §10.9: the PROCESSES region — the head's own LIVE processes, the
-   * same invisible-state law as STORE: a live model spawned a second
+   * same invisible-state law as MAP: a live model spawned a second
    * server onto its first one's port and fixed EADDRINUSE with a bash
    * kill -9, because nothing showed it its own server was still alive —
    * sys_stop stood one gesture away. Each entry states the program's
@@ -291,7 +291,7 @@ export type ContextInputs = Readonly<{
     }>
   }>[]
   /** §10.9: the RUNS region — the head's own LIVE spawned heads, the
-   * same invisible-state law: a live caller hand-kept a store ledger
+   * same invisible-state law: a live caller hand-kept a ledger
    * of the four research lines it had launched, bookkeeping the record
    * already held. Derived at composition (§8.4), never stored: the
    * note IS the link (§6.7), so a cleared note unlinks and a closed
@@ -324,7 +324,7 @@ const viewEvidence = (view: Readonly<{ attach?: Readonly<{ offer: string; host?:
 
 /**
  * One composed message order (§10.9): the identity kernel, then the
- * system region in its declared order, then the STORE, PROCESSES, RUNS,
+ * system region in its declared order, then the MAP, PROCESSES, RUNS,
  * ANNOUNCEMENTS and NOTICES regions (each absent when empty), then Window
  * messages oldest to newest ending with the prepared deliveries, then the
  * turn brief. Nothing else enters the composed messages; tools ride
@@ -332,9 +332,9 @@ const viewEvidence = (view: Readonly<{ attach?: Readonly<{ offer: string; host?:
  */
 export const composeContext = (inputs: ContextInputs): ModelContext => {
   const system: MessagePart[] = [{ kind: "text", text: IDENTITY }, ...inputs.system]
-  if (inputs.store !== undefined && inputs.store.length > 0) {
-    const region = inputs.store.map((e) => `${e.key} — ${JSON.stringify(e.preview)}`).join("\n")
-    system.push({ kind: "text", text: `STORE\n${region}` })
+  if (inputs.map !== undefined && inputs.map.length > 0) {
+    const region = inputs.map.map((e) => `${e.key} — ${JSON.stringify(e.preview)}`).join("\n")
+    system.push({ kind: "text", text: `MAP\nyour names → blocks\n${region}` })
   }
   if (inputs.processes !== undefined && inputs.processes.length > 0) {
     // §10.9: repeats say themselves in words — a live line spawned three

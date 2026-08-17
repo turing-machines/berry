@@ -4,8 +4,8 @@ import type { JsonValue } from "../../core/json.ts"
 import { Block, MESSAGE_TYPE, BLOB_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { CODEC } from "../../core/codec.ts"
-import { storeKeyFrom, toolNameFrom } from "../../core/names.ts"
-import type { StoreEntry, StoreView } from "../../core/store.ts"
+import { mapKeyFrom, toolNameFrom } from "../../core/names.ts"
+import type { MapEntry, MapView } from "../../core/store.ts"
 import { isFault } from "../../core/fault.ts"
 import { IDENTITY, WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectContext } from "../../mmi/context.ts"
 import { unansweredSendersOf } from "../../machine/compose.ts"
@@ -27,15 +27,15 @@ const rig = () => {
     blobBytes: async (id: string) => blobs.get(id),
   }
   /** The standing declaration: one message block of ordered pins (§9.2). */
-  const declare = (...pins: readonly BlockId[]): StoreView => {
+  const declare = (...pins: readonly BlockId[]): MapView => {
     const declaration = add(MESSAGE_TYPE, { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) })
     return new Map([bindAt("context", declaration.id)])
   }
   return { add, blobs, sources, declare }
 }
 
-const bindAt = (key: string, block: BlockId): [StoreEntry["key"], StoreEntry] => {
-  const k = storeKeyFrom(key)
+const bindAt = (key: string, block: BlockId): [MapEntry["key"], MapEntry] => {
+  const k = mapKeyFrom(key)
   return [k, { key: k, block, result: block }]
 }
 
@@ -176,7 +176,7 @@ test("§10.9/§10.14 the brief states the workspace root — a live model built 
 })
 
 test("§10.9 the RUNS region states the head's own live spawned heads with their lifecycle — invisible state where the model looks", () => {
-  // A live caller hand-kept a store ledger of the four research lines
+  // A live caller hand-kept a ledger of the four research lines
   // it had launched — bookkeeping the record already held, and a ledger
   // that survives while its heads close is a standing lie.
   const context = composeContext({

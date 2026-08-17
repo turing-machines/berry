@@ -10,9 +10,9 @@ import { fault } from "./fault.ts"
  */
 export type HeadName = Opaque<string, "HeadName">
 export type ToolName = Opaque<string, "ToolName">
-/** The one name a model mints and speaks (§8): the trajectory store's
+/** The one name a model mints and speaks (§8): the map's
  * verbal key. Digests are not names — they are the layer below. */
-export type StoreKey = Opaque<string, "StoreKey">
+export type MapKey = Opaque<string, "MapKey">
 export type BlockType = Opaque<string, "BlockType">
 export type ProcessId = Opaque<string, "ProcessId">
 
@@ -55,7 +55,7 @@ export const headNameFrom = (text: string): HeadName => parsePathName(text, "hea
 /** §19.1: the root Head a bare machine boots and a bare door addresses. */
 export const ROOT_HEAD: HeadName = "main" as HeadName
 
-export const storeKeyFrom = (text: string): StoreKey => parsePathName(text, "store_key_invalid") as StoreKey
+export const mapKeyFrom = (text: string): MapKey => parsePathName(text, "store_key_invalid") as MapKey
 
 export const toolNameFrom = (text: string): ToolName => parseFlatName(text, "tool_name_invalid") as ToolName
 

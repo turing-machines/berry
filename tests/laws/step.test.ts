@@ -5,11 +5,11 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { Block, BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendAwaitsReply, sendProvenance, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { storeKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
+import { mapKeyFrom, headNameFrom, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { renderResult } from "../../mmi/result-render.ts"
 import { isFault } from "../../core/fault.ts"
-import { CHECKPOINT_OP, decodeToolDescriptor, foldStoreView, refoldStoreView, STORE_CHECKPOINT_KEY } from "../../core/store.ts"
+import { CHECKPOINT_OP, decodeToolDescriptor, foldMap, refoldMap, MAP_CHECKPOINT_KEY } from "../../core/store.ts"
 import { foldTrajectoryUsage, readPassStamp } from "../../core/usage.ts"
 import type { SystoolContract } from "../../core/contracts.ts"
 import { foldWindow } from "../../core/window.ts"
@@ -62,8 +62,8 @@ const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 /** §13.3: the child's standing prompt — the second-to-last pin of its
  * `context` declaration (prompt = [...refs, entry, note]). */
-const bandEntryOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldStoreView>): BlockId | undefined => {
-  const declared = store.get(storeKeyFrom("context"))
+const bandEntryOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldMap>): BlockId | undefined => {
+  const declared = store.get(mapKeyFrom("context"))
   if (declared === undefined) return undefined
   const block = read(declared.block)
   if (block === undefined) return undefined
@@ -210,7 +210,7 @@ test("§8.2 sys_store end-to-end: a literal value mints the content block with t
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   const at = await records.snapshot()
-  const entry = foldStoreView((id) => at.block(id), (await state()).tip).get(storeKeyFrom("notes/answer"))
+  const entry = foldMap((id) => at.block(id), (await state()).tip).get(mapKeyFrom("notes/answer"))
   assert.ok(entry !== undefined)
   const minted = at.block(entry.block)
   assert.ok(minted !== undefined, "the minted literal committed with its call")
@@ -415,9 +415,9 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   assert.ok(worker !== undefined && worker.status === "open")
   assert.equal(worker.inputQueue.length, 1)
   const reader = (id: BlockId) => at.block(id)
-  const store = foldStoreView(reader, worker.tip)
+  const store = foldMap(reader, worker.tip)
   assert.ok(bandEntryOf(reader, store) !== undefined)
-  const note = store.get(storeKeyFrom("head"))
+  const note = store.get(mapKeyFrom("head"))
   assert.ok(note !== undefined)
   const noteMessage = decodeMessage(at.block(note.block)!.payload)
   assert.ok(noteMessage.role === "system" && noteMessage.parts[0]?.kind === "json" && isJsonObject(noteMessage.parts[0].value))
@@ -434,7 +434,7 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   // its caller as "The user said: …", and the caller heard two
   // greetings — the caller's polite answer relayed back and spoken.
   assert.equal(noteMessage.parts[0].value["reply"], undefined, "the spawn note states no standing reply road — the road rides each ask")
-  const boundary = store.get(storeKeyFrom("window/after"))
+  const boundary = store.get(mapKeyFrom("window/after"))
   assert.ok(boundary?.block !== undefined)
   const window = foldWindow(reader, worker.tip, { block: boundary.block, establishedBy: boundary.result }, undefined).blocks
   assert.deepEqual(window, []) // the creation site never enters Window
@@ -807,7 +807,7 @@ test("§14.1 the one-call tool: the descriptor's body carries the program; the d
   const ackBody = ack["store"]["body"]
   assert.ok(isJsonObject(ackBody) && isJsonObject(ackBody["preview"]))
   assert.ok(String((ackBody["preview"] as { program?: string })["program"]).startsWith("#!"), "the ack states the wired body's program verdict")
-  const entry = foldStoreView((id) => at.block(id), (await state()).tip).get(storeKeyFrom("tools/hi"))
+  const entry = foldMap((id) => at.block(id), (await state()).tip).get(mapKeyFrom("tools/hi"))
   assert.equal(entry?.block, record["block"])
 })
 
@@ -824,7 +824,7 @@ test("§14.1 create and run in ONE output: the store mints the tool, sys_run on 
   const at = await records.snapshot()
   const worker = at.head(headNameFrom("worker"))
   assert.ok(worker !== undefined && worker.status === "open")
-  const entry = bandEntryOf((id) => at.block(id), foldStoreView((id) => at.block(id), worker.tip))
+  const entry = bandEntryOf((id) => at.block(id), foldMap((id) => at.block(id), worker.tip))
   assert.ok(entry !== undefined)
   const standing = decodeMessage(at.block(entry)!.payload)
   assert.ok(
@@ -843,7 +843,7 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
   await rigged.enqueueUser("make it")
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at1 = await rigged.records.snapshot()
-  const declared = foldStoreView((id) => at1.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/agent"))
+  const declared = foldMap((id) => at1.block(id), (await rigged.state()).tip).get(mapKeyFrom("tools/agent"))
   assert.ok(declared !== undefined)
   const body = decodeToolDescriptor(at1.block(declared.block) as Block).body
   rigged.scripted.push([
@@ -857,13 +857,13 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
   const at2 = await rigged.records.snapshot()
   const worker = at2.head(headNameFrom("worker"))
   assert.ok(worker !== undefined)
-  const workerStore = foldStoreView((id) => at2.block(id), worker.tip)
-  assert.equal(workerStore.get(storeKeyFrom("tools/agent")), undefined, "a live run head saw itself in its own table and called itself")
-  assert.equal(workerStore.get(storeKeyFrom("tools/twin")), undefined, "an alias twin under another name is the same mirror")
+  const workerStore = foldMap((id) => at2.block(id), worker.tip)
+  assert.equal(workerStore.get(mapKeyFrom("tools/agent")), undefined, "a live run head saw itself in its own table and called itself")
+  assert.equal(workerStore.get(mapKeyFrom("tools/twin")), undefined, "an alias twin under another name is the same mirror")
   assert.equal(bandEntryOf((id) => at2.block(id), workerStore), body)
-  const mainStore = foldStoreView((id) => at2.block(id), (await rigged.state()).tip)
-  assert.ok(mainStore.get(storeKeyFrom("tools/agent")) !== undefined, "the caller keeps its tools — the clear is the branch's")
-  assert.ok(mainStore.get(storeKeyFrom("tools/twin")) !== undefined)
+  const mainStore = foldMap((id) => at2.block(id), (await rigged.state()).tip)
+  assert.ok(mainStore.get(mapKeyFrom("tools/agent")) !== undefined, "the caller keeps its tools — the clear is the branch's")
+  assert.ok(mainStore.get(mapKeyFrom("tools/twin")) !== undefined)
 })
 
 test("§6.7 the closure delivers along the link: a spawned head's self-close hands its last word to the caller", async () => {
@@ -957,8 +957,8 @@ test("§13.3 wait: true keeps the head open — words are sleep, not an ending, 
   const worker = at.head(headNameFrom("workers/d"))
   assert.ok(worker !== undefined && worker.status === "open", "a daemon sleeps instead of ending")
   assert.equal((await state()).inputQueue.length, 0, "no closure delivered — the daemon lives")
-  const store = foldStoreView((id) => at.block(id), worker.tip)
-  const note = store.get(storeKeyFrom("head"))
+  const store = foldMap((id) => at.block(id), worker.tip)
+  const note = store.get(mapKeyFrom("head"))
   assert.ok(note !== undefined)
   const value = decodeMessage(at.block(note.block)!.payload)
   assert.ok(value.role === "system" && value.parts[0]?.kind === "json" && isJsonObject(value.parts[0].value))
@@ -1083,7 +1083,7 @@ test("§8.2 adoption is one call: a value linking evidence by digest wires the b
   rigged.scripted.push([call(0, "sys_store", { key: "notes/adopted", value: input.id }), end])
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at = await rigged.records.snapshot()
-  const entry = foldStoreView((id) => at.block(id), (await rigged.state()).tip).get(storeKeyFrom("notes/adopted"))
+  const entry = foldMap((id) => at.block(id), (await rigged.state()).tip).get(mapKeyFrom("notes/adopted"))
   assert.equal(entry?.block, input.id, "the store named the evidence block itself, never a copy of its text")
 })
 
@@ -1099,12 +1099,12 @@ test("§9.1 compaction in one output: notes/memory takes the literal, window/aft
   await enqueueUser("compact")
   assert.equal((await step.run(main)).kind, "settled")
   const at = await records.snapshot()
-  const store = foldStoreView((id) => at.block(id), (await state()).tip)
-  const memory = store.get(storeKeyFrom("notes/memory"))
+  const store = foldMap((id) => at.block(id), (await state()).tip)
+  const memory = store.get(mapKeyFrom("notes/memory"))
   assert.ok(memory !== undefined)
   const summary = decodeMessage(at.block(memory.block)!.payload)
   assert.ok(summary.role === "assistant" && summary.parts[0]?.kind === "text" && summary.parts[0].text === "The standing summary.")
-  assert.equal(store.get(storeKeyFrom("window/after"))?.block, root.id)
+  assert.equal(store.get(mapKeyFrom("window/after"))?.block, root.id)
   // §8.4: compaction is the checkpoint's moment — the machine laid the
   // fold right past the boundary move, invisible to every view and
   // exactly equal to the whole-chain refold.
@@ -1112,11 +1112,11 @@ test("§9.1 compaction in one output: notes/memory takes the literal, window/aft
   const newest = at.block(tip)!
   const op = isJsonObject(newest.provenance.data) ? newest.provenance.data["op"] : undefined
   assert.equal(op, CHECKPOINT_OP, "the compaction pass ends at the machine's own checkpoint pair")
-  assert.equal(store.get(STORE_CHECKPOINT_KEY), undefined, "the cache never enters the view")
-  assert.deepEqual(new Map(store), new Map(refoldStoreView((id) => at.block(id), tip)), "fold through the checkpoint equals the whole-chain refold")
+  assert.equal(store.get(MAP_CHECKPOINT_KEY), undefined, "the cache never enters the view")
+  assert.deepEqual(new Map(store), new Map(refoldMap((id) => at.block(id), tip)), "fold through the checkpoint equals the whole-chain refold")
 })
 
-test("§8.2 a key stored one pass loads the next: the standing store lives inside the StepView", async () => {
+test("§8.2 a key stored one pass loads the next: the standing map lives inside the StepView", async () => {
   const rigged = await rig(
     [text("storing"), call(0, "sys_store", { key: "notes/kept-across", value: "the content" }), end],
     [call(0, "sys_load", { key: "notes/kept-across" }), end],
@@ -1142,7 +1142,7 @@ test("§14.1 a descriptor update names its body explicitly: re-store with the st
   await rigged.enqueueUser("make it")
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at1 = await rigged.records.snapshot()
-  const first = foldStoreView((id) => at1.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  const first = foldMap((id) => at1.block(id), (await rigged.state()).tip).get(mapKeyFrom("tools/echo"))
   assert.ok(first !== undefined)
   const firstBody = decodeToolDescriptor(at1.block(first.block) as Block).body
   rigged.scripted.push([
@@ -1153,7 +1153,7 @@ test("§14.1 a descriptor update names its body explicitly: re-store with the st
   await rigged.enqueueUser("fix the descriptor")
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at2 = await rigged.records.snapshot()
-  const second = foldStoreView((id) => at2.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  const second = foldMap((id) => at2.block(id), (await rigged.state()).tip).get(mapKeyFrom("tools/echo"))
   assert.ok(second !== undefined && second.block !== first.block, "a new descriptor block stands")
   const decoded = decodeToolDescriptor(at2.block(second.block) as Block)
   assert.equal(decoded.body, firstBody, "the standing implementation stays wired — named, never narrated")
@@ -1168,13 +1168,13 @@ test("§14.1 a new program in body re-wires the standing key — the update cano
   await rigged.enqueueUser("make it")
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at1 = await rigged.records.snapshot()
-  const first = foldStoreView((id) => at1.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  const first = foldMap((id) => at1.block(id), (await rigged.state()).tip).get(mapKeyFrom("tools/echo"))
   assert.ok(first !== undefined)
   const firstBody = decodeToolDescriptor(at1.block(first.block) as Block).body
   await rigged.enqueueUser("upgrade it")
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at2 = await rigged.records.snapshot()
-  const second = foldStoreView((id) => at2.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/echo"))
+  const second = foldMap((id) => at2.block(id), (await rigged.state()).tip).get(mapKeyFrom("tools/echo"))
   assert.ok(second !== undefined)
   const secondBody = decodeToolDescriptor(at2.block(second.block) as Block).body
   assert.ok(secondBody !== firstBody, "the new revision re-wired the key")
@@ -1196,7 +1196,7 @@ test("§17 Priors 2 required as {name: \"\"} heals to the keys, and the MINTED d
   await rigged.enqueueUser("make it")
   assert.equal((await rigged.step.run(main)).kind, "settled")
   const at = await rigged.records.snapshot()
-  const entry = foldStoreView((id) => at.block(id), (await rigged.state()).tip).get(storeKeyFrom("tools/web_search"))
+  const entry = foldMap((id) => at.block(id), (await rigged.state()).tip).get(mapKeyFrom("tools/web_search"))
   assert.ok(entry !== undefined)
   const decoded = decodeToolDescriptor(at.block(entry.block) as Block)
   const input = decoded.value["input"]

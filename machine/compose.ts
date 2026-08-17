@@ -8,7 +8,7 @@ import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendAwaitsReply, 
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { decodeMessage } from "../core/message.ts"
-import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson, type StoreEntry } from "../core/store.ts"
+import { classifyKey, foldMap, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson, type MapEntry } from "../core/store.ts"
 import { effectiveBudget, foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { ModelConfig, WindowMessage } from "../ports/model.ts"
 import { redactJson } from "../ports/log.ts"
@@ -43,7 +43,7 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
 }
 
 /** §16.1 compose: the captured snapshot through the neutral
- * ModelContext — deliveries prepared uncommitted, StoreView folded
+ * ModelContext — deliveries prepared uncommitted, MapView folded
  * from the captured tip, system region, tools, config and Window projected.
  * Deterministic for the StepView (§16.7); every fault it throws is
  * the `compose` class of §10.13. Carved beside the Step (§16.2): the
@@ -91,13 +91,13 @@ export const unansweredSendersOf = (
 }
 
 export const composePass = async (parts: StepParts, state: HeadState, snapshot: RecordSnapshot) => {
-  // §8.2: the head's standing store folds ONCE from the captured tip
+  // §8.2: the head's map folds ONCE from the captured tip
   // and lives inside the StepView — admission's resolveKey and
   // composition read the same table. A view built before the fold
   // answered key_unknown for a tool that stood, projected and ran on
   // a live trajectory, and the model lost its read-back loop.
-  const standingStore = foldStoreView((id) => snapshot.block(id), state.tip)
-  const view = new StepView(snapshot, standingStore)
+  const standingMap = foldMap((id) => snapshot.block(id), state.tip)
+  const view = new StepView(snapshot, standingMap)
 
   // §7.3: the captured queue prefix becomes chained first-parent user
   // blocks, prepared before the provider call and committed only with
@@ -123,13 +123,13 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // the §10.3 media decision (machine/media.ts), the context length
   // for the §9.5 wall. An absent card degrades whole: text-only, no
   // window declaration.
-  const config = resolveConfig(parts, standingStore, reader)
+  const config = resolveConfig(parts, standingMap, reader)
   const card = await parts.model.card?.(config.model)
   const modalities = card?.modalities
 
   // §9.4: the window/after boundary with its establishing pair — the
   // one shared derivation from the head's own store.
-  const boundary = windowBoundaryOf(standingStore)
+  const boundary = windowBoundaryOf(standingMap)
 
   // §9.5: the wall follows the resolved model — the card declares the
   // selected model's context length, composition converts by its own
@@ -172,9 +172,9 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
 
   // §10.4/§10.5: STANDING text draws the pool FIRST — the declared system region
   // (blob or literal), then the user tool declarations, then the
-  // store listing: the head's own chosen control text; incidental
+  // map listing: the head's own chosen control text; incidental
   // output never starves it. One walk prices AND projects (§9.2).
-  const declared = await projectContext(standingStore, {
+  const declared = await projectContext(standingMap, {
     block: reader,
     blobBytes: (blob) => parts.blobs.get(blob),
     ...(textPool === undefined ? {} : { pool: textPool }),
@@ -197,7 +197,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
           },
         ]
 
-  const projection = parts.table.project(standingStore, reader)
+  const projection = parts.table.project(standingMap, reader)
   // Dispatch keeps the whole declared map, so a call against an
   // omitted route still answers with its precise fault (§14.4).
   const userTools = new Map<string, Extract<ToolEntry, { kind: "user" }>>(
@@ -249,7 +249,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     projectedTools.push(t)
   }
 
-  // §10.9: the STORE region — every standing free key with its
+  // §10.9: the MAP region — every standing free key with its
   // preview, canonical order: the head's own memory index, stated
   // where the model looks so no call is ever burned re-discovering
   // what it already holds. The entry's block id rides beside the
@@ -257,13 +257,13 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // §10.5: the listing prices line by line in canonical order; a dry
   // pool elides the TAIL with a stated count, never a silently
   // shorter index.
-  const listing = inCanonicalKeyOrder(standingStore)
+  const listing = inCanonicalKeyOrder(standingMap)
     .filter((entry) => classifyKey(entry.key).kind === "free")
     .map((entry) => ({
       key: entry.key as string,
       preview: previewOf(reader, entry.block) ?? ({ block: entry.block } as JsonValue),
     }))
-  let storeListing = listing
+  let mapListing = listing
   if (textPool !== undefined) {
     const shown: typeof listing = []
     for (const line of listing) {
@@ -279,7 +279,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
           hint: "the window is too full to state every standing key — compact (window/after) or clear stale keys; every key still stands in the record",
         },
       })
-      storeListing = shown
+      mapListing = shown
     }
   }
 
@@ -317,7 +317,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // §10.9: the head's own LIVE spawned heads — every open head whose
   // standing `head` note names this one as caller (§13.3), the
   // same invisible-state law as PROCESSES: a live caller hand-kept a
-  // store ledger of the four research lines it had launched because
+  // ledger of the four research lines it had launched because
   // nothing stated them. Derived from the snapshot alone (§8.4): the
   // note IS the link (§6.7), so a cleared note unlinks and a closed
   // head leaves the region by construction — nothing stored, nothing
@@ -342,9 +342,9 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     parts.redact,
     composeContext({
       system: declared.entries,
-      store: storeListing,
+      map: mapListing,
       // §10.9: the head's own LIVE processes — invisible state stated
-      // where the model looks, like STORE.
+      // where the model looks, like MAP.
       processes: parts.manager?.liveFor(state.name) ?? [],
       spawned,
       announcements: parts.announcements?.() ?? [],
@@ -374,7 +374,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   const projectedSys = new Set(projection.tools.flatMap((t) => (t.entry.kind === "sys" ? [t.tool as string] : [])))
   const hiddenSystools = new Set(parts.table.contracts().flatMap((c) => (projectedSys.has(c.name as string) ? [] : [c.name as string])))
 
-  return { view, deliveries, chainTip, userTools, config, context, store: standingStore, hiddenSystools, owed }
+  return { view, deliveries, chainTip, userTools, config, context, map: standingMap, hiddenSystools, owed }
 }
 
 /** §9.1/§10.18: `model/config` names one config block read by the
@@ -384,11 +384,11 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
  * composes, so no second derivation can disagree: the composer hands
  * its full fold's entry, an index door hands the single-key fold's
  * (core keeps the two folds from drifting, §8.4). */
-export const modelConfigOf = (fallback: ModelConfig, entry: StoreEntry | undefined, reader: (id: BlockId) => Block | undefined): ModelConfig => {
+export const modelConfigOf = (fallback: ModelConfig, entry: MapEntry | undefined, reader: (id: BlockId) => Block | undefined): ModelConfig => {
   const block = entry === undefined ? undefined : reader(entry.block)
   const read = block === undefined ? undefined : readModelConfigValue(readStoredJson(block))
   return read ?? fallback
 }
 
-const resolveConfig = (parts: StepParts, store: ReturnType<typeof foldStoreView>, reader: (id: BlockId) => Block | undefined): ModelConfig =>
+const resolveConfig = (parts: StepParts, store: ReturnType<typeof foldMap>, reader: (id: BlockId) => Block | undefined): ModelConfig =>
   modelConfigOf(parts.config, store.get(MODEL_CONFIG_KEY), reader)

@@ -8,8 +8,8 @@ import { readDigestText } from "../core/codec.ts"
 import type { Block, Provenance } from "../core/block.ts"
 import { Block as BlockClass, BLOB_TYPE, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
-import type { StoreKey, ToolName } from "../core/names.ts"
-import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, storeKeyFrom } from "../core/names.ts"
+import type { MapKey, ToolName } from "../core/names.ts"
+import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, mapKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { classifyKey, CONTEXT_KEY, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
@@ -56,7 +56,7 @@ export type AdmittedCall =
  * disambiguates is refused with a hint computed from the observed
  * shape (§17 Priors 3).
  */
-export const readKeyInput = (value: JsonValue, path: string, unwrapped = false): Readonly<{ block: BlockId }> | Readonly<{ key: StoreKey }> => {
+export const readKeyInput = (value: JsonValue, path: string, unwrapped = false): Readonly<{ block: BlockId }> | Readonly<{ key: MapKey }> => {
   if (typeof value === "string") {
     // §14.13: ONE pointer vocabulary — the explicit `graph:` spelling
     // names the same address the bare forms do. The machine taught the
@@ -67,7 +67,7 @@ export const readKeyInput = (value: JsonValue, path: string, unwrapped = false):
     const digest = readDigestText(spelled)
     if (digest !== undefined) return { block: digest.text as BlockId }
     try {
-      return { key: storeKeyFrom(spelled) }
+      return { key: mapKeyFrom(spelled) }
     } catch {
       const husk = decodeJsonHusk(value)
       if (husk !== undefined) {
@@ -138,9 +138,9 @@ const malformedDigestHexCount = (text: string): number | undefined => {
 }
 
 const tryStandingKey = (view: StepView, text: string): BlockId | undefined => {
-  let key: StoreKey
+  let key: MapKey
   try {
-    key = storeKeyFrom(text)
+    key = mapKeyFrom(text)
   } catch {
     return undefined
   }
@@ -257,9 +257,9 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
       hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestHexCount(rest)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or drop the graph: prefix and send the words themselves`,
     })
   }
-  let key: StoreKey
+  let key: MapKey
   try {
-    key = storeKeyFrom(rest)
+    key = mapKeyFrom(rest)
   } catch {
     return undefined // not an address SHAPE (prose after the prefix) — the string is literal content
   }
@@ -361,7 +361,7 @@ export type StoreWrite = Readonly<{ block: BlockId | null; minted: readonly Bloc
  */
 export const admitStoreWrite = (
   view: StepView,
-  key: StoreKey,
+  key: MapKey,
   raw: JsonValue,
   opts: Readonly<{
     /** §10.18: the composition-admitted provider names; absent means unfenced. */
@@ -387,7 +387,7 @@ export const admitStoreWrite = (
     throw fault("key_invalid", {
       key,
       observed: "a write to the machine's fold checkpoint",
-      hint: "the machine lays store/checkpoint itself; standing content belongs under any free key",
+      hint: "the machine lays map/checkpoint itself; standing content belongs under any free key",
     })
   }
   if (raw === null) {
@@ -572,7 +572,7 @@ export const admitStoreWrite = (
  * table lives on the caller's line. Restating `false` and touching an
  * unhidden dial stay lawful; only the unhide (a `true` or a clear over
  * a standing `false`) refuses. */
-const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof classifyKey>): void => {
+const refuseUnhide = (view: StepView, key: MapKey, keyClass: ReturnType<typeof classifyKey>): void => {
   if (keyClass.kind === "table-held") {
     try {
       view.resolveKey(key)
@@ -604,7 +604,7 @@ const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof
 
 const admitToolWrite = (
   view: StepView,
-  key: StoreKey,
+  key: MapKey,
   tool: ToolName,
   value: JsonValue,
   provenance?: Provenance,

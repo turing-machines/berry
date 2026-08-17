@@ -7,8 +7,8 @@ import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
 import { CODEC, utf8Strict } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, BLOB_TYPE, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
-import type { StoreKey } from "../core/names.ts"
-import { storeKeyFrom } from "../core/names.ts"
+import type { MapKey } from "../core/names.ts"
+import { mapKeyFrom } from "../core/names.ts"
 import { WINDOW_AFTER_KEY } from "../core/store.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import type { TreeEntry } from "../core/tree.ts"
@@ -106,10 +106,10 @@ const mediaTypeOf = (path: string, bytes: Bytes): string => {
 type TreeFile = Readonly<{ path: string; bytes: Bytes }>
 
 type Source =
-  | Readonly<{ kind: "text"; key: StoreKey; text: string }>
-  | Readonly<{ kind: "json"; key: StoreKey; value: JsonValue }>
-  | Readonly<{ kind: "tool"; key: StoreKey; descriptor: JsonValue; main: string }>
-  | Readonly<{ kind: "tree"; key: StoreKey; files: readonly TreeFile[] }>
+  | Readonly<{ kind: "text"; key: MapKey; text: string }>
+  | Readonly<{ kind: "json"; key: MapKey; value: JsonValue }>
+  | Readonly<{ kind: "tool"; key: MapKey; descriptor: JsonValue; main: string }>
+  | Readonly<{ kind: "tree"; key: MapKey; files: readonly TreeFile[] }>
 
 const sourceFault = (path: string, expected: string): never => {
   throw fault("seed_source_invalid", { path, expected })
@@ -124,9 +124,9 @@ const sortedEntries = async (dir: string) => {
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
-const keyOf = (segments: readonly string[], shown: string): StoreKey => {
+const keyOf = (segments: readonly string[], shown: string): MapKey => {
   try {
-    return storeKeyFrom(segments.join("/"))
+    return mapKeyFrom(segments.join("/"))
   } catch {
     return sourceFault(shown, "a path spelling a lawful store key")
   }
@@ -223,7 +223,7 @@ const readSources = async (dir: string, segments: readonly string[], out: Source
 const loadSources = async (dir: string): Promise<readonly Source[]> => {
   const out: Source[] = []
   await readSources(dir, [], out)
-  const byKey = new Map<StoreKey, Source>()
+  const byKey = new Map<MapKey, Source>()
   for (const source of out) {
     if (byKey.has(source.key)) {
       throw fault("seed_source_invalid", { key: source.key, expected: "one source per key" })
@@ -254,7 +254,7 @@ const contentBlock = (value: JsonValue): Block =>
 /** One admitted entry: the value in its taught spelling (§8.2 — a
  * digest link, or a descriptor whose `body` links), the blocks it
  * rides in on and the resolved entry block. */
-type SeedEntry = Readonly<{ key: StoreKey; value: JsonValue; blocks: readonly Block[]; block: BlockId }>
+type SeedEntry = Readonly<{ key: MapKey; value: JsonValue; blocks: readonly Block[]; block: BlockId }>
 
 export type BakedBundle = Readonly<{
   /** The §5.6 byte form — the only form boot consumes. */
@@ -278,7 +278,7 @@ export const bakeBundle = async (dir: string): Promise<BakedBundle> => {
   const view = new StepView(EMPTY_SNAPSHOT)
   const blobBytes = new Map<BlobId, Bytes>()
   const entries: SeedEntry[] = []
-  const admit = (key: StoreKey, value: JsonValue, blocks: readonly Block[]): void => {
+  const admit = (key: MapKey, value: JsonValue, blocks: readonly Block[]): void => {
     for (const block of blocks) view.addBlock(block)
     const write = admitStoreWrite(view, key, value, { provenance: seedProvenance })
     if (write.block === null) throw fault("seed_entry_invalid", { key }) // a seed entry is never a clear

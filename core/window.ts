@@ -4,7 +4,7 @@ import type { Block } from "./block.ts"
 import { GRAPH_PARENT_UNKNOWN, MACHINE_KIND, MESSAGE_TYPE } from "./block.ts"
 import { isJsonObject } from "./json.ts"
 import { decodeMessage } from "./message.ts"
-import type { BlockReader, StoreView } from "./store.ts"
+import type { BlockReader, MapView } from "./store.ts"
 import { CHECKPOINT_OP, WINDOW_AFTER_KEY } from "./store.ts"
 
 /**
@@ -30,7 +30,7 @@ export type WindowBoundary = Readonly<{
  * resolves through its view (overlay included), a door through the
  * snapshot.
  */
-export const windowBoundaryOf = (store: StoreView): WindowBoundary | undefined => {
+export const windowBoundaryOf = (store: MapView): WindowBoundary | undefined => {
   const standing = store.get(WINDOW_AFTER_KEY)
   if (standing === undefined) return undefined
   // §8.1: an entry IS its block — a content-less boundary is

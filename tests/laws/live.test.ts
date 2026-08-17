@@ -13,7 +13,7 @@ import { Head } from "../../machine/head.ts"
 import { Machine } from "../../machine/machine.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { machineStorePair, SYSTOOL_HANDLERS } from "../../machine/systools.ts"
-import { foldStoreView } from "../../core/store.ts"
+import { foldMap } from "../../core/store.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { StreamRegister } from "../../machine/display/stream.ts"
 import { LivePump } from "../../machine/live.ts"
@@ -471,7 +471,7 @@ test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded
   await machine.idle()
   const at = await records.snapshot()
   const child = at.head(born.head)!
-  const fold = foldStoreView((id) => at.block(id), child.tip)
+  const fold = foldMap((id) => at.block(id), child.tip)
   const declared = [...fold.values()].find((held) => (held.key as string) === "context")
   assert.ok(declared !== undefined)
   const declaration = decodeMessage(at.block(declared.block)!.payload)

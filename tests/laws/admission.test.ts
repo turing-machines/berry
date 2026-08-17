@@ -292,9 +292,9 @@ test("§8.4 a free key never reinterprets: JSON text stays a text literal, an ob
 
 test("§8.4 the checkpoint key refuses every door — the fold's cache is the machine's own, and a written one would rewire the store by claim", () => {
   const { view } = rig()
-  const write = refused(admitSystoolCall(view, sys("sys_store"), { key: "store/checkpoint", value: "anything" }))
+  const write = refused(admitSystoolCall(view, sys("sys_store"), { key: "map/checkpoint", value: "anything" }))
   assert.equal(write.fault.code, "key_invalid")
-  const clear = refused(admitSystoolCall(view, sys("sys_store"), { key: "store/checkpoint", value: null }))
+  const clear = refused(admitSystoolCall(view, sys("sys_store"), { key: "map/checkpoint", value: null }))
   assert.equal(clear.fault.code, "key_invalid")
 })
 

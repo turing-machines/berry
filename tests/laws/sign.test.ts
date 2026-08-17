@@ -228,7 +228,7 @@ test("§15.S4 a defective signer settles the call as its fault — an unverifiab
       records: new MemoryRecords(new MemoryBlobs()),
       block: () => undefined,
       signal: new AbortController().signal,
-      store: () => new Map(),
+      map: () => new Map(),
       hasActiveProcess: () => false,
       owed: new Set<string>(),
     }),

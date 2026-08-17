@@ -10,8 +10,8 @@ import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
-import type { StoreView } from "../core/store.ts"
-import { foldStoreEntry, foldStoreView, HEAD_NOTE_KEY, readStoredJson } from "../core/store.ts"
+import type { MapView } from "../core/store.ts"
+import { foldMapEntry, foldMap, HEAD_NOTE_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
 import { routeOfMessage } from "./projection.ts"
 import { BOUNDARY_TOOLS, SYS_SEND } from "./systool-table.ts"
@@ -77,7 +77,7 @@ export const headNoteFrom = (read: BlockReader, entryBlock: BlockId | undefined)
   }
 }
 
-export const headNoteOf = (read: BlockReader, store: StoreView): HeadNote | undefined =>
+export const headNoteOf = (read: BlockReader, store: MapView): HeadNote | undefined =>
   headNoteFrom(read, store.get(HEAD_NOTE_KEY)?.block)
 
 /** §7.5 THE ROLE IS AN ADDRESS: "caller" names a run head's own
@@ -98,7 +98,7 @@ export const callerAddressed = (to: string, note: HeadNote | undefined): string 
  * composition, so the walk must stop at the deciding record instead of
  * folding whole foreign stores. */
 export const headNoteAt = (read: BlockReader, tip: BlockId): HeadNote | undefined =>
-  headNoteFrom(read, foldStoreEntry(read, tip, HEAD_NOTE_KEY)?.block)
+  headNoteFrom(read, foldMapEntry(read, tip, HEAD_NOTE_KEY)?.block)
 
 const atBranchBase = (block: Block): boolean =>
   block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP
@@ -314,10 +314,10 @@ export const closureDelivery = (
   heads: HeadReader,
   closed: HeadName,
   lastWord: BlockId,
-  /** The closed head's standing store AS IT STANDS AT THE CLOSE — the
+  /** The closed head's map AS IT STANDS AT THE CLOSE — the
    * §14.11 live view for a self-close (a same-output clear must count),
    * the tip fold for a foreign one. */
-  store: StoreView,
+  store: MapView,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> | undefined => {
   const note = headNoteOf(read, store)
   if (note === undefined || note.caller === closed) return undefined
@@ -375,7 +375,7 @@ export const closeWithTerminals = (
   cause: Fault,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> => {
   const chain = terminalChain(read, heads, unfinishedCalls(read, state.tip), state.tip, cause)
-  const delivery = closureDelivery(read, heads, state.name, state.tip, foldStoreView(read, state.tip))
+  const delivery = closureDelivery(read, heads, state.name, state.tip, foldMap(read, state.tip))
   return {
     blocks: [...chain.blocks, ...(delivery?.blocks ?? [])],
     changes: [new Head(state).advance(chain.tip, 0, [], true), ...chain.changes, ...(delivery?.changes ?? [])],

@@ -5,10 +5,10 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { storeKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../core/names.ts"
+import { mapKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
-import { foldStoreView } from "../../core/store.ts"
+import { foldMap } from "../../core/store.ts"
 import { runUserTool } from "../../machine/user-tools.ts"
 import { closureDelivery } from "../../machine/unfinished.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
@@ -25,8 +25,8 @@ const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
 
 const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 /** §9.2/§14.11: the callee's prompt — its `context` declaration's pins. */
-const bandPinsOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldStoreView>): readonly BlockId[] => {
-  const declared = store.get(storeKeyFrom("context"))
+const bandPinsOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldMap>): readonly BlockId[] => {
+  const declared = store.get(mapKeyFrom("context"))
   if (declared === undefined) return []
   const block = read(declared.block)
   if (block === undefined) return []
@@ -156,13 +156,13 @@ test("§14.11 callee isolation: the prompt is its own declaration and the invoke
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const store = foldStoreView((id) => at.block(id), callee.tip)
+  const store = foldMap((id) => at.block(id), callee.tip)
   const pins = bandPinsOf((id) => at.block(id), store)
   assert.ok(pins[0] === implementation.id, "the implementation IS the callee's prompt")
-  const inherited = store.get(storeKeyFrom("notes/task"))
+  const inherited = store.get(mapKeyFrom("notes/task"))
   assert.ok(inherited !== undefined && !pins.includes(inherited.block), "an inherited free entry stays in the fold but never in the prompt")
-  assert.equal(store.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
-  assert.ok(store.get(storeKeyFrom("memory/mark")) !== undefined) // non-prompt state remains
+  assert.equal(store.get(mapKeyFrom("tools/echo")), undefined) // the invoked tool cleared
+  assert.ok(store.get(mapKeyFrom("memory/mark")) !== undefined) // non-prompt state remains
 })
 
 test("§14.11 the callee setup states the completion law at the point of use — the note names no caller, so the closure delivers nothing", async () => {
@@ -180,8 +180,8 @@ test("§14.11 the callee setup states the completion law at the point of use —
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const store = foldStoreView((id) => at.block(id), callee.tip)
-  const entry = store.get(storeKeyFrom("head"))
+  const store = foldMap((id) => at.block(id), callee.tip)
+  const entry = store.get(mapKeyFrom("head"))
   assert.ok(entry !== undefined, "the callee law stands where the model looks")
   const note = at.block(entry.block)
   assert.ok(note !== undefined)
@@ -353,7 +353,7 @@ test("§13.1 a blob-bodied prompt tool runs the Model callee — the bytes decid
   // the callee stood on the blob as its entry — the §9 prompt road
   const callee = at.headsInNameOrder().find((h) => h.name.startsWith("call/"))
   assert.ok(callee !== undefined)
-  const calleeStore = foldStoreView((id) => at.block(id), callee.tip)
+  const calleeStore = foldMap((id) => at.block(id), callee.tip)
   assert.equal(bandPinsOf((id) => at.block(id), calleeStore)[0], blobDescriptor.id)
 })
 
@@ -381,7 +381,7 @@ test("§7.10 an aborted caller signal stops the callee driver before any pass, a
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerStore: () => new Map(),
+    callerMap: () => new Map(),
     read: () => undefined,
     signal: controller.signal,
   })
@@ -611,12 +611,12 @@ test("§14.11 the callee stands on its implementation alone — a same-output ba
   const callee = await calleeHead()
   assert.ok(callee !== undefined)
   const at = await records.snapshot()
-  const store = foldStoreView((id) => at.block(id), callee.tip)
+  const store = foldMap((id) => at.block(id), callee.tip)
   // the branch bases at the call: a same-output barrier's store lands
   // on the caller's continuation, invisible to the callee's fold --
   // and the PROMPT is a birth statement regardless (§13.3): the
   // implementation is the callee's complete standing prompt.
-  assert.equal(store.get(storeKeyFrom("notes/x")), undefined)
+  assert.equal(store.get(mapKeyFrom("notes/x")), undefined)
   const pins = bandPinsOf((id) => at.block(id), store)
   assert.equal(pins.length, 2, "prompt = [implementation, law note] and nothing else")
 })
@@ -653,7 +653,7 @@ test("§6.6 a CLOSED callee faults head_closed through the user-tools door — n
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerStore: () => new Map(),
+    callerMap: () => new Map(),
     read: () => undefined,
     signal: controller.signal,
   })

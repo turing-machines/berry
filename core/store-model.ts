@@ -65,7 +65,7 @@ export interface RecordSnapshot {
  * append and Head changes succeed or fail as one atomic commit (§5.1)
  * because `apply` either returns the next model or throws, and a thrown
  * fold has no partial effect to leave. Derived state is rebuildable from
- * the commit log alone (§5.8). The trajectory store (§8) is a fold of
+ * the commit log alone (§5.8). The head's map (§8) is a fold of
  * the chain itself — the store level holds no name table. Imported
  * blocks alone can create no Head — that moves only through
  * `headChanges` (§5.6). There is no delete (§5.11).

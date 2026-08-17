@@ -51,7 +51,7 @@ type BlockId = Opaque<string, "BlockId">
 type BlobId = Opaque<string, "BlobId">
 type HeadName = Opaque<string, "HeadName">
 type ToolName = Opaque<string, "ToolName">
-type StoreKey = Opaque<string, "StoreKey">
+type MapKey = Opaque<string, "MapKey">
 type BlockType = Opaque<string, "BlockType">
 type ProcessId = Opaque<string, "ProcessId">
 type Bytes = Uint8Array
@@ -306,7 +306,7 @@ interface BlobStore {
    content.
 4. A snapshot exposes one complete commit boundary; commit order and
    block order inside each commit are preserved.
-5. The store level holds no name table: the trajectory store (§8) is a
+5. The store level holds no name table: the head's map (§8) is a
    fold of the chain itself, so a commit carries only blocks and Head
    changes and derived state rebuilds from the log alone (§5.8).
 6. Head creation is explicit local state. Imported blocks alone cannot
@@ -444,7 +444,7 @@ type HeadState = Readonly<{
    the owner, so every new Head is a branch of the shared DAG; a fork
    is the other act, a copied graph run by another Machine under its
    own authority (§5.6). Head names are durable identities and are
-   never reused, even after close — a StoreKey is the movable name,
+   never reused, even after close — a MapKey is the movable name,
    a HeadName is not. A machine-minted HeadName derives from the minting call's
    BlockId — no stored map.
 7. Close is one commit: epoch increments, status closes, and unfinished
@@ -518,7 +518,7 @@ interrupt(head: HeadName, cause?: BlockId)
    provenance with the one delivery op the §6.7 last-word walk reads —
    an envelope is never mistaken for the head's own word — and the
    `user` role; the referenced block keeps its own provenance. No
-   Delivery type, no StoreView import; delivery metadata is its own
+   Delivery type, no MapView import; delivery metadata is its own
    block before enqueue.
 4. Delivery blocks are prepared before the provider call; only the
    settlement commit that appends them with the decoded output dequeues
@@ -603,33 +603,38 @@ interrupt(head: HeadName, cause?: BlockId)
     exit. Closing a Head and stopping a process stay the separate
     `sys_close` and `sys_stop` operations.
 
-## 8 The Store
+## 8 The Store and the Map
 
 ```ts
-type StoreKey = Opaque<string, "StoreKey">
+type MapKey = Opaque<string, "MapKey">
 
 type StoreRecord = Readonly<{
-  key: StoreKey
+  key: MapKey
   block: BlockId | null
 }>
 
-type StoreEntry = Readonly<{
-  key: StoreKey
+type MapEntry = Readonly<{
+  key: MapKey
   block: BlockId
   result: BlockId
 }>
 
-type StoreView = ReadonlyMap<StoreKey, StoreEntry>
+type MapView = ReadonlyMap<MapKey, MapEntry>
 ```
 
 1. THE ROOT LAW OF ADDRESSING: the Model never PRODUCES an identity —
    it writes, names its own keys and links identities the machine has
-   shown it as evidence. There is ONE table of names: the trajectory
-   store, one mapping from key to block — an entry IS its block, so
-   the dual value-or-block entry, and every fault that told the two
-   apart, is unrepresentable. `sys_store` writes the table, `sys_load`
-   reads it, and no second naming system exists — no store-level name
-   table, no movable reference beside the key, no deictic register.
+   shown it as evidence. THE RECORD IS THE MACHINE'S STORE — its one
+   physical, content-addressed memory; values live only there. Each
+   head holds ONE table of names: its MAP — the head's address space
+   over the store, one binding from key to block — an entry IS its
+   block, so the dual value-or-block entry, and every fault that told
+   the two apart, is unrepresentable. `sys_store` writes a block into
+   the store and binds the key in the map; `sys_load` resolves through
+   the map — or loads any block from the store by its bare id, past
+   the map entirely. No second naming system exists — no store-level
+   name table, no movable reference beside the key, no deictic
+   register.
    Digests are the graph's identity, verification, deduplication and
    transport (§5.6); they surface to the model as evidence in acks,
    listings and window references — and evidence is linkable: naming a
@@ -660,7 +665,7 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    one thing, the machine delivers content the way each consumer
    reads.
 3. StepView is the captured RecordSnapshot with the head's folded
-   StoreView, plus this Step's settled facts, earlier blocks of the
+   MapView, plus this Step's settled facts, earlier blocks of the
    current commit, and the narrow predictions defined by call
    admission. Predictions — a `sys_store` key overlay, a `sys_run`
    predicted Head — hold identities only, grant no authority, and are
@@ -683,18 +688,21 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    becomes an immutable block, so secrets must not be passed in —
    and clearing a key cannot erase history: a pasted credential is
    rotated outside the machine, never "deleted".
-4. StoreView is derived, never stored: a pure fold along `parents[0]`
-   of successful results whose calls satisfy the exact `sys_store`
-   contract. Later results shadow earlier; null removes; merge parents
+4. THE MAP IS THE HEAD'S ADDRESS SPACE — derived, never stored: a
+   pure fold along `parents[0]` of successful results whose calls
+   satisfy the exact `sys_store` contract, exactly as a page table
+   translates one process's names onto the one physical memory.
+   Later results shadow earlier; null removes; merge parents
    import nothing (§5.6 — an import never applies a name); a field
    named `store` on any other result is inert. A branch child inherits
-   the view through the chain and diverges after (§13.3); assignment
+   the map through the chain and diverges after (§13.3) — fork is
+   copy-on-write by geometry, nothing is copied; assignment
    is unconditional — across commits the later entry is current. Only
    system key classes admit the enumerated §17 Priors readings at the
    write; a free key's value is never reinterpreted — `""` and `{}`
    mint their own blocks. THE CHECKPOINT IS A CACHE THAT LIVES BY THE
    LAWS OF DATA: the machine — and only the machine; every door
-   refuses the key — lays a `store/checkpoint` pair whose content
+   refuses the key — lays a `map/checkpoint` pair whose content
    block carries the complete folded view in canonical key order
    (deterministic: one view, one id), at birth (§13.3, before the
    boundary), at genesis (§19.2) and at each compaction. The fold may
@@ -708,7 +716,7 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    function of its tip and no bounded memo can disagree with the walk.
 5. `sys_load` answers the key's exact content — the pinned block as
    one block part, the ID preserved and the payload never copied; a
-   digest handed to `sys_load` loads that block directly. StoreKey and
+   digest handed to `sys_load` loads that block directly. MapKey and
    HeadName are not interchangeable names.
 ## 9 System keys, the standing prompt and Window
 
@@ -727,7 +735,7 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    scalable attenuation form; absent, the granted-minus-hidden
    default stands whole). Every other key
    is FREE storage — first-class, whatever its suffix: listed with its
-   nature and block id in the STORE region of the composed context
+   nature and block id in the MAP region of the composed context
    (§10.9), read back with `sys_load`. The head's own memory index is
    invisible state, and invisible state is stated where the model
    looks — a model must never burn calls re-discovering what it
@@ -761,7 +769,7 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    SKIPPED with a stated notice (§10.5) — a size condition with a
    lawful degrade, never a structural fault: the head keeps its passes
    to repair its own declaration.
-3. Tools and the STORE region order by canonical key byte order; the
+3. Tools and the MAP region order by canonical key byte order; the
    prompt orders by its declaration alone. No Map iteration, filesystem
    order or adapter changes the composed ModelContext.
 4. `window/after` names a block on the first-parent path and
@@ -923,7 +931,7 @@ are not one shared execution abstraction.
    prompt entries first (blob text by its decoded chars, a literal by
    the same measure that cuts the window), then user tool
    declarations (an over-window descriptor is omitted from projection
-   while dispatch keeps the route, §14.4), then the store listing
+   while dispatch keeps the route, §14.4), then the map listing
    (priced line by line in canonical order, a dry pool eliding the
    TAIL with a stated count — never a silently shorter index), then
    the §10.3 live materializations. A unit that does not fit stays
@@ -983,7 +991,7 @@ are not one shared execution abstraction.
    (§9/§13.3 — THE LIST IS THE LAW; a fixed alphabetical order once
    buried a spawned head's standing prompt
    under fifteen thousand inherited characters and the head answered
-   as the manual), then the STORE region — every standing free key
+   as the manual), then the MAP region — every standing free key
    with its preview, canonical order: the head's own memory index is
    invisible state, and invisible state is stated where the model
    looks (§9.1) — then the PROCESSES region — the head's own LIVE
@@ -1003,7 +1011,7 @@ are not one shared execution abstraction.
    derived from the record at composition and never stored — the note IS the link (§6.7), so
    a cleared note unlinks and a closed head leaves the region by
    construction, exactly as its closure delivers; a live caller
-   hand-kept a store ledger of the four research lines it had
+   hand-kept a ledger of the four research lines it had
    launched, bookkeeping the machine already held, and a ledger that
    survives compaction while its heads close is a standing lie the
    derived region cannot tell (a callee's law note names no caller,
@@ -1345,7 +1353,7 @@ D1. Read doors — §10.6 byte egress and the observation channel:
    manifest as ONE ORIGIN — `/tree/<manifest>/<path>` resolves through
    the one tree reader, html riding the same prelude, other files
    verbatim-immutable, so a page's relative references hold together
-   without a server; `GET /store` serves one Head's folded StoreView —
+   without a server; `GET /map` serves one Head's folded MapView —
    identities in canonical key order, the machine's one fold (§8.4),
    so no client ever re-folds the chain and two folds can never
    disagree; `GET /standing` answers one block's standing roles across
@@ -2068,7 +2076,7 @@ tool_call, tool_result, custom block     -> not directly executable
    loader format; Core contains no language, binary-format or media
    runners, and the adapter faults honestly on bytes it cannot execute.
 3. `sys_run` branch setup: a new Head branches at the creation site and
-   inherits the StoreView through the first-parent chain — AS IT
+   inherits the MapView through the first-parent chain — AS IT
    STANDS AT DISPATCH: the branch bases on the call block, and a
    barrier earlier in the same output has its result only on the
    caller's continuation, invisible to the child's fold, so the
@@ -2489,7 +2497,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    is ever needed.
 3. `sys_load` returns exactly one pinned `block` part, preserving the ID
    and never copying the payload. It accepts no HeadName, walks no
-   trajectory, applies no Window, StoreView or process-stream policy.
+   trajectory, applies no Window, MapView or process-stream policy.
    It reads records; `sys_stdin` writes one pipe — operations in
    different domains, not a read/write pair over shared memory.
 4. `sys_store` and `sys_load`: §8 owns their transition semantics.
@@ -2621,7 +2629,7 @@ HeadState — not one block, not a Head's lifetime; a callee Head's Steps
 are its own.
 
 1. Sequence: capture snapshot, tip, epoch and queue prefix → prepare
-   delivery blocks uncommitted → fold the StoreView from the captured tip →
+   delivery blocks uncommitted → fold the MapView from the captured tip →
    project the prompt, tools, config and Window including prepared inputs →
    compose neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving
@@ -2686,7 +2694,7 @@ machine reserves both of those words — no Agent entity exists, and
 Computer names the execution peripheral, §11.)
 
 ```text
-context build   blocks + selected bytes + StoreView -> ModelContext
+context build   blocks + selected bytes + MapView -> ModelContext
 output decode   ModelEvent stream -> optional assistant block + calls
 action project  pinned block -> Model entry, program bytes or fault
 result render   tool_result fields -> provider-facing result
@@ -2714,7 +2722,7 @@ result render   tool_result fields -> provider-facing result
 4. Within one codec version a ToolName denotes one stable contract; an
    incompatible change requires a new name or version; recomposition may
    remove authority but never reinterprets a stored call. User-tool
-   contracts reconstruct from trajectory store entries and the call's pins.
+   contracts reconstruct from map entries and the call's pins.
 5. Core owns the `sys_store` and `sys_load` contracts — the storage-native
    transitions it must validate and fold without importing MMI —
    including their canonical ToolNames. Machine owns every other
@@ -3067,7 +3075,7 @@ views — cacheable, never edited.
 | Blob bytes and length | BlobStore |
 | Blob media type | the immutable `blob` descriptor block |
 | Head tip, epoch, status, queue | HeadState in RecordStore |
-| StoreView | first-parent fold of validated `sys_store` results |
+| MapView | first-parent fold of validated `sys_store` results |
 | Call outcome | first contract-valid terminal result on the path |
 | Tool declaration and implementation | the `tools/*` store entry |
 | Admission pins | immutable `ToolCall.targets` |
@@ -3136,7 +3144,7 @@ the entry point, its frontmatter (`name`, `description`) content
 convention taught by the seed's skills manual — nothing below that
 manual knows the format: not the machine, not the seed bake (which
 carries the LAYOUT only, §19.5). Progressive disclosure is composed
-projection as it already stands: the §10.9 STORE listing states every
+projection as it already stands: the §10.9 MAP listing states every
 `skills/*` key with its preview (the tree's clipped file map); the
 body via `sys_load` on activation, `SKILL.md` first; referenced files
 on request; a script materialized to the workspace runs by `sys_spawn` or

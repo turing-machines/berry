@@ -40,7 +40,7 @@ when you are the backend.
 - An existing block: its `sha256:…` id in `input` — a digest delivers
   the block itself.
 - A corpus: store it under keys BEFORE spawning — the child inherits
-  your store at the branch point, and its STORE region lists every key
+  your map at the branch point, and its MAP region lists every key
   with its preview. Storing IS handing.
 - Mid-life: `sys_send` — one block per send, literal or link.
 - Results back: the graph is shared — any block id the child's last
@@ -102,7 +102,7 @@ hold.
 
 ## Equip per head
 
-The child inherits your store whole — but its standing PROMPT starts
+The child inherits your map whole — but its standing PROMPT starts
 bare: its standing prompt only. Declare what else it carries, in
 order, with the run's `context` (`["prompts/machine"]`): a worker on
 the workspace needs the machine manual, a narrow line needs nothing. To

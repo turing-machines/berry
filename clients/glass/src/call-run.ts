@@ -1,6 +1,6 @@
-import { isObject, type StoreEntryView } from "../../../server/wire.ts"
+import { isObject, type MapEntryView } from "../../../server/wire.ts"
 
-/** The call's run spec: one ordinary Store slot holding a stored
+/** The call's run spec: one ordinary map name holding a stored
  * `POST /run` body — the door's own RunInput vocabulary (§19.5), not a
  * glass format. A run MODULE is a folder convention: the spec stands
  * at `run/<name>/spec`, its content (the standing prompt the spec's
@@ -28,7 +28,7 @@ export type CallRun = Readonly<{
   store?: readonly Readonly<{ key: string; value: boolean | readonly string[] }>[]
 }>
 
-export const callRunOf = (entries: readonly StoreEntryView[]): CallRun | undefined => {
+export const callRunOf = (entries: readonly MapEntryView[]): CallRun | undefined => {
   const stored = entries.find((entry) => entry.key === CALL_RUN_KEY)?.value
   if (!isObject(stored) || typeof stored["input"] !== "string") return undefined
   const wait = stored["wait"]

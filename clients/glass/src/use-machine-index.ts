@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { BerryApi, type HeadEntry, type StoreEntryView } from "../../packages/protocol/api"
+import { BerryApi, type HeadEntry, type MapEntryView } from "../../packages/protocol/api"
 import { subscribeNotices } from "./notices"
 import { liveProcessIdsOf, liveViewsOf, streamOf, surfacesOf, type LiveViewEntry, type StreamEntry, type SurfaceName } from "./panes"
 
@@ -9,7 +9,7 @@ import { liveProcessIdsOf, liveViewsOf, streamOf, surfacesOf, type LiveViewEntry
  * holds and every `surface/*` name any head's fold presents, plus the
  * live busy set. One reading for the whole shell: the index rides the
  * one notice hub (a settled head re-reads /heads and the settled
- * head's /store; a state notice moves the busy set). There is no
+ * head's /map; a state notice moves the busy set). There is no
  * polling road — the wire is WebSocket, every platform has it, and a
  * torn wire re-reads on reconnect. The machine stays the SSOT — this
  * hook holds no derived truth a door does not serve.
@@ -31,10 +31,10 @@ export type MachineIndex = Readonly<{
   /** docs/LIVE.md: the composition's admitted streaming model — the
    * fact the shell's deterministic dial selects; undefined when none. */
   liveModel: Readonly<{ provider: string; model: string; language?: string }> | undefined
-  /** §8.4: each head's folded store, the door's own canonical order —
-   * the navigator's STORE region lists the center head's entries, so a
+  /** §8.4: each head's folded map, the door's own canonical order —
+   * the navigator's MAP region lists the center head's entries, so a
    * standing thing is one tap from its inspector (and its export). */
-  stores: ReadonlyMap<string, readonly StoreEntryView[]>
+  maps: ReadonlyMap<string, readonly MapEntryView[]>
   busyHeads: ReadonlySet<string>
   /** §5.13: the record line /heads names — the identity the shell
    * scopes its glass-local memory to; undefined until the door answers. */
@@ -49,7 +49,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   const api = useMemo(() => new BerryApi(serverUrl), [serverUrl])
   const [heads, setHeads] = useState<readonly HeadEntry[]>()
   const [surfaces, setSurfaces] = useState<readonly SurfaceName[]>([])
-  const [stores, setStores] = useState<ReadonlyMap<string, readonly StoreEntryView[]>>(new Map())
+  const [maps, setMaps] = useState<ReadonlyMap<string, readonly MapEntryView[]>>(new Map())
   const [views, setViews] = useState<readonly LiveViewEntry[]>([])
   const [streams, setStreams] = useState<readonly StreamEntry[]>([])
   const [liveProcesses, setLiveProcesses] = useState<ReadonlySet<string>>(new Set())
@@ -60,7 +60,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
 
   useEffect(() => {
     let active = true
-    let currentStores = new Map<string, readonly StoreEntryView[]>()
+    let currentMaps = new Map<string, readonly MapEntryView[]>()
     let currentViews = new Map<string, readonly LiveViewEntry[]>()
     let currentStreams = new Map<string, readonly StreamEntry[]>()
     let currentLive = new Map<string, readonly string[]>()
@@ -70,7 +70,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
 
     // Settlement usually changes one head. Re-read its fold plus /heads
     // (which discovers a newly spawned head), instead of re-reading every
-    // head's store after every pass. Bursts coalesce behind one sweep.
+    // head's map after every pass. Bursts coalesce behind one sweep.
     const pump = async (): Promise<void> => {
       if (running) return
       running = true
@@ -84,11 +84,11 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
           const names = new Set(page.heads.map((entry) => entry.name))
           const targets = page.heads
             .map((entry) => entry.name)
-            .filter((name) => all || dirty.has(name) || !currentStores.has(name))
+            .filter((name) => all || dirty.has(name) || !currentMaps.has(name))
           const folds = await Promise.all(
-            targets.map(async (name): Promise<readonly [string, readonly StoreEntryView[], readonly LiveViewEntry[], readonly StreamEntry[], readonly string[]]> => {
+            targets.map(async (name): Promise<readonly [string, readonly MapEntryView[], readonly LiveViewEntry[], readonly StreamEntry[], readonly string[]]> => {
               try {
-                const [store, processes] = await Promise.all([api.store(name), api.processes(name)])
+                const [store, processes] = await Promise.all([api.map(name), api.processes(name)])
                 return [name, store.entries, liveViewsOf(name, page.line, processes), streamOf(name, page.line, processes), liveProcessIdsOf(processes)]
               } catch {
                 return [name, [], [], [], []] // a closed head's doors may refuse; the head row stands
@@ -96,7 +96,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
             }),
           )
           if (!active) return
-          const next = new Map([...currentStores].filter(([name]) => names.has(name)))
+          const next = new Map([...currentMaps].filter(([name]) => names.has(name)))
           const nextViews = new Map([...currentViews].filter(([name]) => names.has(name)))
           const nextStreams = new Map([...currentStreams].filter(([name]) => names.has(name)))
           const nextLive = new Map([...currentLive].filter(([name]) => names.has(name)))
@@ -106,13 +106,13 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
             nextStreams.set(name, streamed)
             nextLive.set(name, ids)
           }
-          currentStores = next
+          currentMaps = next
           currentViews = nextViews
           currentStreams = nextStreams
           currentLive = nextLive
           setHeads(page.heads)
           setSurfaces(page.heads.flatMap((entry) => surfacesOf(entry.name, next.get(entry.name) ?? [])))
-          setStores(new Map(next))
+          setMaps(new Map(next))
           setViews([...nextViews.values()].flat())
           setStreams([...nextStreams.values()].flat())
           setLiveProcesses(new Set([...nextLive.values()].flat()))
@@ -171,5 +171,5 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   }, [api, serverUrl])
 
   const refresh = useCallback(() => requestRefresh.current(), [])
-  return { heads, surfaces, views, streams, liveModel, liveProcesses, stores, busyHeads, line, refresh }
+  return { heads, surfaces, views, streams, liveModel, liveProcesses, maps, busyHeads, line, refresh }
 }

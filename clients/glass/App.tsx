@@ -122,11 +122,11 @@ export default function App() {
   const api = useMemo(() => new BerryApi(serverUrl), [])
   const [dialing, setDialing] = useState(false)
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
-  // The seed's call spec `run/call` is ordinary trajectory-local Store
+  // The seed's call spec `run/call` is ordinary trajectory-local map
   // content — a stored POST /run body. Machine/MMI know neither the key
   // nor the shape. Omitting it from the seed removes the affordance.
   const center = ui.center
-  const callRun = useMemo(() => callRunOf(index.stores.get(center) ?? []), [index.stores, center])
+  const callRun = useMemo(() => callRunOf(index.maps.get(center) ?? []), [index.maps, center])
   // The line's HOME: the head the call was dialed from. When the line
   // ends — the user's own hang-up or the machine's — a center showing
   // the dead line returns home (a killed head's feed once stood in the
@@ -399,7 +399,7 @@ export default function App() {
     <Navigator
       heads={index.heads}
       surfaces={index.surfaces}
-      stores={index.stores}
+      maps={index.maps}
       busyHeads={index.busyHeads}
       center={ui.center}
       view={ui.view}

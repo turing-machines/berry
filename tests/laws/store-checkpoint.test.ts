@@ -7,12 +7,12 @@ import { isFault } from "../../core/fault.ts"
 import type { Block as BlockType } from "../../core/block.ts"
 import { Block, GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { headNameFrom, storeKeyFrom } from "../../core/names.ts"
+import { headNameFrom, mapKeyFrom } from "../../core/names.ts"
 import type { BlockReader } from "../../core/store.ts"
-import { CHECKPOINT_OP, foldStoreEntry, foldStoreView, refoldStoreView, STORE_CHECKPOINT_KEY } from "../../core/store.ts"
+import { CHECKPOINT_OP, foldMapEntry, foldMap, refoldMap, MAP_CHECKPOINT_KEY } from "../../core/store.ts"
 import { foldWindow } from "../../core/window.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { machineStorePair, runSetup, storeCheckpointBlocks } from "../../machine/systools.ts"
+import { machineStorePair, runSetup, mapCheckpointBlocks } from "../../machine/systools.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { bakeBundle } from "../../composition/bake.ts"
@@ -57,7 +57,7 @@ test("§8.4 the fold terminates at the checkpoint: a reader blind to everything 
   const a = line.content("alpha")
   const b = line.content("beta")
   beneath.push(a, b, ...line.put("notes/a", a), ...line.put("notes/b", b))
-  const laid = storeCheckpointBlocks(line.read, line.tip())
+  const laid = mapCheckpointBlocks(line.read, line.tip())
   line.keep(...laid.blocks)
   line.advance(laid.tip)
   const c = line.content("gamma")
@@ -66,28 +66,28 @@ test("§8.4 the fold terminates at the checkpoint: a reader blind to everything 
   // the truncated reader: everything the checkpoint summarizes is gone
   const missing = new Set(beneath.map((one) => one.id as string))
   const truncated: BlockReader = (id) => (missing.has(id as string) ? undefined : line.read(id))
-  const view = foldStoreView(truncated, line.tip())
-  assert.equal(view.get(storeKeyFrom("notes/b"))?.block, b.id, "the checkpoint's map answers for the missing past")
-  assert.equal(view.get(storeKeyFrom("notes/c"))?.block, c.id)
-  assert.equal(view.get(storeKeyFrom("notes/a")), undefined, "a later clear shadows the checkpointed entry")
-  assert.equal(view.get(STORE_CHECKPOINT_KEY), undefined, "the cache never enters the view")
+  const view = foldMap(truncated, line.tip())
+  assert.equal(view.get(mapKeyFrom("notes/b"))?.block, b.id, "the checkpoint's map answers for the missing past")
+  assert.equal(view.get(mapKeyFrom("notes/c"))?.block, c.id)
+  assert.equal(view.get(mapKeyFrom("notes/a")), undefined, "a later clear shadows the checkpointed entry")
+  assert.equal(view.get(MAP_CHECKPOINT_KEY), undefined, "the cache never enters the view")
   assert.throws(
-    () => refoldStoreView(truncated, line.tip()),
+    () => refoldMap(truncated, line.tip()),
     (e: unknown) => isFault(e) && e.fault.code === GRAPH_PARENT_UNKNOWN,
     "the verifier honors no cache — it walks the whole chain or faults",
   )
   // the law's witness: over the full chain, fold and refold agree exactly
-  assert.deepEqual(new Map(foldStoreView(line.read, line.tip())), new Map(refoldStoreView(line.read, line.tip())))
+  assert.deepEqual(new Map(foldMap(line.read, line.tip())), new Map(refoldMap(line.read, line.tip())))
   // the single-key fold answers from the same map through the same terminal
-  assert.equal(foldStoreEntry(truncated, line.tip(), storeKeyFrom("notes/b"))?.block, b.id)
-  assert.equal(foldStoreEntry(truncated, line.tip(), STORE_CHECKPOINT_KEY), undefined)
+  assert.equal(foldMapEntry(truncated, line.tip(), mapKeyFrom("notes/b"))?.block, b.id)
+  assert.equal(foldMapEntry(truncated, line.tip(), MAP_CHECKPOINT_KEY), undefined)
 })
 
 test("§8.4 the checkpoint is deterministic: one view, one content id — two mints at one tip are byte-identical", () => {
   const line = rig("deterministic")
   line.put("notes/x", line.content("x"))
-  const first = storeCheckpointBlocks(line.read, line.tip())
-  const second = storeCheckpointBlocks(line.read, line.tip())
+  const first = mapCheckpointBlocks(line.read, line.tip())
+  const second = mapCheckpointBlocks(line.read, line.tip())
   assert.equal(first.blocks[0]?.id, second.blocks[0]?.id, "the content block's id is a pure function of the view")
 })
 
@@ -106,22 +106,22 @@ test("§8.4 charity is total: an unreadable checkpoint is inert — the walk pas
   const pair = machineStorePair(
     line.tip(),
     CHECKPOINT_OP,
-    { key: STORE_CHECKPOINT_KEY as string, value: garbage.id as string },
+    { key: MAP_CHECKPOINT_KEY as string, value: garbage.id as string },
     { block: garbage.id },
-    { key: STORE_CHECKPOINT_KEY as string, block: garbage.id },
+    { key: MAP_CHECKPOINT_KEY as string, block: garbage.id },
   )
   line.keep(pair.call, pair.result)
   line.advance(pair.tip)
-  const view = foldStoreView(line.read, line.tip())
-  assert.equal(view.get(storeKeyFrom("notes/kept"))?.block, a.id, "the walk continued past the unreadable cache")
-  assert.deepEqual(new Map(view), new Map(refoldStoreView(line.read, line.tip())))
+  const view = foldMap(line.read, line.tip())
+  assert.equal(view.get(mapKeyFrom("notes/kept"))?.block, a.id, "the walk continued past the unreadable cache")
+  assert.deepEqual(new Map(view), new Map(refoldMap(line.read, line.tip())))
 })
 
 test("§8.4/§9.4 a checkpoint pair never projects: the window shows the conversation, never the fold's cache", () => {
   const line = rig("window")
   const a = line.content("visible")
   const visiblePair = line.put("notes/visible", a)
-  const laid = storeCheckpointBlocks(line.read, line.tip())
+  const laid = mapCheckpointBlocks(line.read, line.tip())
   line.keep(...laid.blocks)
   line.advance(laid.tip)
   const shown = foldWindow(line.read, line.tip(), undefined, undefined).blocks
@@ -147,13 +147,13 @@ test("§8.4/§13.3 a run-born head is born checkpointed: its cold fold never wal
   // a reader holding ONLY the setup answers the child's whole store
   const local = new Map(setup.blocks.map((one) => [one.id as string, one]))
   const bare: BlockReader = (id) => local.get(id as string)
-  const view = foldStoreView(bare, setup.tip)
-  assert.ok(view.get(storeKeyFrom("context")) !== undefined, "the birth statement stands")
-  assert.ok(view.get(storeKeyFrom("head")) !== undefined, "the head note stands")
-  assert.equal(view.get(storeKeyFrom("notes/task"))?.block, inherited.id, "the inherited entry answers from the birth checkpoint")
-  assert.equal(view.get(STORE_CHECKPOINT_KEY), undefined)
+  const view = foldMap(bare, setup.tip)
+  assert.ok(view.get(mapKeyFrom("context")) !== undefined, "the birth statement stands")
+  assert.ok(view.get(mapKeyFrom("head")) !== undefined, "the head note stands")
+  assert.equal(view.get(mapKeyFrom("notes/task"))?.block, inherited.id, "the inherited entry answers from the birth checkpoint")
+  assert.equal(view.get(MAP_CHECKPOINT_KEY), undefined)
   // and over the full graph, fold and refold agree exactly
-  assert.deepEqual(new Map(foldStoreView(line.read, setup.tip)), new Map(refoldStoreView(line.read, setup.tip)))
+  assert.deepEqual(new Map(foldMap(line.read, setup.tip)), new Map(refoldMap(line.read, setup.tip)))
 })
 
 test("§8.4/§19.1 the seed is born checkpointed: the booted root's fold equals its refold and carries no cache key", async () => {
@@ -170,12 +170,12 @@ test("§8.4/§19.1 the seed is born checkpointed: the booted root's fold equals 
     const state = at.head(headNameFrom("main"))
     assert.ok(state !== undefined)
     const read: BlockReader = (id) => at.block(id)
-    const fold = foldStoreView(read, state.tip)
-    assert.deepEqual(new Map(fold), new Map(refoldStoreView(read, state.tip)))
-    assert.equal(fold.get(STORE_CHECKPOINT_KEY), undefined, "the cache never enters the view")
-    assert.ok(fold.get(storeKeyFrom("window/after")) !== undefined, "the boundary still closes genesis past the checkpoint")
+    const fold = foldMap(read, state.tip)
+    assert.deepEqual(new Map(fold), new Map(refoldMap(read, state.tip)))
+    assert.equal(fold.get(MAP_CHECKPOINT_KEY), undefined, "the cache never enters the view")
+    assert.ok(fold.get(mapKeyFrom("window/after")) !== undefined, "the boundary still closes genesis past the checkpoint")
     // the checkpoint pair sits BENEATH the boundary — born invisible
-    const boundary = fold.get(storeKeyFrom("window/after"))
+    const boundary = fold.get(mapKeyFrom("window/after"))
     assert.ok(boundary !== undefined)
     const window = foldWindow(read, state.tip, { block: boundary.block, establishedBy: boundary.result }, undefined).blocks
     assert.deepEqual(window, [], "genesis plumbing, checkpoint included, never enters the window")

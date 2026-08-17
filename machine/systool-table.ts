@@ -7,7 +7,7 @@ import type { Block } from "../core/block.ts"
 import type { SystoolContract } from "../core/contracts.ts"
 import { SYS_LOAD_CONTRACT, SYS_STORE_CONTRACT, VALUE_DESCRIPTION } from "../core/contracts.ts"
 import type { ProjectedTool, ToolEntry, ToolProjection } from "../core/contracts.ts"
-import type { StoreEntry, StoreView } from "../core/store.ts"
+import type { MapEntry, MapView } from "../core/store.ts"
 import { classifyKey, decodeToolDescriptor, inCanonicalKeyOrder, readStoredJson, TABLE_HELD_KEY } from "../core/store.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 
@@ -234,7 +234,7 @@ export class SystoolTable {
    * canonical key byte order (§9.3). `read` supplies the entries'
    * blocks — the store speaks identities, projection reads content.
    */
-  project(view: StoreView, read: (id: BlockId) => Block | undefined): ToolProjection {
+  project(view: MapView, read: (id: BlockId) => Block | undefined): ToolProjection {
     const notices: Fault[] = []
     const hidden = new Set<ToolName>()
     const users: ProjectedTool[] = []
@@ -283,7 +283,7 @@ export class SystoolTable {
     return { tools, notices }
   }
 
-  private projectUser(tool: ToolName, entry: StoreEntry, block: Block | undefined, inline: JsonValue | undefined, notices: Fault[]): ToolEntry | undefined {
+  private projectUser(tool: ToolName, entry: MapEntry, block: Block | undefined, inline: JsonValue | undefined, notices: Fault[]): ToolEntry | undefined {
     if (typeof inline === "boolean") {
       // §14.3: `false` is the dial — a deliberately hidden declaration
       // vanishes SILENTLY (an attenuated head once read one ungranted
@@ -330,7 +330,7 @@ const TOOL_ENTRY_MEND =
  * never receive a schema the machine cannot vouch for.
  */
 const projectSchema = (
-  key: StoreEntry["key"],
+  key: MapEntry["key"],
   descriptor: Readonly<{ [k: string]: JsonValue }>,
   block: BlockId,
   notices: Fault[],

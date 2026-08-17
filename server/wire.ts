@@ -141,12 +141,12 @@ export type ModelsPage = Readonly<{ models: readonly ModelEntryView[] }>
 export type ModelSelectInput = Readonly<{ head: string; config: JsonValue | null }>
 export type ModelSelectAnswer = Readonly<{ head: string; model: Readonly<{ provider: string; model: string }> | null }>
 
-/** GET /store — the head's folded StoreView (§8.4), canonical key order.
+/** GET /map — the head's folded MapView (§8.4), canonical key order.
  * `value` is present only when the named block has the core's one inline
  * stored-value reading; a client consumes image/application settings
  * without inventing a second block decoder. */
-export type StoreEntryView = Readonly<{ key: string; block: string; value?: JsonValue }>
-export type StorePage = Readonly<{ head: string; entries: readonly StoreEntryView[] }>
+export type MapEntryView = Readonly<{ key: string; block: string; value?: JsonValue }>
+export type MapPage = Readonly<{ head: string; entries: readonly MapEntryView[] }>
 
 /** GET /standing?block= — the block's standing roles across heads
  * (§8.4): every store entry that NAMES it, and every standing tool

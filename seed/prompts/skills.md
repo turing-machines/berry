@@ -9,7 +9,7 @@ opening with a frontmatter fence that names `name` (the key suffix)
 and `description` (one sentence: what this is and when to load it);
 resources ride beside it.
 
-Your STORE listing names every skill you hold. Before work that
+Your MAP listing names every skill you hold. Before work that
 might match a listed `skills/<name>`, load it: `sys_load` answers
 the tree's file listing — read `SKILL.md` first; its description
 says in one sentence whether this is the moment. Then load the files

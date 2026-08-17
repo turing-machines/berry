@@ -146,7 +146,7 @@ test("§10.5 the pool is one across lanes: what an earlier unit drew, a later un
 
 test("§10.5 standing text draws the pool first, and an over-window prompt entry is SKIPPED with a notice — never a composition fault", async () => {
   const { projectContext } = await import("../../mmi/context.ts")
-  const { storeKeyFrom } = await import("../../core/names.ts")
+  const { mapKeyFrom } = await import("../../core/names.ts")
   const blobs = new MemoryBlobs()
   const huge = "standing megabytes ".repeat(300_000) // ~5.7 MB declared in the prompt
   const small = "a short standing rule that fits"
@@ -167,7 +167,7 @@ test("§10.5 standing text draws the pool first, and an over-window prompt entry
     }),
   )
   const resultId = msg({ role: "assistant", parts: [{ kind: "text", text: "anchor" }] }).id
-  const view = new Map([[storeKeyFrom("context"), { key: storeKeyFrom("context"), block: declaration.id, result: resultId }]])
+  const view = new Map([[mapKeyFrom("context"), { key: mapKeyFrom("context"), block: declaration.id, result: resultId }]])
   const textPool = makeTextPool(10_000)
   // ONE walk prices and projects: the over-window entry is SKIPPED with
   // its stated notice — the head keeps its passes to repair its own

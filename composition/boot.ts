@@ -4,18 +4,18 @@ import type { BlockId, Bytes } from "../core/codec.ts"
 import { fault } from "../core/fault.ts"
 import type { Block } from "../core/block.ts"
 import { MACHINE_KIND } from "../core/block.ts"
-import type { StoreKey } from "../core/names.ts"
-import { ROOT_HEAD, storeKeyFrom } from "../core/names.ts"
+import type { MapKey } from "../core/names.ts"
+import { ROOT_HEAD, mapKeyFrom } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
-import type { BlockReader, StoreEntry, StoreRecord, StoreView } from "../core/store.ts"
-import { CONTEXT_KEY, foldStoreView, readSettledStore, readStoredJson, WINDOW_AFTER_KEY } from "../core/store.ts"
+import type { BlockReader, MapEntry, StoreRecord, MapView } from "../core/store.ts"
+import { CONTEXT_KEY, foldMap, readSettledStore, readStoredJson, WINDOW_AFTER_KEY } from "../core/store.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { closureOf } from "../core/graph.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import { Head } from "../machine/head.ts"
-import { contextDeclaration, machineStorePair, storeCheckpointBlocks } from "../machine/systools.ts"
+import { contextDeclaration, machineStorePair, mapCheckpointBlocks } from "../machine/systools.ts"
 import { readValueOperand } from "../machine/admission.ts"
 import { StepView } from "../machine/step-view.ts"
 import { SEED_BOUNDARY_OP, SEED_ENTRY_OP } from "./bake.ts"
@@ -23,7 +23,7 @@ import { SEED_BOUNDARY_OP, SEED_ENTRY_OP } from "./bake.ts"
 /** §19.1: BOOT IS A RUN — the reset vector is the root head's own run
  * spec, the SAME RunInput vocabulary every head is assembled from,
  * addressed by the one reset name composition already owns. */
-const RESET_SPEC_KEY: StoreKey = storeKeyFrom(`run/${ROOT_HEAD}/spec`)
+const RESET_SPEC_KEY: MapKey = mapKeyFrom(`run/${ROOT_HEAD}/spec`)
 
 /** The bundle decoded once: the genesis tip and the wiring — the §8.4
  * fold over the bundle's own chain, `window/after` excluded (the
@@ -31,8 +31,8 @@ const RESET_SPEC_KEY: StoreKey = storeKeyFrom(`run/${ROOT_HEAD}/spec`)
 type SeedBundle = Readonly<{
   read: BlockReader
   tip: BlockId
-  fold: StoreView
-  entries: readonly (readonly [StoreKey, StoreEntry])[]
+  fold: MapView
+  entries: readonly (readonly [MapKey, MapEntry])[]
   blobs: readonly Readonly<{ bytes: Bytes }>[]
   blocks: readonly Block[]
 }>
@@ -46,7 +46,7 @@ const readSeedBundle = (bytes: Bytes): SeedBundle => {
   if (tips.length !== 1 || tip === undefined) {
     throw fault("seed_bundle_invalid", { expected: "one genesis tip", observed: tips.length })
   }
-  const fold = foldStoreView(read, tip)
+  const fold = foldMap(read, tip)
   const entries = [...fold.entries()]
     .filter(([key]) => key !== WINDOW_AFTER_KEY)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -59,7 +59,7 @@ const readSeedBundle = (bytes: Bytes): SeedBundle => {
 /** The taught call input of an entry's own pair, reused verbatim for
  * the fresh reconciliation pair — the bundle already speaks the §8.2
  * spelling, and a second spelling here would be a second door. */
-const inputOf = (read: BlockReader, key: StoreKey, entry: StoreEntry): JsonValue => {
+const inputOf = (read: BlockReader, key: MapKey, entry: MapEntry): JsonValue => {
   const result = read(entry.result)
   const message = result === undefined ? undefined : decodeMessage(result.payload)
   if (message !== undefined && message.role === "tool_result") {
@@ -120,7 +120,7 @@ const seedOwned = (call: Block | undefined): boolean =>
 const latestEntryFor = (
   reader: BlockReader,
   tip: BlockId,
-  key: StoreKey,
+  key: MapKey,
 ): Readonly<{ record: StoreRecord; seedOwned: boolean }> | undefined => {
   let cursor: BlockId | undefined = tip
   while (cursor !== undefined) {
@@ -177,7 +177,7 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
     // §8.4: the seed is born checkpointed — the machine lays the fold
     // beside genesis, so the root's cold walk ends here, not at the
     // first entry.
-    const checkpoint = storeCheckpointBlocks(bundle.read, context.tip, [...reset.minted, reset.declaration, context.call, context.result])
+    const checkpoint = mapCheckpointBlocks(bundle.read, context.tip, [...reset.minted, reset.declaration, context.call, context.result])
     // §19.2: genesis ends by establishing the boundary past the whole
     // setup — the same gesture every branch setup performs.
     const boundary = machineStorePair(
@@ -200,7 +200,7 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
   const blocks: Block[] = []
   const carried = new Set<string>()
   let tip = state.tip
-  const place = (key: StoreKey, block: BlockId, input: JsonValue, fresh: readonly Block[]): void => {
+  const place = (key: MapKey, block: BlockId, input: JsonValue, fresh: readonly Block[]): void => {
     const latest = latestEntryFor(reader, state.tip, key)
     if (latest !== undefined && !latest.seedOwned) return // relinquished (§19.4)
     if (latest !== undefined && latest.record.block === block) return // §5.3: unchanged is a hash equality
@@ -237,7 +237,7 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
   // face, never history.
   const seeded = new Set<string>(bundle.entries.map(([key]) => key as string))
   if (reset !== undefined) seeded.add(CONTEXT_KEY as string)
-  for (const [key] of foldStoreView(reader, state.tip)) {
+  for (const [key] of foldMap(reader, state.tip)) {
     if (seeded.has(key as string)) continue
     // §5.6's own words: `window/after` never enters — a position on a
     // trajectory is not wiring, and the boundary is never the seed's

@@ -39,7 +39,7 @@ export type ToolProjection = Readonly<{
 
 /**
  * Core owns the `sys_store` and `sys_load` contracts — the two ends of
- * the trajectory store it must validate and fold without importing MMI —
+ * the map it must validate and fold without importing MMI —
  * including their canonical ToolNames (§17.5, minted in store.ts beside
  * the fold). Machine owns every other contract. The schemas speak VERBAL
  * KEYS only (§8.1): a digest in `sys_load`'s key is a charitable
@@ -58,7 +58,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
   // §9.1: the class list DERIVES from the one classifier's constants —
   // a hand-restated list here once taught four classes while the
   // machine recognized five.
-  description: `Store a value under a key: literal content mints a block, a sha256:… id or a standing key name links an existing block. System keys configure (${SYSTEM_KEY_SPELLINGS.join(", ")}); any other key is yours. value: null clears the key.`,
+  description: `Store a value and bind a key to it in your map: literal content mints a block in the store, a sha256:… id or a standing key name links an existing block. System keys configure (${SYSTEM_KEY_SPELLINGS.join(", ")}); any other key is yours. value: null clears the binding.`,
   input: {
     type: "object",
     properties: {
@@ -74,7 +74,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
 
 export const SYS_LOAD_CONTRACT: SystoolContract = {
   name: SYS_LOAD,
-  description: "Load a key's exact content into the context. A sha256:… block id loads that block directly.",
+  description: "Load a key's exact content into the context, resolved through your map. A sha256:… block id loads that block from the store directly, past the map.",
   input: {
     type: "object",
     properties: {

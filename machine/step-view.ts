@@ -2,10 +2,10 @@ import { fault } from "../core/fault.ts"
 import type { FaultError } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
-import type { HeadName, StoreKey } from "../core/names.ts"
+import type { HeadName, MapKey } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
-import type { StoreEntry, StoreView } from "../core/store.ts"
+import type { MapEntry, MapView } from "../core/store.ts"
 import { previewOf } from "../mmi/result-render.ts"
 
 /** §8.3: the one code a set round may retry — a key can be stored by
@@ -67,7 +67,7 @@ export type HeadInView =
 
 /**
  * StepView (§8.2): the captured RecordSnapshot with the head's folded
- * StoreView, plus this Step's settled facts, earlier blocks of the
+ * MapView, plus this Step's settled facts, earlier blocks of the
  * current commit, and the narrow predictions defined by call admission
  * — a `sys_store` overlay and `sys_run` reserved
  * Heads. Predictions hold identities only and are replaced only by their
@@ -82,16 +82,16 @@ export type KeyPrediction = BlockId | null
 
 export class StepView {
   private readonly snapshot: RecordSnapshot
-  private readonly store: StoreView
+  private readonly store: MapView
   private readonly pending = new Map<string, Block>()
-  private readonly keyOverlay = new Map<StoreKey, KeyPrediction>()
+  private readonly keyOverlay = new Map<MapKey, KeyPrediction>()
   private readonly reservedHeads = new Set<HeadName>()
   /** §8.2/§14.7: which admission made each standing prediction — keyed by
    * the call's EMISSION INDEX, the machine's own positional identity,
    * because §8.3 set admission resolves before any call block mints and
    * a BlockId therefore cannot exist yet. Settlement maps an index back
    * to the minted block when it names a barrier. */
-  private readonly keyPredictor = new Map<StoreKey, number>()
+  private readonly keyPredictor = new Map<MapKey, number>()
   private readonly headPredictor = new Map<HeadName, number>()
   /** What each admission installed, for the exact undo when it ends
    * inert or re-admits (§8.3): overlay priors restore, predictor and
@@ -99,7 +99,7 @@ export class StepView {
   private readonly installed = new Map<
     number,
     (
-      | Readonly<{ kind: "key"; key: StoreKey; prior: KeyPrediction | undefined; priorBy: number | undefined }>
+      | Readonly<{ kind: "key"; key: MapKey; prior: KeyPrediction | undefined; priorBy: number | undefined }>
       | Readonly<{ kind: "head"; name: HeadName }>
     )[]
   >()
@@ -107,7 +107,7 @@ export class StepView {
   private at = 0
   private readonly consumed = new Set<number>()
 
-  constructor(snapshot: RecordSnapshot, store: StoreView = new Map()) {
+  constructor(snapshot: RecordSnapshot, store: MapView = new Map()) {
     this.snapshot = snapshot
     this.store = store
   }
@@ -124,7 +124,7 @@ export class StepView {
   /** §14.7: a valid `sys_store` extends the speculative overlay so other
    * same-output calls resolve; null predicts a clear. The prediction
    * attributes to the open admission's index at once. */
-  overlayKey(key: StoreKey, prediction: KeyPrediction): void {
+  overlayKey(key: MapKey, prediction: KeyPrediction): void {
     this.log({ kind: "key", key, prior: this.keyOverlay.get(key), priorBy: this.keyPredictor.get(key) })
     this.keyOverlay.set(key, prediction)
     this.keyPredictor.set(key, this.at)
@@ -196,9 +196,9 @@ export class StepView {
   }
 
   /** Resolve one key in this view (§8.1-2): the overlay first, the
-   * head's folded store beneath it. Both refusals carry the hint
+   * head's folded map beneath it. Both refusals carry the hint
    * (§17 Priors 3): a dangling key names the gesture that stores it. */
-  resolveKey(key: StoreKey): BlockId {
+  resolveKey(key: MapKey): BlockId {
     const overlaid = this.keyOverlay.get(key)
     if (overlaid !== undefined) {
       if (overlaid === null) {
@@ -211,7 +211,7 @@ export class StepView {
       if (by !== undefined) this.consumed.add(by) // §14.7: the resolution rode a prediction
       return overlaid
     }
-    const committed: StoreEntry | undefined = this.store.get(key)
+    const committed: MapEntry | undefined = this.store.get(key)
     if (committed === undefined) {
       // §17 Priors: the hint names the NEAREST lying road first — a live
       // model asked for a filename it had just written, and a hint that
@@ -220,7 +220,7 @@ export class StepView {
       throw fault(KEY_UNKNOWN, {
         key,
         hint:
-          `nothing is stored under "${key}" — the STORE region lists what stands. ` +
+          `nothing is stored under "${key}" — the MAP region lists what stands. ` +
           `Content a result already names loads by its block id (a write result's files entry: sys_load that "sha256:…" id); ` +
           `to make this key stand, sys_store(key: "${key}", value: the content, a sha256:… id, or a standing key) — same output is enough (§8.3)`,
       })

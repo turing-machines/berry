@@ -2,10 +2,10 @@ import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 
-import type { HeadEntry, StoreEntryView } from "../../packages/protocol/api"
+import type { HeadEntry, MapEntryView } from "../../packages/protocol/api"
 import type { LiveViewEntry, SurfaceName } from "./panes"
-import type { StoreTreeNode } from "./store-tree"
-import { storeTreeOf, treeHoldsBlock } from "./store-tree"
+import type { MapTreeNode } from "./map-tree"
+import { mapTreeOf, treeHoldsBlock } from "./map-tree"
 import { color, font } from "../../packages/ui/theme"
 
 /**
@@ -21,7 +21,7 @@ import { color, font } from "../../packages/ui/theme"
  */
 export const NAV_SECTION_HEADS = "heads"
 export const NAV_SECTION_SURFACES = "surfaces"
-export const NAV_SECTION_STORE = "store"
+export const NAV_SECTION_MAP = "map"
 export const NAV_SECTION_LIVE = "live"
 
 const Section = ({
@@ -82,7 +82,7 @@ const HeadRow = ({
   )
 }
 
-/** The STORE section's tree rows (store-tree.ts): a branching node
+/** The MAP section's tree rows (map-tree.ts): a branching node
  * (two or more children) folds; a single-child chain compresses into
  * one full-path row — nothing a fold would hide. Groups start folded
  * (which is the point of grouping); the eye's open set is the only
@@ -97,7 +97,7 @@ const StoreRows = ({
   besideIds,
   onOpenStoreBlock,
 }: {
-  nodes: readonly StoreTreeNode[]
+  nodes: readonly MapTreeNode[]
   depth: number
   opened: ReadonlySet<string>
   onToggle: (path: string) => void
@@ -176,7 +176,7 @@ const SurfaceRow = ({ surface, active, open, onOpen }: { surface: SurfaceName; a
 export const Navigator = ({
   heads,
   surfaces,
-  stores,
+  maps,
   busyHeads,
   center,
   view,
@@ -193,9 +193,9 @@ export const Navigator = ({
 }: {
   heads: readonly HeadEntry[] | undefined
   surfaces: readonly SurfaceName[]
-  /** §8.4: each head's folded store — the STORE section lists the
+  /** §8.4: each head's folded map — the MAP section lists the
    * center head's entries, canonical key order, the door's own fold. */
-  stores: ReadonlyMap<string, readonly StoreEntryView[]>
+  maps: ReadonlyMap<string, readonly MapEntryView[]>
   busyHeads: ReadonlySet<string>
   center: string
   /** What the center shows — a head's conversation or the record. */
@@ -291,17 +291,17 @@ export const Navigator = ({
         ))
       )}
     </Section>
-    {/* §8.4: the center head's standing store — key → named block, the
+    {/* §8.4: the center head's standing map — key → named block, the
         door's own fold. A row opens the block's inspector beside, where
         its standing roles, its closure gauge and its export live: the
         skill you would share stands HERE, under its key — never fish a
         body block out of the feed. */}
-    <Section title={NAV_SECTION_STORE} folded={folded.includes(NAV_SECTION_STORE)} onToggle={() => onToggleFolded(NAV_SECTION_STORE)}>
-      {(stores.get(center) ?? []).length === 0 ? (
+    <Section title={NAV_SECTION_MAP} folded={folded.includes(NAV_SECTION_MAP)} onToggle={() => onToggleFolded(NAV_SECTION_MAP)}>
+      {(maps.get(center) ?? []).length === 0 ? (
         <Text style={styles.hint}>Nothing standing yet</Text>
       ) : (
         <StoreRows
-          nodes={storeTreeOf(stores.get(center) ?? [])}
+          nodes={mapTreeOf(maps.get(center) ?? [])}
           depth={0}
           opened={openGroups}
           onToggle={toggleGroup}

@@ -41,7 +41,7 @@ const paneIcon = (pane: Pane): keyof typeof Ionicons.glyphMap =>
 
 /** §12.4: the record already holds every naming — History lists them
  * (window-deep, newest first); a tap opens that past face read-only
- * beside. The glass never re-stores a name, so a revert stays the
+ * beside. The glass never re-maps a name, so a revert stays the
  * model's act to perform. */
 const PastFaces = ({ api, head, name, onOpen }: { api: BerryApi; head: string; name: string; onOpen: (block: string) => void }) => {
   const [facts, setFacts] = useState<readonly FaceFact[]>()
@@ -310,7 +310,7 @@ export const AuxDock = ({
           // entries), and its
           // naming History a second toggle away (§12.4: the record
           // holds every presentation fact; a past face opens beside,
-          // read-only — the glass never re-stores).
+          // read-only — the glass never re-maps).
           const mode = modeOf(activeId)
           return (
             <View style={styles.fill}>

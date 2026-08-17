@@ -810,8 +810,8 @@ test("§12 the doors teaching states the true envelopes — machine.md's shapes 
       { door: "/heads", label: "/heads", next: "/record" },
       { door: "/record?head=main", label: "/record", next: "/activity" },
       { door: "/activity?head=main", label: "/activity", next: "/processes" },
-      { door: "/processes?head=main", label: "/processes", next: "/store" },
-      { door: "/store?head=main", label: "/store", next: "/graph" },
+      { door: "/processes?head=main", label: "/processes", next: "/map" },
+      { door: "/map?head=main", label: "/map", next: "/graph" },
       { door: "/graph", label: "/graph", next: "/events" },
     ] as const
     for (const { door, label, next } of taughtDoors) {
@@ -952,7 +952,7 @@ test("§10.6 GET /graph pages the whole record newest-first by the stable commit
   }
 })
 
-test("§8.4 GET /store serves the head's folded view and core-read inline values in canonical key order", async () => {
+test("§8.4 GET /map serves the head's folded view and core-read inline values in canonical key order", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const face = Block.create({
@@ -966,7 +966,7 @@ test("§8.4 GET /store serves the head's folded view and core-read inline values
   const machine = new Machine({ now: () => Date.now(), records, blobs, model: new OnceModel(), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS })
   const http = await startHttp({ records, blobs, machine, port: 0 })
   try {
-    const page = (await (await fetch(`http://127.0.0.1:${http.port}/store?head=main`)).json()) as JsonValue
+    const page = (await (await fetch(`http://127.0.0.1:${http.port}/map?head=main`)).json()) as JsonValue
     assert.ok(isJsonObject(page) && Array.isArray(page["entries"]))
     const entries = page["entries"] as readonly JsonValue[]
     const named = entries.find((entry) => isJsonObject(entry) && entry["key"] === "surface/main")

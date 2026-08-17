@@ -5,7 +5,7 @@ import type { BlobId, BlockId } from "../core/codec.ts"
 import { readBlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE, sendAwaitsReply, sendSenderOf } from "../core/block.ts"
-import { GRAPH_POINTER_PREFIX, isSystoolName, storeKeyFrom } from "../core/names.ts"
+import { GRAPH_POINTER_PREFIX, isSystoolName, mapKeyFrom } from "../core/names.ts"
 import type { BlockReader } from "../core/store.ts"
 import { classifyKey, decodeToolDescriptor } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
@@ -131,11 +131,11 @@ export const previewOf = (read: BlockReader, id: BlockId): JsonValue | undefined
   return { type: block.type }
 }
 
-/** A stored key that is no lawful StoreKey classifies as nothing —
+/** A stored key that is no lawful MapKey classifies as nothing —
  * the enrichment simply stays silent, never throws over an ack. */
 const classifyOrInert = (key: string): ReturnType<typeof classifyKey> | undefined => {
   try {
-    return classifyKey(storeKeyFrom(key))
+    return classifyKey(mapKeyFrom(key))
   } catch {
     return undefined
   }

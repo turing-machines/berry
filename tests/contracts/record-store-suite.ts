@@ -4,8 +4,8 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
-import { headNameFrom, processIdFor, storeKeyFrom, toolNameFrom } from "../../core/names.ts"
-import { foldStoreView } from "../../core/store.ts"
+import { headNameFrom, processIdFor, mapKeyFrom, toolNameFrom } from "../../core/names.ts"
+import { foldMap } from "../../core/store.ts"
 import type { HeadChange } from "../../core/store-model.ts"
 import { isFault } from "../../core/fault.ts"
 import type { RecordStore } from "../../ports/record-store.ts"
@@ -378,7 +378,7 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       const reopened = await rig.reopen()
       const at = await reopened.snapshot()
       assert.equal(at.block(result.id)?.id, result.id)
-      const entry = foldStoreView((id) => at.block(id), at.head(headNameFrom("main"))!.tip).get(storeKeyFrom("code/durable"))
+      const entry = foldMap((id) => at.block(id), at.head(headNameFrom("main"))!.tip).get(mapKeyFrom("code/durable"))
       assert.deepEqual(entry, { key: "code/durable", block: root.id, result: result.id })
       assert.equal(at.head(headNameFrom("main"))?.tip, result.id)
     }))
