@@ -4,20 +4,31 @@
 # the live row does not state. A curated id the live catalog no
 # longer lists is dropped from the picker — staleness dies at the
 # source; an unreachable live catalog serves these refs bare.
+#
+# Curation policy: mid-tier workhorses and frontier only — the models
+# production traffic actually routes to. Verified against the live
+# catalog AND the OpenRouter token-share rankings 2026-08-17 (top
+# slots by daily tokens; LMArena/Artificial Analysis for the frontier
+# band). Retired lines (gpt-4o, deepseek-r1, llama-3.x, gemini-2.5)
+# are deliberately absent.
 provider: openrouter
 
-# Oldest to newest — roughly ten well-known models across vendors,
-# verified against the live catalog 2026-08-17.
 curated:
-  - openai/gpt-4o
-  - meta-llama/llama-3.3-70b-instruct
-  - deepseek/deepseek-r1
-  - google/gemini-2.5-flash
-  - google/gemini-2.5-pro
-  - anthropic/claude-sonnet-4.5
-  - openai/gpt-5
-  - qwen/qwen3-235b-a22b
-  - moonshotai/kimi-k2
-  - x-ai/grok-4.6
+  # The baseline: this machine's default line.
   - minimax/minimax-m3
+  # Mid-tier workhorses — the volume band (daily-token leaders).
+  - deepseek/deepseek-v4-flash
+  - tencent/hy3
+  - openai/gpt-5.6-luna
+  - z-ai/glm-5.2
+  - xiaomi/mimo-v2.5
   - anthropic/claude-sonnet-5
+  - google/gemini-3.7-flash
+  # Frontier — the best generally routable models.
+  - deepseek/deepseek-v4-pro
+  - moonshotai/kimi-k3
+  - qwen/qwen3.8-max
+  - google/gemini-3.1-pro-preview
+  - x-ai/grok-4.6
+  - openai/gpt-5.6-sol
+  - anthropic/claude-opus-5

@@ -6,15 +6,15 @@
 # directory overrides by name.
 provider: openai
 
-# What a picker offers, oldest family to newest. Every curated id
+# What a picker offers: the current mid-tier and frontier lines only
+# (gpt-4o retired 2026-04; 4.1/o3 superseded). Every curated id
 # answers its card from the same sheet, so the catalog and the
 # per-ref answer can never disagree.
 curated:
-  - gpt-4o
-  - gpt-4.1
-  - o3
-  - gpt-5
-  - gpt-5-mini
+  - gpt-5.5
+  - gpt-5.6-luna
+  - gpt-5.6-terra
+  - gpt-5.6-sol
 
 families:
   # The audio families stand before the vision ones — first match wins.
