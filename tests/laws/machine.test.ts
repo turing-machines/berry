@@ -1059,6 +1059,31 @@ test("§10.6 the event model is TOTAL over the queue: send, a landed teaching an
   void model
 })
 
+test("§14.3 the run door's dials ride the ONE admission: an inherited hide never unhides, an inherited held table never widens, and narrowing stays lawful", async () => {
+  const { machine, sendUser } = await rig([
+    { events: [call(0, "sys_store", { key: "tools/sys_send", value: false }), end] },
+    { events: [call(0, "sys_store", { key: "table/held", value: ["sys_close"] }), end] },
+  ])
+  await sendUser("hide sys_send")
+  await machine.idle()
+  await sendUser("hold the narrow table")
+  await machine.idle()
+  // A hand-rolled shape check at the door once admitted exactly these:
+  // the widening and the unhide are the same amplification the model's
+  // own sys_store refuses (§14.3 — attenuation is monotone), read over
+  // the caller's fold at the branch point.
+  await assert.rejects(
+    machine.ingressRun(main, { context: ["w"], input: "x", store: [{ key: "table/held", value: ["sys_close", "sys_store"] }] }),
+    (error: unknown) => isFault(error) && error.fault.code === "tool_dial_monotone",
+  )
+  await assert.rejects(
+    machine.ingressRun(main, { context: ["w"], input: "x", store: [{ key: "tools/sys_send", value: true }] }),
+    (error: unknown) => isFault(error) && error.fault.code === "tool_dial_monotone",
+  )
+  const born = await machine.ingressRun(main, { context: ["w"], input: "x", store: [{ key: "table/held", value: ["sys_close"] }] })
+  assert.ok(born.head !== undefined, "narrowing the standing list stays lawful through the door")
+})
+
 test("§10.22 THE CLIENT SELECTS THE MODEL: the door writes model/config through the ONE store mechanism — the next pass rides the selection, the fence refuses an unmounted provider, and clear returns the default", async () => {
   const { machine, model, sendUser } = await rig(
     [{ events: [text("one"), end] }, { events: [text("two"), end] }, { events: [text("three"), end] }],

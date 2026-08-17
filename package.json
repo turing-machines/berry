@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "arch": "node scripts/arch-check.ts",
-    "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
+    "test": "node --test --test-reporter=spec --test-timeout=120000 \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run typecheck:glass && npm run typecheck:desktop && npm run arch && npm test",
     "audit:trajectory": "node scripts/trajectory-audit.ts",
     "bake": "node scripts/bake.ts",

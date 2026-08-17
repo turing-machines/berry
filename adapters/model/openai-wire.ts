@@ -1,8 +1,8 @@
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import { fault } from "../../core/fault.ts"
-import { approxTokens, wireCallId } from "./dialect.ts"
-import type { MediaPart, ModelConfig, ModelContext, ModelEvent, ModelUsage, ProjectedPart } from "../../ports/model.ts"
+import { approxTokens, checkCardTemperature, renderProse, wireCallId } from "./dialect.ts"
+import type { MediaPart, ModelCard, ModelConfig, ModelContext, ModelEvent, ModelUsage, ProjectedPart } from "../../ports/model.ts"
 import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
 
@@ -14,18 +14,6 @@ import type { Log } from "../../ports/log.ts"
  * provider quirk: a provider's own absorbers enter through the one
  * variance seam, the content channel's LeadTransform.
  */
-
-const renderParts = (parts: readonly ProjectedPart[]): string =>
-  parts
-    .flatMap((part) => {
-      if (part.kind === "media") return [] // media never degrade to prose — they ride as content parts or fault (§10.5)
-      if (part.kind === "text") return [part.text]
-      if (part.kind === "json") return [JSON.stringify(part.value)]
-      // §10.2: a raw block part can only mean projection never ran — the
-      // dialect refuses instead of leaking an id the provider cannot read.
-      throw fault("part_unprojected", { block: part.block, expected: "projected parts only (§10.2)" })
-    })
-    .join("\n")
 
 /** The chat-completions content part alphabet this dialect can carry. */
 export type WireContentPart =
@@ -62,7 +50,7 @@ const wireMediaPart = (part: MediaPart): WireContentPart => {
  * message becomes the content-part array the dialect defines. */
 const renderContent = (parts: readonly ProjectedPart[]): string | readonly WireContentPart[] => {
   const media = parts.filter((part): part is MediaPart => part.kind === "media")
-  const text = renderParts(parts)
+  const text = renderProse(parts)
   if (media.length === 0) return text
   return [...(text.length === 0 ? [] : [{ type: "text", text } as const]), ...media.map(wireMediaPart)]
 }
@@ -91,7 +79,7 @@ export type WireMessage = Readonly<{
  * never reaches the wire.
  */
 export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
-  const messages: WireMessage[] = [{ role: "system", content: renderParts(context.system) }]
+  const messages: WireMessage[] = [{ role: "system", content: renderProse(context.system) }]
   let pending: { content: string; calls: { id: string; name: string; args: string }[] } | undefined
 
   const flush = (): void => {
@@ -112,7 +100,7 @@ export const wireMessages = (context: ModelContext): readonly WireMessage[] => {
     if ("projected" in entry) {
       flush()
       if (entry.message.role === "assistant") {
-        pending = { content: renderParts(entry.projected), calls: [] }
+        pending = { content: renderProse(entry.projected), calls: [] }
       } else {
         messages.push({ role: entry.message.role, content: renderContent(entry.projected) })
       }
@@ -275,7 +263,9 @@ export async function* runChat(
   log: Log,
   fold: DeltaFold,
   wrap?: (events: AsyncIterable<ModelEvent>) => AsyncIterable<ModelEvent>,
+  card?: ModelCard,
 ): AsyncGenerator<ModelEvent> {
+  checkCardTemperature(config.params, card) // §10.22: the card's stated fact refuses the doomed request first
   const { body, messages, tools } = wireRequest(config, context)
   log.info("request", () => ({
     model: config.model.model,

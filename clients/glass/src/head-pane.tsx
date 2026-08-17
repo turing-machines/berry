@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Linking,
@@ -18,9 +18,8 @@ import { Composer } from "./composer"
 import { BubbleView, BubbleWithTrace, HeadChipView, ProgressLine, SceneBreak, StepsStack, TransientBubble } from "./rows"
 import { activityLabel, pulseOf } from "./pulse"
 import { CHIP_ICON, ObjectChip } from "./chip"
-import { Ionicons } from "@expo/vector-icons"
 import { AttachmentGallery, AttachmentViewer } from "./attachments"
-import { entriesOfViews, entryOfPresentation, type GalleryEntry } from "./entry"
+import { entriesOfViews, type GalleryEntry } from "./entry"
 import { color, layout } from "../../packages/ui/theme"
 
 /** The air between the last message and the floating composer. */
@@ -65,10 +64,10 @@ export const HeadPane = ({
   /** Quick Look's second gesture: pin the viewed entry as a standing
    * pane beside the conversation — where it opens is the shell's
    * decision, never this component's. */
-  onOpenBeside?: (head: string, entry: GalleryEntry) => void
+  onOpenBeside: (head: string, entry: GalleryEntry) => void
   /** §12.4: a presentation chip opens the NAME beside — the pane holds
    * the key and follows the fold, so it always shows the present face. */
-  onOpenName?: (head: string, key: string) => void
+  onOpenName: (head: string, key: string) => void
 }) => {
   const berry = useBerry(serverUrl, head)
   const scroll = useRef<ScrollView>(null)
@@ -87,8 +86,6 @@ export const HeadPane = ({
     followsTail.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80
   }, [])
 
-  const openViewer = useCallback((entries: readonly GalleryEntry[], index: number) => setViewer({ entries, index }), [])
-
   // Each content kind opens where it reads best: a text-bearing file
   // goes BESIDE the chat (the dock is the reading column), media keeps
   // Quick Look in the center. Without a shell road beside, everything
@@ -96,16 +93,19 @@ export const HeadPane = ({
   const openFromGallery = useCallback(
     (entries: readonly GalleryEntry[], index: number) => {
       const entry = entries[index]
-      if (entry !== undefined && onOpenBeside !== undefined) {
+      if (entry !== undefined) {
         // A live page is a standing surface — it belongs beside.
         if (entry.kind === "page") {
           onOpenBeside(head, entry)
           return
         }
         // A document reads best in the reading column: a text-bearing
-        // file, and a pdf — the substrate's own raster (§12.2) — go
-        // beside; imageless media keep Quick Look in the center.
-        if (entry.kind === "pdf" || (entry.kind === "file" && entry.mediaType !== undefined && readingOf(entry.name, entry.mediaType) !== undefined)) {
+        // entry, and a pdf — the substrate's own raster (§12.2) — go
+        // beside; imageless media keep Quick Look in the center. The
+        // reading rule stays UN-GATED by kind — the gated variant is
+        // the documented divergence class (attachments.tsx, THE ONE
+        // fallback chain).
+        if (entry.kind === "pdf" || ("mediaType" in entry && entry.mediaType !== undefined && readingOf(entry.name, entry.mediaType) !== undefined)) {
           onOpenBeside(head, entry)
           return
         }
@@ -149,7 +149,10 @@ export const HeadPane = ({
   // housekeeping out of it), so its bare length is the debt.
   const queued = berry.page?.queue.length ?? 0
   const { pill, spins } = pulseOf({ online: berry.online, closed: berry.closed, activity: berry.activity, queued })
-  const showProgress = spins
+  // §10.7: the stalled label needs its renderer — a rested head under a
+  // governing fault must SAY so (`stalled` pins the pill, but a pill
+  // with no line once buried the whole stall story the register held).
+  const showProgress = spins || pill === "stalled"
 
   // Both readings hold EVERY item — hiding work bred a false seam:
   // the chat filter once erased the acts between two fragments of one
@@ -217,19 +220,18 @@ export const HeadPane = ({
                   )
                 }
                 return (
-                  <Fragment key={item.id}>
-                    <BubbleView
-                      item={item}
-                      // §7.4: a queued block is pending by the machine's own
-                      // word — the row dims until the delivery settles it.
-                      isPending={item.pending}
-                      attachments={entries}
-                      onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
-                      // §12.1: a card's answer is an act naming the message
-                      // block — the same one act road every page rides.
-                      onCardAct={(block, event) => void berry.act(block, { event })}
-                    />
-                  </Fragment>
+                  <BubbleView
+                    key={item.id}
+                    item={item}
+                    // §7.4: a queued block is pending by the machine's own
+                    // word — the row dims until the delivery settles it.
+                    isPending={item.pending}
+                    attachments={entries}
+                    onOpenAttachment={entries === undefined ? undefined : (index) => openFromGallery(entries, index)}
+                    // §12.1: a card's answer is an act naming the message
+                    // block — the same one act road every page rides.
+                    onCardAct={(block, event) => void berry.act(block, { event })}
+                  />
                 )
               }
               if (item.kind === "break") {
@@ -248,7 +250,6 @@ export const HeadPane = ({
               // presentation; the name's face opens live in the viewer
               // through the frame door, which decides the block's road.
               if (item.kind === "surface") {
-                const entry = entryOfPresentation(item.name, item.block, pageUrl, pageSourceUrl)
                 return (
                   <ObjectChip
                     key={item.id}
@@ -256,7 +257,7 @@ export const HeadPane = ({
                     name={item.name}
                     meta="surface · live"
                     tint="accent"
-                    onPress={onOpenName === undefined ? () => openViewer([entry], 0) : () => onOpenName(head, `surface/${item.name}`)}
+                    onPress={() => onOpenName(head, `surface/${item.name}`)}
                     accessibilityLabel={`Open surface ${item.name}`}
                   />
                 )
@@ -328,14 +329,10 @@ export const HeadPane = ({
           onClose={() => setViewer(undefined)}
           onIndex={(index) => setViewer({ entries: viewer.entries, index })}
           onPageAct={(block, report) => void berry.act(block, report)}
-          onOpenBeside={
-            onOpenBeside === undefined
-              ? undefined
-              : (entry) => {
-                  setViewer(undefined)
-                  onOpenBeside(head, entry)
-                }
-          }
+          onOpenBeside={(entry) => {
+            setViewer(undefined)
+            onOpenBeside(head, entry)
+          }}
         />
       )}
     </View>

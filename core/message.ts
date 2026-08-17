@@ -48,7 +48,7 @@ export type ToolCall =
   | Readonly<{ role: "tool_call"; tool: ToolName; input: JsonValue; targets: ToolTargets; repeated?: number }>
   | Readonly<{ role: "tool_call"; tool: string; input: JsonValue; targets: null; fault: Fault; repeated?: number }>
 
-export const MAX_OBSERVED_TOOL = 128
+const MAX_OBSERVED_TOOL = 128
 
 /** The one scrub of an observed tool name (§14.6): control characters
  * drop, length caps; minting scrubs, decoding validates idempotence. */

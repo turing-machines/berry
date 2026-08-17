@@ -18,7 +18,7 @@ import { color, font } from "../../packages/ui/theme"
  * seam's reason to exist (a password typed here stays out of the
  * append-only history), and this statement is the mount's own promise.
  */
-export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined; alive?: boolean }) => {
+export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined; alive: boolean }) => {
   if (view === undefined) {
     // §12: two absences, two truths — a live process that published
     // nothing is not an ended one (the two once collapsed into one
@@ -26,7 +26,7 @@ export const LiveViewMount = ({ view, alive }: { view: LiveViewEntry | undefined
     return (
       <View style={styles.empty}>
         <Text style={styles.emptyText}>
-          {alive === true
+          {alive
             ? "The process is live but has published no view yet — a program declares its interface on stdout, or the spawn provisions an attach view."
             : "The process ended — its live view is gone; the record keeps what it delivered."}
         </Text>
@@ -162,7 +162,7 @@ export const ShellAttachPane = ({ view }: { view: LiveViewEntry }) => {
   // their page had been.
   const [src, setSrc] = useState<string | undefined>(undefined)
   const guestRef = useRef<WebviewElement | null>(null)
-  const session = view.line === "" ? undefined : { line: view.line, name: `live:${view.process}` }
+  const session = { line: view.line, name: `live:${view.process}` }
   useEffect(() => {
     const attach = shellOf()?.attach
     if (attach === undefined) return

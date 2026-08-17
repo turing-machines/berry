@@ -144,7 +144,15 @@ export const attachStream = (url: string, onChange: (view: StreamClientView) => 
     // setRemoteDescription throws, so buffer then flush (the proven
     // gotcha of the prior renderings).
     if (method === STREAM_SIGNAL_ANSWER && params?.sdp !== undefined) {
-      await pc.setRemoteDescription({ type: "answer", sdp: params.sdp }).catch(() => ended("peer-refused"))
+      // A refused answer ENDS the exchange — teardown nulls pc, so the
+      // flush below must never run on the dead call (an inline .catch
+      // without a return once let remoteSet lie and the flush throw).
+      try {
+        await pc.setRemoteDescription({ type: "answer", sdp: params.sdp })
+      } catch {
+        ended("peer-refused")
+        return
+      }
       remoteSet = true
       for (const held of pendingIce.splice(0)) await pc.addIceCandidate(held).catch(() => undefined)
       return

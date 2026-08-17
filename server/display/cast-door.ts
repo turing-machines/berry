@@ -32,12 +32,12 @@ const viewRoutes = async (session: CastSession, route: string, req: IncomingMess
     return
   }
   if (req.method !== "POST") {
-    json(res, 405, { error: "method not allowed" })
+    json(res, 405, { fault: { code: "method_not_allowed", detail: { expected: "POST" } } })
     return
   }
   const body = await readJson(req, SMALL_BODY_BYTES)
   if (body === undefined) {
-    json(res, 400, { error: "body must be JSON" })
+    json(res, 400, { fault: { code: "body_invalid", detail: { expected: "well-formed JSON" } } })
     return
   }
   if (route === "input") {
@@ -60,10 +60,10 @@ const viewRoutes = async (session: CastSession, route: string, req: IncomingMess
   if (route === "geometry") {
     const ok = isJsonObject(body) && session.setGeometry(Math.floor(Number(body["width"])), Math.floor(Number(body["height"])))
     if (ok) json(res, 200, {})
-    else json(res, 400, { error: "geometry must be integers within 1..4096" })
+    else json(res, 400, { fault: { code: "geometry_invalid", detail: { expected: "integers within 1..4096" } } })
     return
   }
-  json(res, 404, { error: "unknown cast route" })
+  json(res, 404, { fault: { code: "route_unknown", detail: { expected: "a declared cast route" } } })
 }
 
 const feedRoutes = async (session: CastSession, route: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -72,13 +72,13 @@ const feedRoutes = async (session: CastSession, route: string, req: IncomingMess
     return
   }
   if (req.method !== "POST") {
-    json(res, 405, { error: "method not allowed" })
+    json(res, 405, { fault: { code: "method_not_allowed", detail: { expected: "POST" } } })
     return
   }
   if (route === "frame") {
     const body = await readJson(req, FRAME_BODY_BYTES)
     if (!isJsonObject(body) || typeof body["data"] !== "string" || !Number.isSafeInteger(body["width"]) || !Number.isSafeInteger(body["height"])) {
-      json(res, 400, { error: "frame must be { data: base64 string, width, height, mediaType? (image/*, default image/jpeg) }" })
+      json(res, 400, { fault: { code: "frame_invalid", detail: { expected: "{ data: base64 string, width, height, mediaType? (image/*, default image/jpeg) }" } } })
       return
     }
     // Encoding is the feeder's: any image/* renders as itself.
@@ -89,13 +89,13 @@ const feedRoutes = async (session: CastSession, route: string, req: IncomingMess
   if (route === "guard") {
     const body = await readJson(req, SMALL_BODY_BYTES)
     if (body === undefined) {
-      json(res, 400, { error: "body must be JSON" })
+      json(res, 400, { fault: { code: "body_invalid", detail: { expected: "well-formed JSON" } } })
       return
     }
     json(res, 200, await session.guard(isJsonObject(body) ? (body["phase"] as JsonValue) : null))
     return
   }
-  json(res, 404, { error: "unknown cast route" })
+  json(res, 404, { fault: { code: "route_unknown", detail: { expected: "a declared cast route" } } })
 }
 
 /** The one entry the composed door delegates to for every /cast/
@@ -116,5 +116,5 @@ export const handleCast = async (casts: CastRegister, req: IncomingMessage, res:
     await feedRoutes(feed, route, req, res)
     return
   }
-  json(res, 404, { error: "unknown cast" })
+  json(res, 404, { fault: { code: "cast_unknown", detail: { expected: "a live cast token" } } })
 }

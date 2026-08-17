@@ -13,7 +13,7 @@ import type { UiState } from "./ui-state"
  * it is composition's fact, not a preference. All of it is glass-local
  * memory (ui-state.ts): the machine records none of it.
  */
-export type ThemeSetting = UiState["theme"]
+type ThemeSetting = UiState["theme"]
 
 const THEME_CHOICES: readonly Readonly<{ value: ThemeSetting; label: string }>[] = [
   { value: "system", label: "System" },

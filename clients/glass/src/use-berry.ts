@@ -249,12 +249,6 @@ export const useBerry = (serverUrl: string, head = "main") => {
     page,
     online,
     activity,
-    /** docs/LIVE.md: the door's deterministic run gesture — the shell
-     * births a sub-agent head with no model pass; this head spawns. */
-    run: (input: Parameters<BerryApi["run"]>[1]) => api.run(head, input),
-    /** docs/LIVE.md: the door's deterministic close gesture — the one
-     * close mechanism; the closure delivers to the caller. */
-    closeHead: (target: string) => api.close(target),
     busy: activity.busy,
     closed: page?.status === "closed",
     transient,

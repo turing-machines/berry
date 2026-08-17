@@ -82,7 +82,7 @@ test("admission is structural: a weak feed token refuses, an accepted cast answe
   })
   assert.ok("refused" in readCastContent("nonsense" as unknown as JsonValue))
   const casts = register()
-  const opened = casts.open(main, proc(), declared)
+  const opened = casts.open(proc(), declared)
   assert.ok(!("refused" in opened))
   assert.match(opened.path, /^\/cast\/viewtoken-1-0123456789abcdef\/$/)
   assert.equal(opened.title, "Surface")
@@ -91,7 +91,7 @@ test("admission is structural: a weak feed token refuses, an accepted cast answe
 
 test("a hover never claims; real input claims the user's focus; the model's turn refuses input and releases at after", async () => {
   const casts = register()
-  casts.open(main, proc(), declared)
+  casts.open(proc(), declared)
   const held = casts.feedSession(declared.feed)
   assert.ok(held !== undefined)
   const feederSeen: Seen = []
@@ -137,7 +137,7 @@ test("§11.16 an accepted cast teaches BOTH its tokens to the record plane — a
     mint: () => `viewtoken-${(counter += 1)}-0123456789abcdef`,
     conceal: (name, token) => void concealed.push([name, token]),
   })
-  casts.open(main, proc(), declared)
+  casts.open(proc(), declared)
   assert.deepEqual(concealed, [
     ["cast view token", "viewtoken-1-0123456789abcdef"],
     ["cast feed token", declared.feed],
@@ -150,7 +150,7 @@ test("§12 a token names exactly one live session: a collision refuses BEFORE an
   const procOf = (tag: string): ProcessId =>
     processIdFor(main, Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "text", text: tag }] }, provenance, parents: [] }).id)
   const owner = procOf("owner")
-  const first = casts.open(main, owner, declared)
+  const first = casts.open(owner, declared)
   assert.ok(!("refused" in first))
   const standing = casts.feedSession(declared.feed)
   assert.ok(standing !== undefined)
@@ -158,19 +158,19 @@ test("§12 a token names exactly one live session: a collision refuses BEFORE an
   // the standing session keeps its mapping (two sided maps once made
   // this a silent capture: the overwrite, then close() deleting the
   // survivor's entry).
-  const stolen = casts.open(main, procOf("thief"), declared)
+  const stolen = casts.open(procOf("thief"), declared)
   assert.ok("refused" in stolen)
   assert.equal(stolen.refused, "cast_feed_taken")
   assert.equal(casts.feedSession(declared.feed), standing)
   // A feed token colliding with a live VIEW token is the same class —
   // the door resolves the view side first, so the feeder would open
   // the other session's viewer routes.
-  const crossed = casts.open(main, procOf("crosser"), { feed: "viewtoken-1-0123456789abcdef", title: "x", raise: false })
+  const crossed = casts.open(procOf("crosser"), { feed: "viewtoken-1-0123456789abcdef", title: "x", raise: false })
   assert.ok("refused" in crossed)
   assert.equal(crossed.refused, "cast_feed_taken")
   assert.equal(casts.viewSession("viewtoken-1-0123456789abcdef"), standing)
   // The owning process re-declares its own token freely: a replace.
-  const replaced = casts.open(main, owner, declared)
+  const replaced = casts.open(owner, declared)
   assert.ok(!("refused" in replaced))
   assert.ok(casts.feedSession(declared.feed) !== undefined)
   assert.notEqual(casts.feedSession(declared.feed), standing)
@@ -178,7 +178,7 @@ test("§12 a token names exactly one live session: a collision refuses BEFORE an
 
 test("§12.10 a reconnecting viewer receives the held newest frame at attach", () => {
   const casts = register()
-  casts.open(main, proc(), declared)
+  casts.open(proc(), declared)
   const session = casts.feedSession(declared.feed)
   assert.ok(session !== undefined)
   session.pushFrame("Zmlyc3Q=", 1280, 800)
@@ -204,7 +204,7 @@ test("one geometry, one owner: a mismatched frame is discarded, STATED, and the 
     mint: () => `viewtoken-${(counter += 1)}-0123456789abcdef`,
     log: { ...SILENT, warn: (message) => void warned.push(message) },
   })
-  casts.open(main, proc(), declared)
+  casts.open(proc(), declared)
   const session = casts.feedSession(declared.feed)
   assert.ok(session !== undefined)
   const feederSeen: Seen = []
@@ -229,7 +229,7 @@ test("one geometry, one owner: a mismatched frame is discarded, STATED, and the 
 
 test("presentation proof: only an acknowledged frame past the mutation is presented; the last viewer leaving releases focus", async () => {
   const casts = register()
-  casts.open(main, proc(), declared)
+  casts.open(proc(), declared)
   const session = casts.feedSession(declared.feed)
   assert.ok(session !== undefined)
   const feederSeen: Seen = []
@@ -264,7 +264,7 @@ test("presentation proof: only an acknowledged frame past the mutation is presen
 
 test("the door splits by capability: view routes for the view token, feed routes for the feed token, 404 whole otherwise", async () => {
   const casts = register()
-  casts.open(main, proc(), declared)
+  casts.open(proc(), declared)
   const viewToken = "viewtoken-1-0123456789abcdef"
   const server = createServer((req, res) => void handleCast(casts, req, res, new URL(req.url ?? "/", "http://t")))
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -318,7 +318,7 @@ test("the door splits by capability: view routes for the view token, feed routes
 test("§12.16 the transport states the end: the live stream carries the end event before it closes", async () => {
   const casts = register()
   const owner = proc()
-  casts.open(main, owner, declared)
+  casts.open(owner, declared)
   const viewToken = "viewtoken-1-0123456789abcdef"
   const server = createServer((req, res) => void handleCast(casts, req, res, new URL(req.url ?? "/", "http://t")))
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))

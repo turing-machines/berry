@@ -19,7 +19,7 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
-import type { Model, ModelConfig, ModelContext, ModelEvent, ModelRef } from "../ports/model.ts"
+import type { Model, ModelConfig, ModelEvent, ModelRef } from "../ports/model.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Clock } from "../ports/clock.ts"
@@ -47,6 +47,12 @@ import type { ProcessManager } from "./process-manager.ts"
 import type { LivePump } from "./live.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
+
+/** docs/LIVE.md: the ONE shape of the admitted streaming selection —
+ * composition states it, the door serves it (wire.ts `HeadsPage.live`)
+ * and the brief derives from it; `language` is the line's BCP-47,
+ * pinned machine-side because unpinned ASR auto-detects per utterance. */
+export type LiveSelection = ModelRef & Readonly<{ language?: string }>
 
 export type StepParts = Readonly<{
   records: RecordStore
@@ -118,11 +124,9 @@ export type StepParts = Readonly<{
    * the generate refusal instead. */
   pump?: LivePump
   /** docs/LIVE.md: the composition's admitted streaming model, stated
-   * in every brief — invisible state (no door lists which refs
-   * stream); absent, the brief says nothing and no dial gesture is
-   * derivable. */
-  liveModel?: ModelRef
-  signal?: AbortSignal
+   * in every brief — invisible state where the model looks (§9.1);
+   * absent, the brief says nothing and no dial gesture is derivable. */
+  liveModel?: LiveSelection
 }>
 
 export type StepOutcome =
@@ -150,7 +154,7 @@ export type StepObserver = (
 
 /** One barrier's dispatch inputs, bundled so a foreign fence loss can
  * re-derive the settlement from the same admitted facts. `store` is a
- * thunk over the live exec tip (§14.11): a barrier earlier in the same
+ * thunk over the live exec tip (§13.3): a barrier earlier in the same
  * output may have stored standing content since composition, and the callee's
  * clears must derive from what stands at dispatch, never a stale fold. */
 type DispatchContext = Readonly<{
@@ -218,7 +222,7 @@ export class Step {
     let chainTip = composed.chainTip
 
 
-    const signal = runSignal ?? this.parts.signal ?? new AbortController().signal
+    const signal = runSignal ?? new AbortController().signal
     // §10.11: the provider request runs under its own controller chained
     // to the Step signal. A wall must be able to reject a wedged provider
     // read — without its own abort, `model_timeout` could never escape a
@@ -626,7 +630,8 @@ export class Step {
         for (let next = calls[index + width]; next !== undefined && fansOut(next); next = calls[index + width]) width += 1
       }
       const batch = calls.slice(index, index + width)
-      // §14.11: the callee's clears derive from what stands at dispatch.
+      // §13.3: the map stands AS IT STANDS AT DISPATCH — a barrier
+      // earlier in the same output has its result on the continuation.
       const dispatchTip = execTip
       const liveMap = (): ReturnType<typeof foldMap> => foldMap((id) => view.block(id), dispatchTip)
       const dispatchedBatch = await Promise.all(
@@ -789,8 +794,11 @@ export class Step {
       })
     if (admitted.targets === null) return refuse(admitted.fault)
     const message = decodeMessage(call.payload) as ToolCall & { targets: ToolTargets }
+    // §14.1/§17.4: only user admission pins `implementation`, and a user
+    // tool can never wear a table name (tool_name_reserved) — the pin
+    // alone decides the route.
     const userImplementation = message.targets["implementation"]
-    if (userImplementation !== undefined && this.parts.table.contract(message.tool) === undefined) {
+    if (userImplementation !== undefined) {
       let route: "model" | "computer"
       try {
         // §13.1: the bytes decide — dispatch holds them.
@@ -916,8 +924,10 @@ export class Step {
     }
     const handler = this.parts.handlers[message.tool as string]
     if (handler === undefined) {
-      // §14.4: dispatch rechecks authority.
-      return refuse({ code: "tool_ungranted", detail: { tool: message.tool } })
+      // Unreachable by construction (§17.3: the constructor refused any
+      // granted contract without its handler) — a machine defect, never
+      // a lawful-looking refusal; the narrow is for the index signature.
+      throw fault("systool_handler_missing", { tool: message.tool })
     }
     try {
       const outcome = await handler({

@@ -8,7 +8,7 @@ import type { LeadTransform } from "../openai-wire.ts"
 import { DeltaFold, runChat } from "../openai-wire.ts"
 import { approxTokens } from "../dialect.ts"
 import type { ProviderSheet } from "../catalog.ts"
-import { mergeCards } from "../catalog.ts"
+import { mergeCards, positive } from "../catalog.ts"
 
 /**
  * The OpenRouter adapter: the OpenAI chat dialect spoken through
@@ -282,9 +282,6 @@ type CatalogRow = Readonly<{
   reasoning?: Readonly<{ mandatory?: boolean; supported_efforts?: readonly string[] }>
 }>
 
-const positive = (value: number | null | undefined): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
-
 /** §10.22: one catalog row folded into the port's card — WHETHER
  * facts only. `supported_parameters` is authoritative when present:
  * temperature absent from a stated list means the model rejects the
@@ -398,6 +395,8 @@ export class OpenRouterChat implements Model {
             (sample) => log.warn("minimax tool text refused strict reading — a new leak shape", { sample }),
           )
       : undefined
-    return runChat(this.client, config, context, signal, log, new DeltaFold(openRouterLead), wrap)
+    // §10.22: the sheet's static half checks synchronously; a fact only
+    // the live catalog knows degrades to the vendor's own refusal.
+    return runChat(this.client, config, context, signal, log, new DeltaFold(openRouterLead), wrap, this.sheet?.card(config.model.model))
   }
 }

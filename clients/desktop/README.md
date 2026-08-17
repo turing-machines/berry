@@ -47,10 +47,10 @@ builds work; wire signing secrets in CI when certificates exist.
 - The bundle served over `berry://` (SPA-routing-safe custom
   protocol; traversal unrepresentable — witnessed).
 - **In-dock attach panes**: the shell is an attach HOST on the
-  machine's `/attach/<host>` wire. For each attach view the product
-  renders, a WebContentsView composites over the pane's rectangle
-  (persistent `attach` partition — one-time logins survive restarts)
-  and the driver reaches it through a per-pane CDP facade over
+  machine's `/attach/<host>` wire. Each attach view is a `<webview>`
+  element the glass renders in the DOM (persistent `attach`
+  partition — one-time logins survive restarts) and the driver
+  reaches it through a per-pane CDP facade over
   `webContents.debugger`: browser-level protocol terminated for
   exactly ONE pane — the glass itself is never drivable. The user's
   hand is sensed at the shell (keyboard + focus) and stated to the

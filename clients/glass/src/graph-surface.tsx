@@ -125,6 +125,9 @@ export const GraphSurface = ({
       },
       notice: (notice) => {
         if (notice.kind === "settled") refresh()
+        // wire.ts: `graph` means the record grew OUTSIDE any head's pass
+        // (an imported closure landed) — cursors re-read /graph.
+        if (notice.kind === "graph") refresh()
       },
     })
     return () => {

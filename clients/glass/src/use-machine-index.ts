@@ -118,8 +118,12 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
           setLiveProcesses(new Set([...nextLive.values()].flat()))
           setLine(page.line)
           setLiveModel(page.live)
+          // §10.7: the busy mirror heals from the served verdict on every
+          // re-read (reconnect included) — the notice fold below only
+          // narrows latency between reads, never outlives them.
+          setBusyHeads(new Set(page.heads.filter((entry) => entry.busy).map((entry) => entry.name)))
         } catch {
-          // The next notice or fallback tick re-asks; the machine stays the truth.
+          // The next notice re-asks; the machine stays the truth.
         }
       }
       running = false

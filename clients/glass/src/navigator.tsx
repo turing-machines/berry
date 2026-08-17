@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 
 import type { HeadEntry, MapEntryView } from "../../packages/protocol/api"
 import type { LiveViewEntry, SurfaceName } from "./panes"
+import { shortHex } from "./payload"
 import type { MapTreeNode } from "./map-tree"
 import { mapTreeOf, treeHoldsBlock } from "./map-tree"
 import { color, font } from "../../packages/ui/theme"
@@ -119,7 +120,7 @@ const StoreRows = ({
             {node.label}
           </Text>
           <Text style={styles.rowId} numberOfLines={1}>
-            {node.entry.block.slice("sha256:".length, "sha256:".length + 8)}
+            {shortHex(node.entry.block)}
           </Text>
         </Pressable>
       ) : (

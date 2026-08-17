@@ -8,7 +8,7 @@ import { LIGHT, DARK } from "../../clients/packages/ui/palette.ts"
 /**
  * ONE vendor, one grammar (§12.2/§17.1): the document face's renderer
  * (adapters/markdown/render.ts) and the glass's prose factory
- * (app/src/markdown.ts) are two instances forced by the process wall —
+ * (clients/glass/src/markdown.ts) are two instances forced by the process wall —
  * this witness is what makes "never two grammars" a fact instead of a
  * comment. A no-op colorer makes the factory's fence path identical to
  * the adapter's default, so the corpus must render byte-identical.

@@ -160,7 +160,7 @@ export const foldWindow = (
   while (start > 0) {
     const next = oldestFirst[start - 1] as Block
     const cost = budget.sizeOf(next)
-    if (used + cost > budget.max && start !== oldestFirst.length) break
+    if (used + cost > budget.max) break // never on the first pass — the newest block rode the irreducible suffix the §9.6 fault already fit under max
     used += cost
     start -= 1
   }

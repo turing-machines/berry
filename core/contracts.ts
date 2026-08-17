@@ -41,9 +41,7 @@ export type ToolProjection = Readonly<{
  * Core owns the `sys_store` and `sys_load` contracts — the two ends of
  * the map it must validate and fold without importing MMI —
  * including their canonical ToolNames (§17.5, minted in store.ts beside
- * the fold). Machine owns every other contract. The schemas speak VERBAL
- * KEYS only (§8.1): a digest in `sys_load`'s key is a charitable
- * forensic reading, never the taught shape.
+ * the fold). Machine owns every other contract.
  */
 export { SYS_LOAD, SYS_STORE } from "./store.ts"
 

@@ -2,7 +2,7 @@ import OpenAI from "openai"
 import type { Model, ModelCard, ModelConfig, ModelContext, ModelEntry, ModelEvent } from "../../../ports/model.ts"
 import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
-import type { ProviderSheet } from "../catalog.ts"
+import { sheetEntries, type ProviderSheet } from "../catalog.ts"
 import { DeltaFold, runChat } from "../openai-wire.ts"
 
 /**
@@ -42,13 +42,10 @@ export class OpenAiChat implements Model {
   }
 
   async list(): Promise<readonly ModelEntry[]> {
-    return (this.sheet?.curated ?? []).map((model) => {
-      const card = this.sheet?.card(model)
-      return { ref: { provider: "openai", model }, ...(card === undefined ? {} : { card }) }
-    })
+    return sheetEntries("openai", this.sheet)
   }
 
   generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {
-    return runChat(this.client, config, context, signal, this.log, new DeltaFold()) // the clean stream opens verbatim
+    return runChat(this.client, config, context, signal, this.log, new DeltaFold(), undefined, this.sheet?.card(config.model.model)) // the clean stream opens verbatim
   }
 }

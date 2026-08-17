@@ -67,8 +67,8 @@ import type { ProviderSheet } from "../catalog.ts"
 /** The minimal live-session surface the dialect drives (the SDK satisfies it). */
 export type GeminiSession = {
   sendClientContent(params: { turns?: unknown; turnComplete?: boolean }): void
-  sendRealtimeInput(params: { audio?: { data: string; mimeType: string }; text?: string; audioStreamEnd?: boolean }): void
-  sendToolResponse?(params: { functionResponses: readonly { id?: string; name?: string; response: Record<string, unknown> }[] }): void
+  sendRealtimeInput(params: { audio: { data: string; mimeType: string } }): void
+  sendToolResponse(params: { functionResponses: readonly { id?: string; name?: string; response: Record<string, unknown> }[] }): void
   close(): void
 }
 
@@ -748,7 +748,7 @@ export class GeminiLive implements Model {
           })
           if (responses.length > 0) {
             provoked = true
-            safely(() => active?.sendToolResponse?.({ functionResponses: responses }))
+            safely(() => active?.sendToolResponse({ functionResponses: responses }))
           }
         }
         // 2. Deliver the fresh content — the USER side alone: the

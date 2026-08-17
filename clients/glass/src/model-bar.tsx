@@ -84,9 +84,15 @@ export const ModelBar = ({ api, head, heads, onChanged }: ModelBarProps) => {
                       {entry.card?.label ?? entry.model}
                     </Text>
                     <Text style={styles.rowMeta} numberOfLines={1}>
+                      {/* §10.22: the row states the card's facts — the picker is
+                          where a WHETHER answers a human; an absent fact shows
+                          nothing, never a guess. */}
                       {entry.provider}
                       {entry.card?.contextWindow !== undefined ? ` · ${Math.round(entry.card.contextWindow / 1000)}k` : ""}
                       {entry.card?.reasoning !== undefined ? " · reasoning" : ""}
+                      {entry.card?.modalities?.some((held) => held.startsWith("image/")) === true ? " · vision" : ""}
+                      {entry.card?.outputModalities?.some((held) => held.startsWith("audio/")) === true ? " · voice" : ""}
+                      {entry.card?.parallelCalls === true ? " · parallel calls" : ""}
                     </Text>
                   </View>
                   {picked(entry) && <Ionicons name="checkmark" size={14} color={color.accent} />}
@@ -146,11 +152,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: 10,
-    shadowColor: color.shadow,
-    shadowOpacity: 0.16,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    boxShadow: `0 6px 20px ${color.shadow}`,
     overflow: "hidden",
   },
   menuScroll: { maxHeight: 320 },

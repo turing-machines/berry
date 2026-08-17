@@ -538,7 +538,7 @@ interrupt(head: HeadName, cause?: BlockId)
    request into its own chat and the caller on the line never heard
    back. WHO SPEAKS IS PART OF THE WORDS: words are the speaker's
    own — no head asks another what to say; a foreign head's delivery
-   wears its source and the head's own words stay bare. THE ASKED
+   wears its source and the head's own words stay bare.
    THE ROLE IS AN ADDRESS: a spawned
    head may address its caller as `"caller"` wherever a head name is
    expected — the standing `head` note resolves it at admission,
@@ -1277,8 +1277,9 @@ are not one shared execution abstraction.
     or at transcription quiet, never split by a timer mid-flight;
     the OUTPUT transcript closes exactly with its generation
     (`generationComplete` closes the text plane; `turnComplete`,
-    trailing by seconds, splits no answer). A stated `finished` is
-    honored where it does arrive. A settled INPUT transcript re-enters
+    trailing by seconds, splits no answer). The quiet roads settle
+    every utterance, so a stated `finished` adds nothing and the
+    dialect reads none. A settled INPUT transcript re-enters
     through ordinary ingress as a user message — ASR is the keyboard —
     while the output transcript is the pass's text deltas and its whole
     tail settles in the assistant block. Thus live heads branch, merge,
@@ -1685,9 +1686,11 @@ interface ProcessBridge {
     one runtime attachment, so shutdown SUSPENDS every persistent
     session (the one drain records `suspended` — a pause, not a death —
     durably before the machine exits) and boot revives it: a machine
-    `revived` record carrying the program pin and args lands on the
-    owning Head as input (the successor ProcessId derives from the
-    revival block's id — §11.1, minted never reused; a chain of
+    `revived` record carrying the program pin and args lands as
+    unattached GRAPH evidence — boot is boot, the feed stays the
+    conversation's and nobody is woken to hear housekeeping (the
+    successor ProcessId derives from the revival block's id — §11.1,
+    minted never reused; a chain of
     revivals stays self-sufficient), and the same program relaunches
     with the same args. A session with no terminal at all was cut by a
     crash: it is marked `lost` first — uncertainty stated — and then

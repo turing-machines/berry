@@ -133,13 +133,13 @@ test("the fold: block-indexed stream to the port's alphabet — text, calls (a n
     { type: "content_block_start", index: 1, content_block: { type: "text" } },
     { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "running it" } },
     { type: "content_block_stop", index: 1 },
-    { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_x", name: "bash" } },
+    { type: "content_block_start", index: 2, content_block: { type: "tool_use", name: "bash" } },
     { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"command":' } },
     { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '"ls"}' } },
     { type: "content_block_stop", index: 2 },
-    { type: "content_block_start", index: 3, content_block: { type: "tool_use", id: "toolu_y", name: "rest" } },
+    { type: "content_block_start", index: 3, content_block: { type: "tool_use", name: "rest" } },
     { type: "content_block_stop", index: 3 },
-    { type: "message_delta", delta: { type: "message_delta", stop_reason: "tool_use" }, usage: { output_tokens: 77 } },
+    { type: "message_delta", delta: { type: "message_delta" }, usage: { output_tokens: 77 } },
     { type: "message_stop" },
   ])
   events.push(...fold.end())

@@ -68,9 +68,9 @@ per application is only how to reach its wire — and that is DATA:
 # operator-managed app: just connect its wire
 node clients/attach-host/main.mjs --wire tcp://127.0.0.1:6666
 
-# launch on demand: the app writes its wire address into the file
-node clients/attach-host/main.mjs --launch "nvim --headless --listen /tmp/nvim.sock" \
-  --wire "unix:/tmp/nvim.sock"
+# launch on demand: the recipe writes its wire address into the file
+node clients/attach-host/main.mjs --launch "sh -c 'nvim --headless --listen /tmp/nvim.sock & echo unix:/tmp/nvim.sock > /tmp/nvim.wire'" \
+  --wire-file /tmp/nvim.wire
 ```
 
 Wire schemes: `ws(s)://`, `tcp://host:port`, `unix:/path`. The model's

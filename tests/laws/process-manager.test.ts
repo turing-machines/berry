@@ -501,8 +501,7 @@ test("§11.13 shutdown suspends a persistent session — the drain records suspe
   await done
   // §11.13: the pause is GRAPH evidence — never the head's input, and
   // nobody is woken; boot reads it from the store.
-  const until_ = until
-  await until_(async () => {
+  await until(async () => {
     const at = await records.snapshot()
     return [...at.blockIds()].some((held) => {
       const payload = at.block(held)?.payload

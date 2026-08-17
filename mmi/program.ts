@@ -1,6 +1,12 @@
 import { fault } from "../core/fault.ts"
 import type { ContentMessage } from "../core/message.ts"
 
+/** §13.2: the fence-defect codes, minted here and consumed by the route
+ * reader's fault set (machine/projection.ts) — one home, so a new fence
+ * defect can never silently miss the route's classification. */
+export const PROGRAM_FENCE_UNTERMINATED = "program_fence_unterminated"
+export const PROGRAM_FENCE_MULTIPLE = "program_fence_multiple"
+
 /**
  * The message program law (§13.2): one text part beginning `#!`, or one
  * Markdown-fenced code block whose body begins `#!` with prose allowed
@@ -33,10 +39,10 @@ export const projectMessageProgram = (message: ContentMessage): string => {
     })
   }
   if (fenceLines.length % 2 !== 0) {
-    throw fault("program_fence_unterminated", { openedAt: fenceLines[fenceLines.length - 1] ?? 0 })
+    throw fault(PROGRAM_FENCE_UNTERMINATED, { openedAt: fenceLines[fenceLines.length - 1] ?? 0 })
   }
   if (fenceLines.length > 2) {
-    throw fault("program_fence_multiple", { fences: fenceLines.length / 2 })
+    throw fault(PROGRAM_FENCE_MULTIPLE, { fences: fenceLines.length / 2 })
   }
   const open = fenceLines[0] as number
   const close = fenceLines[1] as number

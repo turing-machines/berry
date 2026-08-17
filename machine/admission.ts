@@ -1,7 +1,6 @@
 import type { JsonValue } from "../core/json.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
-import type { FaultError } from "../core/fault.ts"
 import { asFault, fault, isFault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import { readDigestText } from "../core/codec.ts"
@@ -11,7 +10,7 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import type { MapKey, ToolName } from "../core/names.ts"
 import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, mapKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
-import { classifyKey, CONTEXT_KEY, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
+import { classifyKey, contextDeclarationBlock, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -334,8 +333,8 @@ const checkChain = (view: StepView, descriptor: BlockId, body: BlockId): void =>
  * mints, a `sha256:…` digest or a standing key links, a tool's key
  * runs its body. An instruction a model runs under is a BLOCK — the
  * same for every modality — so no door grows a text lane of its own. */
-export const readExecutionValue = (view: StepView, raw: JsonValue, provenance?: Provenance): ValueOperand =>
-  derefExecution(view, readValueOperand(view, raw, "$.value", provenance))
+export const readExecutionValue = (view: StepView, raw: JsonValue, path = "$.value", provenance?: Provenance): ValueOperand =>
+  derefExecution(view, readValueOperand(view, raw, path, provenance))
 
 const derefExecution = (view: StepView, operand: ValueOperand): ValueOperand => {
   const block = view.block(operand.block)
@@ -501,12 +500,7 @@ export const admitStoreWrite = (
       minted.push(...operand.minted)
       pins.push(operand.block)
     }
-    const declaration = BlockClass.create({
-      type: MESSAGE_TYPE,
-      payload: { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) },
-      provenance: provenance ?? modelProvenance,
-      parents: pins,
-    })
+    const declaration = contextDeclarationBlock(pins, provenance ?? modelProvenance)
     view.addBlock(declaration)
     return { block: declaration.id, minted: [...minted, declaration] }
   }
@@ -839,7 +833,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
         })
       }
       for (const [at, element] of declared.entries()) {
-        const ref = derefExecution(view, readValueOperand(view, element as JsonValue, `$.context[${at}]`))
+        const ref = readExecutionValue(view, element as JsonValue, `$.context[${at}]`)
         targets[`context${at}`] = ref.block
         minted.push(...ref.minted)
       }

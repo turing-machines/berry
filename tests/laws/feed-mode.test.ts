@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { groupRuns, joinsPrecedingBubble, salientOf, stackFaceOf, type FeedItem } from "../../clients/glass/src/feed.ts"
+import { groupRuns, joinsPrecedingBubble, stackFaceOf, type FeedItem } from "../../clients/glass/src/feed.ts"
+import { salientOf } from "../../clients/glass/src/payload.ts"
 
 /** The feed's two readings and the step row's one human line — pure
  * folds, witnessed without a browser. */

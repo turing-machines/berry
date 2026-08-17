@@ -127,12 +127,11 @@ export { json } from "./door-util.ts"
  * UTF-8 prompt and rendered mojibake. A descriptor that declares its
  * own charset keeps its word — the door adds the missing fact, never
  * rewrites a stated one; binary types pass untouched. */
-const textualType = textualMediaType
 
 const servedContentType = (mediaType: string): string => {
   if (/;[^;]*charset=/i.test(mediaType)) return mediaType
   const bare = (mediaType.split(";")[0] ?? "").trim().toLowerCase()
-  return textualType(bare) ? `${mediaType}; charset=utf-8` : mediaType
+  return textualMediaType(bare) ? `${mediaType}; charset=utf-8` : mediaType
 }
 
 
@@ -217,10 +216,10 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
   const server: Server = createServer((req, res) => {
     const startedAt = Date.now()
     res.on("finish", () => {
-      // A polling client (the glass index, an attach bridge) reads
-      // every couple of seconds — read traffic is the diagnostic
-      // plane's debug, or a healthy machine's log is an unreadable
-      // wall; writes and failures stay info.
+      // Notice-driven clients re-read the doors on every notice —
+      // read traffic is the diagnostic plane's debug, or a healthy
+      // machine's log is an unreadable wall; writes and failures
+      // stay info.
       const level = (req.method ?? "GET") === "GET" && res.statusCode < 400 ? "debug" : "info"
       log[level]("request", { method: req.method ?? "", path: (req.url ?? "/").split("?")[0], status: res.statusCode, ms: Date.now() - startedAt })
     })
@@ -441,7 +440,9 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   // delivery in one commit, no model pass spent. Idempotent.
   if (route === "POST /close") {
     const body = await readBody(req)
-    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" ? body["head"] : "")
+    // §19.1: a door addressed without a head name defaults to main —
+    // the same reading as /send and /run, never a per-door refusal.
+    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" && body["head"] !== "" ? body["head"] : (ROOT_HEAD as string))
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     try {
       const closed = await deps.machine.ingressClose(named.head)
@@ -720,7 +721,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
       const record = decodeBlobRecord(block.payload)
       const bare = (record.mediaType.split(";")[0] ?? "").trim().toLowerCase()
       const bytesRoad = `/bytes?block=${encodeURIComponent(id)}`
-      if (textualType(bare)) {
+      if (textualMediaType(bare)) {
         const bytes = await deps.blobs.get(record.blob)
         if (bytes === undefined) return note(404, `the bytes behind ${record.blob} are missing from this machine`)
         const decoded = Buffer.from(bytes).toString("utf8")
@@ -1066,10 +1067,9 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
 
   if (route === "POST /interrupt") {
     const body = await readBody(req)
-    if (!isJsonObject(body) || typeof body["head"] !== "string") {
-      return json(res, 400, { fault: { code: "interrupt_invalid", detail: { expected: "{ head }" } } })
-    }
-    const named = readHeadName(body["head"])
+    // §19.1: a door addressed without a head name defaults to main —
+    // the same reading as /send and /run, never a per-door refusal.
+    const named = readHeadName(isJsonObject(body) && typeof body["head"] === "string" && body["head"] !== "" ? body["head"] : (ROOT_HEAD as string))
     if ("fault" in named) return json(res, 400, { fault: named.fault })
     await deps.machine.interrupt(named.head)
     const answer: InterruptAnswer = { head: named.head as string }
@@ -1090,6 +1090,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
         epoch: head.epoch,
         status: head.status,
         queued: head.inputQueue.length,
+        busy: deps.machine.observation.activityOf(head.name).busy,
         ...(model === undefined ? {} : { model }),
       }
     })

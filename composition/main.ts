@@ -47,17 +47,8 @@ import { startRecall } from "../indexer/serve.ts"
  * fixed operational limits are supplied here and only here — none of it
  * is portable graph state.
  *
- * Environment: BERRY_DIR (seed/ and .berry/ live under it), BERRY_BUNDLE
- * (a baked seed bundle to boot from; absent, the seed/ source tree is
- * baked in-process — the same bytes by construction, §19.5), BERRY_MODEL,
- * BERRY_TOKEN_BUDGET (line-lifetime token ceiling, unmetered absent),
- * OPENROUTER_API_KEY or OPENAI_API_KEY, BERRY_BASE_URL, PORT,
- * BERRY_ORIGINS (extra browser origins the HTTP door grants),
- * BERRY_FEDERATION_PORT (binds the outward closure door; closed absent),
- * BERRY_PEERS (the admitted peer keys, label:<hex>),
- * BERRY_RECALL_PORT (the recall projection's port, default 7787, "off"
- * leaves recall unseated), BERRY_EMBED_URL (a self-hosted embedding
- * server; absent seats the free trigram card), LOG, LOG_FORMAT.
+ * Environment: the FULL knob list is executable — `MACHINE_KNOBS`
+ * below (a prose enumeration here drifted six knobs behind it).
  * RECALL_URL is the PROGRAM-facing seam, not a machine knob: set by the
  * operator it names an external indexer and the composition raises
  * none; otherwise the composition injects it for the in-process one.
@@ -113,7 +104,14 @@ type MachineKnob = (typeof MACHINE_KNOBS)[number] | (typeof PROGRAM_SEAMS)[numbe
  * drift apart (BERRY_CAST was once read here yet absent from the
  * subtraction list, and every spawned program inherited the machine's
  * own cast knob). */
-const knob = (name: MachineKnob): string | undefined => process.env[name]
+const knob = (name: MachineKnob): string | undefined => {
+  // §17 Priors at the assembly door: an EMPTY value is unset — `KEY=""`
+  // in an env file once booted a provider that 401'd every pass and
+  // bound the door to port 0, while two keys carried bespoke `!== ""`
+  // guards; one reading here retires every per-knob special case.
+  const value = process.env[name]
+  return value === undefined || value === "" ? undefined : value
+}
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !(MACHINE_KNOBS as readonly string[]).includes(key)))
@@ -346,10 +344,10 @@ export const run = async (): Promise<void> => {
     adapters.set("openai", new OpenAiChat({ apiKey: openaiKey, ...(baseURL === undefined ? {} : { baseURL }), ...sheetOf("openai"), log: hub.channel("model.openai") }))
   }
   const anthropicKey = knob("ANTHROPIC_API_KEY")
-  if (anthropicKey !== undefined && anthropicKey !== "") {
+  if (anthropicKey !== undefined) {
     adapters.set("anthropic", new AnthropicChat({ apiKey: anthropicKey, ...sheetOf("anthropic"), log: hub.channel("model.anthropic") }))
   }
-  if (geminiKey !== undefined && geminiKey !== "") {
+  if (geminiKey !== undefined) {
     adapters.set("gemini", new GeminiLive({ apiKey: geminiKey, ...sheetOf("gemini"), log: hub.channel("model.gemini") }))
   }
   const adapterOf = (named: string): Model => {
@@ -417,6 +415,7 @@ export const run = async (): Promise<void> => {
     },
     log: hub.channel("machine.live"),
   })
+  const liveLanguage = knob("BERRY_LIVE_LANGUAGE")
   machine = new Machine({
     now: () => Date.now(), // §19.3/§10.14: the machine's one time sense, stated here
     records,
@@ -440,7 +439,7 @@ export const run = async (): Promise<void> => {
             // en-US whatever the caller speaks), and unpinned ASR
             // auto-detects per utterance — one Russian call drifted
             // through Japanese and Portuguese.
-            ...(knob("BERRY_LIVE_LANGUAGE") === undefined ? {} : { language: knob("BERRY_LIVE_LANGUAGE") }),
+            ...(liveLanguage === undefined ? {} : { language: liveLanguage }),
           },
         }),
     table,

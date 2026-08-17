@@ -37,7 +37,7 @@ test("§11.6 an envelope split across deltas still frames once — one splitter,
   assert.deepEqual(frames[0].part.bytes, utf8.encode("whole"))
 })
 
-test("§11.6 bytes that are not UTF-8 return as bytes, never dropped or thrown", () => {
+test("§11.6 the file bridge's own override keeps the bytes passthrough — non-UTF-8 returns as bytes, never dropped or thrown", () => {
   const bridge = new FileBridge()
   const frames = bridge.accept({ kind: "stdout", bytes: new Uint8Array([0xff, 0xfe, 0x0a]) })
   assert.equal(frames.length, 1)

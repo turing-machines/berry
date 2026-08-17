@@ -5,6 +5,7 @@ import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "r
 import { BerryApi, isObject, type BlockEnvelopeView, type ClosureMeasure, type JsonValue, type StandingRole } from "../../packages/protocol/api"
 import { PART_BLOCK, PART_TEXT } from "../../../server/wire"
 import { formatSize } from "./entry"
+import { pretty, PRETTY_CAP, shortHex } from "./payload"
 import { color, font } from "../../packages/ui/theme"
 
 /**
@@ -14,21 +15,12 @@ import { color, font } from "../../packages/ui/theme"
  * its shape, parents), and every id it references is one tap from its
  * own inspector — the graph walks BY REFERENCE, never by scrolling.
  */
-const CAP = 20_000
-
-const pretty = (value: JsonValue | undefined): string => {
-  if (value === undefined) return ""
-  const text = JSON.stringify(value, null, 1) ?? ""
-  return text.length > CAP ? `${text.slice(0, CAP)}… (${text.length} chars)` : text
-}
-
-const short = (id: string): string => `${id.slice("sha256:".length, "sha256:".length + 12)}…`
 
 const IdRow = ({ id, note, onOpen }: { id: string; note?: string; onOpen: (id: string) => void }) => (
-  <Pressable accessibilityLabel={`open block ${short(id)}`} style={styles.idRow} onPress={() => onOpen(id)}>
+  <Pressable accessibilityLabel={`open block ${shortHex(id)}`} style={styles.idRow} onPress={() => onOpen(id)}>
     <Ionicons name="git-commit-outline" size={13} color={color.accent} />
     <Text style={styles.idText} numberOfLines={1}>
-      {short(id)}
+      {shortHex(id)}
     </Text>
     {note !== undefined && <Text style={styles.idNote}>{note}</Text>}
     <Ionicons name="chevron-forward" size={12} color={color.grip} />
@@ -46,7 +38,7 @@ const MessageParts = ({ payload, onOpen }: { payload: { readonly [key: string]: 
         if (part["kind"] === PART_TEXT && typeof part["text"] === "string") {
           return (
             <Text key={at} style={styles.prose}>
-              {part["text"].length > CAP ? `${part["text"].slice(0, CAP)}…` : part["text"]}
+              {part["text"].length > PRETTY_CAP ? `${part["text"].slice(0, PRETTY_CAP)}…` : part["text"]}
             </Text>
           )
         }

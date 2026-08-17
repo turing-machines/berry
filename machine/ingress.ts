@@ -12,7 +12,7 @@ import type { MapView } from "../core/store.ts"
 import { classifyKey, foldMap, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
 import type { HeadName, MapKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName, mapKeyFrom } from "../core/names.ts"
-import { checkProvider, readExecutionValue, readModelConfigValue, readValueOperand } from "./admission.ts"
+import { admitStoreWrite, checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import { mirrorToolKeys, runSetup } from "./systools.ts"
 import { SYS_RUN } from "./systool-table.ts"
@@ -277,8 +277,19 @@ const readAttachment = (
     throw fault("attachment_invalid", { at, expected: "name: string, or absent", observed: typeof name })
   }
   const scrubbed = name === undefined ? undefined : scrubAttachmentName(name)
+  const blob = entry["blob"]
+  let blobId: BlobId
+  try {
+    blobId = blobIdFromText(typeof blob === "string" ? blob : "")
+  } catch {
+    throw fault("attachment_invalid", {
+      at,
+      expected: "blob: a sha256:<64 hex> BlobId",
+      observed: typeof blob === "string" ? blob.slice(0, 80) : typeof blob,
+    })
+  }
   return {
-    blob: blobIdFromText(typeof entry["blob"] === "string" ? entry["blob"] : ""),
+    blob: blobId,
     mediaType,
     size,
     ...(scrubbed === undefined || scrubbed.length === 0 ? {} : { name: scrubbed }),
@@ -474,7 +485,13 @@ export const ingressTranscript = async (deps: IngressDeps, head: HeadName, text:
  * carries; only the author differs (the door's own provenance, never
  * a model pass). A client that needs a sub-agent NOW composes it from
  * this one primitive — the model path stays untouched beside it. */
-export type RunIngress = Readonly<{ head: HeadName }>
+export type RunIngress = Readonly<{
+  head: HeadName
+  /** docs/LIVE.md THE LINE WAITS: an empty opening birthed an unwoken
+   * live line — the door computed the verdict once; callers read it
+   * here, never by re-parsing the body. */
+  waiting: boolean
+}>
 
 export type RunIngressDeps = IngressDeps &
   Readonly<{
@@ -541,9 +558,11 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
     // store's own dial vocabulary only: `tools/<name> = false|true`
     // hides one instruction, `table/held = [names]` holds EXACTLY the
     // named set (the scalable form — a tool added tomorrow does not
-    // leak into an attenuated head). Dials can only ATTENUATE a fresh
-    // head, never declare or amplify, so the door needs no admission
-    // beyond the shape.
+    // leak into an attenuated head). The door gates the key class and
+    // routes the write through the ONE admission over the caller's
+    // fold at the branch point, so monotonicity holds by construction
+    // — a hand-rolled shape check here once let a door dial UNHIDE an
+    // inherited `false` and WIDEN an inherited held table.
     const DIALS_EXPECTED = 'store: [{ key: "tools/<name>", value: boolean } | { key: "table/held", value: ["sys_send", ...] }] — the child\'s table dials'
     if (body["store"] !== undefined) {
       if (!Array.isArray(body["store"])) throw fault("run_invalid", { expected: DIALS_EXPECTED })
@@ -552,18 +571,11 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
         const dialKey = mapKeyFrom(held["key"])
         const kind = classifyKey(dialKey).kind
         const dialValue = held["value"]
-        const lawful =
-          (kind === "tool" && typeof dialValue === "boolean") ||
-          (kind === "table-held" && Array.isArray(dialValue) && dialValue.every((name) => typeof name === "string"))
-        if (!lawful) throw fault("run_invalid", { observed: held["key"], expected: DIALS_EXPECTED })
-        const dial = Block.create({
-          type: MESSAGE_TYPE,
-          payload: { role: "assistant", parts: [{ kind: "json", value: dialValue as JsonValue }] },
-          provenance: viaHttp(),
-          parents: [],
-        })
-        extra.push(dial)
-        carries.push({ key: dialKey, block: dial.id })
+        const isDial = (kind === "tool" && typeof dialValue === "boolean") || (kind === "table-held" && dialValue !== undefined && dialValue !== null)
+        if (!isDial) throw fault("run_invalid", { observed: held["key"], expected: DIALS_EXPECTED })
+        const write = admitStoreWrite(view, dialKey, dialValue as JsonValue, { provenance: viaHttp() })
+        extra.push(...write.minted)
+        carries.push({ key: dialKey, block: write.block })
       }
     }
     // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: `context` is the
@@ -577,7 +589,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
         throw fault("run_invalid", { expected: "context: an ordered array of references — sha256 ids, standing keys, or literal text entries" })
       }
       for (const [at, element] of body["context"].entries()) {
-        const ref = readExecutionValue(view, redactJson(deps.redact, element as JsonValue), viaHttp())
+        const ref = readExecutionValue(view, redactJson(deps.redact, element as JsonValue), `$.context[${at}]`, viaHttp())
         extra.push(...ref.minted)
         declared.push(ref.block)
       }
@@ -673,7 +685,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
       throw error
     }
     if (!waiting) deps.wake(name)
-    return { head: name }
+    return { head: name, waiting }
   }
 }
 

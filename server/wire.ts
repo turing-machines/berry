@@ -100,6 +100,10 @@ export type HeadEntry = Readonly<{
   epoch: number
   status: string
   queued: number
+  /** §10.7: the activity register's busy verdict at the read — served
+   * on the index door so a client's busy mirror heals on every re-read
+   * (a torn wire once left a busy dot lit over an idle machine). */
+  busy: boolean
   model?: Readonly<{ provider: string; model: string }>
 }>
 export type HeadsPage = Readonly<{

@@ -5,7 +5,7 @@ import MarkdownIt from "markdown-it"
  * projection, seated here because vendor wire stops at adapters
  * (§17.1): composition hands it to the door, and a door composed
  * without one still faces text readable. ONE vendor across the system:
- * the glass's prose factory (app/src/markdown.ts) and this reading
+ * the glass's prose factory (clients/glass/src/markdown.ts) and this reading
  * share markdown-it and the same laws — two instances forced by the
  * process boundary, never two grammars. THE DOCUMENT FACE EXECUTES
  * NOTHING: raw html inside markdown shows as visible text (the

@@ -9,6 +9,7 @@ import { ExportTray } from "./export-tray"
 import { CHIP_ICON } from "./chip"
 import { DocView } from "./doc-view"
 import type { GalleryEntry } from "./entry"
+import { shortHex } from "./payload"
 import { faceHistoryOf, type FaceFact } from "./feed"
 import { HeadPane } from "./head-pane"
 import { LiveViewMount, ShellAttachPane } from "./live-view"
@@ -88,34 +89,13 @@ const PastFaces = ({ api, head, name, onOpen }: { api: BerryApi; head: string; n
             />
             <Text style={styles.pastText}>{`face ${at + 1}${at === facts.length - 1 ? " · present" : ""}`}</Text>
             <Text style={styles.pastMeta} numberOfLines={1}>
-              {fact.block === null ? "taken down" : fact.block.slice("sha256:".length, "sha256:".length + 12)}
+              {fact.block === null ? "taken down" : shortHex(fact.block)}
             </Text>
           </Pressable>
         ))
         .reverse()}
     </ScrollView>
   )
-}
-
-/** The dock's file pane: THE ONE fallback chain (attachments.tsx
- * EntryPreview) in the pane slot, with the dock's Live|Raw instrument
- * riding on the page branch. A second chain once lived here and
- * diverged from the viewer's. */
-const FilePaneBody = ({
-  head,
-  entry,
-  onAct,
-  raw,
-  onRaw,
-}: {
-  head: string
-  entry: GalleryEntry
-  onAct: (head: string, block: string, report: Parameters<NonNullable<Parameters<typeof EntryPreview>[0]["onReport"]>>[1]) => void
-  raw: boolean
-  onRaw: (raw: boolean) => void
-}) => {
-  if (entry.kind === "closure") return null
-  return <EntryPreview entry={entry} slot="pane" onReport={(block, report) => onAct(head, block, report)} raw={raw} onRaw={onRaw} />
 }
 
 /** §12: the live face of a surface slot. A slot naming showable bytes
@@ -224,8 +204,10 @@ export const AuxDock = ({
       .catch((cause: unknown) => setActNote(cause instanceof Error ? cause.message : String(cause)))
   }
 
-  const pane = panes.find((held) => paneId(held) === active) ?? panes[0]
-  const activeId = pane === undefined ? "" : paneId(pane)
+  // `active` arrives RESOLVED (App's one fallback) — the dock re-derives
+  // nothing, so the navigator's fill and the dock's face cannot disagree.
+  const pane = panes.find((held) => paneId(held) === active)
+  const activeId = active
 
   // THE PERSISTENT SLOTS (§12.8): every attach view reserved to this
   // shell's own offer holds a slot while its TAB stands in the
@@ -330,7 +312,7 @@ export const AuxDock = ({
                     onOpenBeside(pane.head, {
                       kind: "page",
                       key: block,
-                      name: `${pane.key.slice("surface/".length)} · ${block.slice("sha256:".length, "sha256:".length + 8)}`,
+                      name: `${pane.key.slice("surface/".length)} · ${shortHex(block)}`,
                       meta: "past face",
                       mediaType: "text/html",
                       uri: api.pageUrl(block),
@@ -347,7 +329,10 @@ export const AuxDock = ({
           )
         })()
       ) : (
-        <FilePaneBody head={pane.head} entry={pane.entry} onAct={act} raw={modeOf(activeId) === "raw"} onRaw={(next) => setMode(activeId, next ? "raw" : "live")} />
+        // The file pane rides THE ONE fallback chain (attachments.tsx
+        // EntryPreview) in the pane slot — a second chain once lived here
+        // and diverged from the viewer's.
+        <EntryPreview entry={pane.entry} slot="pane" onReport={(block, report) => act(pane.head, block, report)} raw={modeOf(activeId) === "raw"} onRaw={(next) => setMode(activeId, next ? "raw" : "live")} />
       )}
       {slots.map((slot) => {
         const shown = pane !== undefined && pane.kind === "live-view" && pane.process === slot.process

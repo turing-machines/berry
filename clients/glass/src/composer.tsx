@@ -73,16 +73,16 @@ export const Composer = ({
   upload: (bytes: ArrayBuffer, mediaType: string) => Promise<UploadAnswer>
   /** The draft's home in glass-local memory — the typed words survive a
    * dock swap, a head switch and a reload until the send lands. */
-  draftKey?: string
+  draftKey: string
   /** The card floats over the feed; the surface pads its tail by this
    * measured height so no message hides beneath it. */
-  onHeight?: (height: number) => void
+  onHeight: (height: number) => void
 }) => {
-  const [draft, setDraft] = useState(() => (draftKey === undefined ? "" : loadDraft(draftKey)))
+  const [draft, setDraft] = useState(() => loadDraft(draftKey))
   const holdDraft = useCallback(
     (text: string) => {
       setDraft(text)
-      if (draftKey !== undefined) saveDraft(draftKey, text)
+      saveDraft(draftKey, text)
     },
     [draftKey],
   )
@@ -220,7 +220,7 @@ export const Composer = ({
       // alike — without stomping what the user typed or staged meanwhile
       setDraft((current) => {
         const kept = current === "" ? text : current
-        if (draftKey !== undefined) saveDraft(draftKey, kept)
+        saveDraft(draftKey, kept)
         return kept
       })
       setStaged((current) => {
@@ -250,7 +250,7 @@ export const Composer = ({
 
   if (closed) {
     return (
-      <View style={styles.float} onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}>
+      <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
         <View style={styles.card}>
           <Text style={styles.closedText}>This head is closed.</Text>
         </View>

@@ -8,7 +8,7 @@ import type { ContentMessage, Message } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
 import { PROGRAM_INTERPRETERS } from "../ports/computer.ts"
 import type { Program } from "../ports/computer.ts"
-import { projectMessageProgram, projectSpawnMessageProgram } from "../mmi/program.ts"
+import { PROGRAM_FENCE_MULTIPLE, PROGRAM_FENCE_UNTERMINATED, projectMessageProgram, projectSpawnMessageProgram } from "../mmi/program.ts"
 import { utf8, utf8Strict } from "../core/codec.ts"
 
 
@@ -70,7 +70,7 @@ export const TOOL_ROUTE_UNGRANTED = "tool_route_ungranted"
 /** §13.2: multiple, stray or unterminated fences fault, never guessed —
  * only the plain not-a-program shapes (no `#!`, a prose fence that holds
  * no program) are content and fall through to the Model route. */
-const FENCE_FAULTS: ReadonlySet<string> = new Set(["program_fence_unterminated", "program_fence_multiple"])
+const FENCE_FAULTS: ReadonlySet<string> = new Set([PROGRAM_FENCE_UNTERMINATED, PROGRAM_FENCE_MULTIPLE])
 
 
 /** The sync half of the one route reader (§13.1): a MESSAGE's route is

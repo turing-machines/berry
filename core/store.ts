@@ -3,8 +3,8 @@ import { isJsonObject } from "./json.ts"
 import { fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import { blockIdFromText } from "./codec.ts"
-import type { Block } from "./block.ts"
-import { GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
+import type { Block, Provenance } from "./block.ts"
+import { Block as BlockClass, GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
 import type { MapKey, ToolName } from "./names.ts"
 import { mapKeyFrom, toolNameFrom } from "./names.ts"
 import { decodeMessage } from "./message.ts"
@@ -270,7 +270,7 @@ export const MODEL_CONFIG_KEY = mapKeyFrom("model/config")
  * here does not exist for this head — and a tool added to the machine
  * tomorrow does not leak into an attenuated head by default. */
 export const TABLE_HELD_KEY = mapKeyFrom("table/held")
-export const TOOLS_NAMESPACE = "tools/"
+const TOOLS_NAMESPACE = "tools/"
 /** §9.1/§9.2: the head's CONTEXT — ONE standing declaration of what
  * enters its system region and in what ORDER: a message block whose
  * ordered parts pin the standing content (records lie under ANY free
@@ -278,6 +278,18 @@ export const TOOLS_NAMESPACE = "tools/"
  * scans, no name conventions, no ordering by key spelling: the list
  * is the law of the prompt. */
 export const CONTEXT_KEY = mapKeyFrom("context")
+/** §9.2: the ONE shape of a `context` declaration — a system message
+ * whose ordered block parts pin the standing content, the pins its
+ * parents, so a closure carries the whole prompt. Every minter (the
+ * machine's branch tail, the write door) constructs HERE; two
+ * spellings of the shape once stood one field apart. */
+export const contextDeclarationBlock = (pins: readonly BlockId[], provenance: Provenance): Block =>
+  BlockClass.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) },
+    provenance,
+    parents: [...pins],
+  })
 /** §13.3/§6.7: the head's birth note — caller, lifecycle, ending law.
  * A free-shaped key the machinery reads by name; the closure delivery
  * and the RUNS region consult it, and clearing it is unlink. */
@@ -291,9 +303,6 @@ export const HEAD_NOTE_KEY = mapKeyFrom("head")
  * refold equality. */
 export const MAP_CHECKPOINT_KEY = mapKeyFrom("map/checkpoint")
 export const CHECKPOINT_OP = "map.checkpoint"
-
-/** MapKey for a tool declaration (§14.1): `tools/<name>`. */
-export const toolStoreKey = (tool: ToolName): MapKey => mapKeyFrom(`${TOOLS_NAMESPACE}${tool}`)
 
 /** §9.1: the recognized system-key classes as ONE spoken list, derived
  * from the very constants the classifier below reads — every teaching

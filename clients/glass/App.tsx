@@ -65,11 +65,12 @@ const NARROW_BREAKPOINT = 700
 const SHELL_CHROME_CSS = [
   `#berry-titlebar{-webkit-app-region:drag;app-region:drag;padding-left:env(titlebar-area-x,0px);padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw))}`,
   `#berry-titlebar [role="button"]{-webkit-app-region:no-drag;app-region:no-drag}`,
-  // No overlay ever needs its own WCO padding: an overlay LIVES IN THE
-  // WORK AREA (an absolute fill inside its pane, below the shell
-  // header), so the native caption buttons can never cover its
-  // controls — a full-window Modal once put the viewer's close button
-  // exactly beneath them.
+  // Pane overlays need no WCO padding: they LIVE IN THE WORK AREA (an
+  // absolute fill inside a pane, below the shell header), so the native
+  // caption buttons can never cover their controls — a full-window
+  // Modal once put the viewer's close button exactly beneath them. The
+  // settings sheet is the one full-window Modal left; its card stays
+  // centered, clear of the caption strip.
 ].join("\n")
 
 export default function App() {
@@ -236,8 +237,9 @@ export default function App() {
     [ui.panes],
   )
   const paneIds = useMemo(() => new Set(panes.map(paneId)), [panes])
-  // The aux dock's ONE showing pane — the same fallback the dock draws
-  // with, so the navigator's fill and the dock's face never disagree.
+  // The aux dock's ONE showing pane, resolved HERE alone and handed to
+  // the dock — one fallback, agreement by construction (a parallel
+  // respelling in the dock once had to match this line by luck).
   const activePaneId = useMemo(() => {
     const active = panes.find((pane) => paneId(pane) === ui.active) ?? panes[0]
     return active === undefined ? "" : paneId(active)
@@ -428,7 +430,7 @@ export default function App() {
       key={`aux·${ui.line}`}
       serverUrl={serverUrl}
       panes={panes}
-      active={ui.active}
+      active={activePaneId}
       surfaces={index.surfaces}
       views={index.views}
       liveProcesses={index.liveProcesses}
@@ -622,11 +624,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     backgroundColor: color.panel,
-    shadowColor: color.shadow,
-    shadowOpacity: 0.18,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 12,
+    boxShadow: `0 8px 24px ${color.shadow}`,
   },
   overlayLeft: { left: 0, borderRightWidth: 1, borderRightColor: color.border },
   overlayRight: { right: 0, borderLeftWidth: 1, borderLeftColor: color.border },

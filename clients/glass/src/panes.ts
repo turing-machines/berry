@@ -1,4 +1,5 @@
 import { FILE_KINDS, type FileEntry, type FileKind } from "./entry.ts"
+import { shortHex } from "./payload.ts"
 import { isObject, type JsonValue, type ProcessesPage, type MapEntryView } from "../../../server/wire.ts"
 
 /**
@@ -50,7 +51,7 @@ export const paneLabel = (pane: Pane): string =>
     : pane.kind === "name"
       ? pane.key.slice("surface/".length)
       : pane.kind === "block"
-        ? `#${pane.block.slice("sha256:".length, "sha256:".length + 8)}`
+        ? `#${shortHex(pane.block)}`
         : pane.kind === "live-view"
           ? "live view"
           : pane.entry.name

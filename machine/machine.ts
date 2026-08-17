@@ -20,7 +20,7 @@ import { decodeProcessRecord } from "../core/process.ts"
 import type { LiveProcess, LiveView } from "./process-manager.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Step } from "./step.ts"
-import type { StepParts } from "./step.ts"
+import type { LiveSelection, StepParts } from "./step.ts"
 import { composePass, modelConfigOf } from "./compose.ts"
 import { foldMapEntry, MODEL_CONFIG_KEY } from "../core/store.ts"
 import type { ModelEntry } from "../ports/model.ts"
@@ -33,7 +33,7 @@ import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
 import { INTERRUPT_CAUSE, recoverHead, SEVERED_CAUSE } from "./recovery.ts"
 
-export type MachineParts = Omit<StepParts, "signal"> &
+export type MachineParts = StepParts &
   Readonly<{
     /** The failure ladder's base silent delay (§10.13); each silent rung
      * doubles it. */
@@ -55,9 +55,10 @@ export type MachineParts = Omit<StepParts, "signal"> &
  * number; composition names it, tests may override. */
 export const DEFAULT_BASE_DELAY_MS = 1000
 
-/** §10.8: an announcement's statement cap — exported so a client
- * building a statement can HOLD itself under the slice instead of
- * trusting a comment ("must stay under 2048" once held only by
+/** §10.8: an announcement's statement cap. Clients read the mirrored
+ * constant in server/wire.ts; this export exists so the walls witness
+ * (tests/laws/dependencies.test.ts) pins the two as ONE number instead
+ * of trusting a comment ("must stay under 2048" once held only by
  * prose while the machine cut silently). */
 export const ANNOUNCE_STATEMENT_CAP = 2048
 
@@ -572,8 +573,7 @@ export class Machine {
     // wire stand up HERE, over a birth composition (exactly what a
     // pass would read). The caller's first settled transcript is then
     // the first input that schedules the head.
-    const opening = (body as Record<string, unknown>)["input"]
-    if (typeof opening === "string" && opening.trim() === "") void this.primeLine(born.head)
+    if (born.waiting) void this.primeLine(born.head)
     return born
   }
 
@@ -597,7 +597,7 @@ export class Machine {
   /** docs/LIVE.md: the composition's admitted streaming model — the
    * same fact the brief states, served so a client's deterministic
    * dial can select it; undefined when none is admitted. */
-  liveModel(): Readonly<{ provider: string; model: string; language?: string }> | undefined {
+  liveModel(): LiveSelection | undefined {
     return this.parts.liveModel
   }
 
@@ -631,17 +631,15 @@ export class Machine {
 
   /** §7.2/§10.22: the client's model selection on a STANDING head —
    * the same one store mechanism and fence, the door's provenance.
-   * The chain moved OUTSIDE a settlement, so the queue notice tells
-   * every subscribed glass to re-read (§10.6) — the picker on a
-   * second glass never shows a dead selection. */
+   * The commit announces itself (§10.6): the ingress store's one
+   * notice home tells every subscribed glass to re-read — the picker
+   * on a second glass never shows a dead selection. */
   async ingressModel(head: HeadName, config: JsonValue): Promise<ModelIngress> {
-    const selected = await ingressModel(
+    return ingressModel(
       { records: this.ingressRecords, ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }) },
       head,
       config,
     )
-    this.observation.queueChanged(head)
-    return selected
   }
 
   /** §6.7's one close mechanism from a door — deterministic, no pass;

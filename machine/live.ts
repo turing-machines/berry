@@ -51,8 +51,8 @@ export type LivePumpParts = Readonly<{
   log?: Log
 }>
 
-/** The dial wall's one home — composition may restate it. */
-export const DEFAULT_DIAL_MS = 20_000
+/** The dial wall's one home. */
+const DEFAULT_DIAL_MS = 20_000
 
 /** The input backlog's bound while a wire reopens — about ten seconds
  * of PCM16 at the dialects' input rates; beyond it the OLDEST bytes

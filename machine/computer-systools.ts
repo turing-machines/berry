@@ -92,8 +92,11 @@ export const computerSystools = (
       }
     },
 
-    /** §15.8: requires an active ProcessId; ok only from the durable exit;
-     * a lost terminal records uncertainty and settles indeterminate. */
+    /** §15.8 through the manager's stop law (process-manager.ts): stop
+     * ENSURES not-running — a durable `exit` proves termination, and a
+     * REAL id whose session is already gone IS the ensured state (death
+     * stopped it first); only a lost terminal records uncertainty and
+     * settles indeterminate. */
     [SYS_STOP]: async ({ message }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")

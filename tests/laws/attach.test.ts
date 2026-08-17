@@ -309,7 +309,7 @@ test("host departure severs a live driver loudly; a second driver replaces a pen
 
 test("§12.11 focus at the seam: PRESENCE never creates a claim, real interaction does, presence renews it, release releases — and the guard's after answers the snapshot's evidence", () => {
   let clock = 1000
-  const session = new AttachSession(main, proc(), ASK, "drive-token-0123456789abcdef", "host-token-0123456789abcdef", SILENT, () => undefined, () => clock, 5000)
+  const session = new AttachSession(proc(), ASK, "drive-token-0123456789abcdef", "host-token-0123456789abcdef", SILENT, () => undefined, () => clock, 5000)
 
   // Presence alone: no claim is born — the pane that took OS focus by
   // mounting can never block the model as a fictional human hand.

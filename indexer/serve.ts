@@ -309,7 +309,8 @@ export const startRecall = async (deps: RecallDeps): Promise<Recall> => {
 // it does not share a process with: BERRY_DOOR names the machine,
 // BERRY_RECALL_PORT the service (default 7787), BERRY_EMBED_URL the
 // card. One knob, one spelling: composition/main.ts reads the same
-// names, and MACHINE_ENV scrubs them from every spawned program. The
+// names, and its programEnv seal (MACHINE_KNOBS) scrubs them from
+// every spawned program. The
 // port defaults restate server/wire.ts's numbers — the wall keeps this
 // layer import-free, and tests/laws/dependencies.test.ts pins the pair.
 if (process.argv[1]?.endsWith("serve.ts")) {

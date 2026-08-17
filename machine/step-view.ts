@@ -20,7 +20,7 @@ export const KEY_UNKNOWN = "key_unknown"
  * A live machine copied one digit wrong, read a bare dead end, decided
  * the digest path was impossible and hunted its own bytes through a
  * forty-block ritual. */
-export const unknownBlockFault = (
+const unknownBlockFault = (
   read: (id: BlockId) => Block | undefined,
   ids: Iterable<BlockId>,
   miss: BlockId,

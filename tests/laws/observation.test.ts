@@ -31,7 +31,10 @@ class ScriptedModel implements Model {
   }
 
   generate(): AsyncIterable<ModelEvent> {
-    const pass = this.passes.shift() ?? []
+    // Exhaustion is TERMINAL (a lawful empty pass), never a zero-event
+    // stream: the carrier retries zero-event streams unboundedly, and
+    // an injected no-op sleep would spin that retry into a hot loop.
+    const pass = this.passes.shift() ?? [{ kind: "end", carry: null, usage: null } as ModelEvent]
     return (async function* () {
       if (pass === "throw-timeout") throw fault("model_timeout", { silenceMs: 60_000 })
       yield* pass
@@ -95,7 +98,7 @@ test("§10.7 settlement clears the activity register — already at the settled 
   assert.ok(notices.some((n) => n.kind === "settled"))
 })
 
-test("§16.4 a scheduler failure emits its structured fault before the idle notification", async () => {
+test("§10.12 an empty pass's structured fault reaches the channel before the idle notification", async () => {
   const { machine, notices, input } = await rig([[{ kind: "end", carry: null, usage: null }], [{ kind: "text", delta: "recovered" }, { kind: "end", carry: null, usage: null }]])
   await machine.send(main, input.id)
   await machine.idle()

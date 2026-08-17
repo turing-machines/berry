@@ -52,32 +52,36 @@ export const handleAttach = async (attaches: AttachRegister, req: IncomingMessag
   const { token, route } = tokenOf(url)
   const session = attaches.driveSession(token)
   if (session === undefined) {
-    json(res, 404, { error: "unknown attach" })
+    json(res, 404, { fault: { code: "attach_unknown", detail: { expected: "a live attach token" } } })
     return
   }
   if (req.method === "POST" && route === "guard") {
     const body = await readJson(req, GUARD_BODY_BYTES)
     if (body === undefined) {
-      json(res, 400, { error: "body must be JSON" })
+      json(res, 400, { fault: { code: "body_invalid", detail: { expected: "well-formed JSON" } } })
       return
     }
     json(res, 200, session.guard(isJsonObject(body) ? (body["phase"] as JsonValue) : null))
     return
   }
-  json(res, 404, { error: "unknown attach route" })
+  json(res, 404, { fault: { code: "route_unknown", detail: { expected: "a declared attach route" } } })
 }
 
-/** The one entry for every /attach/ upgrade. Returns true when the
- * socket was taken (accepted or refused as a WebSocket); false leaves
- * it to the caller. */
-export const handleAttachUpgrade = (attaches: AttachRegister, req: IncomingMessage, socket: Duplex, url: URL): boolean => {
+/** The one entry for every /attach/ upgrade — the socket is TAKEN
+ * whatever the path: accepted, refused as a WebSocket, or destroyed.
+ * A returned-boolean contract once left the not-taken arm to a caller
+ * that ignored it, and a sub-routed upgrade hung to client timeout. */
+export const handleAttachUpgrade = (attaches: AttachRegister, req: IncomingMessage, socket: Duplex, url: URL): void => {
   const { token, route } = tokenOf(url)
-  if (route !== "") return false
+  if (route !== "") {
+    socket.destroy() // a sub-routed upgrade is no wire — closed whole, never left hanging
+    return
+  }
 
   const drive = attaches.driveSession(token)
   if (drive !== undefined) {
     const ws = acceptWebSocket(req, socket, ATTACH_MESSAGE_BYTES)
-    if (ws === undefined) return true
+    if (ws === undefined) return
     // §12.8 rendezvous: a driver with no host WAITS at the session's
     // bounded barrier instead of losing to normal client startup; the
     // session closes it stating the reserved offer past the bound.
@@ -85,16 +89,16 @@ export const handleAttachUpgrade = (attaches: AttachRegister, req: IncomingMessa
       relay: (message: AttachMessage) => ws.send(message.data, message.binary),
       close: (code, reason) => ws.close(code, reason),
     })
-    if (detach === undefined) return true // the session already ended, closed stating it
+    if (detach === undefined) return // the session already ended, closed stating it
     ws.onMessage((message) => drive.fromDriver({ binary: message.binary, data: message.data }))
     ws.onClose(detach)
-    return true
+    return
   }
 
   const host = attaches.hostSession(token)
   if (host !== undefined) {
     const ws = acceptWebSocket(req, socket, ATTACH_MESSAGE_BYTES)
-    if (ws === undefined) return true
+    if (ws === undefined) return
     // §12.8 tenancy and reservation: the host wire STATES who hosts
     // and WHICH OFFER it fulfills (?client=...&offer=...) — the
     // session enforces both at the relay boundary: a mismatched offer
@@ -117,7 +121,7 @@ export const handleAttachUpgrade = (attaches: AttachRegister, req: IncomingMessa
       stated === null || stated === "" ? undefined : stated.slice(0, 40),
       statedOffer === null ? undefined : statedOffer.slice(0, 64),
     )
-    if (detach === undefined) return true // refused at the boundary, closed stating the law
+    if (detach === undefined) return // refused at the boundary, closed stating the law
     ws.onMessage((message) => {
       if (message.data.byteLength === 0) return
       const prefix = message.data[0]
@@ -147,10 +151,9 @@ export const handleAttachUpgrade = (attaches: AttachRegister, req: IncomingMessa
       }
     })
     ws.onClose(detach)
-    return true
+    return
   }
 
   // Unknown token: refuse as a WebSocket refusal, not a hang.
   socket.destroy()
-  return true
 }

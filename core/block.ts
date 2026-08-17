@@ -61,7 +61,7 @@ export const machineProvenance = (op: string): Provenance => ({ kind: MACHINE_KI
  * back. `reply` is the sender's DECLARED intent — the one party who
  * knows whether an answer is awaited says so at the call; a machine
  * relay never awaits one, so answer loops are unrepresentable. */
-export const SEND_OP = "send"
+const SEND_OP = "send"
 export const sendProvenance = (from: string, reply: boolean): Provenance => ({ kind: MACHINE_KIND, data: { op: SEND_OP, from, ...(reply ? { reply: true } : {}) } })
 /** The one recognizer — the sender of a send envelope, or undefined
  * for every other block. Reads provenance only: content never claims. */

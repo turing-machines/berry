@@ -8,7 +8,7 @@ import { decodeProcessRecord } from "./process.ts"
 import { decodeSignatureValue } from "./sign.ts"
 import { decodeStoreRecord } from "./store.ts"
 import type { Block } from "./block.ts"
-import { BLOB_TYPE, MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
+import { MESSAGE_TYPE, PROCESS_TYPE } from "./block.ts"
 
 /**
  * The exposure law (§4.7): every typed BlockId a known payload codec
@@ -44,7 +44,7 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
             const record = decodeStoreRecord(store)
             if (record.block !== null) push(record.block)
           }
-          // §15 sys_sign law 3: what was signed is pinned forever — the
+          // §15.S3: what was signed is pinned forever — the
           // signed block attaches as a parent of the result by graph law.
           if (signature !== undefined) push(decodeSignatureValue(signature).over)
           if (Array.isArray(parts)) {
@@ -70,8 +70,7 @@ export const exposedBlockIds = (type: BlockType, payload: JsonValue): readonly B
     if (record.event === "revived") push(record.program)
     return out
   }
-  if (type === BLOB_TYPE) return out
-  return out
+  return out // a blob descriptor exposes nothing — its bytes are BlobStore's
 }
 
 /**

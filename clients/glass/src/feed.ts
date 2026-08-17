@@ -13,6 +13,7 @@ import {
   type RecordPage,
 } from "../../../server/wire.ts"
 import { foldAnswers, readCards, type CardFace } from "./card-spec.ts"
+import { blockPartOf, jsonPartOf, partsOf, pretty, PRETTY_CAP, previewOf, salientOf, textOf } from "./payload.ts"
 
 /**
  * The fold from the head's record to feed rows. The record is the truth;
@@ -75,65 +76,10 @@ export type FeedItem =
    * present face, and this row opens the named block live. */
   | Readonly<{ kind: "surface"; id: string; name: string; block: string }>
 
-const CLIP = 600
-/** The record is the truth: a card carries its FULL text and the view
- * collapses; only a pathological payload is capped, with its size
- * stated instead of a silent cut. */
-const FULL_CAP = 16_000
-
-export const clip = (text: string): string => (text.length > CLIP ? `${text.slice(0, CLIP)}…` : text)
-
-const pretty = (value: JsonValue | undefined): string => {
-  if (value === undefined) return ""
-  const text = JSON.stringify(value, null, 1) ?? ""
-  return text.length > FULL_CAP ? `${text.slice(0, FULL_CAP)}… (${text.length} chars)` : text
-}
-
-/** The collapsed face of a value: strings clip by themselves, nesting
- * folds to {…}/[n] — a cut lands between tokens, never inside one. */
-const previewOf = (value: JsonValue | undefined, depth = 2): string => {
-  if (value === undefined) return ""
-  if (value === null || typeof value === "number" || typeof value === "boolean") return String(value)
-  if (typeof value === "string") {
-    const flat = value.replace(/\s+/g, " ").trim()
-    return JSON.stringify(flat.length > 72 ? `${flat.slice(0, 72)}…` : flat)
-  }
-  if (Array.isArray(value)) {
-    if (depth === 0) return `[${value.length}]`
-    const head = value.slice(0, 3).map((member) => previewOf(member as JsonValue, depth - 1))
-    return `[${head.join(", ")}${value.length > 3 ? `, …${value.length - 3}` : ""}]`
-  }
-  const entries = Object.entries(value)
-  if (depth === 0) return entries.length === 0 ? "{}" : "{…}"
-  const head = entries.slice(0, 6).map(([k, v]) => `${k}: ${previewOf(v as JsonValue, depth - 1)}`)
-  return `{${head.join(", ")}${entries.length > 6 ? `, …${entries.length - 6}` : ""}}`
-}
-
 /** Text previews collapse whitespace and cut between words. */
 const previewText = (text: string): string => {
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length > 220 ? `${flat.slice(0, 220)}…` : flat
-}
-
-/** The one human line of a call: the first string its input carries —
- * a command, a path, a prompt — never braces when a word will do.
- * Deliberately generic: tools are model-defined, so no tool name is
- * special-cased; a wordless input falls back to its compact face. */
-export const salientOf = (input: JsonValue | undefined): string => {
-  if (input === undefined || input === null) return ""
-  if (typeof input === "string") return previewLine(input)
-  if (isObject(input)) {
-    for (const value of Object.values(input)) {
-      if (typeof value === "string" && value.trim() !== "") return previewLine(value)
-    }
-  }
-  return previewOf(input, 1)
-}
-
-/** One line, tighter than a preview — the step row's width is small. */
-const previewLine = (text: string): string => {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length > 96 ? `${flat.slice(0, 96)}…` : flat
 }
 
 const card = (
@@ -150,30 +96,6 @@ const textCard = (
   tone: "ok" | "bad" | "pending" | "info",
 ): Extract<FeedItem, { kind: "card" }> => ({ kind: "card", id, title, preview: previewText(text), body: text, tone })
 
-const partsOf = (payload: JsonValue): readonly JsonValue[] => {
-  if (!isObject(payload) || !Array.isArray(payload["parts"])) return []
-  return payload["parts"]
-}
-
-const textOf = (payload: JsonValue): string =>
-  partsOf(payload)
-    .flatMap((part) => (isObject(part) && part["kind"] === PART_TEXT && typeof part["text"] === "string" ? [part["text"]] : []))
-    .join("")
-
-const jsonPartOf = (payload: JsonValue): JsonValue | undefined => {
-  for (const part of partsOf(payload)) {
-    if (isObject(part) && part["kind"] === PART_JSON) return part["value"]
-  }
-  return undefined
-}
-
-const blockPartOf = (payload: JsonValue): string | undefined => {
-  for (const part of partsOf(payload)) {
-    if (isObject(part) && part["kind"] === PART_BLOCK && typeof part["block"] === "string") return part["block"]
-  }
-  return undefined
-}
-
 const roleOf = (block: BlockView): string =>
   block.type === BLOCK_MESSAGE && isObject(block.payload) && typeof block.payload["role"] === "string" ? block.payload["role"] : ""
 
@@ -182,7 +104,7 @@ const roleOf = (block: BlockView): string =>
  * `referenced` into compact kinds); a block part whose target is a
  * blob descriptor is media, its display name riding as descriptor
  * provenance (§3.7). Closure roots never double as media tiles. */
-export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["referenced"]): readonly AttachmentView[] => {
+const attachmentsOf = (payload: JsonValue, referenced: RecordPage["referenced"]): readonly AttachmentView[] => {
   const views: AttachmentView[] = []
   const closureRoots = new Set<string>()
   for (const part of partsOf(payload)) {
@@ -198,7 +120,7 @@ export const attachmentsOf = (payload: JsonValue, referenced: RecordPage["refere
         roots: rootIds.map((id): ClosureRootView => {
           const target = referenced[id]
           if (target === undefined) return { id }
-          const text = target.type === BLOCK_MESSAGE ? clip(textOf(target.payload)).slice(0, 80) : ""
+          const text = target.type === BLOCK_MESSAGE ? textOf(target.payload).slice(0, 80) : ""
           return { id, type: target.type, ...(roleOf(target) === "" ? {} : { role: roleOf(target) }), ...(text === "" ? {} : { text }) }
         }),
       })
@@ -384,7 +306,7 @@ const resultSummary = (
       const target = referenced[part["block"]]
       if (target === undefined || target.type !== BLOCK_PROCESS || !isObject(target.payload)) continue
       const unit = target.payload["part"]
-      if (isObject(unit) && typeof unit["text"] === "string") evidence.push(unit["text"].length > FULL_CAP ? unit["text"].slice(0, FULL_CAP) : unit["text"])
+      if (isObject(unit) && typeof unit["text"] === "string") evidence.push(unit["text"].length > PRETTY_CAP ? unit["text"].slice(0, PRETTY_CAP) : unit["text"])
     }
   }
   return { line: [`${status} · ${code}${detail}`, ...evidence].join("\n"), tone: "bad" }
@@ -633,7 +555,7 @@ export const buildFeed = (page: RecordPage, busy = false): readonly FeedItem[] =
 /** The typographer's rule for scene breaks: one between two standing
  * neighbours, never at an edge, never doubled — a break marks a hidden
  * turn boundary, and an empty scene needs no marking. */
-export const collapseBreaks = (items: readonly FeedItem[]): readonly FeedItem[] => {
+const collapseBreaks = (items: readonly FeedItem[]): readonly FeedItem[] => {
   const kept: FeedItem[] = []
   for (const item of items) {
     if (item.kind !== "break") {

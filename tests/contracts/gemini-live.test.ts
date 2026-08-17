@@ -570,7 +570,7 @@ test("the wire is mortal, the session is not: goAway rotates to a resumed wire i
 test("the chat verb refuses teachably and the zoo states live families — the model registry stays one", async () => {
   const sheet = (await loadCatalogDir(fileURLToPath(new URL("../../catalog", import.meta.url)))).get("gemini")
   assert.ok(sheet !== undefined, "the shipped catalog carries a gemini sheet")
-  const dialect = new GeminiLive({ apiKey: "offline-test", sheet, connect: async () => ({ sendClientContent() {}, sendRealtimeInput() {}, close() {} }) })
+  const dialect = new GeminiLive({ apiKey: "offline-test", sheet, connect: async () => ({ sendClientContent() {}, sendRealtimeInput() {}, sendToolResponse() {}, close() {} }) })
   await assert.rejects(
     (async () => {
       for await (const _ of dialect.generate()) void _

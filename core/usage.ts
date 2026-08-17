@@ -2,7 +2,8 @@ import type { JsonValue } from "./json.ts"
 import { isJsonObject } from "./json.ts"
 import type { BlockId } from "./codec.ts"
 import type { Block } from "./block.ts"
-import { MODEL_KIND } from "./block.ts"
+import { GRAPH_PARENT_UNKNOWN, MODEL_KIND } from "./block.ts"
+import { fault } from "./fault.ts"
 
 /**
  * Usage accounting (§10.10): the pass stamp is evidence in the record —
@@ -81,7 +82,7 @@ export const foldTrajectoryUsage = (reader: (id: BlockId) => Block | undefined, 
       let cursor: BlockId | undefined = tip
       while (cursor !== undefined) {
         const block = reader(cursor)
-        if (block === undefined) break
+        if (block === undefined) throw fault(GRAPH_PARENT_UNKNOWN, { parent: cursor }) // §5.3: a hole in the chain is a storage fault, never a cheaper trajectory
         const stamp = readPassStamp(block)
         if (stamp !== undefined) yield stamp
         cursor = block.parents[0]

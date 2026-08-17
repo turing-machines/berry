@@ -2,13 +2,13 @@ import Anthropic from "@anthropic-ai/sdk"
 import type { JsonValue } from "../../../core/json.ts"
 import { isJsonObject } from "../../../core/json.ts"
 import { fault } from "../../../core/fault.ts"
-import { approxTokens, wireCallId } from "../dialect.ts"
+import { approxTokens, checkCardTemperature, renderProse, wireCallId } from "../dialect.ts"
 import type { MediaPart, Model, ModelCard, ModelConfig, ModelContext, ModelEntry, ModelEvent, ModelUsage, ProjectedPart } from "../../../ports/model.ts"
 import { MODEL_MEDIA_UNSUPPORTED } from "../../../ports/model.ts"
 import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
 import { providerFault } from "../openai-wire.ts"
-import type { ProviderSheet } from "../catalog.ts"
+import { sheetEntries, type ProviderSheet } from "../catalog.ts"
 
 /**
  * The Anthropic adapter: the Messages API dialect spoken to
@@ -50,16 +50,6 @@ type Message = Readonly<{ role: "user" | "assistant"; content: readonly ContentB
 
 const textBlock = (text: string): ContentBlock => ({ type: "text", text })
 
-const renderText = (parts: readonly ProjectedPart[]): string =>
-  parts
-    .flatMap((part) => {
-      if (part.kind === "media") return []
-      if (part.kind === "text") return [part.text]
-      if (part.kind === "json") return [JSON.stringify(part.value)]
-      throw fault("part_unprojected", { block: part.block, expected: "projected parts only (§10.2)" })
-    })
-    .join("\n")
-
 /** §10.5: what this dialect carries — image and PDF blocks; anything
  * else refuses before any request, a deterministic teaching. */
 const mediaBlock = (part: MediaPart): ContentBlock => {
@@ -78,7 +68,7 @@ const mediaBlock = (part: MediaPart): ContentBlock => {
 }
 
 const contentBlocks = (parts: readonly ProjectedPart[]): ContentBlock[] => {
-  const text = renderText(parts)
+  const text = renderProse(parts)
   const media = parts.filter((part): part is MediaPart => part.kind === "media")
   return [...(text.length === 0 ? [] : [textBlock(text)]), ...media.map(mediaBlock)]
 }
@@ -152,7 +142,7 @@ export const anthropicRequest = (config: ModelConfig, context: ModelContext, car
   const params = isJsonObject(config.params) ? config.params : {}
   const tuning = Object.fromEntries(Object.entries(params).filter(([key]) => !MACHINE_OWNED.has(key)))
   const maxTokens = typeof params["max_tokens"] === "number" && params["max_tokens"] > 0 ? params["max_tokens"] : (cardLimit ?? DEFAULT_MAX_TOKENS)
-  const system = renderText(context.system)
+  const system = renderProse(context.system)
   return {
     ...tuning,
     model: config.model.model,
@@ -174,8 +164,8 @@ export type AnthropicEvent = Readonly<{
   type?: string
   index?: number
   message?: Readonly<{ usage?: Readonly<{ input_tokens?: number; output_tokens?: number }> }>
-  content_block?: Readonly<{ type?: string; id?: string; name?: string; thinking?: string; data?: string }>
-  delta?: Readonly<{ type?: string; text?: string; partial_json?: string; thinking?: string; signature?: string; stop_reason?: string | null }>
+  content_block?: Readonly<{ type?: string; name?: string; thinking?: string; data?: string }>
+  delta?: Readonly<{ type?: string; text?: string; partial_json?: string; thinking?: string; signature?: string }>
   usage?: Readonly<{ output_tokens?: number }>
 }>
 
@@ -277,14 +267,13 @@ export class AnthropicChat implements Model {
   }
 
   async list(): Promise<readonly ModelEntry[]> {
-    return (this.sheet?.curated ?? []).map((model) => {
-      const card = this.sheet?.card(model)
-      return { ref: { provider: "anthropic", model }, ...(card === undefined ? {} : { card }) }
-    })
+    return sheetEntries("anthropic", this.sheet)
   }
 
   async *generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {
-    const body = anthropicRequest(config, context, this.sheet?.card(config.model.model)?.outputLimit)
+    const card = this.sheet?.card(config.model.model)
+    checkCardTemperature(config.params, card) // §10.22: the card's stated fact refuses the doomed request first
+    const body = anthropicRequest(config, context, card?.outputLimit)
     this.log.info("request", () => ({ model: config.model.model, messages: (body["messages"] as readonly unknown[]).length, tools: context.tools.length }))
     try {
       const stream = await this.open(body, signal)

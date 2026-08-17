@@ -4,6 +4,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-na
 
 import type { BerryApi, ClosureMeasure } from "../../packages/protocol/api"
 import { formatSize } from "./entry"
+import { shortHex } from "./payload"
 import { color, font } from "../../packages/ui/theme"
 
 /**
@@ -16,7 +17,6 @@ import { color, font } from "../../packages/ui/theme"
  * tray states IS what the download weighs — and the number teaches
  * before anything leaves.
  */
-const short = (id: string): string => id.slice("sha256:".length, "sha256:".length + 10)
 
 export const ExportTray = ({
   api,
@@ -77,8 +77,8 @@ export const ExportTray = ({
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
         {roots.map((root) => (
-          <Pressable key={root} accessibilityLabel={`remove root ${short(root)}`} style={styles.chip} onPress={() => onRemove(root)}>
-            <Text style={styles.chipText}>{short(root)}</Text>
+          <Pressable key={root} accessibilityLabel={`remove root ${shortHex(root)}`} style={styles.chip} onPress={() => onRemove(root)}>
+            <Text style={styles.chipText}>{shortHex(root)}</Text>
             <Ionicons name="close" size={11} color={color.inkMuted} />
           </Pressable>
         ))}

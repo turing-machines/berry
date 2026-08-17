@@ -49,7 +49,8 @@ when you are the backend.
 
 ## Worker: the one-shot
 
-`sys_run(value: <prompt|key|id>, input: <assignment>)`. The child
+`sys_run(context: [<manuals…>, <prompt|key|id>], input: <assignment>)` —
+the instruction LAST, closest to the conversation. The child
 works through calls; its first call-free pass IS its ending — the
 machine closes it and the closure hands you that pass's words, the
 final block pinned. Put EVERYTHING the work needs into the assignment
@@ -102,10 +103,10 @@ hold.
 
 ## Equip per head
 
-The child inherits your map whole — but its standing PROMPT starts
-bare: its standing prompt only. Declare what else it carries, in
-order, with the run's `context` (`["prompts/machine"]`): a worker on
-the workspace needs the machine manual, a narrow line needs nothing. To
+The child inherits your map whole — but its standing declaration
+starts EMPTY: only what the run's `context` names stands, in its
+order (`["prompts/machine", <the instruction>]`): a worker on the
+workspace carries the machine manual, a narrow line one literal. To
 aim the
 rest of the store, sandwich the spawn in ONE output: `sys_store` the
 change → `sys_run` → `sys_store` the restore — the child branches

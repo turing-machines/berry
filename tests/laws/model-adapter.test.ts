@@ -501,7 +501,7 @@ test("§10.22 the OpenAI sheet answers ONE card per family — window, output ca
   const adapter = new OpenAiChat({ apiKey: "test", sheet })
   const gpt5 = await adapter.card({ provider: "openai", model: "gpt-5" })
   assert.equal(gpt5?.contextWindow, 400_000)
-  assert.equal(gpt5?.temperature, false, "the reasoning family rejects temperature — stated as data, refused before any 400")
+  assert.equal(gpt5?.temperature, false, "the reasoning family rejects temperature — the card states the fact as data (no dialect consumes it yet)")
   assert.equal(gpt5?.reasoning?.dial?.kind, "effort")
   assert.ok((gpt5?.reasoning?.stallFloorMs ?? 0) >= 120_000, "a reasoning family raises the carrier's mid-stream floor")
   assert.equal((await adapter.card({ provider: "openai", model: "gpt-4.1-mini" }))?.contextWindow, 1_047_576)
@@ -510,6 +510,23 @@ test("§10.22 the OpenAI sheet answers ONE card per family — window, output ca
   assert.equal(oSeries?.reasoning?.mandatory, true, "o-series reasoning cannot be disabled")
   assert.equal((await adapter.card({ provider: "openai", model: "gpt-4o" }))?.contextWindow, 128_000)
   assert.equal(await adapter.card({ provider: "openai", model: "some-future-model" }), undefined)
+})
+
+test("§10.22 the temperature fact is CONSUMED: a params value the card refutes refuses before any wire — the vendor's deterministic 400 never burns a pass", async () => {
+  const sheet = (await loadCatalogDir(CATALOG_DIR)).get("openai")
+  assert.ok(sheet !== undefined)
+  const adapter = new OpenAiChat({ apiKey: "offline-test", sheet })
+  await assert.rejects(
+    (async () => {
+      for await (const _ of adapter.generate(
+        { model: { provider: "openai", model: "gpt-5" }, params: { temperature: 0.7 } },
+        context([]),
+        new AbortController().signal,
+      ))
+        void _
+    })(),
+    (error: unknown) => isFault(error) && error.fault.code === "model_rejected",
+  )
 })
 
 test("§10.22 the curated catalog answers from the same one sheet — a listed ref and its per-ref card can never disagree", async () => {

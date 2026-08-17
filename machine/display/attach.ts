@@ -95,7 +95,7 @@ export const ATTACH_ENDED = 4499
 /** §12.8: the rendezvous bounds — a barrier, never a queue. The byte
  * bound covers a driving client's opening burst (a CDP handshake is
  * small); the deadline is composition's to restate. */
-export const DEFAULT_RENDEZVOUS_MS = 15_000
+const DEFAULT_RENDEZVOUS_MS = 15_000
 const RENDEZVOUS_BUFFER_BYTES = 4 * 1024 * 1024
 
 export type AttachParts = Readonly<{
@@ -129,9 +129,7 @@ export type AttachFacts = Readonly<{ offer: string; host?: string; hostConnected
 type PendingDriver = { readonly sink: DriveSink; readonly buffered: AttachMessage[]; bufferedBytes: number; readonly timer: ReturnType<typeof setTimeout> }
 
 export class AttachSession {
-  readonly head: HeadName
   readonly process: ProcessId
-  readonly label: string
   readonly offer: string
   readonly hostToken: string
   readonly driveToken: string
@@ -150,7 +148,6 @@ export class AttachSession {
   private readonly changed: () => void
 
   constructor(
-    head: HeadName,
     process: ProcessId,
     ask: AttachAsk,
     driveToken: string,
@@ -158,11 +155,9 @@ export class AttachSession {
     log: Log,
     changed: () => void = () => undefined,
     now: () => number,
-    rendezvousMs: number = DEFAULT_RENDEZVOUS_MS,
+    rendezvousMs: number,
   ) {
-    this.head = head
     this.process = process
-    this.label = ask.label
     this.offer = ask.offer
     this.hostToken = hostToken
     this.driveToken = driveToken
@@ -415,7 +410,6 @@ export class AttachRegister {
     this.parts.conceal?.("attach host token", hostToken)
     this.parts.conceal?.("attach drive token", driveToken)
     const session = new AttachSession(
-      head,
       process,
       ask,
       driveToken,

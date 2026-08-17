@@ -51,7 +51,7 @@ test("§11.3 ONE environment reader: every knob composition consumes goes throug
   assert.deepEqual(
     reads.map((line) => line.trim()),
     [
-      'const knob = (name: MachineKnob): string | undefined => process.env[name]',
+      "const value = process.env[name]",
       "const redactor = buildRedactor(process.env)",
       "...programEnv(process.env),",
     ],

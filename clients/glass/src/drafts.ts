@@ -59,8 +59,9 @@ const store = coalescedStore<DraftsRecord>(STORAGE_KEY, readDrafts, writeDrafts)
 /** §5.13: the shell binds the drafts to the line the machine names —
  * a differing line drops them at once, before any composer reads. */
 export const bindDraftsLine = (line: string): void => {
-  const next = rebindDrafts(store.held(), line)
-  if (next === store.held()) return
+  const held = store.held()
+  const next = rebindDrafts(held, line)
+  if (next === held) return
   store.flush(next) // the drop must not lose a race to a reload
 }
 

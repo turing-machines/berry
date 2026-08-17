@@ -35,19 +35,14 @@ export type WsConnection = Readonly<{
 }>
 
 /** True when the request asks for a WebSocket upgrade at all. */
-export const isWebSocketRequest = (req: IncomingMessage): boolean => (req.headers.upgrade ?? "").toLowerCase() === "websocket"
+const isWebSocketRequest = (req: IncomingMessage): boolean => (req.headers.upgrade ?? "").toLowerCase() === "websocket"
 
-/** One server per message cap — `ws` fixes maxPayload at construction;
- * the doors use a handful of caps, so the cache stays a handful. */
-const servers = new Map<number, WebSocketServer>()
-
-const serverFor = (maxMessageBytes: number): WebSocketServer => {
-  const held = servers.get(maxMessageBytes)
-  if (held !== undefined) return held
-  const server = new WebSocketServer({ noServer: true, maxPayload: maxMessageBytes, perMessageDeflate: false })
-  servers.set(maxMessageBytes, server)
-  return server
-}
+/** Per-connection construction — `ws` fixes maxPayload at construction
+ * and the cost is negligible; a module-level cache keyed by cap was
+ * shared mutable state outside every §20 owner, invisible to the
+ * ownership witness (the same class rtc.ts's mint postmortems). */
+const serverFor = (maxMessageBytes: number): WebSocketServer =>
+  new WebSocketServer({ noServer: true, maxPayload: maxMessageBytes, perMessageDeflate: false })
 
 const REASON_CAP_BYTES = 123
 

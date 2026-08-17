@@ -19,18 +19,18 @@ import { rtcBridge } from "./rtc.ts"
 /** One control message is small; a runaway peer is not. */
 const STREAM_MESSAGE_BYTES = 64 * 1024
 
-/** The one entry for every /stream/ upgrade. Returns true when the
- * socket was taken; false leaves it to the caller. */
-export const handleStreamUpgrade = (streams: StreamRegister, req: IncomingMessage, socket: Duplex, url: URL): boolean => {
+/** The one entry for every /stream/ upgrade — the socket is TAKEN
+ * whatever the path: accepted, refused, or destroyed; nothing is left
+ * to a caller to hang. */
+export const handleStreamUpgrade = (streams: StreamRegister, req: IncomingMessage, socket: Duplex, url: URL): void => {
   const token = url.pathname.slice("/stream/".length)
-  if (token.includes("/")) return false
-  const session = streams.clientSession(token)
+  const session = token.includes("/") ? undefined : streams.clientSession(token)
   if (session === undefined) {
     socket.destroy()
-    return true
+    return
   }
   const ws = acceptWebSocket(req, socket, STREAM_MESSAGE_BYTES)
-  if (ws === undefined) return true
+  if (ws === undefined) return
   const bridge = rtcBridge(session, { send: (message) => ws.send(Buffer.from(JSON.stringify(message)), false) })
   // The door's death closes BOTH legs: the peer AND the socket — a
   // close that stopped at the peer once left the far client waiting on
@@ -45,7 +45,7 @@ export const handleStreamUpgrade = (streams: StreamRegister, req: IncomingMessag
   })
   if (detach === undefined) {
     void bridge.close()
-    return true // the session already ended, closed stating it
+    return // the session already ended, closed stating it
   }
   ws.onMessage((message) => {
     if (message.binary) return // media rides the peer; a stray binary frame is inert
@@ -60,5 +60,4 @@ export const handleStreamUpgrade = (streams: StreamRegister, req: IncomingMessag
     detach()
     void bridge.close() // the client left — the tail drains to a bound and the peer folds
   })
-  return true
 }

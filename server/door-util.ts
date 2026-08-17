@@ -50,7 +50,7 @@ export const readJson = (req: IncomingMessage, limit: number): Promise<JsonValue
     req.once("error", () => resolve(undefined))
   })
 
-export const SSE_HEARTBEAT_MS = 15_000
+const SSE_HEARTBEAT_MS = 15_000
 
 export type SseSink = (event: string, data: JsonValue) => void
 

@@ -31,8 +31,9 @@ export const FOREIGN_FENCE_RETRY_LIMIT = 8
  * The one fence-retry for out-of-Step head mutations (send ingress,
  * process delivery, teaching input): re-read, recompose, recommit. The
  * persisted CAS stays the correctness fence (§6.4); this loop is only how
- * a late composer catches up. Every caller's change is a pure enqueue
- * recomposed from a fresh read, so a lost fence here is congestion, never
+ * a late composer catches up. Every caller's change is a pure enqueue or
+ * an intent valid against any fresh state (the interrupt), recomposed
+ * from a fresh read, so a lost fence here is congestion, never
  * staleness — the retry is unbounded with a small backoff (a fixed bound
  * of eight once marked a live daemon `lost` under load, §11.4), cut only
  * by the caller's lifetime signal.

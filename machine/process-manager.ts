@@ -712,7 +712,7 @@ export class ProcessManager {
       // The register refuses a colliding token BEFORE anything closes —
       // a refused declaration changes nothing; only an accepted one
       // swaps the other road's relay out (one view per process).
-      const opened = casts.open(head, id, content)
+      const opened = casts.open(id, content)
       if ("refused" in opened) return refuse(opened.refused, opened.expected)
       this.parts.attaches?.close(id)
       this.views.set(id, { url: opened.path, title: opened.title, raise: opened.raise, transport: "cast" })

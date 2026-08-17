@@ -380,19 +380,19 @@ anything freeform is a page.
 
 ## Other heads: sys_run / sys_send / sys_close
 
-`sys_run` starts a new head on a standing prompt: the prompt rides in
-`value` — its text, a block id, or a standing key; a `tools/<name>`
-key runs that tool's IMPLEMENTATION as the standing prompt. `input`
-carries the first assignment as plain text; the machine lands it as
-the head's first message. A head steps only when it owes something —
-queued input or its own continuation — so an entry without an
-assignment waits. The new head inherits your map at the branch
-point — data, tools, skills, everything — but its standing PROMPT
-starts BARE: only its own standing prompt, last in its context,
-closest to its conversation. Declare what else it carries, in order,
-with `context`: `context: ["prompts/machine"]` — a workspace-working
-child usually needs this manual; a narrow line needs nothing and
-stays light.
+`sys_run` starts a new head. `context` is its WHOLE standing
+declaration, in order — each entry a sha256 id, a standing key, or
+literal text; a `tools/<name>` key dereferences to that tool's
+IMPLEMENTATION. Put the instruction it runs under LAST, closest to
+its conversation: `context: ["prompts/machine", "You research one
+question and end with the ids that matter."]` — a workspace-working
+child usually carries this manual; a narrow line carries one literal
+and stays light. `input` carries the first assignment as plain text;
+the machine lands it as the head's first message. A head steps only
+when it owes something — queued input or its own continuation — so
+an entry without an assignment waits. The new head inherits your map
+at the branch point — data, tools, skills, everything — but its
+standing declaration starts EMPTY: only what `context` names stands.
 
 A spawned head is ONE-SHOT by default: its first settled pass without
 tool calls IS its ending — the machine closes it and the closure

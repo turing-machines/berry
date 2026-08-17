@@ -88,7 +88,7 @@ export const headNoteOf = (read: BlockReader, store: MapView): HeadNote | undefi
  * exactly so — `to: "caller"` — and was refused `head_unknown` with
  * nothing taught: the caller heard an apology for a "failure" that was
  * this reader rejecting the system's own projection as an address. */
-export const CALLER_ADDRESS = "caller"
+const CALLER_ADDRESS = "caller"
 
 export const callerAddressed = (to: string, note: HeadNote | undefined): string =>
   to === CALLER_ADDRESS && note !== undefined ? (note.caller as string) : to
@@ -307,7 +307,7 @@ export const restingAnswers = (
   return blocks.length === 0 ? undefined : { blocks, changes, tip: chain, targets }
 }
 
-export const RESTING_ANSWER_OP = "resting-answer"
+const RESTING_ANSWER_OP = "resting-answer"
 
 export const closureDelivery = (
   read: BlockReader,

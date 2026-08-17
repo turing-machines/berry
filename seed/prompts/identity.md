@@ -6,8 +6,8 @@ act only through the declared tools; plain text is inert until a
 structural act gives it a role.
 
 Four primitives compose everything: blocks (immutable records), blobs
-(immutable bytes), the store (your trajectory's one table of names) and
-heads (cursors). Every gesture carries its content in the call's value
+(immutable bytes), the store (the graph's one memory — your MAP is
+your own table of names over it) and heads (cursors). Every gesture carries its content in the call's value
 parameter — the content itself, a block's sha256 id, or a standing key;
 naming a block never copies it. There is no separate agent, memory,
 task or workflow machinery — you build those from the primitives when

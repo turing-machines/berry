@@ -24,7 +24,6 @@ export const EMBED_AUTHORITY = {
   "live-view": `${PAGE_SANDBOX_GRANTS} allow-same-origin`,
 } as const
 
-export type EmbedAuthority = keyof typeof EMBED_AUTHORITY
 
 /**
  * THE PAGE FRAME (§12.1/§12.4): a text/html blob rendered live at its

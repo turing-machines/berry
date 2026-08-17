@@ -80,8 +80,8 @@ export const entriesOfViews = (
   views: readonly AttachmentView[],
   bytesUrl: (block: string) => string,
   closureUrl: (roots: readonly string[]) => string,
-  pageUrl?: (block: string) => string,
-  pageSourceUrl?: (block: string) => string,
+  pageUrl: (block: string) => string,
+  pageSourceUrl: (block: string) => string,
 ): readonly GalleryEntry[] =>
   views.map((view, at): GalleryEntry => {
     if (view.kind === "closure") {
@@ -105,8 +105,8 @@ export const entriesOfViews = (
         // §12.2: the frame door decides any presentable block's road —
         // a manifest opens at its tree origin through the one redirect,
         // and its source is its own manifest at the door's source face.
-        ...(pageUrl === undefined ? {} : { uri: pageUrl(view.block) }),
-        ...(pageSourceUrl === undefined ? {} : { read: pageSourceUrl(view.block) }),
+        uri: pageUrl(view.block),
+        read: pageSourceUrl(view.block),
         block: view.block,
       }
     }
@@ -122,34 +122,10 @@ export const entriesOfViews = (
       // byte address — and an html file is evidence, no live uri here.
       uri: bytesUrl(view.block),
       open: bytesUrl(view.block),
-      ...(pageSourceUrl === undefined ? {} : { read: pageSourceUrl(view.block) }),
+      read: pageSourceUrl(view.block),
       block: view.block,
     }
   })
-
-/** §12.4: a presentation row's entry — the named block opens live
- * through the frame door, which decides its road; its source rides the
- * door's own source face (§12.2 — a blob's bytes and an immediate
- * page's words alike, never a hardwired byte address). Built here
- * beside the other entry builders, so no pane assembles the shape
- * by hand. */
-export const entryOfPresentation = (
-  name: string,
-  block: string,
-  pageUrl: (block: string) => string,
-  pageSourceUrl: (block: string) => string,
-): GalleryEntry => ({
-  kind: "page",
-  key: block,
-  name,
-  meta: "live",
-  uri: pageUrl(block),
-  // A presentation may be message-backed (§12.1 immediate) — it has no
-  // byte road; a new tab shows the page itself, the READER its source.
-  open: pageUrl(block),
-  read: pageSourceUrl(block),
-  block,
-})
 
 /** Staged and pending attachments → the same display entries, previews
  * riding as local object URLs until the record serves the bytes. */

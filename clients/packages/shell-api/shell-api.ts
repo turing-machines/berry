@@ -9,8 +9,8 @@
  */
 
 export type ShellCapabilities = Readonly<{
-  /** The shell hosts attach-road views as in-dock panes
-   * (WebContentsView + a per-pane CDP facade on the machine's attach
+  /** The shell hosts attach-road views as in-dock panes (a DOM
+   * `<webview>` guest + a per-pane CDP facade on the machine's attach
    * wire). When true, `attach` below is present. */
   attachHost: boolean
   /** §12.13: the shell's announced attach OFFER — the opaque name the

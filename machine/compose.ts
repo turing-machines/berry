@@ -42,12 +42,6 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
   }
 }
 
-/** §16.1 compose: the captured snapshot through the neutral
- * ModelContext — deliveries prepared uncommitted, MapView folded
- * from the captured tip, system region, tools, config and Window projected.
- * Deterministic for the StepView (§16.7); every fault it throws is
- * the `compose` class of §10.13. Carved beside the Step (§16.2): the
- * pass lifecycle runs it, never the other way around. */
 /** §7.5 THE ASKED ANSWER RETURNS — the debt derivation: the senders
  * whose latest reply-awaiting envelope to this line arrived after
  * this line's last DELIVERED send to them. Derived from the visible
@@ -90,6 +84,12 @@ export const unansweredSendersOf = (
   return new Set([...awaiting.entries()].filter(([, owed]) => owed).map(([head]) => head))
 }
 
+/** §16.1 compose: the captured snapshot through the neutral
+ * ModelContext — deliveries prepared uncommitted, MapView folded
+ * from the captured tip, system region, tools, config and Window projected.
+ * Deterministic for the StepView (§16.7); every fault it throws is
+ * the `compose` class of §10.13. Carved beside the Step (§16.2): the
+ * pass lifecycle runs it, never the other way around. */
 export const composePass = async (parts: StepParts, state: HeadState, snapshot: RecordSnapshot) => {
   // §8.2: the head's map folds ONCE from the captured tip
   // and lives inside the StepView — admission's resolveKey and

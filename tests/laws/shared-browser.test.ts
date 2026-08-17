@@ -209,7 +209,7 @@ const startOwner = (dir: string, door: Door, env: Readonly<{ [name: string]: str
           }
           feed = content.feed
           const procId = processIdFor(main, Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [] }, provenance: { kind: "machine", data: null }, parents: [] }).id)
-          const opened = door.casts.open(main, procId, content)
+          const opened = door.casts.open(procId, content)
           assert.ok(!("refused" in opened))
           viewPath = opened.path
         }

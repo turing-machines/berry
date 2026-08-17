@@ -38,7 +38,7 @@ import { parseYaml } from "../adapters/yaml.ts"
  * machine.
  */
 
-export const SEED_CONTENT_OP = "seed.content"
+const SEED_CONTENT_OP = "seed.content"
 export const SEED_ENTRY_OP = "seed.entry"
 export const SEED_BOUNDARY_OP = "seed.boundary"
 const seedProvenance = machineProvenance(SEED_CONTENT_OP)

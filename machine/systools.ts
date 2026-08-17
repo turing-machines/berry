@@ -14,6 +14,7 @@ import {
   CHECKPOINT_OP,
   classifyKey,
   CONTEXT_KEY,
+  contextDeclarationBlock,
   decodeToolDescriptor,
   encodeMapCheckpoint,
   foldMap,
@@ -152,18 +153,11 @@ export const mapCheckpointBlocks = (read: BlockReader, tip: BlockId, locals: rea
 }
 
 /**
- * §9.2/§13.3: THE ONE PROMPT MINTER — a head's standing prompt is ONE
- * `context` declaration: a message block whose ordered parts pin the
- * standing content, the pins its parents, so a closure carries the
- * whole prompt and projection reads the list in its declared order.
+ * §9.2/§13.3: the machine-authored `context` declaration — the ONE
+ * shape (core/store.ts contextDeclarationBlock) under the branch
+ * tail's own provenance.
  */
-export const contextDeclaration = (pins: readonly BlockId[]): Block =>
-  BlockClass.create({
-    type: MESSAGE_TYPE,
-    payload: { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) },
-    provenance: machineProvenance(BRANCH_OP),
-    parents: [...pins],
-  })
+export const contextDeclaration = (pins: readonly BlockId[]): Block => contextDeclarationBlock(pins, machineProvenance(BRANCH_OP))
 
 /**
  * §13.3/§14.11: the one declaration+boundary tail every branch setup ends
@@ -356,9 +350,10 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * derives at projection from the stored pin, never as a stored copy
    * (§17.6). */
   [SYS_STORE]: async ({ call, message, records }) => {
-    if (typeof message.input !== "object" || message.input === null || Array.isArray(message.input)) {
-      throw fault("tool_input_invalid", { expected: "a JSON object" })
-    }
+    // Only admitted calls reach a handler — admission refused a
+    // non-object input and a digest key at the door (§14.6, pinned by
+    // the admission witnesses); the handler recovers the canonical key,
+    // and the block arm is unreachable by construction.
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const read = readKeyInput(input["key"] ?? null, "$.key")
     if ("block" in read) throw fault("key_invalid", { path: "$.key", observed: "a block id" })

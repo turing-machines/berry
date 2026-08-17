@@ -69,7 +69,7 @@ export const MID_STREAM_SILENCE_MS = 120_000
  * real provider incident worth waiting through inside ONE pass;
  * beyond it the delivery is dead, not slow — the terminal
  * `no_carrier` hands the story to §10.13's ladder. */
-export const PRE_FLOW_PATIENCE_MS = 600_000
+const PRE_FLOW_PATIENCE_MS = 600_000
 
 const MODEL_TIMEOUT = "model_timeout"
 const MODEL_NO_PROGRESS = "model_no_progress"
@@ -262,7 +262,7 @@ async function* deliver(
         // operator guessing which of three failure classes was live.
         const silence = isFault(error) && isJsonObject(error.fault.detail) && typeof error.fault.detail["silenceMs"] === "number" ? error.fault.detail["silenceMs"] : undefined
         const message =
-          failure.code === "model_timeout"
+          failure.code === MODEL_TIMEOUT
             ? `the provider went silent mid-generation${silence === undefined ? "" : ` (${silence}ms without an event)`} — the selected model/provider is stalling; the pass re-runs`
             : `the connection failed mid-generation (${failure.code}) — the pass re-runs`
         throw fault(NO_CARRIER, { after: failure.code, ...(silence === undefined ? {} : { silenceMs: silence }), message })

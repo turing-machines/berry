@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { parse } from "yaml"
+import { parseYaml } from "../yaml.ts"
 import { isJsonObject } from "../../core/json.ts"
-import type { ModelCard } from "../../ports/model.ts"
+import type { ModelCard, ModelEntry } from "../../ports/model.ts"
 import type { Log } from "../../ports/log.ts"
 import { SILENT } from "../../ports/log.ts"
 
@@ -53,7 +53,8 @@ export type Catalog = ReadonlyMap<string, ProviderSheet>
 const strings = (raw: unknown): readonly string[] | undefined =>
   Array.isArray(raw) && raw.length > 0 && raw.every((held) => typeof held === "string") ? (raw as readonly string[]) : undefined
 
-const positive = (raw: unknown): number | undefined => (typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : undefined)
+/** The one positive-number reading every card producer shares. */
+export const positive = (raw: unknown): number | undefined => (typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : undefined)
 
 const readDial = (raw: unknown): NonNullable<ModelCard["reasoning"]>["dial"] | undefined => {
   if (!isJsonObject(raw)) return undefined
@@ -118,6 +119,15 @@ export const mergeCards = (sheet: ModelCard | undefined, live: ModelCard | undef
     ...(sheet.reasoning === undefined && live.reasoning === undefined ? {} : { reasoning: { ...sheet.reasoning, ...live.reasoning } }),
   }
 }
+
+/** §10.22: the sheet-only provider listing every static dialect shares —
+ * the curated ids in sheet order, each wearing its card where the sheet
+ * states one. */
+export const sheetEntries = (provider: string, sheet: ProviderSheet | undefined): readonly ModelEntry[] =>
+  (sheet?.curated ?? []).map((model) => {
+    const card = sheet?.card(model)
+    return { ref: { provider, model }, ...(card === undefined ? {} : { card }) }
+  })
 
 type Family = Readonly<{ match: RegExp; card: ModelCard }>
 
@@ -187,7 +197,7 @@ export const readCatalog = (texts: readonly string[], log: Log = SILENT): Catalo
   for (const text of texts) {
     let raw: unknown
     try {
-      raw = parse(text)
+      raw = parseYaml(text)
     } catch (cause) {
       log.warn("a catalog sheet does not parse — ignored whole", { cause: cause instanceof Error ? cause.message : String(cause) })
       continue

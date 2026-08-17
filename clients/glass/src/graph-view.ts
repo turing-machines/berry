@@ -1,4 +1,5 @@
 import { BLOCK_BLOB, BLOCK_MESSAGE, BLOCK_PROCESS, isObject, type GraphBlockView, type JsonValue } from "../../../server/wire.ts"
+import { jsonPartOf, salientOf, shortHex, textOf } from "./payload.ts"
 
 /**
  * THE RECORD SURFACE's pure half: one row per committed block — the
@@ -21,43 +22,15 @@ export type GraphRow = Readonly<{
   meta: string
 }>
 
-const short = (id: string): string => id.slice("sha256:".length, "sha256:".length + 8)
-
 const flat = (text: string, cap = 120): string => {
   const folded = text.replace(/\s+/g, " ").trim()
   return folded.length > cap ? `${folded.slice(0, cap)}…` : folded
 }
 
-const textOf = (payload: { readonly [key: string]: JsonValue }): string => {
-  const parts = payload["parts"]
-  if (!Array.isArray(parts)) return ""
-  return parts
-    .flatMap((part) => (isObject(part) && part["kind"] === "text" && typeof part["text"] === "string" ? [part["text"]] : []))
-    .join("")
-}
-
-const jsonPartOf = (payload: { readonly [key: string]: JsonValue }): JsonValue | undefined => {
-  const parts = payload["parts"]
-  if (!Array.isArray(parts)) return undefined
-  for (const part of parts) if (isObject(part) && part["kind"] === "json") return part["value"] as JsonValue
-  return undefined
-}
-
-/** The call's one human line — the first string its input carries. */
-const salient = (input: JsonValue | undefined): string => {
-  if (typeof input === "string") return flat(input)
-  if (isObject(input)) {
-    for (const value of Object.values(input)) {
-      if (typeof value === "string" && value.trim() !== "") return flat(value)
-    }
-  }
-  return ""
-}
-
 const messageRow = (view: GraphBlockView, payload: { readonly [key: string]: JsonValue }, meta: string): GraphRow => {
   const role = typeof payload["role"] === "string" ? payload["role"] : ""
   if (role === "tool_call") {
-    return { id: view.id, at: view.at, kind: "call", title: String(payload["tool"] ?? "call"), line: salient(payload["input"]), meta }
+    return { id: view.id, at: view.at, kind: "call", title: String(payload["tool"] ?? "call"), line: salientOf(payload["input"]), meta }
   }
   if (role === "tool_result") {
     const status = String(payload["status"] ?? "")
@@ -90,7 +63,7 @@ const messageRow = (view: GraphBlockView, payload: { readonly [key: string]: Jso
 
 /** The one total reading: envelope in, row out — never a dropped block. */
 export const rowOf = (view: GraphBlockView): GraphRow => {
-  const meta = `${view.provenance.kind} · ${short(view.id)}`
+  const meta = `${view.provenance.kind} · ${shortHex(view.id)}`
   if (view.type === BLOCK_MESSAGE && isObject(view.payload)) return messageRow(view, view.payload, meta)
   if (view.type === BLOCK_BLOB && isObject(view.payload)) {
     const data = isObject(view.provenance.data) ? view.provenance.data : undefined

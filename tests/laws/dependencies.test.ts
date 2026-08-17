@@ -22,8 +22,9 @@ test("§23.3 wire's mirrored vocabulary matches its minting homes — zero-impor
   assert.equal(wire.BLOCK_BLOB, block.BLOB_TYPE)
   assert.equal(wire.BLOCK_PROCESS, block.PROCESS_TYPE)
   assert.equal(wire.SYSTOOL_RUN, table.SYS_RUN)
-  // §3.4: the app filters its feed on these — a silently drifted kind
-  // hides every model bubble on the glass.
+  // §3.4: the wire's provenance vocabulary mirrors core's — the glass
+  // filters on PROVENANCE_MACHINE today; the pin keeps every kind one
+  // spelling so a future filter can never drift.
   assert.equal(wire.PROVENANCE_MACHINE, block.MACHINE_KIND)
   assert.equal(wire.PROVENANCE_MODEL, block.MODEL_KIND)
   assert.equal(wire.PROVENANCE_PROCESS, block.PROCESS_KIND)

@@ -1,4 +1,4 @@
-import type { HeadName, ProcessId } from "../../core/names.ts"
+import type { ProcessId } from "../../core/names.ts"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import type { Log } from "../../ports/log.ts"
@@ -104,7 +104,6 @@ export const readInputEvent = (body: JsonValue): JsonValue | undefined => {
 }
 
 export class CastSession {
-  readonly head: HeadName
   readonly process: ProcessId
   readonly title: string
   readonly viewToken: string
@@ -123,8 +122,7 @@ export class CastSession {
   private readonly log: Log
   private readonly now: () => number
 
-  constructor(head: HeadName, process: ProcessId, declaration: CastDeclaration, viewToken: string, log: Log, now: () => number) {
-    this.head = head
+  constructor(process: ProcessId, declaration: CastDeclaration, viewToken: string, log: Log, now: () => number) {
     this.process = process
     this.title = declaration.title
     this.viewToken = viewToken
@@ -307,7 +305,6 @@ export class CastRegister {
    * RELATIVE, because the machine does not know its door's address;
    * the door absolutizes when serving. */
   open(
-    head: HeadName,
     process: ProcessId,
     declaration: CastDeclaration,
   ): Readonly<{ path: string; title: string; raise: boolean }> | Readonly<{ refused: string; expected: string }> {
@@ -320,7 +317,7 @@ export class CastRegister {
     while (this.byToken.has(viewToken) || viewToken === declaration.feed) viewToken = this.parts.mint()
     this.parts.conceal?.("cast view token", viewToken)
     this.parts.conceal?.("cast feed token", declaration.feed)
-    const session = new CastSession(head, process, declaration, viewToken, this.parts.log ?? SILENT, this.parts.now)
+    const session = new CastSession(process, declaration, viewToken, this.parts.log ?? SILENT, this.parts.now)
     this.byProcess.set(process, session)
     this.byToken.set(session.viewToken, { side: "view", session })
     this.byToken.set(session.feedToken, { side: "feed", session })
