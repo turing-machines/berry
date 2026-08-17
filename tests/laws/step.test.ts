@@ -257,6 +257,47 @@ test("§7.5 sys_send commits the source result and the target enqueue atomically
   assert.ok(message.role === "assistant")
 })
 
+test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "spawner" resolves through the spawn note — the machine\'s own vocabulary read back as an address', async () => {
+  // The witness: a live line delegated exactly as taught — to:
+  // "spawner" — and was refused head_unknown with nothing taught; the
+  // caller heard an apology for a "failure" that was the reader
+  // rejecting the system's own projection as an address.
+  const { records, root, step, scripted, enqueueUser, state, trajectory } = await rig()
+  scripted.push([call(0, "sys_run", { value: root.id, name: "workers/w1", input: "serve" }), end])
+  scripted.push([text("delegating"), call(0, "sys_send", { to: "spawner", value: "build the site" }), end])
+  await enqueueUser("spawn a worker")
+  assert.equal((await step.run(main)).kind, "settled")
+  const worker = headNameFrom("workers/w1")
+  assert.equal((await step.run(worker)).kind, "settled")
+  const mainState = await state()
+  assert.equal(mainState.inputQueue.length, 1, "the delegation landed on the spawner")
+  const at = await records.snapshot()
+  const delivered = at.block(mainState.inputQueue[0]!)
+  assert.ok(delivered !== undefined)
+  assert.equal(sendSenderOf(delivered.provenance), "workers/w1")
+  const chain = await trajectory(worker)
+  const result = decodeMessage(chain[chain.length - 1]!.payload)
+  // the ack states what the system will see: the RESOLVED name
+  assert.ok(result.role === "tool_result" && result.status === "ok" && isJsonObject(result.extension["enqueued"]))
+  assert.equal((result.extension["enqueued"] as { [k: string]: unknown })["head"], "main")
+})
+
+test('§7.5/§17 Priors 3 a send to an unknown head teaches where names come from; "spawner" without a note stays the refused literal', async () => {
+  const { step, enqueueUser, trajectory } = await rig([text("sending"), call(0, "sys_send", { to: "spawner", value: "hello" }), end])
+  await enqueueUser("send it")
+  assert.equal((await step.run(main)).kind, "settled")
+  const chain = await trajectory()
+  const last = decodeMessage(chain[chain.length - 1]!.payload)
+  // main has no spawn note: the role word resolves to nothing and the
+  // refusal teaches exact names without advertising an address this
+  // head does not have.
+  assert.ok(last.role === "tool_result" && last.status === "fault" && last.fault.code === "head_unknown")
+  assert.ok(isJsonObject(last.fault.detail))
+  const mend = String(last.fault.detail["mend"] ?? "")
+  assert.ok(mend.includes("copy an exact name"), "the refusal teaches the mending act")
+  assert.ok(!mend.includes('"spawner"'), "a noteless head is not taught an address that resolves to nothing")
+})
+
 test("§7.1/§6.7 a send to a CLOSED line refuses teaching the one lawful ending — the sender's own words, never a retry", async () => {
   // Witnessed live: a caller hung up while the spawner still worked;
   // the answer needed a stated road, not a mourned error.
@@ -371,6 +412,15 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   // its ending law — the machine performs it, so no worker plans a
   // close "next step" that never comes
   assert.ok(String(noteMessage.parts[0].value["ending"]).includes("IS your ending"))
+  // §13.3/§7.5 WORDS ARE THE SPEAKER'S OWN: the note carries NO
+  // standing reply road — an answer road is a property of an ASK,
+  // stated once on the reply-awaiting delivery itself. A static
+  // `reply → spawner` was a second rendering of that concept, wrong
+  // for every head whose asks arrive from elsewhere: a voice line
+  // obeyed it over its own law and reported the caller's greeting to
+  // its spawner as "The user said: …", and the caller heard two
+  // greetings — the spawner's polite answer relayed back and spoken.
+  assert.equal(noteMessage.parts[0].value["reply"], undefined, "the spawn note states no standing reply road — the road rides each ask")
   const boundary = store.get(storeKeyFrom("window/after"))
   assert.ok(boundary?.block !== undefined)
   const window = foldWindow(reader, worker.tip, { block: boundary.block, establishedBy: boundary.result }, undefined).blocks

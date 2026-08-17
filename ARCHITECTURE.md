@@ -539,6 +539,14 @@ interrupt(head: HeadName, cause?: BlockId)
    back. WHO SPEAKS IS PART OF THE WORDS: words are the speaker's
    own — no head asks another what to say; a foreign head's delivery
    wears its source and the head's own words stay bare. THE ASKED
+   THE ROLE IS AN ADDRESS: a spawned
+   head may address its spawner as `"spawner"` wherever a head name is
+   expected — the standing `prefix/head` note resolves it at admission,
+   dispatch and the debt derivation alike, and the ack states the
+   resolved name; a head without a note keeps the literal. The word is
+   the machine's own vocabulary, and a reader that refused it as an
+   address once turned a lawful delegation into a caller-audible
+   "failure". THE ASKED
    ANSWER RETURNS: `reply` on the envelope is the sender's DECLARED
    intent — the one party who knows whether an answer is awaited says
    so at the call, and `reply: true` opens exactly ONE return slot:
@@ -2055,12 +2063,17 @@ tool_call, tool_result, custom block     -> not directly executable
    calls itself, as a live run head did; the callee's invoked-name
    clear, §14.11, is this law's special case), then `prefix/entry` to
    the pinned entry, a
-   `prefix/head` note naming the new Head, its spawner, the
-   `sys_send` reply path and the ending law (§6.7: done means close,
+   `prefix/head` note naming the new Head, its spawner and the ending
+   law (§6.7: done means close,
    the closure delivers your last word), and `window/after` to the
    setup tip — so the
    entry is the standing prompt, both names are stated vocabulary at the
-   point of use, and the creation site never enters Window. `input` is
+   point of use, and the creation site never enters Window. The note
+   carries NO standing reply road: an answer road is a property of an
+   ASK, stated once on each reply-awaiting delivery (§7.5) — a static
+   `reply → spawner` was a second rendering of that concept, wrong for
+   every head whose asks arrive from elsewhere; a voice line obeyed it
+   over its own law and reported its caller's words to its spawner. `input` is
    CONTENT: the first assignment as plain text, which the handler mints
    as the new Head's first queued user message — a task is prose and
    needs no pre-materialized block; only a digest string delivers an

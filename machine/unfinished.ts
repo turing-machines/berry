@@ -10,7 +10,7 @@ import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
-import type { StoreEntry, StoreView } from "../core/store.ts"
+import type { StoreView } from "../core/store.ts"
 import { foldStoreEntry, foldStoreView, PREFIX_HEAD_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
 import { routeOfMessage } from "./projection.ts"
@@ -62,9 +62,12 @@ export const calleeNameFor = (call: BlockId): HeadName => mintedHeadName("call",
  * all. */
 export type SpawnNote = Readonly<{ spawner: HeadName; daemon: boolean }>
 
-const decodeSpawnNote = (read: BlockReader, entry: StoreEntry | undefined): SpawnNote | undefined => {
-  if (entry === undefined) return undefined
-  const block = read(entry.block)
+/** The same decoder from a bare entry block — admission resolves the
+ * standing `prefix/head` key through its own view door and hands the
+ * block here, so the note has ONE reader whatever the seat. */
+export const spawnNoteFrom = (read: BlockReader, entryBlock: BlockId | undefined): SpawnNote | undefined => {
+  if (entryBlock === undefined) return undefined
+  const block = read(entryBlock)
   const note = block === undefined ? undefined : readStoredJson(block)
   if (!isJsonObject(note) || typeof note["spawner"] !== "string") return undefined
   try {
@@ -75,14 +78,27 @@ const decodeSpawnNote = (read: BlockReader, entry: StoreEntry | undefined): Spaw
 }
 
 export const spawnNoteOf = (read: BlockReader, store: StoreView): SpawnNote | undefined =>
-  decodeSpawnNote(read, store.get(PREFIX_HEAD_KEY))
+  spawnNoteFrom(read, store.get(PREFIX_HEAD_KEY)?.block)
+
+/** §7.5 THE ROLE IS AN ADDRESS: "spawner" names a spawned head's own
+ * spawner wherever a head name is expected — the standing `prefix/head`
+ * note resolves it; a head without a note keeps the literal. The word
+ * is the machine's own vocabulary (the note says `spawner`, the
+ * projection says SPAWNED), and a live line addressed its delegation
+ * exactly so — `to: "spawner"` — and was refused `head_unknown` with
+ * nothing taught: the caller heard an apology for a "failure" that was
+ * this reader rejecting the system's own projection as an address. */
+export const SPAWNER_ADDRESS = "spawner"
+
+export const spawnerAddressed = (to: string, note: SpawnNote | undefined): string =>
+  to === SPAWNER_ADDRESS && note !== undefined ? (note.spawner as string) : to
 
 /** The same note read from a tip by the bounded single-key fold: the
  * §10.9 SPAWNED region asks it of every open head on every
  * composition, so the walk must stop at the deciding record instead of
  * folding whole foreign stores. */
 export const spawnNoteAt = (read: BlockReader, tip: BlockId): SpawnNote | undefined =>
-  decodeSpawnNote(read, foldStoreEntry(read, tip, PREFIX_HEAD_KEY))
+  spawnNoteFrom(read, foldStoreEntry(read, tip, PREFIX_HEAD_KEY)?.block)
 
 const atBranchBase = (block: Block): boolean =>
   block.provenance.kind === MACHINE_KIND && isJsonObject(block.provenance.data) && block.provenance.data["op"] === BRANCH_OP

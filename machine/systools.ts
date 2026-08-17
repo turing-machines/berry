@@ -15,7 +15,7 @@ import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { successFieldOf, SYS_CLOSE, SYS_RUN, SYS_SEND } from "./systool-table.ts"
 import { readKeyInput } from "./admission.ts"
-import { BRANCH_OP, closeWithTerminals, closureDelivery } from "./unfinished.ts"
+import { BRANCH_OP, closeWithTerminals, closureDelivery, spawnNoteOf, spawnerAddressed } from "./unfinished.ts"
 
 /**
  * Systool handlers (§15): each turns one admitted call into the exact
@@ -204,10 +204,16 @@ export const mirrorToolKeys = (
 }
 
 /** §13.3: sys_run branch setup — the shared tail plus the spawn note
- * stating both names, the reply road, the lifecycle and its ending law
- * at the point of use. The note is a minted content block like any
- * other standing content (§8.1: an entry is a block), and it IS the
- * link the closure delivers along — clearing it is unlink. Default is
+ * stating both names, the lifecycle and its ending law at the point of
+ * use. The note is a minted content block like any other standing
+ * content (§8.1: an entry is a block), and it IS the link the closure
+ * delivers along — clearing it is unlink. The note carries NO standing
+ * reply road: an answer road is a property of an ASK, and the one
+ * statement of it rides each reply-awaiting delivery (§7.5) — a static
+ * `reply → spawner` here was a second rendering of that concept, wrong
+ * for every head whose asks arrive from elsewhere, and a voice line
+ * obeyed it over its own law, reporting the caller's words to its
+ * spawner as "The user said: …". Default is
  * ONE-SHOT: the first settled call-free pass is the ending, performed
  * by the machine (three live lines ended with a finished report asleep
  * in an open head); `daemon: true` declares the serving lifecycle,
@@ -241,7 +247,6 @@ export const runSetup = (
             value: {
               head: name,
               spawner,
-              reply: { tool: SYS_SEND, to: spawner },
               ...(daemon ? { daemon: true } : {}),
               ending: daemon
                 ? "you stay open between turns to keep serving; when your service is DONE, your ending is ONE pass: the final words AND the sys_close of your own head together — words alone put this head to sleep instead of ending it. Nobody awaits a daemon's ending: the close is quiet (the record keeps your trajectory), so anything the spawner must LEARN you send with sys_send before closing"
@@ -348,9 +353,12 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * delivers its resting words back — a forgotten opt-out costs one
    * harmless echo where a forgotten opt-in once cost a caller total
    * silence. The sent block's nature derives at projection (§15.9). */
-  [SYS_SEND]: async ({ message, ownHead, records, owed }) => {
+  [SYS_SEND]: async ({ message, ownHead, records, block: reader, store, owed }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
-    const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
+    // §7.5 THE ROLE IS AN ADDRESS: "spawner" resolves through this
+    // head's own spawn note before the debt check and the enqueue —
+    // the ack states the resolved name, what the system will see.
+    const to = headNameFrom(spawnerAddressed(typeof input["to"] === "string" ? input["to"] : "", spawnNoteOf(reader, store())))
     const block = requirePin(message.targets, "block")
     // §7.5 the ROLE decides the default: a send to a head whose ask
     // stands unanswered IS the answer — one-way, or a polite echo

@@ -11,7 +11,7 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import type { StoreKey, ToolName } from "../core/names.ts"
 import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, storeKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
-import { classifyKey, decodeToolDescriptor, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
+import { classifyKey, decodeToolDescriptor, PREFIX_HEAD_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
@@ -23,6 +23,7 @@ import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 import { SYS_CLOSE, SYS_RUN, SYS_SEND, SYS_SIGN, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
 import type { StepView } from "./step-view.ts"
 import { KEY_UNKNOWN } from "./step-view.ts"
+import { spawnNoteFrom, spawnerAddressed } from "./unfinished.ts"
 
 /**
  * Systool admission (§14.6): every contract input resolves in the
@@ -870,9 +871,21 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   },
 
   [SYS_SEND]: (view, input) => {
-    const to = headNameFrom(typeof input["to"] === "string" ? input["to"] : "")
+    // §7.5 THE ROLE IS AN ADDRESS: "spawner" resolves through the
+    // sender's own standing note — the machine's vocabulary read back
+    // as an address; a head without a note keeps the literal.
+    const note = spawnNoteFrom((id) => view.block(id), tryStandingKey(view, PREFIX_HEAD_KEY as string))
+    const to = headNameFrom(spawnerAddressed(typeof input["to"] === "string" ? input["to"] : "", note))
     const target = view.headFor(to)
-    if (target === undefined) throw fault(HEAD_UNKNOWN, { head: to })
+    if (target === undefined) {
+      // §17 Priors 3: the refusal teaches where exact names come from —
+      // a live line heard a bare head_unknown, told its caller "some
+      // failure happened" and rested on a promise to retry.
+      throw fault(HEAD_UNKNOWN, {
+        head: to,
+        mend: `no open head bears this name — copy an exact name from your system context (SPAWNED lists heads you launched)${note === undefined ? "" : '; your own spawner answers to the address "spawner"'}`,
+      })
+    }
     if (target.kind === "committed" && target.state.status !== "open") {
       // §7.1/§6.7: input is never silently dropped, and a closed line
       // is not an error to mourn — the mend states the one lawful
@@ -898,7 +911,9 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   [SYS_CLOSE]: (view, input) => {
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
     const target = view.headFor(head)
-    if (target === undefined) throw fault(HEAD_UNKNOWN, { head })
+    if (target === undefined) {
+      throw fault(HEAD_UNKNOWN, { head, mend: "no open head bears this name — copy an exact name from your system context (your prefix/head note names your own)" })
+    }
     if (target.kind === "committed" && target.state.status !== "open") {
       throw fault(HEAD_CLOSED, { head })
     }

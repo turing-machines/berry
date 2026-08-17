@@ -82,11 +82,11 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_SEND,
     description:
-      "Send to another head. The receiver sees your head name. ANSWERING NEEDS NO SEND: when you owe an answer, write it and rest — the machine delivers your resting words to the asker automatically, like a function's return value. Call sys_send only to START an exchange (an ask — the answer returns the same way) or to note something EARLY while you keep working — never to ask what to say or how to phrase something: speaking is your own work. The ROLE decides the reply default: a send to a head whose ask you have not yet answered goes one-way; any other send awaits an answer; set reply explicitly to override. value carries literal text; forward an existing block only by an id COPIED from the record, never spelled from memory.",
+      "Hand WORK to another head — a task to delegate, an outcome to report, a question only that head can answer; the receiver sees your head name. WORDS ARE THE SPEAKER'S OWN: speech is never sent — how to greet, phrase or reply to your own interlocutor you decide alone, asking nobody; and when an ask arrives, answer it with the outcome in your own words, never a script or stage direction for the asker to perform. ANSWERING NEEDS NO SEND: when you owe an answer, write it and rest — the machine delivers your resting words to the asker automatically, like a function's return value. Call sys_send only to START an exchange (an ask — the answer returns the same way) or to note something EARLY while you keep working. The ROLE decides the reply default: a send to a head whose ask you have not yet answered goes one-way; any other send awaits an answer; set reply explicitly to override. value carries literal text; forward an existing block only by an id COPIED from the record, never spelled from memory.",
     input: {
       type: "object",
       properties: {
-        to: { type: "string", description: "target head name" },
+        to: { type: "string", description: 'target head name; your own spawner also answers to the role address "spawner"' },
         value: { description: `the delivery — ${VALUE_DESCRIPTION}` },
         reply: { type: "boolean", description: "override the role default: true awaits an answer even on an answer (a counter-question); false sends one-way even on an ask" },
       },

@@ -328,13 +328,19 @@ test("§7.5 THE ASKED ANSWER RETURNS — the debt derivation: only a reply-await
   const wrap = (envelope: Block): Block => keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "user", parts: [{ kind: "block", block: envelope.id }] }, provenance: machineProv, parents: [envelope.id] }))
   const ask = wrap(asking)
   const note = wrap(oneway)
-  const answer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "done" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
+  // §7.5/§15.9: the debt clears by the send's ACK — `enqueued.head` is
+  // the one RESOLVED name the record states. The spelled input may say
+  // "spawner" (§7.5 THE ROLE IS AN ADDRESS) and a faulted send
+  // delivered nothing, so the input is neither the name nor the fact.
+  const answerCall = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "spawner", value: "done" }, targets: { block: sent.id } }, provenance: { kind: "model", data: null }, parents: [] }))
+  const answer = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_result", call: answerCall.id, status: "ok", enqueued: { head: "run/line-1", block: sent.id } }, provenance: { kind: "machine", data: { op: "result" } }, parents: [answerCall.id] }))
   const refused = keep(Block.create({ type: MESSAGE_TYPE, payload: { role: "tool_call", tool: "sys_send", input: { to: "run/line-1", value: "d" }, targets: null, fault: { code: "x" } }, provenance: { kind: "model", data: null }, parents: [] }))
 
   assert.deepEqual([...unansweredSendersOf(read, [ask], "main")], ["run/line-1"], "a reply-awaiting ask stands owed")
   assert.deepEqual([...unansweredSendersOf(read, [note], "main")], [], "a one-way send (and so every machine relay) owes nothing — answer loops are unrepresentable")
-  assert.deepEqual([...unansweredSendersOf(read, [ask, answer], "main")], [], "a sys_send back settles the debt")
+  assert.deepEqual([...unansweredSendersOf(read, [ask, answerCall, answer], "main")], [], "a DELIVERED send settles the debt — by the ack's resolved head, whatever the input spelled")
+  assert.deepEqual([...unansweredSendersOf(read, [ask, answerCall], "main")], ["run/line-1"], "the call alone settles nothing — only the ack states a delivery")
   assert.deepEqual([...unansweredSendersOf(read, [ask, refused], "main")], ["run/line-1"], "an inadmissible send settles nothing")
-  assert.deepEqual([...unansweredSendersOf(read, [ask, answer, ask], "main")], ["run/line-1"], "a fresh ask after the answer stands owed again — chain order decides")
+  assert.deepEqual([...unansweredSendersOf(read, [ask, answerCall, answer, ask], "main")], ["run/line-1"], "a fresh ask after the answer stands owed again — chain order decides")
   assert.deepEqual([...unansweredSendersOf(read, [ask], "run/line-1")], [], "a head never owes itself")
 })

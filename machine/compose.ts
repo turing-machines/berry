@@ -1,4 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
+import { isJsonObject } from "../core/json.ts"
 import type { Fault } from "../core/fault.ts"
 import { fault } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
@@ -14,7 +15,7 @@ import { redactJson } from "../ports/log.ts"
 import { composeBrief, composeContext, projectPrefix } from "../mmi/context.ts"
 import { natureOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { ToolEntry } from "../core/contracts.ts"
-import { COMPUTER_CAPABILITY, SYS_SEND } from "./systool-table.ts"
+import { COMPUTER_CAPABILITY } from "./systool-table.ts"
 import { readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import type { StepParts } from "./step.ts"
@@ -49,11 +50,15 @@ const projectedSizeOf = (read: (id: BlockId) => Block | undefined, block: Block,
  * pass lifecycle runs it, never the other way around. */
 /** §7.5 THE ASKED ANSWER RETURNS — the debt derivation: the senders
  * whose latest reply-awaiting envelope to this line arrived after
- * this line's last sys_send to them. Derived from the visible window
- * alone (§9.4), nothing stored; the intent is the SENDER's declared
- * reply flag, never a guess — a one-way send (reply: false, and every
- * machine relay) creates no debt, so answer loops are
- * unrepresentable. The Step settles the debt mechanically at rest
+ * this line's last DELIVERED send to them. Derived from the visible
+ * window alone (§9.4), nothing stored; the intent is the SENDER's
+ * declared reply flag, never a guess — a one-way send (reply: false,
+ * and every machine relay) creates no debt, so answer loops are
+ * unrepresentable. A send clears debt by its ACK's `enqueued.head` —
+ * the one resolved name the record states (§15.9): the spelled input
+ * may say "spawner" (§7.5 THE ROLE IS AN ADDRESS) and a faulted send
+ * delivered nothing, so the input is neither the name nor the fact.
+ * The Step settles the debt mechanically at rest
  * (the resting words are delivered back as a machine sys_send pair),
  * so an exhortation layer — a region hint, a brief tail — no longer
  * exists to be ignored; a live model in a refusal monologue ignored
@@ -67,14 +72,13 @@ export const unansweredSendersOf = (
   for (const block of blocks) {
     if (block.type !== MESSAGE_TYPE) continue
     const message = decodeMessage(block.payload)
-    if (message.role === "tool_call") {
-      if ((message.tool as string) === (SYS_SEND as string) && message.targets !== null) {
-        const to = (message.input as Readonly<{ to?: unknown }>).to
-        if (typeof to === "string") awaiting.set(to, false)
-      }
+    if (message.role === "tool_call") continue
+    if (message.role === "tool_result") {
+      if (message.status !== "ok") continue
+      const enqueued = message.extension["enqueued"]
+      if (isJsonObject(enqueued) && typeof enqueued["head"] === "string") awaiting.set(enqueued["head"], false)
       continue
     }
-    if (message.role === "tool_result") continue
     for (const part of message.parts) {
       if (part.kind !== "block") continue
       const target = read(part.block)
