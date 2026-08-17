@@ -261,7 +261,7 @@ test("§12.8 the rendezvous is BOUNDED: past the deadline the driver is closed s
   await sleepMs(80)
   assert.equal(driveSeen[0]?.kind, "close")
   assert.equal(driveSeen[0]?.code, ATTACH_HOST_ABSENT)
-  assert.match(driveSeen[0]?.reason ?? "", /desktop-pane/, "the severance names the reserved offer — the mend is opening that client, never a blind retry")
+  assert.match(driveSeen[0]?.reason ?? "", /desktop-pane/, "the severance names the reserved offer — the hint is opening that client, never a blind retry")
 })
 
 test("host departure severs a live driver loudly; a second driver replaces a pending one; death disconnects and drops the barrier", () => {
@@ -728,7 +728,7 @@ test("§12.8 the spawn-provisioned road: the view registers with its label and r
   stdout(`${JSON.stringify({ view: { attach: "sometoken-0123456789abcdef", title: "x" } })}\n`)
   await waitFor(async () => JSON.stringify(await processPayloads()).includes("attach_not_declarable"))
   const taught = JSON.stringify(await processPayloads())
-  assert.ok(taught.includes("sys_spawn view"), "the refusal names the mending entrance")
+  assert.ok(taught.includes("sys_spawn view"), "the refusal names the repair entrance")
   assert.ok(taught.includes("offer"), "the refusal teaches the reservation too")
 })
 

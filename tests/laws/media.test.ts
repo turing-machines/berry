@@ -76,17 +76,17 @@ test("§10.5 materialized text pays the window budget: an over-pool page stays t
   assert.equal(textPool.granted(), note.length) // and the gauge reads the ONE ledger
   const notice = reader.notices().find((f) => f.code === "text_over_window")
   assert.ok(notice !== undefined)
-  const detail = notice.detail as { block: string; chars: number; mend: string }
+  const detail = notice.detail as { block: string; chars: number; hint: string }
   assert.equal(detail.block, pageDescriptor.id) // the notice names the address the model can page
   assert.equal(detail.chars, page.length)
-  assert.ok(detail.mend.includes("read_file")) // the bench paging road, taught at the point of use
+  assert.ok(detail.hint.includes("read_file")) // the workspace paging road, taught at the point of use
 })
 
 test("§10.5 unaccepted media stays compact WITH a stated notice — the pass's senses and the transform road, at the point of use", async () => {
   // the live line: two pdf descriptors landed for an image-only model;
   // a projected descriptor looks the same whether or not media rode
   // beside it, so nothing stated the skip — the model text-mined
-  // garbled watermark prose off the bench while pages-as-images stood
+  // garbled watermark prose off the workspace while pages-as-images stood
   // one program away
   const blobs = new MemoryBlobs()
   const binary = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xc3, 0x28, 0xff]) // %PDF then bytes that hold no text
@@ -98,11 +98,11 @@ test("§10.5 unaccepted media stays compact WITH a stated notice — the pass's 
   assert.equal(await reader.materializeUnit(descriptor), undefined) // the descriptor stays compact
   const notice = reader.notices().find((f) => f.code === "media_unaccepted")
   assert.ok(notice !== undefined)
-  const detail = notice.detail as { block: string; mediaType: string; modalities: readonly string[]; mend: string }
+  const detail = notice.detail as { block: string; mediaType: string; modalities: readonly string[]; hint: string }
   assert.equal(detail.block, descriptor.id)
   assert.equal(detail.mediaType, "application/pdf")
   assert.deepEqual(detail.modalities, ["image/*"]) // the pass's own senses, stated
-  assert.ok(detail.mend.includes("transform")) // the road taught where the skip happened
+  assert.ok(detail.hint.includes("transform")) // the road taught where the skip happened
 
   // the gate, not a blanket: bytes the modalities DO accept ride as
   // media with no notice
@@ -170,15 +170,15 @@ test("§10.5 standing text draws the pool first, and an over-window band entry i
   const view = new Map([[storeKeyFrom("context"), { key: storeKeyFrom("context"), block: declaration.id, result: resultId }]])
   const textPool = makeTextPool(10_000)
   // ONE walk prices and projects: the over-window entry is SKIPPED with
-  // its stated notice — the head keeps its passes to mend its own
+  // its stated notice — the head keeps its passes to repair its own
   // store — and the smaller entry still stands
   const projected = await projectContext(view, { block: read, blobBytes: (id) => blobs.get(id), pool: textPool })
   const notice = projected.notices.find((f) => f.code === "context_over_window")
   assert.ok(notice !== undefined)
-  const detail = notice.detail as { key: string; at: number; mend: string }
+  const detail = notice.detail as { key: string; at: number; hint: string }
   assert.equal(detail.key, "context")
   assert.equal(detail.at, 0)
-  assert.ok(detail.mend.includes("distilled"))
+  assert.ok(detail.hint.includes("distilled"))
   const texts = projected.entries.map((p) => (p.kind === "text" ? p.text : "")).join("\n")
   assert.ok(texts.includes(small))
   assert.ok(!texts.includes("standing megabytes"))

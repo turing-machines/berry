@@ -82,7 +82,7 @@ test("§8.4 fold equivalence: random interleavings of set, shadow and clear fold
   }
   for (let round = 0; round < 25; round += 1) {
     const { add, content, put, reader } = rig()
-    const keys = ["memory/a", "memory/b", "prefix/c", "notes/d"]
+    const keys = ["memory/a", "memory/b", "notes/c", "notes/d"]
     const targets = Array.from({ length: 8 }, (_v, i) => content(i))
     // the reference fold: a plain map replayed in chain order
     const reference = new Map<string, string>()
@@ -114,12 +114,12 @@ test("§8.4 the single-key fold agrees with the full view — shadowed, cleared,
   const { add, content, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
   const [a, b] = [content(1), content(2)]
-  const first = put(root.id, "prefix/head", a.id)
-  const shadowed = put(first.id, "prefix/head", b.id)
-  const key = storeKeyFrom("prefix/head")
+  const first = put(root.id, "notes/head", a.id)
+  const shadowed = put(first.id, "notes/head", b.id)
+  const key = storeKeyFrom("notes/head")
   assert.deepEqual(foldStoreEntry(reader, shadowed.id, key), foldStoreView(reader, shadowed.id).get(key))
   assert.equal(foldStoreEntry(reader, shadowed.id, key)?.block, b.id)
-  assert.equal(foldStoreEntry(reader, put(shadowed.id, "prefix/head", null).id, key), undefined, "a cleared key answers undefined exactly as the full view omits it")
+  assert.equal(foldStoreEntry(reader, put(shadowed.id, "notes/head", null).id, key), undefined, "a cleared key answers undefined exactly as the full view omits it")
   assert.equal(foldStoreEntry(reader, shadowed.id, storeKeyFrom("memory/absent")), undefined)
   // the early stop is the point (§10.9 scans every open head each
   // composition): once the shadowing record decides, the walk never
@@ -136,10 +136,10 @@ test("§8.4 the single-key fold agrees with the full view — shadowed, cleared,
 test("§9.3 canonical key byte order, never insertion order", () => {
   const { add, content, put, reader } = rig()
   const root = add({ role: "user", parts: [] }, [])
-  const z = put(root.id, "prefix/zulu", content(1).id)
-  const a = put(z.id, "prefix/alpha", content(2).id)
+  const z = put(root.id, "notes/zulu", content(1).id)
+  const a = put(z.id, "notes/alpha", content(2).id)
   const keys = inCanonicalKeyOrder(foldStoreView(reader, a.id)).map((b) => b.key)
-  assert.deepEqual(keys, ["prefix/alpha", "prefix/zulu"])
+  assert.deepEqual(keys, ["notes/alpha", "notes/zulu"])
 })
 
 test("§9.7 a store entry affects the NEXT Step: the fold answers from the captured tip, so a running request's composition never moves", () => {

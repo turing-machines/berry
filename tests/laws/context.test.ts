@@ -85,7 +85,7 @@ test("§9.2/§8.1 every declared entry is a block — a minted literal projects 
   ])
 })
 
-test("§10.9 one composed order: identity, prefix, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
+test("§10.9 one composed order: identity, the band, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
   const context = composeContext({
     system: [{ kind: "text", text: "standing" }],
     announcements: [{ client: "app", statement: "renders chat and pages" }],
@@ -133,7 +133,7 @@ test("§9.2/§13.3 the standing prompt stands where the declaration puts it — 
 
 test("§10.9 the PROCESSES region states the head's own LIVE processes with their faces — invisible state where the model looks", () => {
   // A live model spawned a second server onto its first one's port and
-  // mended EADDRINUSE with a bash kill -9, because nothing showed it
+  // fixed EADDRINUSE with a bash kill -9, because nothing showed it
   // its own server was still alive — sys_stop stood one gesture away.
   // And two ids differing only in a hash tail read as one: a live line
   // spawned the same daemon twice, concluded "processes dedup" off the
@@ -168,15 +168,15 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
   assert.ok(!JSON.stringify(empty.system).includes("PROCESSES"), "no region when nothing lives")
 })
 
-test("§10.9/§10.14 the brief states the bench root — a live model built a wrapper on a GUESSED workspace root and hunted the real one for three passes", () => {
+test("§10.9/§10.14 the brief states the workspace root — a live model built a wrapper on a GUESSED workspace root and hunted the real one for three passes", () => {
   const stated = composeBrief("input", { workspace: "/home/u/berry/workspace" })
   assert.ok(stated.includes("Workspace root: /home/u/berry/workspace"), "the root is a stated fact, never a guess")
   assert.ok(stated.includes("relative to it"), "the relation to the file tools is taught in place")
-  assert.ok(!composeBrief("input", {}).includes("Workspace root"), "an unwired bench states nothing")
+  assert.ok(!composeBrief("input", {}).includes("Workspace root"), "an unwired workspace states nothing")
 })
 
 test("§10.9 the RUNS region states the head's own live spawned heads with their lifecycle — invisible state where the model looks", () => {
-  // A live spawner hand-kept a store ledger of the four research lines
+  // A live caller hand-kept a store ledger of the four research lines
   // it had launched — bookkeeping the record already held, and a ledger
   // that survives while its heads close is a standing lie.
   const context = composeContext({

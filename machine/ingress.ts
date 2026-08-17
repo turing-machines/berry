@@ -256,7 +256,7 @@ type SendComposition = Readonly<{
 
 /** One declared attachment, read charitably but refused pointedly: the
  * upload's own answer supplies every field, so a defect is the caller's
- * drift and the refusal names the exact index and mend. */
+ * drift and the refusal names the exact index and hint. */
 const readAttachment = (
   entry: JsonValue,
   at: number,
@@ -320,11 +320,11 @@ const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): 
     }
     const at = await deps.records.snapshot()
     if (at.block(page) === undefined) {
-      throw fault("page_act_invalid", { page, mend: "the page must name a committed source block" })
+      throw fault("page_act_invalid", { page, hint: "the page must name a committed source block" })
     }
     const report = event !== undefined ? event : pageFault
     if (JSON.stringify(report).length > EVENT_CAP) {
-      throw fault("page_act_invalid", { cap: EVENT_CAP, mend: "the page's report exceeds the door's cap" })
+      throw fault("page_act_invalid", { cap: EVENT_CAP, hint: "the page's report exceeds the door's cap" })
     }
     const value: JsonValue = event !== undefined ? { page, event } : { page, fault: pageFault ?? null }
     // §12.6: the report DESCENDS from the block it came from — the door
@@ -367,7 +367,7 @@ const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): 
       const attachment = readAttachment(entry as JsonValue, index)
       const bytes = await deps.blobs.get(attachment.blob)
       if (bytes === undefined) {
-        throw fault("attachment_unknown", { at: index, blob: attachment.blob, mend: "upload the bytes through POST /blob first" })
+        throw fault("attachment_unknown", { at: index, blob: attachment.blob, hint: "upload the bytes through POST /blob first" })
       }
       if (bytes.byteLength !== attachment.size) {
         // §3.7: the descriptor claims, the bytes decide.
@@ -407,7 +407,7 @@ const composeSend = async (deps: IngressDeps, body: JsonValue, head: HeadName): 
   if (parts.length === 0) {
     throw fault("send_invalid", {
       expected: "{ head?, text?, attachments? } | { head?, page, event }",
-      mend: "a send carries text, attachments or both",
+      hint: "a send carries text, attachments or both",
     })
   }
   return { payload: { role: "user", parts }, blocks, blobs, parents }

@@ -126,7 +126,7 @@ export class FileRecords implements RecordStore {
         // not retried: a reopen replays the one truth.
         this.broken = fault("storage_failed", {
           cause: errnoCode(error),
-          mend: "the log write failed; reopen the store — the replay is the truth",
+          hint: "the log write failed; reopen the store — the replay is the truth",
         }).fault
         throw fault(this.broken.code, this.broken.detail)
       }
@@ -147,7 +147,7 @@ const absentAs =
   <T>(fallback: T) =>
   (error: unknown): T => {
     if (errnoCode(error) === "ENOENT") return fallback
-    throw fault("storage_failed", { cause: errnoCode(error), mend: "the records read failed; absence is ENOENT and nothing else — fix the filesystem and reopen" })
+    throw fault("storage_failed", { cause: errnoCode(error), hint: "the records read failed; absence is ENOENT and nothing else — fix the filesystem and reopen" })
   }
 
 /**
@@ -172,13 +172,13 @@ const acquireLock = async (dir: string): Promise<string> => {
         // owner's pid, never the resolved path or the raw claim bytes.
         throw fault("storage_locked", {
           pid: (JSON.parse(held) as { pid: number }).pid,
-          mend: "another process owns this records directory; stop it, or copy the directory and open the copy",
+          hint: "another process owns this records directory; stop it, or copy the directory and open the copy",
         })
       }
       await unlink(path).catch(() => undefined)
     }
   }
-  throw fault("storage_locked", { mend: "another process keeps reclaiming this records directory; stop it, or copy the directory and open the copy" })
+  throw fault("storage_locked", { hint: "another process keeps reclaiming this records directory; stop it, or copy the directory and open the copy" })
 }
 
 const lockIsStale = (held: string, resolved: string): boolean => {

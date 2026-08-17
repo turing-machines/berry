@@ -73,7 +73,7 @@ export class FileBlobs implements BlobStore {
       // adapter's own and surfaces as a storage fault, never as content
       // the store simply does not hold.
       if (errnoCode(error) === "ENOENT") return undefined
-      throw fault("storage_failed", { cause: errnoCode(error), mend: "the blob read failed; check the blob directory's health" })
+      throw fault("storage_failed", { cause: errnoCode(error), hint: "the blob read failed; check the blob directory's health" })
     }
     const bytes = new Uint8Array(raw)
     if (CODEC.blobId(bytes) !== id) throw fault("storage_corrupt", { blob: id })

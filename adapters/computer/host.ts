@@ -18,7 +18,7 @@ const SHUTDOWN_GRACE_MS = 2000
 
 /** §11.8: the launch argv — a `#!` or ELF program execs directly, typed
  * bytes exec through the §11.8 interpreter table; anything else never
- * spawns and the fault states the bytes' own nature and the mend. */
+ * spawns and the fault states the bytes' own nature and the hint. */
 const launchArgv = (program: Program, path: string): readonly string[] => {
   const bytes = program.bytes
   const shebang = bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21
@@ -31,7 +31,7 @@ const launchArgv = (program: Program, path: string): readonly string[] => {
     // in half — a live fault clip ended in a replacement character and
     // taught mojibake instead of the program's own lead.
     observed: new TextDecoder("utf-8").decode(bytes.slice(0, 24), { stream: true }),
-    mend: "a program begins with #!, is an ELF binary, or is a typed blob (a .js/.py/.sh file runs by its declared type); prose runs through sys_run, not sys_spawn",
+    hint: "a program begins with #!, is an ELF binary, or is a typed blob (a .js/.py/.sh file runs by its declared type); prose runs through sys_run, not sys_spawn",
   })
 }
 
@@ -42,7 +42,7 @@ const launchArgv = (program: Program, path: string): readonly string[] => {
 const spawnFault = (error: NodeJS.ErrnoException) =>
   fault("process_spawn_failed", {
     observed: `${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`,
-    mend: "the program file or its #! interpreter could not be executed on this host",
+    hint: "the program file or its #! interpreter could not be executed on this host",
   })
 
 /** §11.3: the workspace is sealed — an empty package.json at the boundary,
@@ -72,11 +72,11 @@ export class HostComputer implements Computer {
    * exactly the composed env, never this process's own: a live model
    * wrote the canonical `process.env.PORT || 3000`, inherited the
    * machine's own PORT=4400 and died EADDRINUSE against the machine's
-   * door twice, because a fallback mend can never beat an inherited
+   * door twice, because a fallback hint can never beat an inherited
    * override it cannot see. */
   private readonly env: NodeJS.ProcessEnv
-  /** §11.3: a bench copy lives exactly as long as a process runs it —
-   * plumbing with a lifetime, so the bench never accumulates dead
+  /** §11.3: a workspace copy lives exactly as long as a process runs it —
+   * plumbing with a lifetime, so the workspace never accumulates dead
    * `.run/` droppings (and a workspace zip or git init never ships
    * them). The count covers concurrent spawns of one content-addressed
    * program: the copy dies with the LAST process. A machine killed
@@ -97,15 +97,15 @@ export class HostComputer implements Computer {
   async spawn(_id: ProcessId, program: Program, args: readonly string[], signal: AbortSignal, home: ProgramHome, env?: Readonly<{ [name: string]: string }>): Promise<Process> {
     // §11.3: EVERY copy runs from a sealed seat with its own neutral
     // manifest — the machine's execution semantics never depend on a
-    // bench file the model owns. The copy is extensionless, so Node
+    // workspace file the model owns. The copy is extensionless, so Node
     // resolves its dialect by SCOPE: a live model ran `npm init -y`,
-    // npm wrote `"type": "commonjs"` into the bench manifest, and from
+    // npm wrote `"type": "commonjs"` into the workspace manifest, and from
     // that moment every ESM daemon the machine spawned died SILENTLY
     // with exit 0 — the model confabulated a stdin theory and rebuilt
     // its service on escaped nohup orphans. The seat's `{}` manifest
     // keeps Node's syntax detection on for both dialects; the working
-    // directory stays the bench root, and package resolution still
-    // walks up into the bench's own node_modules.
+    // directory stays the workspace root, and package resolution still
+    // walks up into the workspace's own node_modules.
     const hex = CODEC.blobId(program.bytes).slice("sha256:".length)
     const seat = join(this.workspace, home === "workspace" ? ".run" : ".programs")
     await mkdir(seat, { recursive: true })

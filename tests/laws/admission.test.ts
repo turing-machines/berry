@@ -89,11 +89,11 @@ test("§8.2/§14.13 one pointer vocabulary: graph:<address> in a value LINKS the
   const dangling = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:notes/never-stored" }))
   assert.equal(dangling.fault.code, "graph_pointer_unknown")
   // §17 Priors 3: a path-shaped address teaches the files-field road — a
-  // live model wrote graph:bin/pw-mcp-daemon.sh and the generic mend
+  // live model wrote graph:bin/pw-mcp-daemon.sh and the generic hint
   // never said the write had already pinned that path's block
   const pathShaped = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph:bin/pw-mcp-daemon.sh" }))
   assert.equal(pathShaped.fault.code, "graph_pointer_unknown")
-  assert.ok(String((pathShaped.fault.detail as { mend: string }).mend).includes("files field"), "the path mend names the pinned road")
+  assert.ok(String((pathShaped.fault.detail as { hint: string }).hint).includes("files field"), "the path hint names the pinned road")
   // a graph:-prefixed string that is no address shape stays a literal
   const prose = admitted(admitSystoolCall(view, sys("sys_send"), { to: "main", value: "graph: not an address" }))
   assert.equal((prose.minted ?? []).length, 1)
@@ -153,13 +153,13 @@ test("§17 Priors 2: a bare digest restores its tag and a one-field husk unwraps
   assert.equal(retired.fault.code, "key_missing")
 })
 
-test("§17 Priors 3: a lawful-looking name is a dangling key; garbage is refused with a mend", () => {
+test("§17 Priors 3: a lawful-looking name is a dangling key; garbage is refused with a hint", () => {
   const { view } = rig()
   assert.equal(refused(admitSystoolCall(view, sys("sys_load"), { key: "surely-a-name" })).fault.code, "key_unknown")
   const refusal = refused(admitSystoolCall(view, sys("sys_load"), { key: "Not A Name!!" }))
   assert.equal(refusal.fault.code, "key_invalid")
   const detail = refusal.fault.detail
-  assert.ok(isJsonObject(detail) && typeof detail["mend"] === "string")
+  assert.ok(isJsonObject(detail) && typeof detail["hint"] === "string")
 })
 
 test("§17 Priors 3 a dangling key refusal teaches the storing act, not a bare name", () => {
@@ -167,11 +167,11 @@ test("§17 Priors 3 a dangling key refusal teaches the storing act, not a bare n
   const dangling = refused(admitSystoolCall(view, sys("sys_load"), { key: "notes/plan" }))
   assert.equal(dangling.fault.code, "key_unknown")
   const detail = JSON.stringify(dangling.fault.detail)
-  assert.ok(detail.includes("sys_store"), "the mend names the gesture that creates the key")
+  assert.ok(detail.includes("sys_store"), "the hint names the gesture that creates the key")
   // §17 Priors: the NEAREST lying road rides first — a live model asked
   // for the filename it had just written and surrendered into prose,
   // while the write result's files entry held the loadable block id
-  assert.ok(detail.includes("block id") && detail.includes("files"), "the mend names the digest road a visible result already offers")
+  assert.ok(detail.includes("block id") && detail.includes("files"), "the hint names the digest road a visible result already offers")
 })
 
 test("§14.1 a tools/* declaration is ONE call: the door mints the body and the canonical descriptor block", () => {
@@ -349,7 +349,7 @@ test("§17 Priors 2 the empty-string value teaches the gesture that works under 
   assert.equal(empty.fault.code, "tool_declaration_invalid")
   const detail = JSON.stringify(empty.fault.detail)
   assert.ok(detail.includes("empty string"), "the refusal states what actually arrived")
-  assert.ok(detail.includes("JSON text"), "the mend teaches the string-husk gesture")
+  assert.ok(detail.includes("JSON text"), "the hint teaches the string-husk gesture")
   admitted(
     admitSystoolCall(view, sys("sys_store"), {
       key: "tools/build_tool",
@@ -467,7 +467,7 @@ test("§14.13 THE COSTUME FAULTS: a declared pointer with a malformed digest ref
   const bad65 = `sha256:${"5d4c8a3e9b0e7f1c".repeat(4)}6`
   const graphed = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: `graph:${bad65}` }))
   assert.equal(graphed.fault.code, "graph_pointer_unknown")
-  assert.ok(String((graphed.fault.detail as { mend?: string }).mend).includes("65 hex characters"), "the mend counts the invention")
+  assert.ok(String((graphed.fault.detail as { hint?: string }).hint).includes("65 hex characters"), "the hint counts the invention")
   const bare = refused(admitSystoolCall(view, sys("sys_send"), { to: "main", value: bad65 }))
   assert.equal(bare.fault.code, "block_ref_invalid", "the bare costume faults too — the prefix IS the claim")
   // prose that merely MENTIONS a digest stays the words it is
@@ -489,9 +489,9 @@ test("§17 Priors a digest FAR from every known block is a memory-spelled invent
   assert.equal(refusal.fault.code, "block_unknown")
   const detail = refusal.fault.detail
   assert.ok(isJsonObject(detail) && detail["nearest"] === undefined, "a far miss names no nearest — it is no typo")
-  const mend = String((detail as { mend?: string })["mend"] ?? "")
-  assert.ok(mend.includes("never spelled from memory"), "the mend convicts the invention")
-  assert.ok(mend.includes("write the words and rest"), "the mend teaches the resting road for own words")
+  const hint = String((detail as { hint?: string })["hint"] ?? "")
+  assert.ok(hint.includes("never spelled from memory"), "the hint convicts the invention")
+  assert.ok(hint.includes("write the words and rest"), "the hint teaches the resting road for own words")
 })
 
 test("§14.5/§17 a pinned FILE holding one JSON object IS the descriptor — write_file's 'store it' promise holds at the door", () => {
@@ -544,19 +544,19 @@ test("§14.5/§17 a pinned FILE holding one JSON object IS the descriptor — wr
   assert.ok(isJsonObject(fail.fault.detail) && String(fail.fault.detail["observed"]).includes("pinned FILE (image/png)"))
 })
 
-test("§13.2 a command line whose FIRST word is a standing tool key refuses with the computed key+args mend — a live line hunted the filesystem and ran the seed source instead", () => {
+test("§13.2 a command line whose FIRST word is a standing tool key refuses with the computed key+args hint — a live line hunted the filesystem and ran the seed source instead", () => {
   const { view } = rig()
   admitted(admitSystoolCall(view, sys("sys_store"), { key: "tools/gw", value: { description: "d", body: "#!/usr/bin/env node\nrun()" } }))
   // The disambiguated prior: the model meant the key-plus-args spawn.
   const refusal = refused(admitSystoolCall(view, sys("sys_spawn"), { value: "tools/gw --socket .mcp/x.sock -- npx -y thing" }))
   assert.equal(refusal.fault.code, "spawn_value_is_tool_command")
-  const detail = refusal.fault.detail as { mend: { value: string; args: unknown } }
-  assert.equal(detail.mend.value, "tools/gw")
-  assert.deepEqual(detail.mend.args, ["--socket", ".mcp/x.sock", "--", "npx", "-y", "thing"], "the mend is computed from the observed line, not a generic sermon")
-  // A quoted tail cannot be split blindly — the mend teaches the act instead.
+  const detail = refusal.fault.detail as { hint: { value: string; args: unknown } }
+  assert.equal(detail.hint.value, "tools/gw")
+  assert.deepEqual(detail.hint.args, ["--socket", ".mcp/x.sock", "--", "npx", "-y", "thing"], "the hint is computed from the observed line, not a generic sermon")
+  // A quoted tail cannot be split blindly — the hint teaches the act instead.
   const quoted = refused(admitSystoolCall(view, sys("sys_spawn"), { value: 'tools/gw --title "My App"' }))
   assert.equal(quoted.fault.code, "spawn_value_is_tool_command")
-  assert.equal(typeof (quoted.fault.detail as { mend: { args: unknown } }).mend.args, "string")
+  assert.equal(typeof (quoted.fault.detail as { hint: { args: unknown } }).hint.args, "string")
   // An ordinary command line stays the command lane's — no shell parser hides in charity.
   assert.ok(admitted(admitSystoolCall(view, sys("sys_spawn"), { value: "node server.js --port 8765" })).targets !== null)
   // A key alone stays the key road.

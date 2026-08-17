@@ -141,18 +141,18 @@ const servedContentType = (mediaType: string): string => {
 const JSON_BODY_CAP = 1024 * 1024
 
 
-export type BodyCap = Readonly<{ bytes: number; code: string; mend: string }>
+export type BodyCap = Readonly<{ bytes: number; code: string; hint: string }>
 
-const BLOB_BODY: BodyCap = { bytes: BLOB_CAP, code: "blob_too_large", mend: "split the content, or move it as a closure of smaller blobs" }
-export const BUNDLE_BODY: BodyCap = { bytes: BLOB_CAP, code: "bundle_too_large", mend: "the bundle exceeds the door's cap; export fewer roots per closure" }
-const JSON_BODY: BodyCap = { bytes: JSON_BODY_CAP, code: "body_too_large", mend: "the JSON body exceeds the door's cap; move large content through POST /blob" }
+const BLOB_BODY: BodyCap = { bytes: BLOB_CAP, code: "blob_too_large", hint: "split the content, or move it as a closure of smaller blobs" }
+export const BUNDLE_BODY: BodyCap = { bytes: BLOB_CAP, code: "bundle_too_large", hint: "the bundle exceeds the door's cap; export fewer roots per closure" }
+const JSON_BODY: BodyCap = { bytes: JSON_BODY_CAP, code: "body_too_large", hint: "the JSON body exceeds the door's cap; move large content through POST /blob" }
 
 export const readBytes = async (req: IncomingMessage, cap: BodyCap): Promise<Uint8Array> => {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     total += (chunk as Buffer).byteLength
-    if (total > cap.bytes) throw fault(cap.code, { cap: cap.bytes, mend: cap.mend })
+    if (total > cap.bytes) throw fault(cap.code, { cap: cap.bytes, hint: cap.hint })
     chunks.push(chunk as Buffer)
   }
   return new Uint8Array(Buffer.concat(chunks))
@@ -166,7 +166,7 @@ const readBody = async (req: IncomingMessage): Promise<JsonValue> => {
   } catch {
     // the caller's defect, answered 400 through FAULT_STATUS — never a
     // thrown 500
-    throw fault("body_invalid", { expected: "well-formed JSON", mend: "the body did not parse as JSON" })
+    throw fault("body_invalid", { expected: "well-formed JSON", hint: "the body did not parse as JSON" })
   }
 }
 
@@ -243,7 +243,7 @@ export const startHttp = async (deps: HttpDeps): Promise<Readonly<{ port: number
       json(res, 403, {
         fault: {
           code: "origin_forbidden",
-          detail: { origin: (origin ?? "").slice(0, 120), mend: "serve the page from this host, or grant the origin at composition" },
+          detail: { origin: (origin ?? "").slice(0, 120), hint: "serve the page from this host, or grant the origin at composition" },
         },
       })
       return
@@ -556,7 +556,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
               block: id,
               observed: block.type,
               ...(enclosed.length === 0 ? {} : { enclosed }),
-              mend:
+              hint:
                 enclosed.length === 0
                   ? "a message has no bytes — its face serves at /page?block=<this id>"
                   : "the message carries several enclosures — address one descriptor id from `enclosed`",
@@ -564,7 +564,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
           },
         })
       }
-      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: id, observed: block.type, mend: "address the blob descriptor block" } } })
+      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: id, observed: block.type, hint: "address the blob descriptor block" } } })
     }
     const record = decodeBlobRecord(block.payload)
     const bytes = await deps.blobs.get(record.blob)
@@ -800,7 +800,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     }
     const file = at.block(entry.block)
     if (file === undefined || file.type !== BLOB_TYPE) {
-      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: entry.block, observed: file?.type ?? "missing", mend: "a tree serves blob files only" } } })
+      return json(res, 400, { fault: { code: "bytes_not_blob", detail: { block: entry.block, observed: file?.type ?? "missing", hint: "a tree serves blob files only" } } })
     }
     const record = decodeBlobRecord(file.payload)
     const bytes = await deps.blobs.get(record.blob)
@@ -1208,7 +1208,7 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   if (route === "GET /events") {
     // §10.6: the event wire is a WebSocket UPGRADE — a plain GET here
     // is a client on a dead road; the answer teaches the living one.
-    return json(res, 426, { fault: { code: "upgrade_required", detail: { mend: "GET /events is a WebSocket: connect ws(s)://<door>/events — every notice arrives as one JSON text frame" } } })
+    return json(res, 426, { fault: { code: "upgrade_required", detail: { hint: "GET /events is a WebSocket: connect ws(s)://<door>/events — every notice arrives as one JSON text frame" } } })
   }
 
   json(res, 404, { fault: { code: "route_unknown", detail: { route } } })

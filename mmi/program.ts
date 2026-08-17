@@ -29,7 +29,7 @@ export const projectMessageProgram = (message: ContentMessage): string => {
     throw fault("program_invalid", {
       expected: "a #! program, ONE command line, or one fenced #! block",
       observed: lines[0]?.slice(0, 40) ?? "",
-      mend: 'the value must BE the program — a #! text runs as sent; under sys_spawn a single line runs as a command from the workspace (the machine wraps it as `#!/bin/sh` + `exec <line> "$@"`, arguments in args); multi-line prose cannot be guessed into either',
+      hint: 'the value must BE the program — a #! text runs as sent; under sys_spawn a single line runs as a command from the workspace (the machine wraps it as `#!/bin/sh` + `exec <line> "$@"`, arguments in args); multi-line prose cannot be guessed into either',
     })
   }
   if (fenceLines.length % 2 !== 0) {
@@ -55,8 +55,8 @@ export const projectMessageProgram = (message: ContentMessage): string => {
  * workspace; the machine still resolves no paths, §14.13), and `args`
  * ride `"$@"`. The dominant prior convicted the old refusal: a live
  * model spawned `node node_modules/@playwright/mcp/cli.js --port 8765`,
- * was refused by a mend DICTATING this exact wrapper, and burned passes
- * writing throwaway wrapper scripts — a deterministic mend is the
+ * was refused by a hint DICTATING this exact wrapper, and burned passes
+ * writing throwaway wrapper scripts — a deterministic hint is the
  * machine's own job to perform, never to dictate. Routing and natures
  * keep the strict reader above: a prose entry is a prompt, never
  * coerced into a command.

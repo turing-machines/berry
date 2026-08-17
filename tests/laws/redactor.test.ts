@@ -21,7 +21,7 @@ test("§11.16 the redactor LEARNS a live token the moment it exists — a frame 
   const redactor = buildRedactor({})
   const token = "b229c1c088f82ead7bf9f13fc610644b"
   redactor.learn("attach host token", token)
-  // the live tape's exact leak: a bench curl of /processes printed the
+  // the live tape's exact leak: a workspace curl of /processes printed the
   // host wire's address and the token became an immutable block
   assert.equal(
     redactor.text(`{"url":"http://127.0.0.1:4400/attach/${token}"}`),

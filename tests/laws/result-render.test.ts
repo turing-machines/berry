@@ -162,7 +162,7 @@ test("§15.9 the glimpse states the program reader's verdict — prose around on
 })
 
 test("§15.9 store and enqueued acks gain the pinned target's glimpse", () => {
-  const stored = renderResult(read, okResult({ store: { key: "prefix/entry", block: assistant.id } }))
+  const stored = renderResult(read, okResult({ store: { key: "notes/entry", block: assistant.id } }))
   assert.ok(isJsonObject(stored) && isJsonObject(stored["store"]))
   assert.deepEqual(stored["store"]["glimpse"], { type: "message", role: "assistant", text: "the answer" })
 
@@ -278,11 +278,11 @@ test("§15.9 the launch ack states the delivery contract — the success is the 
   assert.ok(isJsonObject(written) && written["delivery"] === undefined) // only the launch carries it
 })
 
-test("§11.12/§15.9 a detached tool ack states its CAUSE and the request/reply mend — never a bare detached: true", () => {
+test("§11.12/§15.9 a detached tool ack states its CAUSE and the request/reply hint — never a bare detached: true", () => {
   // The live tape: a proxy tool answered on stdout but its child held
   // the event loop, the call detached, and the model read the bare flag
   // as "the machine treats every program as a process" — the cause
-  // (budget elapsed, program still running) and the mend (answer, then
+  // (budget elapsed, program still running) and the hint (answer, then
   // exit) ride the ack now.
   const detached = renderResult(
     read,
@@ -291,7 +291,7 @@ test("§11.12/§15.9 a detached tool ack states its CAUSE and the request/reply 
   assert.ok(isJsonObject(detached))
   const delivery = String(detached["delivery"])
   assert.ok(delivery.includes("budget elapsed"), "the cause is stated")
-  assert.ok(delivery.includes("EXITS"), "the request/reply mend is stated")
+  assert.ok(delivery.includes("EXITS"), "the request/reply hint is stated")
   // a live model read "records keep arriving" and still burned seven
   // passes sleep-polling — the waiting GESTURE is stated now
   assert.ok(delivery.includes("END THE PASS"), "the waiting gesture is taught")
@@ -376,7 +376,7 @@ test("§15.6/§15.9 a stdin ack derives the framing fact: an unterminated tail a
   // the counterpart exited before answering the third
   const eof = renderedFor('{"id":2}', { process: pid, end: true }, 8)
   assert.ok(isJsonObject(eof) && String(eof["framing"]).includes("CLOSED"), "the closed pipe is a stated fact")
-  assert.ok(String(eof["framing"]).includes("keeps end off"), "the dialogue mend rides the fact")
+  assert.ok(String(eof["framing"]).includes("keeps end off"), "the dialogue hint rides the fact")
   const empty = renderedFor("x", { process: pid }, 0)
   assert.ok(isJsonObject(empty) && String(empty["framing"]).includes("wrote 0 bytes"), "an empty write is never a silent ok")
   // a binary (blob-pinned) write stays quiet — the pipe is dumb and the fact is textual

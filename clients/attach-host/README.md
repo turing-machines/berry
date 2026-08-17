@@ -1,7 +1,7 @@
 # attach-host
 
 Client software (runs beside YOUR browser, never on the model's
-bench) that makes your everyday browser hostable on the machine's
+workspace) that makes your everyday browser hostable on the machine's
 attach road (§12.8, docs/DISPLAY.md): the model's driving tool
 reaches — through the machine's byte relay — the browser you are
 looking at, natively rendered, full functionality, your sessions.

@@ -69,7 +69,7 @@ test("§11.5 a launch that fails is a fault naming its cause — never a fabrica
   }
 })
 
-test("§11.8 bytes that are not a program never spawn; the fault teaches the mend", async () => {
+test("§11.8 bytes that are not a program never spawn; the fault teaches the hint", async () => {
   const { computer, close } = await rig()
   try {
     await assert.rejects(
@@ -86,7 +86,7 @@ test("§11.8 bytes that are not a program never spawn; the fault teaches the men
   }
 })
 
-test("§11.3 the bench is sealed: the host repository's module configuration never reaches a program", async () => {
+test("§11.3 the workspace is sealed: the host repository's module configuration never reaches a program", async () => {
   // The live shape exactly: the workspace lives under a repo whose
   // package.json says type: module — a lawful CommonJS program died
   // "require is not defined in ES module scope" when Node walked up
@@ -158,21 +158,21 @@ test("§11.8 a typed blob runs by its declared type — no #! demanded on an ide
   }
 })
 
-test("§11.3 programs run from sealed seats: bench files reach them by CWD-relative paths, never by the copy's own location", async () => {
-  // The old law placed bench copies at the workspace root so __dirname
+test("§11.3 programs run from sealed seats: workspace files reach them by CWD-relative paths, never by the copy's own location", async () => {
+  // The old law placed workspace copies at the workspace root so __dirname
   // resolved — until a model's own `npm init -y` manifest silently
   // killed every ESM spawn under that scope; the seat law won, and the
   // cwd teaching absorbs the __dirname prior (the static-server 500s
   // class) at the point of use.
   const { computer, dir, close } = await rig()
   try {
-    await writeFile(join(dir, "asset.txt"), "bench asset")
+    await writeFile(join(dir, "asset.txt"), "workspace asset")
     const byCwd = utf8Encode.encode('#!/usr/bin/env node\nconst fs = require("node:fs");\nconsole.log(fs.readFileSync("asset.txt", "utf8"))\n')
     for (const home of ["workspace", "isolated"] as const) {
       const proc = await computer.spawn(id, { bytes: byCwd }, [], signal(), home)
       await proc.closeStdin()
       const seen = await drain(proc.events(signal()))
-      assert.equal(textOf(seen, "stdout").trim(), "bench asset", `${home}: the bench reaches the program through its cwd`)
+      assert.equal(textOf(seen, "stdout").trim(), "workspace asset", `${home}: the workspace reaches the program through its cwd`)
       assert.deepEqual(seen.at(-1), { kind: "exit", code: 0, signal: null })
     }
     // the copy's own location is the seat, and the seat holds no assets
@@ -188,7 +188,7 @@ test("§11.3 programs run from sealed seats: bench files reach them by CWD-relat
   }
 })
 
-test("§11.3 a bench copy lives exactly as long as a process runs it — shared by count, gone after the last close", async () => {
+test("§11.3 a workspace copy lives exactly as long as a process runs it — shared by count, gone after the last close", async () => {
   const { computer, dir, close } = await rig()
   try {
     const program = utf8Encode.encode("#!/bin/sh\nexec sleep 30\n")
@@ -210,9 +210,9 @@ test("§11.3 a bench copy lives exactly as long as a process runs it — shared 
   }
 })
 
-test("§11.3 the seat shields module scope: an ESM program survives the model's own commonjs bench manifest", async () => {
+test("§11.3 the seat shields module scope: an ESM program survives the model's own commonjs workspace manifest", async () => {
   // The live tape: `npm init -y` wrote `"type": "commonjs"` into the
-  // bench package.json, the extensionless root copy fell under that
+  // workspace package.json, the extensionless root copy fell under that
   // scope, and every ESM daemon the machine spawned died SILENTLY with
   // exit 0 — the model rebuilt its service on escaped nohup orphans.
   const { computer, dir, close } = await rig()

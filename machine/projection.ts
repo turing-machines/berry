@@ -58,7 +58,7 @@ export const materializePipe = async (source: MaterializeSource, id: BlockId): P
   throw fault("pipe_not_materializable", {
     expected: "a blob, a message with exactly one text or JSON part, or one block part targeting a blob",
     observed: block.type,
-    mend: "address one value; a pipe never joins parts and never coerces",
+    hint: "address one value; a pipe never joins parts and never coerces",
   })
 }
 
@@ -156,7 +156,7 @@ const projectProgramWith = async (
   throw fault("program_invalid", {
     expected: "a blob or a system/user/assistant message program",
     observed: block.type,
-    mend: "tool_call, tool_result and custom blocks are not directly executable",
+    hint: "tool_call, tool_result and custom blocks are not directly executable",
   })
 }
 

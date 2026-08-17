@@ -48,7 +48,7 @@ export type CastParts = Readonly<{
    * clock the witnesses never saw. */
   now: () => number
   /** §11.16 at the relay: composition's record-plane redactor learns
-   * every live token the moment it exists — a bench program that reads
+   * every live token the moment it exists — a workspace program that reads
    * /processes and prints it must land a mask, never the capability
    * (a live curl put a host wire's token on the append-only record). */
   conceal?: (name: string, token: string) => void

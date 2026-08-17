@@ -38,14 +38,14 @@ test("§4.7 a store record's block exposes; a foreign extension field exposes no
     role: "tool_result",
     call: idA,
     status: "ok",
-    claimed: { key: "prefix/task", block: idB },
+    claimed: { key: "notes/task", block: idB },
   })
   assert.deepEqual(foreign, [idA])
   const viaBlock = exposedBlockIds(MESSAGE_TYPE, {
     role: "tool_result",
     call: idA,
     status: "ok",
-    store: { key: "prefix/task", block: idB },
+    store: { key: "notes/task", block: idB },
   })
   assert.deepEqual(viaBlock, [idA, idB])
 })

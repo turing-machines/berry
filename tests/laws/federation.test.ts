@@ -142,7 +142,7 @@ test("§5.6/§10 the round-trip: a signed closure lands as arrival evidence wear
 
 const blockIdOf = (text: string): BlockId => text as BlockId
 
-test("§10/§14.10 the refusal ladder: each threshold names its exact fault and mend, and nothing lands", async () => {
+test("§10/§14.10 the refusal ladder: each threshold names its exact fault and hint, and nothing lands", async () => {
   const { body, root } = letter("a letter for the ladder")
   const bytes = await bundleOf([body, root], [root.id])
   const r = await receiver([{ key: SENDER.key, label: "ally" }])
@@ -161,7 +161,7 @@ test("§10/§14.10 the refusal ladder: each threshold names its exact fault and 
     await failure(await deliver(r.url, bytes, JSON.stringify({ over: root.id })), 400, "signature_invalid")
     // a stranger's valid seal — authority is the composition's peers
     const strangers = await failure(await deliver(r.url, bytes, STRANGER.sign(root.id)), 403, "peer_unknown")
-    assert.ok(JSON.stringify(strangers).includes("operator")) // the mend teaches the admission road
+    assert.ok(JSON.stringify(strangers).includes("operator")) // the hint teaches the admission road
     // an admitted key whose seal does not verify
     const sealed = SENDER.sign(root.id)
     const torn = { ...sealed, sig: (sealed.sig.startsWith("a") ? "b" : "a") + sealed.sig.slice(1) }

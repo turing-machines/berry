@@ -71,7 +71,7 @@ import { startRecall } from "../indexer/serve.ts"
  * machine's own configuration never reaches a program: a live model
  * wrote the canonical `process.env.PORT || 3000`, inherited the
  * machine's own PORT=4400 and died EADDRINUSE against the machine's
- * door — twice, because a fallback mend can never beat an inherited
+ * door — twice, because a fallback hint can never beat an inherited
  * override it cannot see. The user's exported credentials still pass:
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door

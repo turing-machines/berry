@@ -439,7 +439,7 @@ export class Machine {
           continue
         }
         this.observation.fault(head, outcome.fault) // §16.4: before the idle notification
-        if ((await this.climb(head, "empty", outcome.fault, fingerprint, controller.signal)) === "rests") return // §10.12 idlent pass
+        if ((await this.climb(head, "empty", outcome.fault, fingerprint, controller.signal)) === "rests") return // §10.12 empty pass
       } catch (error) {
         if (controller.signal.aborted) continue // §10.11: an outer abort is never a stall
         const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
@@ -482,7 +482,7 @@ export class Machine {
     this.log.error("head rests", { head, code: failure.code })
     this.observation.fault(head, {
       code: "model_stalled",
-      detail: { last: failure.code, teachings: this.taught.get(head) ?? 0, mend: "two teachings changed nothing; the head rests — new input re-arms it" },
+      detail: { last: failure.code, teachings: this.taught.get(head) ?? 0, hint: "two teachings changed nothing; the head rests — new input re-arms it" },
     })
     return true
   }

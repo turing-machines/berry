@@ -53,7 +53,7 @@ export const computerSystools = (
      * crossed settle indeterminate, never partial success. `end: true`
      * closes stdin after the full write, so the program sees EOF and
      * finishes on its own: a live cat > file received 2.5 MB, wrote them
-     * all, and hung forever because the mend taught two gestures of a
+     * all, and hung forever because the hint taught two gestures of a
      * three-act ritual — the end rides the last write instead. An
      * uncertain write never closes: the model decides on uncertainty. */
     [SYS_STDIN]: async ({ message, records, signal }) => {
@@ -102,7 +102,7 @@ export const computerSystools = (
         return {
           indeterminate: {
             code: "process_lost",
-            detail: { process, mend: "no exit was observed; treat the process state as unknown" },
+            detail: { process, hint: "no exit was observed; treat the process state as unknown" },
           },
         }
       }

@@ -13,7 +13,7 @@ const someProcess = processIdFor(headNameFrom("main"), someId)
 
 test("§8.3 store semantics: an entry IS its block, null clears, anything else is refused", () => {
   assert.deepEqual(decodeStoreRecord({ key: "a", block: someId }), { key: "a", block: someId })
-  assert.deepEqual(decodeStoreRecord({ key: "prefix/task", block: null }), { key: "prefix/task", block: null })
+  assert.deepEqual(decodeStoreRecord({ key: "notes/task", block: null }), { key: "notes/task", block: null })
   // the dual value-or-block entry is unrepresentable — a value field is
   // not part of the record language, whatever rides beside it
   for (const dead of [

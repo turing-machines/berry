@@ -508,7 +508,7 @@ export const renderResult = (read: BlockReader, message: ToolResult, blobText?: 
       // `block://<process-id>` reads; the invisible state says itself now.
       // A DETACHED tool call states its cause too: a live model read bare
       // `detached: true`, concluded "the machine treats every program as
-      // a process", and only its own guesswork found the real mend — the
+      // a process", and only its own guesswork found the real hint — the
       // tool's child held the event loop past the answer.
       // The waiting gesture rides both arms: a live model read "records
       // keep arriving", then burned seven passes sleep-polling for an

@@ -19,7 +19,7 @@ import { decodeMessage } from "./message.ts"
  * links, anything else mints a content block — so an entry ALWAYS
  * points at a block, and the value-vs-block dual entry that trapped a
  * live model (`key_not_content`) is unrepresentable. System key classes
- * configure the machine (`tools/*`, `prefix/*`, `model/config`,
+ * configure the machine (`tools/*`, `context`, `model/config`,
  * `window/after`, `table/held`); every other key is the head's free storage, listed
  * in the STORE region (§10.9). One table, one write gesture
  * (`sys_store`), one read gesture (`sys_load`) — there is no second
@@ -231,8 +231,8 @@ export const classifyKey = (key: StoreKey): KeyClass => {
   return { kind: "free" }
 }
 
-/** Prefix, tools and the STORE region order by canonical key byte order
- * (§9.3) — never Map iteration, filesystem order or adapter whim. Key
+/** The tool table and the STORE region order by canonical key byte order
+ * (§9) — never Map iteration, filesystem order or adapter whim. Key
  * names are ASCII, so UTF-16 compare is byte compare. */
 export const inCanonicalKeyOrder = (view: StoreView): readonly StoreEntry[] =>
   [...view.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))

@@ -332,9 +332,9 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
   const pair = machineStorePair(
     call.id,
     BRANCH_OP,
-    { key: "prefix/entry", block: prompt.id },
+    { key: "notes/entry", block: prompt.id },
     { block: prompt.id },
-    { key: "prefix/entry", block: prompt.id },
+    { key: "notes/entry", block: prompt.id },
   )
   await records.commit({ blocks: [pair.call, pair.result], headChanges: [Head.create(callee, pair.tip)] })
 

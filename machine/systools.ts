@@ -314,7 +314,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
       return { value: { key: read.key, block: null } } // the clear (§8.3)
     }
     // §9.4 at the write: an off-path boundary faults every later
-    // projection BEFORE generation — a wedge no gesture can mend, so
+    // projection BEFORE generation — a wedge no gesture can repair, so
     // the write refuses instead of the pass.
     if (classifyKey(read.key).kind === "window-after") {
       const at = await records.snapshot()
@@ -326,7 +326,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
         throw fault("window_after_off_path", {
           boundary: pin,
           expected: "a block on this head's own first-parent path (§9.4)",
-          mend: "the boundary must stand on your own trajectory — link a block of your own as value; value: null clears the boundary",
+          hint: "the boundary must stand on your own trajectory — link a block of your own as value; value: null clears the boundary",
         })
       }
     }
@@ -429,7 +429,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
     if (hasActiveProcess(head)) {
-      throw fault("head_has_active_process", { head, mend: "stop the process first (sys_stop), then close" })
+      throw fault("head_has_active_process", { head, hint: "stop the process first (sys_stop), then close" })
     }
     if (head === ownHead) {
       // §6.7: the LAST WORD starts at the closing call's own first

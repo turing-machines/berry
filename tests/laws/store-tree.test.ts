@@ -9,12 +9,12 @@ import { storeTreeOf, treeHoldsBlock, type StoreGroup, type StoreLeaf } from "..
 const entry = (key: string) => ({ key, block: `sha256:${key.replaceAll("/", "-")}` })
 
 test("a single-child chain never folds — the full path shows as one row, at any depth", () => {
-  const tree = storeTreeOf([entry("model/config"), entry("prefix/entry")])
+  const tree = storeTreeOf([entry("model/config"), entry("notes/entry")])
   assert.deepEqual(
     tree.map((node) => [node.kind, node.label]),
     [
       ["leaf", "model/config"],
-      ["leaf", "prefix/entry"],
+      ["leaf", "notes/entry"],
     ],
     "two lone chains are two full-path leaves — no group wraps a single descendant",
   )

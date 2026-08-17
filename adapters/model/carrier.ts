@@ -257,7 +257,7 @@ async function* deliver(
         // A stream that failed after its first event is never
         // restarted or spliced here — one pass, one generation. The
         // machine re-runs the PASS, exactly as it re-runs a lost
-        // fence. The detail NAMES the killer: the mend depends on the
+        // fence. The detail NAMES the killer: the hint depends on the
         // cause, and a bare code on a status pill once left the
         // operator guessing which of three failure classes was live.
         const silence = isFault(error) && isJsonObject(error.fault.detail) && typeof error.fault.detail["silenceMs"] === "number" ? error.fault.detail["silenceMs"] : undefined

@@ -61,7 +61,7 @@ type BundlePlan = Readonly<{
 const planBundle = (read: (id: BlockId) => Block | undefined, roots: readonly BlockId[]): BundlePlan => {
   const blocks = closureOf(read, roots)
   if (blocks.length === 0) {
-    throw fault("bundle_empty", { expected: "at least one root", mend: "a bundle exists to carry a closure" })
+    throw fault("bundle_empty", { expected: "at least one root", hint: "a bundle exists to carry a closure" })
   }
   const lines = blocks.map((block) => utf8.encode(lineOf(block) + "\n"))
   const blobs = blobPlan(blocks)

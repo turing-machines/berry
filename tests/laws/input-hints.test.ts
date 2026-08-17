@@ -68,13 +68,13 @@ test("§14.4 a declaration that demands an object refuses a non-object pointedly
   const fault = pointedInputFault("bash", husk, { type: "object", properties: { command: { type: "string" } }, required: ["command"] })
   assert.ok(fault !== undefined)
   assert.equal(fault.code, "tool_input_invalid")
-  const detail = fault.detail as { expected: string; observed: string; mend: string }
+  const detail = fault.detail as { expected: string; observed: string; hint: string }
   assert.equal(detail.expected, "one JSON object")
   assert.ok(detail.observed.includes("not decodable JSON — likely cut mid-emission"), "the cut is named")
-  assert.ok(detail.mend.includes("sha256:"), "the pointer road rides the mend for oversized content")
-  // a short non-object refuses without the pointer teaching — the mend is computed
+  assert.ok(detail.hint.includes("sha256:"), "the pointer road rides the hint for oversized content")
+  // a short non-object refuses without the pointer teaching — the hint is computed
   const short = pointedInputFault("bash", 5, { type: "object", properties: {}, required: [] })
-  assert.ok(short !== undefined && !(short.detail as { mend: string }).mend.includes("sha256:"))
+  assert.ok(short !== undefined && !(short.detail as { hint: string }).hint.includes("sha256:"))
   // a well-formed husk of a non-object states what it holds
   const wrongKind = pointedInputFault("bash", "[1,2]", { type: "object", properties: {} })
   assert.ok(wrongKind !== undefined && (wrongKind.detail as { observed: string }).observed.includes("holding JSON array"))

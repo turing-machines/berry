@@ -9,16 +9,16 @@ import { sharedRead } from "./shared-read"
 export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, ModelCardView, ModelEntryView, ModelSelectAnswer, ModelsPage, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, StoreEntryView, StorePage, UploadAnswer } from "../../../server/wire"
 export { isObject } from "../../../server/wire"
 
-/** §14.10: a refusal teaches — surface the fault's own code and mend,
+/** §14.10: a refusal teaches — surface the fault's own code and hint,
  * never a bare status the user must go hunt. */
 const faultText = (body: JsonValue | null, fallback: string): string => {
   const fault = body !== null && isObject(body) && isObject(body["fault"]) ? body["fault"] : undefined
   if (fault === undefined) return fallback
   const code = typeof fault["code"] === "string" ? fault["code"] : fallback
   const detail = isObject(fault["detail"]) ? fault["detail"] : undefined
-  const mend =
-    typeof detail?.["mend"] === "string" ? detail["mend"] : typeof detail?.["expected"] === "string" ? `expected ${String(detail["expected"])}` : undefined
-  return mend === undefined ? code : `${code} · ${mend}`
+  const hint =
+    typeof detail?.["hint"] === "string" ? detail["hint"] : typeof detail?.["expected"] === "string" ? `expected ${String(detail["expected"])}` : undefined
+  return hint === undefined ? code : `${code} · ${hint}`
 }
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -43,7 +43,7 @@ export class BerryApi {
     const response = await fetch(address, init)
     if (!response.ok) {
       // §14.10: ONE refusal reader for every verb — a refusal carries
-      // the door's own code and mend; a bare "path -> status" once
+      // the door's own code and hint; a bare "path -> status" once
       // taught GET callers nothing while every POST already spoke.
       const body = (await response.json().catch(() => null)) as JsonValue | null
       throw new Error(faultText(body, `${path} -> ${response.status}`))
@@ -126,9 +126,9 @@ export class BerryApi {
 
   /** The run gesture from the door (docs/LIVE.md): deterministically
    * birth a sub-agent head — same branch machinery as sys_run, no
-   * model pass; the closure will deliver to the spawner. */
-  async run(spawner: string, input: Omit<RunInput, "head">): Promise<RunAnswer> {
-    const ask: RunInput = { head: spawner, ...input }
+   * model pass; the closure will deliver to the caller. */
+  async run(caller: string, input: Omit<RunInput, "head">): Promise<RunAnswer> {
+    const ask: RunInput = { head: caller, ...input }
     const response = await fetch(`${this.serverUrl}/run`, { method: "POST", body: JSON.stringify(ask) })
     const body = (await response.json().catch(() => null)) as JsonValue | null
     if (!response.ok) throw new Error(faultText(body, `/run -> ${response.status}`))
@@ -137,7 +137,7 @@ export class BerryApi {
   }
 
   /** The close gesture from the door (docs/LIVE.md): deterministic —
-   * the one close mechanism, the closure delivering to the spawner. */
+   * the one close mechanism, the closure delivering to the caller. */
   close(head: string): Promise<CloseAnswer> {
     return this.json("/close", { method: "POST", body: JSON.stringify({ head }) })
   }
@@ -174,7 +174,7 @@ export class BerryApi {
    * §5.9/§11.14: attachment bytes land blob-first, unreferenced until a
    * send references them — so the upload is safe to retry: the same
    * bytes answer the same address. A wire failure retries with backoff;
-   * a door refusal teaches immediately, because no retry mends it.
+   * a door refusal teaches immediately, because no retry hints it.
    */
   async uploadBlob(bytes: ArrayBuffer, mediaType: string): Promise<UploadAnswer> {
     let lastFailure: Error = new Error("/blob -> unreachable")

@@ -26,10 +26,12 @@ import { boot } from "../../composition/boot.ts"
 const main = headNameFrom("main")
 
 const writeSeed = async (dir: string, instruction: string, echoMain: string): Promise<void> => {
-  await mkdir(join(dir, "prefix"), { recursive: true })
+  await mkdir(join(dir, "prompts"), { recursive: true })
+  await mkdir(join(dir, "run", "main"), { recursive: true })
   await mkdir(join(dir, "tools", "echo"), { recursive: true })
-  await writeFile(join(dir, "prefix", "00-identity.md"), "I am the seeded machine.")
-  await writeFile(join(dir, "prefix", "50-style.md"), instruction)
+  await writeFile(join(dir, "prompts", "identity.md"), "I am the seeded machine.")
+  await writeFile(join(dir, "prompts", "style.md"), instruction)
+  await writeFile(join(dir, "run", "main", "spec.json"), JSON.stringify({ context: ["prompts/identity", "prompts/style"] }))
   await writeFile(join(dir, "tools", "echo", "schema.json"), JSON.stringify({ description: "echo a word" }))
   await writeFile(join(dir, "tools", "echo", "main"), echoMain)
 }
@@ -70,17 +72,21 @@ test("§19.1/§19.5 an empty store boots one root Head at the bundle's genesis t
     const tip = await boot(records, blobs, await bake())
     const { at, state, store } = await view()
     assert.equal(state.status, "open")
-    assert.equal(state.tip, tip) // the returned id IS the booted version
+    // the returned id IS the seed's version — a block on the chain;
+    // the head's own tip stands past the reset setup (§19.1)
+    let onChain = false
     let cursor: BlockId | undefined = state.tip
     let root: Block | undefined
     while (cursor !== undefined) {
+      if (cursor === tip) onChain = true
       root = at.block(cursor)
       assert.ok(root !== undefined)
       cursor = root.parents[0]
     }
+    assert.ok(onChain, "the returned version is the bundle tip on the head's own chain")
     const identity = decodeMessage(root!.payload)
     assert.ok(identity.role === "system" && identity.parts[0]?.kind === "text" && identity.parts[0].text === "I am the seeded machine.")
-    const instruction = store.get(storeKeyFrom("prefix/50-style"))
+    const instruction = store.get(storeKeyFrom("prompts/style"))
     assert.ok(instruction !== undefined)
     const echo = store.get(storeKeyFrom("tools/echo"))
     assert.ok(echo !== undefined)
@@ -97,7 +103,7 @@ test("§19.5 the path is the key: the extension is the codec and never enters th
   const { dir, records, blobs, bake, view, cleanup } = await rig()
   try {
     await mkdir(join(dir, "run", "call"), { recursive: true })
-    await writeFile(join(dir, "run", "call", "spec.json"), JSON.stringify({ value: "run/call/prompt", wait: true }))
+    await writeFile(join(dir, "run", "call", "spec.json"), JSON.stringify({ context: ["run/call/prompt"], wait: true }))
     await writeFile(join(dir, ".notes.md"), "the bake's own — loads nothing")
     await boot(records, blobs, await bake())
     const { at, store } = await view()
@@ -105,7 +111,7 @@ test("§19.5 the path is the key: the extension is the codec and never enters th
     assert.ok(setting !== undefined)
     const message = decodeMessage((at.block(setting.block) as Block).payload)
     assert.ok(message.role === "system")
-    assert.deepEqual(message.parts, [{ kind: "json", value: { value: "run/call/prompt", wait: true } }])
+    assert.deepEqual(message.parts, [{ kind: "json", value: { context: ["run/call/prompt"], wait: true } }])
     assert.equal(store.has(storeKeyFrom("notes")), false, "a dot-prefixed name is the bake's own")
     assert.equal(store.has(storeKeyFrom(".notes")), false)
   } finally {
@@ -113,13 +119,13 @@ test("§19.5 the path is the key: the extension is the codec and never enters th
   }
 })
 
-test("§19.1 genesis is positional: the first entry in key order roots the chain; an empty prefix boots promptless; only an empty seed refuses", async () => {
+test("§19.1 genesis is positional: the first entry in key order roots the chain; a promptless seed boots bare; only an empty seed refuses", async () => {
   const dir = await mkdtemp(join(tmpdir(), "berry-seed-"))
   try {
     // no name carries meaning — a bare numbered entry is lawful genesis
-    await mkdir(join(dir, "prefix"), { recursive: true })
-    await writeFile(join(dir, "prefix", "00-prompt.md"), "I am whoever sorts first.")
-    await writeFile(join(dir, "prefix", "10-style.md"), "Answer tersely.")
+    await mkdir(join(dir, "notes"), { recursive: true })
+    await writeFile(join(dir, "notes", "00-prompt.md"), "I am whoever sorts first.")
+    await writeFile(join(dir, "notes", "10-style.md"), "Answer tersely.")
     const blobs = new MemoryBlobs()
     const records = new MemoryRecords(blobs)
     await boot(records, blobs, (await bakeBundle(dir)).bytes)
@@ -135,10 +141,10 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
     }
     const genesis = decodeMessage(root!.payload)
     assert.ok(genesis.role === "system" && genesis.parts[0]?.kind === "text" && genesis.parts[0].text === "I am whoever sorts first.")
-    // an empty prefix is not a blocker: a tools-only seed boots a
-    // machine with no standing prompt — the chain roots at whatever
+    // a promptless seed is not a blocker: a tools-only seed boots a
+    // machine with no standing band — the chain roots at whatever
     // entry sorts first
-    await rm(join(dir, "prefix"), { recursive: true, force: true })
+    await rm(join(dir, "notes"), { recursive: true, force: true })
     await mkdir(join(dir, "tools", "echo"), { recursive: true })
     await writeFile(join(dir, "tools", "echo", "schema.json"), JSON.stringify({ description: "echo" }))
     await writeFile(join(dir, "tools", "echo", "main"), "echo")
@@ -150,7 +156,7 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
     assert.ok(bareState !== undefined)
     const bareStore = foldStoreView((id) => bareAt.block(id), bareState.tip)
     assert.ok(bareStore.get(storeKeyFrom("tools/echo")) !== undefined)
-    assert.ok([...bareStore.keys()].every((key) => !(key as string).startsWith("prefix/")), "no standing prompt stands")
+    assert.equal(bareStore.get(storeKeyFrom("context")), undefined, "no standing band stands — a specless boot is bare by construction")
     // an entirely empty seed roots no chain — the one refusal left
     const empty = await mkdtemp(join(tmpdir(), "berry-seed-empty-"))
     try {
@@ -166,18 +172,19 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
   }
 })
 
-test("§19.1 the root's standing prompt is the seed's ordinary prefix/entry — one store vocabulary with every run-born head", async () => {
+test("§19.1 the root's standing prompt is an ordinary seed entry — one store vocabulary with every run-born head", async () => {
   const { dir, records, blobs, bake, view, cleanup } = await rig()
   try {
-    await writeFile(join(dir, "prefix", "entry.md"), "I am the root line.")
+    await writeFile(join(dir, "prompts", "entry.md"), "I am the root line.")
     const version = await boot(records, blobs, await bake())
     const { at, state, store } = await view()
-    assert.equal(state.tip, version, "the head opens AT the bundle tip — boot minted nothing of its own")
-    const entry = store.get(storeKeyFrom("prefix/entry"))
+    assert.ok(at.block(version) !== undefined, "the returned version is the bundle tip, a block on the record")
+    assert.ok(store.get(storeKeyFrom("context")) !== undefined, "boot is a run — the root's band is a minted `context` declaration")
+    const entry = store.get(storeKeyFrom("prompts/entry"))
     assert.ok(entry !== undefined)
     const prompt = decodeMessage((at.block(entry.block) as Block).payload)
     assert.ok(prompt.role === "system" && prompt.parts[0]?.kind === "text" && prompt.parts[0].text === "I am the root line.")
-    assert.equal(store.get(storeKeyFrom("prefix/head")), undefined, "the root carries no spawn note — it is nobody's spawn")
+    assert.equal(store.get(storeKeyFrom("head")), undefined, "the root carries no head note — it is nobody's spawn")
     assert.ok(store.get(storeKeyFrom("window/after")) !== undefined, "the bundle's own boundary closes genesis")
     // a reopen on the SAME bundle is a no-op — and the boundary is
     // never the seed's to take down (a swept window/after once
@@ -188,10 +195,10 @@ test("§19.1 the root's standing prompt is the seed's ordinary prefix/entry — 
     assert.ok(rescanned.store.get(storeKeyFrom("window/after")) !== undefined)
     // a reseed with a sharpened prompt re-pins the entry through the
     // ordinary §19.4 road — no reset machinery exists to bypass it
-    await writeFile(join(dir, "prefix", "entry.md"), "I am the root line, sharpened.")
+    await writeFile(join(dir, "prompts", "entry.md"), "I am the root line, sharpened.")
     await boot(records, blobs, await bake())
     const again = await view()
-    const repinned = again.store.get(storeKeyFrom("prefix/entry"))
+    const repinned = again.store.get(storeKeyFrom("prompts/entry"))
     assert.ok(repinned !== undefined && repinned.block !== entry.block)
     const sharp = decodeMessage((again.at.block(repinned.block) as Block).payload)
     assert.ok(sharp.role === "system" && sharp.parts[0]?.kind === "text" && sharp.parts[0].text === "I am the root line, sharpened.")
@@ -211,7 +218,7 @@ test("§19.5 the bake refuses what it cannot spell: an unknown extension, a key 
     await writeFile(join(dir, "notes.txt"), "no codec claims .txt at a key position")
     await assert.rejects(bake, (e: unknown) => isFault(e) && e.fault.code === "seed_source_invalid")
     await rm(join(dir, "notes.txt"))
-    await writeFile(join(dir, "prefix", "50-style.json"), JSON.stringify({ rival: true }))
+    await writeFile(join(dir, "prompts", "style.json"), JSON.stringify({ rival: true }))
     await assert.rejects(bake, (e: unknown) => isFault(e) && e.fault.code === "seed_source_invalid")
   } finally {
     await cleanup()
@@ -324,8 +331,8 @@ test("§19.4 reopening adds the missing and replaces the machine-owned", async (
     await boot(records, blobs, await bake())
     const after = await view()
     assert.ok(after.store.get(storeKeyFrom("tools/shout")) !== undefined) // added
-    const instructionBefore = before.store.get(storeKeyFrom("prefix/50-style"))
-    const instructionAfter = after.store.get(storeKeyFrom("prefix/50-style"))
+    const instructionBefore = before.store.get(storeKeyFrom("prompts/style"))
+    const instructionAfter = after.store.get(storeKeyFrom("prompts/style"))
     assert.ok(instructionBefore?.block !== undefined && instructionAfter?.block !== undefined)
     assert.notDeepEqual(instructionAfter.block, instructionBefore.block) // replaced at new content
     const echoBefore = before.store.get(storeKeyFrom("tools/echo"))
@@ -408,7 +415,7 @@ test("§19.5 the seed's other half: a machine-authored entry the seed no longer 
     const after = await view()
     assert.equal(after.store.get(storeKeyFrom("tools/echo")), undefined, "the machine-authored entry cleared with its seed")
     assert.deepEqual(after.store.get(storeKeyFrom("tools/mine"))?.block, own.id, "the model's own standing entry is not the seed's to take down")
-    assert.ok(after.store.get(storeKeyFrom("prefix/50-style")) !== undefined, "seeded entries stand untouched")
+    assert.ok(after.store.get(storeKeyFrom("prompts/style")) !== undefined, "seeded entries stand untouched")
     // Idempotent: a rescan clears nothing twice.
     const tipAfter = after.state.tip
     await boot(records, blobs, await bake())
@@ -448,7 +455,7 @@ test("§19.5 the bake and the store door cannot drift: a defective descriptor re
   }
 })
 
-test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through Prefix and the table", async () => {
+test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never enters composed messages — the seed speaks through the standing band and the table", async () => {
   const { records, blobs, bake, cleanup } = await rig()
   try {
     await boot(records, blobs, await bake())
@@ -487,7 +494,7 @@ test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never 
     assert.equal(context.window.length, 1) // only the delivery — no seed store pair replays as a message
     assert.ok(!JSON.stringify(context.window).includes("sys_store"))
     const system = JSON.stringify(context.system)
-    assert.ok(system.includes("I am the seeded machine.")) // identity stands as prefix/identity (§19.5)
+    assert.ok(system.includes("I am the seeded machine.")) // identity stands through the band declaration (§19.1)
     assert.ok(system.includes("Answer tersely.")) // instructions too
     assert.ok(context.tools.some((t) => t.name === "echo")) // tools ride as the table, never as history
   } finally {
@@ -498,7 +505,7 @@ test("§19.2/§9.4 genesis establishes the Window boundary: boot plumbing never 
 test("§17 eval-loop: a missing instruction lands in boot content — the seed teaches at the exact point of failure", async () => {
   // three live hunts across lines: main read output.json and
   // search_serper.py off the filesystem for store entities, and spawned
-  // workers slept mid-assignment while their spawners waited on nothing
+  // workers slept mid-assignment while their callers waited on nothing
   const seed = new URL("../../seed/", import.meta.url).pathname
   const readTool = await readFile(join(seed, "tools", "read_file", "main"), "utf8")
   assert.ok(readTool.includes("sys_load"), "a filesystem miss names the store road")
@@ -506,9 +513,9 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   assert.ok(editTool.includes("sys_load"), "an edit miss names load-then-re-store")
   // the .md hard-wraps lines, so the pins read the flowed text
   const machineMd = (await readFile(join(seed, "prompts", "machine.md"), "utf8")).replace(/\s+/g, " ")
-  assert.ok(machineMd.includes("nothing wakes it by itself"), "the spawner learns that a wordy daemon sleeps until driven")
+  assert.ok(machineMd.includes("nothing wakes it by itself"), "the caller learns that a wordy daemon sleeps until driven")
   assert.ok(machineMd.includes("ending is ONE pass"), "the daemon learns that final words and sys_close ride one pass")
-  assert.ok(machineMd.includes("ONE-SHOT by default"), "the spawner learns that answering ends a worker")
+  assert.ok(machineMd.includes("ONE-SHOT by default"), "the caller learns that answering ends a worker")
   // a live head spawned an agent on the STRING "tools/….prompt" — the
   // filename ran as the whole standing prompt while the file's blob sat
   // pinned in the write result's files field
@@ -526,8 +533,8 @@ test("§17 eval-loop: a missing instruction lands in boot content — the seed t
   assert.ok(toolsMd.includes("needs no `#!`"), "a typed file block is a program at the tool seam too")
   // the background line: an image's canonical id written as literal
   // content, and a static server 500ing every __dirname-relative asset
-  assert.ok(machineMd.includes("graph:"), "the insertion pointer is taught at the bench seam")
-  assert.ok(machineMd.includes("cwd-relative"), "bench files reach a program through its cwd — the seat law, taught where the model spawns")
+  assert.ok(machineMd.includes("graph:"), "the insertion pointer is taught at the workspace seam")
+  assert.ok(machineMd.includes("cwd-relative"), "workspace files reach a program through its cwd — the seat law, taught where the model spawns")
   assert.ok(toolsMd.includes("the call keeps the address"), "insertion never retypes content into the record")
   // the Ctrl+C line: a running server was simply gone after a dev restart
   assert.ok(machineMd.includes("revives them at boot"), "a service survives the machine — suspend at shutdown, revive at boot")

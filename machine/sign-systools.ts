@@ -24,7 +24,7 @@ export const signSystools = (signers: Signers): Readonly<{ [tool: string]: Systo
       throw fault("signer_unknown", {
         observed: name,
         granted: Object.keys(signers).sort(),
-        mend: "name a granted signer, or omit signer to use the machine's identity key",
+        hint: "name a granted signer, or omit signer to use the machine's identity key",
       })
     }
     const over = requirePin(message.targets, "block")

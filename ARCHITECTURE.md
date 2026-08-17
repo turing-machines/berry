@@ -35,7 +35,7 @@ UI. Each is an arrangement of the four primitives, and §21 proves it.
    the observation window, never a cursor.
 2. Head is the write cursor, Window the read aperture. Conflating them
    would turn a context change into a history mutation.
-3. Prefix is the standing prompt for the next stochastic pass, not
+3. The standing band is the prompt for the next stochastic pass, not
    machine authority. Tool calls are the structural control channel;
    generated prose stays inert until a structural act gives it a role.
 4. Tokens and media chunks are transient; the durable unit is a settled
@@ -747,7 +747,7 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    the band taxes every future request. An over-window entry is
    SKIPPED with a stated notice (§10.5) — a size condition with a
    lawful degrade, never a structural fault: the head keeps its passes
-   to mend its own declaration.
+   to repair its own declaration.
 3. Tools and the STORE region order by canonical key byte order; the
    band orders by its declaration alone. No Map iteration, filesystem
    order or adapter changes the composed ModelContext.
@@ -760,7 +760,7 @@ type StoreView = ReadonlyMap<StoreKey, StoreEntry>
    read: a live `sys_store` of `window/after` whose pinned resolution
    is not on the call's own first-parent ancestry faults at the handler
    (`window_after_off_path`) — an off-path boundary faults every later
-   projection BEFORE generation, a wedge no gesture can mend, and an
+   projection BEFORE generation, a wedge no gesture can repair, and an
    arrival listing once handed a foreign boundary to a machine taught
    to re-emit what it reads. Machine-authored pairs are on-ancestry by
    construction.
@@ -855,7 +855,7 @@ are not one shared execution abstraction.
    reference never injects a second tool-protocol sequence, and
    providers never interpret BlockIds.
 3. Materialization is derived, with no mutable hydration flag: bytes
-   load only for the prepared input, explicit Prefix entries, or the
+   load only for the prepared input, declared band entries, or the
    blob parts pinned by the results the next pass is continuing — the
    `sys_load` target and a tool's fresh oversized output alike, fault
    diagnostics included, because the pass answering a result must read
@@ -881,7 +881,7 @@ are not one shared execution abstraction.
    explicit read.
 4. Machine loads selected bytes before composition; a missing or
    mismatched blob faults before any provider call, so the adapter needs
-   no storage dependency. Prefix entries arrive already projected as
+   no storage dependency. Band entries arrive already projected as
    `system`; Window messages keep their canonical roles.
 5. Media support is a provider capability the adapter itself declares,
    per model: the card's `modalities` fields (§10.22 — the ONE
@@ -913,10 +913,10 @@ are not one shared execution abstraction.
    TAIL with a stated count — never a silently shorter index), then
    the §10.3 live materializations. A unit that does not fit stays
    the compact descriptor — a declared band entry is skipped, never
-   a composition fault, because a head must keep its passes to mend
-   its own store — with a stated notice teaching the mend; the
+   a composition fault, because a head must keep its passes to repair
+   its own store — with a stated notice carrying the hint; the
    kernel's own vectors (systools) and the brief never price, so the
-   mending gestures always stand; and the §10.14 gauge states blocks
+   repair gestures always stand; and the §10.14 gauge states blocks
    PLUS granted text, so the gauge, the boundary and the REQUEST
    measure one thing and the provider's wall can never be met first. A live child fetched a 4.5 MB page:
    the bytes rode into the request through the media BYTE gate while
@@ -963,17 +963,17 @@ are not one shared execution abstraction.
    is the client's own — scrubbed and capped, asserted on nobody's
    behalf; restart forgets it and clients re-announce, so no claim outlives its
    hardware and no catalog or component vocabulary is ever stored.
-9. One composed message order: the identity prefix (§17.8), then Prefix
-   entries in canonical key order with the head's OWN `entry` last
-   (§9.3/§13.3 — the standing prompt stands closest to the
-   conversation: alphabetical order buried a spawned head's standing prompt
+9. One composed message order: the identity prefix (§17.8), then the
+   band — the `context` declaration's parts in THEIR OWN order
+   (§9/§13.3 — THE LIST IS THE LAW; a fixed alphabetical order once
+   buried a spawned head's standing prompt
    under fifteen thousand inherited characters and the head answered
    as the manual), then the STORE region — every standing free key
    with its glimpse, canonical order: the head's own memory index is
    invisible state, and invisible state is stated where the model
    looks (§9.1) — then the PROCESSES region — the head's own LIVE
    processes, the same invisible-state law: a live model spawned a
-   second server onto its first one's port and mended EADDRINUSE with
+   second server onto its first one's port and fixed EADDRINUSE with
    a bash kill -9, because nothing showed it its own server was still
    alive while sys_stop stood one gesture away; each entry states the
    program's FACE beside the id (a `#!` program's first line, a
@@ -1076,7 +1076,7 @@ are not one shared execution abstraction.
     (§10.22).
 12. A pass that produced nothing answers for the question it was asked
     — THE SILENT SETTLEMENT: an empty answer to DELIVERED input is the
-    fault it always was (the delivery never landed; a idlent pass
+    fault it always was (the delivery never landed; an empty pass
     without an `assistant` block faults and the ladder climbs), while
     an empty answer to the pass's OWN returning results is the model
     lawfully closing its run, and that silence LANDS as an empty
@@ -1387,7 +1387,7 @@ D3. The machine's own listener binds loopback only. A browser page speaks
    from a loopback origin or one composition granted (`BERRY_ORIGINS`);
    every other origin is refused whole — reads and writes alike.
 D4. Every ingress body buffers under a stated cap; overflow answers 413
-   naming the cap and the mend; a malformed body or address is the
+   naming the cap and the hint; a malformed body or address is the
    caller's 400; an unknown block or head is 404; a landing whose
    delivery failed answers 409 carrying both facts separately (§5.6) —
    the blanket 500 stays reserved for the machine's genuine defects.
@@ -1408,7 +1408,7 @@ D5. The outward listener: composition may bind ONE more listener, open
    → key admitted → seal verifies → the one Machine ingress — the same
    landing as every door, never a second, the origin fact riding in
    the evidence (§5.6). Refusals are model-facing teachings (§14.10)
-   with exact codes and mends, because a foreign MODEL reads them
+   with exact codes and hints, because a foreign MODEL reads them
    through its courier's pipes; the success ack is the arrival
    evidence block's id — the delivery receipt the sender's courier
    prints and the sending model reads as a durable claim. Receiving
@@ -1468,7 +1468,7 @@ interface ProcessBridge {
    authority, no portable identity. It becomes unavailable after its
    `exit` or `lost` record and never resolves to another process. An
    id no session answers refuses stating the head's LIVE register and
-   the mend in the fault itself — the machine answers from its own
+   the hint in the fault itself — the machine answers from its own
    knowledge (§17 Priors 3), never a bare dead end: a live model
    stopped a bridge that had already exited and read back nothing but
    the id it had just typed. The
@@ -1510,7 +1510,7 @@ interface ProcessBridge {
    §18.2 redactor guards the record door behind it). A live model
    wrote the canonical `process.env.PORT || 3000`, inherited the
    machine's own PORT=4400 and died EADDRINUSE against the machine's
-   own door — twice, because a fallback mend can never beat an
+   own door — twice, because a fallback hint can never beat an
    inherited override it cannot see. The seal covers the TERMINAL:
    every child is spawned DETACHED — leading its own session, with no
    controlling terminal to seize — so an interactive prompt fails fast
@@ -1597,7 +1597,7 @@ interface ProcessBridge {
    two consumers: the §13.1 route reader consults the keys, the host
    adapter execs the argv — a second table would let them disagree.
    Anything else never spawns; the fault states the bytes' own nature
-   and the mending act. The copy materializes ATOMICALLY — bytes land
+   and hints the repair. The copy materializes ATOMICALLY — bytes land
    in a temporary sibling and one rename claims the content-addressed
    path, so no writer ever holds a path an exec is claiming: three
    concurrent tool calls sharing one program raced writeFile against
@@ -2044,9 +2044,9 @@ tool_call, tool_result, custom block     -> not directly executable
    became bare sleep and exited wordless). The shell resolves what the
    line names on the workspace at run time (cwd is the workspace; the
    machine still resolves no paths, §14.13). A live model spawned
-   `node …/cli.js --port 8765`, was refused by a mend DICTATING the
+   `node …/cli.js --port 8765`, was refused by a hint DICTATING the
    exec wrapper, and burned passes writing throwaway wrapper scripts —
-   a deterministic mend is the machine's own job to perform, never to
+   a deterministic hint is the machine's own job to perform, never to
    dictate. The source is never rewritten — only the
    transient program bytes differ. Multi-line prose without a fence
    faults, never guessed, never falling through to the Model route. Under `sys_spawn` a shebang or blob is a Computer
@@ -2214,7 +2214,7 @@ type ToolEntry =
    into the canonical record, so only what no
    reading disambiguates refuses. A declaration that demands an
    object refuses a non-object pointedly, the observed shape named —
-   a cut emission as such, with the pointer road in the mend for
+   a cut emission as such, with the pointer road in the hint for
    oversized content: a live model retyped a blob into its call, the
    emission degenerated and was cut at 126 KB mid-string, and the
    unterminated husk rode to the program verbatim, burning the spawn
@@ -2305,12 +2305,12 @@ type ToolEntry =
     its termination was invisible to the very head it governed) — and
     set `window/after`
     past the setup — the implementation is the callee's complete
-    standing prompt, while non-Prefix state and other tools remain for
-    intentional nested calls. The first settled pass producing an
+    standing prompt, while the rest of the store and other tools remain
+    for intentional nested calls. The first settled pass producing an
     `assistant` block with no new calls completes the invocation; the
     result holds one pinned reference to that block and merges the
-    callee tip as its second parent — the only merge in the machine. A
-    idlent pass without an assistant block is a fault (§10.12).
+    callee tip as its second parent — the only merge in the machine. An
+    empty pass without an assistant block is a fault (§10.12).
 12. The temporary HeadName derives from the call BlockId (§6.6); it
     closes atomically with the caller's terminal result. Cancelling or
     terminalizing the call closes it too, so no callee outlives its
@@ -2774,8 +2774,8 @@ the environment, not defects to instruct away. Items here are cited as
    literal line; anything beyond that husk (extra keys, prose around
    the JSON, a bad id) stays a block and faces as itself.
 3. What no enumerated reading disambiguates is refused, and the refusal
-   teaches a mend computed from the observed shape — an unconditional
-   mend text teaches the wrong act on most firings. The refusal answers
+   teaches a hint computed from the observed shape — an unconditional
+   hint text teaches the wrong act on most firings. The refusal answers
    from the machine's own knowledge: an unknown digest within two hex
    characters of exactly one known block names that block and its
    nature (the machine holds every id, so a copy typo is answerable —
@@ -2897,7 +2897,8 @@ no layer speaks.
    format, and no second mechanism for portable records or entries
    exists. Genesis ends by establishing `window/after` past the whole
    setup — the §13.3 gesture — so boot plumbing never enters a composed
-   window: the seed speaks through Prefix and the tool table, never as
+   window: the seed speaks through the standing band and the tool
+   table, never as
    replayed messages. The boundary is genesis's alone: reopen
    seed-reconciliation pairs (§19.4) are ordinary visible trajectory
    acts — moving the boundary to hide them would erase the user history
@@ -3295,7 +3296,7 @@ the teaching itself), and where the machine enforces one structurally
 the enforcing section is named. A change here is a change of conduct
 for every future line; a change in a seed text that contradicts an
 entry here is drift — and a RENAMED mechanic's old spelling in any
-live teaching (a seed schema, a runtime mend, a doc, a test's own
+live teaching (a seed schema, a runtime hint, a doc, a test's own
 positive assertion) is the same drift made executable: the display
 vocabulary witness scans them, because a half-swapped region teaches
 the model a lie and a test once pinned the lie as the law (the

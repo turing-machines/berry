@@ -129,7 +129,7 @@ for (const era of ["legacy", "modern", "auto"] as const) {
       assert.equal(described.code, 0, described.stderr)
       assert.equal(JSON.parse(described.stdout).tool.inputSchema.properties.enabled.description, "toggle")
       // An input-shape refusal speaks the tool's own declared canon
-      // (exit: "operation") and TEACHES the mending call — a bare
+      // (exit: "operation") and TEACHES the repair call — a bare
       // {"error"} line once crossed as a raw process_exit nag and the
       // model burned a listing pass to find the shape itself.
       const misplacedArgs = await runClient(dir, { socket: ".mcp/test.sock", args: {} })
@@ -258,7 +258,7 @@ test("MCP gateway refuses to unlink a live gateway socket", async () => {
       child.once("close", (code) => resolveSecond({ code: code ?? 1, stderr }))
     })
     assert.equal(second.code, 2)
-    // The refusal names the WORLD (the path) and teaches BOTH mends —
+    // The refusal names the WORLD (the path) and teaches BOTH hints —
     // a live tape's listener was another service's door, the old text
     // presumed a prior gateway, and the model detoured on a false
     // diagnosis; the dying line also keeps its structured code.

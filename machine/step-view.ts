@@ -15,7 +15,7 @@ export const KEY_UNKNOWN = "key_unknown"
 /** §17 Priors 3/4: an unknown digest within two hex characters of
  * exactly one known block is a copy typo, answerable from the machine's
  * own knowledge — 64 hex characters make a near-collision astronomical.
- * The refusal names that block and its glimpse so the mend is one
+ * The refusal names that block and its glimpse so the hint is one
  * re-send; it never resolves silently (a hash pin never heals a typo).
  * A live machine copied one digit wrong, read a bare dead end, decided
  * the digest path was impossible and hunted its own bytes through a
@@ -42,12 +42,12 @@ export const unknownBlockFault = (
   // §17 Priors: the far miss is not a typo — it is a digest SPELLED
   // FROM MEMORY (a live main invented one to forward its own words,
   // then curl-hunted the graph and sent the WRONG block to a caller).
-  // The mend teaches the two real roads: copy an id from the record,
+  // The hint teaches the two real roads: copy an id from the record,
   // or just write the words — an answer delivers itself at rest.
   if (best === undefined || ambiguous) {
     return fault("block_unknown", {
       block: miss,
-      mend:
+      hint:
         "no known block wears this id and none is near it — a digest is COPIED from the record, never spelled from memory; if the content is your own words, send them as literal text (and an answer to an ask needs no send at all: write the words and rest, the machine delivers them)",
     })
   }
@@ -55,7 +55,7 @@ export const unknownBlockFault = (
   return fault("block_unknown", {
     block: miss,
     nearest: { block: best.block, differs: best.differs, ...(glimpse === undefined ? {} : { glimpse }) },
-    mend: "no block has this id; the nearest known one differs by the counted hex characters — a copy typo reads that way; re-send with the nearest id if it is the block you copied (a hash pin never heals a typo by itself)",
+    hint: "no block has this id; the nearest known one differs by the counted hex characters — a copy typo reads that way; re-send with the nearest id if it is the block you copied (a hash pin never heals a typo by itself)",
   })
 }
 
@@ -196,7 +196,7 @@ export class StepView {
   }
 
   /** Resolve one key in this view (§8.1-2): the overlay first, the
-   * head's folded store beneath it. Both refusals teach the mending act
+   * head's folded store beneath it. Both refusals carry the hint
    * (§17 Priors 3): a dangling key names the gesture that stores it. */
   resolveKey(key: StoreKey): BlockId {
     const overlaid = this.keyOverlay.get(key)
@@ -204,7 +204,7 @@ export class StepView {
       if (overlaid === null) {
         throw fault(KEY_UNKNOWN, {
           key,
-          mend: "this output cleared the key — store it again, or load another",
+          hint: "this output cleared the key — store it again, or load another",
         }) // predicted clear
       }
       const by = this.keyPredictor.get(key)
@@ -213,13 +213,13 @@ export class StepView {
     }
     const committed: StoreEntry | undefined = this.store.get(key)
     if (committed === undefined) {
-      // §17 Priors: the mend names the NEAREST lying road first — a live
-      // model asked for a filename it had just written, and a mend that
+      // §17 Priors: the hint names the NEAREST lying road first — a live
+      // model asked for a filename it had just written, and a hint that
       // only taught "store this key" sent it into prose surrender while
       // the write result's files entry held the loadable block id.
       throw fault(KEY_UNKNOWN, {
         key,
-        mend:
+        hint:
           `nothing is stored under "${key}" — the STORE region lists what stands. ` +
           `Content a result already names loads by its block id (a write result's files entry: sys_load that "sha256:…" id); ` +
           `to make this key stand, sys_store(key: "${key}", value: the content, a sha256:… id, or a standing key) — same output is enough (§8.3)`,

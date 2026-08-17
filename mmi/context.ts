@@ -172,7 +172,7 @@ export const projectContext = async (view: StoreView, sources: ContextSources): 
         ...(block === undefined ? {} : { block }),
         chars,
         window: sources.pool?.remaining() ?? 0,
-        mend: "the declared entry exceeds the window — declare a distilled note in its place; the full content stays addressable at its block",
+        hint: "the declared entry exceeds the window — declare a distilled note in its place; the full content stays addressable at its block",
       },
     })
   }
@@ -270,7 +270,7 @@ export type ContextInputs = Readonly<{
   store?: readonly StoreListing[]
   /** §10.9: the PROCESSES region — the head's own LIVE processes, the
    * same invisible-state law as STORE: a live model spawned a second
-   * server onto its first one's port and mended EADDRINUSE with a bash
+   * server onto its first one's port and fixed EADDRINUSE with a bash
    * kill -9, because nothing showed it its own server was still alive —
    * sys_stop stood one gesture away. Each entry states the program's
    * FACE beside the id: two ids differing only in a hash tail read as

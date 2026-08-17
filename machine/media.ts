@@ -148,7 +148,7 @@ export const mediaReader = (
           mediaType: record.mediaType,
           size: record.size,
           budget: parts.budgetBytes,
-          mend: "the descriptor stays compact; a program can split or transform the bytes",
+          hint: "the descriptor stays compact; a program can split or transform the bytes",
         },
       })
       return undefined
@@ -165,7 +165,7 @@ export const mediaReader = (
       // looks the same whether or not media rode beside it, so silence
       // here is invisible state: a live line's image-only model, handed
       // a pdf its modalities did not accept, was told nothing and
-      // text-mined garbled watermark prose off the bench while the
+      // text-mined garbled watermark prose off the workspace while the
       // §10.3 transform road (pages as images) stood untaught.
       notices.push({
         code: "media_unaccepted",
@@ -174,7 +174,7 @@ export const mediaReader = (
           mediaType: record.mediaType,
           size: record.size,
           modalities: [...(parts.modalities ?? [])],
-          mend: "these bytes do not reach this pass's model — a program can transform them into an accepted type (pages or frames as images, excerpts as text) and pin the results as typed blocks",
+          hint: "these bytes do not reach this pass's model — a program can transform them into an accepted type (pages or frames as images, excerpts as text) and pin the results as typed blocks",
         },
       })
       return undefined
@@ -190,7 +190,7 @@ export const mediaReader = (
           mediaType: record.mediaType,
           chars: text.length,
           window: parts.textPool.remaining(),
-          mend: "the bytes stand whole at this block — put them on the bench by pointer (write_file with content set to this block id), then read_file pages them; carry a distilled note forward, never the whole body",
+          hint: "the bytes stand whole at this block — put them on the workspace by pointer (write_file with content set to this block id), then read_file pages them; carry a distilled note forward, never the whole body",
         },
       })
       return undefined

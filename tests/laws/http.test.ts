@@ -1866,12 +1866,12 @@ class ScriptModel implements Model {
   }
 }
 
-test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head never shows its spawner's past, and neither leaks into the other", async () => {
+test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head never shows its caller's past, and neither leaks into the other", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
   const root = Block.create({
     type: MESSAGE_TYPE,
-    payload: { role: "system", parts: [{ kind: "text", text: "spawner identity" }] },
+    payload: { role: "system", parts: [{ kind: "text", text: "caller identity" }] },
     provenance: { kind: "machine", data: { op: "seed" } },
     parents: [],
   })
@@ -1900,11 +1900,11 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
     assert.equal(sent.status, 202)
     await machine.idle()
 
-    // the child's page holds none of the spawner's history (§9.4: the
+    // the child's page holds none of the caller's history (§9.4: the
     // branch boundary is the page's edge, exactly as composition sees it)
     const childPage = JSON.stringify(await (await fetch(`http://127.0.0.1:${http.port}/record?head=child`)).json())
-    assert.ok(!childPage.includes("spawner identity"), "the spawner's seed leaked into the child's page")
-    assert.ok(!childPage.includes("spawn the worker"), "the spawner's input leaked into the child's page")
+    assert.ok(!childPage.includes("caller identity"), "the caller's seed leaked into the child's page")
+    assert.ok(!childPage.includes("spawn the worker"), "the caller's input leaked into the child's page")
 
     // the child answers its own input on its own page
     const toChild = await fetch(`http://127.0.0.1:${http.port}/send`, { method: "POST", body: JSON.stringify({ head: "child", text: "hello child" }) })
@@ -1914,13 +1914,13 @@ test("§9.4 GET /record serves the head's VISIBLE trajectory: a spawned head nev
     assert.ok(childAfter.includes("child speaks"))
     assert.ok(!childAfter.includes("spawn the worker"))
 
-    // and nothing of the child's rides the spawner's WINDOW — the
+    // and nothing of the child's rides the caller's WINDOW — the
     // child's close delivers its last word into main's QUEUE (§7.1:
     // that is the delivery working, input rather than history), but
     // the visible trajectory shows none of it
     const mainPage = (await (await fetch(`http://127.0.0.1:${http.port}/record?head=main`)).json()) as { record: JsonValue; queue: JsonValue }
     assert.ok(JSON.stringify(mainPage).includes("spawn the worker"))
-    assert.ok(!JSON.stringify(mainPage.record).includes("child speaks"), "the child's pass leaked into the spawner's window")
+    assert.ok(!JSON.stringify(mainPage.record).includes("child speaks"), "the child's pass leaked into the caller's window")
     assert.ok(JSON.stringify(mainPage.queue).includes("closed")) // the close notice waits as main's own accepted input
   } finally {
     await http.close()
@@ -2056,7 +2056,7 @@ test("docs/LIVE.md: POST /run births a head deterministically at the door, and G
     // call button's line invisible in its own history).
     const ack = at.block(at.head(main)!.tip)!
     assert.equal((ack.payload as { role?: string; head?: string }).role, "tool_result")
-    assert.equal((ack.payload as { head?: string }).head, "workers/door-line", "the spawner's chain carries the door's own sys_run footprint")
+    assert.equal((ack.payload as { head?: string }).head, "workers/door-line", "the caller's chain carries the door's own sys_run footprint")
     // A run without an opening ask refuses teachably — a head with no
     // first input is never scheduled and never appears.
     const ghost = await fetch(`http://127.0.0.1:${http.port}/run`, { method: "POST", body: JSON.stringify({ head: "main", value: "x" }) })
@@ -2097,12 +2097,12 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
     const everyBlock = [...at.blockIds()].map((id) => JSON.stringify(at.block(id)?.payload ?? null))
     // THE FORK OF THE CLOSURE (§6.7): a daemon is awaited by nobody —
     // its close is a fact of the record, never a delivery, so no pass
-    // is spent on the spawner to acknowledge a hang-up.
+    // is spent on the caller to acknowledge a hang-up.
     assert.ok(
       !everyBlock.some((payload) => payload.includes('"closed"') && payload.includes("workers/closable")),
       "a daemon's closure delivers nothing — the record already states the close",
     )
-    assert.equal(at.head(main)?.inputQueue.length ?? 0, 0, "no input lands on the spawner for a quiet close")
+    assert.equal(at.head(main)?.inputQueue.length ?? 0, 0, "no input lands on the caller for a quiet close")
     // Idempotent: a second close states the fact, never faults.
     const again = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
     assert.equal(again.status, 202)

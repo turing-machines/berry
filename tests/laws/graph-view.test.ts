@@ -29,10 +29,10 @@ test("the one total reading — every block type gets a row, unknown shapes wear
   assert.equal(file.kind, "file")
   assert.equal(file.title, "page.html")
   assert.equal(file.line, "text/html · 120 bytes")
-  const unit = rowOf(view(11, "process", { event: "spawned", path: "/bench/serve.js" }))
+  const unit = rowOf(view(11, "process", { event: "spawned", path: "/workspace/serve.js" }))
   assert.equal(unit.kind, "process")
   assert.equal(unit.title, "process spawned")
-  assert.equal(unit.line, "/bench/serve.js")
+  assert.equal(unit.line, "/workspace/serve.js")
   const foreign = rowOf(view(12, "future-type", { anything: true }))
   assert.equal(foreign.kind, "other")
   assert.equal(foreign.title, "future-type") // never a dropped block

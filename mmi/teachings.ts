@@ -49,7 +49,7 @@ export const toolDeclarationFault = (key: string, value: JsonValue | undefined):
       missing: ["value"],
       value: VALUE_FORMAT,
       example: TOOL_STORE_EXAMPLE,
-      mend: "send ONE sys_store carrying key and the descriptor value — body carries the implementation",
+      hint: "send ONE sys_store carrying key and the descriptor value — body carries the implementation",
     })
   }
   // §17 Priors 2 (a live tape): a model swore seven passes in a row it
@@ -64,7 +64,7 @@ export const toolDeclarationFault = (key: string, value: JsonValue | undefined):
       observed: 'value: "" — the empty string arrived; whatever your emitter held, none of it reached the machine',
       value: VALUE_FORMAT,
       example: TOOL_STORE_EXAMPLE,
-      mend: 'send the descriptor as the JSON object — or, if your tool emitter can only carry strings, as ONE string holding the object\'s JSON text (double quotes): value: "{\\"description\\":...,\\"body\\":...}" reads as the object',
+      hint: 'send the descriptor as the JSON object — or, if your tool emitter can only carry strings, as ONE string holding the object\'s JSON text (double quotes): value: "{\\"description\\":...,\\"body\\":...}" reads as the object',
     })
   }
   if (typeof value === "string") {
@@ -73,7 +73,7 @@ export const toolDeclarationFault = (key: string, value: JsonValue | undefined):
       received: ["key", "value"],
       observed: `value: a string that is neither a block link nor descriptor JSON (${JSON.stringify(value).slice(0, 60)}…)`,
       value: VALUE_FORMAT,
-      mend: "a string value links a descriptor block (sha256:… or a standing key) or reads as the descriptor's JSON text — or send the object itself",
+      hint: "a string value links a descriptor block (sha256:… or a standing key) or reads as the descriptor's JSON text — or send the object itself",
     })
   }
   if (isJsonObject(value)) {
@@ -88,7 +88,7 @@ export const toolDeclarationFault = (key: string, value: JsonValue | undefined):
       missing,
       value: VALUE_FORMAT,
       example: TOOL_STORE_EXAMPLE,
-      mend: "body carries the implementation: literal program or prompt text, a sha256:… block id, or a standing key",
+      hint: "body carries the implementation: literal program or prompt text, a sha256:… block id, or a standing key",
     })
   }
   return fault("tool_declaration_invalid", {
@@ -97,7 +97,7 @@ export const toolDeclarationFault = (key: string, value: JsonValue | undefined):
     observed: `value: ${JSON.stringify(value).slice(0, 60)}`,
     value: VALUE_FORMAT,
     example: TOOL_STORE_EXAMPLE,
-    mend: "replace value with the descriptor object; null clears, true|false dials a systool",
+    hint: "replace value with the descriptor object; null clears, true|false dials a systool",
   })
 }
 

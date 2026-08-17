@@ -14,18 +14,17 @@ export type TrajectoryAudit = Readonly<{
   store: Readonly<{
     windowAfterWrites: number
     modelWindowAfterWrites: number
-    forbiddenSecretWrites: number
-    prefixSkills: readonly Readonly<{ key: string; chars: number }>[]
+    alwaysOnSkills: readonly Readonly<{ key: string; chars: number }>[]
   }>
   tools: Readonly<{ currentModelInstalled: readonly string[]; neverCalled: readonly string[] }>
   processes: Readonly<{ lost: number; revived: number }>
   credentials: Readonly<{ signals: number; byFormat: Readonly<{ [name: string]: number }> }>
-  findings: readonly Readonly<{ severity: "critical" | "high" | "medium"; code: string; count: number; mend: string }>[]
+  findings: readonly Readonly<{ severity: "critical" | "high" | "medium"; code: string; count: number; hint: string }>[]
 }>
 
 /**
  * Read-only diagnostic projection over an append-only record. It emits
- * counts, safe key/tool names and mends only — never matched credentials,
+ * counts, safe key/tool names and hints only — never matched credentials,
  * message text, command strings, block ids or raw payloads.
  */
 export const auditTrajectoryText = (text: string): TrajectoryAudit => {
@@ -61,7 +60,7 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
   let toolCalls = 0
   let windowAfterWrites = 0
   let modelWindowAfterWrites = 0
-  let forbiddenSecretWrites = 0
+  let declaredBand: readonly unknown[] = []
   let lost = 0
   let revived = 0
   const callsByName: { [name: string]: number } = {}
@@ -101,7 +100,13 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
       windowAfterWrites += 1
       if (modelAuthored) modelWindowAfterWrites += 1
     }
-    if ((key === "prefix/secret" || key.startsWith("prefix/secret/")) && value !== null) forbiddenSecretWrites += 1
+    // The standing band is the `context` declaration (§9): the declared
+    // list rides the call's own input — the latest declaration governs.
+    if (key === "context") {
+      const callPayload = object(call?.["payload"]) ? call["payload"] : undefined
+      const input = callPayload !== undefined && object(callPayload["input"]) ? callPayload["input"] : undefined
+      declaredBand = value === null ? [] : Array.isArray(input?.["value"]) ? input["value"] : declaredBand
+    }
     if (value === null) current.delete(key)
     else if (typeof value === "string") current.set(key, { block: value, modelAuthored })
   }
@@ -111,22 +116,21 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
     .map(([key]) => key.slice("tools/".length))
     .sort()
   const neverCalled = currentModelInstalled.filter((name) => (callsByName[name] ?? 0) === 0)
-  const prefixSkills = [...current.entries()]
-    .filter(([key]) => key.startsWith("prefix/skill/"))
-    .map(([key, value]) => ({ key, chars: contentChars(blockById.get(value.block)) }))
+  const alwaysOnSkills = declaredBand
+    .filter((element): element is string => typeof element === "string" && element.startsWith("skills/"))
+    .map((key) => ({ key, chars: contentChars(blockById.get(current.get(key)?.block ?? "")) }))
     .sort((a, b) => a.key.localeCompare(b.key))
   const signals = Object.values(byFormat).reduce((sum, count) => sum + count, 0)
-  const findings: { severity: "critical" | "high" | "medium"; code: string; count: number; mend: string }[] = []
-  if (signals > 0) findings.push({ severity: "critical", code: "credential_material_in_history", count: signals, mend: "revoke/rotate every exposed credential; redaction prevents replay but immutable history is not an eraser" })
-  if (forbiddenSecretWrites > 0) findings.push({ severity: "critical", code: "legacy_secret_store", count: forbiddenSecretWrites, mend: "clear the legacy key with value:null after rotation; supply replacements only through composition environment" })
-  if (prefixSkills.length > 0) findings.push({ severity: "high", code: "always_on_skill_manual", count: prefixSkills.length, mend: "store manuals under free skills/* keys and retain only a short prefix router" })
-  if (neverCalled.length > 0) findings.push({ severity: "medium", code: "installed_tool_never_called", count: neverCalled.length, mend: "call each installed tool through its public contract before claiming end-to-end success" })
+  const findings: { severity: "critical" | "high" | "medium"; code: string; count: number; hint: string }[] = []
+  if (signals > 0) findings.push({ severity: "critical", code: "credential_material_in_history", count: signals, hint: "revoke/rotate every exposed credential; redaction prevents replay but immutable history is not an eraser" })
+  if (alwaysOnSkills.length > 0) findings.push({ severity: "high", code: "always_on_skill_manual", count: alwaysOnSkills.length, hint: "declare skills out of `context` — load a manual for the pass that needs it; an always-on manual taxes every future request" })
+  if (neverCalled.length > 0) findings.push({ severity: "medium", code: "installed_tool_never_called", count: neverCalled.length, hint: "call each installed tool through its public contract before claiming end-to-end success" })
   // The record does not retain the model-specific window gauge, so a
   // single ordinary pass is not evidence of missing compaction. Report
   // only an observably long unbroken run or one exceptionally large
   // request; the live gauge remains the authoritative trigger.
   if (modelWindowAfterWrites === 0 && (passes >= LONG_UNCOMPACTED_PASSES || largestPassInputUnits >= LARGE_PASS_INPUT_UNITS)) {
-    findings.push({ severity: "medium", code: "no_model_compaction", count: passes, mend: "at high window pressure store a continuity summary and link window/after to its ack" })
+    findings.push({ severity: "medium", code: "no_model_compaction", count: passes, hint: "at high window pressure store a continuity summary and link window/after to its ack" })
   }
 
   return {
@@ -135,7 +139,7 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
     malformedLines,
     blocks: blocks.length,
     model: { passes, inputUnits, toolCalls, callsByName: sortedRecord(callsByName) },
-    store: { windowAfterWrites, modelWindowAfterWrites, forbiddenSecretWrites, prefixSkills },
+    store: { windowAfterWrites, modelWindowAfterWrites, alwaysOnSkills },
     tools: { currentModelInstalled, neverCalled },
     processes: { lost, revived },
     credentials: { signals, byFormat: sortedRecord(byFormat) },

@@ -191,7 +191,7 @@ test("read_file answers a block-id-bearing path from the machine's knowledge: th
     const id = `sha256:${"a".repeat(64)}`
     const invented = await call("read_file", { file: `stdin:daemon?block=${id}` }, dir)
     assert.equal(invented.code, 1)
-    assert.ok(invented.stderr.includes("sys_load") && invented.stderr.includes(id), "the mend carries the exact gesture and address")
+    assert.ok(invented.stderr.includes("sys_load") && invented.stderr.includes(id), "the hint carries the exact gesture and address")
     // a plain missing path keeps the generic teaching
     const missing = await call("read_file", { file: "no/such/file.txt" }, dir)
     assert.equal(missing.code, 1)
@@ -201,7 +201,7 @@ test("read_file answers a block-id-bearing path from the machine's knowledge: th
   }
 })
 
-test("§11.7 pin_file is the bench-to-graph half — a program-made file lands as a TYPED envelope, and the twin type tables cannot drift", async () => {
+test("§11.7 pin_file is the workspace-to-graph half — a program-made file lands as a TYPED envelope, and the twin type tables cannot drift", async () => {
   const { dir, close } = await rig()
   try {
     // a program (not write_file) made this file — a transform's output;
@@ -217,7 +217,7 @@ test("§11.7 pin_file is the bench-to-graph half — a program-made file lands a
     const text = await call("pin_file", { file: "notes.md" }, dir)
     assert.equal(text.code, 0)
     assert.ok(text.stdout.includes('"text"') && text.stdout.includes("text/markdown"))
-    // a missing path names the neighbors — the mend is in the refusal
+    // a missing path names the neighbors — the hint is in the refusal
     const missing = await call("pin_file", { file: "f99.jpg" }, dir)
     assert.equal(missing.code, 1)
     assert.ok(missing.stderr.includes("f01.jpg"))
@@ -243,7 +243,7 @@ test("§11.7 pin_file is the bench-to-graph half — a program-made file lands a
   }
 })
 
-test("§11.10-11 pin_tree pins a bench folder whole: one unit per file in byte path order, typed by the one table; refusals name the mend", async () => {
+test("§11.10-11 pin_tree pins a workspace folder whole: one unit per file in byte path order, typed by the one table; refusals name the hint", async () => {
   const { dir, close } = await rig()
   try {
     await mkdir(join(dir, "pack", "scripts"), { recursive: true })
@@ -264,7 +264,7 @@ test("§11.10-11 pin_tree pins a bench folder whole: one unit per file in byte p
     assert.equal(units[1]!.mediaType, "image/png")
     assert.ok(lines[2]!.includes(Buffer.from(png).toString("base64")), "binary rides the base64 envelope")
     // refusals: a missing folder names the neighbors, a file names
-    // pin_file, an empty folder pins nothing, a symlink names the mend
+    // pin_file, an empty folder pins nothing, a symlink names the hint
     const missing = await call("pin_tree", { dir: "gone" }, dir)
     assert.equal(missing.code, 1)
     assert.ok(missing.stderr.includes("pack"), "the refusal names the neighbors")
@@ -278,7 +278,7 @@ test("§11.10-11 pin_tree pins a bench folder whole: one unit per file in byte p
     await symlink(join(dir, "pack", "SKILL.md"), join(dir, "pack", "alias.md"))
     const linked = await call("pin_tree", { dir: "pack" }, dir)
     assert.equal(linked.code, 1)
-    assert.ok(linked.stderr.includes("symbolic link"), "a symlink refuses with its mend")
+    assert.ok(linked.stderr.includes("symbolic link"), "a symlink refuses with its hint")
     // the workspace fence holds for folders exactly as for files
     const outside = await call("pin_tree", { dir: ".." }, dir)
     assert.equal(outside.code, 1)

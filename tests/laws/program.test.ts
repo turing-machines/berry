@@ -32,12 +32,12 @@ test("§13.2 multiple, stray or unterminated fences fault — never guessed", ()
 
 test("§13.2 at the spawn seat ONE line IS a command — the machine performs the wrapper it once dictated", () => {
   // The witness: a live model spawned this exact line, was refused with
-  // a mend spelling out `#!/bin/sh` + `exec <command> "$@"`, and burned
+  // a hint spelling out `#!/bin/sh` + `exec <command> "$@"`, and burned
   // passes writing throwaway wrapper scripts the machine can write
-  // itself — a deterministic mend is the machine's own job.
+  // itself — a deterministic hint is the machine's own job.
   const line = "node node_modules/@playwright/mcp/cli.js --headless --isolated --no-sandbox --browser chromium --port 8765"
   assert.equal(projectSpawnMessageProgram(msg(line)), `#!/bin/sh\nexec ${line} "$@"\n`)
-  // a bare host binary and a bench path are the same reading — sh
+  // a bare host binary and a workspace path are the same reading — sh
   // answers for what the line names, from the workspace, at run time
   assert.equal(projectSpawnMessageProgram(msg("playwright-mcp")), '#!/bin/sh\nexec playwright-mcp "$@"\n')
   assert.equal(projectSpawnMessageProgram(msg("pw-mcp/pw-daemon.sh")), '#!/bin/sh\nexec pw-mcp/pw-daemon.sh "$@"\n')
@@ -72,8 +72,8 @@ test("§13.2 the strict reader keeps routing and glimpses honest — a prose lin
     () => projectSpawnMessageProgram(msg("prose\nand more prose")),
     (e: unknown) => {
       assert.ok(isFault(e))
-      const mend = String((e.fault.detail as { mend?: unknown })?.mend)
-      assert.ok(mend.includes("a single line runs as a command"), "the command lane is taught in the refusal")
+      const hint = String((e.fault.detail as { hint?: unknown })?.hint)
+      assert.ok(hint.includes("a single line runs as a command"), "the command lane is taught in the refusal")
       return true
     },
   )

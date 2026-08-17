@@ -184,7 +184,7 @@ export const envelopeText = (value: unknown): string | undefined => {
   if (texts.length === 0) return undefined
   const joined = texts.join("\n")
   // §7.5 at the live wire: WHO SPEAKS IS PART OF THE WORDS. A
-  // spawner's answer once crossed as bare user text and the line took
+  // caller's answer once crossed as bare user text and the line took
   // the machine's own words for the caller's — appointing itself a
   // translator and volleying every answer back as "the user said…",
   // an echo carousel with nobody building anything. The caller's own

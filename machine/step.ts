@@ -388,7 +388,7 @@ export class Step {
               input: decoded.input,
               admitted: {
                 targets: null,
-                fault: { code: "tool_ungranted", detail: { tool, mend: "this head's table dials the instruction off (tools/<name> = false); hand the work to the caller's wider line instead (sys_send)" } },
+                fault: { code: "tool_ungranted", detail: { tool, hint: "this head's table dials the instruction off (tools/<name> = false); hand the work to the caller's wider line instead (sys_send)" } },
               },
             }
           }
@@ -413,7 +413,7 @@ export class Step {
         }
       } catch {
         // §14.6: the inert variant keeps the observed name — scrubbed and
-        // capped, never interpreted; the fault teaches the mend.
+        // capped, never interpreted; the fault teaches the hint.
         return {
           toolText: scrubObservedToolText(decoded.tool),
           input: decoded.input,
@@ -423,7 +423,7 @@ export class Step {
               code: "tool_name_invalid",
               detail: {
                 expected: "lowercase [a-z0-9_-], starting with a letter",
-                mend: "call a declared tool by its exact name",
+                hint: "call a declared tool by its exact name",
               },
             },
           },
@@ -491,7 +491,7 @@ export class Step {
         detail: {
           limit: limit ?? 0,
           dropped: droppedCalls.length,
-          mend: "the pass emitted more calls than the composition limit; repeat the essential calls next pass",
+          hint: "the pass emitted more calls than the composition limit; repeat the essential calls next pass",
         },
       }
       const overflowTool = scrubObservedToolText(firstDropped.tool)
@@ -643,7 +643,7 @@ export class Step {
                 detail: {
                   barrier: calls[barrier]?.block.id ?? null,
                   code: failedBarriers.get(barrier) as string,
-                  mend: "this call resolved a name through that call's predicted effect; re-emit it after the barrier succeeds",
+                  hint: "this call resolved a name through that call's predicted effect; re-emit it after the barrier succeeds",
                 },
               },
             }

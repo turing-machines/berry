@@ -73,7 +73,7 @@ const mediaBlock = (part: MediaPart): ContentBlock => {
   throw fault(MODEL_MEDIA_UNSUPPORTED, {
     mediaType: part.mediaType,
     carried: ["image/*", "application/pdf"],
-    mend: "this wire dialect has no shape for the type; narrow the config's modalities, or route the bytes through a program",
+    hint: "this wire dialect has no shape for the type; narrow the config's modalities, or route the bytes through a program",
   })
 }
 

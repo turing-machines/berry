@@ -69,7 +69,7 @@ const redactShapes = (value: string): string => {
 /** The record-plane redactor with the LIVE seam: a capability minted
  * or admitted AFTER boot (a relay's view/feed/host/drive token) is
  * taught here the moment it exists, so a frame carrying it can never
- * become a block — a live model curl'd /processes from the bench and
+ * become a block — a live model curl'd /processes from the workspace and
  * a host wire's token landed on the append-only record. */
 export type LearningRedactor = Redactor & Readonly<{ learn: (name: string, value: string) => void }>
 

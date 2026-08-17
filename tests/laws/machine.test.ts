@@ -304,7 +304,7 @@ test("§7.7 interrupt fires the running Step's signal and its cause lands throug
 
 test("§10.13 a compose fault is deterministic: no silent rung, teaching from the first strike, rest after two", async () => {
   const { records, blobs, machine, sleeps, state, sendUser } = await rig([]) // the provider is never reached
-  // an already-written prefix entry over binary bytes: the door cannot
+  // an already-declared band entry over binary bytes: the door cannot
   // read blob bytes at admission, so projection is where it faults —
   // deterministically, the same way on every rerun
   const before = await state()
@@ -369,12 +369,12 @@ const payloads = async (records: MemoryRecords, head = main): Promise<readonly J
 test("§9.4 the write refuses an off-path window boundary — the projection wedge is unconstructible", async () => {
   // an arrival listing once handed a foreign trajectory's window/after
   // to a machine taught to re-emit what it reads; bound, every later
-  // pass would fault BEFORE generation with no gesture left to mend it
+  // pass would fault BEFORE generation with no gesture left to repair it
   const stray = msg({ role: "user", parts: [{ kind: "text", text: "foreign" }] })
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] }) // the rig's own genesis block
   const { records, machine, sendUser } = await rig([
     { events: [text("bounding"), call(0, "sys_store", { key: "window/after", value: stray.id }), end] },
-    { events: [text("mending"), call(0, "sys_store", { key: "window/after", value: root.id }), end] },
+    { events: [text("repairing"), call(0, "sys_store", { key: "window/after", value: root.id }), end] },
     { events: [text("rested"), end] },
   ])
   await records.commit({ blocks: [stray], headChanges: [] })
@@ -382,7 +382,7 @@ test("§9.4 the write refuses an off-path window boundary — the projection wed
   await machine.idle()
   const chain = await payloads(records)
   const results = chain.filter((p): p is { [k: string]: JsonValue } => isJsonObject(p) && p["role"] === "tool_result")
-  // the foreign boundary refused at the write, teaching the mend
+  // the foreign boundary refused at the write, teaching the hint
   const refused = results.find((r) => r["status"] === "fault")
   assert.ok(refused !== undefined && isJsonObject(refused["fault"]))
   assert.equal(refused["fault"]["code"], "window_after_off_path")
@@ -902,7 +902,7 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
 test("§10.13 model_rejected skips the silent rung — a provider's 4xx refusal teaches from the first strike, never spins", async () => {
   const { machine, sleeps, sendUser, landedInputs } = await rig([
     { faultCode: "model_rejected" },
-    { events: [text("mended"), end] },
+    { events: [text("repaired"), end] },
   ])
   await sendUser("hello")
   await machine.idle()
@@ -957,7 +957,7 @@ test("§10.20 an exhausted budget rests the head BEFORE any spend; a topped-up c
   assert.equal(spent, 20) // 10 seeded + 7 in + 3 out
 })
 
-test("§10.5 the whole image prices from one pool: an over-window literal prefix skips, a fat tool omits, the listing elides — each with its stated notice", async () => {
+test("§10.5 the whole image prices from one pool: an over-window literal band entry skips, a fat tool omits, the listing elides — each with its stated notice", async () => {
   const sizeOf = (block: Block): number => JSON.stringify(block.payload).length
   const { records, machine, model, state, sendUser } = await rig([{ events: [text("ok"), end] }], undefined, {
     budget: { max: 1_200, sizeOf, unit: "chars", perToken: 3 },
@@ -1090,7 +1090,7 @@ test("§13.3 the band is a birth statement: a child's declaration shadows the in
     {
       events: [
         text("equipping"),
-        call(0, "sys_store", { key: "notes/guide", value: "the long bench manual" }),
+        call(0, "sys_store", { key: "notes/guide", value: "the long workspace manual" }),
         call(1, "sys_store", { key: "notes/keep", value: "keep me standing" }),
         call(2, "sys_store", { key: "context", value: ["notes/guide"] }),
         end,

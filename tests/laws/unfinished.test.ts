@@ -90,9 +90,9 @@ test("§14.12 an unfinished Model-callee call cancels and its callee closes recu
   const prompt = g.add({ role: "system", parts: [{ kind: "text", text: "You echo." }] }, [])
   const call = g.add(callPayload("echo", { word: "hi" }, { implementation: prompt.id }), [root.id], model)
   const state = g.head(main, call.id)
-  const setupCall = g.add(callPayload("sys_store", { key: "prefix/entry", block: prompt.id }, { block: prompt.id }), [call.id], branchProv)
+  const setupCall = g.add(callPayload("sys_store", { key: "notes/entry", block: prompt.id }, { block: prompt.id }), [call.id], branchProv)
   const setupResult = g.add(
-    { role: "tool_result", call: setupCall.id, status: "ok", store: { key: "prefix/entry", block: prompt.id } },
+    { role: "tool_result", call: setupCall.id, status: "ok", store: { key: "notes/entry", block: prompt.id } },
     [setupCall.id, prompt.id],
     branchProv,
   )

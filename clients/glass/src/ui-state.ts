@@ -9,7 +9,7 @@ import { coalescedStore } from "./coalesced-store.ts"
  * the one truth about what is SHOWN, §12.4), and losing it loses an
  * arrangement, never a fact. The reader is charitable (§17 in
  * spirit): garbage, a stale version or a foreign shape falls back to
- * defaults field by field — the reader mends, the writer stays plain.
+ * defaults field by field — the reader hints, the writer stays plain.
  *
  * The machine is the SSOT of what is shown (§5.13): the arrangement's
  * machine-referencing half — the center head, the panes — belongs to

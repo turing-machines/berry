@@ -38,7 +38,7 @@ export type CalleeDeps = Readonly<{
   input: JsonValue
   /** §14.11/§8.4: the caller's standing state as it stands AT DISPATCH —
    * a thunk, because a barrier earlier in the same output may have bound
-   * `prefix/*` since composition, and the clears must match the live
+   * `tools/*` since composition, and the clears must match the live
    * view. */
   callerStore: () => StoreView
   /** The Step's own view reader — the mirror clear (§13.3) decodes
@@ -56,14 +56,14 @@ export type UserToolOutcome =
 /**
  * The Model callee (§14.11): a temporary Head branches at the call block; the
  * input lands as one user message with one JSON part. Internal pairs
- * store the pinned implementation as `prefix/entry`, clear inherited
- * `prefix/*` and every mirror tool (§13.3), and set `window/after` past
- * the setup — the implementation is the callee's complete standing
- * prompt, while non-Prefix state and other tools remain for intentional
- * nested calls. The first settled pass producing an `assistant` block
- * with no new calls completes the invocation; a idlent pass without
- * one is a fault (§10.12). The callee closes atomically with the
- * caller's terminal result (§14.12).
+ * clear every mirror tool (§13.3), mint the callee's own `context`
+ * declaration pinning the implementation and its note, and set
+ * `window/after` past the setup — the implementation is the callee's
+ * complete standing prompt, while the rest of the store and other
+ * tools remain for intentional nested calls. The first settled pass
+ * producing an `assistant` block with no new calls completes the
+ * invocation; an empty pass without one is a fault (§10.12). The
+ * callee closes atomically with the caller's terminal result (§14.12).
  */
 export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> => {
   const name = calleeNameFor(deps.call.id) // §14.12/§6.6
@@ -113,7 +113,7 @@ export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> =>
       return { ok: false, fault: outcome.fault, close: await closeChange(deps.records, name) }
     }
     if (outcome.kind === "empty") {
-      return { ok: false, fault: { code: "callee_idlent", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
+      return { ok: false, fault: { code: "callee_empty", detail: { tool: deps.tool } }, close: await closeChange(deps.records, name) }
     }
     if (outcome.calls > 0) continue // its own results return; the callee keeps stepping
     // §10.12/§16.3: a settled call-free pass IS the completing assistant

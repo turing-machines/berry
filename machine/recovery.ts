@@ -74,7 +74,7 @@ const provenance = machineProvenance("recovery")
 
 const restartCause: Fault = {
   code: "machine_restarted",
-  detail: { mend: "the machine restarted before this call settled; verify any external effect before repeating" },
+  detail: { hint: "the machine restarted before this call settled; verify any external effect before repeating" },
 }
 
 /** §7.9: what severed a committed call flavors its terminal fault — the
@@ -83,11 +83,11 @@ const restartCause: Fault = {
  * mark: the §16.5 continuation walk below reads it and owes nothing. */
 export const INTERRUPT_CAUSE: Fault = {
   code: "call_interrupted",
-  detail: { mend: "an interrupt severed this call before it settled; verify any external effect before repeating" },
+  detail: { hint: "an interrupt severed this call before it settled; verify any external effect before repeating" },
 }
 export const SEVERED_CAUSE: Fault = {
   code: "call_unsettled",
-  detail: { mend: "the settling step ended before this call settled; verify any external effect before repeating" },
+  detail: { hint: "the settling step ended before this call settled; verify any external effect before repeating" },
 }
 
 export const recoverHead = async (

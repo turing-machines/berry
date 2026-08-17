@@ -250,7 +250,7 @@ export class SystoolTable {
         const block = read(entry.block)
         const inline = block === undefined ? undefined : readStoredJson(block)
         if (Array.isArray(inline) && inline.every((name) => typeof name === "string")) held = new Set(inline as string[])
-        else notices.push({ code: "table_held_malformed", detail: { key: TABLE_HELD_KEY, expected: "a JSON array of tool names", mend: `sys_store(key: "${TABLE_HELD_KEY}", value: ["sys_send", ...])` } })
+        else notices.push({ code: "table_held_malformed", detail: { key: TABLE_HELD_KEY, expected: "a JSON array of tool names", hint: `sys_store(key: "${TABLE_HELD_KEY}", value: ["sys_send", ...])` } })
       }
     }
     for (const entry of inCanonicalKeyOrder(view)) {
@@ -266,7 +266,7 @@ export class SystoolTable {
       if (this.granted.has(tool)) {
         if (inline === false) hidden.add(tool)
         else if (inline === true) continue // the restated default
-        else notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, mend: TOOL_ENTRY_MEND } }) // §14.5
+        else notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, hint: TOOL_ENTRY_MEND } }) // §14.5
         continue
       }
       if (held !== undefined && !held.has(tool as string)) continue // outside the held table it does not exist
@@ -298,7 +298,7 @@ export class SystoolTable {
     if (isSystoolName(tool)) {
       notices.push({
         code: "tool_name_reserved",
-        detail: { key: entry.key, mend: "the sys_* namespace is machine firmware; re-store the declaration under another name" },
+        detail: { key: entry.key, hint: "the sys_* namespace is machine firmware; re-store the declaration under another name" },
       })
       return undefined
     }
@@ -310,7 +310,7 @@ export class SystoolTable {
         // falls to the teaching notice below (§14.5)
       }
     }
-    notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, mend: TOOL_ENTRY_MEND } }) // §14.5
+    notices.push({ code: "tool_entry_malformed", detail: { key: entry.key, hint: TOOL_ENTRY_MEND } }) // §14.5
     return undefined
   }
 }
@@ -338,7 +338,7 @@ const projectSchema = (
   if (descriptor["input"] === undefined) return { kind: "user", descriptor, block }
   const read = readToolInputSchema(descriptor["input"] as JsonValue)
   if (read.defects.length > 0) {
-    notices.push({ code: "tool_schema_invalid", detail: { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND } })
+    notices.push({ code: "tool_schema_invalid", detail: { key, defects: read.defects as unknown as JsonValue, hint: SCHEMA_MEND } })
     return undefined
   }
   if (read.readings.length === 0) return { kind: "user", descriptor, block }

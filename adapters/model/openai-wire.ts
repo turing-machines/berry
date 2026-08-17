@@ -54,7 +54,7 @@ const wireMediaPart = (part: MediaPart): WireContentPart => {
   throw fault(MODEL_MEDIA_UNSUPPORTED, {
     mediaType: part.mediaType,
     carried: ["image/*", "audio/*", "application/pdf"],
-    mend: "this wire dialect has no shape for the type; narrow the config's modalities, or route the bytes through a program",
+    hint: "this wire dialect has no shape for the type; narrow the config's modalities, or route the bytes through a program",
   })
 }
 
@@ -233,7 +233,7 @@ export const providerFault = (error: unknown, signal?: AbortSignal): never => {
   const status = numeric(shaped["status"]) ?? numeric(shaped["code"]) ?? numeric(payload["code"]) ?? numeric(payload["status"])
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 400)
   if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-    throw fault(MODEL_REJECTED, { status, message, mend: "the request itself was refused; an unchanged retry ends identically" })
+    throw fault(MODEL_REJECTED, { status, message, hint: "the request itself was refused; an unchanged retry ends identically" })
   }
   throw fault("model_transport", { ...(status === undefined ? {} : { status }), message })
 }

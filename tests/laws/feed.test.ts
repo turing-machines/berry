@@ -27,7 +27,7 @@ test("§13.3 THE ONE FOOTPRINT is visible: a door-provenance sys_run pair stands
   assert.deepEqual(
     items.flatMap((item) => (item.kind === "head" ? [item.head] : [])),
     ["run/line-1"],
-    "the call button's line stands in its spawner's own history",
+    "the call button's line stands in its caller's own history",
   )
   assert.ok(!items.some((item) => item.kind === "card"), "the machine's own pairs stay out")
 })

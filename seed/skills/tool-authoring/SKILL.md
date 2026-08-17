@@ -170,5 +170,5 @@ hold an older block, and the load shows which.
 - A descriptor `name` differing from the key suffix refuses; an equal
   one is dropped.
 
-Read the fault, do the mend it names, re-emit. The shape above is
+Read the fault, do the hint it names, re-emit. The shape above is
 always the answer.

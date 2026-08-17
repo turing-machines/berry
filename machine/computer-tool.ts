@@ -192,7 +192,7 @@ type MaterializedLog = { [field: string]: MaterializedInsertion }
  * §14.13: the ONE insertion seam. A program is graph-blind, so the
  * machine's address vocabulary used to die at its input document: a
  * live model named an image's canonical id as write_file content and
- * the bench received 71 bytes of text. Here — and only here — a string
+ * the workspace received 71 bytes of text. Here — and only here — a string
  * field that IS a `graph:` pointer materializes through the one §11.15
  * pipe reading into the text the program receives; the call block keeps
  * the pointer, so nothing is retyped into the record, and every firing
@@ -219,7 +219,7 @@ const materializeInput = async (
       throw fault("graph_pointer_not_text", {
         pointer: input,
         bytes: bytes.byteLength,
-        mend: "binary bytes cannot ride a JSON string field; write bytes to the bench with write_file — its content field carries text AND bytes by pointer; to feed bytes into a live process, sys_stdin this address with end: true",
+        hint: "binary bytes cannot ride a JSON string field; write bytes to the workspace with write_file — its content field carries text AND bytes by pointer; to feed bytes into a live process, sys_stdin this address with end: true",
       })
     }
   }
@@ -324,7 +324,7 @@ const closurePayloadBytes = async (
     throw fault("payload_not_closure", {
       observed: typeof payload,
       expected: "the tool declares a closure payload: the field names the root block",
-      mend: "send the root's sha256:… id (or graph:<standing key>) in the payload field; the bundle bytes follow the input line raw",
+      hint: "send the root's sha256:… id (or graph:<standing key>) in the payload field; the bundle bytes follow the input line raw",
     })
   }
   return {
@@ -409,7 +409,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       parents,
       fault: {
         code: "call_interrupted",
-        detail: { process: run.id, mend: "a stop was requested; the drain continues to its exit record" },
+        detail: { process: run.id, hint: "a stop was requested; the drain continues to its exit record" },
       },
     }
   }
@@ -418,7 +418,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
       status: "indeterminate",
       parts,
       parents,
-      fault: { code: "process_lost", detail: { process: run.id, mend: "no exit was observed; treat the effect as unknown" } },
+      fault: { code: "process_lost", detail: { process: run.id, hint: "no exit was observed; treat the effect as unknown" } },
     }
   }
   const clean = verdict.exit.code === 0 && verdict.exit.signal === null

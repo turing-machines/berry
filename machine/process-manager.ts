@@ -267,7 +267,7 @@ export class ProcessManager {
   /** §10.9: a head's live processes are invisible state, so the ONE
    * lookup feeds both laws — the §6.7 close refusal and the PROCESSES
    * context region (a live model spawned a second server onto its first
-   * one's port and mended EADDRINUSE with a bash kill -9, because
+   * one's port and fixed EADDRINUSE with a bash kill -9, because
    * nothing showed it its own server was still alive). Each entry
    * carries the program's face: two live daemons of one program read as
    * two instances, never as one id echoing. */
@@ -391,7 +391,7 @@ export class ProcessManager {
     const env = view === undefined ? undefined : this.provisionView(head, id, view)
     let process: Process
     try {
-      process = await this.spawn(id, program, args, "workspace", env) // §11.3: a spawned program is the model's, on the model's bench
+      process = await this.spawn(id, program, args, "workspace", env) // §11.3: a spawned program is the model's, on the model's workspace
     } catch (error) {
       // A provisioned view must not outlive a launch that never was.
       if (view !== undefined) {
@@ -504,7 +504,7 @@ export class ProcessManager {
     return fault(PROCESS_UNKNOWN, {
       process: id,
       live: live as unknown as JsonValue,
-      mend: "no LIVE process answers this id — it already ended (its exit record stands on the line) or never launched; `live` lists this head's running processes, the same register PROCESSES states each pass",
+      hint: "no LIVE process answers this id — it already ended (its exit record stands on the line) or never launched; `live` lists this head's running processes, the same register PROCESSES states each pass",
     })
   }
 

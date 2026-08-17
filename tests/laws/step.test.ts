@@ -118,7 +118,7 @@ test("§14.3 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungr
     // filter, never a right.
     [call(0, "sys_run", { context: ["You are a worker."], input: "do it", name: "escapee" }), end],
     // The unhide, both spellings — a `true` and a clear — refuse: the
-    // wider table lives on the spawner's line.
+    // wider table lives on the caller's line.
     [call(0, "sys_store", { key: "tools/sys_run", value: true }), end],
     [call(0, "sys_store", { key: "tools/sys_run", value: null }), end],
     // Restating the hidden state stays lawful (idempotent narrowing).
@@ -283,7 +283,7 @@ test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "caller" resolves through the sp
   const worker = headNameFrom("workers/w1")
   assert.equal((await step.run(worker)).kind, "settled")
   const mainState = await state()
-  assert.equal(mainState.inputQueue.length, 1, "the delegation landed on the spawner")
+  assert.equal(mainState.inputQueue.length, 1, "the delegation landed on the caller")
   const at = await records.snapshot()
   const delivered = at.block(mainState.inputQueue[0]!)
   assert.ok(delivered !== undefined)
@@ -306,13 +306,13 @@ test('§7.5/§17 Priors 3 a send to an unknown head teaches where names come fro
   // head does not have.
   assert.ok(last.role === "tool_result" && last.status === "fault" && last.fault.code === "head_unknown")
   assert.ok(isJsonObject(last.fault.detail))
-  const mend = String(last.fault.detail["mend"] ?? "")
-  assert.ok(mend.includes("copy an exact name"), "the refusal teaches the mending act")
-  assert.ok(!mend.includes('"caller"'), "a noteless head is not taught an address that resolves to nothing")
+  const hint = String(last.fault.detail["hint"] ?? "")
+  assert.ok(hint.includes("copy an exact name"), "the hint names the repair")
+  assert.ok(!hint.includes('"caller"'), "a noteless head is not taught an address that resolves to nothing")
 })
 
 test("§7.1/§6.7 a send to a CLOSED line refuses teaching the one lawful ending — the sender's own words, never a retry", async () => {
-  // Witnessed live: a caller hung up while the spawner still worked;
+  // Witnessed live: a caller hung up while the caller still worked;
   // the answer needed a stated road, not a mourned error.
   const { records, step, enqueueUser, trajectory } = await rig([call(0, "sys_send", { to: "gone", value: "news for the line" }), text("stating it here instead"), end])
   const goneRoot = msg({ role: "user", parts: [] })
@@ -323,10 +323,10 @@ test("§7.1/§6.7 a send to a CLOSED line refuses teaching the one lawful ending
   await enqueueUser("report back")
   assert.equal((await step.run(main)).kind, "settled")
   const calls = (await trajectory()).filter((b) => (b.payload as { role?: string }).role === "tool_call")
-  const last = calls.at(-1)!.payload as { targets?: unknown; fault?: { code?: string; detail?: { mend?: string } } }
+  const last = calls.at(-1)!.payload as { targets?: unknown; fault?: { code?: string; detail?: { hint?: string } } }
   assert.equal(last.targets, null, "a send to a closed line never admits")
   assert.equal(last.fault?.code, "head_closed")
-  assert.ok(String(last.fault?.detail?.mend ?? "").includes("own words"), "the mend states the lawful ending")
+  assert.ok(String(last.fault?.detail?.hint ?? "").includes("own words"), "the hint states the lawful ending")
 })
 
 test("§7.5 THE ASKED ANSWER RETURNS: a head resting on an unanswered ask has its words delivered for it — an honest machine pair on the chain, the relay never awaits a reply", async () => {
@@ -428,11 +428,11 @@ test("§13.3 sys_run branches a Head whose window is empty and whose entry stand
   // §13.3/§7.5 WORDS ARE THE SPEAKER'S OWN: the note carries NO
   // standing reply road — an answer road is a property of an ASK,
   // stated once on the reply-awaiting delivery itself. A static
-  // `reply → spawner` was a second rendering of that concept, wrong
+  // `reply → caller` was a second rendering of that concept, wrong
   // for every head whose asks arrive from elsewhere: a voice line
   // obeyed it over its own law and reported the caller's greeting to
-  // its spawner as "The user said: …", and the caller heard two
-  // greetings — the spawner's polite answer relayed back and spoken.
+  // its caller as "The user said: …", and the caller heard two
+  // greetings — the caller's polite answer relayed back and spoken.
   assert.equal(noteMessage.parts[0].value["reply"], undefined, "the spawn note states no standing reply road — the road rides each ask")
   const boundary = store.get(storeKeyFrom("window/after"))
   assert.ok(boundary?.block !== undefined)
@@ -862,11 +862,11 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
   assert.equal(workerStore.get(storeKeyFrom("tools/twin")), undefined, "an alias twin under another name is the same mirror")
   assert.equal(bandEntryOf((id) => at2.block(id), workerStore), body)
   const mainStore = foldStoreView((id) => at2.block(id), (await rigged.state()).tip)
-  assert.ok(mainStore.get(storeKeyFrom("tools/agent")) !== undefined, "the spawner keeps its tools — the clear is the branch's")
+  assert.ok(mainStore.get(storeKeyFrom("tools/agent")) !== undefined, "the caller keeps its tools — the clear is the branch's")
   assert.ok(mainStore.get(storeKeyFrom("tools/twin")) !== undefined)
 })
 
-test("§6.7 the closure delivers along the link: a spawned head's self-close hands its last word to the spawner", async () => {
+test("§6.7 the closure delivers along the link: a spawned head's self-close hands its last word to the caller", async () => {
   const { records, step, state, enqueueUser } = await rig(
     [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "do it" }), end],
     [text("the final report"), call(0, "sys_close", { head: "worker" }), end],
@@ -894,7 +894,7 @@ test("§6.7 the closure delivers along the link: a spawned head's self-close han
 test("§6.7 the last word is never a delivery: a call-only closing pass delivers the head's report, not the nudge that asked", async () => {
   // the live record: a driven worker's closing pass consumed "close now"
   // and emitted only the sys_close call — parents[0] of the closing call
-  // was the wrap of that very nudge, and the spawner, handed its own
+  // was the wrap of that very nudge, and the caller, handed its own
   // words back, hunted the filesystem for the report standing one block
   // behind the pin
   const { records, step, state, enqueueUser } = await rig(
@@ -916,13 +916,13 @@ test("§6.7 the last word is never a delivery: a call-only closing pass delivers
   const evidence = decodeMessage(at.block(queue[0] as BlockId)!.payload)
   assert.ok(evidence.role === "user" && evidence.parts[1]?.kind === "block")
   const lastWord = decodeMessage(at.block(evidence.parts[1].block)!.payload)
-  assert.ok(!JSON.stringify(lastWord).includes("close now"), "the pin walks past the closing pass's own delivery wraps — the spawner is never handed its own nudge back")
+  assert.ok(!JSON.stringify(lastWord).includes("close now"), "the pin walks past the closing pass's own delivery wraps — the caller is never handed its own nudge back")
   assert.notEqual(lastWord.role, "user", "the delivered word is the head's OWN last block, standing before the nudge")
 })
 
 test("§13.3 a spawned head is one-shot by default: the first call-free pass IS the ending — closed and delivered in one settlement", async () => {
   // three live lines ended with a finished report asleep in an open head
-  // and a spawner waiting on nothing — the two-act ending died here
+  // and a caller waiting on nothing — the two-act ending died here
   const { records, step, state, enqueueUser } = await rig(
     [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/os", input: "do it" }), end],
     [call(0, "sys_store", { key: "notes/progress", value: "working" }), end],
@@ -978,7 +978,7 @@ test("§6.7 a foreign close delivers too, and clearing the head note is unlink �
   await enqueueUser("close a")
   assert.equal((await step.run(main)).kind, "settled")
   const afterForeign = await state()
-  assert.equal(afterForeign.inputQueue.length, 1, "the spawner closed it and still received the last word")
+  assert.equal(afterForeign.inputQueue.length, 1, "the caller closed it and still received the last word")
   const at1 = await records.snapshot()
   const evidence = decodeMessage(at1.block(afterForeign.inputQueue[0] as BlockId)!.payload)
   assert.ok(evidence.role === "user" && evidence.parts[0]?.kind === "json")
@@ -992,7 +992,7 @@ test("§6.7 a foreign close delivers too, and clearing the head note is unlink �
 })
 
 test("§10.9 a live spawned head stands in the RUNS region and leaves with its close — the record is the ledger, never a stored list", async () => {
-  // a live spawner hand-kept a sys_store ledger of the four research
+  // a live caller hand-kept a sys_store ledger of the four research
   // lines it had launched, bookkeeping the record already held
   const { step, model, enqueueUser } = await rig(
     [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "go" }), end],
@@ -1005,7 +1005,7 @@ test("§10.9 a live spawned head stands in the RUNS region and leaves with its c
   await enqueueUser("how is it going?")
   assert.equal((await step.run(main)).kind, "settled")
   const during = JSON.stringify(model.contexts.at(-1)?.system ?? [])
-  assert.ok(during.includes("RUNS") && during.includes("worker — LIVE"), "the live spawned head is stated where the spawner looks")
+  assert.ok(during.includes("RUNS") && during.includes("worker — LIVE"), "the live spawned head is stated where the caller looks")
   assert.equal((await step.run(headNameFrom("worker"))).kind, "settled") // one-shot: answering IS the ending
   assert.equal((await step.run(main)).kind, "settled") // reads the delivered last word
   const after = JSON.stringify(model.contexts.at(-1)?.system ?? [])
@@ -1065,7 +1065,7 @@ test("§14.6 the store ack states the target's glimpse — an entry aimed at the
 })
 
 test("§15.2 no implicit operand: a store without value settles value_missing — deixis is dead, the refusal teaches the parameter", async () => {
-  const { step, enqueueUser, trajectory } = await rig([text("The standing prompt."), call(0, "sys_store", { key: "notes/persona" }), end])
+  const { step, enqueueUser, trajectory } = await rig([text("The standing prompt."), call(0, "sys_store", { key: "notes/standing" }), end])
   await enqueueUser("write the prompt")
   assert.equal((await step.run(main)).kind, "settled")
   const chain = await trajectory()
@@ -1087,12 +1087,12 @@ test("§8.2 adoption is one call: a value linking evidence by digest wires the b
   assert.equal(entry?.block, input.id, "the store named the evidence block itself, never a copy of its text")
 })
 
-test("§9.1 compaction in one output: prefix/memory takes the literal, window/after links a block on the head's own path", async () => {
+test("§9.1 compaction in one output: notes/memory takes the literal, window/after links a block on the head's own path", async () => {
   const rigged = await rig()
   const { root, step, records, state, scripted, enqueueUser } = rigged
   scripted.push([
     text("compacting"),
-    call(0, "sys_store", { key: "prefix/memory", value: "The standing summary." }),
+    call(0, "sys_store", { key: "notes/memory", value: "The standing summary." }),
     call(1, "sys_store", { key: "window/after", value: root.id }),
     end,
   ])
@@ -1100,7 +1100,7 @@ test("§9.1 compaction in one output: prefix/memory takes the literal, window/af
   assert.equal((await step.run(main)).kind, "settled")
   const at = await records.snapshot()
   const store = foldStoreView((id) => at.block(id), (await state()).tip)
-  const memory = store.get(storeKeyFrom("prefix/memory"))
+  const memory = store.get(storeKeyFrom("notes/memory"))
   assert.ok(memory !== undefined)
   const summary = decodeMessage(at.block(memory.block)!.payload)
   assert.ok(summary.role === "assistant" && summary.parts[0]?.kind === "text" && summary.parts[0].text === "The standing summary.")

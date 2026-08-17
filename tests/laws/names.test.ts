@@ -16,7 +16,7 @@ import { isFault } from "../../core/fault.ts"
 test("§2.5 path names convert only through validating boundary constructors", () => {
   assert.equal(storeKeyFrom("code/search"), "code/search")
   assert.equal(headNameFrom("agents/researcher-1"), "agents/researcher-1")
-  assert.equal(storeKeyFrom("prefix/task"), "prefix/task")
+  assert.equal(storeKeyFrom("notes/task"), "notes/task")
   for (const bad of ["", "/lead", "trail/", "a//b", "a b", "a:b"]) {
     assert.throws(() => storeKeyFrom(bad), (e: unknown) => isFault(e) && e.fault.code === "store_key_invalid")
   }

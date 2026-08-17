@@ -192,7 +192,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
             code: "window_evicted",
             detail: {
               blocks: folded.evicted,
-              mend: "the oldest blocks left the window by size — everything stays addressable in the record; to choose what history you keep, emit a continuity summary, store it under a key of yours, declare it in `context`, then set window/after to that store ack",
+              hint: "the oldest blocks left the window by size — everything stays addressable in the record; to choose what history you keep, emit a continuity summary, store it under a key of yours, declare it in `context`, then set window/after to that store ack",
             },
           },
         ]
@@ -221,7 +221,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
       if (route === "computer") {
         notices.push({
           code: TOOL_ROUTE_UNGRANTED,
-          detail: { tool: t.tool, route: "computer", mend: "this machine grants no Computer; the declaration stands but cannot run here" },
+          detail: { tool: t.tool, route: "computer", hint: "this machine grants no Computer; the declaration stands but cannot run here" },
         })
         continue
       }
@@ -229,7 +229,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
     // §10.5/§14.4: a user declaration prices into the pool — an
     // over-window descriptor is omitted from projection with its
     // notice while dispatch keeps the route; the kernel's own
-    // vectors (systools) never price, so the mending gestures
+    // vectors (systools) never price, so the repair gestures
     // always stand.
     if (t.entry.kind === "user" && textPool !== undefined) {
       const chars = JSON.stringify(t.entry.descriptor).length
@@ -240,7 +240,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
             tool: t.tool as string,
             chars,
             window: textPool.remaining(),
-            mend: `re-store tools/${t.tool as string} with a leaner description and schema; the route still answers its calls`,
+            hint: `re-store tools/${t.tool as string} with a leaner description and schema; the route still answers its calls`,
           },
         })
         continue
@@ -276,7 +276,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
         detail: {
           shown: shown.length,
           elided: listing.length - shown.length,
-          mend: "the window is too full to state every standing key — compact (window/after) or clear stale keys; every key still stands in the record",
+          hint: "the window is too full to state every standing key — compact (window/after) or clear stale keys; every key still stands in the record",
         },
       })
       storeListing = shown

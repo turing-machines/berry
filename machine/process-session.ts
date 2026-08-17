@@ -111,14 +111,14 @@ export class ProcessSession {
 
   async write(bytes: Bytes, signal: AbortSignal): Promise<number> {
     if (this.stdinClosed || this.terminalSeen) {
-      // §14.10: the refusal teaches the mend — a live model closed a
+      // §14.10: the refusal teaches the hint — a live model closed a
       // shared terminal's stdin with a stray end:true poke, read a
       // bare {process} back, and misreported the still-running app as
       // dead; the closed road never reopens, but the process and the
       // ways out must be stated.
       throw fault(STDIN_CLOSED, {
         process: this.id,
-        mend: "this process's stdin was closed by an earlier end:true write and never reopens; the process itself may still RUN (the registry and its view tell) — sys_stop ends it, a fresh spawn regains a writable road; end:true belongs only on the LAST write of a stdin-consuming program",
+        hint: "this process's stdin was closed by an earlier end:true write and never reopens; the process itself may still RUN (the registry and its view tell) — sys_stop ends it, a fresh spawn regains a writable road; end:true belongs only on the LAST write of a stdin-consuming program",
       }) // §11.4
     }
     return this.process.writeStdin(bytes, signal)

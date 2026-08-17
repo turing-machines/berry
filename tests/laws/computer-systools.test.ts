@@ -340,10 +340,10 @@ test("§15.6 end: true rides the last write — stdin closes, the program finish
   // terminal's keyboard with a stray end:true, read a bare {process}
   // back, and misreported the still-running app as dead.
   const detail = late.fault["detail"]
-  assert.ok(isJsonObject(detail) && typeof detail["mend"] === "string")
-  assert.match(detail["mend"] as string, /never reopens/)
-  assert.match(detail["mend"] as string, /may still RUN/)
-  assert.match(detail["mend"] as string, /fresh spawn/)
+  assert.ok(isJsonObject(detail) && typeof detail["hint"] === "string")
+  assert.match(detail["hint"] as string, /never reopens/)
+  assert.match(detail["hint"] as string, /may still RUN/)
+  assert.match(detail["hint"] as string, /fresh spawn/)
 })
 
 test("§15.6 bytes that may have crossed settle indeterminate, never partial success", async () => {

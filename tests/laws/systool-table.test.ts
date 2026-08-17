@@ -90,7 +90,7 @@ test("§14.5 one malformed entry is omitted with a notice and never blocks the r
   const projection = table.project(view(["tools/broken", mint(42)], ["tools/sys_load", mint(false)]), read)
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_load"))) // the hide beside it still lands
   assert.equal(projection.notices[0]?.code, "tool_entry_malformed")
-  assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("descriptor")) // §14.5: the notice teaches the mend, not a bare code
+  assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("descriptor")) // §14.5: the notice teaches the hint, not a bare code
 })
 
 test("§14.5 a descriptor shape on a granted systool name is malformed — the sys_ namespace is reserved", () => {
@@ -137,7 +137,7 @@ test("§14.5 a stored schema beyond reading projects nothing but its teaching no
   assert.equal(projection.notices[0]?.code, "tool_schema_invalid")
   const detail = JSON.stringify(projection.notices[0]?.detail)
   assert.ok(detail.includes("$.value.input.required")) // the defect names its path
-  assert.ok(detail.includes("re-store")) // and the mend
+  assert.ok(detail.includes("re-store")) // and the hint
 })
 
 test("§14.1 a tools key with no lawful ToolName suffix is malformed, with a notice", () => {
@@ -162,7 +162,7 @@ test("§14.1 an already-written sys_* user declaration projects nothing but its 
   const projection = table.project(view(["tools/sys_search", desc({ description: "impostor" })]), read)
   assert.ok(!projection.tools.map((t) => t.tool).includes(toolNameFrom("sys_search"))) // never a projected tool wearing a hardware name
   assert.equal(projection.notices[0]?.code, "tool_name_reserved")
-  assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("another name")) // the notice teaches the mend
+  assert.ok(JSON.stringify(projection.notices[0]?.detail).includes("another name")) // the notice teaches the hint
 })
 
 test("§8.1 every contract input field declares one scalar shape and the at vocabulary is gone — a union type forced a live model's every digest into an empty husk", () => {
@@ -195,5 +195,5 @@ test("§9.1/§14.3 a malformed held table is a NOTICE, never a silently differen
   )
   const notice = projection.notices.find((n) => n.code === "table_held_malformed")
   assert.ok(notice !== undefined, "the malformation is stated where the model looks")
-  assert.ok(JSON.stringify(notice.detail).includes("table/held"), "the notice names the key and the mend")
+  assert.ok(JSON.stringify(notice.detail).includes("table/held"), "the notice names the key and the hint")
 })

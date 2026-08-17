@@ -604,7 +604,7 @@ test("§7.10/§11.11 an abort requests a stop and keeps the loose parts; the dra
 
 test("§14.13 a whole-field graph: pointer materializes into the program's stdin; the call block keeps the pointer", async () => {
   // The live class: a model named an image's canonical descriptor id as
-  // write_file content and the bench received 71 bytes of text — the
+  // write_file content and the workspace received 71 bytes of text — the
   // machine's address vocabulary died at the tool-input seam.
   const content = msg({ role: "assistant", parts: [{ kind: "text", text: "the inserted content" }] })
   const pointer = `graph:${content.id}`

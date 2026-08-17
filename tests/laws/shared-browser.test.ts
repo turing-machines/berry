@@ -159,7 +159,7 @@ const startDoor = async (): Promise<Door> => {
   return { base: `http://127.0.0.1:${port}`, casts, drop: () => server.closeAllConnections(), close: () => server.close() }
 }
 
-const bench = async (): Promise<string> => {
+const workspace = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "berry-shared-browser-"))
   await writeFile(join(dir, "browser.mjs"), fakeBrowser)
   await chmod(join(dir, "browser.mjs"), 0o755)
@@ -316,14 +316,14 @@ const runClient = (cwd: string, input: unknown): Promise<Readonly<{ code: number
     child.stdin.end(JSON.stringify(input))
   })
 
-test("the composition: adapter declares the cast view, hands the endpoint through the bench, and the guard chain attaches proof", async () => {
-  const dir = await bench()
+test("the composition: adapter declares the cast view, hands the endpoint through the workspace, and the guard chain attaches proof", async () => {
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   let gateway: Gateway | undefined
   try {
     owner = await startOwner(dir, door)
-    // The endpoint is a bench capability: 0600, never on stdout.
+    // The endpoint is a workspace capability: 0600, never on stdout.
     const endpoint = await readFile(join(dir, ".mcp", "guard.sock.cdp"), "utf8")
     assert.match(endpoint.trim(), /^ws:\/\/127\.0\.0\.1:\d+\//)
     assert.equal(((await stat(join(dir, ".mcp", "guard.sock.cdp"))).mode & 0o777).toString(8), "600")
@@ -354,7 +354,7 @@ test("the composition: adapter declares the cast view, hands the endpoint throug
 })
 
 test("focus is a sliding window: a hover never claims, real input claims and crosses the client unflattened, expiry releases", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   let gateway: Gateway | undefined
@@ -395,7 +395,7 @@ test("focus is a sliding window: a hover never claims, real input claims and cro
 })
 
 test("focus symmetry: while an admitted mutation is in flight, human input is refused at the cast door", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   let gateway: Gateway | undefined
@@ -420,7 +420,7 @@ test("focus symmetry: while an admitted mutation is in flight, human input is re
 })
 
 test("the guard seam is fail-closed: a dead adapter refuses mutations while read-only still answers", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   let gateway: Gateway | undefined
@@ -444,7 +444,7 @@ test("the guard seam is fail-closed: a dead adapter refuses mutations while read
 })
 
 test("a successful required observation rides the mutation result; a failed one settles indeterminate through the client", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   await mkdir(join(dir, ".mcp"), { recursive: true })
   await writeFile(join(dir, ".mcp", "guard.sock.cdp"), "ws://127.0.0.1:1/unused\n")
   let gateway: Gateway | undefined
@@ -469,7 +469,7 @@ test("a successful required observation rides the mutation result; a failed one 
 })
 
 test("a {file:} arg waits bounded for the composition sibling that writes it", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   let gateway: Gateway | undefined
   try {
     await mkdir(join(dir, ".mcp"), { recursive: true })
@@ -488,7 +488,7 @@ test("a {file:} arg waits bounded for the composition sibling that writes it", a
 })
 
 test("geometry flows cast -> adapter -> CDP: a drift frame is discarded machine-side and the re-taught geometry reaches the viewer", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   try {
@@ -523,8 +523,8 @@ test("geometry flows cast -> adapter -> CDP: a drift frame is discarded machine-
   }
 })
 
-test("the browser is found on the Playwright shelf; the no-browser fault teaches a performable mend", async () => {
-  const dir = await bench()
+test("the browser is found on the Playwright shelf; the no-browser fault teaches a performable hint", async () => {
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   try {
@@ -541,7 +541,7 @@ test("the browser is found on the Playwright shelf; the no-browser fault teaches
   }
   // With no browser anywhere, the fault names an act the MODEL can
   // perform — never only an operator-owned gesture.
-  const bare = await bench()
+  const bare = await workspace()
   try {
     const failed = await new Promise<Readonly<{ code: number; stderr: string }>>((resolve, reject) => {
       const child = spawn(process.execPath, [join(seed, "shared_browser", "main"), "--guard-socket", ".mcp/guard.sock"], {
@@ -592,7 +592,7 @@ test("teaching placement: agnostic mechanisms in the gateway declaration, the ca
 })
 
 test("a {file:} placeholder substitutes embedded in an arg — the equals form a live model naturally wrote", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   let gateway: Gateway | undefined
   try {
     await mkdir(join(dir, ".mcp"), { recursive: true })
@@ -632,7 +632,7 @@ test("a {file:} placeholder substitutes embedded in an arg — the equals form a
 })
 
 test("the guard socket TEACHES a wrong-dialect knock: an mcp_client-shaped request answers the pairing recipe, never garbage — while the gateway's own guard exchange still crosses", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   try {
@@ -661,7 +661,7 @@ test("the guard socket TEACHES a wrong-dialect knock: an mcp_client-shaped reque
     assert.equal(taught.ok, false)
     assert.equal(taught.error?.code, "guard_socket_not_mcp")
     assert.match(taught.error?.message ?? "", /tools\/mcp_gateway/, "the refusal teaches the pairing, not just the violated shape")
-    assert.match(taught.error?.message ?? "", /GATEWAY socket/, "the mend names where the callable service lives")
+    assert.match(taught.error?.message ?? "", /GATEWAY socket/, "the hint names where the callable service lives")
   } finally {
     if (owner !== undefined) await stop(owner.child)
     door.close()
@@ -670,7 +670,7 @@ test("the guard socket TEACHES a wrong-dialect knock: an mcp_client-shaped reque
 })
 
 test("a mid-stream break of the cast event stream reconnects — a composition never dies of an idle timeout", async () => {
-  const dir = await bench()
+  const dir = await workspace()
   const door = await startDoor()
   let owner: Owner | undefined
   let gateway: Gateway | undefined

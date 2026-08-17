@@ -18,13 +18,13 @@ export type ProcessEvent =
  * it is never sniffed from content. */
 export type Program = Readonly<{ bytes: Bytes; mediaType?: string }>
 
-/** §11.3: where the content-addressed copy lands. `bench` — the
- * workspace root: the program's own location IS the bench, so the
+/** §11.3: where the content-addressed copy lands. `workspace` — the
+ * workspace root: the program's own location IS the workspace, so the
  * filesystem prior (assets beside the program file) holds, and the
- * bench manifest — the author's word — governs it; a live server built
+ * workspace manifest — the author's word — governs it; a live server built
  * on that prior served 500s for every asset from a hidden copy store.
  * `isolated` — the sealed program store: a tool body is the machine's
- * hands, never subject to the bench manifest. */
+ * hands, never subject to the workspace manifest. */
 export type ProgramHome = "workspace" | "isolated"
 
 /**

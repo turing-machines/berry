@@ -63,7 +63,7 @@ const call = (index: number, tool: string, input: JsonValue): ModelEvent => ({
 const end: ModelEvent = { kind: "end", carry: null, usage: null }
 
 /** Boot a machine whose main head declares tools/echo at `implementation`
- * and carries prefix/task plus memory/mark for the isolation witness. */
+ * and carries notes/task plus memory/mark for the isolation witness. */
 const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
@@ -88,9 +88,9 @@ const rig = async (implementationPayload: JsonValue, ...passes: ModelEvent[][]) 
     { key: "tools/echo", block: descriptorBlock.id },
   )
   put(
-    { key: "prefix/task", value: task.id },
+    { key: "notes/task", value: task.id },
     { block: task.id },
-    { key: "prefix/task", block: task.id },
+    { key: "notes/task", block: task.id },
   )
   put({ key: "memory/mark", value: "kept" }, { block: mark.id }, { key: "memory/mark", block: mark.id })
   const state = (await records.snapshot()).head(main)
@@ -159,13 +159,13 @@ test("§14.11 callee isolation: the band is its own declaration and the invoked 
   const store = foldStoreView((id) => at.block(id), callee.tip)
   const pins = bandPinsOf((id) => at.block(id), store)
   assert.ok(pins[0] === implementation.id, "the implementation IS the callee's band")
-  const inherited = store.get(storeKeyFrom("prefix/task"))
+  const inherited = store.get(storeKeyFrom("notes/task"))
   assert.ok(inherited !== undefined && !pins.includes(inherited.block), "an inherited free entry stays in the fold but never in the band")
   assert.equal(store.get(storeKeyFrom("tools/echo")), undefined) // the invoked tool cleared
   assert.ok(store.get(storeKeyFrom("memory/mark")) !== undefined) // non-band state remains
 })
 
-test("§14.11 the callee setup states the completion law at the point of use — the note names no spawner, so the closure delivers nothing", async () => {
+test("§14.11 the callee setup states the completion law at the point of use — the note names no caller, so the closure delivers nothing", async () => {
   // the live record: a callee holding every inherited tool answered its
   // research assignment with a prose plan, and the machine lawfully
   // returned the plan as the whole answer — the law that governed its
@@ -237,13 +237,13 @@ test("§14.11 a callee may call systools across passes before completing", async
   assert.ok(message.role === "tool_result" && message.status === "ok")
 })
 
-test("§10.12 a idlent callee is a fault, and the callee still closes", async () => {
+test("§10.12 an empty callee is a fault, and the callee still closes", async () => {
   const { step, enqueueUser, calleeHead, lastResult } = await rig(prompt, [call(0, "echo", { word: "hi" }), end], [end])
   await enqueueUser("use echo")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
   const { message } = await lastResult()
-  assert.ok(message.role === "tool_result" && message.status === "fault" && message.fault.code === "callee_idlent")
+  assert.ok(message.role === "tool_result" && message.status === "fault" && message.fault.code === "callee_empty")
   const callee = await calleeHead()
   assert.ok(callee !== undefined && callee.status === "closed")
 })
@@ -350,7 +350,7 @@ test("§13.1 a blob-bodied prompt tool runs the Model callee — the bytes decid
   assert.ok(Array.isArray(parts) && isJsonObject(parts[0]) && typeof parts[0]["block"] === "string")
   const calleeTip = decodeMessage(at.block(parts[0]["block"] as BlockId)!.payload)
   assert.ok(calleeTip.role === "assistant" && calleeTip.parts[0]?.kind === "text" && calleeTip.parts[0].text === "the research report")
-  // the callee stood on the blob as its entry — the §9.2 prefix road
+  // the callee stood on the blob as its entry — the §9 band road
   const callee = at.headsInNameOrder().find((h) => h.name.startsWith("call/"))
   assert.ok(callee !== undefined)
   const calleeStore = foldStoreView((id) => at.block(id), callee.tip)
@@ -421,7 +421,7 @@ test("§14.4 a computer-routed declaration never projects without the capability
   const context = model.contexts[0] as { tools: readonly { name: string }[]; system: readonly unknown[] }
   assert.ok(!context.tools.some((t) => t.name === "echo")) // the ungranted route is omitted (§14.4)
   const system = JSON.stringify(context.system)
-  assert.ok(system.includes("tool_route_ungranted")) // the notice names the omission and its mend
+  assert.ok(system.includes("tool_route_ungranted")) // the notice names the omission and its hint
 })
 
 test("§14.8 consecutive user tools fan out: the callees run concurrently, results settle in emission order", async () => {
@@ -600,10 +600,10 @@ test("§10.13 one wire blip never fails a callee: the driver retries the pass on
   assert.ok(message.role === "tool_result" && message.status === "ok") // the blip cost a retry, never the callee's work
 })
 
-test("§14.11 the callee stands on its implementation alone — a same-output barrier store stays the spawner's, and the band is a birth statement", async () => {
+test("§14.11 the callee stands on its implementation alone — a same-output barrier store stays the caller's, and the band is a birth statement", async () => {
   const { records, step, enqueueUser, calleeHead } = await rig(
     prompt,
-    [call(0, "sys_store", { key: "prefix/x", value: "standing line" }), call(1, "echo", { word: "hi" }), end],
+    [call(0, "sys_store", { key: "notes/x", value: "standing line" }), call(1, "echo", { word: "hi" }), end],
     [text("echo: hi"), end],
   )
   await enqueueUser("store then call")
@@ -613,10 +613,10 @@ test("§14.11 the callee stands on its implementation alone — a same-output ba
   const at = await records.snapshot()
   const store = foldStoreView((id) => at.block(id), callee.tip)
   // the branch bases at the call: a same-output barrier's store lands
-  // on the spawner's continuation, invisible to the callee's fold --
+  // on the caller's continuation, invisible to the callee's fold --
   // and the BAND is a birth statement regardless (§13.3): the
   // implementation is the callee's complete standing prompt.
-  assert.equal(store.get(storeKeyFrom("prefix/x")), undefined)
+  assert.equal(store.get(storeKeyFrom("notes/x")), undefined)
   const pins = bandPinsOf((id) => at.block(id), store)
   assert.equal(pins.length, 2, "band = [implementation, law note] and nothing else")
 })

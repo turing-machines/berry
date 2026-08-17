@@ -136,7 +136,7 @@ test("§11.1-2 launch mints the ProcessId before the start; a duplicate faults",
   const { computer, manager, call } = await rig()
   const id = await manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, ["a"])
   assert.equal(id, processIdFor(main, call.id))
-  // §11.3: a sys_spawn program lands on the bench — the model's program, the model's manifest
+  // §11.3: a sys_spawn program lands on the workspace — the model's program, the model's manifest
   assert.deepEqual(computer.launches[0], { id, program: { bytes: utf8.encode("#!x") }, args: ["a"], home: "workspace" })
   await assert.rejects(manager.launch(main, call.id, { bytes: utf8.encode("#!x") }, []), (e: unknown) => isFault(e) && e.fault.code === "process_duplicate")
 })
@@ -262,12 +262,12 @@ test("§11.1 the id becomes unavailable after its terminal record and never reso
   await until(async () => manager.active(id) === undefined)
   // The live tape: a model stopped a bridge that had already exited and
   // read back nothing but the id it had just typed — the fault now
-  // states the mend and the head's live register.
+  // states the hint and the head's live register.
   await assert.rejects(manager.write(id, utf8.encode("x"), new AbortController().signal), (e: unknown) => {
     assert.ok(isFault(e) && e.fault.code === "process_unknown")
-    const detail = e.fault.detail as { live: unknown[]; mend: string }
+    const detail = e.fault.detail as { live: unknown[]; hint: string }
     assert.deepEqual(detail.live, []) // nothing lives — stated, not implied
-    assert.ok(detail.mend.includes("already ended"), "the dead id is explained")
+    assert.ok(detail.hint.includes("already ended"), "the dead id is explained")
     return true
   })
   // §15.6/§6.7 THE FORK OF STOP: stop ENSURES not-running — a lived id

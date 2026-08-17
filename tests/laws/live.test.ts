@@ -178,7 +178,7 @@ const rig = async (chatPasses: ModelEvent[][], turnScripts: ModelEvent[][]) => {
   return { records, machine, pump, streams, liveModel, liveHead, wordsOf }
 }
 
-/** The spawner's one output — the taught sandwich, a sub-agent like
+/** The caller's one output — the taught sandwich, a sub-agent like
  * any other: only the model differs. */
 const SPAWN_PASS: ModelEvent[] = [
   text("spawning the live line"),
@@ -344,14 +344,14 @@ test("THE WIRE FOLLOWS THE BYTES: input arriving with no wire standing buffers a
   assert.equal(liveModel.wires, 2, "one redial serves — bytes route to whatever wire stands")
 })
 
-test("THE DETERMINISTIC DIAL: the run ingress births the live head from the primitives alone — zero model passes on the spawner, ONE FOOTPRINT on its chain; a daemon's closure is quiet", async () => {
+test("THE DETERMINISTIC DIAL: the run ingress births the live head from the primitives alone — zero model passes on the caller, ONE FOOTPRINT on its chain; a daemon's closure is quiet", async () => {
   // The witnessed cost (live tape): a button's dial rode a chat pass —
   // ~30 seconds of reasoning before the sandwich. The run door is the
   // same branch machinery sys_run rides, performed at the door with
   // the door's own provenance; the model path stands untouched beside
   // it for an agent that decides to dial itself.
   const { records, machine, streams, liveModel, wordsOf } = await rig(
-    [], // the spawner's model is NEVER consulted
+    [], // the caller's model is NEVER consulted
     [
       [text("hello — I am on the line"), end],
       [text("goodbye"), call(0, "sys_close", { head: "run-ingress-line" }), end],
@@ -374,29 +374,29 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
   const at1 = await records.snapshot()
   const mainState = at1.head(main)!
   // §13.3 THE ONE FOOTPRINT: the door's run lands the model path's own
-  // sys_run call/result pair on the spawner's chain — ONE deterministic
-  // advance, never a model pass (the spawner's chat script is empty and
+  // sys_run call/result pair on the caller's chain — ONE deterministic
+  // advance, never a model pass (the caller's chat script is empty and
   // stays untouched); the glass's head chip derives from this record.
   assert.equal(mainState.epoch, 1, "one deterministic advance — the footprint, not a pass")
   const ack = at1.block(mainState.tip)!
-  assert.equal((ack.payload as { head?: string }).head, "run-ingress-line", "the spawner's chain carries the door's own sys_run footprint")
+  assert.equal((ack.payload as { head?: string }).head, "run-ingress-line", "the caller's chain carries the door's own sys_run footprint")
 
   // The line ends itself by the ordinary daemon law. THE FORK OF THE
   // CLOSURE: nobody awaits a daemon — its close delivers nothing and
-  // provokes no pass on the spawner (a hang-up once cost the spawner
+  // provokes no pass on the caller (a hang-up once cost the caller
   // a full model pass just to nod at it, and a quiet enqueue pinned
-  // the spawner's glass on a spinner instead).
+  // the caller's glass on a spinner instead).
   liveModel.pushByte({ kind: "transcript", text: "bye" })
   await until(async () => (await records.snapshot()).head(bornHead)?.status === "closed")
   await machine.idle()
   const after = (await records.snapshot()).head(main)!
   assert.equal(after.inputQueue.length, 0, "the daemon's closure is a fact of the record, never an input")
-  assert.equal(after.epoch, 1, "the footprint's own advance stands alone — the hang-up spent nothing on the spawner")
+  assert.equal(after.epoch, 1, "the footprint's own advance stands alone — the hang-up spent nothing on the caller")
 })
 
 test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and wire stand at birth, zero passes run, and the caller's first transcript is the first input that schedules the head; a chat run refuses the empty opening whole", async () => {
   const { machine, streams, liveModel, wordsOf } = await rig(
-    [], // the spawner's model is never consulted
+    [], // the caller's model is never consulted
     [[text("Hi! I can hear you."), end]], // the ONE script: the answer to the caller's first words
   )
   // §10.6 totality: the event model is the one road — no glass polls.
@@ -417,7 +417,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   // The door's run is a commit outside any settlement — the silent
   // write once stranded every mirror: the chip appeared only when a
   // later notice happened by.
-  assert.ok(notices.includes(`queue:${main as string}`), "the spawner's moved chain is announced")
+  assert.ok(notices.includes(`queue:${main as string}`), "the caller's moved chain is announced")
   assert.ok(notices.includes("graph"), "the birth is announced")
   unsubscribe()
   // The plumbing stands at birth, over a birth composition — no pass
@@ -450,7 +450,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
 
 test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded prompt block and the born head's entry IS that block — no instruction text crosses the door", async () => {
   // The paradigm: the boot image seeds the trajectory; an application
-  // gesture births a head whose prefix fills from BLOCKS already in
+  // gesture births a head whose band fills from BLOCKS already in
   // the graph. A door carrying prompt prose of its own was a second
   // text lane beside THE VALUE READER — drift, refused here.
   const { records, machine, liveModel } = await rig([], [[text("hello"), end]])
@@ -497,7 +497,7 @@ test("THE SAME ASK DIALS AGAIN: a minted run name climbs past spent names — on
     config: { model: { provider: "live", model: "scripted-live" } },
   }
   const first = await machine.ingressRun(main, ask)
-  const second = await machine.ingressRun(main, ask) // the spawner never moved — same base, same words
+  const second = await machine.ingressRun(main, ask) // the caller never moved — same base, same words
   assert.notEqual(first.head, second.head, "each dial is a NEW head")
   await machine.idle()
 })
@@ -590,7 +590,7 @@ test("THE WALL DIES WITH THE RACE: a successful dial outlives its own wall — t
 })
 
 test("§7.5 at the live wire WHO SPEAKS IS PART OF THE WORDS: a foreign head's delivery wears its source; the caller's transcript stays bare", () => {
-  // Witnessed live: a spawner's answer crossed as bare user text, the
+  // Witnessed live: a caller's answer crossed as bare user text, the
   // line took the machine's words for the caller's, appointed itself a
   // translator and volleyed every answer back as "the user said…" — an
   // echo carousel with nobody building anything.

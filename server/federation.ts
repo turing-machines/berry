@@ -62,7 +62,7 @@ const readSignatureHeader = (raw: string | readonly string[] | undefined): SealR
         code: "delivery_unsigned",
         detail: {
           expected: `${SIGNATURE_HEADER}: the canonical { over, alg, key, sig } JSON`,
-          mend: "sign the delivery root with sys_sign and send its signature value in this header",
+          hint: "sign the delivery root with sys_sign and send its signature value in this header",
         },
       },
     }
@@ -146,7 +146,7 @@ const handle = async (deps: FederationDeps, head: HeadName, req: IncomingMessage
         detail: {
           expected: sealed.over,
           observed: [...roots],
-          mend: "one letter, one root, one seal: sign the delivery root and send exactly its closure",
+          hint: "one letter, one root, one seal: sign the delivery root and send exactly its closure",
         },
       },
     })
@@ -156,7 +156,7 @@ const handle = async (deps: FederationDeps, head: HeadName, req: IncomingMessage
     return json(res, 403, {
       fault: {
         code: "peer_unknown",
-        detail: { key: sealed.key, mend: "ask this machine's operator to admit your public key" },
+        detail: { key: sealed.key, hint: "ask this machine's operator to admit your public key" },
       },
     })
   }
@@ -164,7 +164,7 @@ const handle = async (deps: FederationDeps, head: HeadName, req: IncomingMessage
     return json(res, 401, {
       fault: {
         code: "delivery_unverified",
-        detail: { over: sealed.over, key: sealed.key, mend: "the seal does not verify over this root; re-sign the root you are actually sending" },
+        detail: { over: sealed.over, key: sealed.key, hint: "the seal does not verify over this root; re-sign the root you are actually sending" },
       },
     })
   }

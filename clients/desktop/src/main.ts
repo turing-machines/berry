@@ -297,7 +297,7 @@ void app.whenReady().then(async () => {
     return
   }
   if (!existsSync(join(rendererRoot(), "index.html"))) {
-    // The mend must be performable at the point of failure.
+    // The hint must be performable at the point of failure.
     await window.loadURL(
       "data:text/html,<title>Berry</title><body style='font:14px system-ui;color:%23555;padding:24px'>No renderer bundle. Build it once: <code>npm --prefix clients/desktop run renderer</code> — or run the dev stack and start the shell with <code>npm run desktop</code>.</body>",
     )

@@ -6,7 +6,7 @@ import { join } from "node:path"
 /**
  * §24: the taught line's vocabulary is EXECUTABLE — a renamed
  * mechanic's old spelling in any live teaching (a seed schema, a
- * runtime mend, a doc, a client README, a test's own positive
+ * runtime hint, a doc, a client README, a test's own positive
  * assertion) is drift made durable: a half-swapped region teaches the
  * model a lie, and this suite once PROTECTED one (`view: { road:
  * "attach" }` survived its own rename inside a live refusal text, and
@@ -47,7 +47,7 @@ const walk = async (dir: string): Promise<readonly string[]> => {
   return out
 }
 
-test("§24 the display vocabulary is one: no retired spelling survives in any teaching surface — seed, docs, mends, clients, tests", async () => {
+test("§24 the display vocabulary is one: no retired spelling survives in any teaching surface — seed, docs, hints, clients, tests", async () => {
   const files: string[] = []
   for (const root of TEACHING_ROOTS) files.push(...(await walk(join(repo, root))))
   for (const file of TEACHING_FILES) files.push(join(repo, file))

@@ -27,8 +27,8 @@ The calls of one output resolve as a SET — a later call may name what
 an earlier one stores; order between them never matters, execution
 still runs in emission order. Identical consecutive calls collapse
 into one carrying the count. Every refusal names the invalid path and
-the mending act; every ack names what actually got wired — read them,
-they teach.
+hints the exact repair; every ack names what actually got wired — read
+them, they teach.
 
 ## The store: sys_store / sys_load
 
@@ -120,7 +120,7 @@ good.
 
 A spawned program executes from a content-addressed copy in a sealed
 seat under the workspace; the working directory is the workspace root, and
-imports resolve against the workspace's own node_modules. Address bench
+imports resolve against the workspace's own node_modules. Address workspace
 files by cwd-relative paths — a path derived from the program's own
 file location points at the seat, not the workspace.
 
@@ -344,7 +344,7 @@ The page reports with `parent.postMessage(event)`: the report lands
 on your head as a user message whose JSON names the `page` block
 and carries the `event`. The frame also reports what kills a page — a
 script error, a failed resource — as the same message with `fault` in
-place of `event`: a fault act asks for the MEND, not a description —
+place of `event`: a fault act asks for the REPAIR, not a description —
 revise the page, then say what changed; narrating the fault back
 leaves the page dead. Script controls that
 only change the page in the page itself; let only a declared report
@@ -432,7 +432,7 @@ raw bundle bytes — POST them to the peer's `/closure` door with the
 sigglimpse value as JSON in the `x-berry-sigglimpse` header. Sign the
 SAME id you send as the root: one letter, one seal. A 200 answers the
 receipt — the evidence block's id on the far machine; any refusal
-names its fault and the mending act. The call's result states the
+names its fault and hints the repair. The call's result states the
 measure of what left — `payload.closure: { blocks, blobs, bytes }`
 (on a process exit, inside the fault's detail). Read it: a letter is
 a few blocks, and one measuring thousands means you rooted at a

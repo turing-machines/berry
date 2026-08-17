@@ -9,7 +9,7 @@ import type { JsonValue } from "../core/json.ts"
  *  - `json`: the one JSON answer.
  *  - `readJson`: a bounded, charitable body read — over-cap or
  *    malformed resolves undefined; the DOOR decides the refusal (the
- *    fault-shaped reader with caps-and-mends in http.ts is a
+ *    fault-shaped reader with caps-and-hints in http.ts is a
  *    DIFFERENT law and lawfully stays there).
  *  - `sse`: an event stream that BREATHES — idle-body timeouts
  *    (undici's default killed a live composition mid-session) and

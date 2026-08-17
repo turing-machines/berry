@@ -33,7 +33,7 @@ export const pointedInputFault = (tool: string, input: JsonValue, schema: JsonVa
         tool,
         expected: "one JSON object",
         observed: typeof input === "string" ? describeStringInput(input) : jsonTypeOf(input),
-        mend: `re-emit the call with input as ONE JSON object${pointer}`,
+        hint: `re-emit the call with input as ONE JSON object${pointer}`,
       },
     }
   }
@@ -64,7 +64,7 @@ export const pointedInputFault = (tool: string, input: JsonValue, schema: JsonVa
       received: Object.keys(input),
       ...(Object.keys(missing).length > 0 ? { missing } : {}),
       ...(Object.keys(mistyped).length > 0 ? { mistyped } : {}),
-      mend: "re-send the call with the named fields supplied in their declared types",
+      hint: "re-send the call with the named fields supplied in their declared types",
     },
   }
 }

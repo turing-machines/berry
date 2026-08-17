@@ -53,7 +53,7 @@ export type AdmittedCall =
  * verbal key; a digest string is the charitable forensic reading (a
  * digest and a key cannot collide in shape); a `{ key }` husk unwraps;
  * a JSON-encoded string husk decodes to one of those. What no reading
- * disambiguates is refused with a mend computed from the observed
+ * disambiguates is refused with a hint computed from the observed
  * shape (§17 Priors 3).
  */
 export const readKeyInput = (value: JsonValue, path: string, unwrapped = false): Readonly<{ block: BlockId }> | Readonly<{ key: StoreKey }> => {
@@ -80,7 +80,7 @@ export const readKeyInput = (value: JsonValue, path: string, unwrapped = false):
       throw fault("key_invalid", {
         path,
         observed: value.slice(0, 80),
-        mend: 'a key is a path name like "notes/plan"',
+        hint: 'a key is a path name like "notes/plan"',
       })
     }
   }
@@ -109,7 +109,7 @@ const decodeJsonHusk = (text: string): JsonValue | undefined => {
   }
 }
 
-/** The one fault of an absent content parameter — its mend teaches the
+/** The one fault of an absent content parameter — its hint teaches the
  * three readings, so the refusal is the whole lesson. */
 const VALUE_MISSING = "value_missing"
 
@@ -130,7 +130,7 @@ const mintContentBlock = (value: JsonValue, provenance: Provenance = modelProven
 
 /** §14.13: a string that is NOTHING BUT the digest costume — `sha256:`
  * followed exclusively by hex of the wrong count. Returns the hex
- * count for the mend, undefined for everything else (prose that
+ * count for the hint, undefined for everything else (prose that
  * mentions a digest stays prose). */
 const malformedDigestCostume = (text: string): number | undefined => {
   const match = /^sha256:([0-9a-fA-F]+)$/.exec(text)
@@ -200,7 +200,7 @@ export const readValueOperand = (view: StepView, raw: JsonValue, path: string, p
     if (malformedDigestCostume(raw) !== undefined) {
       throw fault("block_ref_invalid", {
         observed: raw.slice(0, 90),
-        mend: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(raw)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or send the words themselves`,
+        hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(raw)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or send the words themselves`,
       })
     }
     const standing = tryStandingKey(view, raw)
@@ -227,7 +227,7 @@ export { GRAPH_POINTER_PREFIX }
  * key-shaped address that is not standing faults here — a silent
  * fallback would reintroduce graph-state-dependent semantics. A live
  * model named an image's canonical descriptor id as write_file content
- * and the bench received 71 bytes of text: the machine's address
+ * and the workspace received 71 bytes of text: the machine's address
  * vocabulary used to die at exactly this seam. */
 export const readGraphPointer = (view: StepView, text: string): BlockId | undefined => {
   if (!text.startsWith(GRAPH_POINTER_PREFIX)) {
@@ -254,7 +254,7 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
   if (malformedDigestCostume(rest) !== undefined) {
     throw fault("graph_pointer_unknown", {
       pointer: text.slice(0, 90),
-      mend: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(rest)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or drop the graph: prefix and send the words themselves`,
+      hint: `sha256:<exactly 64 hex> is the only digest spelling — this one carries ${malformedDigestCostume(rest)} hex characters, the mark of an id spelled from memory; copy a real id from the record, or drop the graph: prefix and send the words themselves`,
     })
   }
   let key: StoreKey
@@ -267,14 +267,14 @@ export const readGraphPointer = (view: StepView, text: string): BlockId | undefi
     return view.resolveKey(key)
   } catch (error) {
     if (isFault(error) && error.fault.code === KEY_UNKNOWN) {
-      // §17 Priors 3: the mend follows the observed shape — a live model
-      // wrote `graph:bin/pw-mcp-daemon.sh`, a bench path, and the generic
-      // mend never said that the write which made the file had already
+      // §17 Priors 3: the hint follows the observed shape — a live model
+      // wrote `graph:bin/pw-mcp-daemon.sh`, a workspace path, and the generic
+      // hint never said that the write which made the file had already
       // pinned its block in the result's `files` field.
       const pathShaped = /[/.]/.test(rest)
       throw fault("graph_pointer_unknown", {
         pointer: text,
-        mend: `graph:<address> claims insertion — name a committed sha256:… id or a STANDING key; for the literal text, drop the graph: prefix${pathShaped ? ". A bench PATH is never a graph address: the write that made the file pinned its block in the result's files field — name that sha256:… id" : ""}`,
+        hint: `graph:<address> claims insertion — name a committed sha256:… id or a STANDING key; for the literal text, drop the graph: prefix${pathShaped ? ". A workspace PATH is never a graph address: the write that made the file pinned its block in the result's files field — name that sha256:… id" : ""}`,
       })
     }
     throw error
@@ -305,7 +305,7 @@ const checkChain = (view: StepView, descriptor: BlockId, body: BlockId): void =>
       descriptor,
       body,
       expected: "a descriptor's body is content — a program or a prompt, never another descriptor",
-      mend: "descriptors do not chain: link the implementation itself, or the inner tool's key",
+      hint: "descriptors do not chain: link the implementation itself, or the inner tool's key",
     })
   }
 }
@@ -353,7 +353,7 @@ export type StoreWrite = Readonly<{ block: BlockId | null; minted: readonly Bloc
 /**
  * §14.5 enforced at the write, for every system key class (§9.1): an
  * entry that projection would forever omit — or brick — refuses now,
- * naming the mend. The rival — accept the write, fault at projection —
+ * naming the hint. The rival — accept the write, fault at projection —
  * acked "ok" over a tool that runs nothing on one live tape, and over a
  * `prefix` that stalled every later pass on another. Free keys admit
  * any value verbatim through the value reader. `providers` carries the
@@ -414,7 +414,7 @@ export const admitStoreWrite = (
         key,
         observed: typeof value,
         expected: "a JSON array of tool names — the table holds exactly these",
-        mend: `sys_store(key: "${key}", value: ["sys_send", "sys_close", ...])`,
+        hint: `sys_store(key: "${key}", value: ["sys_send", "sys_close", ...])`,
       })
     }
     let standing: string[] | undefined
@@ -433,7 +433,7 @@ export const admitStoreWrite = (
           key,
           observed: escapees,
           expected: "attenuation is monotone — the held table can only narrow",
-          mend: "keep a subset of the standing list; wider work belongs to the caller's line (sys_send)",
+          hint: "keep a subset of the standing list; wider work belongs to the caller's line (sys_send)",
         })
       }
     }
@@ -457,7 +457,7 @@ export const admitStoreWrite = (
         key,
         observed: `value: ${String(value)}`,
         expected: "an ordered array of references — sha256 ids, standing keys, or literal text entries",
-        mend: "send the ordered list as value; value: null clears the band whole",
+        hint: "send the ordered list as value; value: null clears the band whole",
       })
     }
     const listed = Array.isArray(value) ? value : [value]
@@ -476,7 +476,7 @@ export const admitStoreWrite = (
               at,
               observed: message.role,
               expected: "standing content — a system/user/assistant message or a UTF-8 blob (§9.2)",
-              mend: "declare a content block, or send the standing text itself as a list element",
+              hint: "declare a content block, or send the standing text itself as a list element",
             })
           }
         }
@@ -500,7 +500,7 @@ export const admitStoreWrite = (
         key,
         observed: "literal content",
         expected: "a boundary is a BLOCK on this head's own first-parent path — the key carries no content (§9.1)",
-        mend: "send the block's sha256:… id or a standing key as value; value: null clears the boundary",
+        hint: "send the block's sha256:… id or a standing key as value; value: null clears the boundary",
       })
     }
     return { block: operand.block, minted: [] }
@@ -522,13 +522,13 @@ export const admitStoreWrite = (
             key,
             observed: "the linked block holds no config",
             expected: CONFIG_SHAPE,
-            mend: "link a block holding the config object, or send the object itself as value",
+            hint: "link a block holding the config object, or send the object itself as value",
           })
         }
         checkProvider(read, providers)
         return { block: operand.block, minted: [] }
       }
-      throw fault("model_config_invalid", { key, observed: value.slice(0, 80), expected: CONFIG_SHAPE, mend: "send the config object as value" })
+      throw fault("model_config_invalid", { key, observed: value.slice(0, 80), expected: CONFIG_SHAPE, hint: "send the config object as value" })
     }
     const read = readModelConfigValue(value)
     if (read === undefined) {
@@ -536,7 +536,7 @@ export const admitStoreWrite = (
         key,
         observed: isJsonObject(value) ? Object.keys(value).sort() : typeof value,
         expected: CONFIG_SHAPE,
-        mend: "re-send with model.provider and model.model as strings",
+        hint: "re-send with model.provider and model.model as strings",
       })
     }
     checkProvider(read, providers)
@@ -572,7 +572,7 @@ const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof
     throw fault("tool_dial_monotone", {
       key,
       expected: "attenuation is monotone — a standing held table cannot be cleared by its own head",
-      mend: "narrow the list instead (a subset), or hand the work to the caller's wider line (sys_send)",
+      hint: "narrow the list instead (a subset), or hand the work to the caller's wider line (sys_send)",
     })
   }
   if (keyClass.kind !== "tool" || !isSystoolName(keyClass.tool)) return
@@ -587,7 +587,7 @@ const refuseUnhide = (view: StepView, key: StoreKey, keyClass: ReturnType<typeof
     throw fault("tool_dial_monotone", {
       key,
       expected: "attenuation is monotone — a hidden systool cannot be restored by its own head",
-      mend: "hand the work to the caller's wider line (sys_send); only a freshly spawned head can hold a wider table",
+      hint: "hand the work to the caller's wider line (sys_send); only a freshly spawned head can hold a wider table",
     })
   }
 }
@@ -615,7 +615,7 @@ const admitToolWrite = (
     throw fault("tool_name_reserved", {
       key,
       expected: "the sys_* namespace names machine systools only; true|false dials a granted one, null clears",
-      mend: "declare the tool under another name: sys_store with the descriptor object as value",
+      hint: "declare the tool under another name: sys_store with the descriptor object as value",
     })
   }
   if (typeof value === "string") {
@@ -658,7 +658,7 @@ const admitToolWrite = (
           ? `the linked block is a pinned FILE (${decodeBlobRecord(linked.payload).mediaType}) whose bytes did not read as one JSON descriptor object`
           : "the linked block is not a canonical descriptor",
       value: VALUE_FORMAT,
-      mend: "link the descriptor block a store ack or arrival listing named, pin a file holding exactly one JSON descriptor object, or send the descriptor object itself — its body links the implementation",
+      hint: "link the descriptor block a store ack or arrival listing named, pin a file holding exactly one JSON descriptor object, or send the descriptor object itself — its body links the implementation",
     })
   }
   if (!isJsonObject(value)) throw toolDeclarationFault(key, value)
@@ -673,7 +673,7 @@ const admitToolWrite = (
         key,
         declared: typeof declared === "string" ? declared.slice(0, 80) : typeof declared,
         expected: "the tools/<name> suffix is the tool's one name; a descriptor carries no second copy",
-        mend: typeof declared === "string" ? `drop name from the descriptor, or store under tools/${declared}` : "drop name from the descriptor",
+        hint: typeof declared === "string" ? `drop name from the descriptor, or store under tools/${declared}` : "drop name from the descriptor",
       })
     }
     const { name: _dropped, ...rest } = value
@@ -689,7 +689,7 @@ const admitToolWrite = (
     // chased a phantom required field.
     const read = readToolInputSchema(canonical["input"] as JsonValue)
     if (read.defects.length > 0) {
-      throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, mend: SCHEMA_MEND })
+      throw fault("tool_schema_invalid", { key, defects: read.defects as unknown as JsonValue, hint: SCHEMA_MEND })
     }
     if (read.readings.length > 0) canonical = { ...canonical, input: read.schema }
   }
@@ -730,7 +730,7 @@ export const checkProvider = (read: ModelConfig, providers?: readonly string[]):
     throw fault("model_provider_unadmitted", {
       observed: read.model.provider,
       admitted: [...providers],
-      mend: `composition wired ${providers.join(", ")} — select one of its models, or recompose the machine with the provider you need`,
+      hint: `composition wired ${providers.join(", ")} — select one of its models, or recompose the machine with the provider you need`,
     })
   }
 }
@@ -763,7 +763,7 @@ const contentOperand = (view: StepView, input: Readonly<{ [key: string]: JsonVal
     throw fault(VALUE_MISSING, {
       path: "$.value",
       expected: VALUE_DESCRIPTION,
-      mend: `${role} rides in value: the content itself, a sha256:… block id, or a standing key`,
+      hint: `${role} rides in value: the content itself, a sha256:… block id, or a standing key`,
     })
   }
   return readValueOperand(view, raw, "$.value")
@@ -783,7 +783,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     if (rawKey === undefined) throw fault("key_missing", { path: "$.key", expected: "the key the entry stands under" })
     const read = readKeyInput(rawKey, "$.key")
     if ("block" in read) {
-      throw fault("key_invalid", { path: "$.key", observed: "a block id", mend: "a store entry is named by a key; links ride in value" })
+      throw fault("key_invalid", { path: "$.key", observed: "a block id", hint: "a store entry is named by a key; links ride in value" })
     }
     const key = read.key
     const raw = input["value"]
@@ -869,7 +869,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     // sh, which hunts the filesystem for "tools/..." and dies "not
     // found" (a live line then ran the gateway from the repo's source
     // path, bypassing the store entirely). The refusal computes the
-    // exact mend; no shell parser hides inside charity.
+    // exact hint; no shell parser hides inside charity.
     const program = input["value"]
     if (typeof program === "string" && !program.includes("\n")) {
       const line = program.trim()
@@ -879,7 +879,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
         const tail = line.slice(space).trim()
         throw fault("spawn_value_is_tool_command", {
           observed: line.slice(0, 160),
-          mend: /["'`\\]/.test(tail)
+          hint: /["'`\\]/.test(tail)
             ? { value: first, args: "split the command's tail into the args array, one argv entry each" }
             : { value: first, args: tail.split(/\s+/) },
           expected: "a standing tool spawns by its key ALONE in value, flags in args — a command line's first word never resolves as a store key",
@@ -914,17 +914,17 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       // failure happened" and rested on a promise to retry.
       throw fault(HEAD_UNKNOWN, {
         head: to,
-        mend: `no open head bears this name — copy an exact name from your system context (RUNS lists heads you started)${note === undefined ? "" : '; your own caller answers to the address "caller"'}`,
+        hint: `no open head bears this name — copy an exact name from your system context (RUNS lists heads you started)${note === undefined ? "" : '; your own caller answers to the address "caller"'}`,
       })
     }
     if (target.kind === "committed" && target.state.status !== "open") {
       // §7.1/§6.7: input is never silently dropped, and a closed line
-      // is not an error to mourn — the mend states the one lawful
+      // is not an error to mourn — the hint states the one lawful
       // ending, so an answer to a hung-up caller settles as words in
       // the sender's own record instead of a retry.
       throw fault(HEAD_CLOSED, {
         head: to,
-        mend: "the line is closed and will never read this — state the outcome in your own words instead; a closed head's record stays readable but takes no input",
+        hint: "the line is closed and will never read this — state the outcome in your own words instead; a closed head's record stays readable but takes no input",
       })
     }
     const operand = contentOperand(view, input, "the delivery")
@@ -943,7 +943,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
     const target = view.headFor(head)
     if (target === undefined) {
-      throw fault(HEAD_UNKNOWN, { head, mend: "no open head bears this name — copy an exact name from your system context (your prefix/head note names your own)" })
+      throw fault(HEAD_UNKNOWN, { head, hint: "no open head bears this name — copy an exact name from your system context (your head note names your own)" })
     }
     if (target.kind === "committed" && target.state.status !== "open") {
       throw fault(HEAD_CLOSED, { head })
@@ -968,7 +968,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       throw fault("signer_unknown", {
         observed: signer.slice(0, 80),
         granted: [...facts.signers].sort(),
-        mend: "name a granted signer, or omit signer to use the machine's identity key",
+        hint: "name a granted signer, or omit signer to use the machine's identity key",
       })
     }
     const operand = contentOperand(view, input, "the signed content")

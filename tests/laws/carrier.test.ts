@@ -117,7 +117,7 @@ test("a stream that failed AFTER its first event is never restarted or spliced �
   assert.ok(isFault(error) && error.fault.code === NO_CARRIER, "one pass, one generation — no chimera splice")
   assert.equal(events.filter((event) => event.kind === "text").length, 1)
   assert.deepEqual(sleeps, [], "no retry after the first event")
-  // the detail NAMES the killer — the mend depends on the cause, and a
+  // the detail NAMES the killer — the hint depends on the cause, and a
   // bare code on a status pill once left the operator guessing
   const detail = error.fault.detail
   assert.ok(typeof detail === "object" && detail !== null)
