@@ -8,6 +8,7 @@ import type {
   LiveByteEvent,
   LiveWire,
   Model,
+  ModelCard,
   ModelConfig,
   ModelContext,
   ModelEvent,
@@ -15,6 +16,7 @@ import type {
   WindowMessage,
 } from "../../../ports/model.ts"
 import { MODEL_REJECTED } from "../../../ports/model.ts"
+import type { ProviderSheet } from "../catalog.ts"
 
 /**
  * The Gemini Live dialect (§10.21) — the live wire over Google's
@@ -116,11 +118,6 @@ const INPUT_BATCH_BYTES = Math.round((INPUT_RATE * 60) / 1000) * 2
 // The self-echo window: pending witnesses a delivery may consume.
 const RECENT_TRANSCRIPTS = 8
 
-/** §10.5: the zoo — live models stream bytes and words. Two vendor
- * families speak the Live API (`bidiGenerateContent`): the `-live`
- * line and the `native-audio` line — verified against the provider's
- * own model listing 2026-08-16. */
-const ZOO: readonly (readonly [RegExp, readonly string[]])[] = [[/-live|native-audio/, ["audio/*", "text/*"]]]
 
 const b64 = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("base64")
 const unb64 = (text: string) => new Uint8Array(Buffer.from(text, "base64"))
@@ -266,6 +263,9 @@ class Queue<T> {
 
 export type GeminiLiveConfig = Readonly<{
   apiKey: string
+  /** §10.22: the provider's catalog sheet (catalog/gemini.yaml) —
+   * which families are live; absent, no model is. */
+  sheet?: ProviderSheet
   log?: Log
   connect?: GeminiConnect
   /** The replay wall (tests compress it); default VENDOR_QUIET_MS. */
@@ -278,6 +278,7 @@ export type GeminiLiveConfig = Readonly<{
 
 export class GeminiLive implements Model {
   private readonly apiKey: string
+  private readonly sheet: ProviderSheet | undefined
   private readonly log: Log
   private readonly dial: GeminiConnect
   private readonly quietMs: number
@@ -286,6 +287,7 @@ export class GeminiLive implements Model {
 
   constructor(config: GeminiLiveConfig) {
     this.apiKey = config.apiKey
+    this.sheet = config.sheet
     this.log = config.log ?? SILENT
     this.dial = config.connect ?? sdkConnect
     this.quietMs = config.quietMs ?? VENDOR_QUIET_MS
@@ -301,17 +303,12 @@ export class GeminiLive implements Model {
     })
   }
 
-  async modalities(ref: Readonly<{ provider: string; model: string }>): Promise<readonly string[]> {
-    const id = ref.model.toLowerCase()
-    for (const [family, modalities] of ZOO) {
-      if (family.test(id)) return modalities
-    }
-    return []
-  }
-
-  /** §10.21: the zoo states which of its models are realtime. */
-  async liveCapable(ref: Readonly<{ provider: string; model: string }>): Promise<boolean> {
-    return (await this.modalities(ref)).length > 0
+  /** §10.22: the sheet's card (catalog/gemini.yaml) — a live family
+   * reads and speaks bytes, and `live: true` states its stepping
+   * nature; an unknown model has no card, so it is neither live nor
+   * sighted (docs/LIVE.md: the door follows the modality). */
+  async card(ref: Readonly<{ provider: string; model: string }>): Promise<ModelCard | undefined> {
+    return this.sheet?.card(ref.model)
   }
 
   async live(config: ModelConfig, context: ModelContext, signal: AbortSignal): Promise<LiveWire> {

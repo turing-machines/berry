@@ -3,10 +3,10 @@
  * from the one contract module (server/wire.ts) — type-only, erased at
  * bundle time; the app never invents machine state and holds no mirror.
  */
-import type { Activity, BlockEnvelopeView, ClosureMeasure, GraphPage, HeadsPage, JsonValue, ProcessesPage, RecordPage, SendInput, StandingPage, StorePage, UploadAnswer } from "../../../server/wire"
+import type { Activity, BlockEnvelopeView, ClosureMeasure, GraphPage, HeadsPage, JsonValue, ModelSelectAnswer, ModelSelectInput, ModelsPage, ProcessesPage, RecordPage, SendInput, StandingPage, StorePage, UploadAnswer } from "../../../server/wire"
 import { isObject } from "../../../server/wire"
 import { sharedRead } from "./shared-read"
-export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, StoreEntryView, StorePage, UploadAnswer } from "../../../server/wire"
+export type { Activity, ActivityState, BlockEnvelopeView, BlockView, ClosureMeasure, Fault, GraphBlockView, GraphPage, HeadEntry, HeadsPage, JsonValue, ModelCardView, ModelEntryView, ModelSelectAnswer, ModelsPage, Notice, RecordPage, SendAttachment, SendInput, StandingPage, StandingRole, StoreEntryView, StorePage, UploadAnswer } from "../../../server/wire"
 export { isObject } from "../../../server/wire"
 
 /** §14.10: a refusal teaches — surface the fault's own code and mend,
@@ -58,6 +58,24 @@ export class BerryApi {
   /** GET /heads — every head the machine holds, in canonical name order. */
   heads(): Promise<HeadsPage> {
     return this.json("/heads")
+  }
+
+  /** §10.22: the machine's model catalog — the union the mounted
+   * adapters curate; the picker's one source. */
+  models(): Promise<ModelsPage> {
+    return this.json("/models")
+  }
+
+  /** §10.22: select the standing head's model — the door writes
+   * `model/config` through the machine's one store mechanism and
+   * fence; `config: null` clears back to the default. The next pass
+   * rides the selection; a refusal surfaces its own teaching. */
+  async setModel(head: string, config: JsonValue | null): Promise<ModelSelectAnswer> {
+    const input: ModelSelectInput = { head, config }
+    const response = await fetch(`${this.serverUrl}/model`, { method: "POST", body: JSON.stringify(input) })
+    const body = (await response.json().catch(() => null)) as JsonValue | null
+    if (!response.ok) throw new Error(faultText(body, `/model -> ${response.status}`))
+    return body as unknown as ModelSelectAnswer
   }
 
   /** §8.4: the head's folded StoreView — the machine's ONE fold served

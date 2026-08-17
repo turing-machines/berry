@@ -6,6 +6,8 @@ import type { LiveByteEvent, LiveWire, ModelContext, ModelEvent, WindowMessage }
 import { MODEL_REJECTED } from "../../ports/model.ts"
 import { GeminiLive } from "../../adapters/model/gemini/live.ts"
 import type { GeminiConnect } from "../../adapters/model/gemini/live.ts"
+import { loadCatalogDir } from "../../adapters/model/catalog.ts"
+import { fileURLToPath } from "node:url"
 
 /**
  * The Gemini Live dialect against a scripted session (§10.21,
@@ -543,14 +545,16 @@ test("the wire is mortal, the session is not: goAway rotates to a resumed wire i
 })
 
 test("the chat verb refuses teachably and the zoo states live families — the model registry stays one", async () => {
-  const dialect = new GeminiLive({ apiKey: "offline-test", connect: async () => ({ sendClientContent() {}, sendRealtimeInput() {}, close() {} }) })
+  const sheet = (await loadCatalogDir(fileURLToPath(new URL("../../catalog", import.meta.url)))).get("gemini")
+  assert.ok(sheet !== undefined, "the shipped catalog carries a gemini sheet")
+  const dialect = new GeminiLive({ apiKey: "offline-test", sheet, connect: async () => ({ sendClientContent() {}, sendRealtimeInput() {}, close() {} }) })
   await assert.rejects(
     (async () => {
       for await (const _ of dialect.generate()) void _
     })(),
     (error: unknown) => error instanceof FaultError && error.fault.code === MODEL_REJECTED,
   )
-  assert.equal(await dialect.liveCapable({ provider: "gemini", model: "gemini-3.1-flash-live-preview" }), true, "the -live family streams")
-  assert.equal(await dialect.liveCapable({ provider: "gemini", model: "gemini-2.5-flash-native-audio-latest" }), true, "the native-audio family streams too")
-  assert.equal(await dialect.liveCapable({ provider: "gemini", model: "gemini-3-flash" }), false)
+  assert.equal((await dialect.card({ provider: "gemini", model: "gemini-3.1-flash-live-preview" }))?.live, true, "the -live family streams")
+  assert.equal((await dialect.card({ provider: "gemini", model: "gemini-2.5-flash-native-audio-latest" }))?.live, true, "the native-audio family streams too")
+  assert.equal(await dialect.card({ provider: "gemini", model: "gemini-3-flash" }), undefined, "an unknown model has no card — neither live nor sighted")
 })

@@ -1,0 +1,13 @@
+# THE MODEL CATALOG (§10.22) — the Gemini live sheet. Two vendor
+# families speak the Live API (`bidiGenerateContent`): the `-live`
+# line and the `native-audio` line — verified against the provider's
+# own model listing 2026-08-16. `live: true` states the stepping
+# nature (§10.21: the door follows the modality).
+provider: gemini
+
+families:
+  - match: "-live|native-audio"
+    card:
+      modalities: [audio/*, text/*]
+      outputModalities: [audio/*]
+      live: true

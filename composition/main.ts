@@ -21,7 +21,10 @@ import { StreamRegister } from "../machine/display/stream.ts"
 import { LivePump } from "../machine/live.ts"
 import { GeminiLive } from "../adapters/model/gemini/live.ts"
 import type { Model } from "../ports/model.ts"
+import { MODEL_REJECTED } from "../ports/model.ts"
+import { fault } from "../core/fault.ts"
 import { carrier } from "../adapters/model/carrier.ts"
+import { loadCatalogDir } from "../adapters/model/catalog.ts"
 import { DEFAULT_BASE_DELAY_MS, Machine } from "../machine/machine.ts"
 import { DEFAULT_MEDIA_BUDGET_BYTES } from "../machine/media.ts"
 import { DEFAULT_DOOR_PORT, DEFAULT_RECALL_PORT } from "../server/wire.ts"
@@ -69,7 +72,7 @@ import { startRecall } from "../indexer/serve.ts"
  * a credential in the environment plus a program is a lawful external
  * interface, and §18.2's redactor already guards the record door
  * behind it. */
-const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_LIVE_MODEL", "BERRY_LIVE_LANGUAGE", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
+const MACHINE_ENV = ["BERRY_DIR", "BERRY_MODEL", "BERRY_PROVIDER", "BERRY_LIVE_MODEL", "BERRY_LIVE_LANGUAGE", "BERRY_BASE_URL", "BERRY_ORIGINS", "PORT", "LOG", "LOG_FORMAT", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BERRY_TOKEN_BUDGET", "BERRY_FEDERATION_PORT", "BERRY_PEERS", "BERRY_RECALL_PORT", "BERRY_EMBED_URL"]
 
 export const programEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !MACHINE_ENV.includes(key)))
@@ -95,9 +98,13 @@ export const run = async (): Promise<void> => {
     process.exitCode = 1
     return
   }
-  // §17.1: the key names the provider, the provider names the adapter —
-  // OpenRouter's model-zoo absorbers never ride along to api.openai.com.
-  const provider = process.env["OPENROUTER_API_KEY"] !== undefined ? "openrouter" : "openai"
+  // §17.1: each key mounts its provider's adapter — OpenRouter's
+  // model-zoo absorbers never ride along to api.openai.com. The
+  // DEFAULT provider follows BERRY_PROVIDER when stated, else the
+  // mounted keys (openrouter first); model/config selects among ALL
+  // mounted providers (§10.18) whatever the default.
+  const provider =
+    process.env["BERRY_PROVIDER"] ?? (process.env["OPENROUTER_API_KEY"] !== undefined ? "openrouter" : "openai")
   const baseURL = process.env["BERRY_BASE_URL"]
 
   const blobs = await FileBlobs.open(join(dir, ".berry", "blobs"))
@@ -250,27 +257,70 @@ export const run = async (): Promise<void> => {
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block
   })
-  // docs/LIVE.md §10.21: the chat provider carries every pass; a
-  // GEMINI_API_KEY mounts the live dialect BESIDE it and the router
-  // delegates by the ref's provider — one Model surface, one registry,
-  // one `model/config` reader; a live selection without the key never
-  // exists because the provider is not admitted.
-  const chat =
-    provider === "openrouter"
-      ? new OpenRouterChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openrouter") })
-      : new OpenAiChat({ apiKey, ...(baseURL === undefined ? {} : { baseURL }), log: hub.channel("model.openai") })
+  // §10.18/§10.22 THE REGISTRY IS A TABLE: every credentialed adapter
+  // mounts under its provider slug — a third provider is one map
+  // entry, never a new routing branch. The router delegates by the
+  // ref's provider; the card and the catalog union ride the same
+  // table; a selection naming an unmounted provider is unadmitted at
+  // the write (checkProvider), so the router's own miss is
+  // deterministic conduct, never transport.
+  // §10.22: the catalog sheets — the declarative half of the card
+  // knowledge, loaded once from `catalog/*.yaml` and handed to each
+  // adapter as its family table; a missing directory degrades to live
+  // discovery alone.
+  const sheets = await loadCatalogDir(join(dir, "catalog"), hub.channel("model.catalog"))
+  const sheetOf = (named: string) => {
+    const sheet = sheets.get(named)
+    return sheet === undefined ? {} : { sheet }
+  }
+  const openrouterKey = process.env["OPENROUTER_API_KEY"]
+  const openaiKey = process.env["OPENAI_API_KEY"]
   const geminiKey = process.env["GEMINI_API_KEY"]
-  const gemini = geminiKey === undefined || geminiKey === "" ? undefined : new GeminiLive({ apiKey: geminiKey, log: hub.channel("model.gemini") })
-  const registry: Model =
-    gemini === undefined
-      ? chat
-      : {
-          generate: (config, context, signal) => (config.model.provider === "gemini" ? gemini : chat).generate(config, context, signal),
-          modalities: async (ref) => (ref.provider === "gemini" ? gemini.modalities(ref) : ((await chat.modalities?.(ref)) ?? [])),
-          contextWindow: async (ref) => (ref.provider === "gemini" ? undefined : chat.contextWindow?.(ref)),
-          live: (config, context, signal) => gemini.live(config, context, signal),
-          liveCapable: async (ref) => (ref.provider === "gemini" ? gemini.liveCapable(ref) : false),
+  const adapters = new Map<string, Model>()
+  if (openrouterKey !== undefined) {
+    adapters.set("openrouter", new OpenRouterChat({ apiKey: openrouterKey, ...(baseURL === undefined ? {} : { baseURL }), ...sheetOf("openrouter"), log: hub.channel("model.openrouter") }))
+  }
+  if (openaiKey !== undefined) {
+    adapters.set("openai", new OpenAiChat({ apiKey: openaiKey, ...(baseURL === undefined ? {} : { baseURL }), ...sheetOf("openai"), log: hub.channel("model.openai") }))
+  }
+  if (geminiKey !== undefined && geminiKey !== "") {
+    adapters.set("gemini", new GeminiLive({ apiKey: geminiKey, ...sheetOf("gemini"), log: hub.channel("model.gemini") }))
+  }
+  const adapterOf = (named: string): Model => {
+    const held = adapters.get(named)
+    if (held === undefined) {
+      throw fault(MODEL_REJECTED, { provider: named, expected: `a mounted provider: ${[...adapters.keys()].join(", ")}` })
+    }
+    return held
+  }
+  const anyLive = [...adapters.values()].some((held) => held.live !== undefined)
+  const registryLog = hub.channel("model.registry")
+  const registry: Model = {
+    generate: (config, context, signal) => adapterOf(config.model.provider).generate(config, context, signal),
+    card: (ref) => adapters.get(ref.provider)?.card?.(ref) ?? Promise.resolve(undefined),
+    // One adapter's failed catalog never empties the union — the loss
+    // is logged, never silent, and the rest of the picker stands.
+    list: async () =>
+      (
+        await Promise.all(
+          [...adapters].map(([named, held]) =>
+            Promise.resolve(held.list?.() ?? []).catch((cause: unknown) => {
+              registryLog.warn("a provider catalog failed — its models are absent from the picker", { provider: named, cause: String(cause) })
+              return []
+            }),
+          ),
+        )
+      ).flat(),
+    ...(anyLive
+      ? {
+          live: (config, context, signal) => {
+            const held = adapterOf(config.model.provider)
+            if (held.live === undefined) throw fault(MODEL_REJECTED, { provider: config.model.provider, expected: "a provider with a live dialect (§10.21)" })
+            return held.live(config, context, signal)
+          },
         }
+      : {}),
+  }
   // THE CARRIER (adapters/model/carrier.ts): the resource-delivery
   // layer over every adapter — walls, transport retries, the
   // in-stream retry statements. The machine above the port never sees
@@ -293,13 +343,13 @@ export const run = async (): Promise<void> => {
     blobs,
     model: models,
     config: { model: { provider, model } },
-    providers: [provider, ...(gemini === undefined ? [] : ["gemini"])], // §10.18: model/config selects among the admitted providers' models
+    providers: [...adapters.keys()], // §10.18: model/config selects among the mounted providers' models — the fence IS the table's keys
     pump: livePump,
     // docs/LIVE.md: the admitted streaming model, stated in every
     // brief so the dial gesture is derivable, never guessed. The
     // default is the dialect's proven family; BERRY_LIVE_MODEL
     // overrides.
-    ...(gemini === undefined
+    ...(!adapters.has("gemini")
       ? {}
       : {
           liveModel: {

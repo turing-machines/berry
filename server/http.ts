@@ -31,7 +31,7 @@ import { handleAttach, handleAttachUpgrade } from "./display/attach-door.ts"
 import { handleStreamUpgrade } from "./display/stream-door.ts"
 import { acceptWebSocket } from "./ws.ts"
 import { NOTICE_BEAT_MS, textualMediaType } from "./wire.ts"
-import type { Activity, BlockView, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer } from "./wire.ts"
+import type { Activity, BlockView, ClosureAnswer, ClosureMeasure, GraphBlockView, GraphPage, HeadEntry, HeadsPage, ModelCardView, ModelSelectAnswer, ModelsPage, Notice, ProcessesPage, RecordPage, SendAnswer, StandingPage, StandingRole, StorePage, UploadAnswer } from "./wire.ts"
 
 /**
  * The HTTP surface — transport only (§11.14): parse bytes and JSON, call
@@ -380,6 +380,43 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     try {
       const born = await deps.machine.ingressRun(named.head, body)
       return json(res, 202, { head: born.head as string })
+    } catch (error) {
+      if (!isFault(error)) throw error
+      return json(res, 400, { fault: error.fault as unknown as JsonValue })
+    }
+  }
+
+  // §10.22: the machine's model catalog — the union the mounted
+  // adapters curate; the picker's one source.
+  if (route === "GET /models") {
+    const models = await deps.machine.models()
+    // §23.3: the assignment below is UNCAST on purpose — typing the
+    // port's ModelCard against the wire's ModelCardView is what ties
+    // the two shapes; a drifted field fails tsc here, never at a
+    // client.
+    const page: ModelsPage = {
+      models: models.map((entry) => {
+        const card: ModelCardView | undefined = entry.card
+        return { provider: entry.ref.provider, model: entry.ref.model, ...(card === undefined ? {} : { card }) }
+      }),
+    }
+    return json(res, 200, page as unknown as JsonValue)
+  }
+
+  // §7.2/§10.22: the client's model selection on a standing head —
+  // the one store mechanism and fence, the door's provenance, no
+  // model pass; `config: null` clears back to the default.
+  if (route === "POST /model") {
+    const body = await readBody(req)
+    if (!isJsonObject(body) || typeof body["head"] !== "string") {
+      return json(res, 400, { fault: { code: "model_select_invalid", detail: { expected: "{ head, config: { model: { provider, model }, params? } | null }" } } })
+    }
+    const named = readHeadName(body["head"])
+    if ("fault" in named) return json(res, 400, { fault: named.fault })
+    try {
+      const selected = await deps.machine.ingressModel(named.head, body["config"] ?? null)
+      const answer: ModelSelectAnswer = { head: selected.head as string, model: selected.model }
+      return json(res, 202, answer as unknown as JsonValue)
     } catch (error) {
       if (!isFault(error)) throw error
       return json(res, 400, { fault: error.fault as unknown as JsonValue })
@@ -1023,9 +1060,21 @@ const handle = async (deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
 
   if (route === "GET /heads") {
     const at = await deps.records.snapshot()
-    const heads: HeadEntry[] = at
-      .headsInNameOrder()
-      .map((head) => ({ name: head.name, tip: head.tip, epoch: head.epoch, status: head.status, queued: head.inputQueue.length }))
+    // §10.22: each head's resolved chat model rides its row — the one
+    // resolution the pass composes, over the SAME snapshot as the
+    // rows, so one door serves one revision.
+    const models = await deps.machine.headModels(at)
+    const heads: HeadEntry[] = at.headsInNameOrder().map((head) => {
+      const model = models.get(head.name)
+      return {
+        name: head.name,
+        tip: head.tip,
+        epoch: head.epoch,
+        status: head.status,
+        queued: head.inputQueue.length,
+        ...(model === undefined ? {} : { model }),
+      }
+    })
     // §5.13: the record line rides the one index door — the identity a
     // surface scopes its glass-local memory to. docs/LIVE.md: the
     // admitted streaming model rides beside it — the same fact the

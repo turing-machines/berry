@@ -7,7 +7,7 @@ import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendAwaitsReply, 
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { decodeMessage } from "../core/message.ts"
-import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson } from "../core/store.ts"
+import { classifyKey, foldStoreView, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson, type StoreEntry } from "../core/store.ts"
 import { effectiveBudget, foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { ModelConfig, WindowMessage } from "../ports/model.ts"
 import { redactJson } from "../ports/log.ts"
@@ -114,26 +114,25 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
 
   // §16.1: the one standing fold, shared with admission.
   const reader = (id: BlockId) => view.block(id)
-  // §9.1/§10.5: the config resolves before projection, and the
-  // adapter states the selected model's input modalities — its own
-  // zoo knowledge; the §10.3 media decision (machine/media.ts, a part
-  // beside the composer per §16.2) consults that answer.
+  // §9.1/§10.22: the config resolves before projection, and the ONE
+  // card answers every per-model fact of this pass — modalities for
+  // the §10.3 media decision (machine/media.ts), the context length
+  // for the §9.5 wall. An absent card degrades whole: text-only, no
+  // window declaration.
   const config = resolveConfig(parts, standingStore, reader)
-  const modalities = parts.model.modalities === undefined ? undefined : await parts.model.modalities(config.model)
+  const card = await parts.model.card?.(config.model)
+  const modalities = card?.modalities
 
   // §9.4: the window/after boundary with its establishing pair — the
   // one shared derivation from the head's own store.
   const boundary = windowBoundaryOf(standingStore)
 
-  // §9.5: the wall follows the resolved model — the adapter declares
-  // the selected model's context length (the same zoo-knowledge law
-  // as modalities above), composition converts by its own measure,
-  // and the lesser ceiling cuts. Switching model/config switches the
-  // wall with it; a silent adapter leaves the fallback standing.
-  const declaredContext =
-    parts.budget?.perToken === undefined || parts.model.contextWindow === undefined
-      ? undefined
-      : await parts.model.contextWindow(config.model)
+  // §9.5: the wall follows the resolved model — the card declares the
+  // selected model's context length, composition converts by its own
+  // measure, and the lesser ceiling cuts. Switching model/config
+  // switches the wall with it; a cardless model leaves the fallback
+  // standing.
+  const declaredContext = parts.budget?.perToken === undefined ? undefined : card?.contextWindow
   // §9.5/§10.5: the measure prices the PROJECTION the wire will carry,
   // never the stored payload — a stored result holds compact part PINS
   // while projection expands each pin to its full inline text: a live
@@ -376,10 +375,16 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
 
 /** §9.1/§10.18: `model/config` names one config block read by the
  * same reader the write door refused with (§8.2); it selects only a
- * composition-admitted model and can mint nothing. */
-const resolveConfig = (parts: StepParts, store: ReturnType<typeof foldStoreView>, reader: (id: BlockId) => Block | undefined): ModelConfig => {
-  const entry = store.get(MODEL_CONFIG_KEY)
+ * composition-admitted model and can mint nothing. Exported as the
+ * ONE resolution — Machine's doors serve the same fact the pass
+ * composes, so no second derivation can disagree: the composer hands
+ * its full fold's entry, an index door hands the single-key fold's
+ * (core keeps the two folds from drifting, §8.4). */
+export const modelConfigOf = (fallback: ModelConfig, entry: StoreEntry | undefined, reader: (id: BlockId) => Block | undefined): ModelConfig => {
   const block = entry === undefined ? undefined : reader(entry.block)
   const read = block === undefined ? undefined : readModelConfigValue(readStoredJson(block))
-  return read ?? parts.config
+  return read ?? fallback
 }
+
+const resolveConfig = (parts: StepParts, store: ReturnType<typeof foldStoreView>, reader: (id: BlockId) => Block | undefined): ModelConfig =>
+  modelConfigOf(parts.config, store.get(MODEL_CONFIG_KEY), reader)

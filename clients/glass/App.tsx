@@ -31,6 +31,7 @@ import {
   type Pane,
   type SurfaceName,
 } from "./src/panes"
+import { ModelBar } from "./src/model-bar"
 import { Splitter } from "./src/splitter-view"
 import { settleWidth } from "./src/splitter"
 import { CODE_THEME_CSS, DOC_CSS } from "./src/markdown"
@@ -582,6 +583,11 @@ export default function App() {
           </View>
         </View>
       </KeyboardAvoidingView>
+      {/* §10.22 THE MODEL BAR: the shell's floor states the center
+          head's resolved model — the machine's fact — and opens the
+          machine's catalog to pick from; the pick applies to the very
+          next pass. */}
+      <ModelBar api={api} head={ui.center} heads={index.heads} onChanged={index.refresh} />
     </SafeAreaView>
   )
 }

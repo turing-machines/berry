@@ -21,12 +21,14 @@ import type { LiveProcess, LiveView } from "./process-manager.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Step } from "./step.ts"
 import type { StepParts } from "./step.ts"
-import { composePass } from "./compose.ts"
+import { composePass, modelConfigOf } from "./compose.ts"
+import { foldStoreEntry, MODEL_CONFIG_KEY } from "../core/store.ts"
+import type { ModelEntry } from "../ports/model.ts"
 import { Carries } from "./carries.ts"
 import { Observation } from "./observation.ts"
 import { commitWithFenceRetry } from "./fence.ts"
-import type { BlobIngress, CloseIngress, ClosureIngress, ClosureOrigin, IngressDeps, RunIngress, SendIngress } from "./ingress.ts"
-import { ingressBlob, ingressClose, ingressClosure, ingressRun, ingressSend, ingressTranscript } from "./ingress.ts"
+import type { BlobIngress, CloseIngress, ClosureIngress, ClosureOrigin, IngressDeps, ModelIngress, RunIngress, SendIngress } from "./ingress.ts"
+import { ingressBlob, ingressClose, ingressClosure, ingressModel, ingressRun, ingressSend, ingressTranscript } from "./ingress.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
 import type { RecoveryParts } from "./recovery.ts"
 import { INTERRUPT_CAUSE, recoverHead, SEVERED_CAUSE } from "./recovery.ts"
@@ -552,7 +554,7 @@ export class Machine {
         ...this.ingressDeps(),
         ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
         wake: (head) => this.wake(head),
-        liveCapable: async (model) => (await this.parts.model.liveCapable?.(model)) === true,
+        liveCapable: async (model) => (await this.parts.model.card?.(model))?.live === true,
       },
       spawner,
       body,
@@ -589,6 +591,49 @@ export class Machine {
    * dial can select it; undefined when none is admitted. */
   liveModel(): Readonly<{ provider: string; model: string; language?: string }> | undefined {
     return this.parts.liveModel
+  }
+
+  /** §10.22: the machine's model catalog — the union the mounted
+   * adapters curate (each with its card where known), served for
+   * pickers; empty when no adapter offers one. */
+  models(): Promise<readonly ModelEntry[]> {
+    return this.parts.model.list?.() ?? Promise.resolve([])
+  }
+
+  /** §10.22: each head's RESOLVED chat model — the one resolution the
+   * composer performs (compose.ts), served whole so a client shows
+   * the standing selection; no second derivation. The caller's own
+   * snapshot rides in so an index door reads ONE revision, never two
+   * racing ones. */
+  async headModels(at?: RecordSnapshot): Promise<ReadonlyMap<string, Readonly<{ provider: string; model: string }>>> {
+    const snapshot = at ?? (await this.parts.records.snapshot())
+    const reader = (id: BlockId) => snapshot.block(id)
+    const out = new Map<string, Readonly<{ provider: string; model: string }>>()
+    for (const state of snapshot.headsInNameOrder()) {
+      try {
+        // The single-key fold — one early-exit walk per head, not the
+        // composer's full fold; core keeps the two from drifting (§8.4).
+        out.set(state.name, modelConfigOf(this.parts.config, foldStoreEntry(reader, state.tip, MODEL_CONFIG_KEY), reader).model)
+      } catch {
+        // a torn chain names no model for that head; the row stands
+      }
+    }
+    return out
+  }
+
+  /** §7.2/§10.22: the client's model selection on a STANDING head —
+   * the same one store mechanism and fence, the door's provenance.
+   * The chain moved OUTSIDE a settlement, so the queue notice tells
+   * every subscribed glass to re-read (§10.6) — the picker on a
+   * second glass never shows a dead selection. */
+  async ingressModel(head: HeadName, config: JsonValue): Promise<ModelIngress> {
+    const selected = await ingressModel(
+      { records: this.ingressRecords, ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }) },
+      head,
+      config,
+    )
+    this.observation.queueChanged(head)
+    return selected
   }
 
   /** §6.7's one close mechanism from a door — deterministic, no pass;

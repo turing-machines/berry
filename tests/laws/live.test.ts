@@ -124,7 +124,7 @@ const rig = async (chatPasses: ModelEvent[][], turnScripts: ModelEvent[][]) => {
   liveModel.turnScripts = turnScripts
   const model: Model = {
     generate: () => chat.generate(),
-    liveCapable: async (ref) => ref.provider === "live",
+    card: async (ref) => (ref.provider === "live" ? { live: true } : undefined),
     live: (config, context, signal) => liveModel.live(config, context, signal),
   }
   let machine!: Machine

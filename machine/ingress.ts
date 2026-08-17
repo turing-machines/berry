@@ -9,7 +9,7 @@ import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { adapterProvenance, BLOB_TYPE, Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import type { SignatureValue } from "../core/sign.ts"
 import type { StoreView } from "../core/store.ts"
-import { classifyKey, foldStoreView, readSettledStore } from "../core/store.ts"
+import { classifyKey, foldStoreView, readSettledStore, SYS_STORE } from "../core/store.ts"
 import type { HeadName, StoreKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName, storeKeyFrom } from "../core/names.ts"
 import { checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
@@ -659,6 +659,77 @@ export const ingressRun = async (deps: RunIngressDeps, spawner: HeadName, body: 
     }
     if (!waiting) deps.wake(name)
     return { head: name }
+  }
+}
+
+/** §7.2/§10.22: EXTERNAL MODEL SELECTION — the client's deterministic
+ * write of `model/config` on a STANDING head. The same ONE store
+ * mechanism the model's own gesture rides: a sys_store call/result
+ * pair on the chain (§8.3, read back by the one fold), the same
+ * config reader and provider fence (§10.18) — only the author differs
+ * (the door's provenance, no model pass). The head's next pass
+ * resolves the new selection by construction; `null` clears back to
+ * the composition default. */
+export type ModelIngress = Readonly<{ head: HeadName; model: Readonly<{ provider: string; model: string }> | null }>
+
+export type ModelIngressDeps = Readonly<{
+  records: RecordStore
+  /** §10.18: the composition-admitted provider names — the one fence. */
+  providers?: readonly string[]
+}>
+
+export const ingressModel = async (deps: ModelIngressDeps, head: HeadName, config: JsonValue): Promise<ModelIngress> => {
+  const clearing = config === null || config === ""
+  const read = clearing ? undefined : readModelConfigValue(config)
+  if (!clearing) {
+    if (read === undefined) {
+      throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object } — or null to clear back to the default" })
+    }
+    checkProvider(read, deps.providers)
+  }
+  for (;;) {
+    const at = await deps.records.snapshot()
+    const state = at.head(head)
+    if (state === undefined) throw fault("head_unknown", { head })
+    if (state.status !== "open") throw fault("head_closed", { head })
+    const blocks: Block[] = []
+    let value: JsonValue = ""
+    let targets: Readonly<{ [field: string]: BlockId }> = {}
+    let record: JsonValue = { key: "model/config", block: null }
+    if (!clearing) {
+      // The same content shape admission's own write mints (§8.1): the
+      // config object as one json part — readStoredJson reads it back.
+      const minted = Block.create({
+        type: MESSAGE_TYPE,
+        payload: { role: "assistant", parts: [{ kind: "json", value: config }] },
+        provenance: viaHttp(),
+        parents: [],
+      })
+      blocks.push(minted)
+      value = minted.id
+      targets = { block: minted.id }
+      record = { key: "model/config", block: minted.id }
+    }
+    const call = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_call", tool: SYS_STORE, input: { key: "model/config", value }, targets },
+      provenance: viaHttp(),
+      parents: [state.tip, ...Object.values(targets)],
+    })
+    const settled = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "tool_result", call: call.id, status: "ok", store: record },
+      provenance: viaHttp(),
+      parents: [call.id, ...Object.values(targets)],
+    })
+    blocks.push(call, settled)
+    try {
+      await deps.records.commit({ blocks, headChanges: [new Head(state).advance(settled.id, 0)] })
+    } catch (error) {
+      if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) continue // a racing pass moved the tip; the selection lands after it
+      throw error
+    }
+    return { head, model: read?.model ?? null }
   }
 }
 

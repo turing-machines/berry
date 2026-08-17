@@ -141,11 +141,17 @@ export const useBerry = (serverUrl: string, head = "main") => {
             // replaces, never merges, so no sign of life can go stale.
             setActivity((current) => ({ ...event.state, text: current.text }))
             return
-          case "fault":
+          case "fault": {
             activityRevision += 1
             setTransient("")
-            setNotice(`${event.fault.code}`)
+            // The cause rides the banner: a bare code once left the
+            // operator guessing which failure class was live while the
+            // fault's own detail named it.
+            const held = event.fault.detail
+            const message = typeof held === "object" && held !== null && typeof (held as { message?: unknown }).message === "string" ? (held as { message: string }).message : undefined
+            setNotice(message === undefined ? `${event.fault.code}` : `${event.fault.code} — ${message.slice(0, 160)}`)
             return
+          }
         }
       },
     })

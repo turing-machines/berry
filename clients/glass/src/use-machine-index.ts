@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { BerryApi, type HeadEntry, type StoreEntryView } from "../../packages/protocol/api"
 import { subscribeNotices } from "./notices"
@@ -39,6 +39,10 @@ export type MachineIndex = Readonly<{
   /** §5.13: the record line /heads names — the identity the shell
    * scopes its glass-local memory to; undefined until the door answers. */
   line: string | undefined
+  /** One deliberate re-read of the index doors — for a gesture whose
+   * effect the notice wire does not announce (a model selection); the
+   * machine stays the SSOT, this only asks it again NOW. */
+  refresh: () => void
 }>
 
 export const useMachineIndex = (serverUrl: string): MachineIndex => {
@@ -52,6 +56,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
   const [busyHeads, setBusyHeads] = useState<ReadonlySet<string>>(new Set())
   const [line, setLine] = useState<string>()
   const [liveModel, setLiveModel] = useState<Readonly<{ provider: string; model: string; language?: string }>>()
+  const requestRefresh = useRef<() => void>(() => {})
 
   useEffect(() => {
     let active = true
@@ -124,6 +129,7 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
       else dirtyHeads.add(head)
       void pump()
     }
+    requestRefresh.current = () => refresh()
     refresh()
     let connected = false
     let missedNotices = false
@@ -159,9 +165,11 @@ export const useMachineIndex = (serverUrl: string): MachineIndex => {
     })
     return () => {
       active = false
+      requestRefresh.current = () => {}
       unsubscribe()
     }
   }, [api, serverUrl])
 
-  return { heads, surfaces, views, streams, liveModel, liveProcesses, stores, busyHeads, line }
+  const refresh = useCallback(() => requestRefresh.current(), [])
+  return { heads, surfaces, views, streams, liveModel, liveProcesses, stores, busyHeads, line, refresh }
 }

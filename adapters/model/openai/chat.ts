@@ -1,7 +1,8 @@
 import OpenAI from "openai"
-import type { Model, ModelConfig, ModelContext, ModelEvent } from "../../../ports/model.ts"
+import type { Model, ModelCard, ModelConfig, ModelContext, ModelEntry, ModelEvent } from "../../../ports/model.ts"
 import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
+import type { ProviderSheet } from "../catalog.ts"
 import { DeltaFold, runChat } from "../openai-wire.ts"
 
 /**
@@ -9,59 +10,42 @@ import { DeltaFold, runChat } from "../openai-wire.ts"
  * module hides only transport — authentication and the streaming
  * request. One first-party provider needs no absorbers, and none may
  * accumulate here: a model-zoo quirk belongs to the adapter whose zoo
- * produced it (§17.1), never to this one.
+ * produced it (§17.1), never to this one. The zoo's FACTS are not
+ * code either: the catalog sheet (§10.22, catalog/openai.yaml)
+ * answers every card and curates the picker — no provider without a
+ * live catalog holds a hand table in source.
  */
 export type OpenAiConfig = Readonly<{
   apiKey: string
   /** Transport override; absent, api.openai.com speaks. */
   baseURL?: string
+  /** §10.22: the provider's catalog sheet — the declarative card
+   * knowledge; absent, every model degrades whole (cardless). */
+  sheet?: ProviderSheet
   /** §18.3: the `model.openai` channel; unwired says nothing. */
   log?: Log
 }>
 
-/** §10.5: the adapter's own knowledge of its zoo — what each model
- * family reads as input, already narrowed to what the chat dialect can
- * carry (image, audio, PDF). First match wins, so the audio families
- * stand before the vision ones; an unknown model is text-only, a
- * visible degradation the compact descriptor states. */
-const ZOO: readonly (readonly [RegExp, readonly string[]])[] = [
-  [/-audio/, ["audio/*"]],
-  [/^(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|chatgpt-4o|o1(-|$)|o3(-|$)|o4(-|$))/, ["image/*", "application/pdf"]],
-]
-
-/** §9.5: the zoo's context lengths in tokens — the provider's own
- * stated totals per family; an unmatched model declares nothing and
- * the composition ceiling stands alone. */
-const CONTEXT_ZOO: readonly (readonly [RegExp, number])[] = [
-  [/^gpt-4\.1/, 1_047_576],
-  [/^gpt-5/, 400_000],
-  [/^(o1(-|$)|o3(-|$)|o4(-|$))/, 200_000],
-  [/^(gpt-4o|chatgpt-4o|gpt-4-turbo)/, 128_000],
-]
-
 export class OpenAiChat implements Model {
   private readonly client: OpenAI
+  private readonly sheet: ProviderSheet | undefined
   private readonly log: Log
 
   constructor(config: OpenAiConfig) {
     this.client = new OpenAI(config.baseURL === undefined ? { apiKey: config.apiKey } : { apiKey: config.apiKey, baseURL: config.baseURL })
+    this.sheet = config.sheet
     this.log = config.log ?? SILENT
   }
 
-  async modalities(ref: Readonly<{ provider: string; model: string }>): Promise<readonly string[]> {
-    const id = ref.model.toLowerCase()
-    for (const [family, modalities] of ZOO) {
-      if (family.test(id)) return modalities
-    }
-    return []
+  async card(ref: Readonly<{ provider: string; model: string }>): Promise<ModelCard | undefined> {
+    return this.sheet?.card(ref.model)
   }
 
-  async contextWindow(ref: Readonly<{ provider: string; model: string }>): Promise<number | undefined> {
-    const id = ref.model.toLowerCase()
-    for (const [family, tokens] of CONTEXT_ZOO) {
-      if (family.test(id)) return tokens
-    }
-    return undefined
+  async list(): Promise<readonly ModelEntry[]> {
+    return (this.sheet?.curated ?? []).map((model) => {
+      const card = this.sheet?.card(model)
+      return { ref: { provider: "openai", model }, ...(card === undefined ? {} : { card }) }
+    })
   }
 
   generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent> {

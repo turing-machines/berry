@@ -1,5 +1,6 @@
 import type { Fault } from "../../core/fault.ts"
 import { fault, isFault } from "../../core/fault.ts"
+import { isJsonObject } from "../../core/json.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../../core/head.ts"
 import type { LiveWire, Model, ModelConfig, ModelContext, ModelEvent } from "../../ports/model.ts"
 import { MODEL_MEDIA_UNSUPPORTED, MODEL_REJECTED, NO_CARRIER } from "../../ports/model.ts"
@@ -41,10 +42,15 @@ import { SILENT } from "../../ports/log.ts"
  */
 export type CarrierWalls = Readonly<{ silenceMs: number; progressMs: number; midSilenceMs?: number }>
 
-/** The default mid-stream silence wall: a flowing stream that stops
- * flowing this long answers nothing after (silence BEFORE the first
- * event is the provider's queue and earns the full wall). */
-export const MID_STREAM_SILENCE_MS = 20_000
+/** The default mid-stream silence wall. Reasoning models lawfully
+ * pause for tens of seconds between deltas (interleaved thinking): a
+ * 20s wall once killed a live minimax mid-thought, and every redo
+ * burned a fresh generation into the same wall — the stalls were this
+ * machine's own. The selected model's card raises this floor per
+ * model (§10.22 `reasoning.stallFloorMs` — the carrier reads a number
+ * that follows the ref, staying vendor-blind); 120s is the default
+ * for a cardless model. */
+export const MID_STREAM_SILENCE_MS = 120_000
 
 const MODEL_TIMEOUT = "model_timeout"
 const MODEL_NO_PROGRESS = "model_no_progress"
@@ -171,6 +177,22 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", done, { once: true })
   })
 
+/** §10.22: the walls for THIS delivery — the selected model's card
+ * may raise the mid-stream silence floor (a reasoning model lawfully
+ * pauses longer than the universal wall); ANY failed card answer,
+ * thrown or rejected, degrades to the universal walls — never to a
+ * failed pass. */
+const effectiveWalls = async (inner: Model, config: ModelConfig, walls: CarrierWalls): Promise<CarrierWalls> => {
+  let floor: number | undefined
+  try {
+    floor = (await inner.card?.(config.model))?.reasoning?.stallFloorMs
+  } catch {
+    floor = undefined
+  }
+  if (floor === undefined) return walls
+  return { ...walls, midSilenceMs: Math.max(walls.midSilenceMs ?? MID_STREAM_SILENCE_MS, floor) }
+}
+
 /** One attempt after another until the stream succeeds — the
  * generator the machine consumes in place of the raw adapter stream. */
 async function* deliver(
@@ -181,6 +203,7 @@ async function* deliver(
   opts: CarrierOpts,
 ): AsyncIterable<ModelEvent> {
   const log = opts.log ?? SILENT
+  const walls = await effectiveWalls(inner, config, opts.walls)
   for (let attempt = 1; ; attempt += 1) {
     if (signal.aborted) return
     // Each attempt gets its own abort seam chained to the pass's: the
@@ -192,7 +215,7 @@ async function* deliver(
     let flowed = false
     try {
       const stream = inner.generate(config, context, attemptAbort.signal)
-      for await (const event of wallEvents(stream, opts.walls, () => attemptAbort.abort())) {
+      for await (const event of wallEvents(stream, walls, () => attemptAbort.abort())) {
         flowed = true
         yield event
       }
@@ -208,8 +231,15 @@ async function* deliver(
         // A stream that failed after its first event is never
         // restarted or spliced here — one pass, one generation. The
         // machine re-runs the PASS, exactly as it re-runs a lost
-        // fence.
-        throw fault(NO_CARRIER, { after: failure.code, detail: failure.detail ?? null })
+        // fence. The detail NAMES the killer: the mend depends on the
+        // cause, and a bare code on a status pill once left the
+        // operator guessing which of three failure classes was live.
+        const silence = isFault(error) && isJsonObject(error.fault.detail) && typeof error.fault.detail["silenceMs"] === "number" ? error.fault.detail["silenceMs"] : undefined
+        const message =
+          failure.code === "model_timeout"
+            ? `the provider went silent mid-generation${silence === undefined ? "" : ` (${silence}ms without an event)`} — the selected model/provider is stalling; the pass re-runs`
+            : `the connection failed mid-generation (${failure.code}) — the pass re-runs`
+        throw fault(NO_CARRIER, { after: failure.code, ...(silence === undefined ? {} : { silenceMs: silence }), message })
       }
       const delayMs = retryDelayMs(attempt, error, opts.random ?? Math.random)
       log.warn("carrier retry", { attempt, delayMs, code: failure.code })
@@ -246,15 +276,17 @@ const walledWire = (wire: LiveWire, opts: CarrierOpts): LiveWire => ({
 })
 
 /** One wrap at composition covers every adapter behind the registry,
- * live turns included. */
+ * live turns included. The card and the catalog cross untouched —
+ * facts are the adapters'; this layer only reads one number of one
+ * card (the stall floor) and names no vendor. */
 export const carrier = (inner: Model, opts: CarrierOpts): Model => ({
   generate: (config, context, signal) => deliver(inner, config, context, signal, opts),
   ...(inner.live === undefined
     ? {}
     : {
-        live: async (config: ModelConfig, context: ModelContext, signal: AbortSignal) => walledWire(await inner.live!(config, context, signal), opts),
+        live: async (config: ModelConfig, context: ModelContext, signal: AbortSignal) =>
+          walledWire(await inner.live!(config, context, signal), { ...opts, walls: await effectiveWalls(inner, config, opts.walls) }),
       }),
-  ...(inner.liveCapable === undefined ? {} : { liveCapable: (ref: Parameters<NonNullable<Model["liveCapable"]>>[0]) => inner.liveCapable!(ref) }),
-  ...(inner.modalities === undefined ? {} : { modalities: (ref: Parameters<NonNullable<Model["modalities"]>>[0]) => inner.modalities!(ref) }),
-  ...(inner.contextWindow === undefined ? {} : { contextWindow: (ref: Parameters<NonNullable<Model["contextWindow"]>>[0]) => inner.contextWindow!(ref) }),
+  ...(inner.card === undefined ? {} : { card: (ref: Parameters<NonNullable<Model["card"]>>[0]) => inner.card!(ref) }),
+  ...(inner.list === undefined ? {} : { list: () => inner.list!() }),
 })

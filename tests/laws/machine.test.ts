@@ -3,12 +3,12 @@ import assert from "node:assert/strict"
 import { setTimeout as sleepMs } from "node:timers/promises"
 import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
-import { fault } from "../../core/fault.ts"
+import { fault, isFault } from "../../core/fault.ts"
 import { BLOB_TYPE, Block, MESSAGE_TYPE, PROCESS_TYPE, machineProvenance, sendSenderOf } from "../../core/block.ts"
 import type { BlockId } from "../../core/codec.ts"
 import { headNameFrom, processIdFor } from "../../core/names.ts"
 import { decodeMessage } from "../../core/message.ts"
-import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
+import type { Model, ModelCard, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { bytesToBase64 } from "../../machine/media.ts"
 import type { RecordCommit } from "../../core/store-model.ts"
 import type { WindowBudget } from "../../core/window.ts"
@@ -37,19 +37,21 @@ class ScriptedModel implements Model {
   private readonly passes: Pass[]
   private readonly zoo: readonly string[]
   readonly contexts: unknown[] = []
+  readonly configs: ModelConfig[] = []
 
   constructor(passes: Pass[], zoo: readonly string[] = []) {
     this.passes = passes
     this.zoo = zoo
   }
 
-  /** §10.5: the adapter's own zoo knowledge — the rig's scripted model
-   * reads whatever the witness declares; default is text-only. */
-  modalities(): Promise<readonly string[]> {
-    return Promise.resolve(this.zoo)
+  /** §10.22: the rig's card — the scripted model reads whatever the
+   * witness declares; no declaration, no card (the whole degrade). */
+  card(): Promise<ModelCard | undefined> {
+    return Promise.resolve(this.zoo.length === 0 ? undefined : { modalities: this.zoo })
   }
 
-  generate(_config: ModelConfig, context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
+  generate(config: ModelConfig, context: unknown, signal: AbortSignal): AsyncIterable<ModelEvent> {
+    this.configs.push(config)
     this.contexts.push(context)
     // Exhaustion is TERMINAL (a lawful empty pass), never a zero-event
     // stream: the carrier retries zero-event streams unboundedly, and
@@ -100,6 +102,8 @@ type RigOpts = Readonly<{
   worker?: boolean
   /** §10.5: what the scripted model reads as input. */
   modalities?: readonly string[]
+  /** §10.18: the admitted provider fence behind the config reader. */
+  providers?: readonly string[]
   /** §9.5/§10.5: the window budget behind the pool witnesses. */
   budget?: WindowBudget
   /** §10.20: the composition meter behind the scheduler's gate. */
@@ -147,6 +151,7 @@ const rig = async (passes: Pass[], walls?: Walls, opts?: RigOpts) => {
     },
     ...(opts?.budget === undefined ? {} : { budget: opts.budget }),
     ...(opts?.meter === undefined ? {} : { meter: opts.meter }),
+    ...(opts?.providers === undefined ? {} : { providers: opts.providers }),
   })
   const state = async () => {
     const s = (await records.snapshot()).head(main)
@@ -1044,4 +1049,30 @@ test("§10.6 the event model is TOTAL over the queue: send, a landed teaching an
   assert.ok(queueNotices.length >= 4, `the teaching's enqueue notified too (saw ${queueNotices.length})`)
   assert.ok(queueNotices.every((head) => head === "main"))
   void model
+})
+
+test("§10.22 THE CLIENT SELECTS THE MODEL: the door writes model/config through the ONE store mechanism — the next pass rides the selection, the fence refuses an unmounted provider, and clear returns the default", async () => {
+  const { machine, model, sendUser } = await rig(
+    [{ events: [text("one"), end] }, { events: [text("two"), end] }, { events: [text("three"), end] }],
+    undefined,
+    { providers: ["fake"] },
+  )
+  // The fence is the SAME reader the model's own sys_store gesture
+  // rides (§10.18) — a second validation path could drift.
+  await assert.rejects(
+    machine.ingressModel(main, { model: { provider: "ghost", model: "g-1" } }),
+    (error: unknown) => isFault(error) && error.fault.code === "model_provider_unadmitted",
+  )
+  const picked = await machine.ingressModel(main, { model: { provider: "fake", model: "fake-2" } })
+  assert.deepEqual(picked.model, { provider: "fake", model: "fake-2" })
+  await sendUser("go")
+  await machine.quiesce()
+  assert.equal(model.configs.at(-1)?.model.model, "fake-2", "the pass composed the client's selection — one resolution, applied at once")
+  const served = await machine.headModels()
+  assert.deepEqual(served.get("main"), { provider: "fake", model: "fake-2" }, "the index door serves the same resolved fact the pass composes")
+  const cleared = await machine.ingressModel(main, null)
+  assert.equal(cleared.model, null)
+  await sendUser("again")
+  await machine.quiesce()
+  assert.equal(model.configs.at(-1)?.model.model, "fake-1", "the clear returns the composition default")
 })

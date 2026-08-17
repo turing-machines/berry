@@ -752,7 +752,10 @@ type ModelEvent =
 interface Model {
   generate(config: ModelConfig, context: ModelContext,
            signal: AbortSignal): AsyncIterable<ModelEvent>
-  modalities?(ref: ModelRef): Promise<readonly string[]>
+  live?(config: ModelConfig, context: ModelContext,
+        signal: AbortSignal): Promise<LiveWire>
+  card?(ref: ModelRef): Promise<ModelCard | undefined>
+  list?(): Promise<readonly ModelEntry[]>
 }
 ```
 
@@ -1119,10 +1122,10 @@ are not one shared execution abstraction.
     unmetered machine.
 21. A streaming model is the same Model cursor, Head and Step as every
     other model; only its modalities and transport differ. The selected
-    `ModelRef` itself declares the capability through `liveCapable`, so
-    changing the trajectory-local `model/config` changes the whole
-    model nature and the stream door follows it — no spawn flag or
-    second registry may restate that fact. A live model's `turn` is the
+    `ModelRef` itself declares the capability through its card's `live`
+    fact (§10.22), so changing the trajectory-local `model/config`
+    changes the whole model nature and the stream door follows it — no
+    spawn flag or second registry may restate that fact. A live model's `turn` is the
     pass verb: it receives the freshly composed tail and yields ordinary
     `ModelEvent`s, which the one Step folds, streams to Observation,
     settles, dispatches and closes under all the same laws. The standing
@@ -1142,6 +1145,43 @@ are not one shared execution abstraction.
     chat heads. There is no live stepper, call entity or audio entity;
     a shell may compose call semantics from a Head plus its stream facts
     without teaching those words to the machine (docs/LIVE.md).
+22. THE CARD: every per-model fact is ONE record answered by ONE
+    optional question — `card(ref)` — following the selected `ModelRef`
+    by construction (the zoo-knowledge law), so switching `model/config`
+    switches every fact with it and no second registry, method or flag
+    may restate one. The card states WHETHER — input/output modalities,
+    context and output windows, `live`, reasoning (dial shape,
+    mandatory, the mid-stream stall floor), temperature support (or a
+    pinned value), parallel calls — never HOW: wire spellings stay in
+    the adapters' declared absorbers (§10.17). Every field is optional
+    and every absence has a named degrade; an absent card degrades
+    whole (text-only, no window declaration, not live, the universal
+    walls) — a missing fact is visible, never guessed, and a guessed
+    value is never cached. The card's knowledge is the adapter's own,
+    but its static half is DATA, never source: capability facts are
+    declarative by nature, so they live in catalog sheets
+    (`catalog/*.yaml`, one per provider — exact entries over family
+    patterns, later files overriding by name) that composition loads
+    and hands each adapter as its family table; adding a model is a
+    line in a sheet, and a vendor import or user patch is a drop-in
+    file beside the others. The LIVE provider catalog outranks any
+    sheet field by field where both exist, because hand lists go
+    stale one vendor at a time; the sheet fills what the live row
+    omits. A malformed sheet degrades charitably and logged — a typo
+    never downs the boot. `list()` is the machine's model catalog: the union of what
+    the mounted adapters curate, cards riding where known — it offers,
+    it never fences (§10.18's provider fence is the only gate). The
+    shape is modality-agnostic: a model is described by what it reads
+    and emits, never by a type name — a future model of any nature is
+    a card with other patterns, not a new interface. The carrier reads
+    exactly one card fact (the stall floor raises its mid-stream wall
+    per model) and stays vendor-blind: a number that follows the ref,
+    never a name. A client selects among the catalog through the ONE
+    store mechanism: the selection door writes `model/config` as the
+    same sys_store pair the model's own gesture lands, under the same
+    reader and fence, with the door's provenance — the head's next
+    pass resolves it by construction, and the index door serves each
+    head's resolved model from that same one resolution.
 
 ### The HTTP door
 
@@ -1195,7 +1235,10 @@ D1. Read doors — §10.6 byte egress and the observation channel:
    policy; `GET /heads` lists HeadStates and names the record
    line (§5.13) — the identity a client scopes its glass-local
    memory to; `GET /activity`
-   answers one Head's register; `GET /processes` answers one Head's
+   answers one Head's register; `GET /models` serves the §10.22
+   catalog — the union the mounted adapters curate, cards riding —
+   and `GET /heads` rides each head's RESOLVED chat model beside its
+   row, the same one resolution the pass composes; `GET /processes` answers one Head's
    live registry — the same §10.9 lookup the PROCESSES region reads,
    because a live page drawing the machine hunted the HOST's process
    table when this door did not exist; `GET /usage` serves the
@@ -1218,8 +1261,10 @@ D1. Read doors — §10.6 byte egress and the observation channel:
    remount check cannot multiply identical reads, while every committed
    change still has one notice-driven read.
 D2. Write doors — all through Machine ingress (§23, §7.2):
-   `POST /send`, `/blob`, `/closure`, `/interrupt`, `/announce`. No
-   store commit and no block minting happens in the server.
+   `POST /send`, `/blob`, `/closure`, `/interrupt`, `/announce`,
+   `/run`, `/close`, `/model` (§10.22: the selection on a standing
+   head through the one store mechanism). No store commit and no
+   block minting happens in the server.
 D3. The machine's own listener binds loopback only. A browser page speaks
    from a loopback origin or one composition granted (`BERRY_ORIGINS`);
    every other origin is refused whole — reads and writes alike.

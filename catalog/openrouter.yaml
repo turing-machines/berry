@@ -1,0 +1,23 @@
+# THE MODEL CATALOG (§10.22) — the OpenRouter sheet. The LIVE
+# /models catalog outranks anything here field by field (hand lists
+# go stale); this sheet only curates the picker and may fill facts
+# the live row does not state. A curated id the live catalog no
+# longer lists is dropped from the picker — staleness dies at the
+# source; an unreachable live catalog serves these refs bare.
+provider: openrouter
+
+# Oldest to newest — roughly ten well-known models across vendors,
+# verified against the live catalog 2026-08-17.
+curated:
+  - openai/gpt-4o
+  - meta-llama/llama-3.3-70b-instruct
+  - deepseek/deepseek-r1
+  - google/gemini-2.5-flash
+  - google/gemini-2.5-pro
+  - anthropic/claude-sonnet-4.5
+  - openai/gpt-5
+  - qwen/qwen3-235b-a22b
+  - moonshotai/kimi-k2
+  - x-ai/grok-4.6
+  - minimax/minimax-m3
+  - anthropic/claude-sonnet-5

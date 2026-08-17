@@ -12,6 +12,13 @@ import { DeltaFold, providerFault, wireMessages, wireRequest } from "../../adapt
 import type { WireChunk } from "../../adapters/model/openai-wire.ts"
 import { OpenAiChat } from "../../adapters/model/openai/chat.ts"
 import { openRouterLead, parseMiniMaxToolText, recoverMiniMaxToolText } from "../../adapters/model/openrouter/chat.ts"
+import { loadCatalogDir } from "../../adapters/model/catalog.ts"
+import { fileURLToPath } from "node:url"
+
+/** §10.22: the witnesses pin the REAL sheets — the shipped
+ * catalog/*.yaml is the knowledge under test, so data and witness
+ * cannot drift apart. */
+const CATALOG_DIR = fileURLToPath(new URL("../../catalog", import.meta.url))
 
 const provenance = { kind: "machine", data: null }
 const wm = (payload: JsonValue, parents: readonly BlockId[] = []): WindowMessage => {
@@ -488,11 +495,31 @@ test("§10.13 the provider-error classifier: a 4xx refusal is model_rejected wit
   }
 })
 
-test("§9.5 the OpenAI zoo declares context lengths per family; an unmatched model declares nothing", async () => {
-  const adapter = new OpenAiChat({ apiKey: "test" })
-  assert.equal(await adapter.contextWindow({ provider: "openai", model: "gpt-5" }), 400_000)
-  assert.equal(await adapter.contextWindow({ provider: "openai", model: "gpt-4.1-mini" }), 1_047_576)
-  assert.equal(await adapter.contextWindow({ provider: "openai", model: "o3-pro" }), 200_000)
-  assert.equal(await adapter.contextWindow({ provider: "openai", model: "gpt-4o" }), 128_000)
-  assert.equal(await adapter.contextWindow({ provider: "openai", model: "some-future-model" }), undefined)
+test("§10.22 the OpenAI sheet answers ONE card per family — window, output cap, sampling and dial in one record; an unmatched model has no card", async () => {
+  const sheet = (await loadCatalogDir(CATALOG_DIR)).get("openai")
+  assert.ok(sheet !== undefined, "the shipped catalog carries an openai sheet")
+  const adapter = new OpenAiChat({ apiKey: "test", sheet })
+  const gpt5 = await adapter.card({ provider: "openai", model: "gpt-5" })
+  assert.equal(gpt5?.contextWindow, 400_000)
+  assert.equal(gpt5?.temperature, false, "the reasoning family rejects temperature — stated as data, refused before any 400")
+  assert.equal(gpt5?.reasoning?.dial?.kind, "effort")
+  assert.ok((gpt5?.reasoning?.stallFloorMs ?? 0) >= 120_000, "a reasoning family raises the carrier's mid-stream floor")
+  assert.equal((await adapter.card({ provider: "openai", model: "gpt-4.1-mini" }))?.contextWindow, 1_047_576)
+  const oSeries = await adapter.card({ provider: "openai", model: "o3-pro" })
+  assert.equal(oSeries?.contextWindow, 200_000)
+  assert.equal(oSeries?.reasoning?.mandatory, true, "o-series reasoning cannot be disabled")
+  assert.equal((await adapter.card({ provider: "openai", model: "gpt-4o" }))?.contextWindow, 128_000)
+  assert.equal(await adapter.card({ provider: "openai", model: "some-future-model" }), undefined)
+})
+
+test("§10.22 the curated catalog answers from the same one sheet — a listed ref and its per-ref card can never disagree", async () => {
+  const sheet = (await loadCatalogDir(CATALOG_DIR)).get("openai")
+  assert.ok(sheet !== undefined)
+  const adapter = new OpenAiChat({ apiKey: "test", sheet })
+  const listed = await adapter.list()
+  assert.ok(listed.length >= 4, "a picker has models to offer")
+  for (const entry of listed) {
+    assert.equal(entry.ref.provider, "openai")
+    assert.deepEqual(entry.card, await adapter.card(entry.ref), "one table answers both roads")
+  }
 })

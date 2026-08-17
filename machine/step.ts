@@ -114,7 +114,7 @@ export type StepParts = Readonly<{
   wake?: (head: HeadName) => void
   /** docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
    * beside the ONE stepper: a head whose resolved model streams (the
-   * model's own `liveCapable` zoo answer) runs its pass through the
+   * model's own card states `live`, §10.22) runs its pass through the
    * standing wire's `turn`; absent, a live model selection faults at
    * the generate refusal instead. */
   pump?: LivePump
@@ -237,7 +237,7 @@ export class Step {
       // exactly like any chat pass — tools, endings, closures, all
       // the one machinery.
       const raw =
-        this.parts.pump !== undefined && (await this.parts.model.liveCapable?.(config.model)) === true
+        this.parts.pump !== undefined && (await this.parts.model.card?.(config.model))?.live === true
           ? (await this.parts.pump.ensure(headName, config, context)).turn(context, modelAbort.signal)
           : this.parts.model.generate(config, context, modelAbort.signal)
       // The carrier (adapters/model/carrier.ts) already walled and

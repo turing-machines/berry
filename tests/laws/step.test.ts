@@ -1364,7 +1364,7 @@ test("§9.5 the wall follows the resolved model: a declared context length tight
         yield end
       })()
     },
-    contextWindow: async () => 20, // the zoo's word: 20 tokens for this model
+    card: async () => ({ contextWindow: 20 }), // the card's word: 20 tokens for this model
   }
   const step = new Step({
     records,

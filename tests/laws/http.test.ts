@@ -2070,3 +2070,63 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
     await http.close()
   }
 })
+
+test("§10.22 the model doors: GET /models serves the catalog, /heads rides each head's resolved model, POST /model selects on a standing head and the change is immediate", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = Block.create({
+    type: MESSAGE_TYPE,
+    payload: { role: "system", parts: [{ kind: "text", text: "identity" }] },
+    provenance: { kind: "machine", data: { op: "seed" } },
+    parents: [],
+  })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const catalogued: Model = {
+    generate: () => new OnceModel().generate(),
+    card: async (ref) => (ref.model === "fake-2" ? { contextWindow: 9, temperature: false } : undefined),
+    list: async () => [
+      { ref: { provider: "fake", model: "fake-1" } },
+      { ref: { provider: "fake", model: "fake-2" }, card: { contextWindow: 9, temperature: false } },
+    ],
+  }
+  const machine = new Machine({
+    records,
+    blobs,
+    model: catalogued,
+    config,
+    providers: ["fake"],
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+  })
+  const http = await startHttp({ records, blobs, machine, port: 0 })
+  try {
+    const base = `http://127.0.0.1:${http.port}`
+    // The catalog door — the picker's one source.
+    const models = (await (await fetch(`${base}/models`)).json()) as JsonValue
+    assert.ok(isJsonObject(models) && Array.isArray(models["models"]))
+    assert.equal(models["models"].length, 2)
+    const second = models["models"][1] as { provider: string; model: string; card?: { temperature?: unknown } }
+    assert.equal(second.model, "fake-2")
+    assert.equal(second.card?.temperature, false, "the card's facts ride the wire")
+    // The head's row states the RESOLVED default before any selection.
+    const before = (await (await fetch(`${base}/heads`)).json()) as { heads: readonly { name: string; model?: { model: string } }[] }
+    assert.equal(before.heads[0]?.model?.model, "fake-1", "the composition default resolves and is served")
+    // The selection door — immediate: the very next read shows it.
+    const picked = await fetch(`${base}/model`, { method: "POST", body: JSON.stringify({ head: "main", config: { model: { provider: "fake", model: "fake-2" } } }) })
+    assert.equal(picked.status, 202)
+    const after = (await (await fetch(`${base}/heads`)).json()) as { heads: readonly { model?: { model: string } }[] }
+    assert.equal(after.heads[0]?.model?.model, "fake-2", "the standing head now resolves the picked model")
+    // The fence refuses an unmounted provider with its teaching.
+    const ghost = await fetch(`${base}/model`, { method: "POST", body: JSON.stringify({ head: "main", config: { model: { provider: "ghost", model: "g" } } }) })
+    assert.equal(ghost.status, 400)
+    const refusal = (await ghost.json()) as { fault?: { code?: string } }
+    assert.equal(refusal.fault?.code, "model_provider_unadmitted")
+    // Clear returns the default.
+    const cleared = await fetch(`${base}/model`, { method: "POST", body: JSON.stringify({ head: "main", config: null }) })
+    assert.equal(cleared.status, 202)
+    const restored = (await (await fetch(`${base}/heads`)).json()) as { heads: readonly { model?: { model: string } }[] }
+    assert.equal(restored.heads[0]?.model?.model, "fake-1")
+  } finally {
+    await http.close()
+  }
+})

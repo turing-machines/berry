@@ -117,7 +117,26 @@ test("a stream that failed AFTER its first event is never restarted or spliced �
   assert.ok(isFault(error) && error.fault.code === NO_CARRIER, "one pass, one generation — no chimera splice")
   assert.equal(events.filter((event) => event.kind === "text").length, 1)
   assert.deepEqual(sleeps, [], "no retry after the first event")
+  // the detail NAMES the killer — the mend depends on the cause, and a
+  // bare code on a status pill once left the operator guessing
+  const detail = error.fault.detail
+  assert.ok(typeof detail === "object" && detail !== null)
+  assert.equal((detail as { after?: string }).after, "model_transport")
+  assert.ok(String((detail as { message?: string }).message).includes("mid-generation"), "a human-readable cause rides the fault")
   void carried
+})
+
+test("a mid-stream silence death names both the killer and the silence it died of", async () => {
+  const stalled = carrier(scripted([{ events: [text("spoke")], hangAfter: true }]), {
+    walls: { silenceMs: 5_000, progressMs: 60_000, midSilenceMs: 40 },
+    sleep: async () => undefined,
+  })
+  const { error } = await consume(stalled.generate(config, context, wide.signal))
+  assert.ok(isFault(error) && error.fault.code === NO_CARRIER)
+  const detail = error.fault.detail as { after?: string; silenceMs?: number; message?: string }
+  assert.equal(detail.after, "model_timeout")
+  assert.equal(detail.silenceMs, 40)
+  assert.ok(String(detail.message).includes("silent mid-generation"), "the cause a status pill can show whole")
 })
 
 test("Retry-After is the server's schedule — honored in both spellings, clamped past 60s to the carrier's own backoff", async () => {
@@ -159,7 +178,7 @@ test("§7.7 the pass's abort cuts every retry and every hang — a stop never wa
 })
 
 test("§10.11 THE SPOKEN STREAM DIES FAST: a stream that spoke and stopped cuts at the mid wall; one silent from birth earns the full wall", async () => {
-  assert.ok(MID_STREAM_SILENCE_MS === 20_000)
+  assert.ok(MID_STREAM_SILENCE_MS === 120_000, "reasoning models lawfully pause mid-stream — a 20s wall once killed live thinking")
   const sleeps: number[] = []
   // spoke then stopped: the tiny mid wall fires long before the full wall
   const spoke = carrier(scripted([{ events: [text("hello")], hangAfter: true }, { events: [text("again"), end] }]), {
@@ -179,4 +198,33 @@ test("§10.11 THE SPOKEN STREAM DIES FAST: a stream that spoke and stopped cuts 
   const waited = await Promise.race([consume(silent.generate(config, context, birth.signal)), sleepMs(300).then(() => "patient" as const)])
   assert.equal(waited, "patient", "silence before the first event earns the full wall, never the mid one")
   birth.abort() // leave nothing pending
+})
+
+test("§10.22 the card raises the mid-stream wall per model — a reasoning family's stall floor beats the universal wall; the carrier reads a number, never a name", async () => {
+  // Without a card the tiny mid wall (40ms) kills a spoken-then-silent
+  // stream almost at once; the card's floor (250ms) must outlast a
+  // 120ms patience probe — the same stream, the same walls, only the
+  // card differs.
+  const attempts: Attempt[] = [{ events: [text("thinking")], hangAfter: true }]
+  const inner = scripted(attempts)
+  const carded: Model = {
+    generate: inner.generate,
+    card: async () => ({ reasoning: { stallFloorMs: 250 } }),
+  }
+  const carried = carrier(carded, { walls: { silenceMs: 5_000, progressMs: 60_000, midSilenceMs: 40 }, sleep: async () => undefined })
+  const running = consume(carried.generate(config, context, wide.signal))
+  const probed = await Promise.race([running, sleepMs(120).then(() => "patient" as const)])
+  assert.equal(probed, "patient", "the floor held the wall open past the universal 40ms")
+  const outcome = await Promise.race([running, sleepMs(2_000).then(() => "wedged" as const)])
+  assert.notEqual(outcome, "wedged", "the raised wall still fires — patience is bounded")
+  assert.ok(typeof outcome === "object" && isFault(outcome.error) && outcome.error.fault.code === NO_CARRIER)
+  // The card and the catalog cross the carrier untouched.
+  const listed: Model = {
+    generate: inner.generate,
+    card: async () => ({ contextWindow: 7 }),
+    list: async () => [{ ref: { provider: "fake", model: "fake-1" }, card: { contextWindow: 7 } }],
+  }
+  const wrapped = carrier(listed, { walls, sleep: async () => undefined })
+  assert.equal((await wrapped.card?.({ provider: "fake", model: "fake-1" }))?.contextWindow, 7)
+  assert.equal((await wrapped.list?.())?.length, 1)
 })

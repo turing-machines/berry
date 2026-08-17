@@ -159,31 +159,76 @@ export type LiveWire = Readonly<{
   close(): void
 }>
 
+/**
+ * §10.22 THE CARD — the selected model's own facts as ONE record,
+ * following the ModelRef by construction (the zoo-knowledge law): the
+ * adapter answers from its catalog or its family table, so switching
+ * `model/config` switches every fact with it, and no second registry
+ * can restate one. The card is FACTS, never instructions: it says
+ * WHETHER (a modality, a window, a dial, a floor); HOW to spell any
+ * of it on a wire stays absorbed in the adapter (§10.17). Every field
+ * is optional and every absence has a named degrade — an absent card
+ * degrades whole: text-only, no window declaration, not live, the
+ * universal walls. The shape is modality-agnostic: a model is
+ * described by what it reads and emits (media-type patterns), never
+ * by a type name — a future model of any nature is a card with other
+ * patterns, not a new interface.
+ */
+export type ModelCard = Readonly<{
+  /** Input modalities as media-type patterns, narrowed to what the
+   * adapter's wire carries end-to-end (§10.5). Absent: text-only —
+   * Machine materializes nothing and descriptors stay compact. */
+  modalities?: readonly string[]
+  /** Output modalities the model emits beyond text. Absent: text. */
+  outputModalities?: readonly string[]
+  /** §9.5: total context length in the model's own unit (tokens).
+   * Absent: no declaration — the composition ceiling stands alone. */
+  contextWindow?: number
+  /** The model's stated generation cap in tokens. Absent: unknown. */
+  outputLimit?: number
+  /** §10.21: the model steps through the live wire — its turn rides a
+   * standing session, not a request. Absent: not live. */
+  live?: boolean
+  /** The model reasons before speaking. `dial` names the knob's shape
+   * when one exists (facts, not spellings); `mandatory` marks models
+   * whose reasoning cannot be disabled; `stallFloorMs` states how long
+   * the model lawfully pauses mid-stream while thinking — the carrier
+   * raises its mid-stream wall to at least this floor, staying
+   * vendor-blind (it reads a number that follows the ref, no name). */
+  reasoning?: Readonly<{
+    dial?: Readonly<{ kind: "effort"; levels: readonly string[] } | { kind: "budget"; min: number; max: number } | { kind: "toggle" }>
+    mandatory?: boolean
+    stallFloorMs?: number
+  }>
+  /** Temperature in one slot, three regimes: absent/true — the caller's
+   * value rides; false — the model rejects the param; a number — the
+   * model mandates that pinned value. */
+  temperature?: boolean | number
+  /** The model can emit several tool calls in one pass. Absent: unknown. */
+  parallelCalls?: boolean
+  /** A short human name for pickers; absent, the ref's own id shows. */
+  label?: string
+}>
+
+/** One catalog row: a selectable model and its card, as `list` serves
+ * them — the union over adapters IS the machine's model catalog. */
+export type ModelEntry = Readonly<{ ref: ModelRef; card?: ModelCard }>
+
 export interface Model {
   generate(config: ModelConfig, context: ModelContext, signal: AbortSignal): AsyncIterable<ModelEvent>
   /** §10.21: open the standing session on the selected realtime model
    * and return its wire. Absent method or a non-live model refuses
    * teachably — the caller learns the lawful selection, never a hang. */
   live?(config: ModelConfig, context: ModelContext, signal: AbortSignal): Promise<LiveWire>
-  /** §10.21: IS the selected model realtime — the same zoo-knowledge
-   * law as `modalities`: the answer follows the ModelRef by
-   * construction, so switching `model/config` switches the head's
-   * whole nature with it (docs/LIVE.md: the door follows the
-   * modality). Absent method or unknown model means no. */
-  liveCapable?(ref: ModelRef): Promise<boolean>
-  /** §10.5: the selected model's input modalities as media-type
-   * patterns — the adapter's own zoo knowledge (a table or the
-   * provider's catalog), already narrowed to what its wire can carry
-   * end-to-end, so the answer follows the ModelRef by construction and
-   * switching `model/config` switches modalities with it. Absent
-   * method or unknown model means text-only — Machine then
-   * materializes nothing and descriptors stay compact. */
-  modalities?(ref: ModelRef): Promise<readonly string[]>
-  /** §9.5: the selected model's total context length in the model's
-   * own unit (tokens) — the same zoo-knowledge law as `modalities`:
-   * the answer follows the ModelRef by construction, so switching
-   * `model/config` switches the window wall with it. Absent method or
-   * unknown model means no declaration — the composition ceiling
-   * stands alone. */
-  contextWindow?(ref: ModelRef): Promise<number | undefined>
+  /** §10.22: the selected model's card — the ONE per-model question;
+   * every fact above derives from it. Absent method or unknown model
+   * means undefined — the whole-card degrade. Never throws: an
+   * unreachable catalog degrades and re-asks, it does not fault a pass. */
+  card?(ref: ModelRef): Promise<ModelCard | undefined>
+  /** §10.22: the adapter's curated catalog — the models it stands
+   * behind for selection, cards riding where known. Absent method
+   * means the adapter offers no catalog (its models are still lawful
+   * refs — the catalog curates, it never fences; §10.18's provider
+   * fence is the only gate). */
+  list?(): Promise<readonly ModelEntry[]>
 }

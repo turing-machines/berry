@@ -92,8 +92,16 @@ export type RecordPage = Readonly<{
  * minted when the store's life begins, stable across reopen, gone
  * with a reset — the machine is the SSOT of what is shown, and the
  * glass scopes its local memory to the line so an arrangement never
- * outlives the entities it references. */
-export type HeadEntry = Readonly<{ name: string; tip: string; epoch: number; status: string; queued: number }>
+ * outlives the entities it references. `model` is the head's RESOLVED
+ * chat selection (§10.22) — the same resolution the pass composes. */
+export type HeadEntry = Readonly<{
+  name: string
+  tip: string
+  epoch: number
+  status: string
+  queued: number
+  model?: Readonly<{ provider: string; model: string }>
+}>
 export type HeadsPage = Readonly<{
   line: string
   heads: readonly HeadEntry[]
@@ -101,6 +109,37 @@ export type HeadsPage = Readonly<{
    * fact a client's deterministic dial selects; absent when none. */
   live?: Readonly<{ provider: string; model: string; language?: string }>
 }>
+
+/** §10.22: one model card as the wire restates it — the model's own
+ * facts (WHETHER, never how), every field optional with a named
+ * degrade; ports/model.ts is the machine truth this mirrors. */
+export type ModelCardView = Readonly<{
+  modalities?: readonly string[]
+  outputModalities?: readonly string[]
+  contextWindow?: number
+  outputLimit?: number
+  live?: boolean
+  reasoning?: Readonly<{
+    dial?: Readonly<{ kind: "effort"; levels: readonly string[] } | { kind: "budget"; min: number; max: number } | { kind: "toggle" }>
+    mandatory?: boolean
+    stallFloorMs?: number
+  }>
+  temperature?: boolean | number
+  parallelCalls?: boolean
+  label?: string
+}>
+
+/** GET /models — the machine's model catalog: the union the mounted
+ * adapters curate, the picker's one source. */
+export type ModelEntryView = Readonly<{ provider: string; model: string; card?: ModelCardView }>
+export type ModelsPage = Readonly<{ models: readonly ModelEntryView[] }>
+
+/** POST /model — the client's model selection on a standing head:
+ * writes `model/config` through the one store mechanism and fence
+ * (§10.18/§10.22); `config: null` clears back to the default. The
+ * answer names the now-resolved selection. */
+export type ModelSelectInput = Readonly<{ head: string; config: JsonValue | null }>
+export type ModelSelectAnswer = Readonly<{ head: string; model: Readonly<{ provider: string; model: string }> | null }>
 
 /** GET /store — the head's folded StoreView (§8.4), canonical key order.
  * `value` is present only when the named block has the core's one inline

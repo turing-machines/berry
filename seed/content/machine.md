@@ -268,8 +268,9 @@ five passes curling /heads and /record instead of doing the asked
 work). Each door answers exactly this envelope:
 
 - `/heads` → `{"line", "heads": [{"name", "tip", "epoch", "status",
-  "queued"}], "live"?}` — `line` is the record line's one identity,
-  fresh after a reset; `live` names the admitted streaming model when one stands
+  "queued", "model"?}], "live"?}` — `line` is the record line's one identity,
+  fresh after a reset; `model` is that head's resolved chat selection;
+  `live` names the admitted streaming model when one stands
 - `/record?head=<name>` → `{"head", "status", "tip", "epoch", "record": [<block>],
   "queue": [<block>], "referenced": {<id>: <block>}}` — the visible
   trajectory at the named immutable revision; `queue` is accepted input not yet delivered
@@ -284,6 +285,9 @@ work). Each door answers exactly this envelope:
   "type", "payload", "provenance", "parents", "at"}]}` — the whole
   record newest first; `at` is the stable commit index, `before`
   pages toward genesis
+- `/models` → `{"models": [{"provider", "model", "card"?}]}` — the
+  machine's model catalog; a card states the model's facts (windows,
+  modalities, reasoning, sampling support)
 - `/events` → WebSocket (`ws://…/events`); each text frame is one
   notice `{"kind": "state" | "delta" | "settled" | "fault" |
   "processes" | "graph" | "queue" | "beat", "head"?, ...}` — a notice fires only

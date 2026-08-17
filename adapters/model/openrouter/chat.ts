@@ -1,11 +1,13 @@
 import OpenAI from "openai"
 import { isJsonObject } from "../../../core/json.ts"
 import type { JsonValue } from "../../../core/json.ts"
-import type { Model, ModelConfig, ModelContext, ModelEvent, ToolDeclaration } from "../../../ports/model.ts"
+import type { Model, ModelCard, ModelConfig, ModelContext, ModelEntry, ModelEvent, ToolDeclaration } from "../../../ports/model.ts"
 import type { Log } from "../../../ports/log.ts"
 import { SILENT } from "../../../ports/log.ts"
 import type { LeadTransform } from "../openai-wire.ts"
 import { DeltaFold, runChat } from "../openai-wire.ts"
+import type { ProviderSheet } from "../catalog.ts"
+import { mergeCards } from "../catalog.ts"
 
 /**
  * The OpenRouter adapter: the OpenAI chat dialect spoken through
@@ -249,17 +251,17 @@ export type OpenRouterConfig = Readonly<{
   apiKey: string
   /** Transport override; absent, openrouter.ai speaks. */
   baseURL?: string
+  /** §10.22: the provider's catalog sheet — curates the picker and
+   * fills card facts the live catalog omits; the live row outranks it
+   * field by field. Absent: live discovery alone. */
+  sheet?: ProviderSheet
   /** §18.3: the `model.openrouter` channel; unwired says nothing. */
   log?: Log
 }>
 
-/** One catalog row: the model's modalities (§10.5) and its stated
- * context length in tokens (§9.5) — one fetch feeds both answers. */
-type CatalogEntry = Readonly<{ modalities: readonly string[]; context?: number }>
-
-/** §10.5: the catalog's modality names, narrowed to what this chat
- * dialect can carry end-to-end — the zoo also lists "video", but the
- * wire has no shape for it, so a video-capable model still reads
+/** §10.5/§10.22: the catalog's modality names, narrowed to what this
+ * chat dialect can carry end-to-end — the zoo also lists "video", but
+ * the wire has no shape for it, so a video-capable model still reads
  * text-only here and the descriptor stays compact. */
 const CATALOG_MODALITIES: Readonly<{ [name: string]: string }> = {
   image: "image/*",
@@ -267,56 +269,117 @@ const CATALOG_MODALITIES: Readonly<{ [name: string]: string }> = {
   file: "application/pdf",
 }
 
+/** §10.22: how long a reasoning model behind this endpoint lawfully
+ * pauses mid-stream while thinking — production stale walls for the
+ * reasoning families run 180–600s; the carrier takes the max of this
+ * floor and its universal wall. */
+const REASONING_STALL_FLOOR_MS = 300_000
+
+/** One raw catalog row as the provider serves it (GET /models). */
+type CatalogRow = Readonly<{
+  id?: string
+  name?: string
+  context_length?: number
+  architecture?: Readonly<{ input_modalities?: readonly string[]; output_modalities?: readonly string[] }>
+  top_provider?: Readonly<{ max_completion_tokens?: number | null }>
+  supported_parameters?: readonly string[]
+  reasoning?: Readonly<{ mandatory?: boolean; supported_efforts?: readonly string[] }>
+}>
+
+const positive = (value: number | null | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
+
+/** §10.22: one catalog row folded into the port's card — WHETHER
+ * facts only. `supported_parameters` is authoritative when present:
+ * temperature absent from a stated list means the model rejects the
+ * param (the o-series/gpt-5 encoding); an absent list states nothing. */
+const cardOfRow = (row: CatalogRow): ModelCard | undefined => {
+  const inputs = row.architecture?.input_modalities ?? []
+  const modalities = inputs.flatMap((name) => (CATALOG_MODALITIES[name] === undefined ? [] : [CATALOG_MODALITIES[name] as string]))
+  const outputs = (row.architecture?.output_modalities ?? []).flatMap((name) =>
+    name === "text" || CATALOG_MODALITIES[name] === undefined ? [] : [CATALOG_MODALITIES[name] as string],
+  )
+  const context = positive(row.context_length)
+  const outputLimit = positive(row.top_provider?.max_completion_tokens)
+  const params = row.supported_parameters
+  const reasons = row.reasoning !== undefined || (params?.includes("reasoning") ?? false)
+  const efforts = row.reasoning?.supported_efforts ?? []
+  const card: ModelCard = {
+    ...(modalities.length === 0 ? {} : { modalities }),
+    ...(outputs.length === 0 ? {} : { outputModalities: outputs }),
+    ...(context === undefined ? {} : { contextWindow: context }),
+    ...(outputLimit === undefined ? {} : { outputLimit }),
+    ...(params === undefined ? {} : { temperature: params.includes("temperature") }),
+    ...(params === undefined ? {} : { parallelCalls: params.includes("parallel_tool_calls") }),
+    ...(reasons
+      ? {
+          reasoning: {
+            ...(efforts.length === 0 ? { dial: { kind: "toggle" } as const } : { dial: { kind: "effort", levels: efforts } as const }),
+            ...(row.reasoning?.mandatory === true ? { mandatory: true } : {}),
+            stallFloorMs: REASONING_STALL_FLOOR_MS,
+          },
+        }
+      : {}),
+    ...(typeof row.name === "string" && row.name !== "" ? { label: row.name } : {}),
+  }
+  return Object.keys(card).length === 0 ? undefined : card
+}
+
 export class OpenRouterChat implements Model {
   private readonly client: OpenAI
   private readonly log: Log
   private readonly baseURL: string
-  private catalog: Promise<ReadonlyMap<string, CatalogEntry>> | undefined
+  private readonly sheet: ProviderSheet | undefined
+  private catalog: Promise<ReadonlyMap<string, ModelCard>> | undefined
 
   constructor(config: OpenRouterConfig) {
     this.baseURL = config.baseURL ?? "https://openrouter.ai/api/v1"
     this.client = new OpenAI({ apiKey: config.apiKey, baseURL: this.baseURL })
+    this.sheet = config.sheet
     this.log = config.log ?? SILENT
   }
 
-  /** §9.5: the same catalog states each model's context length — the
-   * zoo's own number, so the window wall follows `model/config` by
-   * construction; an unlisted model declares nothing. */
-  async contextWindow(ref: Readonly<{ provider: string; model: string }>): Promise<number | undefined> {
+  /** §10.22: the selected model's card — the LIVE catalog row outranks
+   * the sheet field by field; the sheet fills what the row omits. An
+   * unreachable catalog degrades to the sheet alone, is logged, and
+   * re-asks on the next ask. */
+  async card(ref: Readonly<{ provider: string; model: string }>): Promise<ModelCard | undefined> {
     this.catalog ??= this.fetchCatalog()
-    return (await this.catalog).get(ref.model)?.context
+    return mergeCards(this.sheet?.card(ref.model), (await this.catalog).get(ref.model))
   }
 
-  /** §10.5: the zoo states its own modalities — the provider catalog's
-   * `input_modalities` for the selected model, fetched once and cached
-   * for the adapter's lifetime; an unreachable catalog degrades to
-   * text-only, is logged, and re-asks on the next pass. */
-  async modalities(ref: Readonly<{ provider: string; model: string }>): Promise<readonly string[]> {
+  /** §10.22: the sheet curates the picker (catalog/openrouter.yaml);
+   * the live catalog is the authority on existence and cards — a
+   * curated id the fetched catalog no longer lists is dropped
+   * (staleness dies at the source), while an unreachable catalog
+   * serves the curated refs with the sheet's own knowledge. */
+  async list(): Promise<readonly ModelEntry[]> {
     this.catalog ??= this.fetchCatalog()
-    return (await this.catalog).get(ref.model)?.modalities ?? []
+    const catalog = await this.catalog
+    return (this.sheet?.curated ?? []).flatMap((model) => {
+      if (catalog.size > 0 && !catalog.has(model)) return [] // the live catalog is the authority: a vanished id is not offered
+      const card = mergeCards(this.sheet?.card(model), catalog.get(model))
+      return [{ ref: { provider: "openrouter", model }, ...(card === undefined ? {} : { card }) }]
+    })
   }
 
-  private async fetchCatalog(): Promise<ReadonlyMap<string, CatalogEntry>> {
+  private async fetchCatalog(): Promise<ReadonlyMap<string, ModelCard>> {
     try {
       // Awaited inside Step compose: a blackholed catalog must fail
-      // fast into the text-only degrade, never stall the pass.
+      // fast into the whole-card degrade, never stall the pass.
       const response = await fetch(`${this.baseURL}/models`, { signal: AbortSignal.timeout(10_000) })
       if (!response.ok) throw new Error(`/models -> ${response.status}`)
-      const body = (await response.json()) as Readonly<{
-        data?: readonly Readonly<{ id?: string; context_length?: number; architecture?: Readonly<{ input_modalities?: readonly string[] }> }>[]
-      }>
-      const map = new Map<string, CatalogEntry>()
-      for (const entry of body.data ?? []) {
-        if (typeof entry.id !== "string") continue
-        const names = entry.architecture?.input_modalities ?? []
-        const modalities = names.flatMap((name) => (CATALOG_MODALITIES[name] === undefined ? [] : [CATALOG_MODALITIES[name] as string]))
-        const context = typeof entry.context_length === "number" && Number.isFinite(entry.context_length) && entry.context_length > 0 ? entry.context_length : undefined
-        if (modalities.length > 0 || context !== undefined) map.set(entry.id, { modalities, ...(context === undefined ? {} : { context }) })
+      const body = (await response.json()) as Readonly<{ data?: readonly CatalogRow[] }>
+      const map = new Map<string, ModelCard>()
+      for (const row of body.data ?? []) {
+        if (typeof row.id !== "string") continue
+        const card = cardOfRow(row)
+        if (card !== undefined) map.set(row.id, card)
       }
       this.log.info("model catalog", { models: map.size })
       return map
     } catch (cause) {
-      this.log.warn("model catalog unreachable — modalities degrade to text-only", { cause: cause instanceof Error ? cause.message : String(cause) })
+      this.log.warn("model catalog unreachable — cards degrade whole", { cause: cause instanceof Error ? cause.message : String(cause) })
       this.catalog = undefined // the next ask retries; a dead catalog is never cached
       return new Map()
     }
