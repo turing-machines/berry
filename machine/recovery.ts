@@ -220,7 +220,7 @@ const resume = async (
     await parts.records.commit(fallback.commit)
     return false
   }
-  // §7.5 THE RECORD WAKES: the settlement commit above already woke
+  // §7.11 THE RECORD WAKES: the settlement commit above already woke
   // every foreign target it changed — nothing here remembers to.
   return settled.closeSelf
 }
@@ -245,9 +245,12 @@ const reviveSessions = async (parts: RecoveryParts, at: RecordSnapshot, state: H
   const manager = parts.manager
   if (manager === undefined) return
   // The FAMILY: sessions this head launched — the trajectory's own
-  // spawn acks (an ok result carrying its ProcessId), closed over the
-  // graph's revival chain. Bounded runs never join: their results
-  // carry no ProcessId and no revival ever names them.
+  // acks carrying a ProcessId, closed over the graph's revival chain.
+  // A plain bounded run never joins (its result carries no ProcessId),
+  // but a DETACHED run's ok result does and joins like a spawn's: that
+  // membership is what makes a crash state its `lost` below. Only the
+  // sys_spawn lineage ever REVIVES — revive() requires the launching
+  // call's program pin, which a detached tool call does not carry.
   const family = new Set<ProcessId>()
   let cursor: BlockId | undefined = state.tip
   while (cursor !== undefined) {
@@ -338,7 +341,14 @@ const revive = async (parts: RecoveryParts, at: RecordSnapshot, state: HeadState
     const message = decodeMessage(anchor.payload)
     if (message.role !== "tool_call" || message.targets === null) return
     const pin = message.targets["block"]
-    if (pin === undefined) return
+    if (pin === undefined) {
+      // A detached tool run's daemon revives never — reviving would
+      // re-run a tool body outside its call (§14.15's line). Its `lost`
+      // mark already stands (the family scan stated it); this line says
+      // WHY nothing follows, so the non-comeback is never a mystery.
+      ;(parts.log ?? SILENT).info("no revival for a detached tool run", { head: state.name, process: id })
+      return
+    }
     program = pin
     const input = message.input as Readonly<{ [key: string]: JsonValue }>
     if (Array.isArray(input["args"]) && (input["args"] as JsonValue[]).every((a) => typeof a === "string")) {

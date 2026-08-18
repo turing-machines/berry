@@ -125,6 +125,11 @@ export class StepView {
   }
 
   /** Extend the view with a block this Step prepared or settled (§8.2). */
+  /** Pending blocks are NEVER rolled back — discardAdmission unwinds
+   * predictions (keys, heads), not mints: a failed admission's minted
+   * literal stays dormant here, unreachable (its id was never acked,
+   * and models cannot guess digests) and never committed (commits
+   * carry only an ADMITTED call's own minted list). */
   addBlock(block: Block): void {
     this.pending.set(block.id, block)
   }

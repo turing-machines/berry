@@ -112,7 +112,7 @@ const decodeJsonHusk = (text: string): JsonValue | undefined => {
  * three readings, so the refusal is the whole lesson. */
 const VALUE_MISSING = "value_missing"
 
-/** §13.3: the birth map\'s taught shape — the whole lesson rides the
+/** §13.3: the birth map's taught shape — the whole lesson rides the
  * refusal. */
 const MAP_GRANTS_EXPECTED =
   'map: the child\'s whole address space — entries { key, value } or a bare "the/key" string as the handing shorthand (your standing name links your own block); { key: "system", value: [ordered references] } is the standing declaration; head, window/after and map/checkpoint are the machine\'s own'
@@ -472,7 +472,7 @@ export const admitStoreWrite = (
   }
   if (keyClass.kind === "tool") return admitToolWrite(view, standing, key, keyClass.tool, value, provenance, blobText)
   if (keyClass.kind === "system") {
-    // §9.2 THE LIST IS THE LAW OF THE PROMPT: `context` is the head's one
+    // §9.2 THE LIST IS THE LAW OF THE PROMPT: `system` is the head's one
     // ordered declaration of its standing prompt. The value is an array
     // of references, each read by the ONE §8.2 reader — a sha256 digest
     // or a STANDING key LINKS, any other JSON mints a literal — and the
@@ -795,9 +795,9 @@ const contentOperand = (view: StepView, input: Readonly<{ [key: string]: JsonVal
   return readValueOperand(view, raw, "$.value")
 }
 
-/** §13.3 THE ONE BIRTH READER — the model\'s sys_run and the run door
+/** §13.3 THE ONE BIRTH READER — the model's sys_run and the run door
  * read the SAME `map` the same way; two spellings of a birth would
- * drift. `provenance` marks door-minted literals; absent, the model\'s. */
+ * drift. `provenance` marks door-minted literals; absent, the model's. */
 export type BirthMap = Readonly<{
   declared: readonly BlockId[]
   carries: readonly Readonly<{ key: MapKey; block: BlockId }>[]
@@ -890,16 +890,16 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   [SYS_RUN]: (view, input, facts) => {
     const targets: { [field: string]: BlockId } = {}
     const minted: Block[] = []
-    // §13.3 THE BIRTH IS A MAP: `map` is the child\'s WHOLE address
+    // §13.3 THE BIRTH IS A MAP: `map` is the child's WHOLE address
     // space — nothing else crosses (the fold stops at the birth base,
     // so inheritance is unrepresentable). A bare string "tools/bash"
-    // is the handing shorthand: the caller\'s standing name links its
+    // is the handing shorthand: the caller's standing name links its
     // own block under the same word. The `system` entry is the
     // standing declaration — its value reads as the ordered §8.2 list,
     // each element §14.1-dereffed (a tools/* key runs its
     // IMPLEMENTATION), pinned as system0..N. Every other entry admits
-    // through THE ONE write door over the CALLER\'s view, so the
-    // child\'s authority is a subset of the caller\'s by construction;
+    // through THE ONE write door over the CALLER's view, so the
+    // child's authority is a subset of the caller's by construction;
     // machine wiring (`head`, `window/after`, `map/checkpoint`)
     // refuses — the machine lays its own.
     const birth = readBirthMap(view, input["map"], facts)

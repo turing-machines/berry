@@ -145,6 +145,13 @@ export const CODEC = new CanonicalCodec()
 export const DIGEST_TEXT_SOURCE = "sha256:[0-9a-f]{64}"
 const DIGEST_TEXT = new RegExp(`^${DIGEST_TEXT_SOURCE}$`)
 const BARE_HEX = /^[0-9a-f]{64}$/
+/** §2.5 charity: hex is case-blind to every producer that re-types it
+ * — a right-count digest in the wrong case is unambiguously an address
+ * (the exact shape collides with no prose), so it restores like broken
+ * whitespace does; the admission's malformed detector already read
+ * BOTH cases for wrong counts while this reader minted the right-count
+ * upper-case spelling as literal words. */
+const DIGEST_ANY_CASE = /^sha256:[0-9a-fA-F]{64}$/
 
 /** The lenient boundary reader (§2.5): a well-formed digest text gains
  * the brand, anything else reads as absent — for callers that skip
@@ -174,5 +181,6 @@ export const blobIdFromText = (text: string): BlobId => parseDigest(text, "blob_
 export const readDigestText = (text: string): Readonly<{ text: string; restored: boolean }> | undefined => {
   if (DIGEST_TEXT.test(text)) return { text, restored: false }
   if (BARE_HEX.test(text)) return { text: `sha256:${text}`, restored: true }
+  if (DIGEST_ANY_CASE.test(text)) return { text: text.toLowerCase(), restored: true }
   return undefined
 }

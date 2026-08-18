@@ -122,3 +122,15 @@ test("§17 Priors 2: a bare 64-hex digest restores its sha256: tag; nothing else
   assert.equal(readDigestText(hex.toUpperCase()), undefined)
   assert.equal(readDigestText("not a digest"), undefined)
 })
+
+test("§2.5 a right-count digest in the wrong case restores to the address — never minted as words", () => {
+  const hex = "a1b2".repeat(16)
+  const upper = readDigestText(`sha256:${hex.toUpperCase()}`)
+  assert.deepEqual(upper, { text: `sha256:${hex}`, restored: true })
+  const mixed = readDigestText(`sha256:${"Ab".repeat(32)}`)
+  assert.deepEqual(mixed, { text: `sha256:${"ab".repeat(32)}`, restored: true })
+  // the exact shape alone restores: a wrong count stays absent (the
+  // admission's malformed detector owns that teaching), prose stays prose
+  assert.equal(readDigestText(`sha256:${"A".repeat(63)}`), undefined)
+  assert.equal(readDigestText(`see sha256:${hex.toUpperCase()} above`), undefined)
+})

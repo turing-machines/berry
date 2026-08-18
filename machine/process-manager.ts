@@ -308,8 +308,10 @@ export class ProcessManager {
       .map(([id, view]) => ({ process: id, ...view, ...this.viewFactsFor(id, view.transport) }))
   }
 
-  /** §6.7: a Head owning an active persistent ProcessSession cannot
-   * close — the ephemeral registry is the one lookup (§20). */
+  /** §6.7: a Head owning ANY active ProcessSession cannot close — a
+   * daemon must be stopped first, and a mid-flight bounded run ends
+   * with its own call (a foreign close retried then lands clean). The
+   * ephemeral registry is the one lookup (§20). */
   hasActiveFor(head: HeadName): boolean {
     return this.liveFor(head).length > 0
   }
@@ -359,8 +361,19 @@ export class ProcessManager {
     args: readonly string[],
     options?: Readonly<{ revived?: boolean; view?: SpawnViewAsk }>,
   ): Promise<ProcessId> {
-    if (options?.revived === true) this.muted.add(processIdFor(head, call))
-    return this.launchLoud(head, call, program, args, options?.view)
+    const id = processIdFor(head, call)
+    if (options?.revived === true) this.muted.add(id)
+    try {
+      return await this.launchLoud(head, call, program, args, options?.view)
+    } catch (error) {
+      // A launch that never was must not leave a muted ghost: the mute
+      // lands before the spawn (deliveries may race the return), so a
+      // spawn refusal cleans it — but only while no session opened; a
+      // session that opened and then failed its launch watch cleans its
+      // own registry rows at death, mute included.
+      if (!this.sessions.has(id)) this.muted.delete(id)
+      throw error
+    }
   }
 
   /** §12.8: THE ONE ENTRANCE to the attach road — provisioning happens
@@ -621,7 +634,7 @@ export class ProcessManager {
     }
     if (delivery.kind === "exit") this.logPort().info("exit", { process: id, code: delivery.code, signal: delivery.signal })
     if (delivery.kind === "lost") this.logPort().warn("lost", { process: id })
-    // §7.5 THE RECORD WAKES: the enqueue commit above already woke the owner.
+    // §7.11 THE RECORD WAKES: the enqueue commit above already woke the owner.
   }
 
   /** §11.17: view declarations ride ordinary stdout, and the one

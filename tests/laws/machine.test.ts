@@ -208,6 +208,27 @@ test("§7.5 send makes an idle head runnable and the machine answers", async () 
   assert.equal(after.epoch >= 1, true)
 })
 
+test("§7.7 a refused interrupt performs no act — no stale stop halts a head later born under that name", async () => {
+  const { records, machine } = await rig([{ events: [text("first answer"), end] }])
+  const late = headNameFrom("late")
+  // The interrupt faults head_unknown — and must leave no armed flags behind.
+  await assert.rejects(machine.interrupt(late), (e: unknown) => isFault(e) && e.fault.code === "head_unknown")
+  // The name is minted fresh later (§6.6: never a reuse — it never
+  // existed), BORN WITH ITS DEBT — the dangerous road, because a send
+  // would re-arm the flags itself and mask the class.
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+  await records.commit({ blocks: [root, input], headChanges: [Head.create(late, root.id, [input.id])] })
+  machine.wake(late)
+  await machine.idle()
+  // A stale stop pair would consume this very wake and return with the
+  // debt standing forever; the healthy machine answers instead.
+  const state = (await records.snapshot()).head(late)
+  assert.ok(state !== undefined)
+  assert.deepEqual(state.inputQueue, [])
+  assert.ok(state.epoch >= 1)
+})
+
 test("§10.13 an empty pass costs one silent rung; the second over the same window lands as input", async () => {
   const { machine, sleeps, sendUser, landedInputs } = await rig([{ events: [end] }, { events: [end] }, { events: [text("recovered"), end] }])
   await sendUser("hello")
@@ -858,7 +879,7 @@ test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out 
 test("§16.4 a scheduler failure states its fault before the idle notification", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
-  // §7.5 THE RECORD WAKES: the loop starts on the commit itself, so the
+  // §7.11 THE RECORD WAKES: the loop starts on the commit itself, so the
   // explosion arms ON the commit — the woken loop's first snapshot read
   // is then deterministically the one that rejects.
   let armed = false

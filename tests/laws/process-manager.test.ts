@@ -101,7 +101,7 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean; laun
   await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
   const computer = new FakeComputer()
   const woken: HeadName[] = []
-  // §7.5 THE RECORD WAKES: the rig observes wakes the way Machine makes
+  // §7.11 THE RECORD WAKES: the rig observes wakes the way Machine makes
   // them — derived from the commit's own HeadChanges, never a manager dep.
   const waking: typeof records = {
     line: records.line,
@@ -519,4 +519,23 @@ test("§11.13 shutdown suspends a persistent session — the drain records suspe
   })
   assert.deepEqual(await queue(), [])
   assert.deepEqual(woken, [])
+})
+
+test("§11.13 a spawn refusal leaves no muted ghost — the failed revival's id stays loud", async () => {
+  const { records, blobs, call } = await rig()
+  const refusing: Computer = {
+    spawn: async () => {
+      throw fault("computer_refused", { detail: "no such interpreter" })
+    },
+  }
+  const manager = new ProcessManager({ records, blobs, computer: refusing })
+  const id = processIdFor(main, call.id)
+  await assert.rejects(
+    manager.launch(main, call.id, { bytes: new TextEncoder().encode("#!/bin/fake\n") }, [], { revived: true }),
+    (e: unknown) => isFault(e) && e.fault.code === "computer_refused",
+  )
+  // Without the cleanup the mute sat armed forever on an id that never
+  // ran — quietEntry() would then read a LATER same-call frame as
+  // housekeeping and boot would silently heal it out of the queue.
+  assert.equal(manager.isQuiet(id), false)
 })

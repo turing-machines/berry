@@ -109,7 +109,7 @@ export class Machine {
   constructor(parts: MachineParts) {
     this.parts = parts
     this.observation = new Observation(parts.now)
-    // §7.5 THE RECORD WAKES: runnability follows the record — every
+    // §7.11 THE RECORD WAKES: runnability follows the record — every
     // commit wakes every head it changed, and the loop's debt test
     // decides quietly. No author remembers to wake: the hand-placed
     // wake class (a delivered head slept until its next ingress; a
@@ -263,7 +263,7 @@ export class Machine {
    * and every production caller commits the block in the same breath. */
   async send(to: HeadName, block: BlockId): Promise<void> {
     // §10.13/§7.7: the re-arm flags land BEFORE the commit — the
-    // commit's own wake (§7.5) must observe them.
+    // commit's own wake (§7.11) must observe them.
     this.taught.delete(to) // §10.13: user ingress re-arms a rested head
     this.stopRequested.delete(to) // §7.7: new input supersedes an unconsumed stop — the sender wants an answer
     // §10.6: the enqueue announces itself through the ingress store —
@@ -278,7 +278,7 @@ export class Machine {
    * one keeps it and enqueues the cause atomically. */
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
     // §7.9/§7.7: the flags land BEFORE the commit — the commit's own
-    // wake (§7.5) is the terminalization duty, and the loop it starts
+    // wake (§7.11) is the terminalization duty, and the loop it starts
     // must already read the interrupt's truth.
     this.interrupted.add(head) // §7.9: the next look terminalizes what the fence stranded
     if (cause === undefined) this.stopRequested.add(head) // §7.7: a bare interrupt cancels without scheduling
@@ -288,7 +288,18 @@ export class Machine {
     // bare interrupt empties the queue with no settlement ever
     // following; as a silent write it once left a glass showing the
     // flushed message for ten minutes over an idle machine.
-    await commitWithFenceRetry(this.ingressRecords, head, (state) => new Head(state).interrupt(cause))
+    try {
+      await commitWithFenceRetry(this.ingressRecords, head, (state) => new Head(state).interrupt(cause))
+    } catch (error) {
+      // A refused interrupt performed no act — its flags must not
+      // outlive it: an interrupt faulting head_unknown once could leave
+      // a stale stop pair that silently halted a head LATER born under
+      // that very name (names are minted fresh, never reused, so the
+      // pair would sit armed forever).
+      this.interrupted.delete(head)
+      this.stopRequested.delete(head)
+      throw error
+    }
     this.log.info("interrupt", { head, cause: cause ?? null })
     this.signals.get(head)?.abort()
   }
@@ -297,7 +308,7 @@ export class Machine {
     if (this.stopping) return // §16.9: nothing schedules under the drains
     // §14.11: a driven callee completes through its caller's driver —
     // the scheduler never runs one. Without this gate a send-to-callee
-    // (or the callee's own settlement commits, §7.5) would start a
+    // (or the callee's own settlement commits, §7.11) would start a
     // second stepper racing the driver on the same head.
     if (isCalleeHeadName(head)) return
     this.log.debug("wake", { head, running: this.running.has(head) })
@@ -382,6 +393,14 @@ export class Machine {
         // docs/LIVE.md: a closed head's live plumbing severs here —
         // the wire, the stream door; pure plumbing, nothing settles.
         this.parts.pump?.release(head)
+        // §6.6: a closed name never returns — its runtime memory leaves
+        // with it, or the scheduler's maps grow one dead entry per
+        // closed head for the machine's whole life.
+        this.continuation.delete(head)
+        this.ladder.delete(head)
+        this.taught.delete(head)
+        this.stopRequested.delete(head)
+        this.interrupted.delete(head)
         return
       }
       const debt = state.inputQueue.length > 0 || this.continuation.has(head)
@@ -591,10 +610,11 @@ export class Machine {
       body,
     )
     // THE LINE WAITS (docs/LIVE.md): an empty opening birthed an
-    // unwoken live line — no pass runs, so the door and the vendor
-    // wire stand up HERE, over a birth composition (exactly what a
-    // pass would read). The caller's first settled transcript is then
-    // the first input that schedules the head.
+    // unscheduled live line — the birth commit's own wake (§7.11)
+    // finds no debt and passes by, so no pass runs and the door and
+    // the vendor wire stand up HERE, over a birth composition (exactly
+    // what a pass would read). The caller's first settled transcript
+    // is then the first input that schedules the head.
     if (born.waiting) void this.primeLine(born.head)
     return born
   }

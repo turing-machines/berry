@@ -197,7 +197,7 @@ test("§11.13 a session the record shows launched without a terminal receives on
   await records.commit({ blocks: [frame], headChanges: [new Head(await state()).enqueue([frame.id])] })
 
   const woken: string[] = []
-  // §7.5 THE RECORD WAKES: wakes derive from commits — the rig watches
+  // §7.11 THE RECORD WAKES: wakes derive from commits — the rig watches
   // the manager's store instead of wiring a dep the machine no longer has.
   const waking: import("../../ports/record-store.ts").RecordStore = {
     line: records.line,

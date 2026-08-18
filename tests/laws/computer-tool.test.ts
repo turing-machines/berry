@@ -177,7 +177,7 @@ const rig = async (
 
   const computer = new FakeComputer()
   const woken: HeadName[] = []
-  // §7.5 THE RECORD WAKES: the rig observes wakes the way Machine makes
+  // §7.11 THE RECORD WAKES: the rig observes wakes the way Machine makes
   // them — derived from the commit's own HeadChanges, never a manager dep.
   const waking: typeof records = {
     line: records.line,
