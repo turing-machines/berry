@@ -1,0 +1,58 @@
+import { createHash } from "node:crypto"
+
+/**
+ * Addresses and THE ONE SERIALIZER (§2.1, §11).
+ *
+ * An address is the output of a write: `sha256:<64 hex>` — self-describing,
+ * so the door to a future algorithm stays open. Hex case is irrelevant to
+ * the reader: an exact-shape digest in the wrong case restores to the
+ * address (an address is unambiguous; prose never matches the exact shape).
+ *
+ * The canonical serializer is single: sorted keys, no whitespace, UTF-8.
+ * The log, closures and identity all ride it — a second framing of durable
+ * bytes does not exist (§12.8).
+ */
+
+export type Hash = string & { readonly __mint: "tape" }
+
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
+
+const STRICT = /^sha256:[0-9a-f]{64}$/
+const ANY_CASE = /^sha256:[0-9a-fA-F]{64}$/
+
+const utf8 = new TextEncoder()
+const utf8back = new TextDecoder("utf-8", { fatal: true })
+
+export const mintHash = (bytes: Uint8Array): Hash =>
+  `sha256:${createHash("sha256").update(bytes).digest("hex")}` as Hash
+
+/** The strict reader of a record's own addresses: a durable record spells
+ * an address exactly one way — the one serializer writes lowercase hex, and
+ * any other spelling is not a record. Model-spelled text goes through
+ * readHashText instead, where wrong case restores. */
+export const isCanonicalAddress = (text: unknown): text is Hash => typeof text === "string" && STRICT.test(text)
+
+/** The reader of a model-spelled address; wrong-case restores, prose stays prose. */
+export const readHashText = (text: string): Hash | undefined => {
+  if (STRICT.test(text)) return text as Hash
+  if (ANY_CASE.test(text)) return text.toLowerCase() as Hash
+  return undefined
+}
+
+const canonical = (value: Json): string => {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value)
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("canonical: non-finite number")
+    return JSON.stringify(value)
+  }
+  if (Array.isArray(value)) return `[${value.map((held) => canonical(held)).join(",")}]`
+  const object = value as { readonly [key: string]: Json }
+  const keys = Object.keys(object).sort()
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(object[key] as Json)}`).join(",")}}`
+}
+
+export const canonicalText = (value: Json): string => canonical(value)
+
+export const canonicalBytes = (value: Json): Uint8Array => utf8.encode(canonical(value))
+
+export const textOfBytes = (bytes: Uint8Array): string => utf8back.decode(bytes)
