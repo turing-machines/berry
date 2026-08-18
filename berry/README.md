@@ -53,7 +53,14 @@ tape (disk into memory — the MBR read) and on a virgin tape boots `main`
 from its pins — `system.md` becomes the standing declaration, the whole
 tree stands bound as `seed`. An unchanged disk costs nothing (identical
 records collapse); a moved disk lands as a new closure while the head
-keeps the pins it was born with. Tools and skills will grow here.
+keeps the pins it was born with.
+
+User tools live at `seed/tools/*.json` — one wire definition per tool
+(name, description, parameters), landing with the seed closure so the
+model can read its own instruments off the tape. The definition is data;
+the capability is a service the composition seats by name (the first:
+`web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition
+without its capability is not projected, and the diary says why.
 
 ## Closures
 

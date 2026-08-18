@@ -1,0 +1,11 @@
+{
+  "name": "web-search",
+  "description": "Search the web. Returns the top results as { results: [{ title, link, snippet }] }. Use it when the answer needs current or external facts.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "query": { "type": "string", "description": "the search query" }
+    },
+    "required": ["query"]
+  }
+}

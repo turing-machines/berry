@@ -25,7 +25,10 @@ export type ServiceOutcome = Readonly<{
   appends?: readonly Draft[]
 }>
 
-export type Service = (ctx: ServiceContext) => ServiceOutcome
+/** A service may reach the world (§4: the privileged layer executes by
+ * the table) — so it may be asynchronous; it still only READS the machine
+ * and returns content plus drafts. */
+export type Service = (ctx: ServiceContext) => ServiceOutcome | Promise<ServiceOutcome>
 
 /** The one fault envelope: `fault` names the violated law; the rest teaches
  * the mending act at the point of failure — one flat shape everywhere. */

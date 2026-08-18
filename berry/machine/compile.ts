@@ -34,6 +34,19 @@ export const compile = (read: BlockReader, state: HeadState): Context => {
   if (state.config.system !== undefined) {
     system.push(jsonOfContent(contentOf(read, state.config.system)))
   }
+  // §8: machine state projects into the context as a mapped region — the
+  // model reads the device's registers by ordinary fetch; data, never
+  // instructions. Order is the fold's own, so the projection is as
+  // deterministic as the tape.
+  if (state.bindings.size > 0 || state.config.tools !== undefined) {
+    const registers = {
+      machine: {
+        bindings: Object.fromEntries([...state.bindings].map(([name, pin]) => [name, pin as string])),
+        ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
+      },
+    }
+    system.push([{ kind: "json", value: registers }] as unknown as Json)
+  }
 
   // the window: walk the trace tip → back until `after` or the boot block
   const window: Json[] = []

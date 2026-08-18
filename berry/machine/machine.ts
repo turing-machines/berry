@@ -171,7 +171,7 @@ export class Machine {
       content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool } }]
     } else {
       try {
-        const outcome = service({
+        const outcome = await service({
           read: this.read,
           self: head,
           state: after,

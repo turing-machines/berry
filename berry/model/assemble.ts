@@ -1,5 +1,6 @@
 import type { Model } from "./model.ts"
 import type { Catalog } from "./catalog.ts"
+import type { ToolWire } from "../adapters/chat-wire.ts"
 import { OpenAIModel } from "../adapters/openai.ts"
 import { OpenRouterModel } from "../adapters/openrouter.ts"
 
@@ -12,6 +13,7 @@ export const assembleModel = (
   catalog: Catalog,
   name: string,
   env: Readonly<{ [key: string]: string | undefined }> = process.env,
+  tools: readonly ToolWire[] = [],
 ): Model => {
   let entry = catalog.models.get(name)
   if (entry === undefined) {
@@ -31,6 +33,7 @@ export const assembleModel = (
   const held = {
     key,
     wire: entry.wire,
+    ...(tools.length === 0 ? {} : { tools }),
     ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
     ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
   }

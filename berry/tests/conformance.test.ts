@@ -698,3 +698,28 @@ test("the graph builds lawfully — acyclic, exposed, chained, paired, single-dr
   assert.ok(held.has(specAddress as never), "the granted pin is outside the kid's reach")
   assert.equal(kid.status, "closed") // the foreign close paired on the kid's own trace
 })
+
+test("the registers project as a mapped region — the model reads its own bindings by ordinary fetch", async () => {
+  const specDraft: Draft = {
+    head: main,
+    parents: [],
+    body: { kind: "input", content: [{ kind: "text", text: "the pinned doc" }] },
+    provenance: "world",
+  }
+  const address = mintHash(encodeDraft(specDraft)) as string
+  const { machine, port } = rig([
+    trap("bind", { name: "docs/pin", value: address }),
+    trap("bind", { name: "tools", value: ["bind", "load"] }),
+    say("standing"),
+  ])
+  machine.commit([specDraft])
+  port.boot(main, "begin")
+  await machine.settle()
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  const context = compile(machine.read, state)
+  const text = canonicalText(context.system as unknown as Json)
+  assert.ok(text.includes('"docs/pin"') && text.includes(address)) // the binding shows, address and all
+  assert.ok(text.includes('"tools"') && text.includes('"load"')) // the mask shows
+  assert.ok(!canonicalText(context.messages as unknown as Json).includes('"machine":{')) // a region, not a message
+})

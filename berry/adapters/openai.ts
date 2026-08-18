@@ -4,6 +4,7 @@ import type { Completion } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
 import type { Model, Sampling } from "../model/model.ts"
 import { logOf } from "../infra/log.ts"
+import type { ToolWire } from "./chat-wire.ts"
 import { readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
 
 const log = logOf("wire")
@@ -20,6 +21,9 @@ export type OpenAISeat = Readonly<{
   baseUrl?: string
   maxOutput?: number
   temperature?: number
+  /** User tool wires seated at composition — they project beside the
+   * machine instructions under the same mask. */
+  tools?: readonly ToolWire[]
   /** Witnesses inject their own fetch; production uses the platform's. */
   fetch?: typeof globalThis.fetch
 }>
@@ -39,7 +43,7 @@ export class OpenAIModel implements Model {
 
   async complete(context: Context, sampling: Sampling): Promise<Completion> {
     const temperature = sampling.temperature ?? this.seat.temperature
-    const tools = wireTools(context.tools)
+    const tools = wireTools(context.tools, this.seat.tools ?? [])
     const started = Date.now()
     try {
       const response = await this.client.chat.completions.create({

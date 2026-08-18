@@ -1,5 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
 import type { HeadId } from "../tape/block.ts"
@@ -13,6 +15,8 @@ import { INSTRUCTION_WIRE, readCompletion, wireMessages, wireTools } from "../ad
 import { OpenAIModel } from "../adapters/openai.ts"
 import { OpenRouterModel } from "../adapters/openrouter.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
+import { serperSearch } from "../adapters/serper.ts"
+import { readToolWires } from "../world/tools.ts"
 import { assembleModel } from "../model/assemble.ts"
 
 /**
@@ -198,4 +202,74 @@ test("a broken catalog refuses at the seam — unknown provider and unknown prot
     () => parseCatalog("providers:\n  p:\n    protocol: soap\n    auth_env: E\nmodels: {}\n"),
     /unknown protocol soap — known: openai, openrouter/,
   )
+})
+
+test("a user tool projects beside the machine instructions and narrows under the same mask", () => {
+  const extra = [{ name: "web-search", description: "search the web", parameters: { type: "object" } }]
+  const whole = wireTools(undefined, extra) as readonly { [key: string]: Json }[]
+  assert.equal(whole.length, Object.keys(TRAP_TABLE).length + 1)
+  const narrowed = wireTools(["bind", "web-search"], extra)
+  assert.equal(narrowed.length, 2)
+  assert.equal(wireTools(["bind"], extra).length, 1) // the mask hides the tool like any instruction
+})
+
+test("the seed disk defines the tool; the definitions read whole and junk teaches", () => {
+  const wires = readToolWires(join(import.meta.dirname, "..", "seed", "tools"))
+  assert.ok(wires.some((held) => held.name === "web-search"))
+  const dir = mkdtempSync(join(tmpdir(), "berry-tools-"))
+  try {
+    writeFileSync(join(dir, "bad.json"), JSON.stringify({ name: "tools/web", description: "x" }), "utf8")
+    assert.throws(() => readToolWires(dir), /name must match/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the serper seat searches through the privileged layer — charitable args, teaching faults, mapped results", async () => {
+  let seen: { url: string; body: { [key: string]: Json }; key: string | undefined } | undefined
+  const fetcher: typeof globalThis.fetch = async (input, init) => {
+    const headers = (init?.headers ?? {}) as { [key: string]: string }
+    seen = { url: String(input), body: JSON.parse(String(init?.body)) as { [key: string]: Json }, key: headers["x-api-key"] }
+    return new Response(
+      JSON.stringify({ organic: [{ title: "Berry", link: "https://b", snippet: "a machine" }, { title: "x", link: "y", snippet: "z" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )
+  }
+  const service = serperSearch({ key: "k", fetcher })
+  const ctx = { read: () => undefined, self: "main", state: undefined, headOf: () => undefined, args: "berry machine" }
+  const outcome = await service(ctx as never)
+  assert.ok(seen !== undefined && seen.key === "k" && seen.body["q"] === "berry machine") // a bare string IS the query
+  const part = outcome.content[0]
+  assert.ok(part !== undefined && part.kind === "json")
+  const results = (part.value as { results: readonly { title: Json }[] }).results
+  assert.equal(results.length, 2)
+  assert.equal(results[0]?.title, "Berry")
+  // missing query teaches the shape
+  const empty = await serperSearch({ key: "k", fetcher })({ args: {} } as never)
+  assert.match(JSON.stringify(empty.content), /search_query_missing/)
+  // a refused wire is a fault, never an empty success
+  const down: typeof globalThis.fetch = async () => new Response("busy", { status: 429 })
+  const refused = await serperSearch({ key: "k", fetcher: down })({ args: { query: "x" } } as never)
+  assert.match(JSON.stringify(refused.content), /search_failed/)
+})
+
+test("an async user tool runs the whole trap cycle — the privileged layer awaits and the pair lands", async () => {
+  const fetcher: typeof globalThis.fetch = async () =>
+    new Response(JSON.stringify({ organic: [{ title: "T", link: "L", snippet: "S" }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  const tape = new MemoryTape()
+  const model = new ScriptedModel([trap("web-search", { query: "berry" }), say("found it")])
+  const machine = new Machine(tape, model, { ...TRAP_TABLE, "web-search": serperSearch({ key: "k", fetcher }) })
+  const port = new Port(machine)
+  port.boot(main, "search please")
+  await machine.settle()
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  const tip = machine.read(state.tip)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
+  const kinds = []
+  for (const hash of tape.scan()) kinds.push(machine.read(hash)?.body.kind)
+  assert.deepEqual(kinds, ["boot", "input", "output", "result", "output"]) // trap → awaited service → pair → continuation
 })

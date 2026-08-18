@@ -7,6 +7,13 @@ import { seedFrom } from "../world/seed.ts"
 import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../model/assemble.ts"
+import { readToolWires } from "../world/tools.ts"
+import { serperSearch } from "../adapters/serper.ts"
+import type { Service } from "../machine/instructions.ts"
+import { TRAP_TABLE } from "../machine/instructions.ts"
+import { logOf } from "../infra/log.ts"
+
+const log = logOf("berry")
 import { WatchableTape } from "./watch.ts"
 import { serve } from "./server.ts"
 
@@ -31,15 +38,39 @@ const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
 
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
-const model = assembleModel(catalog, modelName)
+
+// user tools: the definition lives on the seed disk; the capability is a
+// service seated here by name — a definition without its capability is
+// not projected (a dead tool teaches nobody) and the diary says why
+const seedDir = join(import.meta.dirname, "..", "seed")
+const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: string | undefined }>) => Service | undefined }> = {
+  "web-search": (env) => {
+    const key = env["SERPER_API_KEY"]
+    return key === undefined || key === "" ? undefined : serperSearch({ key })
+  },
+}
+const table: { [tool: string]: Service } = { ...TRAP_TABLE }
+const toolWires = []
+for (const wire of readToolWires(join(seedDir, "tools"))) {
+  const seat = executors[wire.name]
+  const service = seat === undefined ? undefined : seat(process.env)
+  if (service === undefined) {
+    log.warn("tool_not_seated", { tool: wire.name, hint: seat === undefined ? "no executor for this definition" : "its key is not in the environment" })
+    continue
+  }
+  table[wire.name] = service
+  toolWires.push(wire)
+}
+
+const model = assembleModel(catalog, modelName, process.env, toolWires)
 const tape = new WatchableTape(new FileTape(dir))
-const machine = new Machine(tape, model)
+const machine = new Machine(tape, model, table)
 const berryPort = new Port(machine)
 
 // the machine loads from its tape; power-on reads the seed directory —
 // the boot disk — landing its closure (an unchanged seed costs nothing)
 // and booting main from its pins on a virgin tape only
-const seed = seedFrom(machine, berryPort, "main" as HeadId, join(import.meta.dirname, "..", "seed"))
+const seed = seedFrom(machine, berryPort, "main" as HeadId, seedDir)
 console.log(`seed ${seed.root.slice(0, 18)}… ${seed.booted ? "— main head powered on from the boot disk" : "landed; the tape already holds main"}`)
 
 const server = serve({ machine, port: berryPort, tape, model: modelName, origins })

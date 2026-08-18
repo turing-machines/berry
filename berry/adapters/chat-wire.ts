@@ -141,11 +141,17 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
   return out
 }
 
-/** The trap table's wire projection, narrowed by the head's mask. */
-export const wireTools = (mask?: readonly Name[]): readonly Json[] =>
-  Object.entries(INSTRUCTION_WIRE)
-    .filter(([name]) => mask === undefined || mask.includes(name))
-    .map(([name, held]) => ({ type: "function", function: { name, description: held.description, parameters: held.parameters } }))
+export type ToolWire = Readonly<{ name: string; description: string; parameters: unknown }>
+
+/** The trap table's wire projection, narrowed by the head's mask — the
+ * machine instructions and the seated user tools ride the same law. */
+export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = []): readonly Json[] =>
+  [
+    ...Object.entries(INSTRUCTION_WIRE).map(([name, held]) => ({ name, description: held.description, parameters: held.parameters as unknown })),
+    ...extra,
+  ]
+    .filter((held) => mask === undefined || mask.includes(held.name))
+    .map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 
 /** Read a vendor completion into the canonical vocabulary. Every dialect
  * word dies here: finish reasons map to the tape's stop spellings, the
