@@ -236,7 +236,11 @@ handed): the step never chooses, the chooser never steps.
 **Debt.** Transfer of control is a recorded obligation, not a call stack; the
 answer returns by closure delivery along the account record, and a child head's
 termination is delivered to its parent by the debt program (§7: debt and closure
-delivery are programs over the tape, never step mechanics). Idle is a declared state: a head
+delivery are programs over the tape, never step mechanics). Delivery is
+exactly-once by content: the delivery record is a deterministic function of the
+child's trace, so a replay collapses into the same address — the tape is the
+ledger, and a crash between the termination and its delivery heals on the next
+sweep with no bookkeeping. Idle is a declared state: a head
 with no debt is inactive, and this is visible.
 
 **The send acknowledgment tells the truth:** "enqueued — this is not a reply";

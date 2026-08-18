@@ -1,5 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
-import type { Block, BootConfig, Content, Draft, HeadId } from "../tape/block.ts"
+import type { Block, BootConfig, Content, Draft, HeadId, Provenance } from "../tape/block.ts"
 import { SEED_HEAD, draftOf, reservedHead } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 
@@ -35,13 +35,15 @@ export class Port {
     return this.machine.commit(drafts)
   }
 
-  /** Deliver an input — the write is the activation (§6). */
-  deliver(to: HeadId, content: Content | string): void {
+  /** Deliver an input — the write is the activation (§6). Provenance
+   * records what the admitting port knew: the world by default, "process"
+   * when a program over the tape speaks. */
+  deliver(to: HeadId, content: Content | string, provenance: Provenance = "world"): void {
     const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
     const state = this.machine.headOf(to)
     if (state === undefined) throw new Error(`port: unknown head ${to}`)
     if (state.status !== "open") throw new Error(`port: ${to} is closed — the trace stays readable but takes no input`)
-    this.machine.commit([draftOf(to, { kind: "input", content: parts }, "world")])
+    this.machine.commit([draftOf(to, { kind: "input", content: parts }, provenance)])
   }
 
   /** Power on the first head: the root boot has no base — its fold floor is

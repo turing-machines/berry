@@ -39,6 +39,14 @@ export class Machine {
     this.table = table
     this.read = readerOf(tape)
     this.recover()
+    // power-on resumes every owed debt: the worklist is no second truth —
+    // it re-derives from the fold, so a machine restarted over a tape with
+    // queued inputs or an unanswered continuation picks its work back up
+    // (§6: idle is DECLARED — a head with debt is never idle)
+    for (const head of this.heads()) {
+      const state = this.headOf(head)
+      if (state !== undefined && state.status === "open" && this.owes(state)) this.active.add(head)
+    }
   }
 
   /** The fold, cached; the cache is a snapshot the refold law governs. */

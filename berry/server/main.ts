@@ -4,6 +4,7 @@ import type { HeadId } from "../tape/block.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
 import { seedFrom } from "../world/seed.ts"
+import { deliverTermination, sweepDebts } from "../world/debt.ts"
 import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
@@ -70,8 +71,23 @@ const berryPort = new Port(machine)
 // the machine loads from its tape; power-on reads the seed directory —
 // the boot disk — landing its closure (an unchanged seed costs nothing)
 // and booting main from its pins on a virgin tape only
+// the debt program (§6): a program over the tape — every terminated
+// child's answer closure returns to its parent; the power-on sweep heals
+// any crash between a close and its delivery (replay is a dedup no-op)
+sweepDebts(machine, berryPort)
+tape.watch((hash) => {
+  const block = machine.read(hash)
+  if (block !== undefined && block.body.kind === "result" && machine.headOf(block.head)?.status === "closed") {
+    deliverTermination(machine, berryPort, block.head)
+  }
+})
+
 const seed = seedFrom(machine, berryPort, "main" as HeadId, seedDir)
 console.log(`seed ${seed.root.slice(0, 18)}… ${seed.booted ? "— main head powered on from the boot disk" : "landed; the tape already holds main"}`)
+
+// power-on continues what the tape owes — recovery pairs and resumed
+// debts settle without waiting for the first knock on the door
+void machine.settle().catch((error: unknown) => log.fault("settle_failed", { hint: String(error).slice(0, 300) }))
 
 const server = serve({ machine, port: berryPort, tape, model: modelName, origins })
 server.listen(port, bind, () => {

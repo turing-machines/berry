@@ -783,3 +783,24 @@ test("the register file projects whole — the pins stand in the machine region 
   const region = canonicalText(context.system as unknown as Json)
   assert.ok(region.includes('"system"') && region.includes(pin as string)) // the ALU sees its control registers
 })
+
+test("power-on resumes the owed debt — the worklist re-derives from the fold, no second truth", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
+  try {
+    {
+      const tape = new FileTape(dir)
+      const machine = new Machine(tape, new ScriptedModel([]))
+      const port = new Port(machine)
+      port.boot(main, "answer me") // the debt lands; the machine dies before settling
+    }
+    const revived = new Machine(new FileTape(dir), new ScriptedModel([say("resumed")]))
+    await revived.settle() // no new write, no door knock — the tape alone said what is owed
+    const state = revived.headOf(main)
+    assert.ok(state !== undefined)
+    assert.equal(state.inputQueue.length, 0)
+    const tip = revived.read(state.tip)
+    assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
