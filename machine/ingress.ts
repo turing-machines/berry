@@ -550,7 +550,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
     // modality; a door names it (a standing key like a run module's
     // `run/<name>/prompt`, or a digest) or mints a literal, scrubbed
     // like every ingress — never a second text lane.
-    const base = state.tip // the branch point: the child inherits the caller's store, the caller's own chain never moves
+    const base = state.tip // the branch point: grants resolve in the caller's view here; nothing crosses the birth base, and the caller's own chain never moves
     const read = (id: BlockId): Block | undefined => at.block(id)
     const fold = foldMap(read, base)
     const view = new StepView(at, fold)

@@ -380,8 +380,6 @@ test("§7.10 an aborted caller signal stops the callee driver before any pass, a
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerMap: () => new Map(),
-    read: () => undefined,
     signal: controller.signal,
   })
   assert.equal(stepped, 0) // no pass runs past the abort — no provider spend
@@ -652,8 +650,6 @@ test("§6.6 a CLOSED callee faults head_closed through the user-tools door — n
     tool: toolNameFrom("echo"),
     implementation: implementation.id,
     input: { word: "hi" },
-    callerMap: () => new Map(),
-    read: () => undefined,
     signal: controller.signal,
   })
   await assert.rejects(outcome, (e: unknown) => isFault(e) && e.fault.code === "head_closed")

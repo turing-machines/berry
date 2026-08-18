@@ -427,7 +427,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
         }
       }
     }
-    // §15.10: the `context` declaration is the costlier standing name —
+    // §15.10: the `system` declaration is the costlier standing name —
     // its whole projection enters every window's system region until
     // re-declared or cleared.
     if (keyClass !== undefined && keyClass.kind === "system" && block !== undefined) {

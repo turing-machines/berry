@@ -7,8 +7,8 @@ import { CODEC } from "../../core/codec.ts"
 import { mapKeyFrom, toolNameFrom } from "../../core/names.ts"
 import type { MapEntry, MapView } from "../../core/store.ts"
 import { isFault } from "../../core/fault.ts"
-import { WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectContext } from "../../mmi/context.ts"
-import { unansweredSendersOf } from "../../machine/compose.ts"
+import { WINDOW_PRESSURE_PERCENT, civilClock, compileBrief, compileContext, projectContext } from "../../mmi/context.ts"
+import { unansweredSendersOf } from "../../machine/compile.ts"
 import { sendProvenance } from "../../core/block.ts"
 import type { ContextSources } from "../../mmi/context.ts"
 
@@ -86,25 +86,25 @@ test("§9.2/§8.1 every declared entry is a block — a minted literal projects 
 })
 
 test("§10.9/§17.8 one composed order: THE DECLARATION ALONE opens the system region — no vendor kernel, no forced head; ANNOUNCEMENTS follow; the brief closes it", () => {
-  const context = composeContext({
+  const context = compileContext({
     system: [{ kind: "text", text: "standing" }],
     announcements: [{ client: "app", statement: "renders chat and pages" }],
     window: [],
-    brief: composeBrief("input"),
+    brief: compileBrief("input"),
     tools: [],
     carry: null,
   })
   assert.deepEqual(context.system[0], { kind: "text", text: "standing" })
   assert.equal(context.system[1]?.kind === "text" && context.system[1].text.startsWith("# ANNOUNCEMENTS"), true)
-  const bare = composeContext({ system: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const bare = compileContext({ system: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.deepEqual(bare.system, [], "an empty declaration is an EMPTY system region — nothing is forced")
   assert.match(context.brief, /input that just landed/)
-  assert.match(composeBrief("results"), /results of your own calls/)
+  assert.match(compileBrief("results"), /results of your own calls/)
   assert.match(context.brief, /words without a call put this head to sleep/)
 })
 
 test("§17.3 rendering adds wording, never semantics: declarations come from contracts and descriptors", () => {
-  const context = composeContext({
+  const context = compileContext({
     system: [],
     announcements: [],
     window: [],
@@ -142,7 +142,7 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
   const one = `proc:main:sha256:${"c".repeat(64)}`
   const two = `proc:main:sha256:${"d".repeat(64)}`
   const face = '#!/bin/sh exec server "$@"'
-  const context = composeContext({
+  const context = compileContext({
     system: [],
     processes: [
       { process: one, face },
@@ -163,25 +163,25 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
     "twin faces are counted in words under the markdown-headed region",
   )
   assert.ok(system.includes("sys_stop"), "the region names the ending gesture at the point of use")
-  const faceless = composeContext({ system: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const faceless = compileContext({ system: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
   const bare = faceless.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
   assert.ok(bare.includes(`- ${one} — LIVE`) && !bare.includes(`${one} — LIVE — `), "an empty face states nothing instead of a dangling dash")
-  const empty = composeContext({ system: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const empty = compileContext({ system: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("PROCESSES"), "no region when nothing lives")
 })
 
 test("§10.9/§10.14 the brief states the workspace root — a live model built a wrapper on a GUESSED workspace root and hunted the real one for three passes", () => {
-  const stated = composeBrief("input", { workspace: "/home/u/berry/workspace" })
+  const stated = compileBrief("input", { workspace: "/home/u/berry/workspace" })
   assert.ok(stated.includes("Workspace root: /home/u/berry/workspace"), "the root is a stated fact, never a guess")
   assert.ok(stated.includes("relative to it"), "the relation to the file tools is taught in place")
-  assert.ok(!composeBrief("input", {}).includes("Workspace root"), "an unwired workspace states nothing")
+  assert.ok(!compileBrief("input", {}).includes("Workspace root"), "an unwired workspace states nothing")
 })
 
 test("§10.9 the RUNS region states the head's own live spawned heads with their lifecycle — invisible state where the model looks", () => {
   // A live caller hand-kept a ledger of the four research lines
   // it had launched — bookkeeping the record already held, and a ledger
   // that survives while its heads close is a standing lie.
-  const context = composeContext({
+  const context = compileContext({
     system: [],
     spawned: [
       { head: "run/a", wait: false },
@@ -197,7 +197,7 @@ test("§10.9 the RUNS region states the head's own live spawned heads with their
   assert.ok(system.includes("# RUNS\n"), "the region is a markdown-headed section — the machine speaks the same document grammar as the declared content")
   assert.ok(system.includes("- run/a — LIVE\n- svc — LIVE (wait)"), system)
   assert.ok(system.includes("sys_send") && system.includes("last word"), "the region names the feeding gesture and the closure law at the point of use")
-  const empty = composeContext({ system: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const empty = compileContext({ system: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("RUNS"), "no region when nothing lives")
 })
 
@@ -205,7 +205,7 @@ test("§10.14 the brief states the clock: a pure civil rendering over the readin
   // Rendering is pure over { epochMs, offsetMinutes } — UTC getters on
   // the shifted instant — so these lines pin exactly on any host.
   assert.equal(
-    composeBrief("input", { clock: { epochMs: 0, offsetMinutes: 0 } }),
+    compileBrief("input", { clock: { epochMs: 0, offsetMinutes: 0 } }),
     "The clock reads Thu 1970-01-01 00:00 UTC+00:00. " +
       "This pass answers the input that just landed above. " +
       "Calls keep the work alive; words without a call put this head to sleep, " +
@@ -216,26 +216,26 @@ test("§10.14 the brief states the clock: a pure civil rendering over the readin
   assert.equal(civilClock({ epochMs: Date.UTC(2026, 7, 12, 12, 0), offsetMinutes: 180 }), "Wed 2026-08-12 15:00 UTC+03:00")
   assert.equal(civilClock({ epochMs: Date.UTC(2026, 7, 12, 2, 0), offsetMinutes: -330 }), "Tue 2026-08-11 20:30 UTC-05:30")
   // An unwired clock states no time — an embedded rig is a lawful machine.
-  assert.ok(!composeBrief("results").includes("clock"))
+  assert.ok(!compileBrief("results").includes("clock"))
 })
 
 test("§10.14/§10.20 the gauge rides the brief: spend with its budget, spend alone unbudgeted, nothing unmetered", () => {
-  const budgeted = composeBrief("input", { meter: { spent: 1234, budget: 100000, unit: "tokens" } })
+  const budgeted = compileBrief("input", { meter: { spent: 1234, budget: 100000, unit: "tokens" } })
   assert.ok(budgeted.startsWith("Metered spend: 1234 of 100000 tokens budgeted. "), budgeted)
-  const unbudgeted = composeBrief("input", { meter: { spent: 1234, budget: null, unit: "tokens" } })
+  const unbudgeted = compileBrief("input", { meter: { spent: 1234, budget: null, unit: "tokens" } })
   assert.ok(unbudgeted.startsWith("Metered spend: 1234 tokens. "), unbudgeted)
-  assert.ok(!composeBrief("input").includes("Metered"))
+  assert.ok(!compileBrief("input").includes("Metered"))
   // the clock line leads when both are wired
-  const both = composeBrief("results", { clock: { epochMs: 0, offsetMinutes: 0 }, meter: { spent: 5, budget: null, unit: "tokens" } })
+  const both = compileBrief("results", { clock: { epochMs: 0, offsetMinutes: 0 }, meter: { spent: 5, budget: null, unit: "tokens" } })
   assert.ok(both.startsWith("The clock reads Thu 1970-01-01 00:00 UTC+00:00. Metered spend: 5 tokens. "), both)
 })
 
 test("§10.14/§9.5 the window gauge: fill against the budget in its own measure; unbudgeted states no fill", () => {
-  const filled = composeBrief("input", { window: { size: 123456, max: 400000, unit: "chars" } })
+  const filled = compileBrief("input", { window: { size: 123456, max: 400000, unit: "chars" } })
   assert.ok(filled.startsWith("Window: 123456 of 400000 chars (31%). "), filled)
-  assert.ok(!composeBrief("input").includes("Window:"))
+  assert.ok(!compileBrief("input").includes("Window:"))
   // all three gauges in one tail, fixed order: clock, spend, window
-  const all = composeBrief("results", {
+  const all = compileBrief("results", {
     clock: { epochMs: 0, offsetMinutes: 0 },
     meter: { spent: 5, budget: null, unit: "tokens" },
     window: { size: 50, max: 100, unit: "chars" },
@@ -248,9 +248,9 @@ test("§10.14/§9.5 the window gauge: fill against the budget in its own measure
 
 test("§10.14/§21 high window pressure teaches a concrete compaction gesture without mutating state", () => {
   assert.equal(WINDOW_PRESSURE_PERCENT, 70)
-  const below = composeBrief("input", { window: { size: 699, max: 1000, unit: "chars" } })
+  const below = compileBrief("input", { window: { size: 699, max: 1000, unit: "chars" } })
   assert.ok(!below.includes("Window pressure is high"))
-  const high = composeBrief("results", { window: { size: 700, max: 1000, unit: "chars" } })
+  const high = compileBrief("results", { window: { size: 700, max: 1000, unit: "chars" } })
   assert.match(high, /Window pressure is high/)
   assert.match(high, /re-store `system`/)
   assert.match(high, /window\/after/)
@@ -259,8 +259,8 @@ test("§10.14/§21 high window pressure teaches a concrete compaction gesture wi
 
 test("§12.12 the PROCESSES region states a view's EVIDENCE, never a claim — a fallback window once read as dock success through an unconditional 'shown beside'", () => {
   const id = `proc:main:sha256:${"e".repeat(64)}`
-  const compose = (view: NonNullable<NonNullable<Parameters<typeof composeContext>[0]["processes"]>[number]["view"]>): string =>
-    composeContext({ system: [], processes: [{ process: id, face: "#!app", view }], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  const compose = (view: NonNullable<NonNullable<Parameters<typeof compileContext>[0]["processes"]>[number]["view"]>): string =>
+    compileContext({ system: [], processes: [{ process: id, face: "#!app", view }], announcements: [], window: [], brief: "b", tools: [], carry: null })
       .system.map((part) => (part.kind === "text" ? part.text : ""))
       .join("\n")
 
@@ -291,7 +291,7 @@ test("§12.12 the PROCESSES region states a view's EVIDENCE, never a claim — a
 })
 
 test("§12.13 the ANNOUNCEMENTS region renders attach offers structurally — the model copies an offer name instead of inferring hosting from prose", () => {
-  const context = composeContext({
+  const context = compileContext({
     system: [],
     announcements: [
       { client: "berry-desktop", statement: "renders everything", attach: [{ offer: "desktop-pane", wire: "cdp/1.3", presentation: "in-dock" }] },
@@ -308,13 +308,13 @@ test("§12.13 the ANNOUNCEMENTS region renders attach offers structurally — th
 })
 
 test("docs/LIVE.md: the brief states the admitted streaming model — invisible state made visible, so the dial gesture is derivable, never guessed", () => {
-  const stated = composeBrief("input", { live: { provider: "gemini", model: "gemini-test-live" } })
+  const stated = compileBrief("input", { live: { provider: "gemini", model: "gemini-test-live" } })
   assert.ok(stated.includes('"provider":"gemini"') && stated.includes('"gemini-test-live"'), "the exact model/config value is stated")
   assert.ok(stated.includes("every vendor turn is this head's ordinary pass"), "the brief teaches one stepper — never a special live trajectory")
   assert.ok(!stated.includes("no passes run"), "the retired second-mechanism teaching cannot return")
   assert.ok(stated.includes("single sys_run") && stated.includes('"model/config"'), "the ONE birth gesture is named at the point of use — the store→run→restore sandwich is dead")
   assert.ok(!stated.includes("sys_store model/config"), "the retired sandwich teaching cannot return")
-  assert.ok(!composeBrief("input", {}).includes("Live model"), "an unwired gauge states nothing")
+  assert.ok(!compileBrief("input", {}).includes("Live model"), "an unwired gauge states nothing")
 })
 
 test("§7.5 THE ASKED ANSWER RETURNS — the debt derivation: only a reply-awaiting envelope owes; answered clears; a one-way send and a machine relay never owe", () => {

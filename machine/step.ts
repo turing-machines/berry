@@ -31,7 +31,7 @@ import { KEY_UNKNOWN, StepView } from "./step-view.ts"
 import { Head } from "./head.ts"
 import { Carries } from "./carries.ts"
 import { admitSystoolCall, admitUserCall, GRAPH_POINTER_PREFIX, hasAdmitter, readGraphPointer } from "./admission.ts"
-import { composePass } from "./compose.ts"
+import { compilePass } from "./compile.ts"
 import { pointedInputFault, readDeclaredInput } from "./input-hints.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import type { SystoolTable } from "./systool-table.ts"
@@ -133,11 +133,11 @@ export type StepOutcome =
   | Readonly<{ kind: "settled"; tip: BlockId; calls: number; continuation: boolean }>
   | Readonly<{ kind: "empty"; fault: Fault }>
   | Readonly<{ kind: "fence-lost" }>
-  /** §10.13: a failed pass carries its class — `compose` faults are
+  /** §10.13: a failed pass carries its class — `compile` faults are
    * deterministic for the StepView (an unchanged rerun ends identically
    * by construction), `output` faults depend on the sampled pass. The
    * ladder picks the rung from the class, never from guesswork. */
-  | Readonly<{ kind: "fault"; phase: "compose" | "output"; fault: Fault }>
+  | Readonly<{ kind: "fault"; phase: "compile" | "output"; fault: Fault }>
 
 
 /** What the composer tells a surface (§10.6): a part beside it, entered
@@ -207,14 +207,14 @@ export class Step {
     if (state === undefined) throw fault(HEAD_UNKNOWN, { head: headName })
     if (state.status !== "open") throw fault(HEAD_CLOSED, { head: headName })
 
-    // §10.13: a compose fault is deterministic for the StepView — it
+    // §10.13: a compile fault is deterministic for the StepView — it
     // returns as its class, never thrown into the wire rung where an
     // unchanged rerun would repeat identically and silently forever.
-    let composed: Awaited<ReturnType<typeof composePass>>
+    let composed: Awaited<ReturnType<typeof compilePass>>
     try {
-      composed = await composePass(this.parts, state, snapshot)
+      composed = await compilePass(this.parts, state, snapshot)
     } catch (error) {
-      if (isFault(error)) return { kind: "fault", phase: "compose", fault: error.fault }
+      if (isFault(error)) return { kind: "fault", phase: "compile", fault: error.fault }
       throw error
     }
     const { view, deliveries, userTools, config, context, hiddenSystools } = composed
@@ -892,8 +892,6 @@ export class Step {
           tool: message.tool,
           implementation: userImplementation,
           input: message.input,
-          callerMap: ctx.map,
-          read: (id) => view.block(id),
           signal: ctx.signal, // §7.10
         })
       } catch (error) {

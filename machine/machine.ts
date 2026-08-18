@@ -21,7 +21,7 @@ import type { LiveProcess, LiveView } from "./process-manager.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Step } from "./step.ts"
 import type { LiveSelection, StepParts } from "./step.ts"
-import { composePass, modelConfigOf } from "./compose.ts"
+import { compilePass, modelConfigOf } from "./compile.ts"
 import { foldMapEntry, MODEL_CONFIG_KEY } from "../core/store.ts"
 import type { ModelEntry } from "../ports/model.ts"
 import { Carries } from "./carries.ts"
@@ -329,7 +329,7 @@ export class Machine {
       if (this.stopping) return // §16.9: the loop ends at its next look
       this.nudged.delete(head)
       // §7.9/§14.15 at runtime: unfinished committed calls settle before
-      // any pass — a strand behind newer blocks would compose an
+      // any pass — a strand behind newer blocks would compile an
       // unanswerable window forever. An interrupt terminalizes by the
       // §7.9 table; any other severed step resumes what is internal and
       // terminalizes the rest, exactly as boot does.
@@ -425,7 +425,7 @@ export class Machine {
         if (outcome.kind === "fault") {
           this.log.warn("pass failed", { head, code: outcome.fault.code, phase: outcome.phase })
           this.observation.fault(head, outcome.fault) // §16.4
-          if (outcome.phase === "compose") {
+          if (outcome.phase === "compile") {
             // §10.13: deterministic for the StepView — an unchanged rerun
             // ends identically by construction, so the silent rung is
             // skipped and the fault lands as teaching from the first
@@ -577,7 +577,7 @@ export class Machine {
     return born
   }
 
-  /** Open a waiting line's plumbing at birth: compose once, hand the
+  /** Open a waiting line's plumbing at birth: compile once, hand the
    * pump the wire. A refused dial only logs — the door stands, and
    * the pump's wire-follows-the-bytes redial heals on the first word. */
   private async primeLine(head: HeadName): Promise<void> {
@@ -587,7 +587,7 @@ export class Machine {
       const snapshot = await this.parts.records.snapshot()
       const state = snapshot.head(head)
       if (state === undefined || state.status !== "open") return
-      const composed = await composePass(this.stepParts, state, snapshot)
+      const composed = await compilePass(this.stepParts, state, snapshot)
       await pump.ensure(head, composed.config, composed.context)
     } catch (error) {
       this.log.warn("waiting line prime failed", { head, error: String(error) })
@@ -609,7 +609,7 @@ export class Machine {
   }
 
   /** §10.22: each head's RESOLVED chat model — the one resolution the
-   * composer performs (compose.ts), served whole so a client shows
+   * compiler performs (compile.ts), served whole so a client shows
    * the standing selection; no second derivation. The caller's own
    * snapshot rides in so an index door reads ONE revision, never two
    * racing ones. */

@@ -1024,7 +1024,7 @@ test("§10.14 eviction states itself: history the size cut removed is a NOTICE, 
   const system = JSON.stringify(context.system)
   assert.ok(system.includes("window_evicted"), "the loss is a stated notice")
   assert.match(system, /\\?"blocks\\?":\d/) // the count of what left rides the notice
-  assert.ok(system.includes("declare it in `context`"), "the notice teaches the compaction road")
+  assert.ok(system.includes("declare it in `system`"), "the notice teaches the compaction road")
 })
 
 test("§10.6 the event model is TOTAL over the queue: send, a landed teaching and an interrupt's flush each fire a queue notice — a silent write strands every mirror", async () => {

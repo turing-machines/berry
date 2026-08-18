@@ -51,9 +51,9 @@ export type BriefGauges = Readonly<{
   workspace?: string | undefined
   /** docs/LIVE.md: the composition's admitted STREAMING model is
    * invisible state where the model looks (§9.1) — without the
-   * statement the dial gesture is a guess; stated, the sandwich
-   * (store → run → restore) follows from what the model already
-   * knows. Unwired states nothing. */
+   * statement the dial gesture is a guess; stated, the ONE birth
+   * gesture (sys_run whose map carries the config) follows from what
+   * the model already knows. Unwired states nothing. */
   live?: Readonly<{ provider: string; model: string; language?: string }> | undefined
 }>
 
@@ -65,7 +65,7 @@ export const WINDOW_PRESSURE_PERCENT = 70
  * question this pass answers, and what each ending performs. Nothing
  * of it settles: a moment worth remembering is content the model
  * writes itself. */
-export const composeBrief = (question: "input" | "results", gauges: BriefGauges = {}): string => {
+export const compileBrief = (question: "input" | "results", gauges: BriefGauges = {}): string => {
   const clock = gauges.clock === undefined ? "" : `The clock reads ${civilClock(gauges.clock)}. `
   const meter = gauges.meter
   const spend =
@@ -124,7 +124,7 @@ export type ContextSources = Readonly<{
 export type ProjectedContext = Readonly<{ entries: readonly MessagePart[]; notices: readonly Fault[] }>
 
 /**
- * Context projection (§9.2) — the head's `context` entry is ONE message
+ * System projection (§9.2) — the head's `system` entry is ONE message
  * block whose ordered parts declare the system region: each block part pins
  * standing content (an addressed `system`/`user`/`assistant` message —
  * ordered parts as system entries — or a blob whose bytes decode as
@@ -317,7 +317,7 @@ const viewEvidence = (view: Readonly<{ attach?: Readonly<{ offer: string; host?:
  * turn brief. Nothing else enters the composed messages; tools ride
  * beside them as the filtered table.
  */
-export const composeContext = (inputs: ContextInputs): ModelContext => {
+export const compileContext = (inputs: ContextInputs): ModelContext => {
   // §17.8: THE DECLARATION ALONE composes the system region — no vendor
   // kernel, no forced head: a head with an empty declaration runs bare
   // (the contracts and the brief still teach the machine's physics at

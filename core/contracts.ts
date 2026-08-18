@@ -60,7 +60,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
   input: {
     type: "object",
     properties: {
-      key: { type: "string", description: 'the key, e.g. "tools/search", "context" or "notes/plan"' },
+      key: { type: "string", description: 'the key, e.g. "tools/search", "system" or "notes/plan"' },
       value: { description: `${VALUE_DESCRIPTION}; a tools/* key takes its descriptor object here — its body field carries the implementation the same ways, graph:<address> included; null clears the key` },
     },
     required: ["key", "value"],

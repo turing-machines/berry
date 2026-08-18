@@ -740,7 +740,10 @@ type MapView = ReadonlyMap<MapKey, MapEntry>
    atomically), `table/held` (the head's HELD TABLE — a standing JSON
    array of tool names this head's table holds EXACTLY, §14.3's
    scalable attenuation form; absent, the granted-minus-hidden
-   default stands whole). Every other key
+   default stands whole), `head` (the birth note — caller, lifecycle,
+   ending law: the closure delivery, the RUNS region and the
+   `"caller"` address read it, its value stays verbatim with charity
+   in the one reader, and clearing it is unlink, §6.7). Every other key
    is FREE storage — first-class, whatever its suffix: listed with its
    nature and block id in the MAP region of the composed context
    (§10.9), read back with `sys_load`. The head's own memory index is
@@ -955,7 +958,7 @@ are not one shared execution abstraction.
    provider prose — confabulated an inheritance diagnosis and cleared
    its own seed instruction. The wire dialect encodes materialized media it can
    carry and refuses what it cannot with `model_media_unsupported`
-   before any request — a deterministic compose-class teaching
+   before any request — a deterministic compile-class teaching
    (§10.13), never a silent wire retry.
 6. Observation is one channel and never a commit path: transient events
    for streaming; a settlement notification carrying only the committed
@@ -2634,7 +2637,7 @@ are its own.
 1. Sequence: capture snapshot, tip, epoch and queue prefix → prepare
    delivery blocks uncommitted → fold the MapView from the captured tip →
    project the prompt, tools, config and Window including prepared inputs →
-   compose neutral ModelContext → stream and decode events into new
+   compile the neutral ModelContext → stream and decode events into new
    descriptors, an optional `assistant` block and calls, resolving
    targets in emission order (the value readers minting their literal
    content blocks) → after blob durability, one commit of descriptors,

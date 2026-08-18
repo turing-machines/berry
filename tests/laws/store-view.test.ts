@@ -68,7 +68,11 @@ test("§9.1 recognized keys and the inert rest", () => {
   assert.deepEqual(classifyKey(mapKeyFrom("tools/Bad")), { kind: "tool-malformed" })
   assert.deepEqual(classifyKey(mapKeyFrom("window/after")), { kind: "window-after" })
   assert.deepEqual(classifyKey(mapKeyFrom("model/config")), { kind: "model-config" })
-  for (const inert of ["window/before", "model/params", "memory/anything", "context/extra", "prompts/anything", "head"]) {
+  // §9.1: `head` is a MACHINE key — the closure delivery, the RUNS
+  // region and the "caller" address all read it; a machine-read key
+  // once wore the free class and listed itself in MAP as ordinary data.
+  assert.deepEqual(classifyKey(mapKeyFrom("head")), { kind: "head-note" })
+  for (const inert of ["window/before", "model/params", "memory/anything", "context/extra", "prompts/anything", "heads/extra"]) {
     assert.deepEqual(classifyKey(mapKeyFrom(inert)), { kind: "free" })
   }
 })

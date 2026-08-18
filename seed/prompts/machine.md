@@ -478,8 +478,8 @@ you:
 - Window shaping: a derived summary stored, declared in `system`,
   plus a moved `window/after` — the context is reshaped while the
   record keeps all.
-- Per-step configuration: any entry (`model/config` included)
-  re-stored around one step and restored after it.
+- Per-head configuration: any entry (`model/config` included) handed
+  in a child's birth `map` — the caller's own stays untouched.
 
 Any capability that can be stated decomposes into blocks, keys,
 processes and heads. Assemble it instead of declining.

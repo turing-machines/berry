@@ -12,7 +12,7 @@ import { classifyKey, foldMap, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStored
 import { effectiveBudget, foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { ModelConfig, WindowMessage } from "../ports/model.ts"
 import { redactJson } from "../ports/log.ts"
-import { composeBrief, composeContext, projectContext } from "../mmi/context.ts"
+import { compileBrief, compileContext, projectContext } from "../mmi/context.ts"
 import { previewOf, projectParts, renderResult } from "../mmi/result-render.ts"
 import type { ToolEntry } from "../core/contracts.ts"
 import { COMPUTER_CAPABILITY } from "./systool-table.ts"
@@ -84,13 +84,13 @@ export const unansweredSendersOf = (
   return new Set([...awaiting.entries()].filter(([, owed]) => owed).map(([head]) => head))
 }
 
-/** §16.1 compose: the captured snapshot through the neutral
+/** §16.1 THE CONTEXT COMPILER: the captured snapshot through the neutral
  * ModelContext — deliveries prepared uncommitted, MapView folded
  * from the captured tip, system region, tools, config and Window projected.
  * Deterministic for the StepView (§16.7); every fault it throws is
- * the `compose` class of §10.13. Carved beside the Step (§16.2): the
+ * the `compile` class of §10.13. Carved beside the Step (§16.2): the
  * pass lifecycle runs it, never the other way around. */
-export const composePass = async (parts: StepParts, state: HeadState, snapshot: RecordSnapshot) => {
+export const compilePass = async (parts: StepParts, state: HeadState, snapshot: RecordSnapshot) => {
   // §8.2: the head's map folds ONCE from the captured tip
   // and lives inside the StepView — admission's resolveKey and
   // composition read the same table. A view built before the fold
@@ -192,7 +192,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
             code: "window_evicted",
             detail: {
               blocks: folded.evicted,
-              hint: "the oldest blocks left the window by size — everything stays addressable in the record; to choose what history you keep, emit a continuity summary, store it under a key of yours, declare it in `context`, then set window/after to that store ack",
+              hint: "the oldest blocks left the window by size — everything stays addressable in the record; to choose what history you keep, emit a continuity summary, store it under a key of yours, declare it in `system`, then set window/after to that store ack",
             },
           },
         ]
@@ -340,7 +340,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
   // canonical text round-trip scrubs every string in it.
   const context = redactJson(
     parts.redact,
-    composeContext({
+    compileContext({
       system: declared.entries,
       map: mapListing,
       // §10.9: the head's own LIVE processes — invisible state stated
@@ -349,7 +349,7 @@ export const composePass = async (parts: StepParts, state: HeadState, snapshot: 
       spawned,
       announcements: parts.announcements?.() ?? [],
       window,
-      brief: composeBrief(state.inputQueue.length > 0 ? "input" : "results", {
+      brief: compileBrief(state.inputQueue.length > 0 ? "input" : "results", {
         clock: parts.clock?.(),
         workspace: parts.workspace,
         live: parts.liveModel,

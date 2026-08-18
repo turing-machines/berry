@@ -99,8 +99,9 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
  * MapView is derived, never stored (§8.4): a pure fold along
  * `parents[0]` of successful `sys_store` results. Later results shadow
  * earlier; null removes; merge parents import nothing — the walk never
- * leaves the first-parent path. A branch child inherits the view
- * through the chain and diverges after (§13.3); an import never
+ * leaves the first-parent path and never crosses a birth base
+ * (§13.3 THE BIRTH IS A MAP — a child's view is exactly its birth
+ * entries plus its own stores); an import never
  * applies (§5.6). Non-success changes no view.
  */
 /** The checkpoint content codec (§8.4): the complete view as one
@@ -312,8 +313,12 @@ export const systemDeclarationBlock = (pins: readonly BlockId[], provenance: Pro
     parents: [...pins],
   })
 /** §13.3/§6.7: the head's birth note — caller, lifecycle, ending law.
- * A free-shaped key the machinery reads by name; the closure delivery
- * and the RUNS region consult it, and clearing it is unlink. */
+ * A MACHINE key: the closure delivery, the RUNS region and the
+ * `"caller"` address all read it, so the classifier owns it (a
+ * machine-read key once wore the free class and listed itself in the
+ * MAP region as ordinary data). The value stays verbatim — its
+ * charity lives in the ONE reader (headNoteFrom: a mangled note is
+ * inert) — and clearing it is unlink, the head's own lawful gesture. */
 export const HEAD_NOTE_KEY = mapKeyFrom("head")
 /** §8.4 THE CHECKPOINT IS A CACHE THAT LIVES BY THE LAWS OF DATA: a
  * machine-minted pair whose content block carries the complete folded
@@ -335,6 +340,7 @@ export const CHECKPOINT_OP = "map.checkpoint"
 export const MACHINE_KEY_SPELLINGS: readonly string[] = [
   `${TOOLS_NAMESPACE}*`,
   SYSTEM_KEY as string,
+  HEAD_NOTE_KEY as string,
   MODEL_CONFIG_KEY as string,
   WINDOW_AFTER_KEY as string,
   TABLE_HELD_KEY as string,
@@ -348,6 +354,7 @@ export type KeyClass =
   | Readonly<{ kind: "model-config" }>
   | Readonly<{ kind: "table-held" }>
   | Readonly<{ kind: "checkpoint" }>
+  | Readonly<{ kind: "head-note" }>
   | Readonly<{ kind: "free" }>
 
 export const classifyKey = (key: MapKey): KeyClass => {
@@ -360,6 +367,7 @@ export const classifyKey = (key: MapKey): KeyClass => {
       return { kind: "tool-malformed" }
     }
   }
+  if (key === HEAD_NOTE_KEY) return { kind: "head-note" }
   if (key === WINDOW_AFTER_KEY) return { kind: "window-after" }
   if (key === MODEL_CONFIG_KEY) return { kind: "model-config" }
   if (key === TABLE_HELD_KEY) return { kind: "table-held" }

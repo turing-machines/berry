@@ -531,7 +531,8 @@ export const admitStoreWrite = (
   }
   if (keyClass.kind === "model-config") {
     // §17 Priors 3 (a live tape, 2026-08-16): "" IS absence — a model
-    // restoring the sandwich spelled the clear as an empty string, the
+    // restoring its config after a spawn spelled the clear as an
+    // empty string, the
     // refusal left the LIVE config standing on the caller, and the
     // root line was covered as a live head. The charitable read makes
     // the natural spelling of "back to the default" lawful.
@@ -824,7 +825,7 @@ export const readBirthMap = (view: StepView, rawMap: JsonValue | undefined, fact
     }
     bound.add(key as string)
     const kind = classifyKey(key).kind
-    if (kind === "window-after" || (key as string) === (HEAD_NOTE_KEY as string)) {
+    if (kind === "window-after" || kind === "head-note") {
       throw fault("tool_input_invalid", {
         path: `$.map[${at}]`,
         observed: entry["key"],

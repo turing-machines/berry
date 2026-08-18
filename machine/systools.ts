@@ -163,8 +163,8 @@ export const systemDeclaration = (pins: readonly BlockId[]): Block => systemDecl
 /**
  * §13.3/§14.11: the one declaration+boundary tail every branch setup ends
  * with — machine-authored pairs land the composed `system`
- * declaration (shadowing the inherited one, so THE SYSTEM REGION IS A BIRTH
- * STATEMENT with no sweep at all), let the caller add its own note
+ * declaration (the deepest pair IS the birth base the fold stops at,
+ * §13.3), let the caller add its own note
  * pairs, then set `window/after` past everything so the setup never
  * enters Window. Per-law differences (the callee's mirror clears, the
  * spawn note) stay at the call sites.
@@ -213,17 +213,6 @@ const freshHead = async (records: RecordStore, name: HeadName) => {
   return state
 }
 
-/** §14.11 COMPLETED for the spawn road: the child inherits the store
- * AS IT STANDS AT DISPATCH. The branch bases on the call block, and a
- * barrier earlier in the same output has its result only on the
- * caller's continuation — invisible to the child's fold — so the
- * taught sandwich (store → run → restore, the head patterns) once
- * delivered nothing: a live dial's `model/config` never reached the
- * call head and the callee stepped on the caller's model. The
- * differing entries re-store on the child's own segment, gated on the
- * difference itself (self-verifying: an entry the child's fold
- * already speaks is never copied); the keys the branch setup itself
- * owns stay its own. */
 /** §13.3: sys_run branch setup — the shared tail plus the spawn note
  * stating both names, the lifecycle and its ending law at the point of
  * use. The note is a minted content block like any other standing

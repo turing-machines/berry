@@ -37,14 +37,7 @@ export type CalleeDeps = Readonly<{
   implementation: BlockId
   input: JsonValue
   /** §14.11/§8.4: the caller's standing state as it stands AT DISPATCH —
-   * a thunk, because a barrier earlier in the same output may have bound
-   * `tools/*` since composition, and the clears must match the live
-   * view. */
-  callerMap: () => MapView
-  /** The Step's own view reader — the mirror clear (§13.3) decodes
-   * inherited descriptors through it. */
-  read: (id: BlockId) => Block | undefined
-  /** §7.10: the Step signal propagates to user tools — an interrupted
+   * §7.10: the Step signal propagates to user tools — an interrupted
    * caller stops stepping its callee instead of burning passes. */
   signal: AbortSignal
 }>
