@@ -6,7 +6,7 @@ import type { JsonValue } from "../../core/json.ts"
 import { isJsonObject } from "../../core/json.ts"
 import type { Fault } from "../../core/fault.ts"
 import { fault } from "../../core/fault.ts"
-import { blockIdFromText } from "../../core/codec.ts"
+import { blockIdFromText, CODEC } from "../../core/codec.ts"
 import { Block as BlockClass, blockEnvelope } from "../../core/block.ts"
 import { headNameFrom } from "../../core/names.ts"
 import type { HeadChange, RecordCommit } from "../../core/store-model.ts"
@@ -192,10 +192,13 @@ const lockIsStale = (held: string, resolved: string): boolean => {
   }
 }
 
+// The log line rides the ONE canonical serializer (§2.4) — the same
+// text form bundles use, so no second framing of durable bytes exists;
+// the reader stays plain JSON, so every earlier line replays unchanged.
 const encodeCommitLine = (commit: RecordCommit): string =>
-  JSON.stringify({
+  CODEC.text({
     blocks: commit.blocks.map(blockEnvelope),
-    headChanges: commit.headChanges,
+    headChanges: commit.headChanges as unknown as JsonValue,
   }) + "\n"
 
 const decodeCommitLine = (value: JsonValue, line: number): RecordCommit => {

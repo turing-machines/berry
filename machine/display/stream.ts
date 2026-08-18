@@ -59,7 +59,7 @@ export type StreamFacts = Readonly<{ connected: boolean; label: string }>
  * [item utf8][payload bytes]. Encoded here and decoded by every
  * transport through `unframeOf` below — a transport hand-decoding the
  * same bytes was one spelling change away from silent desync. */
-export const frameOf = (item: string, bytes: Uint8Array): Uint8Array => {
+const frameOf = (item: string, bytes: Uint8Array): Uint8Array => {
   const name = new TextEncoder().encode(item).subarray(0, 255)
   const out = new Uint8Array(1 + name.byteLength + bytes.byteLength)
   out[0] = name.byteLength

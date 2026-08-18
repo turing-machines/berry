@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isFault } from "../../core/fault.ts"
-import { Block, MESSAGE_TYPE } from "../../core/block.ts"
+import { Block, blockEnvelope, MESSAGE_TYPE } from "../../core/block.ts"
+import { CODEC } from "../../core/codec.ts"
 import { FileBlobs } from "../../adapters/storage/file-blobs.ts"
 import { FileRecords } from "../../adapters/storage/file-records.ts"
 import { runRecordStoreSuite } from "./record-store-suite.ts"
@@ -269,6 +270,27 @@ test("§5.1 a failed log write poisons the instance: no optimistic retry can dou
     assert.ok(at.block(block.id) !== undefined)
     assert.equal(at.block(second.id), undefined)
     await reopened.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("§2.4 the log line rides the ONE canonical serializer — no second framing of durable bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "berry-canon-"))
+  try {
+    const blobs = await FileBlobs.open(join(dir, "blobs"))
+    const records = await FileRecords.open(join(dir, "records"), blobs)
+    const block = Block.create({
+      type: MESSAGE_TYPE,
+      payload: { role: "user", parts: [{ kind: "text", text: "one framing" }] },
+      provenance: { kind: "machine", data: null },
+      parents: [],
+    })
+    await records.commit({ blocks: [block], headChanges: [] })
+    await records.close()
+    const log = await readFile(join(dir, "records", "log.ndjson"), "utf8")
+    const line = log.split("\n").filter((l) => l !== "").at(-1)
+    assert.equal(line, CODEC.text({ blocks: [blockEnvelope(block)], headChanges: [] }))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

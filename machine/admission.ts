@@ -339,7 +339,7 @@ const checkChain = (view: StepView, descriptor: BlockId, body: BlockId): void =>
  * mints, a `sha256:…` digest or a standing key links, a tool's key
  * runs its body. An instruction a model runs under is a BLOCK — the
  * same for every modality — so no door grows a text lane of its own. */
-export const readExecutionValue = (view: StepView, raw: JsonValue, path = "$.value", provenance?: Provenance): ValueOperand =>
+const readExecutionValue = (view: StepView, raw: JsonValue, path = "$.value", provenance?: Provenance): ValueOperand =>
   derefExecution(view, readValueOperand(view, raw, path, provenance))
 
 const derefExecution = (view: StepView, operand: ValueOperand): ValueOperand => {
