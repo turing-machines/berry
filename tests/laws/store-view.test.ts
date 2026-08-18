@@ -63,7 +63,7 @@ test("§8.3 non-success changes no view", () => {
 })
 
 test("§9.1 recognized keys and the inert rest", () => {
-  assert.deepEqual(classifyKey(mapKeyFrom("context")), { kind: "context" })
+  assert.deepEqual(classifyKey(mapKeyFrom("system")), { kind: "system" })
   assert.deepEqual(classifyKey(mapKeyFrom("tools/search")), { kind: "tool", tool: "search" })
   assert.deepEqual(classifyKey(mapKeyFrom("tools/Bad")), { kind: "tool-malformed" })
   assert.deepEqual(classifyKey(mapKeyFrom("window/after")), { kind: "window-after" })

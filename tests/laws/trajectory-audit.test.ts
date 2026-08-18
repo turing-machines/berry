@@ -17,8 +17,8 @@ test("trajectory audit reports unsafe patterns without echoing credential or mes
   const installCall = block(id("b"), { role: "tool_call", tool: "sys_store", input: {}, targets: {} }, { kind: "model", data: { usage: { input: 100, output: 10 } } })
   const toolResult = block(id("c"), { role: "tool_result", call: installCall.id, status: "ok", store: { key: "tools/unused", block: id("d") } })
   const skillResult = block(id("e"), { role: "tool_result", call: installCall.id, status: "ok", store: { key: "skills/mcp", block: skill.id } })
-  const declareCall = block(id("f"), { role: "tool_call", tool: "sys_store", input: { key: "context", value: ["skills/mcp"] }, targets: {} }, { kind: "model", data: { usage: { input: 10, output: 5 } } })
-  const declareResult = block(id("g"), { role: "tool_result", call: declareCall.id, status: "ok", store: { key: "context", block: id("h") } })
+  const declareCall = block(id("f"), { role: "tool_call", tool: "sys_store", input: { key: "system", value: ["skills/mcp"] }, targets: {} }, { kind: "model", data: { usage: { input: 10, output: 5 } } })
+  const declareResult = block(id("g"), { role: "tool_result", call: declareCall.id, status: "ok", store: { key: "system", block: id("h") } })
   const report = auditTrajectoryText(`${JSON.stringify({ blocks: [skill, installCall, toolResult, skillResult, declareCall, declareResult], headChanges: [] })}\n`)
 
   assert.equal(report.credentials.signals, 1)

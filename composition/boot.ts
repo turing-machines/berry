@@ -8,14 +8,14 @@ import type { MapKey } from "../core/names.ts"
 import { ROOT_HEAD, mapKeyFrom } from "../core/names.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { BlockReader, MapEntry, StoreRecord, MapView } from "../core/store.ts"
-import { CONTEXT_KEY, foldMap, readSettledStore, readStoredJson, WINDOW_AFTER_KEY } from "../core/store.ts"
+import { SYSTEM_KEY, foldMap, readSettledStore, readStoredJson, WINDOW_AFTER_KEY } from "../core/store.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
 import { decodeBundle, rootsOf } from "../core/bundle.ts"
 import { closureOf } from "../core/graph.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import { Head } from "../machine/head.ts"
-import { contextDeclaration, machineStorePair, mapCheckpointBlocks } from "../machine/systools.ts"
+import { systemDeclaration, machineStorePair, mapCheckpointBlocks } from "../machine/systools.ts"
 import { readValueOperand } from "../machine/admission.ts"
 import { StepView } from "../machine/step-view.ts"
 import { SEED_BOUNDARY_OP, SEED_ENTRY_OP } from "./bake.ts"
@@ -87,10 +87,16 @@ const resetOf = (bundle: SeedBundle): Readonly<{ declaration: Block; minted: rea
   if (!isJsonObject(stated)) {
     throw fault("seed_bundle_invalid", { key: RESET_SPEC_KEY, expected: "a stored RunInput — the head spec shape" })
   }
-  const declared = stated["context"]
+  // THE BIRTH IS A MAP (§13.3): the reset vector reads the spec's one
+  // `system` entry — the root head\'s standing declaration.
+  const rawMap = stated["map"]
+  const systemEntry = Array.isArray(rawMap)
+    ? rawMap.find((held) => isJsonObject(held) && held["key"] === (SYSTEM_KEY as string))
+    : undefined
+  const declared = isJsonObject(systemEntry) ? systemEntry["value"] : undefined
   if (declared === undefined) return undefined // no declaration — a bare head, lawful
   if (!Array.isArray(declared) || declared.length === 0) {
-    throw fault("seed_bundle_invalid", { key: RESET_SPEC_KEY, expected: "`context`: a non-empty ordered array of references" })
+    throw fault("seed_bundle_invalid", { key: RESET_SPEC_KEY, expected: '`map` with { key: "system", value: [non-empty ordered references] }' })
   }
   const snapshot: RecordSnapshot = {
     block: (id) => bundle.read(id),
@@ -106,7 +112,7 @@ const resetOf = (bundle: SeedBundle): Readonly<{ declaration: Block; minted: rea
     minted.push(...ref.minted)
     pins.push(ref.block)
   }
-  return { declaration: contextDeclaration(pins), minted }
+  return { declaration: systemDeclaration(pins), minted }
 }
 
 /** §19.4: ownership is provenance — exactly the seed's own entry op.
@@ -170,9 +176,9 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
     const context = machineStorePair(
       bundle.tip,
       SEED_ENTRY_OP,
-      { key: CONTEXT_KEY, value: reset.declaration.id },
+      { key: SYSTEM_KEY, value: reset.declaration.id },
       { block: reset.declaration.id },
-      { key: CONTEXT_KEY, block: reset.declaration.id },
+      { key: SYSTEM_KEY, block: reset.declaration.id },
     )
     // §8.4: the seed is born checkpointed — the machine lays the fold
     // beside genesis, so the root's cold walk ends here, not at the
@@ -223,7 +229,7 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
   // seed entry — a changed spec or prompt re-declares the root's region;
   // a model's own re-declaration relinquished the key and stands.
   if (reset !== undefined) {
-    place(CONTEXT_KEY, reset.declaration.id, { key: CONTEXT_KEY, value: reset.declaration.id }, [
+    place(SYSTEM_KEY, reset.declaration.id, { key: SYSTEM_KEY, value: reset.declaration.id }, [
       ...reset.minted,
       reset.declaration,
     ])
@@ -236,7 +242,7 @@ export const boot = async (records: RecordStore, blobs: BlobStore, bytes: Bytes)
   // stands. The graph keeps every block — clearing drops the standing
   // face, never history.
   const seeded = new Set<string>(bundle.entries.map(([key]) => key as string))
-  if (reset !== undefined) seeded.add(CONTEXT_KEY as string)
+  if (reset !== undefined) seeded.add(SYSTEM_KEY as string)
   for (const [key] of foldMap(reader, state.tip)) {
     if (seeded.has(key as string)) continue
     // §5.6's own words: `window/after` never enters — a position on a

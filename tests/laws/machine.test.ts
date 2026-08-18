@@ -318,10 +318,10 @@ test("§10.13 a compose fault is deterministic: no silent rung, teaching from th
   })
   const declaration = msg({ role: "system", parts: [{ kind: "block", block: descriptor.id }] }, [descriptor.id])
   const call = msg(
-    { role: "tool_call", tool: "sys_store", input: { key: "context", value: [descriptor.id] }, targets: { block: declaration.id } },
+    { role: "tool_call", tool: "sys_store", input: { key: "system", value: [descriptor.id] }, targets: { block: declaration.id } },
     [before.tip, declaration.id],
   )
-  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "context", block: declaration.id } }, [call.id, declaration.id])
+  const result = msg({ role: "tool_result", call: call.id, status: "ok", store: { key: "system", block: declaration.id } }, [call.id, declaration.id])
   await records.commit({ blocks: [descriptor, declaration, call, result], headChanges: [new Head(before).advance(result.id, 0)] })
   const faults: string[] = []
   machine.observation.subscribe((notice) => {
@@ -975,7 +975,7 @@ test("§10.5 the whole image prices from one pool: an over-window literal prompt
   const keep = msg({ role: "assistant", parts: [{ kind: "text", text: "keep this rule close" }] })
   const flood = msg({ role: "assistant", parts: [{ kind: "text", text: "flood ".repeat(1_000) }] }) // ~6k chars — over the whole pool
   blocks.push(keep, flood)
-  pair("context", msg({ role: "system", parts: [{ kind: "block", block: keep.id }, { kind: "block", block: flood.id }] }, [keep.id, flood.id]))
+  pair("system", msg({ role: "system", parts: [{ kind: "block", block: keep.id }, { kind: "block", block: flood.id }] }, [keep.id, flood.id]))
   pair("tools/fat", msg({ role: "assistant", parts: [{ kind: "json", value: { description: "fat ".repeat(1_500), input: { type: "object" }, body: `sha256:${"ab".repeat(32)}` } }] }))
   for (let i = 0; i < 12; i += 1) {
     pair(`notes/${String(i).padStart(2, "0")}`, msg({ role: "assistant", parts: [{ kind: "text", text: `standing note number ${i} with enough words to carry a preview` }] }))
@@ -994,7 +994,7 @@ test("§10.5 the whole image prices from one pool: an over-window literal prompt
   const system = JSON.stringify(context.system)
   assert.ok(system.includes("keep this rule close")) // the fitting entry stands
   assert.ok(!system.includes("flood flood")) // the over-window literal is out of the image
-  assert.ok(system.includes("context_over_window")) // the skip is a stated notice naming the declaration slot
+  assert.ok(system.includes("system_over_window")) // the skip is a stated notice naming the declaration slot
   assert.ok(!context.tools.some((t) => t.name === "fat")) // the fat declaration is omitted from projection...
   assert.ok(context.tools.some((t) => t.name === "sys_store")) // ...while the kernel's vectors never price
   assert.ok(system.includes("tool_over_window"))
@@ -1059,29 +1059,30 @@ test("§10.6 the event model is TOTAL over the queue: send, a landed teaching an
   void model
 })
 
-test("§14.3 the run door's dials ride the ONE admission: an inherited hide never unhides, an inherited held table never widens, and narrowing stays lawful", async () => {
-  const { machine, sendUser } = await rig([
-    { events: [call(0, "sys_store", { key: "tools/sys_send", value: false }), end] },
+test("§14.3 THE BIRTH IS A MAP at the door: a fresh head's standing state is EMPTY — its caller constructs it, wider table included", async () => {
+  const { machine, records, sendUser } = await rig([
     { events: [call(0, "sys_store", { key: "table/held", value: ["sys_close"] }), end] },
   ])
-  await sendUser("hide sys_send")
-  await machine.idle()
   await sendUser("hold the narrow table")
   await machine.idle()
-  // A hand-rolled shape check at the door once admitted exactly these:
-  // the widening and the unhide are the same amplification the model's
-  // own sys_store refuses (§14.3 — attenuation is monotone), read over
-  // the caller's fold at the branch point.
-  await assert.rejects(
-    machine.ingressRun(main, { context: ["w"], input: "x", store: [{ key: "table/held", value: ["sys_close", "sys_store"] }] }),
-    (error: unknown) => isFault(error) && error.fault.code === "tool_dial_monotone",
-  )
-  await assert.rejects(
-    machine.ingressRun(main, { context: ["w"], input: "x", store: [{ key: "tools/sys_send", value: true }] }),
-    (error: unknown) => isFault(error) && error.fault.code === "tool_dial_monotone",
-  )
-  const born = await machine.ingressRun(main, { context: ["w"], input: "x", store: [{ key: "table/held", value: ["sys_close"] }] })
-  assert.ok(born.head !== undefined, "narrowing the standing list stays lawful through the door")
+  // "Only a freshly spawned head can hold a wider table" — the law's
+  // own sentence: birth grants are the caller's CONSTRUCTION of a new
+  // head, judged against the child's EMPTY standing state, never the
+  // caller's own attenuation (the old door refused exactly this). The
+  // monotone law still binds the child's OWN later life — pinned by
+  // the §14.3 model-path witnesses in step.test.ts.
+  const born = await machine.ingressRun(main, {
+    map: [
+      { key: "system", value: ["w"] },
+      { key: "table/held", value: ["sys_send", "sys_store", "sys_close"] },
+    ],
+    input: "x",
+  })
+  const at = await records.snapshot()
+  const child = at.head(born.head)
+  assert.ok(child !== undefined, "the wider-held child was born")
+  const fold = foldMap((id) => at.block(id), child.tip)
+  assert.ok(fold.get(mapKeyFrom("table/held")) !== undefined, "the birth bound the held table")
 })
 
 test("§10.22 THE CLIENT SELECTS THE MODEL: the door writes model/config through the ONE store mechanism — the next pass rides the selection, the fence refuses an unmounted provider, and clear returns the default", async () => {
@@ -1117,13 +1118,13 @@ test("§13.3 the prompt is a birth statement: a child's declaration shadows the 
         text("equipping"),
         call(0, "sys_store", { key: "notes/guide", value: "the long workspace manual" }),
         call(1, "sys_store", { key: "notes/keep", value: "keep me standing" }),
-        call(2, "sys_store", { key: "context", value: ["notes/guide"] }),
+        call(2, "sys_store", { key: "system", value: ["notes/guide"] }),
         end,
       ],
     },
     { events: [text("noted"), end] },
     {
-      events: [text("spawning"), call(0, "sys_run", { context: ["notes/keep", "You are the worker."], name: "workers/w" }), end],
+      events: [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["notes/keep", "You are the worker."] }], name: "workers/w" }), end],
     },
     { events: [text("spawned"), end] },
   ])
@@ -1136,21 +1137,22 @@ test("§13.3 the prompt is a birth statement: a child's declaration shadows the 
   assert.ok(child !== undefined, "the child was born")
   const read = (id: BlockId) => at.block(id)
   const fold = foldMap(read, child.tip)
-  const declared = fold.get(mapKeyFrom("context"))
+  const declared = fold.get(mapKeyFrom("system"))
   assert.ok(declared !== undefined, "the setup declared the child's prompt")
   const declaration = decodeMessage(at.block(declared.block)!.payload)
   assert.ok(declaration.role === "system")
   const pins = declaration.parts.flatMap((part) => (part.kind === "block" ? [part.block] : []))
-  const keep = fold.get(mapKeyFrom("notes/keep"))
-  assert.ok(keep !== undefined && pins[0] === keep.block, "the declared reference stands first")
-  assert.equal(pins.length, 3, "prompt = [declared ref, entry, note] — nothing inherited rides along")
-  const guide = fold.get(mapKeyFrom("notes/guide"))
-  assert.ok(guide !== undefined, "the fold beneath inherits whole — data hands down")
-  assert.ok(!pins.includes(guide.block), "the inherited prompt entry is NOT in the child's declaration")
+  const parentAt = await state()
+  const callerFold = foldMap(read, parentAt.tip)
+  const keep = callerFold.get(mapKeyFrom("notes/keep"))
+  assert.ok(keep !== undefined && pins[0] === keep.block, "the declared reference LINKS the caller's block — resolved at birth, zero copies")
+  assert.equal(pins.length, 3, "prompt = [declared ref, literal, note]")
+  assert.equal(fold.get(mapKeyFrom("notes/guide")), undefined, "nothing crosses the birth base — data is handed by NAME or not at all")
+  assert.equal(fold.get(mapKeyFrom("notes/keep")), undefined, "a declaration pin is a PROMPT seat, never a map entry")
   // the parent's own declaration is untouched
   const parent = await state()
   const parentFold = foldMap(read, parent.tip)
-  const parentDeclared = parentFold.get(mapKeyFrom("context"))
+  const parentDeclared = parentFold.get(mapKeyFrom("system"))
   assert.ok(parentDeclared !== undefined && parentDeclared.block !== declared.block)
 })
 

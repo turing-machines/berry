@@ -9,15 +9,15 @@ import type { HeadName, ToolName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { MapView } from "../core/store.ts"
-import { classifyKey, inCanonicalKeyOrder, HEAD_NOTE_KEY } from "../core/store.ts"
+import { BRANCH_OP, classifyKey, inCanonicalKeyOrder, HEAD_NOTE_KEY } from "../core/store.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
-import { contextDeclaration, branchTail, machineStorePair, mirrorToolKeys } from "./systools.ts"
+import { systemDeclaration, branchTail } from "./systools.ts"
 import type { StepOutcome } from "./step.ts"
 import { NO_CARRIER } from "../ports/model.ts"
 import { sleepUnlessAborted } from "./sleep.ts"
-import { BRANCH_OP, calleeNameFor, closeWithTerminals } from "./unfinished.ts"
+import { calleeNameFor, closeWithTerminals } from "./unfinished.ts"
 
 /** §10.13's redo rung mirrored for the callee (§14.11): an unfinished
  * pass must not close a callee holding accumulated work — bounded,
@@ -56,7 +56,7 @@ export type UserToolOutcome =
 /**
  * The Model callee (§14.11): a temporary Head branches at the call block; the
  * input lands as one user message with one JSON part. Internal pairs
- * clear every mirror tool (§13.3), mint the callee's own `context`
+ * mint the callee's own `system`
  * declaration pinning the implementation and its note, and set
  * `window/after` past the setup — the implementation is the callee's
  * complete standing prompt, while the rest of the store and other
@@ -162,21 +162,10 @@ const closeChange = async (records: RecordStore, name: HeadName): Promise<HeadCh
 
 const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; input: Block; tip: BlockId }> => {
   const blocks: Block[] = []
-  let tip: BlockId = deps.call.id
-  const store = (input: JsonValue, targets: Readonly<{ [f: string]: BlockId }>, record: JsonValue): void => {
-    const pair = machineStorePair(tip, BRANCH_OP, input, targets, record)
-    blocks.push(pair.call, pair.result)
-    tip = pair.tip
-  }
-  // §14.11: every mirror tool clears (§13.3: a branch never inherits a
-  // tool whose implementation is its own entry; the invoked name is
-  // the special case, an alias twin clears with it). The inherited
-  // prompt needs no clearing at all: the callee's own `context`
-  // declaration below SHADOWS it — the prompt is a birth statement.
-  const callerStore = deps.callerMap()
-  for (const key of mirrorToolKeys(callerStore, deps.read, deps.implementation)) {
-    store({ key, value: null }, {}, { key, block: null })
-  }
+  // §13.3 THE BIRTH IS A MAP: the callee stands on its implementation
+  // alone — an EMPTY map plus the declaration below; the fold stops at
+  // the birth base, so the caller's table never crosses and the mirror
+  // clears that once policed self-invocation have nothing to police.
   // §14.11 stated at the point of use — the callee's own completion law,
   // through the same note mechanism as the §13.3 spawn note: a live
   // callee holding every inherited tool answered its research assignment
@@ -205,8 +194,8 @@ const branchSetup = (deps: CalleeDeps): Readonly<{ blocks: readonly Block[]; inp
     parents: [],
   })
   const tail = branchTail(
-    tip,
-    contextDeclaration([deps.implementation, note.id]),
+    deps.call.id,
+    systemDeclaration([deps.implementation, note.id]),
     ({ store: storeNote }) => {
       storeNote({ key: HEAD_NOTE_KEY, value: note.id }, { block: note.id }, { key: HEAD_NOTE_KEY, block: note.id })
     },

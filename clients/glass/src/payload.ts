@@ -12,6 +12,12 @@ import { isObject, PART_BLOCK, PART_JSON, PART_TEXT, type JsonValue } from "../.
  * machine's own presentation cuts (server/display/face.ts shortId). */
 export const shortHex = (id: string): string => id.slice("sha256:".length, "sha256:".length + 12)
 
+/** The face of a head name: a machine-minted name ends in the minting
+ * call's full 64-hex digest (§6.6) — presentation cuts it to the same
+ * 12 hex as every digest face; a human-chosen name shows whole. A live
+ * dialed line once filled the navigator column with run/<64 hex>. */
+export const headFace = (name: string): string => name.replace(/([0-9a-f]{64})$/, (hex) => hex.slice(0, 12))
+
 export const partsOf = (payload: JsonValue): readonly JsonValue[] => {
   if (!isObject(payload) || !Array.isArray(payload["parts"])) return []
   return payload["parts"]

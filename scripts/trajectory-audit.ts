@@ -102,7 +102,7 @@ export const auditTrajectoryText = (text: string): TrajectoryAudit => {
     }
     // The standing prompt is the `context` declaration (§9): the declared
     // list rides the call's own input — the latest declaration governs.
-    if (key === "context") {
+    if (key === "system") {
       const callPayload = object(call?.["payload"]) ? call["payload"] : undefined
       const input = callPayload !== undefined && object(callPayload["input"]) ? callPayload["input"] : undefined
       declaredPrompt = value === null ? [] : Array.isArray(input?.["value"]) ? input["value"] : declaredPrompt

@@ -327,7 +327,7 @@ test("§14.12 recovery cancels an unfinished Model-callee call and closes its ca
   // the callee branched before the crash: its branch-setup pair is its base (§14.11)
   const { mintedHeadName } = await import("../../core/names.ts")
   const { machineStorePair } = await import("../../machine/systools.ts")
-  const { BRANCH_OP } = await import("../../machine/unfinished.ts")
+  const { BRANCH_OP } = await import("../../core/store.ts")
   const callee = mintedHeadName("call", call.id)
   const pair = machineStorePair(
     call.id,

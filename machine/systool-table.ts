@@ -35,21 +35,21 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
   {
     name: SYS_RUN,
     description:
-      "Start a new head. context is its WHOLE standing declaration, in order — put the instruction it runs under last, closest to its conversation; a tools/* key dereferences to that tool's implementation. input optionally carries the first assignment as plain text. Rest is RETURN by default: the head's first settled pass without tool calls is its ending — the machine closes it and returns those words to you. wait: true makes rest WAIT: it sleeps between turns and serves until its own sys_close. The head inherits your whole store (data, tools, skills); only the standing declaration starts empty.",
+      'Start a new head with an EMPTY map — it holds ONLY what `map` hands it, resolved in YOUR map (you can only hand what you hold). Hand GENEROUSLY: an under-equipped head fails on what you forgot, and a handed name is a link, never a copy. The `system` entry is its standing declaration, in order — instruction LAST, closest to its conversation; a tools/* reference dereferences to that tool\'s implementation. State the objective, the expected answer shape and the boundaries in `input`. Rest is RETURN by default: the head\'s first settled pass without tool calls is its ending — the machine closes it and returns those words to you. wait: true makes rest WAIT: it sleeps between turns and serves until its own sys_close.',
     input: {
       type: "object",
       properties: {
-        context: {
+        map: {
           type: "array",
           description:
-            'the head\'s standing declaration, IN ORDER — references read by the one value reader (a sha256 id or a STANDING key links, any other entry mints a literal), e.g. ["prompts/machine", "You research one question and end with the ids that matter."]; last stands closest to the conversation',
+            'the head\'s WHOLE address space — entries { key, value } or a bare "the/key" string to hand your standing name under the same word, e.g. [{ key: "system", value: ["prompts/machine", "You research one question and end with the ids that matter."] }, "tools/bash", "notes/corpus", { key: "model/config", value: { model: {...} } }]; head, window/after and map/checkpoint are the machine\'s own',
         },
-        input: { type: "string", description: "optional first input: the assignment text" },
+        input: { type: "string", description: "optional first input: the assignment — objective, expected output shape, boundaries" },
         name: { type: "string", description: "optional durable head name" },
         wait: { type: "boolean", description: "true: rest is WAIT — the head sleeps between turns and serves; absent or false: rest is RETURN — answering ends it" },
       },
     },
-    pins: ["input", "context*"],
+    pins: ["input", "system*", "map*"],
     success: "head",
     requires: null,
   },

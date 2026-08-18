@@ -7,7 +7,7 @@ import { CODEC } from "../../core/codec.ts"
 import { mapKeyFrom, toolNameFrom } from "../../core/names.ts"
 import type { MapEntry, MapView } from "../../core/store.ts"
 import { isFault } from "../../core/fault.ts"
-import { IDENTITY, WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectContext } from "../../mmi/context.ts"
+import { WINDOW_PRESSURE_PERCENT, civilClock, composeBrief, composeContext, projectContext } from "../../mmi/context.ts"
 import { unansweredSendersOf } from "../../machine/compose.ts"
 import { sendProvenance } from "../../core/block.ts"
 import type { ContextSources } from "../../mmi/context.ts"
@@ -29,7 +29,7 @@ const rig = () => {
   /** The standing declaration: one message block of ordered pins (§9.2). */
   const declare = (...pins: readonly BlockId[]): MapView => {
     const declaration = add(MESSAGE_TYPE, { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) })
-    return new Map([bindAt("context", declaration.id)])
+    return new Map([bindAt("system", declaration.id)])
   }
   return { add, blobs, sources, declare }
 }
@@ -63,7 +63,7 @@ test("§9.2 tool_call never projects; a non-text blob faults", async () => {
   const call = add(MESSAGE_TYPE, { role: "tool_call", tool: "search", input: {}, targets: {} })
   await assert.rejects(
     () => projectContext(declare(call.id), sources),
-    (e: unknown) => isFault(e) && e.fault.code === "context_entry_invalid",
+    (e: unknown) => isFault(e) && e.fault.code === "system_entry_invalid",
   )
   const bytes = new Uint8Array([0xff, 0xfe, 0xc3, 0x28])
   const blobId = CODEC.blobId(bytes)
@@ -85,7 +85,7 @@ test("§9.2/§8.1 every declared entry is a block — a minted literal projects 
   ])
 })
 
-test("§10.9 one composed order: identity, the prompt, ANNOUNCEMENTS; window untouched; the brief closes it", () => {
+test("§10.9/§17.8 one composed order: THE DECLARATION ALONE opens the system region — no vendor kernel, no forced head; ANNOUNCEMENTS follow; the brief closes it", () => {
   const context = composeContext({
     system: [{ kind: "text", text: "standing" }],
     announcements: [{ client: "app", statement: "renders chat and pages" }],
@@ -94,9 +94,10 @@ test("§10.9 one composed order: identity, the prompt, ANNOUNCEMENTS; window unt
     tools: [],
     carry: null,
   })
-  assert.equal(context.system[0]?.kind === "text" && context.system[0].text, IDENTITY)
-  assert.deepEqual(context.system[1], { kind: "text", text: "standing" })
-  assert.equal(context.system[2]?.kind === "text" && context.system[2].text.startsWith("ANNOUNCEMENTS"), true)
+  assert.deepEqual(context.system[0], { kind: "text", text: "standing" })
+  assert.equal(context.system[1]?.kind === "text" && context.system[1].text.startsWith("# ANNOUNCEMENTS"), true)
+  const bare = composeContext({ system: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
+  assert.deepEqual(bare.system, [], "an empty declaration is an EMPTY system region — nothing is forced")
   assert.match(context.brief, /input that just landed/)
   assert.match(composeBrief("results"), /results of your own calls/)
   assert.match(context.brief, /words without a call put this head to sleep/)
@@ -157,13 +158,14 @@ test("§10.9 the PROCESSES region states the head's own LIVE processes with thei
   // a live line spawned three bridges, stopped two, and read the
   // adjacent identical faces as one — the repeat says itself in words
   assert.ok(
-    system.includes(`PROCESSES\n${one} — LIVE — ${face} (one of 2 LIVE of this same program)\n${two} — LIVE — ${face} (one of 2 LIVE of this same program)`),
-    "twin faces are counted in words",
+    system.includes(`- ${one} — LIVE — ${face} (one of 2 LIVE of this same program)\n- ${two} — LIVE — ${face} (one of 2 LIVE of this same program)`) &&
+      system.includes("# PROCESSES\n"),
+    "twin faces are counted in words under the markdown-headed region",
   )
   assert.ok(system.includes("sys_stop"), "the region names the ending gesture at the point of use")
   const faceless = composeContext({ system: [], processes: [{ process: one, face: "" }], announcements: [], window: [], brief: "b", tools: [], carry: null })
   const bare = faceless.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
-  assert.ok(bare.includes(`${one} — LIVE\n`), "an empty face states nothing instead of a dangling dash")
+  assert.ok(bare.includes(`- ${one} — LIVE`) && !bare.includes(`${one} — LIVE — `), "an empty face states nothing instead of a dangling dash")
   const empty = composeContext({ system: [], processes: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("PROCESSES"), "no region when nothing lives")
 })
@@ -192,7 +194,8 @@ test("§10.9 the RUNS region states the head's own live spawned heads with their
     carry: null,
   })
   const system = context.system.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
-  assert.ok(system.includes("RUNS\nrun/a — LIVE\nsvc — LIVE (wait)"), system)
+  assert.ok(system.includes("# RUNS\n"), "the region is a markdown-headed section — the machine speaks the same document grammar as the declared content")
+  assert.ok(system.includes("- run/a — LIVE\n- svc — LIVE (wait)"), system)
   assert.ok(system.includes("sys_send") && system.includes("last word"), "the region names the feeding gesture and the closure law at the point of use")
   const empty = composeContext({ system: [], spawned: [], announcements: [], window: [], brief: "b", tools: [], carry: null })
   assert.ok(!JSON.stringify(empty.system).includes("RUNS"), "no region when nothing lives")
@@ -249,7 +252,7 @@ test("§10.14/§21 high window pressure teaches a concrete compaction gesture wi
   assert.ok(!below.includes("Window pressure is high"))
   const high = composeBrief("results", { window: { size: 700, max: 1000, unit: "chars" } })
   assert.match(high, /Window pressure is high/)
-  assert.match(high, /re-store `context`/)
+  assert.match(high, /re-store `system`/)
   assert.match(high, /window\/after/)
   assert.match(high, /skills\/\*/)
 })
@@ -309,7 +312,8 @@ test("docs/LIVE.md: the brief states the admitted streaming model — invisible 
   assert.ok(stated.includes('"provider":"gemini"') && stated.includes('"gemini-test-live"'), "the exact model/config value is stated")
   assert.ok(stated.includes("every vendor turn is this head's ordinary pass"), "the brief teaches one stepper — never a special live trajectory")
   assert.ok(!stated.includes("no passes run"), "the retired second-mechanism teaching cannot return")
-  assert.ok(stated.includes("sys_store model/config") && stated.includes("sys_run"), "the sandwich is named at the point of use")
+  assert.ok(stated.includes("single sys_run") && stated.includes('"model/config"'), "the ONE birth gesture is named at the point of use — the store→run→restore sandwich is dead")
+  assert.ok(!stated.includes("sys_store model/config"), "the retired sandwich teaching cannot return")
   assert.ok(!composeBrief("input", {}).includes("Live model"), "an unwired gauge states nothing")
 })
 

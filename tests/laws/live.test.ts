@@ -178,13 +178,20 @@ const rig = async (chatPasses: ModelEvent[][], turnScripts: ModelEvent[][]) => {
   return { records, machine, pump, streams, liveModel, liveHead, wordsOf }
 }
 
-/** The caller's one output — the taught sandwich, a sub-agent like
- * any other: only the model differs. */
+/** The caller's one output — THE BIRTH IS A MAP: one sys_run whose
+ * map carries the line's declaration AND its streaming selection; a
+ * sub-agent like any other, only the entries differ. */
 const SPAWN_PASS: ModelEvent[] = [
   text("spawning the live line"),
-  call(0, "sys_store", { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } }),
-  call(1, "sys_run", { context: ["You are the voice of this line."], input: "the opening ask", name: LIVE_NAME, wait: true }),
-  call(2, "sys_store", { key: "model/config", value: "" }),
+  call(0, "sys_run", {
+    map: [
+      { key: "system", value: ["You are the voice of this line."] },
+      { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } },
+    ],
+    input: "the opening ask",
+    name: LIVE_NAME,
+    wait: true,
+  }),
   end,
 ]
 
@@ -358,11 +365,13 @@ test("THE DETERMINISTIC DIAL: the run ingress births the live head from the prim
     ],
   )
   const born = await machine.ingressRun(main, {
-    context: ["You are the voice of this line."],
+    map: [
+      { key: "system", value: ["You are the voice of this line."] },
+      { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } },
+    ],
     input: "The user pressed the call button — greet them.",
     name: "run-ingress-line",
     wait: true,
-    config: { model: { provider: "live", model: "scripted-live" } },
   })
   assert.equal(born.head as string, "run-ingress-line")
   await machine.idle()
@@ -403,16 +412,18 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   const notices: string[] = []
   const unsubscribe = machine.observation.subscribe((notice) => notices.push("head" in notice ? `${notice.kind}:${notice.head as string}` : notice.kind))
   const born = await machine.ingressRun(main, {
-    context: ["You are the voice of this line."],
+    map: [
+      { key: "system", value: ["You are the voice of this line."] },
+      { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } },
+      // §9.1/§14.3 THE HELD TABLE rides the birth map like every other
+      // entry — the line holds EXACTLY this set; everything else does
+      // not exist for it (and never reaches the vendor's declarations),
+      // including every tool added to the machine later.
+      { key: "table/held", value: ["sys_send", "sys_close"] },
+    ],
     input: "",
     name: "waiting-line",
     wait: true,
-    config: { model: { provider: "live", model: "scripted-live" } },
-    // §9.1/§14.3 THE HELD TABLE: the door dials the child's table at
-    // birth — the line holds EXACTLY this set; everything else does
-    // not exist for it (and never reaches the vendor's declarations),
-    // including every tool added to the machine later.
-    store: [{ key: "table/held", value: ["sys_send", "sys_close"] }],
   })
   // The door's run is a commit outside any settlement — the silent
   // write once stranded every mirror: the chip appeared only when a
@@ -443,7 +454,7 @@ test("THE LINE WAITS: an empty opening births an UNWOKEN live line — door and 
   // The empty opening is the LIVE line's alone: a chat head with no
   // first input would be a ghost nothing ever wakes — refused whole.
   await assert.rejects(
-    machine.ingressRun(main, { context: ["You are a chat head."], input: "" }),
+    machine.ingressRun(main, { map: [{ key: "system", value: ["You are a chat head."] }], input: "" }),
     (error: unknown) => (error as { fault?: { code?: string } }).fault?.code === "run_invalid",
   )
 })
@@ -462,17 +473,19 @@ test("THE RUN DOOR SPEAKS THE ONE VALUE DIALECT: a standing key names the seeded
   await records.commit({ blocks: [prompt, pair.call, pair.result], headChanges: [new Head(state).advance(pair.tip, 0)] })
 
   const born = await machine.ingressRun(main, {
-    context: [key],
+    map: [
+      { key: "system", value: [key] },
+      { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } },
+    ],
     input: "greet the caller",
     name: "keyed-line",
     wait: true,
-    config: { model: { provider: "live", model: "scripted-live" } },
   })
   await machine.idle()
   const at = await records.snapshot()
   const child = at.head(born.head)!
   const fold = foldMap((id) => at.block(id), child.tip)
-  const declared = [...fold.values()].find((held) => (held.key as string) === "context")
+  const declared = [...fold.values()].find((held) => (held.key as string) === "system")
   assert.ok(declared !== undefined)
   const declaration = decodeMessage(at.block(declared.block)!.payload)
   assert.ok(declaration.role === "system")
@@ -491,10 +504,12 @@ test("THE SAME ASK DIALS AGAIN: a minted run name climbs past spent names — on
     [text("hello again"), end],
   ])
   const ask = {
-    value: "You are the voice of this line.",
+    map: [
+      { key: "system", value: ["You are the voice of this line."] },
+      { key: "model/config", value: { model: { provider: "live", model: "scripted-live" } } },
+    ],
     input: "the same opening ask",
     wait: true,
-    config: { model: { provider: "live", model: "scripted-live" } },
   }
   const first = await machine.ingressRun(main, ask)
   const second = await machine.ingressRun(main, ask) // the caller never moved — same base, same words

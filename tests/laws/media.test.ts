@@ -167,16 +167,16 @@ test("§10.5 standing text draws the pool first, and an over-window prompt entry
     }),
   )
   const resultId = msg({ role: "assistant", parts: [{ kind: "text", text: "anchor" }] }).id
-  const view = new Map([[mapKeyFrom("context"), { key: mapKeyFrom("context"), block: declaration.id, result: resultId }]])
+  const view = new Map([[mapKeyFrom("system"), { key: mapKeyFrom("system"), block: declaration.id, result: resultId }]])
   const textPool = makeTextPool(10_000)
   // ONE walk prices and projects: the over-window entry is SKIPPED with
   // its stated notice — the head keeps its passes to repair its own
   // store — and the smaller entry still stands
   const projected = await projectContext(view, { block: read, blobBytes: (id) => blobs.get(id), pool: textPool })
-  const notice = projected.notices.find((f) => f.code === "context_over_window")
+  const notice = projected.notices.find((f) => f.code === "system_over_window")
   assert.ok(notice !== undefined)
   const detail = notice.detail as { key: string; at: number; hint: string }
-  assert.equal(detail.key, "context")
+  assert.equal(detail.key, "system")
   assert.equal(detail.at, 0)
   assert.ok(detail.hint.includes("distilled"))
   const texts = projected.entries.map((p) => (p.kind === "text" ? p.text : "")).join("\n")

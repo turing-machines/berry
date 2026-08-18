@@ -1,5 +1,5 @@
 import { FILE_KINDS, type FileEntry, type FileKind } from "./entry.ts"
-import { shortHex } from "./payload.ts"
+import { headFace, shortHex } from "./payload.ts"
 import { isObject, type JsonValue, type ProcessesPage, type MapEntryView } from "../../../server/wire.ts"
 
 /**
@@ -47,7 +47,7 @@ export const paneId = (pane: Pane): string =>
 /** The short label a pane wears on its strip chip. */
 export const paneLabel = (pane: Pane): string =>
   pane.kind === "head"
-    ? pane.head
+    ? headFace(pane.head)
     : pane.kind === "name"
       ? pane.key.slice("surface/".length)
       : pane.kind === "block"

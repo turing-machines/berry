@@ -112,6 +112,14 @@ export class StepView {
     this.store = store
   }
 
+  /** §14.3: the same captured snapshot with an EMPTY standing map — a
+   * BIRTH's attenuation authority: a fresh head's standing state is
+   * empty, and its caller may construct it wider (the law's own
+   * sentence — "only a freshly spawned head can hold a wider table"). */
+  bareStanding(): StepView {
+    return new StepView(this.snapshot)
+  }
+
   block(id: BlockId): Block | undefined {
     return this.pending.get(id) ?? this.snapshot.block(id)
   }

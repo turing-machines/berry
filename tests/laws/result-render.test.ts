@@ -479,7 +479,7 @@ test("§15.10 a standing name states its price when it is named — the context 
   // the standing declaration: its whole projection rides every window until re-declared
   const rule = msg({ role: "assistant", parts: [{ kind: "text", text: "always answer in haiku" }] })
   const declaration = msg({ role: "system", parts: [{ kind: "block", block: rule.id }] }, [rule.id])
-  const banded = renderResult(read, okResult({ store: { key: "context", block: declaration.id } }))
+  const banded = renderResult(read, okResult({ store: { key: "system", block: declaration.id } }))
   assert.ok(isJsonObject(banded) && isJsonObject(banded["store"]))
   const bandStanding = String((banded["store"] as { standing?: string }).standing)
   assert.match(bandStanding, /~\d+ chars/)

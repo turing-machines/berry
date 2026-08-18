@@ -2,7 +2,7 @@ import type { JsonValue } from "./json.ts"
 import type { Fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import type { ToolName } from "./names.ts"
-import { SYS_LOAD, SYS_STORE, SYSTEM_KEY_SPELLINGS } from "./store.ts"
+import { SYS_LOAD, SYS_STORE, MACHINE_KEY_SPELLINGS } from "./store.ts"
 
 /**
  * The serializable systool contract (§14.1): the Model-facing description and
@@ -56,7 +56,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
   // §9.1: the class list DERIVES from the one classifier's constants —
   // a hand-restated list here once taught four classes while the
   // machine recognized five.
-  description: `Store a value and bind a key to it in your map: literal content mints a block in the store, a sha256:… id or a standing key name links an existing block. System keys configure (${SYSTEM_KEY_SPELLINGS.join(", ")}); any other key is yours. value: null clears the binding.`,
+  description: `Store a value and bind a key to it in your map: literal content mints a block in the store, a sha256:… id or a standing key name links an existing block. System keys configure (${MACHINE_KEY_SPELLINGS.join(", ")}); any other key is yours. value: null clears the binding.`,
   input: {
     type: "object",
     properties: {

@@ -130,7 +130,7 @@ test("§8.4/§9.4 a checkpoint pair never projects: the window shows the convers
   assert.ok(shown.some((one) => one.id === visiblePair[0]?.id), "ordinary store pairs still project")
 })
 
-test("§8.4/§13.3 a run-born head is born checkpointed: its cold fold never walks the caller's past", () => {
+test("§8.4/§13.3 THE BIRTH BASE: a run-born head's map is EXACTLY its birth entries — the caller's map never crosses the base", () => {
   const line = rig("birth")
   const inherited = line.content("the caller's standing note")
   line.put("notes/task", inherited)
@@ -142,17 +142,19 @@ test("§8.4/§13.3 a run-born head is born checkpointed: its cold fold never wal
   })
   line.keep(callBlock)
   const pin = line.content("the child's standing prompt")
-  const setup = runSetup(line.read, callBlock.id, [pin.id], headNameFrom("child"), headNameFrom("main"), [], true)
+  const setup = runSetup(line.read, callBlock.id, [pin.id], headNameFrom("child"), headNameFrom("main"), true)
   line.keep(...setup.blocks)
   // a reader holding ONLY the setup answers the child's whole store
   const local = new Map(setup.blocks.map((one) => [one.id as string, one]))
   const bare: BlockReader = (id) => local.get(id as string)
   const view = foldMap(bare, setup.tip)
-  assert.ok(view.get(mapKeyFrom("context")) !== undefined, "the birth statement stands")
+  assert.ok(view.get(mapKeyFrom("system")) !== undefined, "the birth statement stands")
   assert.ok(view.get(mapKeyFrom("head")) !== undefined, "the head note stands")
-  assert.equal(view.get(mapKeyFrom("notes/task"))?.block, inherited.id, "the inherited entry answers from the birth checkpoint")
+  assert.equal(view.get(mapKeyFrom("notes/task")), undefined, "the caller's entry does NOT stand — inheritance is unrepresentable, not forbidden")
   assert.equal(view.get(MAP_CHECKPOINT_KEY), undefined)
-  // and over the full graph, fold and refold agree exactly
+  // the full-graph fold equals the bare one (the walk stops at the birth
+  // base) and the refold agrees — one map, three roads
+  assert.deepEqual(new Map(foldMap(line.read, setup.tip)), new Map(view))
   assert.deepEqual(new Map(foldMap(line.read, setup.tip)), new Map(refoldMap(line.read, setup.tip)))
 })
 
@@ -162,7 +164,7 @@ test("§8.4/§19.1 the seed is born checkpointed: the booted root's fold equals 
     await mkdir(join(dir, "prompts"), { recursive: true })
     await mkdir(join(dir, "run", "main"), { recursive: true })
     await writeFile(join(dir, "prompts", "identity.md"), "I am the checkpointed machine.")
-    await writeFile(join(dir, "run", "main", "spec.json"), JSON.stringify({ context: ["prompts/identity"] }))
+    await writeFile(join(dir, "run", "main", "spec.json"), JSON.stringify({ map: [{ key: "system", value: ["prompts/identity"] }] }))
     const blobs = new MemoryBlobs()
     const records = new MemoryRecords(blobs)
     await boot(records, blobs, (await bakeBundle(dir)).bytes)

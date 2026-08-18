@@ -49,8 +49,9 @@ when you are the backend.
 
 ## Worker: the one-shot
 
-`sys_run(context: [<manuals…>, <prompt|key|id>], input: <assignment>)` —
-the instruction LAST, closest to the conversation. The child
+`sys_run(map: [{key: "system", value: [<manuals…>, <prompt>]},
+<handed names…>], input: <assignment>)` — the instruction LAST,
+closest to the conversation. The child
 works through calls; its first call-free pass IS its ending — the
 machine closes it and the closure hands you that pass's words, the
 final block pinned. Put EVERYTHING the work needs into the assignment
@@ -103,16 +104,16 @@ hold.
 
 ## Equip per head
 
-The child inherits your map whole — but its standing declaration
-starts EMPTY: only what the run's `context` names stands, in its
-order (`["prompts/machine", <the instruction>]`): a worker on the
-workspace carries the machine manual, a narrow line one literal. To
-aim the
-rest of the store, sandwich the spawn in ONE output: `sys_store` the
-change → `sys_run` → `sys_store` the restore — the child branches
-between the two stores and sees only the first. The same sandwich
-sets a per-child `model/config`: a cheap model for a shallow line, a
-strong one for the deep line, yours untouched.
+THE BIRTH IS A MAP: the child holds exactly what `map` hands it —
+nothing crosses on its own. A worker on the workspace carries the
+machine manual and its tools; a narrow line carries one literal and
+stays light. Hand generously: an under-equipped head fails on what
+you forgot, and a handed name is a link — it costs nothing. A
+per-child `model/config` is one more entry — a cheap model for a
+shallow line, a strong one for the deep line, yours untouched.
+Storing IS handing: store a result under a key, then hand the key in
+the next child's `map` — the same block, zero copies, ids are
+universal.
 
 ## Names
 

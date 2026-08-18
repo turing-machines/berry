@@ -2094,15 +2094,22 @@ test("docs/LIVE.md: POST /close ends a head deterministically at the door — th
     unsubscribe()
     const at = await records.snapshot()
     assert.equal(at.head(headNameFrom("workers/closable"))?.status, "closed", "the door closed the head")
-    const everyBlock = [...at.blockIds()].map((id) => JSON.stringify(at.block(id)?.payload ?? null))
     // THE FORK OF THE CLOSURE (§6.7): a daemon is awaited by nobody —
     // its close is a fact of the record, never a delivery, so no pass
     // is spent on the caller to acknowledge a hang-up.
     assert.ok(
-      !everyBlock.some((payload) => payload.includes('"closed"') && payload.includes("workers/closable")),
+      ![...at.blockIds()].some((id) => JSON.stringify(at.block(id)?.provenance ?? null).includes('"op":"closure"')),
       "a daemon's closure delivers nothing — the record already states the close",
     )
     assert.equal(at.head(main)?.inputQueue.length ?? 0, 0, "no input lands on the caller for a quiet close")
+    // §7.2/§10.D2 THE ONE FOOTPRINT: the door's close stamps the same
+    // machine-authored sys_close pair the model's gesture leaves — a
+    // door-closed head's chain once simply stopped, and no reader
+    // could tell a hang-up from a crash.
+    const closedTip = at.head(headNameFrom("workers/closable"))?.tip
+    const stamped = closedTip === undefined ? undefined : at.block(closedTip)
+    assert.ok(stamped !== undefined && JSON.stringify(stamped.payload).includes('"closed"'), "the closing chain ends at the door's own sys_close result")
+    assert.equal(stamped?.provenance.kind, "adapter", "the footprint wears the door's provenance")
     // Idempotent: a second close states the fact, never faults.
     const again = await fetch(`http://127.0.0.1:${http.port}/close`, { method: "POST", body: JSON.stringify({ head: "workers/closable" }) })
     assert.equal(again.status, 202)

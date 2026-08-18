@@ -8,7 +8,7 @@ import { BerryApi } from "../packages/protocol/api"
 import { shellOf } from "../packages/shell-api/shell-api"
 import { AuxDock } from "./src/aux-dock"
 import { CallPanel } from "./src/call-strip"
-import { callRunOf } from "./src/call-run"
+import { birthKeyOf, callRunOf } from "./src/call-run"
 import { streamSupported } from "./src/stream-client"
 import type { GalleryEntry } from "./src/entry"
 import { bindDraftsLine } from "./src/drafts"
@@ -164,10 +164,19 @@ export default function App() {
     void api
       .run(center, {
         ...callRun,
-        config: {
-          model: { provider: liveModel.provider, model: liveModel.model },
-          ...(language === undefined || language === "" ? {} : { params: { language } }),
-        },
+        // THE BIRTH IS A MAP: the dial appends the live selection as
+        // one more birth entry, replacing any spec-carried config —
+        // the door binds each name once.
+        map: [
+          ...(callRun.map ?? []).filter((held) => birthKeyOf(held) !== "model/config"),
+          {
+            key: "model/config",
+            value: {
+              model: { provider: liveModel.provider, model: liveModel.model },
+              ...(language === undefined || language === "" ? {} : { params: { language } }),
+            },
+          },
+        ],
       })
       .then((born) => setCallHome({ line: born.head, home: center }))
       .catch(() => setDialing(false))

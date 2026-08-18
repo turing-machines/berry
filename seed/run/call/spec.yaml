@@ -1,10 +1,14 @@
 # The voice line's spec — a stored POST /run body (RunInput, §19.5).
-# One declaration entry: the line's standing instruction alone, so a
-# three-tool voice head carries no workspace manuals it cannot act on.
-context:
-  - run/call/prompt
-input: ""
-wait: true
-store:
+# THE BIRTH IS A MAP: one declaration entry (the line's standing
+# instruction alone), the recall instrument handed by name, and the
+# held table narrowing the line to its three gestures — a voice head
+# carries no workspace manuals it cannot act on.
+map:
+  - key: system
+    value:
+      - run/call/prompt
+  - tools/recall
   - key: table/held
     value: [sys_send, sys_close, recall]
+input: ""
+wait: true

@@ -11,7 +11,7 @@ import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
 import { headNameFrom, mintedHeadName } from "../core/names.ts"
 import type { MapView } from "../core/store.ts"
-import { foldMapEntry, foldMap, HEAD_NOTE_KEY, readStoredJson } from "../core/store.ts"
+import { BRANCH_OP, foldMapEntry, foldMap, HEAD_NOTE_KEY, readStoredJson } from "../core/store.ts"
 import { Head } from "./head.ts"
 import { routeOfMessage } from "./projection.ts"
 import { BOUNDARY_TOOLS, SYS_SEND } from "./systool-table.ts"
@@ -33,16 +33,8 @@ type HeadReader = (name: HeadName) => HeadState | undefined
 
 const provenance = machineProvenance("terminalize")
 
-/**
- * The branch base (§14.11/§13.3): every Head branched from another
- * trajectory begins at machine-authored branch-setup pairs stamped with
- * this op, so the walk below can bound this Head's own trajectory — the
- * branch-point call block belongs to the spawning Head, and without the
- * base marker a callee's walk would leak into the caller's batch and
- * recurse forever. The branch-setup writers stamp it; the reader stops
- * at it.
- */
-export const BRANCH_OP = "branch"
+// The branch op's one home is core/store.ts (BRANCH_OP) — the fold's
+// birth base and this reader consume the same stamp.
 
 /** §7.3: the op every delivery wrap wears — the Step's compose mints it,
  * the §6.7 last-word walk reads it; one home, so the writer and the
@@ -295,7 +287,10 @@ export const restingAnswers = (
     })
     const result = BlockClass.create({
       type: MESSAGE_TYPE,
-      payload: { role: "tool_result", call: call.id, status: "ok", enqueued: { head: asker, block: answer } },
+      // §15.9: the same ack shape the live handler mints — `queued`
+      // states the entry's place in the served queue; two shapes of
+      // one ack would drift.
+      payload: { role: "tool_result", call: call.id, status: "ok", enqueued: { head: asker, block: answer, queued: target.inputQueue.length + 1 } },
       provenance: machineProvenance(RESTING_ANSWER_OP),
       parents: [call.id],
     })
@@ -373,11 +368,20 @@ export const closeWithTerminals = (
   heads: HeadReader,
   state: HeadState,
   cause: Fault,
+  /** §7.2/§10.D2: a DOOR's close stamps its own machine-authored
+   * call/result pair on the closing head's chain — the same vocabulary
+   * the model's gesture leaves; machine-driven closes pass none (their
+   * act stands on the caller's own record). The pair chains after the
+   * terminals; the closure delivery pins the pre-close last word
+   * either way. */
+  footprint?: (tip: BlockId) => Readonly<{ call: Block; result: Block }>,
 ): Readonly<{ blocks: readonly Block[]; changes: readonly HeadChange[] }> => {
   const chain = terminalChain(read, heads, unfinishedCalls(read, state.tip), state.tip, cause)
+  const stamped = footprint?.(chain.tip)
+  const tip = stamped === undefined ? chain.tip : stamped.result.id
   const delivery = closureDelivery(read, heads, state.name, state.tip, foldMap(read, state.tip))
   return {
-    blocks: [...chain.blocks, ...(delivery?.blocks ?? [])],
-    changes: [new Head(state).advance(chain.tip, 0, [], true), ...chain.changes, ...(delivery?.changes ?? [])],
+    blocks: [...chain.blocks, ...(stamped === undefined ? [] : [stamped.call, stamped.result]), ...(delivery?.blocks ?? [])],
+    changes: [new Head(state).advance(tip, 0, [], true), ...chain.changes, ...(delivery?.changes ?? [])],
   }
 }

@@ -6,15 +6,16 @@ import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
 import type { HeadName, MapKey, ToolName } from "../core/names.ts"
-import { headNameFrom, mintedHeadName } from "../core/names.ts"
+import { headNameFrom, mapKeyFrom, mintedHeadName } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import type { BlockReader, MapView } from "../core/store.ts"
 import {
+  BRANCH_OP,
   CHECKPOINT_OP,
   classifyKey,
-  CONTEXT_KEY,
-  contextDeclarationBlock,
+  SYSTEM_KEY,
+  systemDeclarationBlock,
   decodeToolDescriptor,
   encodeMapCheckpoint,
   foldMap,
@@ -30,7 +31,7 @@ import type { RecordStore } from "../ports/record-store.ts"
 import { Head } from "./head.ts"
 import { successFieldOf, SYS_CLOSE, SYS_RUN, SYS_SEND } from "./systool-table.ts"
 import { readKeyInput } from "./admission.ts"
-import { BRANCH_OP, closeWithTerminals, closureDelivery, headNoteOf, callerAddressed } from "./unfinished.ts"
+import { closeWithTerminals, closureDelivery, headNoteOf, callerAddressed } from "./unfinished.ts"
 
 /**
  * Systool handlers (§15): each turns one admitted call into the exact
@@ -153,15 +154,15 @@ export const mapCheckpointBlocks = (read: BlockReader, tip: BlockId, locals: rea
 }
 
 /**
- * §9.2/§13.3: the machine-authored `context` declaration — the ONE
- * shape (core/store.ts contextDeclarationBlock) under the branch
+ * §9.2/§13.3: the machine-authored `system` declaration — the ONE
+ * shape (core/store.ts systemDeclarationBlock) under the branch
  * tail's own provenance.
  */
-export const contextDeclaration = (pins: readonly BlockId[]): Block => contextDeclarationBlock(pins, machineProvenance(BRANCH_OP))
+export const systemDeclaration = (pins: readonly BlockId[]): Block => systemDeclarationBlock(pins, machineProvenance(BRANCH_OP))
 
 /**
  * §13.3/§14.11: the one declaration+boundary tail every branch setup ends
- * with — machine-authored pairs land the composed `context`
+ * with — machine-authored pairs land the composed `system`
  * declaration (shadowing the inherited one, so THE SYSTEM REGION IS A BIRTH
  * STATEMENT with no sweep at all), let the caller add its own note
  * pairs, then set `window/after` past everything so the setup never
@@ -194,7 +195,7 @@ export const branchTail = (
     blocks.push(block)
   }
   mint(declaration)
-  store({ key: CONTEXT_KEY, value: declaration.id }, { block: declaration.id }, { key: CONTEXT_KEY, block: declaration.id })
+  store({ key: SYSTEM_KEY, value: declaration.id }, { block: declaration.id }, { key: SYSTEM_KEY, block: declaration.id })
   note?.({ store, mint })
   if (checkpoint !== undefined) {
     const laid = mapCheckpointBlocks(checkpoint, cursor, blocks)
@@ -223,52 +224,6 @@ const freshHead = async (records: RecordStore, name: HeadName) => {
  * difference itself (self-verifying: an entry the child's fold
  * already speaks is never copied); the keys the branch setup itself
  * owns stay its own. */
-const SETUP_OWNED_KEYS: ReadonlySet<string> = new Set([CONTEXT_KEY as string, HEAD_NOTE_KEY as string, WINDOW_AFTER_KEY as string])
-
-export const dispatchCarries = (
-  live: MapView,
-  read: (id: BlockId) => Block | undefined,
-  base: BlockId,
-): readonly Readonly<{ key: MapKey; block: BlockId | null }>[] => {
-  const inherited = foldMap(read, base)
-  const carries: Readonly<{ key: MapKey; block: BlockId | null }>[] = []
-  for (const entry of inCanonicalKeyOrder(live)) {
-    if (SETUP_OWNED_KEYS.has(entry.key as string)) continue
-    if (inherited.get(entry.key)?.block !== entry.block) carries.push({ key: entry.key, block: entry.block })
-  }
-  for (const entry of inCanonicalKeyOrder(inherited)) {
-    if (SETUP_OWNED_KEYS.has(entry.key as string)) continue
-    if (!live.has(entry.key)) carries.push({ key: entry.key, block: null })
-  }
-  return carries
-}
-
-/** §13.3/§14.11: THE MIRROR CLEAR — a branch never inherits a tool
- * whose implementation is its own entry: a spawned head that sees
- * itself in its own tool table calls itself (a live run head burned
- * its first pass exactly so). One reading by BODY for both branch
- * roads; the callee's invoked-name clear is this law's special case
- * (the invoked tool's body IS the entry by construction), and an
- * alias twin under another name clears with it. */
-export const mirrorToolKeys = (
-  store: MapView,
-  read: (id: BlockId) => Block | undefined,
-  entry: BlockId,
-): readonly MapKey[] => {
-  const keys: MapKey[] = []
-  for (const inherited of inCanonicalKeyOrder(store)) {
-    if (classifyKey(inherited.key).kind !== "tool") continue
-    const block = read(inherited.block)
-    if (block === undefined) continue
-    try {
-      if (decodeToolDescriptor(block).body === entry) keys.push(inherited.key)
-    } catch {
-      // a dial or malformed entry mirrors nothing
-    }
-  }
-  return keys
-}
-
 /** §13.3: sys_run branch setup — the shared tail plus the spawn note
  * stating both names, the lifecycle and its ending law at the point of
  * use. The note is a minted content block like any other standing
@@ -292,9 +247,8 @@ export const runSetup = (
   declared: readonly BlockId[],
   name: HeadName,
   caller: HeadName,
-  clears: readonly MapKey[],
   wait: boolean,
-  carries: readonly Readonly<{ key: MapKey; block: BlockId | null }>[] = [],
+  carries: readonly Readonly<{ key: MapKey; block: BlockId }>[] = [],
 ): Readonly<{ blocks: readonly Block[]; tip: BlockId }> => {
   const note = BlockClass.create({
     type: MESSAGE_TYPE,
@@ -319,17 +273,16 @@ export const runSetup = (
   })
   // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: the head's declaration =
   // the birth's ordered references plus its note, the note last. It
-  // SHADOWS the inherited `context`, so the region is
+  // OPENS the child's map (the birth base), so the region is
   // bare-by-construction: no sweep, one key.
-  const declaration = contextDeclaration([...declared, note.id])
+  const declaration = systemDeclaration([...declared, note.id])
   return branchTail(callId, declaration, ({ store }) => {
-    // §14.11 completed: dispatch-time store differences land first, so
-    // the mirror clears below still win over any carried tool entry.
+    // §13.3 THE BIRTH IS A MAP: the admitted grants land as the child's
+    // first entries — resolved in the CALLER's view at admission, so
+    // nothing here re-resolves and nothing else crosses the base.
     for (const carried of carries) {
-      if (carried.block === null) store({ key: carried.key, value: null }, {}, { key: carried.key, block: null })
-      else store({ key: carried.key, value: carried.block }, { block: carried.block }, { key: carried.key, block: carried.block })
+      store({ key: carried.key, value: carried.block }, { block: carried.block }, { key: carried.key, block: carried.block })
     }
-    for (const key of clears) store({ key, value: null }, {}, { key, block: null }) // §13.3: the mirror clear
     store({ key: HEAD_NOTE_KEY, value: note.id }, { block: note.id }, { key: HEAD_NOTE_KEY, block: note.id })
   }, [note], read) // §8.4: a run-born head is long-lived — born checkpointed
 }
@@ -385,25 +338,34 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * alone schedules nothing — a Head steps only for a debt (§10.13).
    * The entry's nature the ack must state (§15.9) derives at
    * projection from the call's pin (§17.6). */
-  [SYS_RUN]: async ({ call, message, ownHead, block, map }) => {
+  [SYS_RUN]: async ({ call, message, ownHead, block }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
       typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
     const wait = input["wait"] === true || input["wait"] === "true" // §17 Priors 2: the spelled boolean reads
-    const live = map()
-    const carries = dispatchCarries(live, block, call.id)
-    // §13.3: the admitted context0..N pins, in declaration order — the
-    // head's WHOLE standing statement.
+    // §13.3: the admitted system0..N pins, in declaration order — the
+    // child's whole standing statement.
     const declared: BlockId[] = []
     for (let at = 0; ; at += 1) {
-      const pin = message.targets[`context${at}`]
+      const pin = message.targets[`system${at}`]
       if (pin === undefined) break
       declared.push(pin)
     }
-    // §13.3/§14.11: every mirror tool clears, judged per declared pin —
-    // a head that sees its own implementation in its table calls itself.
-    const mirrors = [...new Set(declared.flatMap((pin) => mirrorToolKeys(live, block, pin)))]
-    const setup = runSetup(block, call.id, declared, name, ownHead, mirrors, wait, carries)
+    // §13.3 THE BIRTH IS A MAP: grants pair the map<i> pins with their
+    // keys by re-reading the recorded input in the same order —
+    // admission proved every key and resolved every pin (§15.2: names
+    // are input, resolutions are pins; the handler re-resolves nothing).
+    const carries: { key: MapKey; block: BlockId }[] = []
+    let grantAt = 0
+    for (const element of Array.isArray(input["map"]) ? input["map"] : []) {
+      const entry = typeof element === "string" ? { key: element } : (element as Readonly<{ [k: string]: JsonValue }>)
+      const key = mapKeyFrom(String(entry["key"]))
+      if (classifyKey(key).kind === "system") continue
+      const pin = message.targets[`map${grantAt}`]
+      grantAt += 1
+      if (pin !== undefined) carries.push({ key, block: pin })
+    }
+    const setup = runSetup(block, call.id, declared, name, ownHead, wait, carries)
     // §15.5: a pinned block delivers as the first input; task TEXT mints
     // its own user message — the model states the assignment inline and
     // the machine lands it, no pre-materialized block required.
@@ -462,7 +424,11 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     })
     const enqueue = new Head(target).enqueue([envelope.id])
     return {
-      value: { head: to, block },
+      // §15.9/§7.5: the ack states the target's WORLD as this commit
+      // makes it — the entry's place in the served queue — so a sender
+      // never guesses how far its ask stands (a live voice line
+      // announced delegated work finished while its ask sat queued).
+      value: { head: to, block, queued: target.inputQueue.length + 1 },
       extraBlocks: [envelope],
       headChanges: [enqueue],
     }

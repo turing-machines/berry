@@ -47,16 +47,16 @@ test("§19.6/§14.3 composition exposes only entries whose capability it supplie
 
 test("§9.1 the class list is taught where the model looks and DERIVES from the one classifier — a hand-restated list once taught four classes while the machine recognized five", async () => {
   const { SYS_STORE_CONTRACT } = await import("../../core/contracts.ts")
-  const { SYSTEM_KEY_SPELLINGS, classifyKey } = await import("../../core/store.ts")
+  const { MACHINE_KEY_SPELLINGS, classifyKey } = await import("../../core/store.ts")
   const { mapKeyFrom } = await import("../../core/names.ts")
-  for (const spelling of SYSTEM_KEY_SPELLINGS) {
+  for (const spelling of MACHINE_KEY_SPELLINGS) {
     assert.ok(SYS_STORE_CONTRACT.description.includes(spelling), `the sys_store teaching names ${spelling}`)
     // Every spelling classifies as a SYSTEM class — a free key in the
     // taught list would teach configuration where none exists.
     const representative = mapKeyFrom(spelling.replace("*", "x"))
     assert.notEqual(classifyKey(representative).kind, "free", `${spelling} is a recognized class`)
   }
-  assert.ok(SYSTEM_KEY_SPELLINGS.includes("table/held"), "the fifth class stands in the taught list — its absence was the drift")
+  assert.ok(MACHINE_KEY_SPELLINGS.includes("table/held"), "the fifth class stands in the taught list — its absence was the drift")
 })
 
 test("§14.3 hardware projects by default: an empty view already shows every granted systool", () => {

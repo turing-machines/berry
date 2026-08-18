@@ -55,7 +55,7 @@ test("nesting: a fork below a fork is a group inside a group, counts fold up, gr
 
 test("groups stand before leaves, each run alphabetical — the file-manager order the head store reads in", () => {
   const tree = mapTreeOf([
-    entry("context"),
+    entry("system"),
     entry("head"),
     entry("window/after"),
     entry("run/call/spec"),
@@ -69,9 +69,9 @@ test("groups stand before leaves, each run alphabetical — the file-manager ord
     [
       ["group", "prompts"],
       ["group", "run"],
-      ["leaf", "context"],
       ["leaf", "head"],
       ["leaf", "model/config"],
+      ["leaf", "system"],
       ["leaf", "window/after"],
     ],
     "folders first alphabetically, then files alphabetically — compressed chains count as the leaves they are",

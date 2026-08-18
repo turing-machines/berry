@@ -12,10 +12,10 @@ import type { MapView } from "../core/store.ts"
 import { classifyKey, foldMap, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
 import type { HeadName, MapKey } from "../core/names.ts"
 import { headNameFrom, mintedHeadName, mapKeyFrom } from "../core/names.ts"
-import { admitStoreWrite, checkProvider, readExecutionValue, readModelConfigValue } from "./admission.ts"
+import { checkProvider, readBirthMap, readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
-import { mirrorToolKeys, runSetup } from "./systools.ts"
-import { SYS_RUN } from "./systool-table.ts"
+import { runSetup } from "./systools.ts"
+import { SYS_CLOSE, SYS_RUN } from "./systool-table.ts"
 import { closeWithTerminals } from "./unfinished.ts"
 import { Head } from "./head.ts"
 import { fenceDelayMs } from "./fence.ts"
@@ -506,7 +506,7 @@ export type RunIngressDeps = IngressDeps &
   }>
 
 export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: JsonValue): Promise<RunIngress> => {
-  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ context?: [refs], input: string, name?, wait?, config?, store? }" })
+  if (!isJsonObject(body)) throw fault("run_invalid", { expected: "{ map?: [entries], input: string, name?, wait? }" })
   const opening = body["input"]
   if (typeof opening !== "string") {
     throw fault("run_invalid", { observed: typeof opening, expected: "input: the opening ask — a head with no first input is never scheduled" })
@@ -519,7 +519,12 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
   // nothing ever wakes.
   const waiting = opening.trim() === ""
   if (waiting) {
-    const config = body["config"] === undefined ? undefined : readModelConfigValue(body["config"] as JsonValue)
+    // docs/LIVE.md: the streaming selection rides the birth map like
+    // every other entry — the gate reads the same one place.
+    const carriedConfig = Array.isArray(body["map"])
+      ? (body["map"].find((held) => isJsonObject(held) && held["key"] === (MODEL_CONFIG_KEY as string)) as Readonly<{ [k: string]: JsonValue }> | undefined)?.["value"]
+      : undefined
+    const config = carriedConfig === undefined ? undefined : readModelConfigValue(carriedConfig)
     const live = config !== undefined && (await deps.liveCapable?.(config.model)) === true
     if (!live) {
       throw fault("run_invalid", {
@@ -550,65 +555,20 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
     const fold = foldMap(read, base)
     const view = new StepView(at, fold)
 
-    // A carried model/config validates through the ONE reader (§10.18)
-    // and rides the child's setup exactly as a dispatch carry would.
-    const carries: { key: MapKey; block: BlockId | null }[] = []
-    const extra: Block[] = []
-    // §14.3: the door DIALS the child's table at birth — the
-    // store's own dial vocabulary only: `tools/<name> = false|true`
-    // hides one instruction, `table/held = [names]` holds EXACTLY the
-    // named set (the scalable form — a tool added tomorrow does not
-    // leak into an attenuated head). The door gates the key class and
-    // routes the write through the ONE admission over the caller's
-    // fold at the branch point, so monotonicity holds by construction
-    // — a hand-rolled shape check here once let a door dial UNHIDE an
-    // inherited `false` and WIDEN an inherited held table.
-    const DIALS_EXPECTED = 'store: [{ key: "tools/<name>", value: boolean } | { key: "table/held", value: ["sys_send", ...] }] — the child\'s table dials'
-    if (body["store"] !== undefined) {
-      if (!Array.isArray(body["store"])) throw fault("run_invalid", { expected: DIALS_EXPECTED })
-      for (const held of body["store"]) {
-        if (!isJsonObject(held) || typeof held["key"] !== "string") throw fault("run_invalid", { expected: DIALS_EXPECTED })
-        const dialKey = mapKeyFrom(held["key"])
-        const kind = classifyKey(dialKey).kind
-        const dialValue = held["value"]
-        const isDial = (kind === "tool" && typeof dialValue === "boolean") || (kind === "table-held" && dialValue !== undefined && dialValue !== null)
-        if (!isDial) throw fault("run_invalid", { observed: held["key"], expected: DIALS_EXPECTED })
-        const write = admitStoreWrite(view, dialKey, dialValue as JsonValue, { provenance: viaHttp() })
-        extra.push(...write.minted)
-        carries.push({ key: dialKey, block: write.block })
-      }
-    }
-    // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: `context` is the
-    // head's WHOLE standing declaration — an ordered list of
-    // references, each read by the one §8.2 reader NOW with the §14.1
-    // execution dereference (a tools/* key names its implementation).
-    // No list means a bare head whose standing region is its note.
-    const declared: BlockId[] = []
-    if (body["context"] !== undefined) {
-      if (!Array.isArray(body["context"])) {
-        throw fault("run_invalid", { expected: "context: an ordered array of references — sha256 ids, standing keys, or literal text entries" })
-      }
-      for (const [at, element] of body["context"].entries()) {
-        const ref = readExecutionValue(view, redactJson(deps.redact, element as JsonValue), `$.context[${at}]`, viaHttp())
-        extra.push(...ref.minted)
-        declared.push(ref.block)
-      }
-    }
-    if (body["config"] !== undefined) {
-      const config = readModelConfigValue(body["config"] as JsonValue)
-      if (config === undefined) throw fault("model_config_invalid", { expected: "{ model: { provider: string, model: string }, params?: object }" })
-      checkProvider(config, deps.providers)
-      // The same content shape admission's own write mints (§8.1): the
-      // config object as one json part — readStoredJson reads it back.
-      const configBlock = Block.create({
-        type: MESSAGE_TYPE,
-        payload: { role: "assistant", parts: [{ kind: "json", value: body["config"] as JsonValue }] },
-        provenance: viaHttp(),
-        parents: [],
-      })
-      extra.push(configBlock)
-      carries.push({ key: MODEL_CONFIG_KEY, block: configBlock.id })
-    }
+    // §13.3 THE ONE BIRTH READER: the door reads the SAME `map` the
+    // model\'s sys_run admission reads — over the caller\'s fold at the
+    // branch point, every entry scrubbed like all ingress, door-minted
+    // literals wearing the door\'s provenance. Two spellings of a
+    // birth once stood here (dials + context + config) and drifted.
+    const birth = readBirthMap(
+      view,
+      body["map"] === undefined ? undefined : redactJson(deps.redact, body["map"] as JsonValue),
+      { ...(deps.providers === undefined ? {} : { providers: deps.providers }) },
+      viaHttp(),
+    )
+    const declared = [...birth.declared]
+    const carries = [...birth.carries]
+    const extra: Block[] = [...birth.minted]
     // The opening ask anchors at the branch point — the same gesture
     // at a moved caller is a NEW block, so a minted name never
     // collides across repeats of one ask (§6.6: names are never
@@ -632,8 +592,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
       for (let n = 2; at.head(claim) !== undefined; n += 1) claim = headNameFrom(`${mintedHeadName("run", input.id) as string}-${n}`)
       name = claim
     }
-    const mirrors = [...new Set(declared.flatMap((pin) => mirrorToolKeys(fold, read, pin)))]
-    const setup = runSetup(read, base, declared, name, caller, mirrors, wait, carries)
+    const setup = runSetup(read, base, declared, name, caller, wait, carries)
     // §7.2/§13.3: THE ONE FOOTPRINT — a spawn is visible WHERE IT
     // HAPPENED. The model's sys_run lands a call/result pair on the
     // caller's chain and every projection (the glass's head chip, the
@@ -648,15 +607,18 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
         role: "tool_call",
         tool: SYS_RUN,
         input: redactJson(deps.redact, {
-          ...(Array.isArray(body["context"]) ? { context: body["context"] as JsonValue } : {}),
+          ...(Array.isArray(body["map"]) ? { map: body["map"] as JsonValue } : {}),
           input: opening,
           ...(typeof body["name"] === "string" && body["name"] !== "" ? { name: body["name"] } : {}),
           ...(wait ? { wait: true } : {}),
         }),
-        targets: Object.fromEntries(declared.map((pin, at) => [`context${at}`, pin])),
+        targets: {
+          ...Object.fromEntries(declared.map((pin, at) => [`system${at}`, pin])),
+          ...Object.fromEntries(carries.map((grant, at) => [`map${at}`, grant.block])),
+        },
       },
       provenance: viaHttp(),
-      parents: [base, ...declared],
+      parents: [base, ...declared, ...carries.map((grant) => grant.block)],
     })
     const ack = Block.create({
       type: MESSAGE_TYPE,
@@ -785,11 +747,32 @@ export const ingressClose = async (deps: CloseIngressDeps, head: HeadName): Prom
     const state = at.head(head)
     if (state === undefined) throw fault("head_unknown", { head })
     if (state.status !== "open") return { head, status: "already-closed" }
+    // §7.2/§10.D2 THE ONE FOOTPRINT: the door's close is visible WHERE
+    // IT HAPPENED — the same machine-authored sys_close pair the model's
+    // gesture leaves, wearing the door's provenance. A door-closed head
+    // once ended as a conversation that simply stopped: a live voice
+    // line's closing commit carried zero blocks, and no reader of the
+    // chain could tell a hang-up from a crash.
     const closing = closeWithTerminals(
       (id) => at.block(id),
       (name) => at.head(name),
       state,
       { code: "head_closed", detail: { via: "http" } },
+      (tip) => {
+        const call = Block.create({
+          type: MESSAGE_TYPE,
+          payload: { role: "tool_call", tool: SYS_CLOSE, input: { head: head as string }, targets: {} },
+          provenance: viaHttp(),
+          parents: [tip],
+        })
+        const result = Block.create({
+          type: MESSAGE_TYPE,
+          payload: { role: "tool_result", call: call.id, status: "ok", closed: head as string },
+          provenance: viaHttp(),
+          parents: [call.id],
+        })
+        return { call, result }
+      },
     )
     try {
       await deps.records.commit({ blocks: [...closing.blocks], headChanges: [...closing.changes] })

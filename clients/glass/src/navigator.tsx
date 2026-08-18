@@ -4,7 +4,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 
 import type { HeadEntry, MapEntryView } from "../../packages/protocol/api"
 import type { LiveViewEntry, SurfaceName } from "./panes"
-import { shortHex } from "./payload"
+import { headFace, shortHex } from "./payload"
 import type { MapTreeNode } from "./map-tree"
 import { mapTreeOf, treeHoldsBlock } from "./map-tree"
 import { color, font } from "../../packages/ui/theme"
@@ -71,7 +71,7 @@ const HeadRow = ({
     >
       <View style={[styles.dot, busy ? styles.dotBusy : styles.dotResting]} />
       <Text style={styles.rowName} numberOfLines={1}>
-        {entry.name}
+        {headFace(entry.name)}
       </Text>
       {entry.queued > 0 && <Text style={styles.rowBadge}>{entry.queued}</Text>}
       {(hovered || beside || Platform.OS !== "web") && (

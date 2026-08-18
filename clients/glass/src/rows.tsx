@@ -10,6 +10,7 @@ import { formatSize, type GalleryEntry } from "./entry"
 import { readCardsLive } from "./card-spec"
 import { CardFaceView } from "./cards"
 import { CHIP_ICON, ObjectChip } from "./chip"
+import { headFace } from "./payload"
 import { renderMarkdown } from "./prose"
 import { color, font } from "../../packages/ui/theme"
 
@@ -339,7 +340,7 @@ export const SceneBreak = () => (
 export const HeadChipView = ({ item, open, onToggle }: { item: Extract<FeedItem, { kind: "head" }>; open: boolean; onToggle: () => void }) => (
   <ObjectChip
     icon={CHIP_ICON.head}
-    name={item.head}
+    name={headFace(item.head)}
     meta="head"
     tint={open ? "accent" : "plain"}
     disclosure={open ? "open" : "closed"}

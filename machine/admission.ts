@@ -10,13 +10,13 @@ import { decodeBlobRecord } from "../core/blob.ts"
 import type { MapKey, ToolName } from "../core/names.ts"
 import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, mapKeyFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
-import { classifyKey, contextDeclarationBlock, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
+import { classifyKey, systemDeclarationBlock, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
 import type { ToolTargets } from "../core/message.ts"
 import { decodeMessage } from "../core/message.ts"
 import type { ModelConfig } from "../ports/model.ts"
 import { VALUE_DESCRIPTION } from "../core/contracts.ts"
-import { CONTEXT_ENTRY_INVALID } from "../mmi/context.ts"
+import { SYSTEM_ENTRY_INVALID } from "../mmi/context.ts"
 import { toolDeclarationFault, VALUE_FORMAT } from "../mmi/teachings.ts"
 import { readToolInputSchema, SCHEMA_MEND } from "./tool-schema.ts"
 import { SYS_CLOSE, SYS_RUN, SYS_SEND, SYS_SIGN, SYS_SPAWN, SYS_STDIN, SYS_STOP, SYSTOOL_CONTRACTS } from "./systool-table.ts"
@@ -111,6 +111,12 @@ const decodeJsonHusk = (text: string): JsonValue | undefined => {
 /** The one fault of an absent content parameter — its hint teaches the
  * three readings, so the refusal is the whole lesson. */
 const VALUE_MISSING = "value_missing"
+
+/** §13.3: the birth map\'s taught shape — the whole lesson rides the
+ * refusal. */
+const MAP_GRANTS_EXPECTED =
+  'map: the child\'s whole address space — entries { key, value } or a bare "the/key" string as the handing shorthand (your standing name links your own block); { key: "system", value: [ordered references] } is the standing declaration; head, window/after and map/checkpoint are the machine\'s own'
+
 
 /** §8.2: minting is deterministic and content-addressed — a literal
  * string becomes one text part, any other JSON one json part, in one
@@ -376,9 +382,16 @@ export const admitStoreWrite = (
     provenance?: Provenance
     /** §14.5: pre-hydrated blob text for a value linking a pinned file. */
     blobText?: (blob: string) => string | undefined
+    /** §14.3: WHOSE standing state governs attenuation — the writer's
+     * own. Defaults to `view`; a BIRTH passes the child's (empty)
+     * view, because "only a freshly spawned head can hold a wider
+     * table" is the law's own sentence: the monotone dial binds a
+     * head's OWN later life, never its caller's construction of it. */
+    standing?: StepView
   }> = {},
 ): StoreWrite => {
   const { providers, provenance, blobText } = opts
+  const standing = opts.standing ?? view
   const keyClass = classifyKey(key)
   if (keyClass.kind === "tool-malformed") {
     throw fault("tool_declaration_invalid", {
@@ -397,7 +410,7 @@ export const admitStoreWrite = (
     })
   }
   if (raw === null) {
-    refuseUnhide(view, key, keyClass) // a clear returns the default — for a hidden systool that IS amplification
+    refuseUnhide(standing, key, keyClass) // a clear returns the default — for a hidden systool that IS amplification
     return { block: null, minted: [] }
   }
   let value = raw
@@ -433,16 +446,16 @@ export const admitStoreWrite = (
         hint: `sys_store(key: "${key}", value: ["sys_send", "sys_close", ...])`,
       })
     }
-    let standing: string[] | undefined
+    let held: string[] | undefined
     try {
-      const block = view.block(view.resolveKey(key))
+      const block = standing.block(standing.resolveKey(key))
       const inline = block === undefined ? undefined : readStoredJson(block)
-      if (Array.isArray(inline)) standing = inline.filter((name) => typeof name === "string") as string[]
+      if (Array.isArray(inline)) held = inline.filter((name) => typeof name === "string") as string[]
     } catch {
-      standing = undefined // absent — the universe; any first narrowing is lawful
+      held = undefined // absent — the universe; any first narrowing is lawful
     }
-    if (standing !== undefined) {
-      const wide = new Set(standing)
+    if (held !== undefined) {
+      const wide = new Set(held)
       const escapees = names.filter((name) => !wide.has(name))
       if (escapees.length > 0) {
         throw fault("tool_dial_monotone", {
@@ -457,8 +470,8 @@ export const admitStoreWrite = (
     view.addBlock(minted)
     return { block: minted.id, minted: [minted] }
   }
-  if (keyClass.kind === "tool") return admitToolWrite(view, key, keyClass.tool, value, provenance, blobText)
-  if (keyClass.kind === "context") {
+  if (keyClass.kind === "tool") return admitToolWrite(view, standing, key, keyClass.tool, value, provenance, blobText)
+  if (keyClass.kind === "system") {
     // §9.2 THE LIST IS THE LAW OF THE PROMPT: `context` is the head's one
     // ordered declaration of its standing prompt. The value is an array
     // of references, each read by the ONE §8.2 reader — a sha256 digest
@@ -469,7 +482,7 @@ export const admitStoreWrite = (
     // reads as a one-entry list; a boolean is the dial vocabulary aimed
     // at a non-dial key and refuses.
     if (typeof value === "boolean") {
-      throw fault("context_store_invalid", {
+      throw fault("system_store_invalid", {
         key,
         observed: `value: ${String(value)}`,
         expected: "an ordered array of references — sha256 ids, standing keys, or literal text entries",
@@ -487,7 +500,7 @@ export const admitStoreWrite = (
         if (target !== undefined && target.type === MESSAGE_TYPE) {
           const message = decodeMessage(target.payload)
           if (message.role === "tool_call" || message.role === "tool_result") {
-            throw fault(CONTEXT_ENTRY_INVALID, {
+            throw fault(SYSTEM_ENTRY_INVALID, {
               key,
               at,
               observed: message.role,
@@ -500,7 +513,7 @@ export const admitStoreWrite = (
       minted.push(...operand.minted)
       pins.push(operand.block)
     }
-    const declaration = contextDeclarationBlock(pins, provenance ?? modelProvenance)
+    const declaration = systemDeclarationBlock(pins, provenance ?? modelProvenance)
     view.addBlock(declaration)
     return { block: declaration.id, minted: [...minted, declaration] }
   }
@@ -605,6 +618,7 @@ const refuseUnhide = (view: StepView, key: MapKey, keyClass: ReturnType<typeof c
 
 const admitToolWrite = (
   view: StepView,
+  standing: StepView,
   key: MapKey,
   tool: ToolName,
   value: JsonValue,
@@ -614,7 +628,7 @@ const admitToolWrite = (
   if (typeof value === "boolean") {
     // §14.3: the dial — hide a granted systool or restate its default;
     // projection reads the dial block, exposure grants nothing.
-    if (value === true) refuseUnhide(view, key, classifyKey(key))
+    if (value === true) refuseUnhide(standing, key, classifyKey(key))
     const minted = mintContentBlock(value, provenance)
     view.addBlock(minted)
     return { block: minted.id, minted: [minted] }
@@ -656,7 +670,7 @@ const admitToolWrite = (
       if (text !== undefined) {
         try {
           const parsed = JSON.parse(text) as JsonValue
-          if (isJsonObject(parsed)) return admitToolWrite(view, key, tool, parsed, provenance)
+          if (isJsonObject(parsed)) return admitToolWrite(view, standing, key, tool, parsed, provenance)
         } catch {
           // not JSON — the stating fault below names the file it was
         }
@@ -780,6 +794,67 @@ const contentOperand = (view: StepView, input: Readonly<{ [key: string]: JsonVal
   return readValueOperand(view, raw, "$.value")
 }
 
+/** §13.3 THE ONE BIRTH READER — the model\'s sys_run and the run door
+ * read the SAME `map` the same way; two spellings of a birth would
+ * drift. `provenance` marks door-minted literals; absent, the model\'s. */
+export type BirthMap = Readonly<{
+  declared: readonly BlockId[]
+  carries: readonly Readonly<{ key: MapKey; block: BlockId }>[]
+  minted: readonly Block[]
+}>
+
+export const readBirthMap = (view: StepView, rawMap: JsonValue | undefined, facts: AdmissionFacts, provenance?: Provenance): BirthMap => {
+  if (rawMap === undefined) return { declared: [], carries: [], minted: [] }
+  if (!Array.isArray(rawMap)) {
+    throw fault("tool_input_invalid", { path: "$.map", expected: MAP_GRANTS_EXPECTED, observed: typeof rawMap })
+  }
+  const declared: BlockId[] = []
+  const carries: { key: MapKey; block: BlockId }[] = []
+  const minted: Block[] = []
+  const bound = new Set<string>()
+  const birthStanding = view.bareStanding()
+  for (const [at, element] of rawMap.entries()) {
+    const entry = typeof element === "string" ? { key: element, value: element } : element
+    if (!isJsonObject(entry) || typeof entry["key"] !== "string" || entry["value"] === undefined || entry["value"] === null) {
+      throw fault("tool_input_invalid", { path: `$.map[${at}]`, expected: MAP_GRANTS_EXPECTED, observed: typeof element })
+    }
+    const key = mapKeyFrom(entry["key"])
+    if (bound.has(key as string)) {
+      throw fault("tool_input_invalid", { path: `$.map[${at}]`, observed: entry["key"], expected: "one entry per key — a birth binds each name once" })
+    }
+    bound.add(key as string)
+    const kind = classifyKey(key).kind
+    if (kind === "window-after" || (key as string) === (HEAD_NOTE_KEY as string)) {
+      throw fault("tool_input_invalid", {
+        path: `$.map[${at}]`,
+        observed: entry["key"],
+        expected: "machine wiring — the machine lays the child\'s boundary and its head note itself; a forged caller link is unrepresentable",
+      })
+    }
+    if (kind === "system") {
+      const listed = Array.isArray(entry["value"]) ? entry["value"] : [entry["value"]]
+      for (const [el, part] of listed.entries()) {
+        const ref = readExecutionValue(view, part as JsonValue, `$.map[${at}].value[${el}]`, provenance)
+        declared.push(ref.block)
+        minted.push(...ref.minted)
+      }
+      continue
+    }
+    const write = admitStoreWrite(view, key, entry["value"] as JsonValue, {
+      ...(facts.providers === undefined ? {} : { providers: facts.providers }),
+      ...(provenance === undefined ? {} : { provenance }),
+      ...(facts.blobText === undefined ? {} : { blobText: facts.blobText }),
+      standing: birthStanding, // §14.3: a fresh head's standing state is EMPTY — its caller may construct it wider
+    })
+    if (write.block === null) {
+      throw fault("tool_input_invalid", { path: `$.map[${at}]`, observed: "a clear", expected: "a birth entry binds a name — there is nothing to clear on an empty map" })
+    }
+    carries.push({ key, block: write.block })
+    minted.push(...write.minted)
+  }
+  return { declared, carries, minted }
+}
+
 const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
   [SYS_LOAD]: (view, input) => {
     const raw = input["key"] ?? input["block"]
@@ -811,33 +886,25 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
     return { targets: { block: write.block }, ...(write.minted.length === 0 ? {} : { minted: write.minted }) }
   },
 
-  [SYS_RUN]: (view, input) => {
+  [SYS_RUN]: (view, input, facts) => {
     const targets: { [field: string]: BlockId } = {}
     const minted: Block[] = []
-    // §13.3 THE SYSTEM REGION IS A BIRTH STATEMENT: `context` is the
-    // child's whole standing declaration — an ordered list of
-    // references, each read by the one §8.2 reader NOW (no late
-    // binding: a digest or a STANDING key links, any other JSON mints
-    // a literal) and pinned into targets as context0..N. §14.1 rides
-    // each element: a `tools/*` key dereferences to its
-    // IMPLEMENTATION — running a tool's key runs its implementation,
-    // never the metadata as a prompt. No list means a bare head whose
-    // standing region is its note alone.
-    const declared = input["context"]
-    if (declared !== undefined) {
-      if (!Array.isArray(declared)) {
-        throw fault("tool_input_invalid", {
-          path: "$.context",
-          expected: "an ordered array of references — sha256 ids, standing keys, or literal text entries — the head's whole standing declaration",
-          observed: typeof declared,
-        })
-      }
-      for (const [at, element] of declared.entries()) {
-        const ref = readExecutionValue(view, element as JsonValue, `$.context[${at}]`)
-        targets[`context${at}`] = ref.block
-        minted.push(...ref.minted)
-      }
-    }
+    // §13.3 THE BIRTH IS A MAP: `map` is the child\'s WHOLE address
+    // space — nothing else crosses (the fold stops at the birth base,
+    // so inheritance is unrepresentable). A bare string "tools/bash"
+    // is the handing shorthand: the caller\'s standing name links its
+    // own block under the same word. The `system` entry is the
+    // standing declaration — its value reads as the ordered §8.2 list,
+    // each element §14.1-dereffed (a tools/* key runs its
+    // IMPLEMENTATION), pinned as system0..N. Every other entry admits
+    // through THE ONE write door over the CALLER\'s view, so the
+    // child\'s authority is a subset of the caller\'s by construction;
+    // machine wiring (`head`, `window/after`, `map/checkpoint`)
+    // refuses — the machine lays its own.
+    const birth = readBirthMap(view, input["map"], facts)
+    for (const [at, pin] of birth.declared.entries()) targets[`system${at}`] = pin
+    for (const [at, grant] of birth.carries.entries()) targets[`map${at}`] = grant.block
+    minted.push(...birth.minted)
     // §13.3: `input` is CONTENT — the first assignment's text, which the
     // handler lands as the new head's first message; a digest is the
     // charitable delivery of an existing block.
@@ -1037,7 +1104,7 @@ export const admitSystoolCall = (
     const admitted = admit(view, input, facts)
     const pins = CONTRACT_PINS.get(tool as string)
     // §14.6: a trailing `*` in a contract pin declares an INDEXED
-    // family (`context*` → context0..N) — the ordered pins an
+    // family (`system*` → system0..N, `map*` → map0..N) — the ordered pins an
     // admission mints one per list element; the family is the
     // contract's own statement, never a validator loophole.
     const pinAllowed = (field: string): boolean => {

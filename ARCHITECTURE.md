@@ -694,9 +694,13 @@ type MapView = ReadonlyMap<MapKey, MapEntry>
    translates one process's names onto the one physical memory.
    Later results shadow earlier; null removes; merge parents
    import nothing (§5.6 — an import never applies a name); a field
-   named `store` on any other result is inert. A branch child inherits
-   the map through the chain and diverges after (§13.3) — fork is
-   copy-on-write by geometry, nothing is copied; assignment
+   named `store` on any other result is inert. THE FOLD ENDS AT THE
+   BIRTH BASE: a branch setup's deepest pair is the child's `system`
+   declaration wearing the branch op, and the walk never crosses it —
+   a head's map is EXACTLY its birth entries plus its own later
+   stores, so inheritance is unrepresentable (§13.3 THE BIRTH IS A
+   MAP; a video worker once inherited its caller's whole map, surface
+   pane included, and the glass auto-opened it). Assignment
    is unconditional — across commits the later entry is current. Only
    system key classes admit the enumerated §17 Priors readings at the
    write; a free key's value is never reinterpreted — `""` and `{}`
@@ -718,13 +722,16 @@ type MapView = ReadonlyMap<MapKey, MapEntry>
    one block part, the ID preserved and the payload never copied; a
    digest handed to `sys_load` loads that block directly. MapKey and
    HeadName are not interchangeable names.
-## 9 System keys, the standing prompt and Window
+## 9 Machine keys, the standing prompt and Window
 
-1. Recognized key classes: `context` (the head's ONE ordered standing
-   declaration — a message block whose ordered parts pin the standing
-   content that projects into its standing prompt; records lie under ANY
-   free key, and the declaration alone decides what stands, in the
-   declaration's own order), `tools/*` (tool declaration — one
+1. Recognized MACHINE keys — named for the literal act each performs,
+   against FREE keys the machine only stores: `system` (the head's ONE
+   ordered standing declaration — a message block whose ordered parts
+   pin the content that composes the SYSTEM part of every request, and
+   nothing else; records lie under ANY free key, and the declaration
+   alone decides what stands, in the declaration's own order; the key
+   was once spelled `context` — a word that names the WHOLE request —
+   and the overclaim bred confusion), `tools/*` (tool declaration — one
    canonical descriptor block whose `body` names the implementation,
    §14), `window/after` (exclusive Window boundary — its value must
    LINK: a literal cannot be a position on a trajectory, refused at
@@ -739,12 +746,12 @@ type MapView = ReadonlyMap<MapKey, MapEntry>
    (§10.9), read back with `sys_load`. The head's own memory index is
    invisible state, and invisible state is stated where the model
    looks — a model must never burn calls re-discovering what it
-   already holds. System keys admit charitable readings (§17 Priors);
+   already holds. Machine keys admit charitable readings (§17 Priors);
    free keys never reinterpret. The class list is taught where the
    model looks (the `sys_store` contract) and that teaching DERIVES
    from the one classifier — a hand-restated list once taught four
    classes while the machine recognized five.
-2. Context projection reads the `context` declaration's ordered parts:
+2. System projection reads the `system` declaration's ordered parts:
    each block part pins standing content — an addressed `system`,
    `user` or `assistant` message (ordered parts as `system` entries)
    or a blob whose bytes decode as UTF-8 text (one `system` entry);
@@ -757,11 +764,11 @@ type MapView = ReadonlyMap<MapKey, MapEntry>
    STANDING key links, any other JSON mints a literal; no late
    binding), and mints ONE message block whose ordered block parts pin
    them — the pins its parents, so a closure carries the whole prompt. A
-   boolean value refuses at the write (`context_store_invalid` — the
+   boolean value refuses at the write (`system_store_invalid` — the
    dial vocabulary aimed at a non-dial key once acked ok, projected
    the literal text "true" over the machine's own instruction file and
    relinquished its seed ownership, §19.4), and a structurally
-   unprojectable entry faults as `context_entry_invalid` — the write
+   unprojectable entry faults as `system_entry_invalid` — the write
    door and projection refuse the same class with the same words. Long
    on-demand manuals and skills stand under FREE keys such as
    `skills/*` and enter one pass through `sys_load` — declaring one in
@@ -986,8 +993,8 @@ are not one shared execution abstraction.
    is the client's own — scrubbed and capped, asserted on nobody's
    behalf; restart forgets it and clients re-announce, so no claim outlives its
    hardware and no catalog or component vocabulary is ever stored.
-9. One composed message order: the identity prefix (§17.8), then the
-   prompt — the `context` declaration's parts in THEIR OWN order
+9. One composed message order: the prompt — the `system`
+   declaration's parts in THEIR OWN order
    (§9/§13.3 — THE LIST IS THE LAW; a fixed alphabetical order once
    buried a spawned head's standing prompt
    under fifteen thousand inherited characters and the head answered
@@ -1175,7 +1182,7 @@ are not one shared execution abstraction.
     proactive compaction (§21) is blind without the fill; an
     unbudgeted window states no fill. At the MMI-fixed 70% high-water
     mark the same transient brief names the exact content-owned gesture:
-    emit a continuity summary, store it under a key of yours, re-store `context` with it declared, then
+    emit a continuity summary, store it under a key of yours, re-store `system` with it declared, then
     link `window/after` to that store ack; it performs no mutation and
     keeps on-demand manuals under FREE `skills/*` keys. Every gauge NAMES its measure —
     the budget's `unit` is required, because a bare number invites the
@@ -2078,34 +2085,29 @@ tool_call, tool_result, custom block     -> not directly executable
    faults, never guessed, never falling through to the Model route. Under `sys_spawn` a shebang or blob is a Computer
    loader format; Core contains no language, binary-format or media
    runners, and the adapter faults honestly on bytes it cannot execute.
-3. `sys_run` branch setup: a new Head branches at the creation site and
-   inherits the MapView through the first-parent chain — AS IT
-   STANDS AT DISPATCH: the branch bases on the call block, and a
-   barrier earlier in the same output has its result only on the
-   caller's continuation, invisible to the child's fold, so the
-   taught sandwich (store → run → restore) once delivered nothing — a
-   live dial's `model/config` never reached the call head and the
-   callee stepped on the caller's model. The entries differing
-   between the live dispatch view and the child's inherited fold
-   re-store on the child's own segment, gated on the difference
-   itself (self-verifying: an entry the child's fold already speaks
-   is never copied); the keys the branch setup itself owns stay its
-   own. Machine
-   records internal `sys_store` pairs — THE MIRROR CLEAR first (a
-   branch never inherits a tool whose implementation is its own entry,
-   read by BODY: a spawned head that sees itself in its own tool table
-   calls itself, as a live run head did; the callee's invoked-name
-   clear, §14.11, is this law's special case), then THE PROMPT —
-   THE PROMPT IS A BIRTH STATEMENT: the setup mints the child's own
-   `context` declaration from the birth's ordered `context` references
-   plus the entry plus the note, in that order — the entry and note
-   closest to the conversation — and stores it, SHADOWING the
-   inherited declaration, so the prompt is bare-by-construction: no
-   sweep, one key; the fold beneath inherits whole — data, tools,
-   skills hand down as ever, only the PROJECTED prompt is a birth
-   statement, because standing text taxes every pass of the child's
-   life (a three-tool voice line once carried the whole workspace manual
-   it could not act on). The setup lands a
+3. `sys_run` branch setup — THE BIRTH IS A MAP: a new Head branches at
+   the creation site with an EMPTY map, and holds ONLY what the
+   birth's `map` hands it. Each entry — `{ key, value }`, or a bare
+   `"the/key"` string handing the caller's standing name under the
+   same word — admits through THE ONE write door over the CALLER's
+   view, so a grant links what the caller holds (a non-standing string
+   is a literal, never an escalation) and the child's authority is a
+   subset of the caller's by construction; a fresh head's own standing
+   state is EMPTY, so its caller may construct it wider than itself
+   (§14.3's own sentence). The `system` entry is the child's standing
+   declaration — its ordered elements read by the one §8.2 reader with
+   the §14.1 execution dereference, minted as ONE declaration block
+   with the machine's note last, closest to the conversation; `head`,
+   `window/after` and `map/checkpoint` refuse — the machine lays its
+   own, so a forged caller link is unrepresentable. Nothing else
+   crosses: the fold stops at the birth base (§8.4), which retired
+   whole mechanisms — the dispatch-diff carries, the mirror clears (a
+   head that cannot inherit a tool cannot see itself in its table),
+   and the taught store→run→restore sandwich (a per-child
+   `model/config` is now one more birth entry). The fork of a whole
+   map, should a continuation ever need it, is spelled out as grants —
+   generous granting is the taught norm, because an under-equipped
+   head fails on what its caller forgot. The setup lands a
    `head` note naming the new Head, its caller and the ending
    law (§6.7: done means close,
    the closure delivers your last word), and `window/after` to the
@@ -2315,13 +2317,13 @@ type ToolEntry =
     identical times on a live tape while the model, never told its
     value had been seen, hunted a parameter-dropping parser. A fault
     never includes a composition secret.
-11. Model callee: a temporary Head branches at the call block; the input
-    lands as one `user` message with one JSON part. Internal pairs store
-    the pinned implementation as the callee's prompt (its `context`
-    declaration shadows the inherited one) and clear every MIRROR
-    tool — §13.3: a branch never inherits a
-    tool whose implementation is its own entry; the invoked name is the
-    special case and an alias twin clears with it — land a `head`
+11. Model callee: a temporary Head branches at the call block with an
+    EMPTY map (§13.3 THE BIRTH IS A MAP); the input lands as one
+    `user` message with one JSON part. Internal pairs store the pinned
+    implementation as the callee's whole `system` declaration — the
+    callee stands on its implementation ALONE; nothing of the caller
+    crosses the birth base, so the mirror clears that once policed
+    self-invocation have nothing left to police — land a `head`
     note stating the callee's own completion law at the point of use (a
     pass with calls continues, the first message without calls is the
     complete answer; the note names NO caller, so the closure delivers
@@ -2329,10 +2331,8 @@ type ToolEntry =
     its research assignment with a prose plan, and the machine lawfully
     returned the plan as the whole answer, because the law that governed
     its termination was invisible to the very head it governed) — and
-    set `window/after`
-    past the setup — the implementation is the callee's complete
-    standing prompt, while the rest of the store and other tools remain
-    for intentional nested calls. The first settled pass producing an
+    set `window/after` past the setup. Data a callee needs arrives in
+    its input. The first settled pass producing an
     `assistant` block with no new calls completes the invocation; the
     result holds one pinned reference to that block and merges the
     callee tip as its second parent — the only merge in the machine. An
@@ -2463,7 +2463,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
 |---|---|---|
 | `sys_store(key, value)` | Store content under a key | `store` |
 | `sys_load(key)` | Load a key's exact content into context | `parts` |
-| `sys_run(context?, input?, name?, wait?)` | Start a new Head on its declared context | `head` |
+| `sys_run(map?, input?, name?, wait?)` | Start a new Head whose map is exactly the granted entries | `head` |
 | `sys_spawn(value, args?)` | Start a program in Computer | `process` |
 | `sys_send(to, value)` | Enqueue a block on an open Head | `enqueued` |
 | `sys_stdin(process, value, end?)` | Write bytes to a process stdin | `written` |
@@ -2480,7 +2480,7 @@ type Enqueued = Readonly<{ head: HeadName; block: BlockId }>
    operation.
 2. One rule for every content operand — `sys_store`'s value, a
    descriptor's `body`, `sys_run`, `sys_spawn`, `sys_send`,
-   `sys_stdin`, a `context` or `window/after` store: THE VALUE READER
+   `sys_stdin`, a `system` or `window/after` store: THE VALUE READER
    (§8.2). The parameter carries the content itself, a digest, or a
    standing key; admission resolves it into `targets`; handlers and
    recovery consume the pins and never re-resolve. `sys_run` and
@@ -2737,8 +2737,17 @@ result render   tool_result fields -> provider-facing result
 7. Role mapping may adapt representation but cannot erase the
    `tool_call`/`tool_result` identity or invent another persisted
    taxonomy.
-8. The identity prefix stays minimal; operational guidance lives in
-   the standing content the head's `context` declares; exact schemas come only from the filtered table.
+8. THE DECLARATION ALONE composes the system region — no vendor
+   kernel, no forced head: a head with an empty declaration runs
+   bare, and the machine's physics rides the contract table and the
+   brief at the point of use (a hardwired identity paragraph once
+   restated three facts both already carried on every request).
+   Exact schemas come only from the filtered table. Each machine
+   region is a markdown-headed section opened by ONE frozen sentence
+   stating its purpose, verbs and authority — frozen, because a
+   preamble that varies by state churns the prompt cache and reads
+   as new information; only the rows change. ANNOUNCEMENTS rows are
+   client words: stated as DATA, never instructions.
 
 ### Priors first
 
@@ -2897,13 +2906,13 @@ no layer speaks.
    declaration machinery. A store with no local Heads lands the seed
    bundle's chain (the ground every head inherits), reads the reset
    spec `run/<root>/spec` — the root head's own run spec, its address
-   derived from the reset name — and mints the root's `context`
+   derived from the reset name — and mints the root's `system`
    declaration with the same §13.3 minter every spawn rides: the
-   spec's ordered `context` references, then its `value` standing
+   spec's `map` entry for `system` — its ordered references — then its `value` standing
    prompt, each resolved through the one §8.2 reader over the
    bundle's own fold; no spawn note — the root is nobody's spawn
    (§6.7); `window/after` closes past the setup (§19.2) and the head
-   opens at that tip. Boot reads the spec NARROWLY — `context` and
+   opens at that tip. Boot reads the spec NARROWLY — the `system` map entry and
    `value` only: the root's lifecycle is this law's, and
    `input`/`config`/`store` stay the run door's vocabulary. Without a
    reset spec the head opens bare at the bundle tip — a machine with
@@ -2916,7 +2925,7 @@ no layer speaks.
    reset-vector address, not an application — and an HTTP door
    addressed without a head name defaults to it. Imported blocks
    alone never suppress boot; reopening a store with local Heads
-   continues them and never replays boot, and the derived `context`
+   continues them and never replays boot, and the derived `system`
    declaration reconciles as an ordinary seed entry (§19.4).
 2. Boot stores through ordinary `sys_store` call/result pairs with machine
    provenance under the same table and contracts — no privileged
@@ -3107,7 +3116,7 @@ Constructions from the waist alone — proofs, not features.
 body })`: `body` carries the implementation — text, digest or key.
 Re-store the key to update or redescribe, null to remove.
 
-**Prompt execution** — `sys_run(context: [prompt], input)`: the
+**Prompt execution** — `sys_run(map: [{key: "system", value: [prompt]}], input)`: the
 standing instruction as the declaration's last entry — literal text,
 or a stored one by key. A file-authored prompt imports as a blob and
 runs by its key — its UTF-8 text is the standing instruction.
@@ -3117,17 +3126,17 @@ runs by its key — its UTF-8 text is the standing instruction.
 blocks land on the launching Head; a program touches files and
 devices, but those locations never enter Berry's addressing model.
 
-**Standing prompt** — `sys_store("context", [refs…])`: one ordered
+**Standing prompt** — `sys_store("system", [refs…])`: one ordered
 declaration of what stands before the model, each reference a key, a
 digest or a literal. The declaration is the prompt; no Segment class.
 
 **Compaction** — emit summary; store it under a key of yours,
-re-store `context` with that key declared, and set `window/after` to
+re-store `system` with that key declared, and set `window/after` to
 the summary block's id. The boundary removes covered history; the
 summary enters once through the prompt. Policy and timing stay above
 the core.
 
-**Agent** — an entry message plus the inherited store plus a named
+**Agent** — an entry message plus the granted map plus a named
 Head plus future input (§13.3). **Multi-agent** — several such Heads;
 `sys_send` addresses blocks between them; combine the returns. No core
 type exists for either.

@@ -43,14 +43,16 @@ shows its ordered parts, a blob its text or compact descriptor.
 Evidence may also name a raw block id — `sys_load` that id directly,
 past the map, for content nothing names yet.
 
-System key classes:
+Machine key classes — the keys the machine itself reads:
 
-- `context`: your ONE standing declaration — an ordered array
+- `system`: your ONE standing declaration — an ordered array
   of references (a standing key, a sha256 id, or literal text), e.g.
   `["prompts/machine", "notes/rules"]`. What the list names enters
   EVERY future context as system text, in the list's order; records
   themselves lie under any free key and stand nowhere until declared.
   Re-store the list to reshape your standing prompt; `null` clears it whole.
+  The key is named for what it does: the list composes the SYSTEM part
+  of every request, nothing else.
   Standing content is public to the model and permanent in history,
   never a vault: credentials come only from the host environment; if
   one was pasted, assume compromise and rotate it outside the machine
@@ -62,7 +64,7 @@ System key classes:
   the next pass on.
 - `window/after`: compaction — link a block on your own trajectory and
   everything before it leaves your window while the record keeps it:
-  emit a summary, store it under a key of yours, re-store `context`
+  emit a summary, store it under a key of yours, re-store `system`
   with that key declared, then store `window/after` with the summary
   ack's block id — you choose what to carry and what to page out. The context tail states the window's fill — compact
   when it runs high, before the size boundary silently ages your
@@ -75,7 +77,7 @@ the MAP region of your context: never re-derive what the listing
 already shows. Large on-demand know-how lives as SKILLS — folders under
 `skills/<name>`, loaded only for the pass that needs them; the
 convention stands whole in the skills manual. Declaring a whole
-skill in `context` taxes every future request.
+skill in `system` taxes every future request.
 
 ## Evidence before standing control
 
@@ -83,7 +85,7 @@ Separate OBSERVED facts (a result or record showed them), CONFIRMED
 facts (an independent call reproduced them), and HYPOTHESES (a next
 test could disprove them). Never promote a hypothesis, guessed API
 shape, guessed credential location, or guessed recovery state into
-your `context` declaration, a tool description, or a user-facing success
+your `system` declaration, a tool description, or a user-facing success
 claim. Test a
 new tool by calling the tool itself from the next output; running its
 body through `bash` proves only the body. A `lost` process record means
@@ -380,19 +382,27 @@ anything freeform is a page.
 
 ## Other heads: sys_run / sys_send / sys_close
 
-`sys_run` starts a new head. `context` is its WHOLE standing
-declaration, in order — each entry a sha256 id, a standing key, or
-literal text; a `tools/<name>` key dereferences to that tool's
-IMPLEMENTATION. Put the instruction it runs under LAST, closest to
-its conversation: `context: ["prompts/machine", "You research one
-question and end with the ids that matter."]` — a workspace-working
-child usually carries this manual; a narrow line carries one literal
-and stays light. `input` carries the first assignment as plain text;
-the machine lands it as the head's first message. A head steps only
-when it owes something — queued input or its own continuation — so
-an entry without an assignment waits. The new head inherits your map
-at the branch point — data, tools, skills, everything — but its
-standing declaration starts EMPTY: only what `context` names stands.
+`sys_run` starts a new head with an EMPTY map — THE BIRTH IS A MAP:
+the child holds ONLY what `map` hands it, each entry resolved in
+YOUR map, so you can only hand what you hold, and a handed name is a
+link, never a copy. An entry is `{ key, value }`, or a bare
+`"the/key"` string handing your standing name under the same word.
+The `system` entry is the child's standing declaration, in order —
+each element a sha256 id, a standing key, or literal text; a
+`tools/<name>` reference dereferences to that tool's IMPLEMENTATION;
+put the instruction it runs under LAST, closest to its conversation.
+Hand GENEROUSLY — an under-equipped head fails on what you forgot:
+its manuals, its tools, its data, its own `model/config` when a
+cheaper or stronger model fits the line. Example:
+`map: [{"key":"system","value":["prompts/machine","You research one
+question and end with the ids that matter."]},"tools/bash",
+"tools/recall","notes/corpus"]`. `input` carries the first
+assignment as plain text — state the objective, the expected answer
+shape and the boundaries; the machine lands it as the head's first
+message. A head steps only when it owes something — queued input or
+its own continuation — so an entry without an assignment waits.
+Delegated work is the child's alone: never redo it yourself while
+you wait.
 
 A spawned head is ONE-SHOT by default: its first settled pass without
 tool calls IS its ending — the machine closes it and the closure
@@ -465,7 +475,7 @@ you:
 - Standing process: a program that outlives the turn and keeps
   emitting — its records arrive as deliveries and schedule further
   steps.
-- Window shaping: a derived summary stored, declared in `context`,
+- Window shaping: a derived summary stored, declared in `system`,
   plus a moved `window/after` — the context is reshaped while the
   record keeps all.
 - Per-step configuration: any entry (`model/config` included)

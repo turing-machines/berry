@@ -63,7 +63,7 @@ const end: ModelEvent = { kind: "end", carry: null, usage: null }
 /** §13.3: the child's standing prompt — the second-to-last pin of its
  * `context` declaration (prompt = [...refs, entry, note]). */
 const bandEntryOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldMap>): BlockId | undefined => {
-  const declared = store.get(mapKeyFrom("context"))
+  const declared = store.get(mapKeyFrom("system"))
   if (declared === undefined) return undefined
   const block = read(declared.block)
   if (block === undefined) return undefined
@@ -116,7 +116,7 @@ test("§14.3 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungr
     // The hidden instruction is called anyway (a hallucinated name) —
     // it must NOT execute: a dial that only trimmed the prompt was a
     // filter, never a right.
-    [call(0, "sys_run", { context: ["You are a worker."], input: "do it", name: "escapee" }), end],
+    [call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], input: "do it", name: "escapee" }), end],
     // The unhide, both spellings — a `true` and a clear — refuse: the
     // wider table lives on the caller's line.
     [call(0, "sys_store", { key: "tools/sys_run", value: true }), end],
@@ -150,7 +150,7 @@ test("§14.3 a dialed-off instruction DOES NOT EXIST: its call settles tool_ungr
 test("§14.3 THE HELD TABLE narrows and only narrows: exact-set projection, dispatch honors it, widening and clearing refuse", async () => {
   const { step, trajectory, enqueueUser } = await rig(
     [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close"] }), end],
-    [call(0, "sys_run", { context: ["You are a worker."], input: "x" }), end], // outside the held set — must not execute
+    [call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], input: "x" }), end], // outside the held set — must not execute
     [call(0, "sys_store", { key: "table/held", value: ["sys_store", "sys_close", "sys_run"] }), end], // widening
     [call(0, "sys_store", { key: "table/held", value: null }), end], // clearing a standing table
     [call(0, "sys_store", { key: "table/held", value: ["sys_close"] }), text("narrowed"), end], // narrowing further
@@ -276,7 +276,7 @@ test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "caller" resolves through the sp
   // caller heard an apology for a "failure" that was the reader
   // rejecting the system's own projection as an address.
   const { records, root, step, scripted, enqueueUser, state, trajectory } = await rig()
-  scripted.push([call(0, "sys_run", { context: [root.id], name: "workers/w1", input: "serve" }), end])
+  scripted.push([call(0, "sys_run", { map: [{ key: "system", value: [root.id] }], name: "workers/w1", input: "serve" }), end])
   scripted.push([text("delegating"), call(0, "sys_send", { to: "caller", value: "build the site" }), end])
   await enqueueUser("spawn a worker")
   assert.equal((await step.run(main)).kind, "settled")
@@ -290,9 +290,12 @@ test('§7.5 THE ROLE IS AN ADDRESS: sys_send to "caller" resolves through the sp
   assert.equal(sendSenderOf(delivered.provenance), "workers/w1")
   const chain = await trajectory(worker)
   const result = decodeMessage(chain[chain.length - 1]!.payload)
-  // the ack states what the system will see: the RESOLVED name
+  // the ack states what the system will see: the RESOLVED name, and
+  // the entry's place in the served queue (§15.9 — a live voice line
+  // announced delegated work finished while its ask sat queued)
   assert.ok(result.role === "tool_result" && result.status === "ok" && isJsonObject(result.extension["enqueued"]))
   assert.equal((result.extension["enqueued"] as { [k: string]: unknown })["head"], "main")
+  assert.equal((result.extension["enqueued"] as { [k: string]: unknown })["queued"], 1)
 })
 
 test('§7.5/§17 Priors 3 a send to an unknown head teaches where names come from; "caller" without a note stays the refused literal', async () => {
@@ -406,7 +409,7 @@ test("§6.7 a self-close commits its own success there", async () => {
 
 test("§13.3 sys_run branches a Head whose window is empty and whose entry stands bound", async () => {
   const { records, root, step, scripted, enqueueUser } = await rig()
-  scripted.push([call(0, "sys_run", { context: [root.id], name: "workers/w1", input: root.id }), end])
+  scripted.push([call(0, "sys_run", { map: [{ key: "system", value: [root.id] }], name: "workers/w1", input: root.id }), end])
   await enqueueUser("spawn a worker")
   const outcome = await step.run(main)
   assert.equal(outcome.kind, "settled")
@@ -837,7 +840,7 @@ test("§14.1 create and run in ONE output: the store mints the tool, sys_run on 
   const { step, records, enqueueUser } = await rig([
     text("building and launching"),
     call(0, "sys_store", { key: "tools/agent", value: { description: "d", body: prompt } }),
-    call(1, "sys_run", { context: ["tools/agent"], name: "worker", input: "go" }),
+    call(1, "sys_run", { map: [{ key: "system", value: ["tools/agent"] }], name: "worker", input: "go" }),
     end,
   ])
   await enqueueUser("make an agent and run it")
@@ -870,7 +873,7 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
   rigged.scripted.push([
     text("aliasing and running"),
     call(0, "sys_store", { key: "tools/twin", value: { description: "alias", body: body as string } }),
-    call(1, "sys_run", { context: ["tools/agent"], name: "worker", input: "go" }),
+    call(1, "sys_run", { map: [{ key: "system", value: ["tools/agent"] }], name: "worker", input: "go" }),
     end,
   ])
   await rigged.enqueueUser("alias it and run it")
@@ -889,7 +892,7 @@ test("§13.3 the mirror clear: a spawned head never inherits a tool whose implem
 
 test("§6.7 the closure delivers along the link: a spawned head's self-close hands its last word to the caller", async () => {
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], name: "worker", input: "do it" }), end],
     [text("the final report"), call(0, "sys_close", { head: "worker" }), end],
   )
   await enqueueUser("spawn and wait")
@@ -919,7 +922,7 @@ test("§6.7 the last word is never a delivery: a call-only closing pass delivers
   // words back, hunted the filesystem for the report standing one block
   // behind the pin
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], name: "worker", input: "do it" }), end],
     [call(0, "sys_store", { key: "notes/progress", value: "working" }), text("the standing report"), end],
     [call(0, "sys_close", { head: "worker" }), end],
   )
@@ -945,7 +948,7 @@ test("§13.3 a spawned head is one-shot by default: the first call-free pass IS 
   // three live lines ended with a finished report asleep in an open head
   // and a caller waiting on nothing — the two-act ending died here
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/os", input: "do it" }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], name: "workers/os", input: "do it" }), end],
     [call(0, "sys_store", { key: "notes/progress", value: "working" }), end],
     [text("the finished answer"), end],
   )
@@ -968,7 +971,7 @@ test("§13.3 a spawned head is one-shot by default: the first call-free pass IS 
 
 test("§13.3 wait: true keeps the head open — words are sleep, not an ending, and nothing delivers", async () => {
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You serve."], name: "workers/d", input: "hi", wait: true }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You serve."] }], name: "workers/d", input: "hi", wait: true }), end],
     [text("at your service"), end],
   )
   await enqueueUser("spawn a service")
@@ -989,9 +992,9 @@ test("§13.3 wait: true keeps the head open — words are sleep, not an ending, 
 
 test("§6.7 a foreign close delivers too, and clearing the head note is unlink — the closure then tells nobody", async () => {
   const { records, step, state, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/a", input: "go" }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], name: "workers/a", input: "go" }), end],
     [text("closing it"), call(0, "sys_close", { head: "workers/a" }), end],
-    [text("spawning two"), call(0, "sys_run", { context: ["You are a worker."], name: "workers/b", input: "go" }), end],
+    [text("spawning two"), call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], name: "workers/b", input: "go" }), end],
     [call(0, "sys_store", { key: "head", value: null }), call(1, "sys_close", { head: "workers/b" }), end],
   )
   await enqueueUser("spawn a")
@@ -1016,7 +1019,7 @@ test("§10.9 a live spawned head stands in the RUNS region and leaves with its c
   // a live caller hand-kept a sys_store ledger of the four research
   // lines it had launched, bookkeeping the record already held
   const { step, model, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You are a worker."], name: "worker", input: "go" }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], name: "worker", input: "go" }), end],
     [text("watching"), end],
     [text("the answer"), end],
     [text("received"), end],
@@ -1035,7 +1038,7 @@ test("§10.9 a live spawned head stands in the RUNS region and leaves with its c
 
 test("§10.9 the note is the link for the region too: a live head that cleared its head note stands on nobody's RUNS region", async () => {
   const { step, model, enqueueUser } = await rig(
-    [text("spawning"), call(0, "sys_run", { context: ["You serve."], name: "svc", input: "hi", wait: true }), end],
+    [text("spawning"), call(0, "sys_run", { map: [{ key: "system", value: ["You serve."] }], name: "svc", input: "hi", wait: true }), end],
     [call(0, "sys_store", { key: "head", value: null }), end],
     [text("checking"), end],
   )
@@ -1051,7 +1054,7 @@ test("§10.9 the note is the link for the region too: a live head that cleared i
 test("§15.5 the one-call agent: sys_run with task text mints the first input; the entry's preview rides the ack", async () => {
   const { step, records, enqueueUser } = await rig([
     text("spawning"),
-    call(0, "sys_run", { context: ["You are a worker head."], name: "worker", input: "do the first thing" }),
+    call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker head."] }], name: "worker", input: "do the first thing" }),
     end,
   ])
   await enqueueUser("make a worker")
@@ -1144,7 +1147,7 @@ test("§8.4 the checkpoint follows the OWN boundary: a sys_run's branch-setup bo
   // every spawn — the caller's own boundary never moved.
   const { records, step, state, enqueueUser } = await rig([
     text("spawning"),
-    call(0, "sys_run", { context: ["You are a worker."], input: "do it", name: "worker" }),
+    call(0, "sys_run", { map: [{ key: "system", value: ["You are a worker."] }], input: "do it", name: "worker" }),
     end,
   ])
   await enqueueUser("spawn")

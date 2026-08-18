@@ -369,21 +369,20 @@ export type ClosureMeasure = Readonly<{ roots: readonly string[]; blocks: number
 
 /** POST /run — §7.2's run gesture from a door: deterministically birth
  * a sub-agent head through the same branch machinery sys_run rides, no
- * model pass spent. `context` is the head's WHOLE standing
- * declaration IN ORDER (§13.3 — an ordered array of references:
- * sha256 ids, standing keys, or literal text entries; last stands
- * closest to the conversation). `wait: true` makes rest WAIT (serve
- * between turns); absent, rest is RETURN. `store` carries the birth
- * dials (§14.3 — attenuation only: `tools/<name> = boolean` or
- * `table/held = [names]`). */
+ * model pass spent. THE BIRTH IS A MAP (§13.3): the child starts with
+ * an EMPTY map — `map` lists its whole address space, entries
+ * `{ key, value }` or a bare `"the/key"` string as the handing
+ * shorthand (the caller's standing name links its own block). The
+ * `system` entry is the standing declaration IN ORDER (last stands
+ * closest to the conversation); `head`, `window/after` and
+ * `map/checkpoint` are the machine's own and refuse. `wait: true`
+ * makes rest WAIT (serve between turns); absent, rest is RETURN. */
 export type RunInput = Readonly<{
   head?: string
   input: string
   name?: string
   wait?: boolean
-  config?: JsonValue
-  context?: readonly JsonValue[]
-  store?: readonly Readonly<{ key: string; value: JsonValue }>[]
+  map?: readonly (string | Readonly<{ key: string; value: JsonValue }>)[]
 }>
 
 /** POST /run 202. */

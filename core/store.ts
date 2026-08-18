@@ -4,7 +4,7 @@ import { fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import { blockIdFromText } from "./codec.ts"
 import type { Block, Provenance } from "./block.ts"
-import { Block as BlockClass, GRAPH_PARENT_UNKNOWN, MESSAGE_TYPE } from "./block.ts"
+import { Block as BlockClass, GRAPH_PARENT_UNKNOWN, MACHINE_KIND, MESSAGE_TYPE } from "./block.ts"
 import type { MapKey, ToolName } from "./names.ts"
 import { mapKeyFrom, toolNameFrom } from "./names.ts"
 import { decodeMessage } from "./message.ts"
@@ -21,7 +21,7 @@ import { decodeMessage } from "./message.ts"
  * links, anything else mints a content block — so an entry ALWAYS
  * points at a block, and the value-vs-block dual entry that trapped a
  * live model (`key_not_content`) is unrepresentable. System key classes
- * configure the machine (`tools/*`, `context`, `model/config`,
+ * configure the machine (`tools/*`, `system`, `model/config`,
  * `window/after`, `table/held`); every other key is the head's free name, listed
  * in the MAP region (§10.9). One map per head, one write gesture
  * (`sys_store`), one read gesture (`sys_load`) — there is no second
@@ -144,6 +144,23 @@ const foldMemo = new Map<string, MapView>()
  * are never offered as entries: the cache is machinery, not state.
  * The chain discipline — parents[0] only, a missing parent faults —
  * lives here and nowhere else, so no two folds can drift apart. */
+/** §13.3/§14.11: the op every branch-setup pair wears — the writers
+ * (machine/systools branchTail) stamp it, THIS walk and the unfinished
+ * reader consume it. One home, or the writer and the readers drift. */
+export const BRANCH_OP = "branch"
+
+/** §13.3 THE BIRTH BASE: a branch setup's DEEPEST pair is the child's
+ * `system` declaration wearing the branch op — the walk ends there, so
+ * a head's map is EXACTLY its birth entries plus its own later stores.
+ * Inheritance is unrepresentable, not forbidden: the fork disease (a
+ * video worker inherited its caller's whole map, surface pane included,
+ * and the glass auto-opened it) cannot be constructed. */
+const atBirthBase = (block: Block, record: StoreRecord): boolean =>
+  (record.key as string) === (SYSTEM_KEY as string) &&
+  block.provenance.kind === MACHINE_KIND &&
+  isJsonObject(block.provenance.data) &&
+  block.provenance.data["op"] === BRANCH_OP
+
 const walkStoreRecords = (
   reader: BlockReader,
   tip: BlockId | undefined,
@@ -172,7 +189,10 @@ const walkStoreRecords = (
           }
         }
         // inert: an unreadable checkpoint (or a verifying walk) is walked past
-      } else if (visit(record, block.id)) return
+      } else {
+        if (visit(record, block.id)) return
+        if (atBirthBase(block, record)) return // §13.3: the walk never crosses a birth
+      }
     }
     cursor = block.parents[0]
   }
@@ -248,7 +268,7 @@ export const foldMapEntry = (reader: BlockReader, tip: BlockId | undefined, key:
 }
 
 /**
- * Recognized key classes (§9.1): `context` (the head's ONE ordered
+ * Recognized key classes (§9.1): `system` (the head's ONE ordered
  * declaration — what projects into its system region, in the
  * declaration's order), `tools/*` (tool declaration — one canonical
  * descriptor block whose `body` names the implementation),
@@ -257,7 +277,7 @@ export const foldMapEntry = (reader: BlockReader, tip: BlockId | undefined, key:
  * Every other key is a FREE name — first-class, listed in the MAP
  * region (§10.9), read back with `sys_load`; standing content
  * (prompts, manuals) lies under ANY free key and enters the system region only
- * through a `context` declaration that names it. A tools key whose
+ * through a `system` declaration that names it. A tools key whose
  * suffix is no lawful ToolName is a malformed declaration, not a
  * free one (§14.5).
  */
@@ -271,19 +291,20 @@ export const MODEL_CONFIG_KEY = mapKeyFrom("model/config")
  * tomorrow does not leak into an attenuated head by default. */
 export const TABLE_HELD_KEY = mapKeyFrom("table/held")
 const TOOLS_NAMESPACE = "tools/"
-/** §9.1/§9.2: the head's CONTEXT — ONE standing declaration of what
- * enters its system region and in what ORDER: a message block whose
- * ordered parts pin the standing content (records lie under ANY free
- * key — the declaration alone decides what projects). No namespace
- * scans, no name conventions, no ordering by key spelling: the list
- * is the law of the prompt. */
-export const CONTEXT_KEY = mapKeyFrom("context")
-/** §9.2: the ONE shape of a `context` declaration — a system message
+/** §9.1/§9.2: the head's `system` declaration — the name says the
+ * literal act: ONE ordered statement of what enters the SYSTEM part
+ * of the request, and nothing else (records lie under ANY free key —
+ * the declaration alone decides what projects). No namespace scans,
+ * no name conventions, no ordering by key spelling: the list is the
+ * law of the prompt. (The key was once spelled `context` — a word
+ * that names the WHOLE request — and the overclaim bred confusion.) */
+export const SYSTEM_KEY = mapKeyFrom("system")
+/** §9.2: the ONE shape of a `system` declaration — a system message
  * whose ordered block parts pin the standing content, the pins its
  * parents, so a closure carries the whole prompt. Every minter (the
  * machine's branch tail, the write door) constructs HERE; two
  * spellings of the shape once stood one field apart. */
-export const contextDeclarationBlock = (pins: readonly BlockId[], provenance: Provenance): Block =>
+export const systemDeclarationBlock = (pins: readonly BlockId[], provenance: Provenance): Block =>
   BlockClass.create({
     type: MESSAGE_TYPE,
     payload: { role: "system", parts: pins.map((pin) => ({ kind: "block", block: pin })) },
@@ -304,22 +325,23 @@ export const HEAD_NOTE_KEY = mapKeyFrom("head")
 export const MAP_CHECKPOINT_KEY = mapKeyFrom("map/checkpoint")
 export const CHECKPOINT_OP = "map.checkpoint"
 
-/** §9.1: the recognized system-key classes as ONE spoken list, derived
- * from the very constants the classifier below reads — every teaching
- * that names the classes composes from here, never restates them (a
- * hand-restated list once taught four classes while the machine
- * recognized five, and the model could not learn `table/held` from
- * the one place it looks). */
-export const SYSTEM_KEY_SPELLINGS: readonly string[] = [
+/** §9.1: the recognized MACHINE keys as ONE spoken list — the keys
+ * the machine itself reads and is wired to, against free keys it only
+ * stores — derived from the very constants the classifier below reads:
+ * every teaching that names the classes composes from here, never
+ * restates them (a hand-restated list once taught four classes while
+ * the machine recognized five, and the model could not learn
+ * `table/held` from the one place it looks). */
+export const MACHINE_KEY_SPELLINGS: readonly string[] = [
   `${TOOLS_NAMESPACE}*`,
-  CONTEXT_KEY as string,
+  SYSTEM_KEY as string,
   MODEL_CONFIG_KEY as string,
   WINDOW_AFTER_KEY as string,
   TABLE_HELD_KEY as string,
 ]
 
 export type KeyClass =
-  | Readonly<{ kind: "context" }>
+  | Readonly<{ kind: "system" }>
   | Readonly<{ kind: "tool"; tool: ToolName }>
   | Readonly<{ kind: "tool-malformed" }>
   | Readonly<{ kind: "window-after" }>
@@ -329,7 +351,7 @@ export type KeyClass =
   | Readonly<{ kind: "free" }>
 
 export const classifyKey = (key: MapKey): KeyClass => {
-  if (key === CONTEXT_KEY) return { kind: "context" }
+  if (key === SYSTEM_KEY) return { kind: "system" }
   if (key === MAP_CHECKPOINT_KEY) return { kind: "checkpoint" }
   if (key.startsWith(TOOLS_NAMESPACE)) {
     try {

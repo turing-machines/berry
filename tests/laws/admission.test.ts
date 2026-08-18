@@ -219,8 +219,8 @@ test("§14.1 execution dereferences the descriptor; transfer moves it — the ve
   const descriptorId = stored.targets["block"] as BlockId
   const bodyId = decodeToolDescriptor((stored.minted ?? []).find((b) => b.id === descriptorId) as Block).body
   // execution goes THROUGH the vector: run/spawn pin the implementation
-  const run = admitted(admitSystoolCall(view, sys("sys_run"), { context: ["tools/agent"], name: "worker" }))
-  assert.equal(run.targets !== null ? run.targets["context0"] : undefined, bodyId)
+  const run = admitted(admitSystoolCall(view, sys("sys_run"), { map: [{ key: "system", value: ["tools/agent"] }], name: "worker" }))
+  assert.equal(run.targets !== null ? run.targets["system0"] : undefined, bodyId)
   const spawn = admitted(admitSystoolCall(view, sys("sys_spawn"), { value: descriptorId }))
   assert.equal(spawn.targets !== null ? spawn.targets["block"] : undefined, bodyId)
   // transfer moves the vector itself: the descriptor's closure is the tool
@@ -246,7 +246,7 @@ test("§14.1 descriptors do not chain: the door dereferences a body naming anoth
   // an imported chain — a descriptor whose body IS a descriptor — refuses at execution
   const chained = msg({ role: "assistant", parts: [{ kind: "json", value: { description: "x", body: aDescriptor as string } }] }, [aDescriptor])
   view.addBlock(chained)
-  const refusal = refused(admitSystoolCall(view, sys("sys_run"), { context: [chained.id], name: "w" }))
+  const refusal = refused(admitSystoolCall(view, sys("sys_run"), { map: [{ key: "system", value: [chained.id] }], name: "w" }))
   assert.equal(refusal.fault.code, "descriptor_chained")
   assert.ok(JSON.stringify(refusal.fault.detail).includes("do not chain"))
   // ...and at the ADOPTION door too — a chained descriptor is
@@ -303,11 +303,11 @@ test("§8.4 the checkpoint key refuses every door — the fold's cache is the ma
 
 test("§9.2 a boolean on the context key refuses at the write — there is no prompt dial; a list, a single ref and the clear stand", () => {
   const { root, view } = rig()
-  const dial = refused(admitSystoolCall(view, sys("sys_store"), { key: "context", value: true }))
-  assert.equal(dial.fault.code, "context_store_invalid")
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: [root.id, "a literal standing rule"] }))
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: root.id }))
-  admitted(admitSystoolCall(view, sys("sys_store"), { key: "context", value: null }))
+  const dial = refused(admitSystoolCall(view, sys("sys_store"), { key: "system", value: true }))
+  assert.equal(dial.fault.code, "system_store_invalid")
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "system", value: [root.id, "a literal standing rule"] }))
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "system", value: root.id }))
+  admitted(admitSystoolCall(view, sys("sys_store"), { key: "system", value: null }))
 })
 
 test("§9.2 a context declaration naming a call or result block refuses at the write — a prompt no projection could read is a brick", () => {
@@ -319,8 +319,8 @@ test("§9.2 a context declaration naming a call or result block refuses at the w
     parents: [root.id],
   })
   view.addBlock(call)
-  const denied = refused(admitSystoolCall(view, sys("sys_store"), { key: "context", value: [call.id] }))
-  assert.equal(denied.fault.code, "context_entry_invalid")
+  const denied = refused(admitSystoolCall(view, sys("sys_store"), { key: "system", value: [call.id] }))
+  assert.equal(denied.fault.code, "system_entry_invalid")
 })
 
 test("§8.3 the clear: value null yields empty targets; a missing value refuses", () => {

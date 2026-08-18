@@ -430,7 +430,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     // §15.10: the `context` declaration is the costlier standing name —
     // its whole projection enters every window's system region until
     // re-declared or cleared.
-    if (keyClass !== undefined && keyClass.kind === "context" && block !== undefined) {
+    if (keyClass !== undefined && keyClass.kind === "system" && block !== undefined) {
       const target = read(block)
       if (target !== undefined && target.type === MESSAGE_TYPE) {
         try {

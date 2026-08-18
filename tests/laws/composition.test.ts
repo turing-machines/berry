@@ -31,7 +31,7 @@ const writeSeed = async (dir: string, instruction: string, echoMain: string): Pr
   await mkdir(join(dir, "tools", "echo"), { recursive: true })
   await writeFile(join(dir, "prompts", "identity.md"), "I am the seeded machine.")
   await writeFile(join(dir, "prompts", "style.md"), instruction)
-  await writeFile(join(dir, "run", "main", "spec.json"), JSON.stringify({ context: ["prompts/identity", "prompts/style"] }))
+  await writeFile(join(dir, "run", "main", "spec.json"), JSON.stringify({ map: [{ key: "system", value: ["prompts/identity", "prompts/style"] }] }))
   await writeFile(join(dir, "tools", "echo", "schema.json"), JSON.stringify({ description: "echo a word" }))
   await writeFile(join(dir, "tools", "echo", "main"), echoMain)
 }
@@ -103,7 +103,7 @@ test("§19.5 the path is the key: the extension is the codec and never enters th
   const { dir, records, blobs, bake, view, cleanup } = await rig()
   try {
     await mkdir(join(dir, "run", "call"), { recursive: true })
-    await writeFile(join(dir, "run", "call", "spec.json"), JSON.stringify({ context: ["run/call/prompt"], wait: true }))
+    await writeFile(join(dir, "run", "call", "spec.json"), JSON.stringify({ map: [{ key: "system", value: ["run/call/prompt"] }], wait: true }))
     await writeFile(join(dir, ".notes.md"), "the bake's own — loads nothing")
     await boot(records, blobs, await bake())
     const { at, store } = await view()
@@ -111,7 +111,7 @@ test("§19.5 the path is the key: the extension is the codec and never enters th
     assert.ok(setting !== undefined)
     const message = decodeMessage((at.block(setting.block) as Block).payload)
     assert.ok(message.role === "system")
-    assert.deepEqual(message.parts, [{ kind: "json", value: { context: ["run/call/prompt"], wait: true } }])
+    assert.deepEqual(message.parts, [{ kind: "json", value: { map: [{ key: "system", value: ["run/call/prompt"] }], wait: true } }])
     assert.equal(store.has(mapKeyFrom("notes")), false, "a dot-prefixed name is the bake's own")
     assert.equal(store.has(mapKeyFrom(".notes")), false)
   } finally {
@@ -156,7 +156,7 @@ test("§19.1 genesis is positional: the first entry in key order roots the chain
     assert.ok(bareState !== undefined)
     const bareStore = foldMap((id) => bareAt.block(id), bareState.tip)
     assert.ok(bareStore.get(mapKeyFrom("tools/echo")) !== undefined)
-    assert.equal(bareStore.get(mapKeyFrom("context")), undefined, "no standing prompt stands — a specless boot is bare by construction")
+    assert.equal(bareStore.get(mapKeyFrom("system")), undefined, "no standing prompt stands — a specless boot is bare by construction")
     // an entirely empty seed roots no chain — the one refusal left
     const empty = await mkdtemp(join(tmpdir(), "berry-seed-empty-"))
     try {
@@ -179,7 +179,7 @@ test("§19.1 the root's standing prompt is an ordinary seed entry — one store 
     const version = await boot(records, blobs, await bake())
     const { at, state, store } = await view()
     assert.ok(at.block(version) !== undefined, "the returned version is the bundle tip, a block on the record")
-    assert.ok(store.get(mapKeyFrom("context")) !== undefined, "boot is a run — the root's prompt is a minted `context` declaration")
+    assert.ok(store.get(mapKeyFrom("system")) !== undefined, "boot is a run — the root's prompt is a minted `context` declaration")
     const entry = store.get(mapKeyFrom("prompts/entry"))
     assert.ok(entry !== undefined)
     const prompt = decodeMessage((at.block(entry.block) as Block).payload)

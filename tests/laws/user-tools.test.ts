@@ -26,7 +26,7 @@ const msg = (payload: JsonValue, parents: readonly BlockId[] = []): Block =>
 const config: ModelConfig = { model: { provider: "fake", model: "fake-1" } }
 /** §9.2/§14.11: the callee's prompt — its `context` declaration's pins. */
 const bandPinsOf = (read: (id: BlockId) => Block | undefined, store: ReturnType<typeof foldMap>): readonly BlockId[] => {
-  const declared = store.get(mapKeyFrom("context"))
+  const declared = store.get(mapKeyFrom("system"))
   if (declared === undefined) return []
   const block = read(declared.block)
   if (block === undefined) return []
@@ -145,7 +145,7 @@ test("§14.11 the callee completes on its first call-free assistant pass, and th
   assert.equal(callee.tip, pinned)
 })
 
-test("§14.11 callee isolation: the prompt is its own declaration and the invoked tool clears; non-prompt state remains", async () => {
+test("§14.11 callee isolation: THE BIRTH IS A MAP — the callee stands on its implementation ALONE; nothing of the caller crosses the base", async () => {
   const { records, implementation, step, enqueueUser, calleeHead } = await rig(
     prompt,
     [call(0, "echo", { word: "hi" }), end],
@@ -159,10 +159,9 @@ test("§14.11 callee isolation: the prompt is its own declaration and the invoke
   const store = foldMap((id) => at.block(id), callee.tip)
   const pins = bandPinsOf((id) => at.block(id), store)
   assert.ok(pins[0] === implementation.id, "the implementation IS the callee's prompt")
-  const inherited = store.get(mapKeyFrom("notes/task"))
-  assert.ok(inherited !== undefined && !pins.includes(inherited.block), "an inherited free entry stays in the fold but never in the prompt")
-  assert.equal(store.get(mapKeyFrom("tools/echo")), undefined) // the invoked tool cleared
-  assert.ok(store.get(mapKeyFrom("memory/mark")) !== undefined) // non-prompt state remains
+  assert.equal(store.get(mapKeyFrom("notes/task")), undefined, "the caller's free entries never cross — the fold stops at the birth base")
+  assert.equal(store.get(mapKeyFrom("tools/echo")), undefined, "the invoked tool does not exist for the callee — no mirror clear needed: there is nothing to clear")
+  assert.equal(store.get(mapKeyFrom("memory/mark")), undefined, "no caller state at all — a callee that needs data receives it in its input")
 })
 
 test("§14.11 the callee setup states the completion law at the point of use — the note names no caller, so the closure delivers nothing", async () => {
