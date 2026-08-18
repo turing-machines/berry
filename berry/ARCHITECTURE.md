@@ -190,8 +190,8 @@ Three derived entities; each is read by exactly one ring:
 | Entity | Contents | Sole reader |
 |---|---|---|
 | `tip` | the edge of the head's trace — a growth mark, not a cursor | the step |
-| **config** | `system · model · after · tools` — what microcode reads every fetch | the compiler |
-| **bindings** | the fold of bind instructions: name → address; free names, `tools/*`, the head's account record | name resolution; the account — the scheduler |
+| **config** | `system · model · after · tools` — what microcode reads every fetch | the compiler; the pins also answer name resolution — memory-mapped, the write side's own precedent (`bind system` writes the register, so `load system` reads it); the mask is enforcement's operand |
+| **bindings** | the fold of bind instructions: name → address; free names, `tools/*`, the head's account record. A name follows, a hash pins, and a path (`seed/system.md`) resolves its first segment in the bindings then walks tree manifests — late at the root, pinned below; the head's own exact word always wins over a walk | name resolution; the account — the scheduler |
 | snapshot | the fold's cache — **invisible**: not a name and not a field, recognized by shape | the fold itself |
 
 ```ts
@@ -342,8 +342,8 @@ economy that needs one is running a different machine.
    replay is a theorem. (A completion on the tape is data forever.)
 4. **Step ⊥ loop** — mechanics receives operands; policy reads folds. (The step
    never chooses, the chooser never steps.)
-5. **A trap does not write** — a service returns content; the step appends.
-   (Confinement of the one `:=` by types: a service is handed only `read`.)
+5. **A trap does not write** — a handler returns content; the step appends.
+   (Confinement of the one `:=` by types: a handler is handed only `read`.)
 
 ## 11. The Contract
 
@@ -359,6 +359,7 @@ free.
 | boot | one `boot` block carrying the whole initial table; inheritance unrepresentable |
 | machine instructions | **bind** (bind a name to a block; null unbinds) · **load** (read a name's block into context; applies nothing, restores nothing) · **boot** (power on a NEW head: write its boot block — the base of every future fold; restart does not exist) · **send** (deliver a block into another head's input queue — one-way) · **close** (end the trace with a terminal, forever; the head stops accepting; a foreign close lands the same trap/result pair on the target's trace — the pair closes only the head it names, never the asker); the machine's namespace is reserved; everything else is `tools/*` |
 | config | fields `system · model · after · tools`; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget) |
+| tree manifest | a tree record's json part `{ tree: { name: address } }`, each address also exposed as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
 Deliberately *not* contract: the snapshot format (a cache), region layout
 (microcode), retry ladders (policy), dialect vocabularies (adapters).
@@ -376,7 +377,7 @@ not as claims. Each is a one-line check; together they are the machine.
    configs — deep-equal, not "similar".
 3. **Compilation is byte-identical** — the same tip and boot base compile to a
    byte-equal context, twice.
-4. **One writer** — trap services receive read access only; the architecture
+4. **One writer** — trap handlers receive read access only; the architecture
    wall rejects the import of the writing port everywhere but the step and the
    ports.
 5. **The write activates** — delivering a write activates its addressee without

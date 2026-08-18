@@ -77,7 +77,7 @@ test("§12.4 one writer — everything but the step and the ports is out of the 
   // witnessed at the source seam: no derivation module touches the one :=
   const instructions = readFileSync(join(import.meta.dirname, "..", "machine", "instructions.ts"), "utf8")
   assert.ok(!instructions.includes("tape/tape"), "instructions must not import the tape")
-  assert.ok(!instructions.includes("commit"), "a service never commits")
+  assert.ok(!instructions.includes("commit"), "a handler never commits")
   for (const [dir, file] of [
     ["machine", "instructions.ts"],
     ["machine", "fold.ts"],
@@ -722,4 +722,64 @@ test("the registers project as a mapped region — the model reads its own bindi
   assert.ok(text.includes('"docs/pin"') && text.includes(address)) // the binding shows, address and all
   assert.ok(text.includes('"tools"') && text.includes('"load"')) // the mask shows
   assert.ok(!canonicalText(context.messages as unknown as Json).includes('"machine":{')) // a region, not a message
+})
+
+test("the registers are memory-mapped — load system reads the pin, a grant hands it by name, tools and unset pins teach", async () => {
+  const declaration: Draft = {
+    head: main,
+    parents: [],
+    body: { kind: "input", content: [{ kind: "text", text: "the standing declaration" }] },
+    provenance: "world",
+  }
+  const pin = mintHash(encodeDraft(declaration))
+  const { machine, port } = rig([
+    trap("load", { name: "system" }), // register-direct read: the memory-mapped pin
+    trap("load", { name: "model" }), // an unset register teaches, not a generic miss
+    trap("load", { name: "tools" }), // the mask is not an address
+    trap("boot", { name: "kid", bindings: { inherited: "system" } }), // a grant resolves the register by name
+    say("done"),
+  ])
+  machine.commit([declaration])
+  port.boot(main, "go", { config: { system: pin } })
+  await machine.settle()
+  const read = machine.read
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  let cursor = state.tip
+  const seen: string[] = []
+  for (let i = 0; i < 30; i++) {
+    const block = read(cursor)
+    if (block === undefined || block.body.kind === "boot") break
+    if (block.body.kind === "result") seen.push(JSON.stringify(block.body.content))
+    const next = block.parents[0]
+    if (next === undefined) break
+    cursor = next
+  }
+  seen.reverse()
+  assert.match(String(seen[0]), /the standing declaration/) // load system fetched the pinned block
+  assert.match(String(seen[1]), /register_unset/)
+  assert.match(String(seen[1]), /bind model sets it/)
+  assert.match(String(seen[2]), /register_not_a_block/)
+  assert.match(String(seen[2]), /PSW mask/)
+  const kid = machine.headOf("kid" as HeadId)
+  assert.ok(kid !== undefined)
+  assert.equal(kid.bindings.get("inherited"), pin) // the register granted by name
+})
+
+test("the register file projects whole — the pins stand in the machine region beside the bindings", async () => {
+  const declaration: Draft = {
+    head: main,
+    parents: [],
+    body: { kind: "input", content: [{ kind: "text", text: "standing words" }] },
+    provenance: "world",
+  }
+  const pin = mintHash(encodeDraft(declaration))
+  const { machine, port } = rig([say("ok")])
+  machine.commit([declaration])
+  port.boot(main, "go", { config: { system: pin } })
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  const context = compile(machine.read, state)
+  const region = canonicalText(context.system as unknown as Json)
+  assert.ok(region.includes('"system"') && region.includes(pin as string)) // the ALU sees its control registers
 })

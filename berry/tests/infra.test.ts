@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { makeLog, readLogSpec } from "../infra/log.ts"
+import { checkArchitecture } from "../scripts/arch-check.ts"
 import { FileBytes } from "../adapters/file-storage.ts"
 import { MemoryBytes } from "../adapters/memory-storage.ts"
 import type { Hash } from "../tape/hash.ts"
@@ -62,18 +63,6 @@ test("the durable byte plane survives reopen and refuses tampered bytes", () => 
   }
 })
 
-test("the core wall — tape/ and machine/ reach neither the instruments nor the periphery", () => {
-  const root = join(import.meta.dirname, "..")
-  for (const dir of ["tape", "machine"]) {
-    for (const file of readdirSync(join(root, dir))) {
-      if (!file.endsWith(".ts")) continue
-      const source = readFileSync(join(root, dir, file), "utf8")
-      for (const outside of ["infra/", "server/", "world/", "adapters/", "clients/"]) {
-        assert.ok(!source.includes(`../${outside}`), `${dir}/${file} reaches ${outside} — the core imports nothing above itself`)
-      }
-      if (dir === "tape") {
-        assert.ok(!source.includes("../machine"), `tape/${file}: the ISA sits below the machine`)
-      }
-    }
-  }
+test("the walls are the architecture — the checker the builds run holds here too, one spelling", () => {
+  assert.deepEqual(checkArchitecture(), []) // direction, no value cycles, sealed wire, the client wall
 })

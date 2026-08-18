@@ -82,6 +82,7 @@ BERRY_WEB=off npm run dev   # the door alone (the web client is a dial)
 npm start            # just the door (http://127.0.0.1:8787)
 npm run desktop      # Windows desktop build -> lands at C:\Berry (WSL builds, Windows runs)
 npm run check        # typecheck (machine + client) and every witness
+npm run arch         # the dependency walls as one executable fact (runs before test/desktop/dev anyway)
 ```
 
 The client also runs per platform: `cd clients/app && npx expo start`

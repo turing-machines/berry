@@ -3,7 +3,8 @@ import type { Hash } from "../tape/hash.ts"
 import type { HeadId } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "./port.ts"
-import { manifestOf, treeDrafts } from "./tree.ts"
+import { manifestOf } from "../tape/block.ts"
+import { treeDrafts } from "./tree.ts"
 
 /**
  * The seed directory is the machine's boot disk (§8): power-on lands its
@@ -28,7 +29,7 @@ export const seedFrom = (
   port.land(drafts)
   if (machine.headOf(head) !== undefined) return { root, booted: false }
   const rootBlock = machine.read(root)
-  const system = rootBlock === undefined ? undefined : manifestOf(rootBlock)?.["system.md"]
+  const system = rootBlock === undefined ? undefined : manifestOf(rootBlock.body)?.["system.md"]
   port.boot(head, undefined, {
     bindings: { seed: root },
     config: { ...(system === undefined ? {} : { system: system as Hash }) },

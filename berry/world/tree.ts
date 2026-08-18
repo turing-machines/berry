@@ -3,7 +3,7 @@ import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import { mintHash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
-import { SEED_HEAD, draftOf, encodeDraft } from "../tape/block.ts"
+import { SEED_HEAD, draftOf, encodeDraft, manifestOf } from "../tape/block.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is an ordinary
@@ -74,19 +74,6 @@ export const treeDrafts = (dir: string): Readonly<{ root: Hash; drafts: readonly
 
 type TreeReader = (hash: Hash) => Block | undefined
 
-/** The manifest reader — the tree convention's one spelling: a json part
- * carrying { tree: { name: address } }, or nothing. */
-export const manifestOf = (block: Block): Readonly<{ [name: string]: string }> | undefined => {
-  if (block.body.kind !== "input") return undefined
-  for (const part of block.body.content) {
-    if (part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value)) {
-      const tree = (part.value as { readonly [key: string]: unknown })["tree"]
-      if (typeof tree === "object" && tree !== null && !Array.isArray(tree)) return tree as { [name: string]: string }
-    }
-  }
-  return undefined
-}
-
 const textOf = (block: Block): string => {
   if (block.body.kind !== "input") return ""
   return block.body.content
@@ -100,14 +87,14 @@ const textOf = (block: Block): string => {
 export const readTree = (read: TreeReader, root: Hash): Readonly<{ [path: string]: string }> => {
   const rootBlock = read(root)
   if (rootBlock === undefined) throw new Error(`tree: unknown root ${root}`)
-  if (manifestOf(rootBlock) === undefined) {
+  if (manifestOf(rootBlock.body) === undefined) {
     throw new Error(`tree: ${root} is not a tree record — a tree carries a json part { tree: { name: address } }`)
   }
   const out: { [path: string]: string } = {}
   const walk = (at: Hash, prefix: string): void => {
     const block = read(at)
     if (block === undefined) throw new Error(`tree: missing record ${at} — the closure did not land whole`)
-    const manifest = manifestOf(block)
+    const manifest = manifestOf(block.body)
     if (manifest === undefined) {
       out[prefix] = textOf(block)
       return

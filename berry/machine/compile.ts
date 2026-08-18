@@ -38,10 +38,13 @@ export const compile = (read: BlockReader, state: HeadState): Context => {
   // model reads the device's registers by ordinary fetch; data, never
   // instructions. Order is the fold's own, so the projection is as
   // deterministic as the tape.
-  if (state.bindings.size > 0 || state.config.tools !== undefined) {
+  if (state.bindings.size > 0 || Object.keys(state.config).length > 0) {
     const registers = {
       machine: {
         bindings: Object.fromEntries([...state.bindings].map(([name, pin]) => [name, pin as string])),
+        ...(state.config.system === undefined ? {} : { system: state.config.system as string }),
+        ...(state.config.model === undefined ? {} : { model: state.config.model as string }),
+        ...(state.config.after === undefined ? {} : { after: state.config.after as string }),
         ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
       },
     }

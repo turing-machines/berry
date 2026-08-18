@@ -1,8 +1,8 @@
-import type { Model } from "./model.ts"
-import type { Catalog } from "./catalog.ts"
-import type { ToolWire } from "../adapters/chat-wire.ts"
-import { OpenAIModel } from "../adapters/openai.ts"
-import { OpenRouterModel } from "../adapters/openrouter.ts"
+import type { Model } from "../model/model.ts"
+import type { Catalog } from "../model/catalog.ts"
+import type { ToolWire } from "./chat-wire.ts"
+import { OpenAIModel } from "./openai.ts"
+import { OpenRouterModel } from "./openrouter.ts"
 
 /**
  * The model abstraction layer: a catalog name becomes a seated compute

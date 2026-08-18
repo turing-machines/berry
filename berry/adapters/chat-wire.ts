@@ -30,10 +30,11 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
     },
   },
   load: {
-    description: "Read a named or addressed block's content into this result. Applies nothing, restores nothing.",
+    description:
+      "Read a named or addressed block's content into this result. A path walks tree manifests: seed/system.md loads that leaf. Applies nothing, restores nothing.",
     parameters: {
       type: "object",
-      properties: { name: { type: "string", description: "a standing name or a sha256:… address" } },
+      properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like seed/system.md" } },
       required: ["name"],
     },
   },

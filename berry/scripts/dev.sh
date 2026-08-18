@@ -31,6 +31,9 @@ fi
 
 export LOG="${LOG:-info}" # development runs loud; the caller's LOG still wins
 
+# the walls are the architecture: a dev stack refuses to start over a breach
+npx tsx scripts/arch-check.ts
+
 # A previous run that died without cleanup may still hold the port — but
 # only this repo's own processes are fair game: a stranger is named and
 # the run refuses instead of killing it.

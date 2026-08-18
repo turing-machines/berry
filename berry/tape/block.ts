@@ -190,6 +190,21 @@ export const exposedHashes = (body: Body): readonly Hash[] => {
   return out
 }
 
+/** The manifest reader — the tree convention's one spelling, load-bearing
+ * for path resolution: a json part carrying { tree: { name: address } },
+ * or nothing. The addresses inside are canonical or the record would not
+ * have decoded. */
+export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | undefined => {
+  if (body.kind !== "input") return undefined
+  for (const part of body.content) {
+    if (part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value)) {
+      const tree = (part.value as { readonly [key: string]: unknown })["tree"]
+      if (typeof tree === "object" && tree !== null && !Array.isArray(tree)) return tree as { [name: string]: string }
+    }
+  }
+  return undefined
+}
+
 /** The one content reader: what a body offers as content. Every consumer —
  * the compiler, the load instruction — reads through here; a second
  * extraction would drift. */

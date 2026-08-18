@@ -7,7 +7,7 @@ import type { ToolWire } from "../adapters/chat-wire.ts"
  * namespace is reserved; everything else is tools/*): one json file per
  * tool under seed/tools/, landing with the seed closure so the model can
  * read its own instruments off the tape. The definition is data; the
- * capability is a service the composition seats by name.
+ * capability is a handler the composition seats by name.
  */
 const WIRE_SAFE = /^[a-zA-Z0-9_-]{1,64}$/
 

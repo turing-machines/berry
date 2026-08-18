@@ -10,7 +10,10 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p clients/app --noEmit",
     "check": "npm run typecheck && npm test",
     "desktop": "npm --prefix clients/desktop run win",
-    "desktop:renderer": "npm --prefix clients/desktop run renderer"
+    "desktop:renderer": "npm --prefix clients/desktop run renderer",
+    "arch": "tsx scripts/arch-check.ts",
+    "pretest": "npm run arch",
+    "predesktop": "npm run arch"
   },
   "devDependencies": {
     "tsx": "^4.23.12"

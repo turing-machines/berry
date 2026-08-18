@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net"
 import type { Hash } from "../tape/hash.ts"
 import type { HeadId } from "../tape/block.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Machine } from "../machine/machine.ts"
 import { reach } from "../machine/fold.ts"
 import { Port } from "../world/port.ts"
@@ -174,6 +174,80 @@ test("a leaf is text or it is refused — binary never lands garbled", () => {
   try {
     writeFileSync(join(dir, "blob.bin"), Buffer.from([0xff, 0x00, 0xc3, 0x28]))
     assert.throws(() => treeDrafts(dir), /not UTF-8 text — binary payloads ride the byte plane/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a path is a compound name — late at the root, pinned below; the exact word wins; a missing segment teaches", async () => {
+  const dir = grove()
+  try {
+    const tape = new MemoryTape()
+    const { root, drafts } = treeDrafts(dir)
+    const model = new ScriptedModel([
+      trap("load", { name: "tree/steps/one.md" }), // the walk: bindings.tree → manifests → leaf
+      trap("load", { name: "tree/steps/ghost.md" }), // a missing segment teaches
+      say("done"),
+    ])
+    const machine = new Machine(tape, model)
+    const port = new Port(machine)
+    port.land(drafts)
+    port.boot("main" as HeadId, "go", { bindings: { tree: root } })
+    await machine.settle()
+    const read = machine.read
+    const results = []
+    for (const hash of tape.scan()) {
+      const block = read(hash)
+      if (block?.head === ("main" as HeadId) && block.body.kind === "result") {
+        results.push(JSON.stringify(block.body.content))
+      }
+    }
+    assert.equal(results.length, 2)
+    assert.match(String(results[0]), /step one/) // the leaf came back through the path
+    assert.match(String(results[1]), /name_unknown/)
+    assert.match(String(results[1]), /path through a tree/) // the fault teaches the lawful gesture
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the head's exact word wins over a walk, and a re-bound root moves every path under it", async () => {
+  const dir = grove()
+  try {
+    const tape = new MemoryTape()
+    const { root, drafts } = treeDrafts(dir)
+    // a decoy block whose address a literal slashed binding will hold
+    const decoy: import("../tape/block.ts").Draft = {
+      head: "seed" as HeadId,
+      parents: [],
+      body: { kind: "input", content: [{ kind: "text", text: "the exact word" }] },
+      provenance: "world",
+    }
+    const model = new ScriptedModel([
+      trap("load", { name: "tree/SKILL.md" }), // decoy bound under that exact name — no walk happens
+      trap("load", { name: "tree/steps/two.md" }), // after re-bind: the path follows the new root
+      say("done"),
+    ])
+    const machine = new Machine(tape, model)
+    const port = new Port(machine)
+    port.land(drafts)
+    const [landedDecoy] = port.land([decoy])
+    assert.ok(landedDecoy !== undefined)
+    // revised grove: the same path resolves differently under a new root
+    writeFileSync(join(dir, "steps", "two.md"), "step two, revised", "utf8")
+    const revised = treeDrafts(dir)
+    port.land(revised.drafts)
+    port.boot("main" as HeadId, "go", {
+      bindings: { tree: revised.root, "tree/SKILL.md": landedDecoy.id },
+    })
+    await machine.settle()
+    const results = []
+    for (const hash of tape.scan()) {
+      const block = machine.read(hash)
+      if (block?.head === ("main" as HeadId) && block.body.kind === "result") results.push(JSON.stringify(block.body.content))
+    }
+    assert.match(String(results[0]), /the exact word/) // the literal binding beat the walk
+    assert.match(String(results[1]), /step two, revised/) // the path followed the current root
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

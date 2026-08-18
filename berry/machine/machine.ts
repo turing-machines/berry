@@ -5,7 +5,7 @@ import { decodeBlock, draftOf, encodeDraft } from "../tape/block.ts"
 import type { BlockReader, HeadState } from "./fold.ts"
 import { foldHead, listHeads, readerOf, unansweredTrap } from "./fold.ts"
 import { compile } from "./compile.ts"
-import type { Service } from "./instructions.ts"
+import type { Handler } from "./instructions.ts"
 import { closeTrapDraft, TRAP_TABLE } from "./instructions.ts"
 import type { Model } from "../model/model.ts"
 
@@ -26,14 +26,14 @@ export class AdvanceRace extends Error {
 export class Machine {
   private readonly tape: Tape
   private readonly model: Model
-  private readonly table: Readonly<{ [tool: string]: Service }>
+  private readonly table: Readonly<{ [tool: string]: Handler }>
   readonly read: BlockReader
   /** Caches — erasable by law (§12.2): the fold is the truth. */
   private states = new Map<HeadId, HeadState>()
   private readonly active = new Set<HeadId>()
   private running = false
 
-  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Service }> = TRAP_TABLE) {
+  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE) {
     this.tape = tape
     this.model = model
     this.table = table
@@ -133,7 +133,7 @@ export class Machine {
   }
 
   /** One cycle of one head (§4): compile → complete → append; on a trap the
-   * service runs read-only and the step appends its result and drafts. */
+   * handler runs read-only and the step appends its result and drafts. */
   private async step(head: HeadId): Promise<void> {
     const state = this.headOf(head)
     if (state === undefined || state.status !== "open") return
@@ -159,18 +159,18 @@ export class Machine {
       return
     }
 
-    const service = this.table[completion.call.tool]
+    const handler = this.table[completion.call.tool]
     const after = this.headOf(head)
     if (after === undefined) return
     let content: Content
     let appends: readonly Draft[] = []
-    if (service === undefined) {
+    if (handler === undefined) {
       content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool } }]
     } else if (after.config.tools !== undefined && !after.config.tools.includes(completion.call.tool)) {
       content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool } }]
     } else {
       try {
-        const outcome = await service({
+        const outcome = await handler({
           read: this.read,
           self: head,
           state: after,

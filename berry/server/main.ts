@@ -6,10 +6,10 @@ import { Port } from "../world/port.ts"
 import { seedFrom } from "../world/seed.ts"
 import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
-import { assembleModel } from "../model/assemble.ts"
+import { assembleModel } from "../adapters/assemble.ts"
 import { readToolWires } from "../world/tools.ts"
 import { serperSearch } from "../adapters/serper.ts"
-import type { Service } from "../machine/instructions.ts"
+import type { Handler } from "../machine/instructions.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import { logOf } from "../infra/log.ts"
 import { WatchableTape } from "./watch.ts"
@@ -40,25 +40,25 @@ const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) =>
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
 
 // user tools: the definition lives on the seed disk; the capability is a
-// service seated here by name — a definition without its capability is
+// handler seated here by name — a definition without its capability is
 // not projected (a dead tool teaches nobody) and the diary says why
 const seedDir = join(import.meta.dirname, "..", "seed")
-const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: string | undefined }>) => Service | undefined }> = {
+const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: string | undefined }>) => Handler | undefined }> = {
   "web-search": (env) => {
     const key = env["SERPER_API_KEY"]
     return key === undefined || key === "" ? undefined : serperSearch({ key })
   },
 }
-const table: { [tool: string]: Service } = { ...TRAP_TABLE }
+const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 const toolWires = []
 for (const wire of readToolWires(join(seedDir, "tools"))) {
   const seat = executors[wire.name]
-  const service = seat === undefined ? undefined : seat(process.env)
-  if (service === undefined) {
+  const handler = seat === undefined ? undefined : seat(process.env)
+  if (handler === undefined) {
     log.warn("tool_not_seated", { tool: wire.name, hint: seat === undefined ? "no executor for this definition" : "its key is not in the environment" })
     continue
   }
-  table[wire.name] = service
+  table[wire.name] = handler
   toolWires.push(wire)
 }
 

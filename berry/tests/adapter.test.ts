@@ -17,7 +17,7 @@ import { OpenRouterModel } from "../adapters/openrouter.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
 import { serperSearch } from "../adapters/serper.ts"
 import { readToolWires } from "../world/tools.ts"
-import { assembleModel } from "../model/assemble.ts"
+import { assembleModel } from "../adapters/assemble.ts"
 
 /**
  * Adapter conformance (§4): vendor dialects die at the adapter — the

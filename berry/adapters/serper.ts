@@ -1,17 +1,17 @@
 import type { Json } from "../tape/hash.ts"
-import type { Service } from "../machine/instructions.ts"
+import type { Handler } from "../machine/instructions.ts"
 import { logOf } from "../infra/log.ts"
 
 const log = logOf("wire")
 
 /**
  * The Serper adapter: web search as a user tool. Serper's documented
- * interface IS its REST endpoint — the service reads the query charitably
+ * interface IS its REST endpoint — the handler reads the query charitably
  * (a bare string is the query), executes at the privileged layer (§4) and
  * returns the top results as one json part. Faults teach at the point of
  * failure; the key is seated at composition, never read ambiently.
  */
-export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof globalThis.fetch }>): Service => {
+export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof globalThis.fetch }>): Handler => {
   const fetcher = seat.fetcher ?? globalThis.fetch
   return async ({ args }) => {
     const query =
