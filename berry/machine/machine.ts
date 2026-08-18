@@ -103,9 +103,7 @@ export class Machine {
       if (state === undefined || state.status !== "open") continue
       const dangling = unansweredTrap(this.read, state)
       if (dangling === undefined) continue
-      const output = this.read(dangling)
-      if (output === undefined) continue
-      this.pairTrap(output, [
+      this.pairTrap(dangling, [
         {
           kind: "json",
           value: {
@@ -127,8 +125,9 @@ export class Machine {
   }
 
   /** The debt (§6): queued inputs, or a trap result the model has not yet
-   * answered — a continuation is owed until a halt ends the turn. */
-  private owes(state: HeadState): boolean {
+   * answered — a continuation is owed until a halt ends the turn. The one
+   * spelling: the loop and every door read busyness through here. */
+  owes(state: HeadState): boolean {
     if (state.inputQueue.length > 0) return true
     return this.read(state.tip)?.body.kind === "result"
   }

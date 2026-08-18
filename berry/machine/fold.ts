@@ -1,6 +1,6 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import type { Block, HeadId, Name } from "../tape/block.ts"
+import type { Block, BootConfig, HeadId, Name } from "../tape/block.ts"
 import { CONFIG_PINS, decodeBlock } from "../tape/block.ts"
 
 /**
@@ -15,12 +15,8 @@ export type HeadState = Readonly<{
   status: "open" | "closed"
   inputQueue: readonly Hash[]
   bindings: ReadonlyMap<Name, Hash>
-  config: Readonly<{
-    system?: Hash
-    model?: Hash
-    after?: Hash
-    tools?: readonly Name[]
-  }>
+  /** The registers are the boot table's own shape — one spelling (§5/§7). */
+  config: BootConfig
 }>
 
 export type BlockReader = (hash: Hash) => Block | undefined
@@ -154,12 +150,8 @@ export const foldHead = (tape: Scannable, read: BlockReader, head: HeadId): Head
     status: state.status,
     inputQueue: inputs.filter((id) => !state.consumed.has(id as string)),
     bindings: state.bindings,
-    config: {
-      ...(state.config.system === undefined ? {} : { system: state.config.system }),
-      ...(state.config.model === undefined ? {} : { model: state.config.model }),
-      ...(state.config.after === undefined ? {} : { after: state.config.after }),
-      ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
-    },
+    // Mutable deletes instead of storing undefined, so the copy is honest
+    config: { ...state.config, ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }) },
   }
 }
 
@@ -190,10 +182,11 @@ export const reach = (read: BlockReader, root: Hash): ReadonlySet<Hash> => {
 
 /**
  * The pairing law's reader (§3): the trace ends on an unanswered trap when
- * its tip is an output whose completion traps and no result names it.
+ * its tip is an output whose completion traps and no result names it —
+ * the dangling output itself comes back, ready to pair.
  */
-export const unansweredTrap = (read: BlockReader, state: HeadState): Hash | undefined => {
+export const unansweredTrap = (read: BlockReader, state: HeadState): Block | undefined => {
   const tip = read(state.tip)
   if (tip === undefined || tip.body.kind !== "output") return undefined
-  return tip.body.completion.stop === "trap" ? tip.id : undefined
+  return tip.body.completion.stop === "trap" ? tip : undefined
 }

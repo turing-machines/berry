@@ -4,9 +4,10 @@ import { createHash } from "node:crypto"
  * Addresses and THE ONE SERIALIZER (§2.1, §11).
  *
  * An address is the output of a write: `sha256:<64 hex>` — self-describing,
- * so the door to a future algorithm stays open. Hex case is irrelevant to
- * the reader: an exact-shape digest in the wrong case restores to the
- * address (an address is unambiguous; prose never matches the exact shape).
+ * so the door to a future algorithm stays open. Case has two readers: a
+ * RECORD spells addresses canonically or it is not a record
+ * (isCanonicalAddress); MODEL-SPELLED text restores wrong case and leaves
+ * prose alone (readHashText).
  *
  * The canonical serializer is single: sorted keys, no whitespace, UTF-8.
  * The log, closures and identity all ride it — a second framing of durable

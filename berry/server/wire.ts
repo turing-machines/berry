@@ -84,16 +84,8 @@ export type WireDraft = Readonly<{
   provenance: "model" | "machine" | "world" | "process"
 }>
 
-/** A closure bundle to land: records in landing order, leaves before
- * roots — an edge can only point at what is already written. */
-export type LandInput = Readonly<{ records: readonly WireDraft[] }>
-
 /** A closure read back: the reach of one root, in tape order. */
 export type ClosurePage = Readonly<{ root: string; records: readonly WireBlock[] }>
-
-export type BootInput = Readonly<{ head: string; input?: string }>
-export type SendInput = Readonly<{ head: string; text: string }>
-export type CloseInput = Readonly<{ head: string }>
 
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 

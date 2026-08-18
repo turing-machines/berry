@@ -9,8 +9,6 @@ import type { ToolWire } from "../adapters/chat-wire.ts"
  * read its own instruments off the tape. The definition is data; the
  * capability is a service the composition seats by name.
  */
-export type { ToolWire } from "../adapters/chat-wire.ts"
-
 const WIRE_SAFE = /^[a-zA-Z0-9_-]{1,64}$/
 
 export const readToolWires = (dir: string): readonly ToolWire[] => {

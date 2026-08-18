@@ -112,7 +112,7 @@ export const serve = (deps: ServerDeps): Server => {
       tip: state.tip as string,
       status: state.status,
       queued: state.inputQueue.length,
-      debt: state.inputQueue.length > 0 || machine.read(state.tip)?.body.kind === "result",
+      debt: machine.owes(state),
     }
   }
 

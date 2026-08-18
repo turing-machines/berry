@@ -12,10 +12,10 @@ import { serperSearch } from "../adapters/serper.ts"
 import type { Service } from "../machine/instructions.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import { logOf } from "../infra/log.ts"
-
-const log = logOf("berry")
 import { WatchableTape } from "./watch.ts"
 import { serve } from "./server.ts"
+
+const log = logOf("berry")
 
 /**
  * The composition root: env in, machine up, door open.

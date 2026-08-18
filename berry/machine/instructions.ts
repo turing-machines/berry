@@ -54,6 +54,31 @@ const argsOf = (args: Json): { readonly [key: string]: Json } =>
 const resolve = (state: HeadState, value: string): Hash | undefined =>
   readHashText(value) ?? state.bindings.get(value)
 
+/** The attenuation law (§7), spelled once: a mask is instruction names,
+ * never loses `bind` (lockout is unrepresentable), and can only narrow a
+ * standing mask — whoever spells it, bind or boot. */
+const narrowMask = (value: Json, standing: readonly Name[] | undefined): Readonly<{ mask?: readonly Name[]; refused?: ServiceOutcome }> => {
+  if (!Array.isArray(value) || value.some((held) => typeof held !== "string")) {
+    return { refused: failure("tools_mask_invalid", { expected: "value: an array of instruction names" }) }
+  }
+  const names = value as Name[]
+  if (!names.includes("bind")) {
+    return {
+      refused: failure("attenuation_monotone", {
+        expected: "the mask may never remove bind — a head can always move its own bindings",
+      }),
+    }
+  }
+  if (standing !== undefined) {
+    const wide = new Set(standing)
+    const escapees = names.filter((held) => !wide.has(held))
+    if (escapees.length > 0) {
+      return { refused: failure("attenuation_monotone", { observed: escapees, expected: "the mask can only narrow" }) }
+    }
+  }
+  return { mask: names }
+}
+
 /** bind: bind a name to a block; null unbinds. The recorded result IS the
  * effect — the fold reads it. Narrowing `tools` may never remove `bind`
  * itself: self-lockout is unrepresentable (§7). */
@@ -71,24 +96,9 @@ const bind: Service = ({ read, state, args }) => {
     return { content: [{ kind: "json", value: { name, block: null } }] }
   }
   if (name === "tools") {
-    if (!Array.isArray(value) || value.some((held) => typeof held !== "string")) {
-      return failure("tools_mask_invalid", { expected: "value: an array of instruction names" })
-    }
-    const names = value as string[]
-    if (!names.includes("bind")) {
-      return failure("attenuation_monotone", {
-        expected: "the mask may never remove bind — a head can always move its own bindings",
-      })
-    }
-    const standing = state.config.tools
-    if (standing !== undefined) {
-      const wide = new Set(standing)
-      const escapees = names.filter((held) => !wide.has(held))
-      if (escapees.length > 0) {
-        return failure("attenuation_monotone", { observed: escapees, expected: "the mask can only narrow" })
-      }
-    }
-    return { content: [{ kind: "json", value: { name, block: null, tools: names } }] }
+    const narrowed = narrowMask(value ?? null, state.config.tools)
+    if (narrowed.refused !== undefined) return narrowed.refused
+    return { content: [{ kind: "json", value: { name, block: null, tools: narrowed.mask as string[] } }] }
   }
   if (typeof value !== "string") {
     return failure("bind_value_invalid", { expected: "value: a sha256:… address, or null to unbind", observed: typeof value })
@@ -168,31 +178,14 @@ const boot: Service = ({ read, state, headOf, args }) => {
     if (resolved === undefined) return failure("boot_config_unknown", { field, observed: value.slice(0, 80) })
     config[field] = resolved
   }
-  if (rawConfig["tools"] !== undefined) {
-    const tools = rawConfig["tools"]
-    if (!Array.isArray(tools) || tools.some((held) => typeof held !== "string")) {
-      return failure("boot_config_invalid", { field: "tools" })
-    }
-    if (!tools.includes("bind")) {
-      return failure("attenuation_monotone", {
-        expected: "the mask may never remove bind — a head can always move its own bindings",
-      })
-    }
-    config.tools = tools as string[]
-  }
   // attenuation crosses boot (§7): the child authority is bounded by the
   // parent standing mask, and omission is not an escape hatch
-  const standing = state.config.tools
-  if (standing !== undefined) {
-    if (config.tools === undefined) {
-      config.tools = [...standing]
-    } else {
-      const wide = new Set(standing)
-      const escapees = config.tools.filter((held) => !wide.has(held))
-      if (escapees.length > 0) {
-        return failure("attenuation_monotone", { observed: escapees, expected: "a child mask can only narrow the parent mask" })
-      }
-    }
+  if (rawConfig["tools"] !== undefined) {
+    const narrowed = narrowMask(rawConfig["tools"] ?? null, state.config.tools)
+    if (narrowed.refused !== undefined) return narrowed.refused
+    config.tools = narrowed.mask as readonly Name[]
+  } else if (state.config.tools !== undefined) {
+    config.tools = [...state.config.tools]
   }
   const child = name as HeadId
   // §7: the boot block's parents are the base and the table's pins — the

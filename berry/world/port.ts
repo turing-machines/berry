@@ -22,8 +22,7 @@ export class Port {
    * the return. */
   place(content: Content | string): Hash {
     const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
-    const landed = this.machine.commit([draftOf(SEED_HEAD, { kind: "input", content: parts }, "world")])
-    const block = landed[0]
+    const block = this.land([draftOf(SEED_HEAD, { kind: "input", content: parts }, "world")])[0]
     if (block === undefined) throw new Error("port: the tape returned no address for a landed record")
     return block.id
   }

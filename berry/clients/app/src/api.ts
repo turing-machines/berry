@@ -42,10 +42,6 @@ export class Api {
     return this.call(`/trace?head=${encodeURIComponent(head)}`) as Promise<TracePage>
   }
 
-  async boot(head: string, input?: string): Promise<void> {
-    await this.call("/boot", { head, ...(input === undefined ? {} : { input }) })
-  }
-
   async send(head: string, text: string): Promise<void> {
     await this.call("/send", { head, text })
   }

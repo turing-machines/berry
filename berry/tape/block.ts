@@ -62,13 +62,8 @@ export type Block = Readonly<{
   provenance: Provenance
 }>
 
-/** A block before the tape mints its identity. */
-export type Draft = Readonly<{
-  head: HeadId
-  parents: readonly Hash[]
-  body: Body
-  provenance: Provenance
-}>
+/** A block before the tape mints its identity — the same shape, minus id. */
+export type Draft = Omit<Block, "id">
 
 export const encodeDraft = (draft: Draft): Uint8Array =>
   canonicalBytes({
@@ -186,9 +181,7 @@ export const exposedHashes = (body: Body): readonly Hash[] => {
       break
     case "boot":
       for (const bound of Object.values(body.bindings)) push(bound)
-      push(body.config.system as string | undefined)
-      push(body.config.model as string | undefined)
-      push(body.config.after as string | undefined)
+      for (const pin of CONFIG_PINS) push(body.config[pin] as string | undefined)
       break
     case "bytes":
       push(body.blob as string)
