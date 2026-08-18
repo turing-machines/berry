@@ -294,7 +294,7 @@ as a landed record, and structured data enters as a landed closure: leaves
 before roots (an edge can only point at what is written), and QUIET —
 landing activates nothing; activation stays with the input that references
 the root. A user message is a closure with one root; a boot is the closure
-of its boot block; a skill or a document tree is a closure whose root is a
+of its boot block; a routine or a document tree is a closure whose root is a
 tree record — a json manifest naming child addresses, each also exposed as
 a typed block part, so the exposure law alone carries the subtree. Egress
 is the same unit read back: the reach of a root, in tape order. Landing is

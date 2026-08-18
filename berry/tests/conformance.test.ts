@@ -804,3 +804,27 @@ test("power-on resumes the owed debt — the worklist re-derives from the fold, 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("a fault never contradicts its own listing — tool_unknown and tool_masked name what IS callable here", async () => {
+  const { machine, port } = rig([
+    trap("nonexistent", {}),
+    trap("bind", { name: "tools", value: ["bind", "load"] }),
+    trap("send", { to: "anyone", value: "x" }), // masked now
+    say("done"),
+  ])
+  port.boot(main, "go")
+  await machine.settle()
+  const results: string[] = []
+  let cursor = machine.headOf(main)?.tip
+  while (cursor !== undefined) {
+    const block = machine.read(cursor)
+    if (block === undefined || block.body.kind === "boot") break
+    if (block.body.kind === "result") results.push(JSON.stringify(block.body.content))
+    cursor = block.parents[0]
+  }
+  results.reverse()
+  assert.match(String(results[0]), /tool_unknown/)
+  assert.match(String(results[0]), /"callable":\["bind","load","boot","send","close"\]/) // the whole table stands open
+  assert.match(String(results[2]), /tool_masked/)
+  assert.match(String(results[2]), /"callable":\["bind","load"\]/) // the mask narrowed the listing too
+})

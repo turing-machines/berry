@@ -172,10 +172,13 @@ export class Machine {
     if (after === undefined) return
     let content: Content
     let appends: readonly Draft[] = []
+    const callable = Object.keys(this.table).filter(
+      (name) => after.config.tools === undefined || after.config.tools.includes(name),
+    )
     if (handler === undefined) {
-      content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool } }]
+      content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool, callable } }]
     } else if (after.config.tools !== undefined && !after.config.tools.includes(completion.call.tool)) {
-      content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool } }]
+      content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
     } else {
       try {
         const outcome = await handler({

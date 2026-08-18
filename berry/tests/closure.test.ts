@@ -23,7 +23,7 @@ import type { ClosurePage } from "../server/wire.ts"
 
 const grove = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "berry-tree-"))
-  writeFileSync(join(dir, "SKILL.md"), "# researcher\nread widely.", "utf8")
+  writeFileSync(join(dir, "ROUTINE.md"), "# researcher\nread widely.", "utf8")
   mkdirSync(join(dir, "steps"))
   writeFileSync(join(dir, "steps", "one.md"), "step one", "utf8")
   writeFileSync(join(dir, "steps", "two.md"), "step two", "utf8")
@@ -42,7 +42,7 @@ test("a tree lands as a closure and reads back whole — quiet, idempotent, carr
     port.land(drafts)
     // read back whole
     assert.deepEqual(readTree(machine.read, root), {
-      "SKILL.md": "# researcher\nread widely.",
+      "ROUTINE.md": "# researcher\nread widely.",
       "steps/one.md": "step one",
       "steps/two.md": "step two",
       "steps/deep/three.md": "step three",
@@ -224,7 +224,7 @@ test("the head's exact word wins over a walk, and a re-bound root moves every pa
       provenance: "world",
     }
     const model = new ScriptedModel([
-      trap("load", { name: "tree/SKILL.md" }), // decoy bound under that exact name — no walk happens
+      trap("load", { name: "tree/ROUTINE.md" }), // decoy bound under that exact name — no walk happens
       trap("load", { name: "tree/steps/two.md" }), // after re-bind: the path follows the new root
       say("done"),
     ])
@@ -238,7 +238,7 @@ test("the head's exact word wins over a walk, and a re-bound root moves every pa
     const revised = treeDrafts(dir)
     port.land(revised.drafts)
     port.boot("main" as HeadId, "go", {
-      bindings: { tree: revised.root, "tree/SKILL.md": landedDecoy.id },
+      bindings: { tree: revised.root, "tree/ROUTINE.md": landedDecoy.id },
     })
     await machine.settle()
     const results = []

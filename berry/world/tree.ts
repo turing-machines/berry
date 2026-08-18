@@ -11,7 +11,7 @@ import { SEED_HEAD, draftOf, encodeDraft, manifestOf } from "../tape/block.ts"
  * naming the children, each address also spelled as a typed block part so
  * the exposure law alone carries the subtree into the closure. A leaf is a
  * record whose content is the file's text. Nothing new in the ISA: the
- * model walks a tree with `load`, a grant hands a whole skill by its root.
+ * model walks a tree with `load`, a grant hands a whole routine by its root.
  *
  * Landing is idempotent by construction: identical records collapse, so
  * re-landing a tree costs exactly its changed path to the root.

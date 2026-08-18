@@ -65,11 +65,11 @@ without its capability is not projected, and the diary says why.
 ## Closures
 
 The unit of exchange is the closure (§8): a message is a closure with one
-root, a boot is the closure of its boot block, a skill or document tree is
+root, a boot is the closure of its boot block, a routine or document tree is
 a closure whose root is a tree record. Landing is quiet and idempotent.
 
 ```sh
-npx tsx closure.ts land ./skills/researcher --send main   # directory -> tape, root to a head
+npx tsx closure.ts land ./routines/research --send main   # directory -> tape, root to a head
 npx tsx closure.ts read sha256:… ./out                    # reach of a root -> directory
 ```
 

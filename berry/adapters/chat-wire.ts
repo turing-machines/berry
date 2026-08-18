@@ -40,7 +40,7 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
   },
   boot: {
     description:
-      "Power on a NEW head: write its boot block — the base of every future fold. Restart does not exist: to talk to a head send, to end it close, new work is a new boot.",
+      "Power on (spawn) a NEW head: write its boot block — the base of every future fold. No inheritance: the child holds exactly the handed table. Restart does not exist: to talk to a head send, to end it close, new work is a new boot.",
     parameters: {
       type: "object",
       properties: {
