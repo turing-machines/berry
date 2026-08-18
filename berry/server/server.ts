@@ -3,7 +3,8 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Draft, HeadId } from "../tape/block.ts"
-import { decodeBlock, encodeDraft } from "../tape/block.ts"
+import { decodeBlock, encodeDraft, reservedHead } from "../tape/block.ts"
+import { mintHash } from "../tape/hash.ts"
 import { reach } from "../machine/fold.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "../world/port.ts"
@@ -184,14 +185,31 @@ export const serve = (deps: ServerDeps): Server => {
       // the bundle lands whole or not at all: every record must read back
       // as itself before the first append
       const drafts: Draft[] = []
+      const landing = new Set<string>()
       for (const [index, held] of records.entries()) {
         const draft = held as Draft
         // decodeBlock validates the record's shape; the id is carried, not
         // checked, so a placeholder address serves the validation
-        if (decodeBlock(("sha256:" + "0".repeat(64)) as never, encodeDraft(draft)) === undefined) {
+        const bytes = encodeDraft(draft)
+        if (decodeBlock(("sha256:" + "0".repeat(64)) as never, bytes) === undefined) {
           fault(res, 400, "closure_invalid", `record #${index} is not a record — nothing landed`)
           return
         }
+        // the closure door lands STANDING DATA only: a trace record forged
+        // here would fold as truth — inputs enter through /send, heads
+        // through /boot (§8: the port is the trust boundary)
+        if (!reservedHead(draft.head as string) || draft.provenance !== "world") {
+          fault(res, 400, "closure_forbidden", `record #${index}: this door lands seed-namespace records with world provenance only — nothing landed`)
+          return
+        }
+        // leaves before roots, enforced: every edge points at what stands
+        for (const parent of draft.parents) {
+          if (!landing.has(parent as string) && machine.read(parent) === undefined) {
+            fault(res, 400, "closure_broken", `record #${index} references ${parent} which neither stands nor lands earlier — nothing landed`)
+            return
+          }
+        }
+        landing.add(mintHash(bytes) as string)
         drafts.push(draft)
       }
       const landed = port.land(drafts)

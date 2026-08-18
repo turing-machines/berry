@@ -1,6 +1,6 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Block, BootConfig, Content, Draft, HeadId } from "../tape/block.ts"
-import { draftOf, reservedHead } from "../tape/block.ts"
+import { SEED_HEAD, draftOf, reservedHead } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 
 /**
@@ -22,7 +22,7 @@ export class Port {
    * the return. */
   place(content: Content | string): Hash {
     const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
-    const landed = this.machine.commit([draftOf("seed" as HeadId, { kind: "input", content: parts }, "world")])
+    const landed = this.machine.commit([draftOf(SEED_HEAD, { kind: "input", content: parts }, "world")])
     const block = landed[0]
     if (block === undefined) throw new Error("port: the tape returned no address for a landed record")
     return block.id

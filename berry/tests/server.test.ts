@@ -8,13 +8,16 @@ import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
-import type { Block } from "../tape/block.ts"
-import type { HeadsPage, Notice, TracePage, WireBlock, WireFault } from "../server/wire.ts"
+import type { Block, Draft } from "../tape/block.ts"
+import type { HeadsPage, Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
 
-// the compile-time drift witness: the record IS the wire view — every Block
-// is assignable to a WireBlock; a shape change on either side breaks here
+// the compile-time drift witnesses: the record IS the wire view — every
+// Block is assignable to a WireBlock and every Draft to a WireDraft; a
+// shape change on either side breaks here
 const _wireHoldsTheRecord: WireBlock = null as unknown as Block
 void _wireHoldsTheRecord
+const _wireHoldsTheDraft: WireDraft = null as unknown as Draft
+void _wireHoldsTheDraft
 
 /**
  * Door conformance (§8): plain JSON in one fault envelope, notices that

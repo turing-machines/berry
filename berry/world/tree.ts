@@ -2,8 +2,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import { mintHash } from "../tape/hash.ts"
-import type { Block, Content, Draft, HeadId } from "../tape/block.ts"
-import { draftOf, encodeDraft } from "../tape/block.ts"
+import type { Block, Content, Draft } from "../tape/block.ts"
+import { SEED_HEAD, draftOf, encodeDraft } from "../tape/block.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is an ordinary
@@ -17,13 +17,11 @@ import { draftOf, encodeDraft } from "../tape/block.ts"
  * re-landing a tree costs exactly its changed path to the root.
  */
 
-const SEED = "seed" as HeadId
-
 /** Directories that are machinery, never content. */
 const NEVER_CONTENT = new Set([".git", "node_modules"])
 
 const leafDraft = (text: string): Draft =>
-  draftOf(SEED, { kind: "input", content: [{ kind: "text", text }] }, "world")
+  draftOf(SEED_HEAD, { kind: "input", content: [{ kind: "text", text }] }, "world")
 
 const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
   const names = Object.keys(entries).sort()
@@ -31,7 +29,7 @@ const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
     { kind: "json", value: { tree: Object.fromEntries(names.map((name) => [name, entries[name] as string])) } },
     ...names.map((name) => ({ kind: "block" as const, block: entries[name] as Hash })),
   ]
-  return draftOf(SEED, { kind: "input", content }, "world")
+  return draftOf(SEED_HEAD, { kind: "input", content }, "world")
 }
 
 const idOf = (draft: Draft): Hash => mintHash(encodeDraft(draft))
@@ -60,7 +58,12 @@ export const treeDrafts = (dir: string): Readonly<{ root: Hash; drafts: readonly
       if (statSync(path).isDirectory()) {
         entries[name] = walk(path)
       } else {
-        entries[name] = push(leafDraft(readFileSync(path, "utf8")))
+        const bytes = readFileSync(path)
+        const text = bytes.toString("utf8")
+        if (!Buffer.from(text, "utf8").equals(bytes)) {
+          throw new Error(`tree: ${path} is not UTF-8 text — binary payloads ride the byte plane, not tree leaves`)
+        }
+        entries[name] = push(leafDraft(text))
       }
     }
     return push(treeDraft(entries))
@@ -110,6 +113,11 @@ export const readTree = (read: TreeReader, root: Hash): Readonly<{ [path: string
       return
     }
     for (const [name, address] of Object.entries(manifest)) {
+      // a manifest names children by single path segments — anything else
+      // is a record trying to walk out of its directory
+      if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+        throw new Error(`tree: manifest name ${JSON.stringify(name)} is not a plain segment`)
+      }
       walk(address as Hash, prefix === "" ? name : `${prefix}/${name}`)
     }
   }

@@ -295,7 +295,11 @@ tree record — a json manifest naming child addresses, each also exposed as
 a typed block part, so the exposure law alone carries the subtree. Egress
 is the same unit read back: the reach of a root, in tape order. Landing is
 idempotent by construction: identical records collapse, so re-landing a
-tree costs exactly its changed path.
+tree costs exactly its changed path. The landing door admits STANDING DATA
+only — reserved-namespace records with world provenance, every parent
+already standing or landing earlier in the bundle, the whole bundle or
+nothing; a trace record enters only through its own gesture, so a forged
+step is unrepresentable at this door.
 
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a

@@ -11,10 +11,11 @@ export type HeadId = string & { readonly __mint: "head" }
 export type Name = string
 
 /** §7: the machine's namespaces are reserved. Standing data lands on the
- * never-booted `seed` head — booting it would flood a trace with every
- * placed record, so every boot door refuses the name through this one
- * spelling. */
-export const reservedHead = (name: string): boolean => name === "seed" || name.startsWith("seed/")
+ * never-booted seed head — booting it would flood a trace with every
+ * placed record, so every boot door refuses the namespace through this
+ * one spelling. */
+export const SEED_HEAD = "seed" as HeadId
+export const reservedHead = (name: string): boolean => name === (SEED_HEAD as string) || name.startsWith(`${SEED_HEAD}/`)
 
 export type Part =
   | Readonly<{ kind: "text"; text: string }>

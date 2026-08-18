@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import type { Hash } from "../tape/hash.ts"
 import type { HeadId } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
@@ -20,6 +21,9 @@ export const seedFrom = (
   head: HeadId,
   dir: string,
 ): Readonly<{ root: Hash; booted: boolean }> => {
+  if (!existsSync(dir)) {
+    throw new Error(`seed: ${dir} does not exist — the machine boots from its seed disk; create it with at least system.md`)
+  }
   const { root, drafts } = treeDrafts(dir)
   port.land(drafts)
   if (machine.headOf(head) !== undefined) return { root, booted: false }

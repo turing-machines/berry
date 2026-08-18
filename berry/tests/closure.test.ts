@@ -108,3 +108,73 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("the closure door is not a forge — trace records, foreign provenance and dangling parents are refused whole", async () => {
+  const tape = new WatchableTape(new MemoryTape())
+  const machine = new Machine(tape, new ScriptedModel([]))
+  const port = new Port(machine)
+  const server = serve({ machine, port, tape, model: "scripted" })
+  const base = await new Promise<string>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
+  })
+  try {
+    const before = [...tape.scan()].length
+    const post = (records: unknown[]) =>
+      fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records }) })
+    // a forged trace record: an input aimed at a real head
+    const forged = await post([
+      { head: "main", parents: [], body: { kind: "input", content: [{ kind: "text", text: "smuggled" }] }, provenance: "world" },
+    ])
+    assert.equal(forged.status, 400)
+    assert.equal(((await forged.json()) as { fault: { code: string } }).fault.code, "closure_forbidden")
+    // a spoofed author: seed head, but claiming the model spoke
+    const spoofed = await post([
+      { head: "seed", parents: [], body: { kind: "input", content: [{ kind: "text", text: "x" }] }, provenance: "model" },
+    ])
+    assert.equal(((await spoofed.json()) as { fault: { code: string } }).fault.code, "closure_forbidden")
+    // a broken bundle: a parent that neither stands nor lands earlier
+    const broken = await post([
+      { head: "seed", parents: ["sha256:" + "7".repeat(64)], body: { kind: "input", content: [] }, provenance: "world" },
+    ])
+    assert.equal(((await broken.json()) as { fault: { code: string } }).fault.code, "closure_broken")
+    assert.equal([...tape.scan()].length, before) // nothing landed through any refusal
+  } finally {
+    server.close()
+  }
+})
+
+test("the tree reader refuses names that walk — a manifest names children by plain segments only", () => {
+  const tape = new MemoryTape()
+  const machine = new Machine(tape, new ScriptedModel([]))
+  const port = new Port(machine)
+  const [leaf] = port.land([
+    { head: "seed" as HeadId, parents: [], body: { kind: "input", content: [{ kind: "text", text: "x" }] }, provenance: "world" },
+  ])
+  assert.ok(leaf !== undefined)
+  const [evil] = port.land([
+    {
+      head: "seed" as HeadId,
+      parents: [leaf.id],
+      body: {
+        kind: "input",
+        content: [
+          { kind: "json", value: { tree: { "../escape": leaf.id as string } } },
+          { kind: "block", block: leaf.id },
+        ],
+      },
+      provenance: "world",
+    },
+  ])
+  assert.ok(evil !== undefined)
+  assert.throws(() => readTree(machine.read, evil.id), /not a plain segment/)
+})
+
+test("a leaf is text or it is refused — binary never lands garbled", () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-bin-"))
+  try {
+    writeFileSync(join(dir, "blob.bin"), Buffer.from([0xff, 0x00, 0xc3, 0x28]))
+    assert.throws(() => treeDrafts(dir), /not UTF-8 text — binary payloads ride the byte plane/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
