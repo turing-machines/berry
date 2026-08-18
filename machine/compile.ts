@@ -7,7 +7,7 @@ import type { Block } from "../core/block.ts"
 import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendAwaitsReply, sendSenderOf } from "../core/block.ts"
 import type { HeadState } from "../core/head.ts"
 import type { RecordSnapshot } from "../core/store-model.ts"
-import { decodeMessage } from "../core/message.ts"
+import { ENQUEUED_FIELD, decodeMessage } from "../core/message.ts"
 import { classifyKey, foldMap, inCanonicalKeyOrder, MODEL_CONFIG_KEY, readStoredJson, type MapEntry } from "../core/store.ts"
 import { effectiveBudget, foldWindow, windowBoundaryOf } from "../core/window.ts"
 import type { ModelConfig, WindowMessage } from "../ports/model.ts"
@@ -69,7 +69,7 @@ export const unansweredSendersOf = (
     if (message.role === "tool_call") continue
     if (message.role === "tool_result") {
       if (message.status !== "ok") continue
-      const enqueued = message.extension["enqueued"]
+      const enqueued = message.extension[ENQUEUED_FIELD]
       if (isJsonObject(enqueued) && typeof enqueued["head"] === "string") awaiting.set(enqueued["head"], false)
       continue
     }

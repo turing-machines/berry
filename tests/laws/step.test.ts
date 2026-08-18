@@ -19,6 +19,7 @@ import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"
 import { MemoryRecords } from "../../adapters/storage/memory-records.ts"
 import { Head } from "../../machine/head.ts"
 import { Step } from "../../machine/step.ts"
+import { compilePass } from "../../machine/compile.ts"
 import { SystoolTable } from "../../machine/systool-table.ts"
 import { SYSTOOL_HANDLERS } from "../../machine/systools.ts"
 import { Carries } from "../../machine/carries.ts"
@@ -1499,4 +1500,27 @@ test("§9.5 the wall follows the resolved model: a declared context length tight
   // §9.5: the declared 20 tokens × 3 still tighten the MAX through
   // composition's conversion; the size itself is the projected sum.
   assert.ok(/Window: \d+ of 60 units \(\d+%\)\./.test(seen.brief), seen.brief)
+})
+
+test("§16.7 compile is microcode — one captured state compiles to a byte-identical context, twice", async () => {
+  // The doctrine: fetch is ROM. Same record, same head state, same
+  // snapshot — the compiled ModelContext must be byte-equal on every
+  // run, because the prompt-cache economics and the fault class
+  // "compile is deterministic for the StepView" both stand on it.
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
+  const s0 = (await records.snapshot()).head(main)
+  assert.ok(s0 !== undefined)
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
+  await records.commit({ blocks: [input], headChanges: [new Head(s0).enqueue([input.id])] })
+  const parts = { records, blobs, model: new FakeModel([]), config, table: SystoolTable.build(new Set()), handlers: SYSTOOL_HANDLERS }
+  const snapshot = await records.snapshot()
+  const state = snapshot.head(main)
+  assert.ok(state !== undefined)
+  const one = await compilePass(parts, state, snapshot)
+  const two = await compilePass(parts, state, snapshot)
+  assert.equal(JSON.stringify(one.context), JSON.stringify(two.context))
+  assert.deepEqual(one.config, two.config)
 })

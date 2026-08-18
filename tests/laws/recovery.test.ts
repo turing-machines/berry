@@ -197,7 +197,17 @@ test("§11.13 a session the record shows launched without a terminal receives on
   await records.commit({ blocks: [frame], headChanges: [new Head(await state()).enqueue([frame.id])] })
 
   const woken: string[] = []
-  const manager = new ProcessManager({ records, blobs, computer: new DeadComputer(), wake: (h) => woken.push(h) })
+  // §7.5 THE RECORD WAKES: wakes derive from commits — the rig watches
+  // the manager's store instead of wiring a dep the machine no longer has.
+  const waking: import("../../ports/record-store.ts").RecordStore = {
+    line: records.line,
+    snapshot: () => records.snapshot(),
+    commit: async (change) => {
+      await records.commit(change)
+      for (const held of change.headChanges) woken.push(held.name as string)
+    },
+  }
+  const manager = new ProcessManager({ records: waking, blobs, computer: new DeadComputer() })
   await recoverHead({ records, handlers: SYSTOOL_HANDLERS, manager }, main, { scanLost: true })
 
   const at = await records.snapshot()
@@ -237,7 +247,7 @@ test("§6.7 sys_close of another Head terminalizes its unfinished calls in the o
     call: closeCall,
     message,
     ownHead: main,
-    records,
+    snapshot: () => records.snapshot(),
     block: () => undefined,
     map: () => new Map(),
     signal: new AbortController().signal,
@@ -270,7 +280,7 @@ test("§6.7 a Head owning an active persistent ProcessSession cannot close", asy
       call: closeCall,
       message,
       ownHead: main,
-      records,
+      snapshot: () => records.snapshot(),
       block: () => undefined,
       map: () => new Map(),
       signal: new AbortController().signal,

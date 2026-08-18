@@ -5,9 +5,12 @@ import {
   blockTypeFrom,
   decodeProcessId,
   headNameFrom,
+  isCalleeHeadName,
   isSystoolName,
+  mintedHeadName,
   processIdFor,
   processIdFrom,
+  spawnNameFrom,
   toolNameFrom,
 } from "../../core/names.ts"
 import { CODEC } from "../../core/codec.ts"
@@ -58,4 +61,20 @@ test("§11.1 ProcessId parsing is strict, and the tag is a domain word that cann
   const minted = processIdFor(headNameFrom("main"), CODEC.blockId({ type: "message", payload: 2, provenance: { kind: "model", data: null }, parents: [] })) as string
   assert.ok(minted.startsWith("proc:"), "the tag is a word")
   assert.ok(!/^p\d/.test(minted), "no leading letter-digit pair to misread as process #N")
+})
+
+test("§6.6 a spoken birth name never wears a minted namespace — call/ and run/ are the machine's", () => {
+  // A child named into call/ would be a head the scheduler lawfully
+  // never runs (§14.11's wake gate); a run/ claim would wear a minted
+  // identity it was never issued. One constructor guards every door.
+  for (const reserved of ["call/x", "run/x", "call/deep/path", "run/abc-2"]) {
+    assert.throws(() => spawnNameFrom(reserved), (e: unknown) => isFault(e) && e.fault.code === "head_name_reserved")
+  }
+  assert.equal(spawnNameFrom("workers/video") as string, "workers/video")
+  assert.equal(spawnNameFrom("caller") as string, "caller")
+  // The predicate the wake gate reads agrees with the mint.
+  const call = CODEC.blockId({ type: "message", payload: 3, provenance: { kind: "model", data: null }, parents: [] })
+  assert.ok(isCalleeHeadName(mintedHeadName("call", call)))
+  assert.ok(!isCalleeHeadName(mintedHeadName("run", call)))
+  assert.ok(!isCalleeHeadName(headNameFrom("main")))
 })

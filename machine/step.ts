@@ -10,8 +10,9 @@ import type { HeadName, ToolName } from "../core/names.ts"
 import { toolNameFrom } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
+import type { HeadChange } from "../core/store-model.ts"
 import { HEAD_FENCE_LOST } from "../core/store-model.ts"
-import { decodeMessage, scrubObservedToolText } from "../core/message.ts"
+import { PROCESS_FIELD, TREE_FIELD, decodeMessage, scrubObservedToolText } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { exposedBlockIds } from "../core/graph.ts"
 import { foldMap, readSettledStore, SYS_STORE, WINDOW_AFTER_KEY } from "../core/store.ts"
@@ -20,6 +21,7 @@ import type { WindowBudget } from "../core/window.ts"
 import type { RecordStore } from "../ports/record-store.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import type { Model, ModelConfig, ModelEvent, ModelRef } from "../ports/model.ts"
+import { NO_CARRIER } from "../ports/model.ts"
 import type { Log, Redactor } from "../ports/log.ts"
 import { SILENT } from "../ports/log.ts"
 import type { Clock } from "../ports/clock.ts"
@@ -40,13 +42,14 @@ import { settledPayload, mapCheckpointBlocks } from "./systools.ts"
 import type { SettledCall } from "./settlement.ts"
 import { composeCallSettlement } from "./settlement.ts"
 import type { UserToolOutcome } from "./user-tools.ts"
-import { closeStrandedCallee, runUserTool } from "./user-tools.ts"
+import { branchSetup, calleeCloseChange, closeStrandedCallee } from "./user-tools.ts"
 import { calleeNameFor, closureDelivery, restingAnswers, headNoteOf } from "./unfinished.ts"
 import { runComputerTool } from "./computer-tool.ts"
 import type { ProcessManager } from "./process-manager.ts"
 import type { LivePump } from "./live.ts"
 import { routeOf, TOOL_ROUTE_UNGRANTED } from "./projection.ts"
 import { FOREIGN_FENCE_RETRY_LIMIT } from "./fence.ts"
+import { sleepUnlessAborted } from "./sleep.ts"
 
 /** docs/LIVE.md: the ONE shape of the admitted streaming selection —
  * composition states it, the door serves it (wire.ts `HeadsPage.live`)
@@ -113,10 +116,6 @@ export type StepParts = Readonly<{
    * stream end, the reading stated as the brief's gauge, the gate
    * consulted by the scheduler; absent, the machine runs unmetered. */
   meter?: Meter
-  /** §7.5: an idle target of a settled delivery becomes runnable —
-   * entered through a passed callback (§16.2); absent, the delivery
-   * still commits and the target runs at its next ingress. */
-  wake?: (head: HeadName) => void
   /** docs/LIVE.md: the live pump — pure byte-and-keyboard plumbing
    * beside the ONE stepper: a head whose resolved model streams (the
    * model's own card states `live`, §10.22) runs its pass through the
@@ -574,9 +573,6 @@ export class Step {
         chainTip = answers?.tip ?? restTip // a receiver that closed shrinks the tail — the tip follows it
       }
     }
-    for (const change of [...(delivery?.changes ?? []), ...(answers?.changes ?? [])]) {
-      if (change.name !== headName) this.parts.wake?.(change.name) // §7.5: the delivered head becomes runnable
-    }
     // §18.5: the record speaks here and nothing between re-derives it.
     // `inputs` counts the queued inputs this pass consumed — a field
     // once named "landed" read as landed BLOCKS and sent a log reader
@@ -712,9 +708,6 @@ export class Step {
             continue
           }
           for (const block of settlement.commit.blocks) view.addBlock(block)
-          for (const changed of settlement.commit.headChanges) {
-            if (changed.name !== headName) this.parts.wake?.(changed.name) // §7.5: an idle target becomes runnable
-          }
           execTip = settlement.tip
           expected = { name: headName, tip: settlement.tip, epoch: expected.epoch + 1, status: "open", inputQueue: [] }
           // One reading of the outcome this frame composed — the barrier
@@ -816,7 +809,7 @@ export class Step {
         }
         const outcome = await runComputerTool({
           manager,
-          records,
+          snapshot: () => records.snapshot(),
           blobs: this.parts.blobs,
           ownHead: headName,
           call,
@@ -835,9 +828,9 @@ export class Step {
                 call: call.id,
                 status: "ok",
                 parts: outcome.parts,
-                ...(outcome.detached === undefined ? {} : { process: outcome.detached.process, detached: true }),
+                ...(outcome.detached === undefined ? {} : { [PROCESS_FIELD]: outcome.detached.process, detached: true }),
                 ...(outcome.framed?.kind === "files" ? { files: outcome.framed.files } : {}),
-                ...(outcome.framed?.kind === "tree" ? { tree: outcome.framed.manifest.id } : {}),
+                ...(outcome.framed?.kind === "tree" ? { [TREE_FIELD]: outcome.framed.manifest.id } : {}),
                 // §14.13: the exit-data lane — a supervising tool's
                 // recorded status is part of the ANSWER, stated on ok.
                 ...(outcome.exit === undefined ? {} : { exit: outcome.exit as unknown as JsonValue }),
@@ -877,7 +870,7 @@ export class Step {
       const closeCause: Fault = { code: HEAD_CLOSED, detail: { head: headName } }
       const recomposeClose = (payload: JsonValue): (() => Promise<DispatchedCall>) => {
         const again = async (): Promise<DispatchedCall> => {
-          const closure = await closeStrandedCallee(records, call.id, closeCause)
+          const closure = closeStrandedCallee(await records.snapshot(), call.id, closeCause)
           return { payload, extraBlocks: closure.blocks, otherHeads: closure.changes, closeSelf: false, recompose: again }
         }
         return again
@@ -898,7 +891,7 @@ export class Step {
         // §14.12: a throw out of the callee driver settles the call as
         // its fault and closes the stranded callee in the same commit.
         const payload: JsonValue = { role: "tool_result", call: call.id, status: "fault", fault: jsonOf(asFault(error, "tool_failed")) }
-        const closure = await closeStrandedCallee(records, call.id, closeCause)
+        const closure = closeStrandedCallee(await records.snapshot(), call.id, closeCause)
         return { payload, extraBlocks: closure.blocks, otherHeads: closure.changes, closeSelf: false, recompose: recomposeClose(payload) }
       } finally {
         // The driver returned — however. The callee's channel states its
@@ -932,7 +925,7 @@ export class Step {
         call,
         message,
         ownHead: headName,
-        records,
+        snapshot: () => records.snapshot(),
         block: (id) => view.block(id),
         map: ctx.map,
         signal: ctx.signal,
@@ -959,4 +952,102 @@ export class Step {
     }
   }
 
+}
+
+/** §10.13's redo rung mirrored for the callee (§14.11): an unfinished
+ * pass must not close a callee holding accumulated work — bounded,
+ * because the caller's own pass is waiting on this one. Transport
+ * lives below the port (THE CARRIER). */
+const WIRE_RETRY_LIMIT = 3
+const WIRE_RETRY_BASE_MS = 200
+
+export type CalleeDeps = Readonly<{
+  records: RecordStore
+  /** §16.2: parts re-enter only through a passed callback — the driver
+   * steps the callee with the caller's own composer. */
+  runStep: (head: HeadName) => Promise<StepOutcome>
+  ownHead: HeadName
+  call: Block
+  tool: ToolName
+  implementation: BlockId
+  input: JsonValue
+  /** §7.10: the Step signal propagates to user tools — an interrupted
+   * caller stops stepping its callee instead of burning passes. */
+  signal: AbortSignal
+}>
+
+/**
+ * The Model-callee DRIVER (§14.11): a temporary Head branches at the
+ * call block and is stepped to its completing pass. It lives HERE, in
+ * the appender's own module — §16.1 THE STEP IS THE ONE APPENDER: the
+ * birth commit and every driven pass land beside the caller's own
+ * settlement, while user-tools.ts only composes. The first settled
+ * pass producing an `assistant` block with no new calls completes the
+ * invocation; an empty pass without one is a fault (§10.12). The
+ * callee closes atomically with the caller's terminal result (§14.12).
+ */
+export const runUserTool = async (deps: CalleeDeps): Promise<UserToolOutcome> => {
+  const name = calleeNameFor(deps.call.id) // §14.12/§6.6
+  const setup = branchSetup(deps.call, deps.implementation, deps.input)
+  await deps.records.commit({
+    blocks: [...setup.blocks, setup.input],
+    headChanges: [Head.create(name, setup.tip, [setup.input.id])],
+  })
+  const close = async (): Promise<HeadChange> => calleeCloseChange(await deps.records.snapshot(), name)
+
+  let wireStrikes = 0
+  let wireDelayMs = WIRE_RETRY_BASE_MS
+  for (;;) {
+    // §7.10: an interrupted caller stops here — the caller's own commit
+    // then loses its fence and recovery settles the batch (§7.9).
+    if (deps.signal.aborted) {
+      return { ok: false, fault: { code: "call_interrupted", detail: { tool: deps.tool } }, close: await close() }
+    }
+    let outcome: StepOutcome
+    try {
+      outcome = await deps.runStep(name)
+    } catch (error) {
+      // §6.7: a callee that closed itself mid-batch answers as its own
+      // closure, never as a caller crash.
+      if (isFault(error) && (error.fault.code === HEAD_CLOSED || error.fault.code === HEAD_UNKNOWN)) {
+        return { ok: false, fault: { code: "callee_closed", detail: { tool: deps.tool } }, close: undefined }
+      }
+      // §10.13 mirrored: the REDO rung — the carrier owns transport,
+      // so what arrives is its terminal no_carrier (a stream that
+      // failed after its first event) or an unclassified crash; the
+      // callee's pass re-runs bounded, because a caller's own pass is
+      // waiting on it.
+      const failure = isFault(error) ? error.fault : { code: "model_transport", detail: String(error) }
+      if ((failure.code === NO_CARRIER || !isFault(error)) && wireStrikes < WIRE_RETRY_LIMIT) {
+        wireStrikes += 1
+        await sleepUnlessAborted(wireDelayMs, deps.signal)
+        wireDelayMs *= 2
+        continue
+      }
+      throw error
+    }
+    wireStrikes = 0
+    wireDelayMs = WIRE_RETRY_BASE_MS
+    if (outcome.kind === "fence-lost") continue
+    if (outcome.kind === "fault") {
+      // the callee's deterministic fault is the caller's answer — the
+      // callee has no scheduler ladder of its own (§14.11)
+      return { ok: false, fault: outcome.fault, close: await close() }
+    }
+    if (outcome.kind === "empty") {
+      return { ok: false, fault: { code: "callee_empty", detail: { tool: deps.tool } }, close: await close() }
+    }
+    if (outcome.calls > 0) continue // its own results return; the callee keeps stepping
+    // §10.12/§16.3: a settled call-free pass IS the completing assistant
+    // block — Step refused the empty pass before anything landed, so the
+    // outcome's tip needs no re-read; the record was written this frame.
+    return {
+      ok: true,
+      // §14.11: one pinned reference to the completing assistant block; the
+      // exposure law (§4.7) makes the callee tip the result's second
+      // parent — the only merge in the machine, with no second mechanism.
+      parts: [{ kind: "block", block: outcome.tip }],
+      close: await close(),
+    }
+  }
 }

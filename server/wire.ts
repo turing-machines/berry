@@ -40,6 +40,11 @@ export const BLOCK_PROCESS = "process"
  * spawned head's chip. */
 export const SYSTOOL_RUN = "sys_run"
 
+/** §14.9: the settled-store result field as it appears on the wire —
+ * the machine's one spelling lives in core/message.ts (STORE_FIELD);
+ * the walls witness pins the two as one. */
+export const RESULT_STORE = "store"
+
 /** §3.5: the message part kinds. */
 export const PART_TEXT = "text"
 export const PART_JSON = "json"

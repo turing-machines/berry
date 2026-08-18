@@ -225,7 +225,7 @@ test("§15.S4 a defective signer settles the call as its fault — an unverifiab
       call: callBlock,
       message: decodeMessage(callBlock.payload) as never,
       ownHead: main,
-      records: new MemoryRecords(new MemoryBlobs()),
+      snapshot: () => new MemoryRecords(new MemoryBlobs()).snapshot(),
       block: () => undefined,
       signal: new AbortController().signal,
       map: () => new Map(),

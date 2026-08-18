@@ -6,7 +6,7 @@ import type { BlobId, BlockId, Bytes } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, MESSAGE_TYPE } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
-import { decodeMessage } from "../core/message.ts"
+import { PARTS_FIELD, decodeMessage } from "../core/message.ts"
 import type { MapView } from "../core/store.ts"
 import { classifyKey, inCanonicalKeyOrder } from "../core/store.ts"
 import type { MediaPart, ProjectedPart } from "../ports/model.ts"
@@ -222,7 +222,7 @@ export const materializeTrailing = async (
   for (const result of results) {
     const message = decodeMessage(result.payload)
     if (message.role !== "tool_result") continue
-    const parts: JsonValue = message.status === "ok" ? (message.extension["parts"] ?? null) : ((message.parts ?? null) as unknown as JsonValue)
+    const parts: JsonValue = message.status === "ok" ? (message.extension[PARTS_FIELD] ?? null) : ((message.parts ?? null) as unknown as JsonValue)
     if (!Array.isArray(parts)) continue
     for (const part of parts) {
       const linked = isJsonObject(part) && part["kind"] === "block" && typeof part["block"] === "string" ? readBlockId(part["block"]) : undefined

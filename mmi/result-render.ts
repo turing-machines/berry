@@ -10,7 +10,7 @@ import type { BlockReader } from "../core/store.ts"
 import { classifyKey, decodeToolDescriptor } from "../core/store.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import { decodeProcessRecord } from "../core/process.ts"
-import { decodeMessage } from "../core/message.ts"
+import { ENQUEUED_FIELD, PARTS_FIELD, STORE_FIELD, TREE_FIELD, decodeMessage } from "../core/message.ts"
 import { decodeTree } from "../core/tree.ts"
 import type { Message, MessagePart, ToolResult } from "../core/message.ts"
 import { projectMessageProgram } from "./program.ts"
@@ -346,13 +346,13 @@ const materializeTarget = (
 }
 
 const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?: (id: BlobId) => string | undefined): JsonValue => {
-  if (field === "parts" && Array.isArray(value)) {
+  if (field === PARTS_FIELD && Array.isArray(value)) {
     return value.map((part) => {
       const linked = isJsonObject(part) && part["kind"] === "block" && typeof part["block"] === "string" ? readBlockId(part["block"]) : undefined
       return linked === undefined ? part : materializeTarget(read, blobText, linked, projectReference(read, linked))
     })
   }
-  if (field === "tree" && typeof value === "string") {
+  if (field === TREE_FIELD && typeof value === "string") {
     // §11.10/§15.9: the ack names what the one address holds — the
     // manifest's own path count, derived at projection.
     const linked = readBlockId(value)
@@ -367,7 +367,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     return value
   }
   if (!isJsonObject(value)) return value
-  if (field === "enqueued") {
+  if (field === ENQUEUED_FIELD) {
     const target = typeof value["block"] === "string" ? readBlockId(value["block"]) : undefined
     if (target !== undefined) {
       const preview = previewOf(read, target)
@@ -375,7 +375,7 @@ const enrichAck = (read: BlockReader, field: string, value: JsonValue, blobText?
     }
     return value
   }
-  if (field === "store") {
+  if (field === STORE_FIELD) {
     let enriched = value
     const block = typeof value["block"] === "string" ? readBlockId(value["block"]) : undefined
     if (block !== undefined) {

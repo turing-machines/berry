@@ -1,4 +1,5 @@
 import type { JsonValue } from "../core/json.ts"
+import { CLOSED_FIELD, ENQUEUED_FIELD, HEAD_FIELD, PROCESS_FIELD, SIGNATURE_FIELD, STOPPED_FIELD, WRITTEN_FIELD } from "../core/message.ts"
 import type { Fault } from "../core/fault.ts"
 import type { ToolName } from "../core/names.ts"
 import { isSystoolName, toolNameFrom } from "../core/names.ts"
@@ -50,7 +51,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
       },
     },
     pins: ["input", "system*", "map*"],
-    success: "head",
+    success: HEAD_FIELD,
     requires: null,
   },
   {
@@ -79,7 +80,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
       required: ["value"],
     },
     pins: ["block"],
-    success: "process",
+    success: PROCESS_FIELD,
     requires: COMPUTER_CAPABILITY,
   },
   {
@@ -96,7 +97,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
       required: ["to", "value"],
     },
     pins: ["block"],
-    success: "enqueued",
+    success: ENQUEUED_FIELD,
     requires: null,
   },
   {
@@ -114,7 +115,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
       required: ["process", "value"],
     },
     pins: ["block"],
-    success: "written",
+    success: WRITTEN_FIELD,
     requires: COMPUTER_CAPABILITY,
   },
   {
@@ -123,7 +124,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
       "Close a head permanently. Its name never returns; queued input stays readable. Closing a spawned head delivers its last word to its caller — a one-shot head ends by closing itself.",
     input: { type: "object", properties: { head: { type: "string" } }, required: ["head"] },
     pins: [],
-    success: "closed",
+    success: CLOSED_FIELD,
     requires: null,
   },
   {
@@ -131,7 +132,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
     description: "Stop a running process. Only the exit record proves termination.",
     input: { type: "object", properties: { process: { type: "string" } }, required: ["process"] },
     pins: [],
-    success: "stopped",
+    success: STOPPED_FIELD,
     requires: COMPUTER_CAPABILITY,
   },
   {
@@ -147,7 +148,7 @@ const MACHINE_CONTRACTS: readonly SystoolContract[] = [
       required: ["value"],
     },
     pins: ["block"],
-    success: "signature",
+    success: SIGNATURE_FIELD,
     requires: SIGN_CAPABILITY,
   },
 ]

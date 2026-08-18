@@ -177,13 +177,22 @@ const rig = async (
 
   const computer = new FakeComputer()
   const woken: HeadName[] = []
+  // §7.5 THE RECORD WAKES: the rig observes wakes the way Machine makes
+  // them — derived from the commit's own HeadChanges, never a manager dep.
+  const waking: typeof records = {
+    line: records.line,
+    snapshot: () => records.snapshot(),
+    commit: async (change) => {
+      await records.commit(change)
+      for (const held of change.headChanges) woken.push(held.name)
+    },
+  }
   const manager = new ProcessManager({
-    records,
+    records: waking,
     blobs,
     computer,
     ...(options.bridge === false ? {} : { bridge: (kind: "line" | "file") => (kind === "file" ? new FileBridge() : new LineBridge()) }),
     graceMs: 5,
-    wake: (head) => woken.push(head),
   })
   const step = new Step({
     records,

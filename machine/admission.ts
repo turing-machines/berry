@@ -8,7 +8,7 @@ import type { Block, Provenance } from "../core/block.ts"
 import { Block as BlockClass, BLOB_TYPE, MESSAGE_TYPE, modelProvenance } from "../core/block.ts"
 import { decodeBlobRecord } from "../core/blob.ts"
 import type { MapKey, ToolName } from "../core/names.ts"
-import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, mapKeyFrom } from "../core/names.ts"
+import { GRAPH_POINTER_PREFIX, headNameFrom, isSystoolName, mapKeyFrom, spawnNameFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import { classifyKey, systemDeclarationBlock, decodeToolDescriptor, HEAD_NOTE_KEY, readStoredJson, SYS_LOAD, SYS_STORE } from "../core/store.ts"
 import { decodeSpawnViewAsk } from "../core/process.ts"
@@ -928,7 +928,7 @@ const ADMITTERS: Readonly<{ [tool: string]: Admit }> = {
       })
     }
     if (input["name"] !== undefined) {
-      const name = headNameFrom(typeof input["name"] === "string" ? input["name"] : "")
+      const name = spawnNameFrom(typeof input["name"] === "string" ? input["name"] : "")
       if (view.headFor(name) !== undefined) {
         throw fault("head_name_taken", { head: name }) // §6.6: names are never reused
       }

@@ -1,5 +1,5 @@
 import { BLOCK_BLOB, BLOCK_MESSAGE, BLOCK_PROCESS, isObject, type GraphBlockView, type JsonValue } from "../../../server/wire.ts"
-import { jsonPartOf, salientOf, shortHex, textOf } from "./payload.ts"
+import { blobFaceOf, jsonPartOf, processFaceOf, roleOfPayload, salientOf, shortHex, textOf } from "./payload.ts"
 
 /**
  * THE RECORD SURFACE's pure half: one row per committed block — the
@@ -28,7 +28,7 @@ const flat = (text: string, cap = 120): string => {
 }
 
 const messageRow = (view: GraphBlockView, payload: { readonly [key: string]: JsonValue }, meta: string): GraphRow => {
-  const role = typeof payload["role"] === "string" ? payload["role"] : ""
+  const role = roleOfPayload(payload)
   if (role === "tool_call") {
     return { id: view.id, at: view.at, kind: "call", title: String(payload["tool"] ?? "call"), line: salientOf(payload["input"]), meta }
   }
@@ -66,27 +66,21 @@ export const rowOf = (view: GraphBlockView): GraphRow => {
   const meta = `${view.provenance.kind} · ${shortHex(view.id)}`
   if (view.type === BLOCK_MESSAGE && isObject(view.payload)) return messageRow(view, view.payload, meta)
   if (view.type === BLOCK_BLOB && isObject(view.payload)) {
-    const data = isObject(view.provenance.data) ? view.provenance.data : undefined
-    const name = typeof data?.["name"] === "string" ? data["name"] : undefined
-    const mediaType = String(view.payload["mediaType"] ?? "bytes")
+    const face = blobFaceOf(view.payload, view.provenance)
+    const mediaType = face.mediaType ?? "bytes"
     return {
       id: view.id,
       at: view.at,
       kind: "file",
-      title: name ?? mediaType,
-      line: `${mediaType} · ${String(view.payload["size"] ?? "?")} bytes`,
+      title: face.name ?? mediaType,
+      line: `${mediaType} · ${face.size ?? "?"} bytes`,
       meta,
     }
   }
   if (view.type === BLOCK_PROCESS && isObject(view.payload)) {
-    const part = view.payload["part"]
-    const line =
-      typeof view.payload["path"] === "string"
-        ? view.payload["path"]
-        : isObject(part) && typeof part["text"] === "string"
-          ? flat(part["text"])
-          : ""
-    return { id: view.id, at: view.at, kind: "process", title: `process ${String(view.payload["event"] ?? "")}`.trim(), line, meta }
+    const face = processFaceOf(view.payload)
+    const line = face.path ?? (face.text === undefined ? "" : flat(face.text))
+    return { id: view.id, at: view.at, kind: "process", title: `process ${face.event}`.trim(), line, meta }
   }
   return { id: view.id, at: view.at, kind: "other", title: view.type, line: "", meta }
 }

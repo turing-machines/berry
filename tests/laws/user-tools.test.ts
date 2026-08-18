@@ -9,7 +9,7 @@ import { mapKeyFrom, headNameFrom, mintedHeadName, toolNameFrom } from "../../co
 import { decodeMessage } from "../../core/message.ts"
 import { isFault } from "../../core/fault.ts"
 import { foldMap } from "../../core/store.ts"
-import { runUserTool } from "../../machine/user-tools.ts"
+import { runUserTool } from "../../machine/step.ts"
 import { closureDelivery } from "../../machine/unfinished.ts"
 import type { Model, ModelConfig, ModelEvent } from "../../ports/model.ts"
 import { MemoryBlobs } from "../../adapters/storage/memory-blobs.ts"

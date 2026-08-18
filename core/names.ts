@@ -68,6 +68,26 @@ export const blockTypeFrom = (text: string): BlockType => parseFlatName(text, "b
 export const mintedHeadName = (namespace: "call" | "run", call: BlockId): HeadName =>
   headNameFrom(`${namespace}/${call.slice("sha256:".length)}`)
 
+/** §14.11/§6.6: `call/` names a DRIVEN callee — a head that completes
+ * through its caller's driver; the scheduler never runs one. The wake
+ * gate and the birth-name refusal read this one predicate. */
+export const isCalleeHeadName = (name: HeadName): boolean => name.startsWith("call/")
+
+/** §6.6: a SPOKEN birth name — a caller's or a door's choice. The
+ * machine-minted namespaces are refused: a child named into `call/`
+ * would be a head the scheduler lawfully never runs, and a `run/`
+ * claim would wear a minted identity it was never issued. */
+export const spawnNameFrom = (text: string): HeadName => {
+  const name = headNameFrom(text)
+  if (name.startsWith("call/") || name.startsWith("run/")) {
+    throw fault("head_name_reserved", {
+      observed: name.slice(0, 80),
+      expected: "a name outside the machine-minted call/ and run/ namespaces",
+    })
+  }
+  return name
+}
+
 /** The `sys_*` namespace is reserved for systools (§14.1). */
 const SYSTOOL_PREFIX = "sys_"
 

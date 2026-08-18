@@ -382,4 +382,48 @@ export const runRecordStoreSuite = (adapter: string, factory: StoreFactory): voi
       assert.deepEqual(entry, { key: "code/durable", block: root.id, result: result.id })
       assert.equal(at.head(headNameFrom("main"))?.tip, result.id)
     }))
+
+  test(`${adapter}: §5.8 THE FOLD RESTORES THE MACHINE BIT-FOR-BIT — every head, tip, epoch, status and queue`, () =>
+    withRig(async (rig) => {
+      if (rig.reopen === undefined) return
+      // A machine mid-life: two open heads (one with queued inputs and a
+      // bumped epoch), one closed head. The record is the only truth —
+      // wiping every materialization and refolding must answer the SAME
+      // machine, not a similar one.
+      const root = user("identity")
+      const letter = user("queued letter")
+      const second = user("second letter")
+      await rig.records.commit({
+        blocks: [root, letter, second],
+        headChanges: [createHead("main", root.id), createHead("worker", root.id), createHead("done", root.id)],
+      })
+      const enqueue = (name: string, epoch: number, ids: readonly BlockId[]): HeadChange => ({
+        name: headNameFrom(name),
+        expect: { tip: root.id, epoch },
+        tip: root.id,
+        epoch: epoch + 1,
+        status: "open",
+        dequeued: 0,
+        enqueued: [...ids],
+      })
+      await rig.records.commit({ blocks: [], headChanges: [enqueue("main", 0, [letter.id])] })
+      await rig.records.commit({ blocks: [], headChanges: [enqueue("main", 1, [second.id])] })
+      const close: HeadChange = {
+        name: headNameFrom("done"),
+        expect: { tip: root.id, epoch: 0 },
+        tip: root.id,
+        epoch: 1,
+        status: "closed",
+        dequeued: 0,
+        enqueued: [],
+      }
+      await rig.records.commit({ blocks: [], headChanges: [close] })
+      const before = await rig.records.snapshot()
+      const reopened = await rig.reopen()
+      const after = await reopened.snapshot()
+      assert.deepEqual(after.headsInNameOrder(), before.headsInNameOrder())
+      for (const head of before.headsInNameOrder()) {
+        assert.deepEqual(after.head(head.name), head)
+      }
+    }))
 }

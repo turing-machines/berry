@@ -34,10 +34,10 @@ export const computerSystools = (
      * launch mints the ProcessId from the launching Head and call; the
      * ack follows the §11.5 launch watch, so a launch death lands its
      * exit before this call settles. */
-    [SYS_SPAWN]: async ({ call, message, ownHead, records }) => {
+    [SYS_SPAWN]: async ({ call, message, ownHead, snapshot }) => {
       // §13.2: the spawn door reads the command lane — ONE line IS a
       // command; routing and kinds keep the strict reader.
-      const program = await projectSpawnProgram(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
+      const program = await projectSpawnProgram(sourceAt(await snapshot()), requirePin(message.targets, "block"))
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const args = (input["args"] ?? []) as readonly string[] // admission validated the shape (§14.6)
       // §12.8: the view ask was admission-validated too — the one
@@ -56,10 +56,10 @@ export const computerSystools = (
      * all, and hung forever because the hint taught two gestures of a
      * three-act ritual — the end rides the last write instead. An
      * uncertain write never closes: the model decides on uncertainty. */
-    [SYS_STDIN]: async ({ message, records, signal }) => {
+    [SYS_STDIN]: async ({ message, snapshot, signal }) => {
       const input = message.input as Readonly<{ [key: string]: JsonValue }>
       const process = processIdFrom(typeof input["process"] === "string" ? input["process"] : "")
-      const materialized = await materializePipe(sourceAt(await records.snapshot()), requirePin(message.targets, "block"))
+      const materialized = await materializePipe(sourceAt(await snapshot()), requirePin(message.targets, "block"))
       // §15.6 `line: true`: the declared line terminator — a trailing \n
       // inside a value is exactly the byte a stochastic emitter drops (a
       // live model failed to land it three times in one dialogue and

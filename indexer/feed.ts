@@ -12,6 +12,13 @@
  * architecture wall holds it to zero imports from the machine's walls.
  */
 
+/** The doors' own spellings as this client reads them — restated here
+ * because the wall holds the projection to zero imports from the
+ * machine's walls; the walls witness pins each to its minting home. */
+export const DOOR_MESSAGE = "message"
+export const DOOR_BLOB = "blob"
+export const DOOR_MACHINE_KIND = "machine"
+
 export type Envelope = Readonly<{
   id: string
   type: string
@@ -69,12 +76,12 @@ export const indexTextOf = async (envelope: Envelope, door: string): Promise<str
   const payload = asRecord(envelope.payload)
   if (payload === undefined) return undefined
   let text: string | undefined
-  if (envelope.type === "message") {
-    if (envelope.provenance.kind === "machine") return undefined
+  if (envelope.type === DOOR_MESSAGE) {
+    if (envelope.provenance.kind === DOOR_MACHINE_KIND) return undefined
     const role = payload["role"]
     if (role === "user" || role === "assistant") text = partsText(payload)
     else if (role === "tool_result" && payload["status"] === "ok") text = partsText(payload)
-  } else if (envelope.type === "blob") {
+  } else if (envelope.type === DOOR_BLOB) {
     const mediaType = payload["mediaType"]
     const size = payload["size"]
     if (typeof mediaType === "string" && mediaType.startsWith("text/") && typeof size === "number" && size <= TEXT_BLOB_CAP) {

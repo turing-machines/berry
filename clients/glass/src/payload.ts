@@ -93,3 +93,39 @@ export const salientOf = (input: JsonValue | undefined): string => {
   }
   return previewOf(input, 1)
 }
+
+/** The message family's role — "" when the payload states none. */
+export const roleOfPayload = (payload: JsonValue): string =>
+  isObject(payload) && typeof payload["role"] === "string" ? payload["role"] : ""
+
+/** The blob family's one face: declared media type, size and the
+ * landing name adapter provenance carried — the feed's chips, its
+ * blob card and the graph row each respelled these three fields. */
+export const blobFaceOf = (
+  payload: JsonValue,
+  provenance?: Readonly<{ data?: JsonValue }>,
+): Readonly<{ mediaType: string | undefined; size: number | undefined; name: string | undefined }> => {
+  const body = isObject(payload) ? payload : {}
+  const data = provenance !== undefined && isObject(provenance.data) ? provenance.data : undefined
+  return {
+    mediaType: typeof body["mediaType"] === "string" ? body["mediaType"] : undefined,
+    size: typeof body["size"] === "number" ? body["size"] : undefined,
+    name: typeof data?.["name"] === "string" ? data["name"] : undefined,
+  }
+}
+
+/** The process family's one face: the event word, the declaring path
+ * and the frame part — the feed card, its evidence walk and the graph
+ * row each respelled them. */
+export const processFaceOf = (
+  payload: JsonValue,
+): Readonly<{ event: string; path: string | undefined; part: JsonValue | undefined; text: string | undefined }> => {
+  const body = isObject(payload) ? payload : {}
+  const part = body["part"]
+  return {
+    event: String(body["event"] ?? ""),
+    path: typeof body["path"] === "string" ? body["path"] : undefined,
+    part,
+    text: isObject(part) && typeof part["text"] === "string" ? part["text"] : undefined,
+  }
+}

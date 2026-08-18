@@ -858,6 +858,10 @@ test("§7.7/§10.13 an interrupt cuts a ladder delay — a stop never waits out 
 test("§16.4 a scheduler failure states its fault before the idle notification", async () => {
   const blobs = new MemoryBlobs()
   const records = new MemoryRecords(blobs)
+  // §7.5 THE RECORD WAKES: the loop starts on the commit itself, so the
+  // explosion arms ON the commit — the woken loop's first snapshot read
+  // is then deterministically the one that rejects.
+  let armed = false
   let explode = false
   const door: RecordStore = {
     line: records.line,
@@ -868,7 +872,13 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
       }
       return records.snapshot()
     },
-    commit: (change) => records.commit(change),
+    commit: async (change) => {
+      await records.commit(change)
+      if (armed) {
+        armed = false
+        explode = true
+      }
+    },
   }
   const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
   await records.commit({ blocks: [root], headChanges: [Head.create(main, root.id)] })
@@ -886,8 +896,8 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   machine.observation.subscribe((notice) => notices.push(notice.kind))
   const input = msg({ role: "user", parts: [{ kind: "text", text: "hello" }] })
   await records.commit({ blocks: [input], headChanges: [] })
+  armed = true // the send's commit arms it; the woken loop's snapshot read rejects the whole loop
   await machine.send(main, input.id)
-  explode = true // the loop's next snapshot read rejects the whole loop
   await machine.idle()
   assert.ok(notices.includes("fault"))
   // §16.4: the structured fault lands BEFORE the idle notification — the
@@ -897,6 +907,34 @@ test("§16.4 a scheduler failure states its fault before the idle notification",
   const after = machine.observation.activityOf(main)
   assert.equal(after.busy, false)
   assert.equal(after.fault?.code, "scheduler_failed") // the governing fault survives idlence
+})
+
+test("§14.11/§7.5 the scheduler never runs a driven callee — a send to call/ enqueues, and no pass starts", async () => {
+  const blobs = new MemoryBlobs()
+  const records = new MemoryRecords(blobs)
+  const root = msg({ role: "user", parts: [{ kind: "text", text: "identity" }] })
+  const callee = headNameFrom("call/" + "a".repeat(8))
+  await records.commit({ blocks: [root], headChanges: [Head.create(callee, root.id)] })
+  const machine = new Machine({
+    now: () => Date.now(),
+    records,
+    blobs,
+    model: new ScriptedModel([]), // any pass would fault loudly — the witness is that none begins
+    config,
+    table: SystoolTable.build(new Set()),
+    handlers: SYSTOOL_HANDLERS,
+    sleep: async () => {},
+  })
+  const input = msg({ role: "user", parts: [{ kind: "text", text: "for the callee" }] })
+  await records.commit({ blocks: [input], headChanges: [] })
+  await machine.send(callee, input.id)
+  await machine.idle()
+  // The enqueue landed — the DRIVER's next pass reads it (§14.11); the
+  // scheduler's wake gate refused, so no second stepper raced it.
+  const state = (await records.snapshot()).head(callee)
+  assert.equal(state?.inputQueue.length, 1)
+  assert.equal(machine.observation.activityOf(callee).busy, false)
+  assert.equal(machine.observation.activityOf(callee).fault, null)
 })
 
 test("§10.13 model_rejected skips the silent rung — a provider's 4xx refusal teaches from the first strike, never spins", async () => {

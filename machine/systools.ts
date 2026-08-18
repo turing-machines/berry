@@ -6,7 +6,7 @@ import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { Block as BlockClass, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
 import type { HeadName, MapKey, ToolName } from "../core/names.ts"
-import { headNameFrom, mapKeyFrom, mintedHeadName } from "../core/names.ts"
+import { headNameFrom, mapKeyFrom, mintedHeadName, spawnNameFrom } from "../core/names.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import type { BlockReader, MapView } from "../core/store.ts"
@@ -26,8 +26,7 @@ import {
   SYS_STORE,
   WINDOW_AFTER_KEY,
 } from "../core/store.ts"
-import type { HeadChange } from "../core/store-model.ts"
-import type { RecordStore } from "../ports/record-store.ts"
+import type { HeadChange, RecordSnapshot } from "../core/store-model.ts"
 import { Head } from "./head.ts"
 import { successFieldOf, SYS_CLOSE, SYS_RUN, SYS_SEND } from "./systool-table.ts"
 import { readKeyInput } from "./admission.ts"
@@ -44,7 +43,10 @@ export type HandlerContext = Readonly<{
   call: Block
   message: ToolCall & Readonly<{ targets: ToolTargets }>
   ownHead: HeadName
-  records: RecordStore
+  /** §16.1 THE STEP IS THE ONE APPENDER: a handler READS the record and
+   * RETURNS its changes — the commit-capable port never enters this
+   * context, so a handler that writes is unrepresentable, not policed. */
+  snapshot: () => Promise<RecordSnapshot>
   /** The Step's own view reader — pending blocks of this very batch
    * included, so an ack can state the nature of a target that has not
    * committed yet (§15.9). */
@@ -207,8 +209,8 @@ export const branchTail = (
   return { blocks, tip: cursor }
 }
 
-const freshHead = async (records: RecordStore, name: HeadName) => {
-  const state = (await records.snapshot()).head(name)
+const freshHead = async (snapshot: () => Promise<RecordSnapshot>, name: HeadName) => {
+  const state = (await snapshot()).head(name)
   if (state === undefined) throw fault(HEAD_UNKNOWN, { head: name })
   return state
 }
@@ -291,7 +293,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * exactly this. The target's nature the ack must state (§15.9)
    * derives at projection from the stored pin, never as a stored copy
    * (§17.6). */
-  [SYS_STORE]: async ({ call, message, records }) => {
+  [SYS_STORE]: async ({ call, message, snapshot }) => {
     // Only admitted calls reach a handler — admission refused a
     // non-object input and a digest key at the door (§14.6, pinned by
     // the admission witnesses); the handler recovers the canonical key,
@@ -307,7 +309,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     // projection BEFORE generation — a wedge no gesture can repair, so
     // the write refuses instead of the pass.
     if (classifyKey(read.key).kind === "window-after") {
-      const at = await records.snapshot()
+      const at = await snapshot()
       let cursor = call.parents[0]
       while (cursor !== undefined && cursor !== pin) {
         cursor = at.block(cursor)?.parents[0]
@@ -330,7 +332,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
   [SYS_RUN]: async ({ call, message, ownHead, block }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const name =
-      typeof input["name"] === "string" ? headNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
+      typeof input["name"] === "string" ? spawnNameFrom(input["name"]) : mintedHeadName("run", call.id) // §6.6
     const wait = input["wait"] === true || input["wait"] === "true" // §17 Priors 2: the spelled boolean reads
     // §13.3: the admitted system0..N pins, in declaration order — the
     // child's whole standing statement.
@@ -388,7 +390,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * delivers its resting words back — a forgotten opt-out costs one
    * harmless echo where a forgotten opt-in once cost a caller total
    * silence. The sent block's nature derives at projection (§15.9). */
-  [SYS_SEND]: async ({ message, ownHead, records, block: reader, map, owed }) => {
+  [SYS_SEND]: async ({ message, ownHead, snapshot, block: reader, map, owed }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     // §7.5 THE ROLE IS AN ADDRESS: "caller" resolves through this
     // head's own spawn note before the debt check and the enqueue —
@@ -404,7 +406,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
     // reply true on an answer is a lawful counter-question.
     const answering = owed.has(to as string)
     const reply = input["reply"] === true || input["reply"] === "true" ? true : input["reply"] === false || input["reply"] === "false" ? false : !answering
-    const target = await freshHead(records, to)
+    const target = await freshHead(snapshot, to)
     const envelope = BlockClass.create({
       type: MESSAGE_TYPE,
       payload: { role: "user", parts: [{ kind: "block", block }] },
@@ -428,7 +430,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
    * cannot close; a self-close commits its own success there while the
    * Step terminalizes only the others. The link delivery rides the same
    * commit: a spawned Head's death is never silent to its launcher. */
-  [SYS_CLOSE]: async ({ call, message, ownHead, records, block, map, hasActiveProcess }) => {
+  [SYS_CLOSE]: async ({ call, message, ownHead, snapshot, block, map, hasActiveProcess }) => {
     const input = message.input as Readonly<{ [k: string]: JsonValue }>
     const head = headNameFrom(typeof input["head"] === "string" ? input["head"] : "")
     if (hasActiveProcess(head)) {
@@ -439,7 +441,7 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
       // parent — the one delivery composer walks it past the pass's own
       // delivery wraps, machinery never the word; the note reads from the
       // LIVE dispatch view (§14.11), so a same-output unlink counts.
-      const at = await records.snapshot()
+      const at = await snapshot()
       const lastWord = call.parents[0] as BlockId
       const delivery = closureDelivery(block, (name) => at.head(name), ownHead, lastWord, map())
       return {
@@ -448,8 +450,8 @@ export const SYSTOOL_HANDLERS: Readonly<{ [tool: string]: SystoolHandler }> = {
         ...(delivery === undefined ? {} : { extraBlocks: delivery.blocks, headChanges: delivery.changes }),
       }
     }
-    const target = await freshHead(records, head)
-    const at = await records.snapshot()
+    const target = await freshHead(snapshot, head)
+    const at = await snapshot()
     const closure = closeWithTerminals(
       (id) => at.block(id),
       (name) => at.head(name),

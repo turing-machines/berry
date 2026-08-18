@@ -272,7 +272,7 @@ export const run = async (): Promise<void> => {
     log: hub.channel("machine.stream"),
   })
 
-  // §11.6: composition supplies newline framing; §7.5: delivery wakes.
+  // §11.6: composition supplies newline framing; §7.5: the commit wakes.
   let machine: Machine
   const manager = new ProcessManager({
     ...(casts === undefined ? {} : { casts }),
@@ -313,7 +313,6 @@ export const run = async (): Promise<void> => {
       ...(recallPort === undefined ? [] : [`http://127.0.0.1:${recallPort}`, `http://localhost:${recallPort}`]),
     ],
     viewChanged: (head) => machine.observation.processesChanged(head), // §11.17: one invalidation road
-    wake: (head) => machine.wake(head),
     log: hub.channel("machine.process"),
     redact: redactor, // §11.16: a secret value never becomes a block
   })

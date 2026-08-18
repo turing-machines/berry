@@ -29,6 +29,18 @@ test("§23.3 wire's mirrored vocabulary matches its minting homes — zero-impor
   assert.equal(wire.PROVENANCE_MODEL, block.MODEL_KIND)
   assert.equal(wire.PROVENANCE_PROCESS, block.PROCESS_KIND)
   assert.equal(wire.PROVENANCE_ADAPTER, block.ADAPTER_KIND)
+  // §14.9: the settled-store result field — the glass filters on it;
+  // one spelling with core's result vocabulary.
+  const message = await import("../../core/message.ts")
+  assert.equal(wire.RESULT_STORE, message.STORE_FIELD)
+})
+
+test("§21 the projection's door spellings match their minting homes — the indexer wall means drift is caught here", async () => {
+  const feed = await import("../../indexer/feed.ts")
+  const block = await import("../../core/block.ts")
+  assert.equal(feed.DOOR_MESSAGE, block.MESSAGE_TYPE)
+  assert.equal(feed.DOOR_BLOB, block.BLOB_TYPE)
+  assert.equal(feed.DOOR_MACHINE_KIND, block.MACHINE_KIND)
 })
 
 // ---- compile-time pins: wire's mirrored SHAPES stay mutually
@@ -38,6 +50,14 @@ test("§23.3 wire's mirrored vocabulary matches its minting homes — zero-impor
 import { PART_BLOCK, PART_JSON, PART_TEXT } from "../../server/wire.ts"
 import type * as Wire from "../../server/wire.ts"
 import type { Activity as MachineActivity, ActivityState as MachineActivityState, Notice as MachineNotice, Phase as MachinePhase } from "../../machine/observation.ts"
+import type { ProcessEvent as WireProcessEvent } from "../../ports/computer.ts"
+import type { ProcessRecord as RecordedProcess } from "../../core/process.ts"
+
+// §11: the Computer wire's event alphabet (stdout/stderr/exit) stays
+// WITHIN the record's event spellings — the machine converts between
+// the two, and a renamed kind on either side reddens tsc here.
+const _processAlphabetPin: WireProcessEvent["kind"] extends RecordedProcess["event"] ? true : never = true
+void _processAlphabetPin
 import type { ModelCard as PortModelCard, ModelUsage } from "../../ports/model.ts"
 import type { MeterReading as PortMeterReading } from "../../ports/meter.ts"
 import type { UsageTotals as CoreUsageTotals } from "../../core/usage.ts"

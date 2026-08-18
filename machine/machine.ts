@@ -6,6 +6,7 @@ import type { RecordSnapshot } from "../core/store-model.ts"
 import { Block, machineProvenance, MESSAGE_TYPE } from "../core/block.ts"
 import type { decodeBundle } from "../core/bundle.ts"
 import type { HeadName } from "../core/names.ts"
+import { isCalleeHeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import { HEAD_CLOSED, HEAD_UNKNOWN } from "../core/head.ts"
 import type { Log } from "../ports/log.ts"
@@ -108,11 +109,27 @@ export class Machine {
   constructor(parts: MachineParts) {
     this.parts = parts
     this.observation = new Observation(parts.now)
+    // §7.5 THE RECORD WAKES: runnability follows the record — every
+    // commit wakes every head it changed, and the loop's debt test
+    // decides quietly. No author remembers to wake: the hand-placed
+    // wake class (a delivered head slept until its next ingress; a
+    // send-to-callee raced the driver) is unrepresentable, because
+    // there is no wake to forget. The wake gate itself refuses driven
+    // callees (§14.11).
+    const records = parts.records
+    const waking: RecordStore = {
+      line: records.line,
+      snapshot: () => records.snapshot(),
+      commit: async (change) => {
+        await records.commit(change)
+        for (const held of change.headChanges) this.wake(held.name)
+      },
+    }
     this.stepParts = {
       ...parts,
+      records: waking,
       carries: parts.carries ?? new Carries(), // §10.15: runtime memory; restart forgets
       announcements: () => [...(parts.announcements?.() ?? []), ...this.announcements()], // §10.8
-      wake: (head) => this.wake(head), // §7.5: the Step wakes the foreign targets its commits made runnable
     }
     this.step = new Step(this.stepParts)
     this.sleep = parts.sleep ?? sleepUnlessAborted
@@ -127,12 +144,11 @@ export class Machine {
     // the graph, any head change moves that head's record/queue truth,
     // and a blocks-only commit (a landed closure bundle) grows the
     // graph. Settlements keep the scheduler's own richer `settled`.
-    const records = parts.records
     this.ingressRecords = {
-      line: records.line,
-      snapshot: () => records.snapshot(),
+      line: waking.line,
+      snapshot: () => waking.snapshot(),
       commit: async (change) => {
-        await records.commit(change)
+        await waking.commit(change)
         let graph = change.headChanges.length === 0 && change.blocks.length > 0
         for (const held of change.headChanges) {
           if (held.expect === null || held.status === "closed") graph = true
@@ -180,18 +196,17 @@ export class Machine {
     return this.parts.manager?.liveViewsFor(head) ?? []
   }
 
-  private recoveryParts(wake: boolean): RecoveryParts {
+  private recoveryParts(): RecoveryParts {
     return {
-      // §10.6: LIVE recovery (a §7.9 terminalization after an interrupt
-      // or a severed session) moves the record outside any settlement —
-      // its commits announce like every other; at boot the same store
-      // speaks to nobody, harmlessly.
+      // §10.6/§7.5: LIVE recovery (a §7.9 terminalization after an
+      // interrupt or a severed session) moves the record outside any
+      // settlement — its commits announce like every other, and the
+      // commit itself wakes what it changed (THE RECORD WAKES).
       records: this.ingressRecords,
       handlers: this.parts.handlers,
       ...(this.parts.manager === undefined ? {} : { manager: this.parts.manager }),
       blobs: this.parts.blobs, // §11.13: revival projects program bytes from the graph
       log: this.log,
-      ...(wake ? { wake: (head: HeadName) => this.wake(head) } : {}),
     }
   }
 
@@ -204,7 +219,7 @@ export class Machine {
     const records = this.parts.records
     for (const head of (await records.snapshot()).headsInNameOrder()) {
       if (head.status !== "open") continue
-      const debt = await recoverHead(this.recoveryParts(false), head.name, { scanLost: true })
+      const debt = await recoverHead(this.recoveryParts(), head.name, { scanLost: true })
       if (debt.continuation) this.continuation.add(head.name)
     }
     const at = await records.snapshot()
@@ -247,13 +262,14 @@ export class Machine {
    * `head_enqueue_dangling` under the fence (§6.5) is the one witness,
    * and every production caller commits the block in the same breath. */
   async send(to: HeadName, block: BlockId): Promise<void> {
+    // §10.13/§7.7: the re-arm flags land BEFORE the commit — the
+    // commit's own wake (§7.5) must observe them.
+    this.taught.delete(to) // §10.13: user ingress re-arms a rested head
+    this.stopRequested.delete(to) // §7.7: new input supersedes an unconsumed stop — the sender wants an answer
     // §10.6: the enqueue announces itself through the ingress store —
     // a second glass on this head must not wait for a settlement.
     await commitWithFenceRetry(this.ingressRecords, to, (state) => new Head(state).enqueue([block]))
     this.log.debug("input", { head: to, block })
-    this.taught.delete(to) // §10.13: user ingress re-arms a rested head
-    this.stopRequested.delete(to) // §7.7: new input supersedes an unconsumed stop — the sender wants an answer
-    this.wake(to) // §7.5: an idle target becomes runnable
   }
 
   /** §7.7: interrupt is Machine ingress — the epoch increments, the
@@ -261,22 +277,29 @@ export class Machine {
    * in the same fence commit (cancel cancels the whole debt), a caused
    * one keeps it and enqueues the cause atomically. */
   async interrupt(head: HeadName, cause?: BlockId): Promise<void> {
+    // §7.9/§7.7: the flags land BEFORE the commit — the commit's own
+    // wake (§7.5) is the terminalization duty, and the loop it starts
+    // must already read the interrupt's truth.
+    this.interrupted.add(head) // §7.9: the next look terminalizes what the fence stranded
+    if (cause === undefined) this.stopRequested.add(head) // §7.7: a bare interrupt cancels without scheduling
+    this.taught.delete(head) // §10.13: user ingress re-arms a rested head
+    this.ladder.delete(head)
     // §7.7/§10.6: the flush is ANNOUNCED through the ingress store — a
     // bare interrupt empties the queue with no settlement ever
     // following; as a silent write it once left a glass showing the
     // flushed message for ten minutes over an idle machine.
     await commitWithFenceRetry(this.ingressRecords, head, (state) => new Head(state).interrupt(cause))
     this.log.info("interrupt", { head, cause: cause ?? null })
-    this.interrupted.add(head) // §7.9: the next look terminalizes what the fence stranded
-    if (cause === undefined) this.stopRequested.add(head) // §7.7: a bare interrupt cancels without scheduling
-    this.taught.delete(head) // §10.13: user ingress re-arms a rested head
-    this.ladder.delete(head)
     this.signals.get(head)?.abort()
-    this.wake(head) // the wake is the §7.9 terminalization duty; whether a pass follows is §7.7's call
   }
 
   wake(head: HeadName): void {
     if (this.stopping) return // §16.9: nothing schedules under the drains
+    // §14.11: a driven callee completes through its caller's driver —
+    // the scheduler never runs one. Without this gate a send-to-callee
+    // (or the callee's own settlement commits, §7.5) would start a
+    // second stepper racing the driver on the same head.
+    if (isCalleeHeadName(head)) return
     this.log.debug("wake", { head, running: this.running.has(head) })
     if (this.running.has(head)) {
       this.nudged.add(head)
@@ -336,7 +359,7 @@ export class Machine {
       const interrupted = this.interrupted.delete(head)
       const stopped = this.stopRequested.delete(head)
       const recovered = await recoverHead(
-        this.recoveryParts(true),
+        this.recoveryParts(),
         head,
         interrupted ? { cause: INTERRUPT_CAUSE, terminalize: true } : { cause: SEVERED_CAUSE },
       )
@@ -562,7 +585,6 @@ export class Machine {
       {
         ...this.ingressDeps(),
         ...(this.parts.providers === undefined ? {} : { providers: this.parts.providers }),
-        wake: (head) => this.wake(head),
         liveCapable: async (model) => (await this.parts.model.card?.(model))?.live === true,
       },
       caller,
@@ -646,7 +668,7 @@ export class Machine {
    * the closure delivers to the caller and the closed head's own
    * wake lets its plumbing sever. */
   ingressClose(head: HeadName): Promise<CloseIngress> {
-    return ingressClose({ records: this.ingressRecords, wake: (woken) => this.wake(woken) }, head)
+    return ingressClose({ records: this.ingressRecords }, head)
   }
 
   /** §5.6: closure ingress — the landing with optional delivery; an

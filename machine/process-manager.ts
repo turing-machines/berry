@@ -66,8 +66,6 @@ export type ProcessManagerParts = Readonly<{
    * absent, the default holds — the codec block bound stays the hard
    * cap either way. */
   inlineFrameBytes?: number
-  /** §7.5: an idle target becomes runnable when delivery lands. */
-  wake?: (head: HeadName) => void
   /** §11.17: origins the composition reserved for its own trusted
    * pages — a live-view declaration naming one refuses. Only
    * composition knows its listeners. */
@@ -623,7 +621,7 @@ export class ProcessManager {
     }
     if (delivery.kind === "exit") this.logPort().info("exit", { process: id, code: delivery.code, signal: delivery.signal })
     if (delivery.kind === "lost") this.logPort().warn("lost", { process: id })
-    this.parts.wake?.(head)
+    // §7.5 THE RECORD WAKES: the enqueue commit above already woke the owner.
   }
 
   /** §11.17: view declarations ride ordinary stdout, and the one

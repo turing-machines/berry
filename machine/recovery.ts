@@ -4,7 +4,7 @@ import { asFault, isFault, jsonOf } from "../core/fault.ts"
 import { isJsonObject } from "../core/json.ts"
 import type { BlockId } from "../core/codec.ts"
 import { Block, machineProvenance, MESSAGE_TYPE, MODEL_KIND, PROCESS_TYPE } from "../core/block.ts"
-import { decodeMessage } from "../core/message.ts"
+import { PROCESS_FIELD, decodeMessage } from "../core/message.ts"
 import type { ToolCall, ToolTargets } from "../core/message.ts"
 import { decodeProcessRecord, decodeSpawnViewAsk } from "../core/process.ts"
 import type { SpawnViewAsk } from "../core/process.ts"
@@ -54,8 +54,6 @@ export type RecoveryParts = Readonly<{
   blobs?: BlobStore
   /** §18.3: a failed revival is diagnosable without changing the record. */
   log?: Log
-  /** §7.5: a resumed delivery makes its foreign targets runnable. */
-  wake?: (head: HeadName) => void
 }>
 
 export type RecoveryMode = Readonly<{
@@ -161,7 +159,7 @@ const resume = async (
         call,
         message,
         ownHead: state.name,
-        records: parts.records,
+        snapshot: () => parts.records.snapshot(),
         block: (id) => at.block(id), // a resumed call's batch is committed — the snapshot holds it
         map: () => foldMap((id) => at.block(id), state.tip),
         signal,
@@ -222,9 +220,8 @@ const resume = async (
     await parts.records.commit(fallback.commit)
     return false
   }
-  for (const change of settlement.commit.headChanges) {
-    if (change.name !== state.name && change.status === "open") parts.wake?.(change.name) // §7.5
-  }
+  // §7.5 THE RECORD WAKES: the settlement commit above already woke
+  // every foreign target it changed — nothing here remembers to.
   return settled.closeSelf
 }
 
@@ -259,7 +256,7 @@ const reviveSessions = async (parts: RecoveryParts, at: RecordSnapshot, state: H
     if (block.type === MESSAGE_TYPE) {
       const message = decodeMessage(block.payload)
       if (message.role === "tool_result" && message.status === "ok") {
-        const launched = message.extension["process"]
+        const launched = message.extension[PROCESS_FIELD]
         if (typeof launched === "string") {
           try {
             const id = processIdFrom(launched)

@@ -7,7 +7,7 @@ import type { Block, Provenance } from "./block.ts"
 import { Block as BlockClass, GRAPH_PARENT_UNKNOWN, MACHINE_KIND, MESSAGE_TYPE } from "./block.ts"
 import type { MapKey, ToolName } from "./names.ts"
 import { mapKeyFrom, toolNameFrom } from "./names.ts"
-import { decodeMessage } from "./message.ts"
+import { STORE_FIELD, decodeMessage } from "./message.ts"
 
 /**
  * THE STORE AND THE MAP (§8): the record is the machine's store — its
@@ -80,7 +80,7 @@ export const readSettledStore = (block: Block, reader: BlockReader): StoreRecord
   if (block.type !== MESSAGE_TYPE) return undefined
   const message = decodeMessage(block.payload)
   if (message.role !== "tool_result" || message.status !== "ok") return undefined
-  const raw = message.extension["store"]
+  const raw = message.extension[STORE_FIELD]
   if (raw === undefined) return undefined
   const call = reader(message.call)
   if (call === undefined || call.type !== MESSAGE_TYPE) return undefined

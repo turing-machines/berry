@@ -99,17 +99,26 @@ const rig = async (options?: Readonly<{ bridge?: boolean; redact?: boolean; laun
     parents: [root.id],
   })
   await records.commit({ blocks: [root, call], headChanges: [Head.create(main, root.id)] })
-  const woken: HeadName[] = []
   const computer = new FakeComputer()
+  const woken: HeadName[] = []
+  // §7.5 THE RECORD WAKES: the rig observes wakes the way Machine makes
+  // them — derived from the commit's own HeadChanges, never a manager dep.
+  const waking: typeof records = {
+    line: records.line,
+    snapshot: () => records.snapshot(),
+    commit: async (change) => {
+      await records.commit(change)
+      for (const held of change.headChanges) woken.push(held.name)
+    },
+  }
   const manager = new ProcessManager({
-    records,
+    records: waking,
     blobs,
     computer,
     ...(options?.bridge === true ? { bridge: () => new LineBridge() } : {}),
     ...(options?.redact === true ? { redact: buildRedactor({ SERPER_API_KEY: LIVE_KEY }) } : {}),
     ...(options?.launchWindowMs === undefined ? {} : { launchWindowMs: options.launchWindowMs }),
     graceMs: 5,
-    wake: (head) => woken.push(head),
   })
   const queue = async (): Promise<readonly BlockId[]> => {
     const state = (await records.snapshot()).head(main)

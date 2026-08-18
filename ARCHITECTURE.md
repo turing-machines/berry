@@ -446,7 +446,13 @@ type HeadState = Readonly<{
    own authority (§5.6). Head names are durable identities and are
    never reused, even after close — a MapKey is the movable name,
    a HeadName is not. A machine-minted HeadName derives from the minting call's
-   BlockId — no stored map.
+   BlockId — no stored map. The minted namespaces (`call/` for driven
+   callees, `run/` for `sys_run` branches) belong to the machine: a
+   SPOKEN birth name — the model's `sys_run name` or the door's — is
+   refused `head_name_reserved` inside them by the one constructor
+   both gates read, because a child named into `call/` would be a head
+   the scheduler lawfully never runs (§7.11) and a `run/` claim would
+   wear a minted identity it was never issued.
 7. Close is one commit: epoch increments, status closes, and unfinished
    committed calls terminalize. The one-shot ending (§13.3) is this
    same commit composed by the settlement. A self-`sys_close` commits its own
@@ -556,7 +562,8 @@ interrupt(head: HeadName, cause?: BlockId)
    pair riding the settlement commit (§16.1's commit is amended by
    exactly this pair). A machine relay never awaits a reply, so
    answer loops are unrepresentable. An idle target
-   becomes runnable; a busy one includes the message next Step. The
+   becomes runnable through the commit itself (§7.11); a busy one
+   includes the message next Step. The
    contract is ordered asynchronous delivery, not real-time
    scheduling. Channels, topics, request/reply, routing and actors are
    compositions of Heads, blocks and `send`.
@@ -602,6 +609,16 @@ interrupt(head: HeadName, cause?: BlockId)
     a Computer-backed tool requests a stop while the drain continues to
     exit. Closing a Head and stopping a process stay the separate
     `sys_close` and `sys_stop` operations.
+11. THE RECORD WAKES: runnability follows the record — the machine's
+    one store wrapper wakes every head a commit changed, and the
+    scheduler's debt test decides quietly. No author hand-places a
+    wake, so the forgotten-wake class (a delivered head sleeping until
+    its next ingress) is unrepresentable — there is no wake to forget.
+    The wake gate refuses driven callees (`call/`, §14.11): a callee
+    completes through its caller's driver, so a send to one enqueues
+    for the driver's next pass instead of racing it with a second
+    stepper. Flags a woken loop must read (the interrupt's, the
+    re-arm's) land before their commit, because the commit is the wake.
 
 ## 8 The Store and the Map
 
@@ -2309,7 +2326,13 @@ type ToolEntry =
    a structured fault and no state postcondition; its optional parts are
    diagnostics, not proof of effect. Every result block part follows the
    same pin-and-parent law as any message part. Core validates the
-   header; Machine validates the extension.
+   header; Machine validates the extension. THE RESULT FIELD
+   VOCABULARY has one home (core/message.ts): every contract's
+   `success` name and the machine-enriched extras are minted there and
+   consulted there — writer and reader import the same constant, so a
+   declared field and its consumer cannot drift (a reader's free
+   literal once lived in six unrelated files); the wire and the
+   indexer restate their door spellings under a walls-witness pin.
 10. Boundary faults are corrective machine output: a stable `code` for
     policy, a `detail` naming the invalid path, the expected shape and —
     when safe — the observed shape, so the next pass can act. A
@@ -2658,6 +2681,12 @@ are its own.
    runs, how a frame becomes a record, what a client is told — is a
    part beside the composer hiding one decision; parts re-enter only
    through a passed callback, never by importing the composer.
+   THE STEP IS THE ONE APPENDER of a pass: handlers, engines and every
+   composer receive a bare snapshot thunk — the commit-capable port
+   never enters their context, so a writing handler is unrepresentable
+   at the type; the callee driver lives in the appender's own module,
+   and the §23 wall refuses the record-port import to everything in
+   machine/ but the appenders and coordinators it names.
 3. There is no durable landed-but-not-generated state: queued inputs are
    consumed only by a valid settlement commit. Empty output answering
    delivered input, invalid or faulted
@@ -3323,6 +3352,11 @@ the law list.)
    no block minted — machine/ingress.ts owns the landing — and the
    check is symbol-resolved through the type checker, so an alias, a
    destructure or a helper module evades nothing.
+4. THE ONE APPENDER (§16.2) — inside machine/, only the appenders and
+   coordinators the checker's list names may import the commit-capable
+   record port; every handler, engine and composer reads through a
+   snapshot thunk, so the import that would represent a writing
+   handler is refused at the wall.
 
 ## 24 The taught line
 

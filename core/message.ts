@@ -209,3 +209,22 @@ export const decodeMessage = (payload: JsonValue): Message => {
       })
   }
 }
+
+/**
+ * §14.9 THE RESULT FIELD VOCABULARY — the exact field names ok results
+ * carry beyond the closed header: each systool contract's `success`
+ * field and the machine-enriched extras of the computer route. ONE
+ * spelling each, imported by writer and reader alike, so a declared
+ * name and its consumer can never drift (a reader's free literal once
+ * lived in six unrelated files).
+ */
+export const STORE_FIELD = "store"
+export const PARTS_FIELD = "parts"
+export const HEAD_FIELD = "head"
+export const PROCESS_FIELD = "process"
+export const ENQUEUED_FIELD = "enqueued"
+export const WRITTEN_FIELD = "written"
+export const CLOSED_FIELD = "closed"
+export const STOPPED_FIELD = "stopped"
+export const SIGNATURE_FIELD = "signature"
+export const TREE_FIELD = "tree"

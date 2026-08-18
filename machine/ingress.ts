@@ -11,7 +11,7 @@ import type { SignatureValue } from "../core/sign.ts"
 import type { MapView } from "../core/store.ts"
 import { classifyKey, foldMap, MODEL_CONFIG_KEY, readSettledStore, SYS_STORE } from "../core/store.ts"
 import type { HeadName, MapKey } from "../core/names.ts"
-import { headNameFrom, mintedHeadName, mapKeyFrom } from "../core/names.ts"
+import { headNameFrom, mintedHeadName, mapKeyFrom, spawnNameFrom } from "../core/names.ts"
 import { checkProvider, readBirthMap, readModelConfigValue } from "./admission.ts"
 import { StepView } from "./step-view.ts"
 import { runSetup } from "./systools.ts"
@@ -498,8 +498,6 @@ export type RunIngressDeps = IngressDeps &
     /** §10.18: the composition-admitted provider names — a carried
      * model/config validates against them, the one reader. */
     providers?: readonly string[]
-    /** §7.5: the born head becomes runnable. */
-    wake: (head: HeadName) => void
     /** docs/LIVE.md: whether a carried config names a streaming model —
      * the one gate on THE WAITING LINE (an empty opening). */
     liveCapable?: (model: Readonly<{ provider: string; model: string }>) => Promise<boolean>
@@ -512,11 +510,11 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
     throw fault("run_invalid", { observed: typeof opening, expected: "input: the opening ask — a head with no first input is never scheduled" })
   }
   // THE LINE WAITS (docs/LIVE.md): an empty opening is legal for a
-  // LIVE line alone — the head is born UNWOKEN and unscheduled, its
-  // door stands, and the caller's first settled transcript is the
-  // first input that schedules it. The head patterns' law holds for
-  // everything else: a chat head with no first input would be a ghost
-  // nothing ever wakes.
+  // LIVE line alone — the head is born unscheduled: the birth commit's
+  // own wake (§7.11) finds no debt and passes by, its door stands, and
+  // the caller's first settled transcript is the first input that
+  // schedules it. The head patterns' law holds for everything else: a
+  // chat head with no first input would be a ghost with nothing to owe.
   const waiting = opening.trim() === ""
   if (waiting) {
     // docs/LIVE.md: the streaming selection rides the birth map like
@@ -586,7 +584,7 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
     // head, not a replay.
     let name: HeadName
     if (typeof body["name"] === "string" && body["name"] !== "") {
-      name = headNameFrom(body["name"])
+      name = spawnNameFrom(body["name"])
     } else {
       let claim = mintedHeadName("run", input.id)
       for (let n = 2; at.head(claim) !== undefined; n += 1) claim = headNameFrom(`${mintedHeadName("run", input.id) as string}-${n}`)
@@ -646,7 +644,6 @@ export const ingressRun = async (deps: RunIngressDeps, caller: HeadName, body: J
       if (isFault(error) && error.fault.code === "head_name_reused" && (typeof body["name"] !== "string" || body["name"] === "")) continue
       throw error
     }
-    if (!waiting) deps.wake(name)
     return { head: name, waiting }
   }
 }
@@ -734,9 +731,6 @@ export type CloseIngress = Readonly<{ head: HeadName; status: "closed" | "alread
 
 export type CloseIngressDeps = Readonly<{
   records: RecordStore
-  /** §7.5: the closure's target becomes runnable; the closed head's
-   * own wake lets its plumbing notice and sever. */
-  wake: (head: HeadName) => void
 }>
 
 export const ingressClose = async (deps: CloseIngressDeps, head: HeadName): Promise<CloseIngress> => {
@@ -780,7 +774,6 @@ export const ingressClose = async (deps: CloseIngressDeps, head: HeadName): Prom
       if (isFault(error) && error.fault.code === HEAD_FENCE_LOST) continue // a racing pass moved the tip; re-read and close what stands
       throw error
     }
-    for (const change of closing.changes) deps.wake(change.name)
     return { head, status: "closed" }
   }
 }

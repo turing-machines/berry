@@ -8,7 +8,7 @@ import type { BundleMeasure } from "../core/bundle.ts"
 import { encodeBundle, measureBundle } from "../core/bundle.ts"
 import type { Block } from "../core/block.ts"
 import type { HeadName, ProcessId } from "../core/names.ts"
-import type { RecordStore } from "../ports/record-store.ts"
+import type { RecordSnapshot } from "../core/store-model.ts"
 import type { BlobStore } from "../ports/blob-store.ts"
 import { decodeMessage } from "../core/message.ts"
 import { materializePipe, projectProgram } from "./projection.ts"
@@ -32,7 +32,10 @@ const callFace = (call: Block): string => {
 
 export type ComputerToolDeps = Readonly<{
   manager: ProcessManager
-  records: RecordStore
+  /** §16.1 THE STEP IS THE ONE APPENDER: the engine READS the record —
+   * the commit-capable port never enters; its writes ride the returned
+   * outcome or the manager's own delivery road (§11). */
+  snapshot: () => Promise<RecordSnapshot>
   blobs: BlobStore
   ownHead: HeadName
   call: Block
@@ -351,7 +354,7 @@ export const runComputerTool = async (deps: ComputerToolDeps): Promise<ComputerT
   let run
   let stdin: Awaited<ReturnType<typeof composeStdin>>
   try {
-    const at = await deps.records.snapshot()
+    const at = await deps.snapshot()
     const source: MaterializeSource = { block: (id) => at.block(id), blobBytes: (blob) => deps.blobs.get(blob) }
     const program = await projectProgram(source, deps.implementation)
     // §14.13: pointers materialize BEFORE the launch — a bad address

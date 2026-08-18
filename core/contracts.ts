@@ -3,6 +3,7 @@ import type { Fault } from "./fault.ts"
 import type { BlockId } from "./codec.ts"
 import type { ToolName } from "./names.ts"
 import { SYS_LOAD, SYS_STORE, MACHINE_KEY_SPELLINGS } from "./store.ts"
+import { PARTS_FIELD, STORE_FIELD } from "./message.ts"
 
 /**
  * The serializable systool contract (§14.1): the Model-facing description and
@@ -66,7 +67,7 @@ export const SYS_STORE_CONTRACT: SystoolContract = {
     required: ["key", "value"],
   },
   pins: ["block"],
-  success: "store",
+  success: STORE_FIELD,
   requires: null,
 }
 
@@ -81,6 +82,6 @@ export const SYS_LOAD_CONTRACT: SystoolContract = {
     required: ["key"],
   },
   pins: ["block"],
-  success: "parts",
+  success: PARTS_FIELD,
   requires: null,
 }

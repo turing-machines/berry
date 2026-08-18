@@ -5,7 +5,7 @@ import { asFault, fault, jsonOf } from "../core/fault.ts"
 import type { BlockId } from "../core/codec.ts"
 import type { Block } from "../core/block.ts"
 import { BLOB_TYPE, Block as BlockClass, MACHINE_KIND, machineProvenance, MESSAGE_TYPE, sendProvenance } from "../core/block.ts"
-import { decodeMessage } from "../core/message.ts"
+import { ENQUEUED_FIELD, decodeMessage } from "../core/message.ts"
 import type { HeadName } from "../core/names.ts"
 import type { HeadState } from "../core/head.ts"
 import type { HeadChange } from "../core/store-model.ts"
@@ -290,7 +290,7 @@ export const restingAnswers = (
       // §15.9: the same ack shape the live handler mints — `queued`
       // states the entry's place in the served queue; two shapes of
       // one ack would drift.
-      payload: { role: "tool_result", call: call.id, status: "ok", enqueued: { head: asker, block: answer, queued: target.inputQueue.length + 1 } },
+      payload: { role: "tool_result", call: call.id, status: "ok", [ENQUEUED_FIELD]: { head: asker, block: answer, queued: target.inputQueue.length + 1 } },
       provenance: machineProvenance(RESTING_ANSWER_OP),
       parents: [call.id],
     })

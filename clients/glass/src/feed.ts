@@ -1,19 +1,6 @@
-import {
-  BLOCK_BLOB,
-  BLOCK_MESSAGE,
-  BLOCK_PROCESS,
-  isObject,
-  PART_BLOCK,
-  PART_JSON,
-  PART_TEXT,
-  PROVENANCE_MACHINE,
-  SYSTOOL_RUN,
-  type BlockView,
-  type JsonValue,
-  type RecordPage,
-} from "../../../server/wire.ts"
+import { BLOCK_BLOB, BLOCK_MESSAGE, BLOCK_PROCESS, PART_BLOCK, PART_JSON, PART_TEXT, PROVENANCE_MACHINE, RESULT_STORE, SYSTOOL_RUN, isObject, type BlockView, type JsonValue, type RecordPage } from "../../../server/wire.ts"
 import { foldAnswers, readCards, type CardFace } from "./card-spec.ts"
-import { blockPartOf, jsonPartOf, partsOf, pretty, PRETTY_CAP, previewOf, salientOf, textOf } from "./payload.ts"
+import { PRETTY_CAP, blobFaceOf, blockPartOf, jsonPartOf, partsOf, pretty, previewOf, processFaceOf, roleOfPayload, salientOf, textOf } from "./payload.ts"
 
 /**
  * The fold from the head's record to feed rows. The record is the truth;
@@ -97,7 +84,7 @@ const textCard = (
 ): Extract<FeedItem, { kind: "card" }> => ({ kind: "card", id, title, preview: previewText(text), body: text, tone })
 
 const roleOf = (block: BlockView): string =>
-  block.type === BLOCK_MESSAGE && isObject(block.payload) && typeof block.payload["role"] === "string" ? block.payload["role"] : ""
+  block.type === BLOCK_MESSAGE ? roleOfPayload(block.payload) : ""
 
 /** The one attachment reading (§3.6), the same for every role: a JSON
  * part carrying `closure` is a landed bundle (its roots resolve through
@@ -129,14 +116,13 @@ const attachmentsOf = (payload: JsonValue, referenced: RecordPage["referenced"])
     if (part["kind"] !== PART_BLOCK || typeof part["block"] !== "string" || closureRoots.has(part["block"])) continue
     const target = referenced[part["block"]]
     if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
-    const data = isObject(target.provenance.data) ? target.provenance.data : undefined
-    const name = typeof data?.["name"] === "string" ? data["name"] : undefined
+    const face = blobFaceOf(target.payload, target.provenance)
     views.push({
       kind: "media",
       block: part["block"],
-      mediaType: typeof target.payload["mediaType"] === "string" ? target.payload["mediaType"] : "application/octet-stream",
-      size: typeof target.payload["size"] === "number" ? target.payload["size"] : 0,
-      ...(name === undefined ? {} : { name }),
+      mediaType: face.mediaType ?? "application/octet-stream",
+      size: face.size ?? 0,
+      ...(face.name === undefined ? {} : { name: face.name }),
     })
   }
   return views
@@ -190,18 +176,18 @@ const landedItem = (id: string, target: BlockView, referenced: RecordPage["refer
     return card(id, role === "" ? target.type : role, target.payload, "info")
   }
   if (target.type === BLOCK_PROCESS && isObject(target.payload)) {
-    const event = String(target.payload["event"] ?? "")
-    const path = typeof target.payload["path"] === "string" ? ` ${target.payload["path"]}` : ""
-    if (event === "exit") {
+    const face = processFaceOf(target.payload)
+    const path = face.path === undefined ? "" : ` ${face.path}`
+    if (face.event === "exit") {
       return textCard(id, "process exit", `code ${String(target.payload["code"])}`, "info")
     }
-    if (event === "lost") return textCard(id, "process lost", "no exit was observed", "bad")
-    const part = target.payload["part"]
-    const body = isObject(part) && typeof part["text"] === "string" ? part["text"] : pretty(part)
-    return textCard(id, `process ${event}${path}`, body, "info")
+    if (face.event === "lost") return textCard(id, "process lost", "no exit was observed", "bad")
+    const body = face.text ?? pretty(face.part)
+    return textCard(id, `process ${face.event}${path}`, body, "info")
   }
   if (target.type === BLOCK_BLOB && isObject(target.payload)) {
-    return textCard(id, `blob ${String(target.payload["mediaType"] ?? "")}`, `${String(target.payload["size"] ?? "?")} bytes`, "info")
+    const face = blobFaceOf(target.payload)
+    return textCard(id, `blob ${face.mediaType ?? ""}`, `${face.size ?? "?"} bytes`, "info")
   }
   return card(id, target.type, target.payload, "info")
 }
@@ -223,11 +209,12 @@ const artifactsOf = (
       if (typeof id !== "string") continue
       const target = referenced[id]
       if (target === undefined || target.type !== BLOCK_BLOB || !isObject(target.payload)) continue
+      const face = blobFaceOf(target.payload)
       views.push({
         kind: "media",
         block: id,
-        mediaType: typeof target.payload["mediaType"] === "string" ? target.payload["mediaType"] : "application/octet-stream",
-        size: typeof target.payload["size"] === "number" ? target.payload["size"] : 0,
+        mediaType: face.mediaType ?? "application/octet-stream",
+        size: face.size ?? 0,
         name: path,
       })
     }
@@ -248,7 +235,7 @@ const artifactsOf = (
  * cleared name is a fact too: the face went down. */
 const presentationOf = (resultId: string, payload: { readonly [key: string]: JsonValue }): FeedItem | undefined => {
   if (payload["status"] !== "ok") return undefined
-  const store = payload["store"]
+  const store = payload[RESULT_STORE]
   if (!isObject(store) || typeof store["key"] !== "string" || !store["key"].startsWith("surface/")) return undefined
   const name = store["key"].slice("surface/".length)
   const block = store["block"]
@@ -268,7 +255,7 @@ export const faceHistoryOf = (page: RecordPage, key: string): readonly FaceFact[
   for (const block of page.record) {
     if (block.type !== BLOCK_MESSAGE || !isObject(block.payload) || roleOf(block) !== "tool_result") continue
     if (block.payload["status"] !== "ok") continue
-    const store = block.payload["store"]
+    const store = block.payload[RESULT_STORE]
     if (!isObject(store) || store["key"] !== key) continue
     facts.push({ block: typeof store["block"] === "string" ? store["block"] : null, at: block.id })
   }
@@ -305,8 +292,8 @@ const resultSummary = (
       if (!isObject(part) || typeof part["block"] !== "string") continue
       const target = referenced[part["block"]]
       if (target === undefined || target.type !== BLOCK_PROCESS || !isObject(target.payload)) continue
-      const unit = target.payload["part"]
-      if (isObject(unit) && typeof unit["text"] === "string") evidence.push(unit["text"].length > PRETTY_CAP ? unit["text"].slice(0, PRETTY_CAP) : unit["text"])
+      const unit = processFaceOf(target.payload).text
+      if (unit !== undefined) evidence.push(unit.length > PRETTY_CAP ? unit.slice(0, PRETTY_CAP) : unit)
     }
   }
   return { line: [`${status} · ${code}${detail}`, ...evidence].join("\n"), tone: "bad" }
