@@ -1,6 +1,7 @@
 import type { Model } from "./model.ts"
 import type { Catalog } from "./catalog.ts"
-import { OpenAIChatModel } from "../adapters/openai-chat.ts"
+import { OpenAIModel } from "../adapters/openai.ts"
+import { OpenRouterModel } from "../adapters/openrouter.ts"
 
 /**
  * The model abstraction layer: a catalog name becomes a seated compute
@@ -27,15 +28,16 @@ export const assembleModel = (
   if (key === undefined || key === "") {
     throw new Error(`model ${name}: set ${entry.provider.authEnv} — the ${entry.provider.name} provider reads its key there`)
   }
+  const held = {
+    key,
+    wire: entry.wire,
+    ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
+    ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
+  }
   switch (entry.provider.protocol) {
-    case "openai-chat":
-      return new OpenAIChatModel({
-        baseUrl: entry.provider.baseUrl,
-        key,
-        wire: entry.wire,
-        maxTokensParam: entry.provider.maxTokensParam,
-        ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
-        ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
-      })
+    case "openai":
+      return new OpenAIModel({ ...held, ...(entry.provider.baseUrl === undefined ? {} : { baseUrl: entry.provider.baseUrl }) })
+    case "openrouter":
+      return new OpenRouterModel(held)
   }
 }

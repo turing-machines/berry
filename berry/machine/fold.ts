@@ -173,6 +173,21 @@ export const listHeads = (tape: Scannable, read: BlockReader): readonly HeadId[]
   return out
 }
 
+/** The reach (§2.1): the transitive closure of one root — every record
+ * its subgraph holds. The unit of exchange reads and lands by this set. */
+export const reach = (read: BlockReader, root: Hash): ReadonlySet<Hash> => {
+  const held = new Set<Hash>()
+  const queue: Hash[] = [root]
+  while (queue.length > 0) {
+    const cursor = queue.pop() as Hash
+    if (held.has(cursor)) continue
+    held.add(cursor)
+    const block = read(cursor)
+    if (block !== undefined) for (const parent of block.parents) queue.push(parent)
+  }
+  return held
+}
+
 /**
  * The pairing law's reader (§3): the trace ends on an unanswered trap when
  * its tip is an output whose completion traps and no result names it.

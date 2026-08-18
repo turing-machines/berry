@@ -8,16 +8,15 @@ import { parse } from "yaml"
  * key — it names the environment variable that does.
  */
 
-export type Protocol = "openai-chat"
+export type Protocol = "openai" | "openrouter"
 
 export type Provider = Readonly<{
   name: string
   protocol: Protocol
-  baseUrl: string
   authEnv: string
-  /** The dialect nuance for the output watchdog: which wire field caps
-   * completion length on this endpoint. */
-  maxTokensParam: "max_tokens" | "max_completion_tokens"
+  /** Optional endpoint override: an OpenAI-compatible self-hosted server
+   * rides the openai protocol with its own base URL. */
+  baseUrl?: string
 }>
 
 export type ModelEntry = Readonly<{
@@ -59,25 +58,22 @@ export const parseCatalog = (text: string): Catalog => {
     if (!isObject(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
-    if (protocol !== "openai-chat") {
-      refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai-chat`)
+    if (protocol !== "openai" && protocol !== "openrouter") {
+      refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai, openrouter`)
     }
-    const baseUrl = held["base_url"]
-    if (typeof baseUrl !== "string" || baseUrl === "") refuse(`providers.${name}.base_url`, "the endpoint URL")
     const authEnv = held["auth_env"]
     if (typeof authEnv !== "string" || authEnv === "") {
       refuse(`providers.${name}.auth_env`, "the name of the environment variable holding the key")
     }
-    const rawParam = held["max_tokens_param"] ?? "max_tokens"
-    if (rawParam !== "max_tokens" && rawParam !== "max_completion_tokens") {
-      refuse(`providers.${name}.max_tokens_param`, "max_tokens or max_completion_tokens")
+    const baseUrl = held["base_url"]
+    if (baseUrl !== undefined && (typeof baseUrl !== "string" || baseUrl === "")) {
+      refuse(`providers.${name}.base_url`, "the endpoint URL, or omit for the vendor default")
     }
     providers.set(name, {
       name,
       protocol: protocol as Protocol,
-      baseUrl: (baseUrl as string).replace(/\/$/, ""),
       authEnv: authEnv as string,
-      maxTokensParam: rawParam as "max_tokens" | "max_completion_tokens",
+      ...(baseUrl === undefined ? {} : { baseUrl: (baseUrl as string).replace(/\/$/, "") }),
     })
   }
 

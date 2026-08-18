@@ -1,11 +1,11 @@
 import { join } from "node:path"
-import { MemoryTape } from "./tape/tape.ts"
+import { MemoryTape } from "./adapters/memory-storage.ts"
 import type { HeadId } from "./tape/block.ts"
 import { Machine } from "./machine/machine.ts"
 import { Port } from "./world/port.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./model/assemble.ts"
-import { textOfParts } from "./adapters/openai-chat.ts"
+import { textOfParts } from "./adapters/chat-wire.ts"
 import { loadDotEnv } from "./world/env.ts"
 import type { Json } from "./tape/hash.ts"
 

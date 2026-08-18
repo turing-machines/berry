@@ -46,6 +46,26 @@ npx tsx --test tests/conformance.test.ts tests/adapter.test.ts   # 36 witnesses
 npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trace
 ```
 
+## The seed disk
+
+`seed/` is the machine's boot disk: power-on lands its closure onto the
+tape (disk into memory — the MBR read) and on a virgin tape boots `main`
+from its pins — `system.md` becomes the standing declaration, the whole
+tree stands bound as `seed`. An unchanged disk costs nothing (identical
+records collapse); a moved disk lands as a new closure while the head
+keeps the pins it was born with. Tools and skills will grow here.
+
+## Closures
+
+The unit of exchange is the closure (§8): a message is a closure with one
+root, a boot is the closure of its boot block, a skill or document tree is
+a closure whose root is a tree record. Landing is quiet and idempotent.
+
+```sh
+npx tsx closure.ts land ./skills/researcher --send main   # directory -> tape, root to a head
+npx tsx closure.ts read sha256:… ./out                    # reach of a root -> directory
+```
+
 ## Server and client
 
 ```sh

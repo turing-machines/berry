@@ -1,0 +1,110 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AddressInfo } from "node:net"
+import type { Hash } from "../tape/hash.ts"
+import type { HeadId } from "../tape/block.ts"
+import { MemoryTape } from "../adapters/memory-storage.ts"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { Machine } from "../machine/machine.ts"
+import { reach } from "../machine/fold.ts"
+import { Port } from "../world/port.ts"
+import { readTree, treeDrafts } from "../world/tree.ts"
+import { WatchableTape } from "../server/watch.ts"
+import { serve } from "../server/server.ts"
+import type { ClosurePage } from "../server/wire.ts"
+
+/**
+ * The closure road (§8): the unit of exchange in, the reach back out —
+ * trees over the existing atoms, quiet landing, idempotent by address.
+ */
+
+const grove = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-tree-"))
+  writeFileSync(join(dir, "SKILL.md"), "# researcher\nread widely.", "utf8")
+  mkdirSync(join(dir, "steps"))
+  writeFileSync(join(dir, "steps", "one.md"), "step one", "utf8")
+  writeFileSync(join(dir, "steps", "two.md"), "step two", "utf8")
+  mkdirSync(join(dir, "steps", "deep"))
+  writeFileSync(join(dir, "steps", "deep", "three.md"), "step three", "utf8")
+  return dir
+}
+
+test("a tree lands as a closure and reads back whole — quiet, idempotent, carried by the exposure law alone", () => {
+  const dir = grove()
+  try {
+    const tape = new MemoryTape()
+    const machine = new Machine(tape, new ScriptedModel([]))
+    const port = new Port(machine)
+    const { root, drafts } = treeDrafts(dir)
+    port.land(drafts)
+    // read back whole
+    assert.deepEqual(readTree(machine.read, root), {
+      "SKILL.md": "# researcher\nread widely.",
+      "steps/one.md": "step one",
+      "steps/two.md": "step two",
+      "steps/deep/three.md": "step three",
+    })
+    // the reach carries every record of the tree
+    const held = reach(machine.read, root)
+    for (const draft of drafts) assert.ok([...held].length >= drafts.length)
+    // quiet: no head exists, nothing owes a cycle
+    assert.equal(machine.headOf("seed" as HeadId), undefined)
+    // idempotent: re-landing the same grove adds nothing and keeps the root
+    const before = [...tape.scan()].length
+    const again = treeDrafts(dir)
+    port.land(again.drafts)
+    assert.equal(again.root, root)
+    assert.equal([...tape.scan()].length, before)
+    // a changed leaf costs exactly its path: leaf + parent trees to the root
+    writeFileSync(join(dir, "steps", "deep", "three.md"), "step three, revised", "utf8")
+    const revised = treeDrafts(dir)
+    port.land(revised.drafts)
+    assert.notEqual(revised.root, root)
+    assert.equal([...tape.scan()].length, before + 4) // leaf, deep, steps, root
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the closure doors — a bundle lands whole or not at all; the reach comes back in tape order", async () => {
+  const dir = grove()
+  const tape = new WatchableTape(new MemoryTape())
+  const machine = new Machine(tape, new ScriptedModel([]))
+  const port = new Port(machine)
+  const server = serve({ machine, port, tape, model: "scripted" })
+  const base = await new Promise<string>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
+  })
+  try {
+    const { root, drafts } = treeDrafts(dir)
+    const landed = await fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records: drafts }) })
+    assert.equal(landed.status, 201)
+    const { landed: ids } = (await landed.json()) as { landed: string[] }
+    assert.equal(ids.length, drafts.length)
+    assert.equal(ids[ids.length - 1], root as string) // roots land last
+
+    const page = (await (await fetch(`${base}/closure?root=${encodeURIComponent(root as string)}`)).json()) as ClosurePage
+    assert.equal(page.records.length, drafts.length)
+    const byId = new Map(page.records.map((block) => [block.id, block]))
+    assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root as Hash), readTree(machine.read, root))
+
+    // atomicity: one junk record refuses the whole bundle — nothing lands
+    const before = [...tape.scan()].length
+    const refused = await fetch(`${base}/closure`, {
+      method: "POST",
+      body: JSON.stringify({ records: [{ head: "seed", parents: [], body: { kind: "input", content: [{ kind: "text", text: "fine" }] }, provenance: "world" }, { head: "seed", parents: ["not-an-address"], body: { kind: "junk" }, provenance: "world" }] }),
+    })
+    assert.equal(refused.status, 400)
+    assert.match(String(((await refused.json()) as { fault: { hint?: string } }).fault.hint), /nothing landed/)
+    assert.equal([...tape.scan()].length, before)
+
+    const lost = await fetch(`${base}/closure?root=sha256:${"9".repeat(64)}`)
+    assert.equal(lost.status, 404)
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

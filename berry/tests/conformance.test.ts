@@ -5,17 +5,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { canonicalBytes, canonicalText, textOfBytes } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
-import { FileTape, MemoryTape } from "../tape/tape.ts"
+import { FileTape } from "../adapters/file-storage.ts"
+import { MemoryTape } from "../adapters/memory-storage.ts"
 import type { Completion, Draft, HeadId } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
 import { encodeDraft, exposedHashes } from "../tape/block.ts"
 import { mintHash } from "../tape/hash.ts"
 import { AdvanceRace, Machine } from "../machine/machine.ts"
-import { foldHead, listHeads, readerOf } from "../machine/fold.ts"
+import { foldHead, listHeads, reach, readerOf } from "../machine/fold.ts"
 import { compile } from "../machine/compile.ts"
-import { ScriptedModel, say, trap } from "../model/model.ts"
+import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { seedHead } from "../world/seed.ts"
+import { seedFrom } from "../world/seed.ts"
 
 /**
  * Conformance (ARCHITECTURE.md §12): the eight witnesses. Each is a
@@ -574,28 +575,36 @@ test("standing data belongs to no trace — place queues nowhere and lands at on
   assert.equal(machine.read(first)?.body.kind, "input") // readable by address
 })
 
-test("the machine loads from its tape — a virgin tape seeds main once; restart re-seeds nothing", async () => {
+test("the machine boots from its seed disk — the closure lands, main powers on from its pins, restart re-boots nothing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
+  const disk = mkdtempSync(join(tmpdir(), "berry-seed-"))
   try {
+    writeFileSync(join(disk, "system.md"), "You are a helpful assistant.", "utf8")
     const tape = new FileTape(dir)
     const machine = new Machine(tape, new ScriptedModel([say("ready")]))
     const port = new Port(machine)
-    assert.equal(seedHead(machine, port, main, "You are a helpful assistant."), true)
+    const seeded = seedFrom(machine, port, main, disk)
+    assert.equal(seeded.booted, true)
     const state = machine.headOf(main)
     assert.ok(state !== undefined && state.config.system !== undefined)
+    assert.equal(state.bindings.get("seed"), seeded.root) // the whole disk stands bound
     // the standing declaration reaches the model through the compiler
     const context = compile(machine.read, state)
     assert.ok(canonicalText(context as unknown as Json).includes("You are a helpful assistant."))
-    // the boot closure carries the pin (§7) through the port's own boot
+    // the boot closure carries the whole disk (§7): reach of the boot block holds the leaf
     const boot = machine.read(state.tip)
-    assert.ok(boot !== undefined && boot.body.kind === "boot" && boot.parents.includes(state.config.system))
-    // restart: the tape is the truth — different words change nothing
+    assert.ok(boot !== undefined && boot.body.kind === "boot")
+    assert.ok(reach(machine.read, state.tip).has(state.config.system))
+    // restart with a MOVED disk: the new tree lands, but the head keeps its born pins
+    writeFileSync(join(disk, "system.md"), "different words entirely", "utf8")
     const revived = new Machine(new FileTape(dir), new ScriptedModel([]))
-    const revivedPort = new Port(revived)
-    assert.equal(seedHead(revived, revivedPort, main, "different words entirely"), false)
-    assert.deepEqual(revived.headOf(main), state)
+    const again = seedFrom(revived, new Port(revived), main, disk)
+    assert.equal(again.booted, false)
+    assert.notEqual(again.root, seeded.root) // the moved disk landed as a new closure
+    assert.deepEqual(revived.headOf(main), state) // the tape is the truth for the head
   } finally {
     rmSync(dir, { recursive: true, force: true })
+    rmSync(disk, { recursive: true, force: true })
   }
 })
 
@@ -685,15 +694,7 @@ test("the graph builds lawfully — acyclic, exposed, chained, paired, single-dr
   // the closure carries the whole boot: the kid's reach holds its granted pin and its base
   const kid = machine.headOf("kid" as HeadId)
   assert.ok(kid !== undefined)
-  const reach = new Set<string>()
-  const queue: string[] = [kid.tip as string]
-  while (queue.length > 0) {
-    const cursor = queue.pop() as string
-    if (reach.has(cursor)) continue
-    reach.add(cursor)
-    const block = read(cursor as never)
-    if (block !== undefined) for (const parent of block.parents) queue.push(parent as string)
-  }
-  assert.ok(reach.has(specAddress), "the granted pin is outside the kid's reach")
+  const held = reach(read, kid.tip)
+  assert.ok(held.has(specAddress as never), "the granted pin is outside the kid's reach")
   assert.equal(kid.status, "closed") // the foreign close paired on the kid's own trace
 })

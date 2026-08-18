@@ -2,12 +2,17 @@ import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
-import type { HeadId } from "../tape/block.ts"
+import type { Draft, HeadId } from "../tape/block.ts"
+import { decodeBlock, encodeDraft } from "../tape/block.ts"
+import { reach } from "../machine/fold.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "../world/port.ts"
 import type { WatchableTape } from "./watch.ts"
-import type { HeadsPage, HeadSummary, Notice, TracePage, WireBlock } from "./wire.ts"
+import type { ClosurePage, HeadsPage, HeadSummary, Notice, TracePage, WireBlock } from "./wire.ts"
 import { BEAT_MS } from "./wire.ts"
+import { logOf } from "../infra/log.ts"
+
+const log = logOf("door")
 
 /**
  * The door (§8): plain JSON HTTP for every read and write, one WebSocket
@@ -93,6 +98,7 @@ export const serve = (deps: ServerDeps): Server => {
   // the door never steps; it kicks one settle and reports its faults loudly
   const kick = (): void => {
     machine.settle().catch((error: unknown) => {
+      log.fault("settle_failed", { hint: String(error).slice(0, 300) })
       broadcast({ kind: "fault", code: "settle_failed", hint: String(error).slice(0, 300) })
     })
   }
@@ -111,6 +117,7 @@ export const serve = (deps: ServerDeps): Server => {
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!originAllowed(req.headers.origin, extra)) {
+      log.warn("origin_forbidden", { origin: req.headers.origin }) // a refusal leaves no tape record — only the diary sees it
       fault(res, 403, "origin_forbidden", "the door serves loopback origins and BERRY_ORIGINS; native clients send no Origin")
       return
     }
@@ -125,6 +132,7 @@ export const serve = (deps: ServerDeps): Server => {
     }
     const url = new URL(req.url ?? "/", "http://door")
     const route = `${req.method} ${url.pathname}`
+    log.trace(route)
 
     if (route === "GET /heads") {
       const heads = machine
@@ -153,7 +161,60 @@ export const serve = (deps: ServerDeps): Server => {
         tip: state.tip as string,
         trace,
         queue: state.inputQueue.map((held) => held as string),
+        state: {
+          bindings: Object.fromEntries([...state.bindings].map(([bound, pin]) => [bound, pin as string])),
+          config: {
+            ...(state.config.system === undefined ? {} : { system: state.config.system as string }),
+            ...(state.config.model === undefined ? {} : { model: state.config.model as string }),
+            ...(state.config.after === undefined ? {} : { after: state.config.after as string }),
+            ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
+          },
+        },
       } satisfies TracePage)
+      return
+    }
+
+    if (route === "POST /closure") {
+      const body = await readBody(req)
+      const records = (body as { records?: unknown }).records
+      if (!Array.isArray(records) || records.length === 0) {
+        fault(res, 400, "closure_invalid", "POST /closure { records: [...] } — leaves before roots, 1MB per bundle")
+        return
+      }
+      // the bundle lands whole or not at all: every record must read back
+      // as itself before the first append
+      const drafts: Draft[] = []
+      for (const [index, held] of records.entries()) {
+        const draft = held as Draft
+        // decodeBlock validates the record's shape; the id is carried, not
+        // checked, so a placeholder address serves the validation
+        if (decodeBlock(("sha256:" + "0".repeat(64)) as never, encodeDraft(draft)) === undefined) {
+          fault(res, 400, "closure_invalid", `record #${index} is not a record — nothing landed`)
+          return
+        }
+        drafts.push(draft)
+      }
+      const landed = port.land(drafts)
+      log.info("closure_landed", { records: landed.length })
+      answer(res, 201, { landed: landed.map((block) => block.id as string) })
+      return
+    }
+
+    if (route === "GET /closure") {
+      const root = url.searchParams.get("root") ?? ""
+      if (machine.read(root as never) === undefined) {
+        fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a landed record")
+        return
+      }
+      const held = reach(machine.read, root as never)
+      const records: WireBlock[] = []
+      for (const hash of tape.scan()) {
+        if (held.has(hash)) {
+          const block = machine.read(hash)
+          if (block !== undefined) records.push(block)
+        }
+      }
+      answer(res, 200, { root, records } satisfies ClosurePage)
       return
     }
 
@@ -169,6 +230,7 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       port.boot(name as HeadId, field(body, "input"))
+      log.info("boot", { head: name })
       kick()
       answer(res, 201, { head: name })
       return
@@ -192,6 +254,7 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       port.deliver(name as HeadId, text)
+      log.info("send", { head: name })
       kick()
       answer(res, 202, { head: name })
       return
@@ -214,6 +277,7 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       port.close(name as HeadId)
+      log.info("close", { head: name })
       answer(res, 200, { head: name, status: "closed" })
       return
     }
@@ -223,11 +287,12 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    fault(res, 404, "route_unknown", "GET /heads · GET /trace?head= · POST /boot · POST /send · POST /close · WS /events")
+    fault(res, 404, "route_unknown", "GET /heads · GET /trace?head= · GET /closure?root= · POST /closure · POST /boot · POST /send · POST /close · WS /events")
   }
 
   const server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
+      log.fault("request_failed", { hint: String(error).slice(0, 200) })
       if (!res.headersSent) fault(res, 400, "request_failed", String(error).slice(0, 200))
       else res.end()
     })

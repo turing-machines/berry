@@ -4,7 +4,7 @@ import { buildFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
-import { useHead } from "./use-head.ts"
+import type { HeadHandle } from "./use-head.ts"
 import type { Palette } from "./theme.ts"
 
 /** One head in the center: its feed, its composer, its close act. The
@@ -13,15 +13,16 @@ import type { Palette } from "./theme.ts"
 export const HeadPane = ({
   machine,
   head,
+  handle,
   palette,
   onBack,
 }: {
   machine: MachineHandle
   head: string
+  handle: HeadHandle
   palette: Palette
   onBack?: () => void
 }) => {
-  const handle = useHead(machine, head)
   const feed = useMemo(() => (handle.page === undefined ? [] : [...buildFeed(handle.page)].reverse()), [handle.page])
   const closed = handle.page?.status === "closed"
   const debt = machine.page?.heads.find((held) => held.name === head)?.debt === true

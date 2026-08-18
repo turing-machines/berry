@@ -1,9 +1,9 @@
 import { join } from "node:path"
-import { FileTape } from "../tape/tape.ts"
+import { FileTape } from "../adapters/file-storage.ts"
 import type { HeadId } from "../tape/block.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
-import { seedHead } from "../world/seed.ts"
+import { seedFrom } from "../world/seed.ts"
 import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../model/assemble.ts"
@@ -36,11 +36,11 @@ const tape = new WatchableTape(new FileTape(dir))
 const machine = new Machine(tape, model)
 const berryPort = new Port(machine)
 
-// the machine loads from the tape; a virgin tape seeds the main head with
-// the classic standing declaration — restart never re-seeds
-if (seedHead(machine, berryPort, "main" as HeadId, "You are a helpful assistant.")) {
-  console.log("seeded: main head powered on with the standing declaration")
-}
+// the machine loads from its tape; power-on reads the seed directory —
+// the boot disk — landing its closure (an unchanged seed costs nothing)
+// and booting main from its pins on a virgin tape only
+const seed = seedFrom(machine, berryPort, "main" as HeadId, join(import.meta.dirname, "..", "seed"))
+console.log(`seed ${seed.root.slice(0, 18)}… ${seed.booted ? "— main head powered on from the boot disk" : "landed; the tape already holds main"}`)
 
 const server = serve({ machine, port: berryPort, tape, model: modelName, origins })
 server.listen(port, bind, () => {

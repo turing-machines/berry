@@ -2,10 +2,10 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
-import { MemoryTape } from "../tape/tape.ts"
+import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
-import { ScriptedModel, say, trap } from "../model/model.ts"
+import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
 import type { Block } from "../tape/block.ts"
@@ -60,6 +60,7 @@ test("the door boots, settles and serves the trace — the record is the wire vi
       page.trace.map((block) => block.body.kind),
       ["boot", "input", "output"],
     )
+    assert.deepEqual(page.state, { bindings: {}, config: {} }) // the fold's view rides the page
     const heads = (await (await fetch(`${base}/heads`)).json()) as HeadsPage
     assert.equal(heads.model, "scripted")
     assert.deepEqual(

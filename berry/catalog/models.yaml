@@ -1,18 +1,15 @@
 # The model catalog: every model the machine can seat as its compute organ.
 #
-# A provider is a wire endpoint speaking a known protocol; a model entry
-# seats one wire model behind a catalog name. Keys come from the
-# environment variable each provider names — never from this file.
+# A provider names a vendor adapter (its protocol) and the environment
+# variable holding the key — never the key itself. An OpenAI-compatible
+# self-hosted server rides the openai protocol with its own base_url.
 
 providers:
   openai:
-    protocol: openai-chat
-    base_url: https://api.openai.com/v1
+    protocol: openai
     auth_env: OPENAI_API_KEY
-    max_tokens_param: max_completion_tokens
   openrouter:
-    protocol: openai-chat
-    base_url: https://openrouter.ai/api/v1
+    protocol: openrouter
     auth_env: OPENROUTER_API_KEY
 
 models:

@@ -285,6 +285,18 @@ writes onto the tape in the same format the machine's own traps use — the reco
 reads in one vocabulary whoever the author was (authorship rides in provenance).
 A client is a reader of the tape, never a second truth.
 
+**The closure is the unit of exchange.** Nothing enters the machine except
+as a landed record, and structured data enters as a landed closure: leaves
+before roots (an edge can only point at what is written), and QUIET —
+landing activates nothing; activation stays with the input that references
+the root. A user message is a closure with one root; a boot is the closure
+of its boot block; a skill or a document tree is a closure whose root is a
+tree record — a json manifest naming child addresses, each also exposed as
+a typed block part, so the exposure law alone carries the subtree. Egress
+is the same unit read back: the reach of a root, in tape order. Landing is
+idempotent by construction: identical records collapse, so re-landing a
+tree costs exactly its changed path.
+
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a
 record of what the admitting port knew, not a proof. Authenticity, where a

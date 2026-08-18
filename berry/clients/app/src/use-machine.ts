@@ -26,6 +26,26 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   const [lastFault, setLastFault] = useState<string>()
   const subscribers = useRef(new Map<string, Set<() => void>>())
 
+  // STABLE identity: subscribe touches only the ref, so its identity never
+  // changes — effects downstream may depend on it without re-running on
+  // every render (an unstable handle once looped the whole app: setPage →
+  // render → new handle → effect resets → fetch → setPage …)
+  const subscribe = useMemo(
+    () =>
+      (head: string, wake: () => void): (() => void) => {
+        let wakes = subscribers.current.get(head)
+        if (wakes === undefined) {
+          wakes = new Set()
+          subscribers.current.set(head, wakes)
+        }
+        wakes.add(wake)
+        return () => {
+          wakes.delete(wake)
+        }
+      },
+    [],
+  )
+
   const refresh = useMemo(
     () =>
       pump(async () => {
@@ -56,22 +76,5 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     return dispose
   }, [api, refresh])
 
-  return {
-    api,
-    live,
-    page,
-    lastFault,
-    refresh,
-    subscribe: (head, wake) => {
-      let wakes = subscribers.current.get(head)
-      if (wakes === undefined) {
-        wakes = new Set()
-        subscribers.current.set(head, wakes)
-      }
-      wakes.add(wake)
-      return () => {
-        wakes.delete(wake)
-      }
-    },
-  }
+  return { api, live, page, lastFault, refresh, subscribe }
 }

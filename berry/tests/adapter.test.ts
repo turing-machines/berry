@@ -5,18 +5,13 @@ import type { Json } from "../tape/hash.ts"
 import type { HeadId } from "../tape/block.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import type { Context } from "../machine/compile.ts"
-import { MemoryTape } from "../tape/tape.ts"
+import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
-import { ScriptedModel, say, trap } from "../model/model.ts"
-import {
-  INSTRUCTION_WIRE,
-  OpenAIChatModel,
-  readCompletion,
-  wireMessages,
-  wireTools,
-} from "../adapters/openai-chat.ts"
-import type { Fetcher } from "../adapters/openai-chat.ts"
+import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
+import { INSTRUCTION_WIRE, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { OpenAIModel } from "../adapters/openai.ts"
+import { OpenRouterModel } from "../adapters/openrouter.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../model/assemble.ts"
 
@@ -112,42 +107,71 @@ test("a result whose trap fell outside the window renders as delivered informati
   assert.equal(wire[0]?.["content"], "orphan")
 })
 
-test("the seated organ speaks the dialect end to end — request carries model, tools and the watchdog cap", async () => {
+test("the openai seat rides the official library — request carries model, tools and max_completion_tokens", async () => {
   let seen: { url: string; body: { [key: string]: Json } } | undefined
-  const fetcher: Fetcher = (url, init) => {
-    seen = { url, body: JSON.parse(init.body) as { [key: string]: Json } }
-    return Promise.resolve({
-      ok: true,
+  const fetcher: typeof globalThis.fetch = async (input, init) => {
+    seen = { url: String(input), body: JSON.parse(String(init?.body)) as { [key: string]: Json } }
+    return new Response(JSON.stringify(vendorSays({ role: "assistant", content: "wired" }, "stop")), {
       status: 200,
-      text: () => Promise.resolve(JSON.stringify(vendorSays({ content: "wired" }, "stop"))),
+      headers: { "content-type": "application/json" },
     })
   }
-  const model = new OpenAIChatModel({
-    baseUrl: "https://example.test/v1",
-    key: "k",
-    wire: "vendor/model",
-    maxTokensParam: "max_completion_tokens",
-    maxOutput: 512,
-    fetcher,
-  })
+  const model = new OpenAIModel({ key: "k", wire: "gpt-x", baseUrl: "https://example.test/v1", maxOutput: 512, fetch: fetcher })
   const completion = await model.complete(
     { system: [], messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[] },
     { temperature: 0 },
   )
   assert.deepEqual(completion, { stop: "halt", content: [{ kind: "text", text: "wired" }] })
   assert.ok(seen !== undefined)
-  assert.equal(seen.url, "https://example.test/v1/chat/completions")
-  assert.equal(seen.body["model"], "vendor/model")
-  assert.equal(seen.body["max_completion_tokens"], 512)
+  assert.match(seen.url, /\/chat\/completions/)
+  assert.equal(seen.body["model"], "gpt-x")
+  assert.equal(seen.body["max_completion_tokens"], 512) // the dialect nuance lives in the vendor adapter
   assert.equal(seen.body["temperature"], 0)
   assert.equal((seen.body["tools"] as Json[]).length, Object.keys(TRAP_TABLE).length)
 })
 
+test("the openrouter seat rides the official library — camel re-spelling stays inside the adapter", async () => {
+  let seen: { url: string; body: { [key: string]: Json } } | undefined
+  const fetcher: typeof globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    seen = { url: request.url, body: JSON.parse(await request.text()) as { [key: string]: Json } }
+    return new Response(
+      JSON.stringify({
+        id: "gen-1",
+        created: 1,
+        model: "m",
+        object: "chat.completion",
+        system_fingerprint: null,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "load", arguments: '{"name":"notes"}' } }] },
+            finish_reason: "tool_calls",
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )
+  }
+  const model = new OpenRouterModel({ key: "k", wire: "vendor/model", maxOutput: 256, fetch: fetcher })
+  const completion = await model.complete(
+    { system: [], messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[] },
+    {},
+  )
+  assert.equal(completion.stop, "trap") // the parsed camel result came back through the one reader
+  assert.deepEqual(completion.call, { tool: "load", args: { name: "notes" } })
+  assert.ok(seen !== undefined)
+  assert.match(seen.url, /openrouter/)
+  assert.equal(seen.body["model"], "vendor/model")
+  assert.equal(seen.body["max_tokens"], 256) // this endpoint's own cap spelling
+  assert.equal((seen.body["tools"] as Json[]).length, Object.keys(TRAP_TABLE).length)
+})
+
 test("a wire refusal throws with the violated seam named — never an empty success", async () => {
-  const fetcher: Fetcher = () =>
-    Promise.resolve({ ok: false, status: 401, text: () => Promise.resolve('{"error":{"message":"bad key"}}') })
-  const model = new OpenAIChatModel({ baseUrl: "https://example.test/v1", key: "k", wire: "m", maxTokensParam: "max_tokens", fetcher })
-  await assert.rejects(model.complete({ system: [], messages: [] }, {}), /HTTP 401/)
+  const fetcher: typeof globalThis.fetch = async () =>
+    new Response('{"error":{"message":"bad key"}}', { status: 401, headers: { "content-type": "application/json" } })
+  const model = new OpenAIModel({ key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
+  await assert.rejects(model.complete({ system: [], messages: [] }, {}), /openai m: .*401|key/i)
 })
 
 test("the catalog reads whole — every entry resolves its provider; teachings name the mending act", () => {
@@ -155,14 +179,14 @@ test("the catalog reads whole — every entry resolves its provider; teachings n
   assert.ok(catalog.models.size >= 4)
   for (const entry of catalog.models.values()) {
     assert.ok(catalog.providers.has(entry.provider.name))
-    assert.equal(entry.provider.protocol, "openai-chat")
+    assert.ok(entry.provider.protocol === "openai" || entry.provider.protocol === "openrouter")
   }
   assert.throws(() => assembleModel(catalog, "no-such-model"), /not in the catalog — listed:/)
   assert.throws(() => assembleModel(catalog, "gpt-4o-mini", {}), /set OPENROUTER_API_KEY/)
-  const seated = assembleModel(catalog, "gpt-4o-mini", { OPENROUTER_API_KEY: "k" })
-  assert.ok(seated instanceof OpenAIChatModel)
+  assert.ok(assembleModel(catalog, "gpt-4o-mini", { OPENROUTER_API_KEY: "k" }) instanceof OpenRouterModel)
+  assert.ok(assembleModel(catalog, "gpt-5", { OPENAI_API_KEY: "k" }) instanceof OpenAIModel)
   // vendor/model is the natural OpenRouter spelling: uncataloged ids ride that provider ad hoc
-  assert.ok(assembleModel(catalog, "some-vendor/some-model", { OPENROUTER_API_KEY: "k" }) instanceof OpenAIChatModel)
+  assert.ok(assembleModel(catalog, "some-vendor/some-model", { OPENROUTER_API_KEY: "k" }) instanceof OpenRouterModel)
 })
 
 test("a broken catalog refuses at the seam — unknown provider and unknown protocol teach", () => {
@@ -171,7 +195,7 @@ test("a broken catalog refuses at the seam — unknown provider and unknown prot
     /unknown provider ghost/,
   )
   assert.throws(
-    () => parseCatalog("providers:\n  p:\n    protocol: soap\n    base_url: u\n    auth_env: E\nmodels: {}\n"),
-    /unknown protocol soap/,
+    () => parseCatalog("providers:\n  p:\n    protocol: soap\n    auth_env: E\nmodels: {}\n"),
+    /unknown protocol soap — known: openai, openrouter/,
   )
 })

@@ -29,13 +29,14 @@ export const useHead = (machine: MachineHandle, head: string | undefined): HeadH
     })
   }, [machine.api, head])
 
+  const subscribe = machine.subscribe
   useEffect(() => {
     setPage(undefined)
     setTeaching(undefined)
     if (head === undefined || wake === undefined) return
     wake()
-    return machine.subscribe(head, wake)
-  }, [machine, head, wake])
+    return subscribe(head, wake)
+  }, [subscribe, head, wake]) // stable deps only — never the whole handle
 
   const teach = (error: unknown): void => {
     setTeaching(error instanceof FaultError ? error.message : String(error))

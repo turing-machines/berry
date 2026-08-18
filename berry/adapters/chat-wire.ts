@@ -1,15 +1,15 @@
 import type { Json } from "../tape/hash.ts"
 import type { Completion, Name } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
-import type { Model, Sampling } from "../model/model.ts"
 
 /**
- * The openai-chat dialect adapter (§4): vendor spellings are absorbed here
- * and mapped into the tape's canonical stop vocabulary — the machine never
- * sees a vendor word. The trap table projects as wire tools, narrowed by
- * the head's mask (§5: config.tools names which entries project). Calls
- * pair with results by the machine's own topology: the wire call id IS the
- * trap output's tape address.
+ * The chat dialect (§4), transport-free: the one translation between the
+ * canonical vocabulary and the chat-completions wire — vendor spellings die
+ * here and the machine never sees them. The trap table projects as wire
+ * tools, narrowed by the head's mask (§5). Calls pair with results by the
+ * machine's own topology: the wire call id IS the trap output's tape
+ * address. Vendor adapters (openai, openrouter) carry this dialect over
+ * their own official libraries.
  */
 
 /** The wire projection of the machine instructions. One entry per trap
@@ -192,61 +192,4 @@ export const readCompletion = (payload: Json): Completion => {
   const reason = held["finish_reason"]
   const stop = reason === "length" ? "watchdog" : reason === "content_filter" ? "policy" : "halt"
   return { stop, content }
-}
-
-export type Fetcher = (url: string, init: Readonly<{ method: string; headers: { [key: string]: string }; body: string }>) => Promise<{
-  ok: boolean
-  status: number
-  text(): Promise<string>
-}>
-
-export type OpenAIChatSeat = Readonly<{
-  baseUrl: string
-  key: string
-  wire: string
-  maxTokensParam: "max_tokens" | "max_completion_tokens"
-  maxOutput?: number
-  temperature?: number
-  fetcher?: Fetcher
-}>
-
-/** A seated compute organ speaking the openai-chat dialect. */
-export class OpenAIChatModel implements Model {
-  private readonly seat: OpenAIChatSeat
-  private readonly fetcher: Fetcher
-
-  constructor(seat: OpenAIChatSeat) {
-    this.seat = seat
-    this.fetcher = seat.fetcher ?? (globalThis.fetch as unknown as Fetcher)
-  }
-
-  async complete(context: Context, sampling: Sampling): Promise<Completion> {
-    const body: { [key: string]: Json } = {
-      model: this.seat.wire,
-      messages: wireMessages(context) as unknown as Json,
-      stream: false,
-    }
-    const tools = wireTools(context.tools)
-    if (tools.length > 0) body["tools"] = tools as unknown as Json
-    const temperature = sampling.temperature ?? this.seat.temperature
-    if (temperature !== undefined) body["temperature"] = temperature
-    if (this.seat.maxOutput !== undefined) body[this.seat.maxTokensParam] = this.seat.maxOutput
-
-    const response = await this.fetcher(`${this.seat.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${this.seat.key}` },
-      body: JSON.stringify(body),
-    })
-    const text = await response.text()
-    if (!response.ok) {
-      throw new Error(`openai-chat ${this.seat.wire}: HTTP ${response.status} — ${text.slice(0, 300)}`)
-    }
-    let payload: Json
-    try {
-      payload = JSON.parse(text) as Json
-    } catch {
-      throw new Error(`openai-chat ${this.seat.wire}: the wire answered non-JSON — ${text.slice(0, 120)}`)
-    }
-    return readCompletion(payload)
-  }
 }

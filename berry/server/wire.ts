@@ -58,6 +58,13 @@ export type HeadsPage = Readonly<{
   heads: readonly HeadSummary[]
 }>
 
+/** The head's machine state, folded from its trace (§5): what the
+ * machine knows — bindings and config, projected as plain strings. */
+export type HeadStateView = Readonly<{
+  bindings: Readonly<{ [name: string]: string }>
+  config: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
+}>
+
 export type TracePage = Readonly<{
   head: string
   status: "open" | "closed"
@@ -66,7 +73,23 @@ export type TracePage = Readonly<{
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
   queue: readonly string[]
+  state: HeadStateView
 }>
+
+/** A record before the tape mints its identity — the landing form. */
+export type WireDraft = Readonly<{
+  head: string
+  parents: readonly string[]
+  body: WireBody
+  provenance: "model" | "machine" | "world" | "process"
+}>
+
+/** A closure bundle to land: records in landing order, leaves before
+ * roots — an edge can only point at what is already written. */
+export type LandInput = Readonly<{ records: readonly WireDraft[] }>
+
+/** A closure read back: the reach of one root, in tape order. */
+export type ClosurePage = Readonly<{ root: string; records: readonly WireBlock[] }>
 
 export type BootInput = Readonly<{ head: string; input?: string }>
 export type SendInput = Readonly<{ head: string; text: string }>

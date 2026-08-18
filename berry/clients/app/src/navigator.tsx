@@ -1,15 +1,21 @@
 import { useState } from "react"
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { FlatList, ScrollView, StyleSheet, Text, TextInput, Pressable, View } from "react-native"
+import type { HeadStateView } from "../../../server/wire.ts"
 import type { MachineHandle } from "./use-machine.ts"
 import type { Palette } from "./theme.ts"
 
-/** The navigator: every head over the tape, a boot field, and the server
- * door. A debt dot means the head owes a cycle; dim means closed. */
+const short = (address: string): string => address.replace("sha256:", "").slice(0, 10)
+
+/** The navigator: every head over the tape, and under them — the selected
+ * head's machine state, folded straight from the tape. A debt dot means
+ * the head owes a cycle; dim means closed. Heads are born by the machine,
+ * never from this panel. */
 export const Navigator = ({
   machine,
   palette,
   selected,
   onSelect,
+  state,
   serverUrl,
   onServerUrl,
   fill = false,
@@ -18,27 +24,13 @@ export const Navigator = ({
   palette: Palette
   selected: string | undefined
   onSelect: (head: string) => void
+  state: HeadStateView | undefined
   serverUrl: string
   onServerUrl: (url: string) => void
   fill?: boolean
 }) => {
-  const [bootName, setBootName] = useState("")
   const [urlDraft, setUrlDraft] = useState(serverUrl)
-  const [teaching, setTeaching] = useState<string>()
-
-  const boot = async (): Promise<void> => {
-    const name = bootName.trim()
-    if (name === "") return
-    try {
-      await machine.api.boot(name)
-      setBootName("")
-      setTeaching(undefined)
-      machine.refresh()
-      onSelect(name)
-    } catch (error) {
-      setTeaching(String(error instanceof Error ? error.message : error))
-    }
-  }
+  const summary = machine.page?.heads.find((held) => held.name === selected)
 
   return (
     <View style={[styles.pane, fill ? styles.fill : styles.docked, { backgroundColor: palette.bg, borderColor: palette.border }]}>
@@ -69,21 +61,29 @@ export const Navigator = ({
         style={styles.list}
       />
 
-      <View style={styles.bootRow}>
-        <TextInput
-          value={bootName}
-          onChangeText={setBootName}
-          placeholder="new head name"
-          placeholderTextColor={palette.dim}
-          onSubmitEditing={() => void boot()}
-          autoCapitalize="none"
-          style={[styles.input, { color: palette.text, backgroundColor: palette.panel, borderColor: palette.border }]}
-        />
-        <Pressable onPress={() => void boot()} style={[styles.boot, { backgroundColor: palette.accent }]}>
-          <Text style={{ color: palette.accentText, fontWeight: "600", fontSize: 13 }}>Boot</Text>
-        </Pressable>
-      </View>
-      {teaching === undefined ? null : <Text style={[styles.teach, { color: palette.bad }]}>{teaching}</Text>}
+      {selected !== undefined && summary !== undefined ? (
+        <View style={[styles.statePane, { borderColor: palette.border }]}>
+          <Text style={[styles.stateTitle, { color: palette.dim }]}>state · {selected}</Text>
+          <ScrollView style={styles.stateScroll}>
+            <StateRow palette={palette} name="tip" value={short(summary.tip)} />
+            <StateRow palette={palette} name="status" value={summary.status + (summary.debt ? " · owes a cycle" : "")} />
+            {summary.queued > 0 ? <StateRow palette={palette} name="queue" value={String(summary.queued)} /> : null}
+            {state?.config.system !== undefined ? <StateRow palette={palette} name="system" value={short(state.config.system)} /> : null}
+            {state?.config.model !== undefined ? <StateRow palette={palette} name="model" value={short(state.config.model)} /> : null}
+            {state?.config.after !== undefined ? <StateRow palette={palette} name="after" value={short(state.config.after)} /> : null}
+            {state?.config.tools !== undefined ? <StateRow palette={palette} name="tools" value={state.config.tools.join(" ")} /> : null}
+            {state !== undefined && Object.keys(state.bindings).length > 0 ? (
+              <>
+                <Text style={[styles.stateTitle, { color: palette.dim, marginTop: 6 }]}>bindings</Text>
+                {Object.entries(state.bindings).map(([name, pin]) => (
+                  <StateRow key={name} palette={palette} name={name} value={short(pin)} />
+                ))}
+              </>
+            ) : null}
+          </ScrollView>
+        </View>
+      ) : null}
+
       {machine.lastFault === undefined ? null : <Text style={[styles.teach, { color: palette.warn }]}>{machine.lastFault}</Text>}
 
       <TextInput
@@ -97,6 +97,15 @@ export const Navigator = ({
     </View>
   )
 }
+
+const StateRow = ({ palette, name, value }: { palette: Palette; name: string; value: string }) => (
+  <View style={styles.stateRow}>
+    <Text style={[styles.stateName, { color: palette.dim }]}>{name}</Text>
+    <Text style={[styles.stateValue, { color: palette.text }]} numberOfLines={1}>
+      {value}
+    </Text>
+  </View>
+)
 
 const styles = StyleSheet.create({
   pane: { paddingTop: 14 },
@@ -116,9 +125,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  bootRow: { flexDirection: "row", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
-  input: { flex: 1, borderWidth: 1, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13 },
-  boot: { borderRadius: 9, paddingHorizontal: 12, justifyContent: "center" },
+  statePane: { borderTopWidth: 1, paddingHorizontal: 14, paddingTop: 8, maxHeight: 240 },
+  stateScroll: { marginTop: 2 },
+  stateTitle: { fontSize: 11, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.5 },
+  stateRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
+  stateName: { fontSize: 12, width: 64 },
+  stateValue: { fontSize: 12, fontFamily: "monospace" as never, flex: 1 },
   teach: { fontSize: 11, paddingHorizontal: 12, paddingTop: 6 },
   url: { borderTopWidth: 1, marginTop: 10, paddingHorizontal: 14, paddingVertical: 10, fontSize: 11 },
 })

@@ -1,5 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
-import type { BootConfig, Content, HeadId } from "../tape/block.ts"
+import type { Block, BootConfig, Content, Draft, HeadId } from "../tape/block.ts"
 import { draftOf, reservedHead } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 
@@ -26,6 +26,14 @@ export class Port {
     const block = landed[0]
     if (block === undefined) throw new Error("port: the tape returned no address for a landed record")
     return block.id
+  }
+
+  /** Land a closure bundle: pre-composed records, leaves before roots (an
+   * edge can only point at what is written). Landing is QUIET — standing
+   * data activates nothing; activation stays with the input that will
+   * reference the root. Idempotent: identical records collapse. */
+  land(drafts: readonly Draft[]): readonly Block[] {
+    return this.machine.commit(drafts)
   }
 
   /** Deliver an input — the write is the activation (§6). */
