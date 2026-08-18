@@ -1,7 +1,7 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { readHashText } from "../tape/hash.ts"
 import type { BootConfig, Content, Draft, HeadId, Name, Provenance } from "../tape/block.ts"
-import { CONFIG_NAMES, CONFIG_PINS, contentOfBody, draftOf } from "../tape/block.ts"
+import { CONFIG_NAMES, CONFIG_PINS, contentOfBody, draftOf, reservedHead } from "../tape/block.ts"
 import type { BlockReader, HeadState } from "./fold.ts"
 
 /**
@@ -124,6 +124,12 @@ const boot: Service = ({ read, state, headOf, args }) => {
   const name = input["name"]
   if (typeof name !== "string" || name === "") {
     return failure("boot_name_invalid", { expected: "name: the new head's address" })
+  }
+  if (reservedHead(name)) {
+    return failure("head_name_reserved", {
+      head: name,
+      hint: "the machine's namespaces are reserved; standing data lives there — pick another name",
+    })
   }
   if (headOf(name as HeadId) !== undefined) {
     return failure("head_name_taken", {

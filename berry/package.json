@@ -1,0 +1,18 @@
+{
+  "name": "berry-machine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx server/main.ts",
+    "dev": "bash scripts/dev.sh",
+    "dev:fresh": "bash scripts/dev.sh --fresh",
+    "test": "tsx --test tests/conformance.test.ts tests/adapter.test.ts tests/server.test.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p clients/app --noEmit",
+    "check": "npm run typecheck && npm test",
+    "desktop": "npm --prefix clients/desktop run win",
+    "desktop:renderer": "npm --prefix clients/desktop run renderer"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.12"
+  }
+}

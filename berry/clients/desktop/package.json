@@ -1,0 +1,14 @@
+{
+  "name": "berry-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "main": "main.cjs",
+  "scripts": {
+    "renderer": "cd ../app && npx expo export -p web --output-dir ../desktop/renderer",
+    "win": "npm run renderer && electron-builder --win --dir"
+  },
+  "devDependencies": {
+    "electron": "^43.0.0",
+    "electron-builder": "^26.0.12"
+  }
+}

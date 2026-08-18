@@ -22,8 +22,16 @@ document defines the machine; the code witnesses it.
 - `catalog/` — the model catalog: providers and model entries in YAML; keys
   stay in the environment variables the catalog names
 - `world/` — ports: the world writing onto the tape
+- `server/` — the door (§8): plain JSON HTTP for reads and writes, one
+  WebSocket for notices that carry no data (a write lands, the head is
+  named, the client re-reads); `wire.ts` is the protocol's one spelling
+  with zero imports, shared with every client
+- `clients/app/` — ONE universal Expo codebase: web, iOS and Android from
+  the same sources (desktop hosts the web export); the machine is the only
+  truth — the client renders the tape and speaks through ports
 - `tests/` — conformance: the §12 witnesses plus every law pinned during
-  hardening, and the adapter witnesses (no network — a fake wire)
+  hardening, the adapter witnesses and the door witnesses (no network — a
+  fake wire)
 
 ## Conformance
 
@@ -37,6 +45,25 @@ npx tsx --test tests/conformance.test.ts tests/adapter.test.ts   # 36 witnesses
 ```sh
 npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trace
 ```
+
+## Server and client
+
+```sh
+npm run dev          # the door + the Expo web client in one terminal
+npm run dev:fresh    # same, erasing the tape first
+BERRY_WEB=off npm run dev   # the door alone (the web client is a dial)
+npm start            # just the door (http://127.0.0.1:8787)
+npm run desktop      # Windows desktop build -> lands at C:\Berry (WSL builds, Windows runs)
+npm run check        # typecheck (machine + client) and every witness
+```
+
+The client also runs per platform: `cd clients/app && npx expo start`
+(web, iOS, Android from one codebase).
+
+`BERRY_MODEL` picks the catalog model (a `vendor/model` spelling rides
+OpenRouter ad hoc); `BERRY_DIR` places the tape; `BERRY_BIND=0.0.0.0`
+opens the LAN for phones — the client's server field is editable and
+persisted.
 
 Keys come from the environment (a repo-root `.env` is read as a fallback,
 never printed). The trap loop and multi-head boot run against real models —

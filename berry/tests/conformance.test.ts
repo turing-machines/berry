@@ -8,13 +8,14 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { FileTape, MemoryTape } from "../tape/tape.ts"
 import type { Completion, Draft, HeadId } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
-import { encodeDraft } from "../tape/block.ts"
+import { encodeDraft, exposedHashes } from "../tape/block.ts"
 import { mintHash } from "../tape/hash.ts"
 import { AdvanceRace, Machine } from "../machine/machine.ts"
 import { foldHead, listHeads, readerOf } from "../machine/fold.ts"
 import { compile } from "../machine/compile.ts"
 import { ScriptedModel, say, trap } from "../model/model.ts"
 import { Port } from "../world/port.ts"
+import { seedHead } from "../world/seed.ts"
 
 /**
  * Conformance (ARCHITECTURE.md §12): the eight witnesses. Each is a
@@ -538,4 +539,161 @@ test("model-spelled addresses restore case — a bind on an UPPERCASE address st
   port.boot(main, "begin")
   await machine.settle()
   assert.equal(machine.headOf(main)?.bindings.get("doc"), pinned.id) // restored to the canonical spelling
+})
+
+test("extension is additive — a record with an unknown envelope field reads whole; the field carries no load", async () => {
+  const { tape, machine, port } = rig([say("noted")])
+  port.boot(main, "hello")
+  await machine.settle()
+  const before = machine.headOf(main)
+  assert.ok(before !== undefined)
+  const landed = tape.append(
+    canonicalBytes({
+      head: main as string,
+      parents: [],
+      body: { kind: "input", content: [{ kind: "text", text: "from the future" }] },
+      provenance: "world",
+      sig: "ed25519:something-a-future-door-might-mint",
+    }),
+  )
+  machine.dropCaches()
+  const after = machine.headOf(main)
+  assert.ok(after !== undefined)
+  assert.deepEqual(after.inputQueue, [landed]) // the record delivered; the unknown field changed nothing else
+  assert.equal(machine.read(landed)?.body.kind, "input")
+})
+
+test("standing data belongs to no trace — place queues nowhere and lands at one address twice", () => {
+  const { machine, port } = rig([])
+  const first = port.place("the standing text")
+  const second = port.place("the standing text")
+  assert.equal(first, second) // identical records collapse
+  assert.equal(machine.headOf("seed" as HeadId), undefined) // no base, no head — data only
+  port.boot(main)
+  assert.equal(machine.headOf(main)?.inputQueue.length, 0) // nothing queued anywhere
+  assert.equal(machine.read(first)?.body.kind, "input") // readable by address
+})
+
+test("the machine loads from its tape — a virgin tape seeds main once; restart re-seeds nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
+  try {
+    const tape = new FileTape(dir)
+    const machine = new Machine(tape, new ScriptedModel([say("ready")]))
+    const port = new Port(machine)
+    assert.equal(seedHead(machine, port, main, "You are a helpful assistant."), true)
+    const state = machine.headOf(main)
+    assert.ok(state !== undefined && state.config.system !== undefined)
+    // the standing declaration reaches the model through the compiler
+    const context = compile(machine.read, state)
+    assert.ok(canonicalText(context as unknown as Json).includes("You are a helpful assistant."))
+    // the boot closure carries the pin (§7) through the port's own boot
+    const boot = machine.read(state.tip)
+    assert.ok(boot !== undefined && boot.body.kind === "boot" && boot.parents.includes(state.config.system))
+    // restart: the tape is the truth — different words change nothing
+    const revived = new Machine(new FileTape(dir), new ScriptedModel([]))
+    const revivedPort = new Port(revived)
+    assert.equal(seedHead(revived, revivedPort, main, "different words entirely"), false)
+    assert.deepEqual(revived.headOf(main), state)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the machine's namespaces are reserved — no boot door can open a head over standing data", async () => {
+  const { machine, port } = rig([trap("boot", { name: "seed" }), say("refused")])
+  port.boot(main, "begin")
+  const pin = port.place("standing words")
+  await machine.settle() // the model tries to boot "seed" through the service — refused, recorded
+  assert.equal(machine.headOf("seed" as HeadId), undefined)
+  assert.throws(() => port.boot("seed" as HeadId), /reserved/)
+  assert.throws(() => port.boot("seed/notes" as HeadId), /reserved/)
+  assert.equal(machine.read(pin)?.body.kind, "input") // the data still stands, on no trace
+})
+
+test("the graph builds lawfully — acyclic, exposed, chained, paired, single-draw, closure-whole on a woven tape", async () => {
+  const specDraft: Draft = {
+    head: main,
+    parents: [],
+    body: { kind: "input", content: [{ kind: "text", text: "the spec" }] },
+    provenance: "world",
+  }
+  const specAddress = mintHash(encodeDraft(specDraft)) as string
+  const { tape, machine, port } = rig([
+    trap("bind", { name: "docs/spec", value: specAddress }),
+    trap("boot", { name: "kid", input: "go", bindings: { "docs/spec": "docs/spec" } }),
+    trap("send", { to: "kid", value: "docs/spec" }),
+    trap("close", { head: "kid" }),
+    { stop: "watchdog", content: [{ kind: "text", text: "cut" }] },
+    say("main done"),
+  ])
+  machine.commit([specDraft])
+  port.boot(main, "begin")
+  await machine.settle()
+  port.deliver(main, "more")
+  await machine.settle()
+
+  const read = readerOf(tape)
+  const order = [...tape.scan()]
+  const at = new Map(order.map((hash, index) => [hash as string, index]))
+  const blocks = order.map((hash) => read(hash)).filter((held): held is NonNullable<typeof held> => held !== undefined)
+  assert.ok(blocks.length >= 12)
+
+  const drawn = new Map<string, number>()
+  for (const [index, block] of blocks.entries()) {
+    // acyclic by construction: every edge points strictly into the past
+    for (const parent of block.parents) {
+      const position = at.get(parent as string)
+      assert.ok(position !== undefined && position < index, `#${index}: parent outside the past`)
+    }
+    // the exposure law: every typed address the body names is a parent
+    for (const exposed of exposedHashes(block.body)) {
+      assert.ok(block.parents.includes(exposed), `#${index}: exposed address missing from parents`)
+    }
+    // single draw: an output draws an input into the turn at most once machine-wide
+    if (block.body.kind === "output") {
+      for (const parent of block.parents.slice(1)) {
+        const held = read(parent)
+        if (held?.body.kind === "input" && held.head === block.head) {
+          drawn.set(parent as string, (drawn.get(parent as string) ?? 0) + 1)
+        }
+      }
+    }
+    // pairing: every trap output has exactly one result answering it
+    if (block.body.kind === "output" && block.body.completion.stop === "trap") {
+      const answers = blocks.filter((held) => held.body.kind === "result" && held.body.call === block.id)
+      assert.equal(answers.length, 1, `#${index}: trap without exactly one result`)
+    }
+  }
+  for (const [, count] of drawn) assert.equal(count, 1)
+
+  // chain discipline: every head's trace walks tip → boot through its own blocks
+  for (const head of machine.heads()) {
+    const state = machine.headOf(head)
+    if (state === undefined) continue
+    let cursor: string | undefined = state.tip as string
+    let steps = 0
+    for (;;) {
+      const block = read(cursor as never)
+      assert.ok(block !== undefined && block.head === head, `${head}: chain leaves the head`)
+      if (block.body.kind === "boot") break
+      cursor = block.parents[0] as string | undefined
+      assert.ok(cursor !== undefined, `${head}: chain broke before the boot`)
+      assert.ok(++steps < 100)
+    }
+  }
+
+  // the closure carries the whole boot: the kid's reach holds its granted pin and its base
+  const kid = machine.headOf("kid" as HeadId)
+  assert.ok(kid !== undefined)
+  const reach = new Set<string>()
+  const queue: string[] = [kid.tip as string]
+  while (queue.length > 0) {
+    const cursor = queue.pop() as string
+    if (reach.has(cursor)) continue
+    reach.add(cursor)
+    const block = read(cursor as never)
+    if (block !== undefined) for (const parent of block.parents) queue.push(parent as string)
+  }
+  assert.ok(reach.has(specAddress), "the granted pin is outside the kid's reach")
+  assert.equal(kid.status, "closed") // the foreign close paired on the kid's own trace
 })

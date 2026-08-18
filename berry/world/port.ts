@@ -1,5 +1,6 @@
-import type { Content, HeadId } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import type { Hash } from "../tape/hash.ts"
+import type { BootConfig, Content, HeadId } from "../tape/block.ts"
+import { draftOf, reservedHead } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 
 /**
@@ -15,6 +16,18 @@ export class Port {
     this.machine = machine
   }
 
+  /** Land standing data on the tape: a record on a never-booted head
+   * belongs to no trace and queues nowhere — readable by address,
+   * referenced by pins; landing twice is one block (§2.1). The address is
+   * the return. */
+  place(content: Content | string): Hash {
+    const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
+    const landed = this.machine.commit([draftOf("seed" as HeadId, { kind: "input", content: parts }, "world")])
+    const block = landed[0]
+    if (block === undefined) throw new Error("port: the tape returned no address for a landed record")
+    return block.id
+  }
+
   /** Deliver an input — the write is the activation (§6). */
   deliver(to: HeadId, content: Content | string): void {
     const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
@@ -25,12 +38,26 @@ export class Port {
   }
 
   /** Power on the first head: the root boot has no base — its fold floor is
-   * its own boot block. */
-  boot(name: HeadId, opening?: string): void {
+   * its own boot block. Power-on takes operands (§7): the world hands the
+   * whole table; the one parent rule lays its pins into the closure. */
+  boot(
+    name: HeadId,
+    opening?: string,
+    table?: Readonly<{ bindings?: Readonly<{ [name: string]: Hash }>; config?: BootConfig }>,
+  ): void {
+    if (reservedHead(name)) {
+      throw new Error(`port: ${name} is a reserved namespace — standing data lives there; pick another name`)
+    }
     if (this.machine.headOf(name) !== undefined) {
       throw new Error(`port: head ${name} exists — restart does not exist; send to it, close it, or boot a new name`)
     }
-    const drafts = [draftOf(name, { kind: "boot", bindings: {}, config: {} }, "world")]
+    const drafts = [
+      draftOf(
+        name,
+        { kind: "boot", bindings: (table?.bindings ?? {}) as Readonly<{ [name: string]: string }>, config: table?.config ?? {} },
+        "world",
+      ),
+    ]
     if (opening !== undefined && opening !== "") {
       drafts.push(draftOf(name, { kind: "input", content: [{ kind: "text", text: opening }] }, "world"))
     }

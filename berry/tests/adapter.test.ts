@@ -161,6 +161,8 @@ test("the catalog reads whole — every entry resolves its provider; teachings n
   assert.throws(() => assembleModel(catalog, "gpt-4o-mini", {}), /set OPENROUTER_API_KEY/)
   const seated = assembleModel(catalog, "gpt-4o-mini", { OPENROUTER_API_KEY: "k" })
   assert.ok(seated instanceof OpenAIChatModel)
+  // vendor/model is the natural OpenRouter spelling: uncataloged ids ride that provider ad hoc
+  assert.ok(assembleModel(catalog, "some-vendor/some-model", { OPENROUTER_API_KEY: "k" }) instanceof OpenAIChatModel)
 })
 
 test("a broken catalog refuses at the seam — unknown provider and unknown protocol teach", () => {

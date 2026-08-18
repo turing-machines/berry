@@ -1,0 +1,73 @@
+import { StyleSheet, Text, View } from "react-native"
+import type { FeedItem } from "./feed.ts"
+import type { Palette } from "./theme.ts"
+
+/** One row of the feed: a bubble, a folded tool card, or a chip. */
+export const FeedRow = ({ item, palette }: { item: FeedItem; palette: Palette }) => {
+  if (item.kind === "chip") {
+    return (
+      <View style={styles.chipRow}>
+        <Text style={[styles.chip, { color: palette.dim, borderColor: palette.border }]}>{item.label}</Text>
+      </View>
+    )
+  }
+  if (item.kind === "card") {
+    const tone = item.tone === "ok" ? palette.ok : item.tone === "bad" ? palette.bad : palette.dim
+    return (
+      <View style={[styles.card, { backgroundColor: palette.panel, borderColor: palette.border }]}>
+        <View style={styles.cardTitleRow}>
+          <View style={[styles.dot, { backgroundColor: tone }]} />
+          <Text style={[styles.cardTitle, { color: palette.text }]}>{item.title}</Text>
+          {item.tone === "pending" ? <Text style={{ color: palette.dim, fontSize: 12 }}>…</Text> : null}
+        </View>
+        {item.body === "" ? null : (
+          <Text style={[styles.cardBody, { color: palette.dim }]} numberOfLines={12}>
+            {item.body}
+          </Text>
+        )}
+      </View>
+    )
+  }
+  const user = item.side === "user"
+  return (
+    <View style={[styles.bubbleRow, user ? styles.right : styles.left]}>
+      <View
+        style={[
+          styles.bubble,
+          user
+            ? { backgroundColor: palette.accent, opacity: item.pending === true ? 0.55 : 1 }
+            : { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border },
+        ]}
+      >
+        {item.warn === undefined ? null : (
+          <Text style={{ color: palette.warn, fontSize: 11, marginBottom: 2 }}>{item.warn}</Text>
+        )}
+        <Text style={{ color: user ? palette.accentText : palette.text, fontSize: 15, lineHeight: 21 }}>
+          {item.text === "" ? "·" : item.text}
+        </Text>
+      </View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  bubbleRow: { flexDirection: "row", paddingHorizontal: 14, marginVertical: 3 },
+  left: { justifyContent: "flex-start" },
+  right: { justifyContent: "flex-end" },
+  bubble: { maxWidth: 640, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9 },
+  card: {
+    marginHorizontal: 14,
+    marginVertical: 3,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    maxWidth: 640,
+  },
+  cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  cardTitle: { fontWeight: "600", fontSize: 13 },
+  cardBody: { fontFamily: "monospace" as never, fontSize: 12, marginTop: 5, lineHeight: 17 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  chipRow: { alignItems: "center", marginVertical: 6 },
+  chip: { fontSize: 11, borderWidth: 1, borderRadius: 9, paddingHorizontal: 9, paddingVertical: 2, overflow: "hidden" },
+})

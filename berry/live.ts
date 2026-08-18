@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { MemoryTape } from "./tape/tape.ts"
 import type { HeadId } from "./tape/block.ts"
@@ -7,6 +6,7 @@ import { Port } from "./world/port.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./model/assemble.ts"
 import { textOfParts } from "./adapters/openai-chat.ts"
+import { loadDotEnv } from "./world/env.ts"
 import type { Json } from "./tape/hash.ts"
 
 /**
@@ -17,17 +17,6 @@ import type { Json } from "./tape/hash.ts"
  * Keys come from the environment; a .env beside the repo root is read as a
  * fallback and never printed.
  */
-
-const loadDotEnv = (path: string): void => {
-  if (!existsSync(path)) return
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    const at = line.indexOf("=")
-    if (at <= 0 || line.trimStart().startsWith("#")) continue
-    const key = line.slice(0, at).trim()
-    const value = line.slice(at + 1).trim()
-    if (process.env[key] === undefined && key !== "" && value !== "") process.env[key] = value
-  }
-}
 
 const [, , modelName, ...promptParts] = process.argv
 const prompt = promptParts.join(" ")

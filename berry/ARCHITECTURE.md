@@ -4,6 +4,12 @@ First Draft. Normative: implementations are written from this document. Everythi
 below is definition, not description — an organ is necessary, the organs together
 are sufficient, and everything else is expressed as a program on top of them.
 
+The machine's central property, from which the rest follows: **the complete
+machine state is derivable from one immutable, content-addressed journal.** A
+mutable memory makes an agent unreproducible after any interruption; a tape
+whose addresses are checksums makes restoration a fold, replay a theorem, and
+audit a read.
+
 ## 0. Method
 
 1. **Necessity and sufficiency.** Remove any organ and there is no machine; add
@@ -15,6 +21,11 @@ are sufficient, and everything else is expressed as a program on top of them.
    never merely forbidden.
 4. **The contract freezes.** Section 11 lists what can never change after the
    first foreign implementation. Everything else stays free.
+
+Vocabulary discipline (prose, not contract): "closure" always means *transitive*
+closure — the bigram "block closure" is forbidden; where a bare API noun is
+needed, use `reach`. "Head" on first use is always the full phrase "a head over
+the tape" or "multi-head machine".
 
 ## 1. The Five Organs
 
@@ -31,9 +42,12 @@ are sufficient, and everything else is expressed as a program on top of them.
 **2.1 Memory is minted, not overwritten.** The read port is self-verifying: an
 address is the checksum of its content — wrong bytes cannot be served. The write
 port is inverted: it takes data and returns the address. Consequences: references
-point only into the past; the graph is acyclic by construction; identical content
-collapses into one block (linking never copies, copying never forks); the closure
-of a block carries everything the block points to. The truth is the log;
+point only into the past; the graph is acyclic by construction; identical records
+collapse into one block (linking never copies, copying never forks); the closure
+of a block carries everything the block points to. Deduplication is scoped by
+identity on purpose: a record's identity includes its head and parents — a
+record is an *event*, and the same words in two places are two events. *Values*
+deduplicate in the byte plane, where identity is the payload alone. The truth is the log;
 everything else is a cache of a subset of the log.
 
 **2.2 The instruction is the whole visible segment.** Every generation step
@@ -108,12 +122,18 @@ type Completion = Readonly<{
 The graph therefore carries both control flow (`parents[0]`) and data flow, and a
 closure is a subgraph.
 
-**Pairing law.** Every call that starts gets exactly one result. Recovery after
-any interruption reads the tape forward and terminalizes unanswered calls; a
-dangling call is unrepresentable as a final state.
+**Pairing law.** Every call that starts gets exactly one result. The invariant
+lives on the *machine*, not the tape: recovery — reading the tape forward and
+terminalizing unanswered calls — is the precondition of opening a tape, so a
+running machine with a dangling call is unconstructible. A tape with one is not
+a machine state; it is bytes awaiting recovery.
 
-**Forward compatibility.** Unknown body kinds are inert: the tape reads forward-
-compatibly.
+**Forward compatibility.** Extension has two lawful axes. Unknown body *kinds*
+are inert: the tape reads them forward-compatibly. Unknown *envelope fields*
+are ignored by readers: the five fields of §3 are the required minimum, and a
+future additive field (a signature, an epoch) changes the identity of new
+records only — it never carries load an old reader must understand. What
+freezes is the framing and these extension rules, never the field count.
 
 ## 4. The Cycle and the Stop Vocabulary
 
@@ -134,7 +154,7 @@ spellings:
 |---|---|---|
 | halt | the stream itself said "no more work" — the head goes idle; only a foreign write activates it | `halt` |
 | trap | a synchronous service request from within the stream: the machine stops, the privileged layer executes by the table, resumption carries the result on the tape | `trap` |
-| watchdog | an external counter expired — the model knows nothing of it; a fault, not a halt | `watchdog` |
+| watchdog | an external counter expired — the model knows nothing of it *at the cut*; the trace tells it after, on the next compile | `watchdog` |
 | policy interrupt | a stop by policy — recorded like everything else | `policy` |
 
 Faults are precise: every fault names the violated law and the mending act at the
@@ -160,7 +180,10 @@ picks the head for a cycle, and draws the trace through the model.
 **Kinematics: heads do not seek.** Positions do not exist before writing (the
 address is the output of the write), so a head cannot travel — it stands at the
 edge of its own trace and moves only by growth. Each cycle the machine draws the
-visible trace of the chosen head through the model and grows the edge.
+visible trace of the chosen head through the model and grows the edge. The
+claim is about the write position alone: *visibility* moves freely in both
+directions — `after` is a projection choice over the past, not a seek, and
+moving it never moves the head.
 
 Three derived entities; each is read by exactly one ring:
 
@@ -197,8 +220,11 @@ is needed: a content address never repeats (the ABA problem is unrepresentable),
 and every transition that must break another cycle in flight — cancellation,
 closing — is itself a write on the trace (a cancel mark, a terminal) and
 therefore moves the edge. Delivering an input deliberately does *not* break a
-cycle in flight: the captured queue prefix is immutable, and the new input goes
-honestly to the next cycle. Switching heads is free: save/restore does not exist.
+cycle in flight: an input is not a trace block — it has no place in the chain
+along `parents[0]` — so its write cannot move the edge, and the captured queue
+prefix stays immutable while the new input goes honestly to the next cycle.
+The discriminator is structural, not a classification: a write breaks a cycle
+exactly when it extends the trace the cycle is standing on. Switching heads is free: save/restore does not exist.
 
 ## 6. Time, Activation, Debt
 
@@ -257,7 +283,17 @@ closure delivery (§6) are programs over the tape.
 The world is outside the device, connected only through ports. An input port
 writes onto the tape in the same format the machine's own traps use — the record
 reads in one vocabulary whoever the author was (authorship rides in provenance).
-A client is a reader of the tape, never a second truth. Machine state projects
+A client is a reader of the tape, never a second truth.
+
+**The port is the trust boundary.** Content addressing gives the tape integrity
+— bytes match their address — and deliberately nothing more: `provenance` is a
+record of what the admitting port knew, not a proof. Authenticity, where a
+deployment needs it, is a door concern — ports authenticate the world
+(signatures, transport identity) at admission; inside the tape it is
+unrepresentable by design, so no reader may treat provenance as authority.
+The fold is written for exactly this world: it reads any tape as untrusted —
+the first boot is the base, the trajectory is the chain, a fault re-binds
+nothing, a non-canonical spelling is not a record. Machine state projects
 into the context as mapped regions: the model reads the device's registers by
 ordinary fetch — data, never instructions.
 
@@ -270,6 +306,14 @@ taste — this document gives it a law. The second half: an advertised window is
 capacity, not fidelity — recall degrades non-uniformly as the occupied window
 grows. A bounded, curated working set — `after` plus compaction-with-snapshot at
 the boundary — is the correct design under any window size, not a workaround.
+
+The tape itself grows without bound, by design — and the refold law constrains
+*erasure*, never *locality*. Content addressing makes the tape a logical entity
+over tiers: the closure of the live heads (boot to tip) is the working set;
+everything outside it can move to cold storage and be fetched back by address,
+like any content-addressed archive. Forgetting is unrepresentable; distance is
+not. Trimming the record is not a supported operation of this machine — an
+economy that needs one is running a different machine.
 
 ## 10. Five Invariants — By Construction
 
@@ -293,7 +337,7 @@ free.
 | Frozen | Form |
 |---|---|
 | address | `sha256:<64 hex>` — self-describing; hex case irrelevant to the reader |
-| block | five fields (§3); one canonical serializer — for the log, closures, and identity alike |
+| block | the five required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · output · result · boot · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the exposure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape spellings `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
 | boot | one `boot` block carrying the whole initial table; inheritance unrepresentable |
@@ -303,11 +347,6 @@ free.
 Deliberately *not* contract: the snapshot format (a cache), region layout
 (microcode), retry ladders (policy), dialect vocabularies (adapters).
 
-**Style laws, frozen with the vocabulary:** "closure" always means *transitive*
-closure — the bigram "block closure" is forbidden; where a bare API noun is
-needed, use `reach`. "Head" on first use is always the full phrase "a head over
-the tape" or "multi-head machine" — never bare in a context that could read it as
-anything else.
 
 ## 12. Conformance
 

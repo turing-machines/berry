@@ -12,9 +12,16 @@ export const assembleModel = (
   name: string,
   env: Readonly<{ [key: string]: string | undefined }> = process.env,
 ): Model => {
-  const entry = catalog.models.get(name)
+  let entry = catalog.models.get(name)
   if (entry === undefined) {
-    throw new Error(`model ${name} is not in the catalog — listed: ${[...catalog.models.keys()].join(", ")}`)
+    // charitable read: vendor/model is the natural spelling of an OpenRouter
+    // wire id — an uncataloged one rides that provider ad hoc
+    const openrouter = catalog.providers.get("openrouter")
+    if (openrouter !== undefined && name.includes("/")) {
+      entry = { name, provider: openrouter, wire: name }
+    } else {
+      throw new Error(`model ${name} is not in the catalog — listed: ${[...catalog.models.keys()].join(", ")}`)
+    }
   }
   const key = env[entry.provider.authEnv]
   if (key === undefined || key === "") {
