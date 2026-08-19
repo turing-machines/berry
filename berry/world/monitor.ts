@@ -105,11 +105,15 @@ export const monitorSwitch = (): Handler => {
     })
     const appends: Draft[] = [saved]
 
-    // the Wheeler return by register: the block the caller stood on
+    // the Wheeler return by register: `returned` names the block the
+    // caller stood on, `caller` names the saved image — the way back
+    // lives in the ALWAYS-VISIBLE registers, never only in scrollback
+    // prose (a standing fact belongs to the register region)
     const returned = read(call)?.parents[0]
     const writes: RegisterWrite[] = [
       { name: "system", block: image.system ?? null },
       { name: "after", block: image.after ?? null },
+      { name: "caller", block: idOf(saved) },
       ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
     ]
 
@@ -125,7 +129,7 @@ export const monitorSwitch = (): Handler => {
           value: {
             switched,
             saved: idOf(saved) as string,
-            note: "this reply is the new context's first sight; `returned` names the block the caller stood on — load it to read what came before; switch { to: saved } goes back",
+            note: "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)",
           },
         },
       ],

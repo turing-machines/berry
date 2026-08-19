@@ -48,6 +48,7 @@ test("switch spawns a fresh context — the window starts at the call, the hando
   const registers = m.state().registers
   assert.equal(registers.system, wp)
   assert.ok(registers.after !== undefined)
+  assert.ok(registers.bindings.get("caller") !== undefined) // the way back stands in the registers, never only in prose
   // the worker's compiled context: fresh window — the handoff pair and the
   // queued input, NOTHING of the root's conversation
   const worker = mm.contexts[mm.contexts.length - 1]
@@ -66,7 +67,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     say("worker done"),
-    trap("switch", { to: "saved-root" }),
+    trap("switch", { to: "caller" }), // the way back by its register name — the road the live tape demanded
     say("home again"),
   ])
   const rootPin = port.place(declarationText)

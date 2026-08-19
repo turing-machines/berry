@@ -1,6 +1,6 @@
 {
   "name": "switch",
-  "description": "Switch the context — the monitor's service. With { system } it spawns a fresh context on that declaration: your window starts here, and the given input is queued as its first activation. With { to } it restores a saved process record verbatim. Either way your current process is saved as a record whose address the reply names (`saved`) — switch { to: that address } comes back — and `returned` binds to the block you left, so the other side can load it. switch { system: \"system\" } clears your window onto your own declaration — the saved record is the way back.",
+  "description": "Switch the context — the monitor's service. With { system } it spawns a fresh context on that declaration: your window starts here, and the given input is queued as its first activation. With { to } it restores a saved process record verbatim. Either way your current process is saved as a record, and the registers on the other side hold the way back: `caller` names the saved image (switch { to: \"caller\" } returns) and `returned` names the block you left (load it to read what came before). switch { system: \"system\" } clears your window onto your own declaration — `caller` is the way back.",
   "parameters": {
     "type": "object",
     "properties": {
