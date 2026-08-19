@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
@@ -11,26 +11,45 @@ import { MemoryTape } from "./memory-storage.ts"
 /** The durable medium: one log file for the tape, one file per payload for
  * the byte plane — both replayed and verified through the same laws. */
 
+/** The directory entry's durability — the half of §3 both media share:
+ * a fsync'd file whose directory entry a power loss dropped is as gone
+ * as unwritten bytes. */
+const syncDir = (dir: string): void => {
+  const fd = openSync(dir, "r")
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /**
  * The durable tape: one log file, one record per line, each line being the
  * canonical text of the record itself — the log rides THE ONE SERIALIZER
  * (§12.8). Reopen replays every line through the same verifying reader.
+ * Durability is §3's other half, the same promise the plane keeps: the
+ * line fsyncs before append returns — THE TAPE ACTIVATES only what power
+ * cannot un-write, and a referencing side that lost its line while the
+ * payload survived would reference nothing.
  */
 export class FileTape implements Tape {
   private readonly memory = new MemoryTape()
   private readonly seen = new Set<string>()
-  private readonly path: string
+  private readonly fd: number
 
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true })
-    this.path = join(dir, "tape.log")
-    if (existsSync(this.path)) {
+    const path = join(dir, "tape.log")
+    const standing = existsSync(path)
+    if (standing) {
       const encode = new TextEncoder()
-      for (const line of readFileSync(this.path, "utf8").split("\n")) {
+      for (const line of readFileSync(path, "utf8").split("\n")) {
         if (line === "") continue
         this.seen.add(this.memory.append(encode.encode(line)) as string)
       }
     }
+    this.fd = openSync(path, "a")
+    if (!standing) syncDir(dir) // a fresh log's directory entry is durable before its first record
   }
 
   append(bytes: Uint8Array): Hash {
@@ -39,7 +58,8 @@ export class FileTape implements Tape {
     const hash = this.memory.append(bytes)
     if (!this.seen.has(hash as string)) {
       this.seen.add(hash as string)
-      appendFileSync(this.path, `${line}\n`, "utf8")
+      writeSync(this.fd, `${line}\n`)
+      fsyncSync(this.fd)
     }
     return hash
   }
@@ -83,12 +103,7 @@ export class FileBytes implements Bytes {
    * directory entry becomes durable — one spelling for both intakes. */
   private claim(staging: string, path: string): void {
     renameSync(staging, path)
-    const dir = openSync(this.dir, "r")
-    try {
-      fsyncSync(dir)
-    } finally {
-      closeSync(dir)
-    }
+    syncDir(this.dir)
   }
 
   write(bytes: Uint8Array): Hash {
