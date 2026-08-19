@@ -88,6 +88,9 @@ const jsonOf = (raw: Buffer): Json => {
  * and byte-plane records stay off — the closure door reads them by root. */
 const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 
+/** The one cap over a JSON body — both record doors read it. */
+const JSON_CAP = 1_000_000
+
 export const serve = (deps: ServerDeps): Server => {
   const { machine, port, tape, bytes, model } = deps
   const extra = deps.origins ?? []
@@ -205,7 +208,7 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /closure") {
-      const raw = await readRaw(req, 1_000_000)
+      const raw = await readRaw(req, JSON_CAP)
       const author = admit(req, raw, res)
       if (author === undefined) return
       const body = jsonOf(raw)
@@ -277,7 +280,7 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /send") {
-      const raw = await readRaw(req, 1_000_000)
+      const raw = await readRaw(req, JSON_CAP)
       const author = admit(req, raw, res)
       if (author === undefined) return
       const body = jsonOf(raw)

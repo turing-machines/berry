@@ -2,10 +2,10 @@ import { existsSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { FileTape } from "./adapters/file-storage.ts"
 import { MemoryTape } from "./adapters/memory-storage.ts"
-import { treeDrafts } from "./world/tree.ts"
+import { partitionOf } from "./world/disk.ts"
 import type { Floor } from "./world/evict.ts"
 import { evict } from "./world/evict.ts"
-import { encodeDraft, manifestOf } from "./tape/block.ts"
+import { encodeDraft } from "./tape/block.ts"
 import type { Hash } from "./tape/hash.ts"
 import { readHashText } from "./tape/hash.ts"
 
@@ -56,11 +56,10 @@ const diskDir = flag("--disk")
 if (diskDir !== undefined) {
   // power-on's own act: land the partition (an unchanged disk costs
   // nothing) so its pins stand on the source before the derivation
-  const { root, drafts } = treeDrafts(diskDir)
-  for (const draft of drafts) source.append(encodeDraft(draft))
-  const rootDraft = drafts[drafts.length - 1]
-  system = rootDraft === undefined ? undefined : (manifestOf(rootDraft.body)?.["system.md"] as Hash | undefined)
-  pins.push(root)
+  const partition = partitionOf(diskDir)
+  for (const draft of partition.drafts) source.append(encodeDraft(draft))
+  system = partition.system
+  pins.push(partition.root)
 }
 for (const spelled of flags("--pin")) {
   const pin = readHashText(spelled)

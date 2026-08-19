@@ -1,5 +1,5 @@
 import type { Json } from "../tape/hash.ts"
-import { clipChars } from "../tape/hash.ts"
+import { clipChars, textOr } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
@@ -8,8 +8,6 @@ import { argsOf, failure } from "../machine/instructions.ts"
 import { logOf } from "../infra/log.ts"
 
 const log = logOf("wire")
-
-const strict = new TextDecoder("utf-8", { fatal: true })
 
 /** A declared type whose body is context material when it decodes. */
 const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.test(mediaType.split(";")[0] ?? "")
@@ -70,11 +68,9 @@ export const webFetch = (
       size: payload.length,
     }
     if (textual(mediaType) && payload.length <= seat.inlineLimit) {
-      try {
-        return { content: [{ kind: "json", value: { ...fact, text: strict.decode(payload) } }] }
-      } catch {
-        /* declared text in a non-UTF-8 charset: the plane keeps it whole */
-      }
+      // declared text in a non-UTF-8 charset: the plane keeps it whole
+      const text = textOr(payload)
+      if (text !== undefined) return { content: [{ kind: "json", value: { ...fact, text } }] }
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
     const descriptor = descriptorOf(seat.bytes, payload, mediaType, "machine")

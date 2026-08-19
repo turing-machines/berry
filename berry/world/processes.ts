@@ -1,4 +1,5 @@
 import type { Hash, Json } from "../tape/hash.ts"
+import { textOr } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -28,7 +29,6 @@ type Frame = Readonly<{
 }>
 
 const utf8 = new TextEncoder()
-const strict = new TextDecoder("utf-8", { fatal: true })
 
 /**
  * The newline framing bridge: complete lines become units, the
@@ -69,11 +69,10 @@ export class LineBridge {
 }
 
 const lineFrame = (stream: "stdout" | "stderr", bytes: Uint8Array): Frame => {
-  try {
-    return { stream, part: { kind: "text", text: strict.decode(bytes) } }
-  } catch {
-    return { stream, part: { kind: "bytes", bytes } } // total over bytes
-  }
+  const text = textOr(bytes)
+  return text === undefined
+    ? { stream, part: { kind: "bytes", bytes } } // total over bytes
+    : { stream, part: { kind: "text", text } }
 }
 
 /** Consecutive same-stream text frames rejoin over the newline the

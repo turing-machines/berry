@@ -45,15 +45,7 @@ export const FeedRow = ({
     )
   }
   const user = item.side === "user"
-  const entries =
-    item.attachments === undefined
-      ? []
-      : entriesOf(
-          item.attachments.map((held) => held.block),
-          descriptors,
-          Object.fromEntries(item.attachments.filter((held) => held.name !== undefined).map((held) => [held.block, held.name as string])),
-          blob,
-        )
+  const entries = item.attachments === undefined ? [] : entriesOf(item.attachments, descriptors, blob)
   return (
     <View style={[styles.bubbleRow, user ? styles.right : styles.left]}>
       <View style={[styles.stack, user ? styles.stackRight : styles.stackLeft, item.pending === true && styles.pending]}>

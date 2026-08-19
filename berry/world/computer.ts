@@ -1,5 +1,5 @@
 import type { Json } from "../tape/hash.ts"
-import { clipChars } from "../tape/hash.ts"
+import { clipChars, textOr } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -214,8 +214,6 @@ const concat = (chunks: readonly Uint8Array[]): Uint8Array => {
   return whole
 }
 
-const strict = new TextDecoder("utf-8", { fatal: true })
-
 /**
  * The one telling of a finished program — run's pair and a spawn that
  * died within its watch speak through here, so the two gestures cannot
@@ -237,12 +235,7 @@ export const exitFact = (
   const streamFact = (chunks: readonly Uint8Array[]): Json | undefined => {
     const whole = concat(chunks)
     if (whole.length === 0) return undefined
-    let text: string | undefined
-    try {
-      text = strict.decode(whole)
-    } catch {
-      text = undefined // not UTF-8: bytes go to the plane, never mojibake
-    }
+    const text = textOr(whole)
     if (text !== undefined && whole.length <= inlineLimit) return text
     const descriptor = descriptorOf(plane, whole, text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8", "machine")
     appends.push(descriptor)

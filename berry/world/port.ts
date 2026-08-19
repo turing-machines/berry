@@ -11,6 +11,10 @@ import { closeDrafts } from "../machine/instructions.ts"
  * the only writers (§12.4). Registers are not written here: power-on is
  * the machine's own power-on — a register write, not a record.
  */
+/** The port's charity, spelled once: bare words are one text part. */
+const partsOf = (content: Content | string): Content =>
+  typeof content === "string" ? [{ kind: "text", text: content }] : content
+
 export class Port {
   private readonly machine: Machine
 
@@ -22,8 +26,7 @@ export class Port {
    * queues nowhere — inert until fetched, readable by address, referenced
    * by pins; landing twice is one block (§2.1). The address is the return. */
   place(content: Content | string): Hash {
-    const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
-    const block = this.land([draftOf({ kind: "data", content: parts }, "world")])[0]
+    const block = this.land([draftOf({ kind: "data", content: partsOf(content) }, "world")])[0]
     if (block === undefined) throw new Error("port: the tape returned no address for a landed record")
     return block.id
   }
@@ -44,13 +47,12 @@ export class Port {
    * input, else the chain's tip — so the same words at two moments are
    * two events, never one collapsed block. */
   deliver(content: Content | string, author: "world" | "process" = "world"): void {
-    const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
     const chain = this.machine.state().chain
     if (chain.status !== "open") {
       throw new Error("port: the machine is closed — the trace stays readable but takes no input")
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
-    this.machine.commit([draftOf({ kind: "input", content: parts }, author, ...(moment === undefined ? [] : [moment]))])
+    this.machine.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])
   }
 
   /** Close from the world (§8): the same atomic trap/result pair the

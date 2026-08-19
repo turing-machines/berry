@@ -186,7 +186,7 @@ export class Machine {
       }
     }
     this.pairTrap(output, content, appends, { tip: output.id })
-    for (const write of writes) writeRegister(this.registers, write.name, write.block, write.tools)
+    this.writeRegisters(writes)
   }
 
   /** The loop (§6): policy. The debt is a DERIVATION — each look refolds

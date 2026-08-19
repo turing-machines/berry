@@ -16,8 +16,7 @@ import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { INSTRUCTION_WIRE, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
-import { OpenAIModel } from "../adapters/openai.ts"
-import { OpenRouterModel } from "../adapters/openrouter.ts"
+import { ChatModel } from "../adapters/chat-model.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
 import { serperSearch } from "../adapters/serper.ts"
 import { webFetch } from "../adapters/web-fetch.ts"
@@ -65,7 +64,7 @@ test("a provider's quirk dies in its own adapter — openrouter strips leaked re
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     )
-  const model = new OpenRouterModel({ key: "k", wire: "minimax/minimax-m3", fetch: fetcher })
+  const model = new ChatModel({ protocol: "openrouter", key: "k", wire: "minimax/minimax-m3", fetch: fetcher })
   const ask = () => model.complete({ system: [], messages: [] })
   assert.deepEqual((await ask()).content, [{ kind: "text", text: "Done — the register moved." }])
   assert.deepEqual((await ask()).content, [{ kind: "text", text: "The answer is 42." }])
@@ -155,7 +154,7 @@ test("the openai seat rides the official library — request carries model, tool
       headers: { "content-type": "application/json" },
     })
   }
-  const model = new OpenAIModel({ key: "k", wire: "gpt-x", baseUrl: "https://example.test/v1", maxOutput: 512, temperature: 0, fetch: fetcher })
+  const model = new ChatModel({ protocol: "openai", key: "k", wire: "gpt-x", baseUrl: "https://example.test/v1", maxOutput: 512, temperature: 0, fetch: fetcher })
   const completion = await model.complete({
     system: [],
     messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[],
@@ -192,7 +191,7 @@ test("the openrouter seat speaks the REST wire — the endpoint's own spellings,
       { status: 200, headers: { "content-type": "application/json" } },
     )
   }
-  const model = new OpenRouterModel({ key: "k", wire: "vendor/model", maxOutput: 256, fetch: fetcher })
+  const model = new ChatModel({ protocol: "openrouter", key: "k", wire: "vendor/model", maxOutput: 256, fetch: fetcher })
   const completion = await model.complete({
     system: [],
     messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[],
@@ -209,7 +208,7 @@ test("the openrouter seat speaks the REST wire — the endpoint's own spellings,
 test("a wire refusal throws with the violated seam named — never an empty success", async () => {
   const fetcher: typeof globalThis.fetch = async () =>
     new Response('{"error":{"message":"bad key"}}', { status: 401, headers: { "content-type": "application/json" } })
-  const model = new OpenAIModel({ key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
+  const model = new ChatModel({ protocol: "openai", key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
   await assert.rejects(model.complete({ system: [], messages: [] }), /openai m: .*401|key/i)
 })
 
@@ -222,8 +221,9 @@ test("the catalog reads whole — every entry resolves its provider; teachings n
   }
   assert.throws(() => assembleModel(catalog, "no-such-model"), /not in the catalog — listed:/)
   assert.throws(() => assembleModel(catalog, "gpt-4o-mini", {}), /set OPENROUTER_API_KEY/)
-  assert.ok(assembleModel(catalog, "gpt-4o-mini", { OPENROUTER_API_KEY: "k" }) instanceof OpenRouterModel)
-  assert.ok(assembleModel(catalog, "gpt-5", { OPENAI_API_KEY: "k" }) instanceof OpenAIModel)
+  // the protocol picks the dialect row: the seat wears the catalog's word
+  assert.equal((assembleModel(catalog, "gpt-4o-mini", { OPENROUTER_API_KEY: "k" }) as ChatModel).protocol, "openrouter")
+  assert.equal((assembleModel(catalog, "gpt-5", { OPENAI_API_KEY: "k" }) as ChatModel).protocol, "openai")
   // the catalog is the ONE source of seats: a vendor/model spelling does
   // NOT ride ad hoc — that road once seated a live machine blind, and the
   // silently degraded seat read as a vision bug
@@ -272,7 +272,8 @@ test("vision at the seam — a sighted seat unfolds the image descriptor; text a
       { role: "user", content: [{ kind: "block", block: tombstone as string }] },
     ] as unknown as Json[],
   }
-  const sighted = new OpenAIModel({
+  const sighted = new ChatModel({
+    protocol: "openai",
     key: "k",
     wire: "m",
     baseUrl: "https://example.test/v1",
@@ -287,7 +288,7 @@ test("vision at the seam — a sighted seat unfolds the image descriptor; text a
     { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(payload).toString("base64")}` } },
   ])
   assert.equal(seen[2]?.["content"], tombstone as string) // a dead key spells its address: the skeleton outlives the flesh
-  const blind = new OpenAIModel({ key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
+  const blind = new ChatModel({ protocol: "openai", key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
   await blind.complete(context)
   const unseen = bodies[1]?.["messages"] as { [key: string]: Json }[]
   assert.equal(unseen[1]?.["content"], `look\n${descriptor}`) // no sight granted: the address spells as it always did
@@ -314,7 +315,8 @@ test("modality is granted per seat — a video-reading seat unfolds video_url, a
     system: [],
     messages: [{ role: "user", content: [{ kind: "text", text: "watch" }, { kind: "block", block: held.id as string }] }] as unknown as Json[],
   }
-  const watcher = new OpenAIModel({
+  const watcher = new ChatModel({
+    protocol: "openai",
     key: "k",
     wire: "m",
     baseUrl: "https://example.test/v1",
@@ -327,7 +329,8 @@ test("modality is granted per seat — a video-reading seat unfolds video_url, a
     { type: "text", text: "watch" },
     { type: "video_url", video_url: { url: `data:video/mp4;base64,${Buffer.from(clip).toString("base64")}` } },
   ])
-  const imageOnly = new OpenAIModel({
+  const imageOnly = new ChatModel({
+    protocol: "openai",
     key: "k",
     wire: "m",
     baseUrl: "https://example.test/v1",

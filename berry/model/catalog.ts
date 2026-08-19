@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
+import { isJsonRecord } from "../tape/hash.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -40,9 +41,6 @@ export type Catalog = Readonly<{
   models: ReadonlyMap<string, ModelEntry>
 }>
 
-const isObject = (value: unknown): value is { [key: string]: unknown } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
 const refuse = (path: string, teaching: string): never => {
   throw new Error(`catalog ${path}: ${teaching}`)
 }
@@ -63,14 +61,14 @@ const modalitiesOr = (path: string, value: unknown): readonly string[] | undefin
 
 export const parseCatalog = (text: string): Catalog => {
   const root: unknown = parse(text)
-  if (!isObject(root)) refuse("", "the catalog is a mapping with providers: and models:")
+  if (!isJsonRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
   const doc = root as { [key: string]: unknown }
 
   const providers = new Map<string, Provider>()
   const rawProviders = doc["providers"]
-  if (!isObject(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
+  if (!isJsonRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
   for (const [name, raw] of Object.entries(rawProviders as { [key: string]: unknown })) {
-    if (!isObject(raw)) refuse(`providers.${name}`, "a mapping")
+    if (!isJsonRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
     if (protocol !== "openai" && protocol !== "openrouter") {
@@ -94,9 +92,9 @@ export const parseCatalog = (text: string): Catalog => {
 
   const models = new Map<string, ModelEntry>()
   const rawModels = doc["models"]
-  if (!isObject(rawModels)) refuse("models", "a mapping of catalog name to model entry")
+  if (!isJsonRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
   for (const [name, raw] of Object.entries(rawModels as { [key: string]: unknown })) {
-    if (!isObject(raw)) refuse(`models.${name}`, "a mapping")
+    if (!isJsonRecord(raw)) refuse(`models.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const providerName = held["provider"]
     if (typeof providerName !== "string") refuse(`models.${name}.provider`, "the name of a listed provider")

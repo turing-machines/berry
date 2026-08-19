@@ -1,15 +1,16 @@
 import type { Model } from "../model/model.ts"
 import type { Catalog } from "../model/catalog.ts"
 import type { ToolWire, Vision } from "./chat-wire.ts"
-import { OpenAIModel } from "./openai.ts"
-import { OpenRouterModel } from "./openrouter.ts"
+import { MEDIA_MODALITIES } from "./chat-wire.ts"
+import { ChatModel } from "./chat-model.ts"
 
 /**
  * The model abstraction layer: a catalog name becomes a seated compute
- * organ. The entry's protocol picks the adapter; the provider carries the
- * wire; the key comes from the environment variable the provider names.
- * The plane reader seats only where the entry reads images — a blind
- * seat gets no vision and every descriptor stays a spelled address.
+ * organ. The entry's protocol picks the dialect row; the provider carries
+ * the wire; the key comes from the environment variable the provider
+ * names. The plane reader seats only where the entry reads a media
+ * modality — a blind seat gets no vision and every descriptor stays a
+ * spelled address.
  */
 export const assembleModel = (
   catalog: Catalog,
@@ -31,22 +32,18 @@ export const assembleModel = (
   if (key === undefined || key === "") {
     throw new Error(`model ${name}: set ${entry.provider.authEnv} — the ${entry.provider.name} provider reads its key there`)
   }
-  // the plane reader seats only where the catalog grants a media
-  // modality, and the seat's own reads ride along — the unfold is per
-  // modality (image, video), declared, never guessed
-  const sighted = entry.reads.some((held) => held === "image" || held === "video")
-  const held = {
+  // the plane reader seats only where the catalog grants a modality the
+  // dialect's media table carries — the unfold is per modality (image,
+  // video), declared, never guessed
+  const sighted = entry.reads.some((held) => MEDIA_MODALITIES.includes(held))
+  return new ChatModel({
+    protocol: entry.provider.protocol,
     key,
     wire: entry.wire,
+    ...(entry.provider.baseUrl === undefined ? {} : { baseUrl: entry.provider.baseUrl }),
     ...(tools.length === 0 ? {} : { tools }),
     ...(vision === undefined || !sighted ? {} : { vision: { ...vision, reads: entry.reads } }),
     ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
     ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
-  }
-  switch (entry.provider.protocol) {
-    case "openai":
-      return new OpenAIModel({ ...held, ...(entry.provider.baseUrl === undefined ? {} : { baseUrl: entry.provider.baseUrl }) })
-    case "openrouter":
-      return new OpenRouterModel(held)
-  }
+  })
 }

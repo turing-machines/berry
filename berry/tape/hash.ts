@@ -19,8 +19,9 @@ export type Hash = string & { readonly __mint: "tape" }
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
 /** The json-record test, spelled once: a record value is an object — never
- * null, never an array. Every charitable reader narrows through here. */
-export const isJsonRecord = (value: Json | undefined): value is { readonly [key: string]: Json } =>
+ * null, never an array. Every charitable reader narrows through here,
+ * whatever the wire handed it — hence the unknown. */
+export const isJsonRecord = (value: unknown): value is { readonly [key: string]: Json } =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const STRICT = /^sha256:[0-9a-f]{64}$/
@@ -73,6 +74,17 @@ export const canonicalText = (value: Json): string => canonical(value)
 export const canonicalBytes = (value: Json): Uint8Array => utf8.encode(canonical(value))
 
 export const textOfBytes = (bytes: Uint8Array): string => utf8back.decode(bytes)
+
+/** The charitable twin of textOfBytes — world bytes speak as text only
+ * when they ARE UTF-8; anything else stays bytes for the plane, never
+ * mojibake. Every sink that decides text-or-payload decides through here. */
+export const textOr = (bytes: Uint8Array): string | undefined => {
+  try {
+    return utf8back.decode(bytes)
+  } catch {
+    return undefined
+  }
+}
 
 /** The clip over bytes cuts by CHARACTERS, never bytes: `stream: true`
  * holds back a multibyte character the byte clip tore — a live fault clip

@@ -64,27 +64,26 @@ const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
 }
 
 /** The trace's descriptors into display entries: the descriptor gives
- * the kind and size, the input's json part gives the name the bytes
- * wore in the sender's world. */
+ * the kind and size, the ref carries the name the bytes wore in the
+ * sender's world (the feed already paired them). */
 export const entriesOf = (
-  blocks: readonly string[],
+  refs: readonly Readonly<{ block: string; name?: string }>[],
   descriptors: ReadonlyMap<string, WireBlock>,
-  names: Readonly<{ [address: string]: string }>,
   blobUrl: (descriptor: string) => string,
 ): readonly AttachmentEntry[] =>
-  blocks.map((address) => {
-    const held = descriptors.get(address)
+  refs.map((ref) => {
+    const held = descriptors.get(ref.block)
     const mediaType = held !== undefined && held.body.kind === "bytes" ? held.body.mediaType : "application/octet-stream"
     const size = held !== undefined && held.body.kind === "bytes" ? held.body.size : undefined
     const kind = kindOf(mediaType)
     return {
-      key: address,
-      block: address,
+      key: ref.block,
+      block: ref.block,
       kind,
       mediaType,
       ...(size === undefined ? {} : { size }),
-      name: names[address] ?? `${kind} · ${mediaType.split(";")[0]}`,
-      uri: blobUrl(address),
+      name: ref.name ?? `${kind} · ${mediaType.split(";")[0]}`,
+      uri: blobUrl(ref.block),
     }
   })
 

@@ -25,12 +25,16 @@ export const partText = (content: WireContent): string => {
   return out.join("\n")
 }
 
+/** The json-record test at the glass, spelled once — the wire wall keeps
+ * the tape's own spelling out of the bundle. */
+const recordOf = (value: unknown): Readonly<{ [key: string]: unknown }> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as { readonly [key: string]: unknown }) : undefined
+
 const faultOf = (content: WireContent): string | undefined => {
   for (const part of content) {
-    if (part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value)) {
-      const code = (part.value as { readonly [key: string]: unknown })["fault"]
-      if (typeof code === "string") return code
-    }
+    if (part.kind !== "json") continue
+    const code = recordOf(part.value)?.["fault"]
+    if (typeof code === "string") return code
   }
   return undefined
 }
@@ -51,12 +55,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       for (const part of body.content) {
         if (part.kind === "text") words.push(part.text)
         else if (part.kind === "json") {
-          const value = part.value
-          const carried =
-            typeof value === "object" && value !== null && !Array.isArray(value)
-              ? (value as { readonly [key: string]: unknown })["attachments"]
-              : undefined
-          if (typeof carried === "object" && carried !== null && !Array.isArray(carried)) {
+          const carried = recordOf(recordOf(part.value)?.["attachments"])
+          if (carried !== undefined) {
             names = { ...names, ...(carried as { readonly [address: string]: string }) }
           } else {
             words.push(JSON.stringify(part.value, null, 1))

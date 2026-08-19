@@ -92,6 +92,10 @@ const MEDIA_PARTS: readonly Readonly<{ prefix: string; modality: string; type: s
   { prefix: "video/", modality: "video", type: "video_url", key: "video_url" },
 ]
 
+/** The modalities the table grants — the composition gates a seat's sight
+ * by THIS list, never by a hand-enumerated twin. */
+export const MEDIA_MODALITIES: readonly string[] = MEDIA_PARTS.map((held) => held.modality)
+
 /** A user message's wire content. Without vision — or without any image
  * standing — the plain string it always was: the wire (and its cache
  * prefix) never moves for text. With vision, an image descriptor's block
@@ -113,16 +117,16 @@ const userContent = (content: Json, vision: Vision | undefined): Json => {
   for (const part of content) {
     if (isJsonRecord(part) && part["kind"] === "block" && typeof part["block"] === "string") {
       const held = vision.read(part["block"] as never)
-      const row =
-        held !== undefined && held.body.kind === "bytes"
-          ? MEDIA_PARTS.find((media) => held.body.kind === "bytes" && held.body.mediaType.startsWith(media.prefix) && vision.reads.includes(media.modality))
-          : undefined
-      if (row !== undefined && held !== undefined && held.body.kind === "bytes" && vision.bytes.has(held.body.blob)) {
-        flush()
-        const url = `data:${held.body.mediaType};base64,${Buffer.from(vision.bytes.read(held.body.blob)).toString("base64")}`
-        out.push({ type: row.type, [row.key]: { url } })
-        saw = true
-        continue
+      if (held !== undefined && held.body.kind === "bytes") {
+        const body = held.body
+        const row = MEDIA_PARTS.find((media) => body.mediaType.startsWith(media.prefix) && vision.reads.includes(media.modality))
+        if (row !== undefined && vision.bytes.has(body.blob)) {
+          flush()
+          const url = `data:${body.mediaType};base64,${Buffer.from(vision.bytes.read(body.blob)).toString("base64")}`
+          out.push({ type: row.type, [row.key]: { url } })
+          saw = true
+          continue
+        }
       }
     }
     const word = spellPart(part)

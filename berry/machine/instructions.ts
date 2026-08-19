@@ -47,6 +47,10 @@ export const failure = (fault: string, detail: { readonly [key: string]: Json })
   content: [{ kind: "json", value: { fault, ...detail } }],
 })
 
+/** The close pair's one content — the model's own gesture and the world's
+ * composer speak the same words. */
+const CLOSED: Content = [{ kind: "json", value: { closed: true } }]
+
 /** The one composer of a close (§3, §4, §8): the trace-ending trap and its
  * pair land as one atomic act, whoever asked — a closed machine with an
  * unanswered call is unrepresentable. The output's address is minted from
@@ -58,7 +62,7 @@ export const closeDrafts = (tip: Hash | undefined, provenance: Provenance): read
     provenance,
     ...(tip === undefined ? [] : [tip]),
   )
-  return [output, pairOf(idOf(output), [{ kind: "json", value: { closed: true } }])]
+  return [output, pairOf(idOf(output), CLOSED)]
 }
 
 /** The charitable read of a call's args, spelled once: a json record
@@ -196,6 +200,6 @@ const load: Handler = ({ read, registers, args }) => {
 
 /** close: end the trace with a terminal, forever. The answered close-trap
  * IS the terminal — the fold reads it; the tape stays readable. */
-const close: Handler = () => ({ content: [{ kind: "json", value: { closed: true } }] })
+const close: Handler = () => ({ content: CLOSED })
 
 export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, load, close }
