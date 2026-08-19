@@ -7,7 +7,7 @@ import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
 import { readToolWires } from "../world/tools.ts"
-import { monitorSwitch } from "../world/monitor.ts"
+import { monitorSend, monitorSwitch } from "../world/monitor.ts"
 import { serperSearch } from "../adapters/serper.ts"
 import type { Handler } from "../machine/instructions.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
@@ -27,6 +27,7 @@ const log = logOf("berry")
  *   BERRY_PORT    HTTP port                 (default: 8787)
  *   BERRY_BIND    bind address              (default: 127.0.0.1; 0.0.0.0 opens the LAN)
  *   BERRY_ORIGINS comma-separated extra allowed Origin values
+ *   BERRY_BUDGET  cycles per slice before the supervisor cuts (default: 64)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
@@ -36,6 +37,7 @@ const modelName = process.env["BERRY_MODEL"] ?? "gpt-4o-mini"
 const port = Number(process.env["BERRY_PORT"] ?? 8787)
 const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
+const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
 
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
 
@@ -48,9 +50,10 @@ const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: stri
     const key = env["SERPER_API_KEY"]
     return key === undefined || key === "" ? undefined : serperSearch({ key })
   },
-  // the monitor's service (§13): an extracode — no key, no world; a program
+  // the monitor's services (§13): extracodes — no key, no world; programs
   // over what the machine already hands a handler
   switch: () => monitorSwitch(),
+  send: () => monitorSend(),
 }
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 const toolWires = []
@@ -67,7 +70,7 @@ for (const wire of readToolWires(join(diskDir, "tools"))) {
 
 const model = assembleModel(catalog, modelName, process.env, toolWires)
 const tape = new WatchableTape(new FileTape(dir))
-const machine = new Machine(tape, model, table)
+const machine = new Machine(tape, model, table, budget)
 const berryPort = new Port(machine)
 
 // power-on mounts the disk — the exchange is a closure (an unchanged

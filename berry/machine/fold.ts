@@ -98,6 +98,27 @@ export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain =>
   }
 }
 
+/** The slice's burn (§13 budgets): model cycles since the turn's last
+ * boundary — a halt output, or the supervisor's own cut (a machine-
+ * provenance watchdog) — walking the chain back from the tip. Derived,
+ * never counted: the supervisor's clock is the tape. */
+export const burnOf = (read: BlockReader, chain: Chain): number => {
+  let cycles = 0
+  let cursor = chain.tip
+  while (cursor !== undefined) {
+    const block = read(cursor)
+    if (block === undefined) break
+    if (block.body.kind === "output") {
+      const stop = block.body.completion.stop
+      if (stop === "halt") break
+      if (stop === "watchdog" && block.provenance === "machine") break
+      cycles += 1
+    }
+    cursor = block.parents[0]
+  }
+  return cycles
+}
+
 /** The reach (§2.1): the transitive closure of one root — every record
  * its subgraph holds. The unit of exchange reads and lands by this set. */
 export const reach = (read: BlockReader, root: Hash): ReadonlySet<Hash> => {

@@ -11,6 +11,8 @@ off the tape. Your routines stand at `disk/routines` — when a request
 matches one, load it (for example `load disk/routines/research.md`) and
 follow it: the open subroutine, run in your own context. For work that
 should not fill your window, `switch` to a fresh context with a routine
-as its system; its reply names the saved record to switch back to.
+as its system; its reply names the saved record to switch back to. To
+leave a note for a suspended context, `send` to its name or address —
+one-way: the note delivers when that context next runs, nothing runs now.
 When asked about your own machine — registers, instructions, its laws —
 `load disk/machine.md` first and answer from it.

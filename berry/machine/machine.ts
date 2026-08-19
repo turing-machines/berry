@@ -3,10 +3,10 @@ import type { Tape } from "../tape/tape.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { decodeBlock, draftOf, encodeDraft, pairOf } from "../tape/block.ts"
 import type { BlockReader, Chain, State } from "./fold.ts"
-import { foldChain, readerOf, unansweredTrap } from "./fold.ts"
+import { burnOf, foldChain, readerOf, unansweredTrap } from "./fold.ts"
 import { compile } from "./compile.ts"
 import type { Handler, RegisterWrite } from "./instructions.ts"
-import { TRAP_TABLE } from "./instructions.ts"
+import { failure, TRAP_TABLE } from "./instructions.ts"
 import type { Registers } from "./registers.ts"
 import { writeRegister } from "./registers.ts"
 import type { Model } from "../model/model.ts"
@@ -39,10 +39,16 @@ export class Machine {
   private cached: Chain | undefined
   private running = false
 
-  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE) {
+  /** The supervisor's slice (§13, 1964): the most cycles one turn may
+   * burn before the loop cuts it. Seated by the composition — the
+   * monitor's policy as a number; the loop enforces. */
+  private readonly budget: number
+
+  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE, budget = 64) {
     this.tape = tape
     this.model = model
     this.table = table
+    this.budget = Number.isFinite(budget) ? Math.max(1, Math.floor(budget)) : 64
     this.read = readerOf(tape)
     this.registers = { bindings: new Map() }
     this.recover()
@@ -186,7 +192,8 @@ export class Machine {
   /** The loop (§6): policy. The debt is a DERIVATION — each look refolds
    * whether the machine owes a cycle; no worklist exists, so power-on
    * resumption is simply a fact the first look reads. The step never
-   * chooses; the chooser never steps. */
+   * chooses; the chooser never steps. The supervisor rides here too
+   * (§13, 1964): the chooser is the one who can refuse a slice. */
   async settle(): Promise<void> {
     if (this.running) return
     this.running = true
@@ -194,7 +201,39 @@ export class Machine {
       for (;;) {
         const state = this.state()
         if (!this.owes(state)) return
-        await this.step(state)
+        try {
+          const burned = burnOf(this.read, state.chain)
+          if (burned >= this.budget) {
+            // the supervisor's cut (§4 watchdog: an external counter
+            // expired): the machine's own output ends the slice — it
+            // consumes nothing, so the world's words stay queued, and it
+            // stands as the next slice's boundary, so standing work buys
+            // a fresh slice while a pure trap loop goes honestly idle.
+            // The model knows nothing at the cut; the trace tells it on
+            // its next compile.
+            const cut = draftOf(
+              {
+                kind: "output",
+                completion: {
+                  stop: "watchdog",
+                  content: failure("budget_exhausted", {
+                    cycles: burned,
+                    hint: "the turn burned its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands or switch back to your caller",
+                  }).content,
+                },
+              },
+              "machine",
+              ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
+            )
+            this.commit([cut], { tip: state.chain.tip })
+            continue
+          }
+          await this.step(state)
+        } catch (error) {
+          // §5 advancement law: the arbiter chose another writer — the
+          // loser re-reads the tape, and this look is the re-read
+          if (!(error instanceof AdvanceRace)) throw error
+        }
       }
     } finally {
       this.running = false

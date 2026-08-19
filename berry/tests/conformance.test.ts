@@ -442,6 +442,50 @@ test("erasure behind the visibility floor is invisible — the reader is total u
   assert.ok(reach(reborn.read, after.chain.tip as Hash).size > 0) // reach terminates over the holes
 })
 
+test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is the machine's own watchdog, the machine goes honestly idle", async () => {
+  const tape = new MemoryTape()
+  const model = new ScriptedModel([
+    trap("load", { name: "nothing" }),
+    trap("load", { name: "nothing" }),
+    trap("load", { name: "nothing" }),
+    trap("load", { name: "nothing" }),
+    trap("load", { name: "nothing" }),
+  ])
+  const machine = new Machine(tape, model, TRAP_TABLE, 2)
+  const port = new Port(machine)
+  port.deliver("run forever")
+  await machine.settle()
+  // exactly two model calls burned, then the cut — the reel's tail never ran
+  assert.equal(model.contexts.length, 2)
+  const tip = machine.read(machine.state().chain.tip as Hash)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "watchdog")
+  assert.equal(tip.provenance, "machine") // the supervisor's cut, never the model's words
+  assert.match(canonicalText(tip.body.kind === "output" ? (tip.body.completion.content as unknown as Json) : null), /budget_exhausted/)
+  assert.equal(machine.owes(machine.state()), false) // the debt is cut: honestly idle
+  // the cut is the next slice's boundary: the world's write buys a fresh slice
+  port.deliver("carry on")
+  await machine.settle()
+  assert.equal(model.contexts.length, 4) // two more cycles, then cut again — never the reel's fifth
+  assert.equal(machine.owes(machine.state()), false)
+  // the trace tells the model on its next compile: the first cut is in its window
+  assert.match(canonicalText(model.contexts[2] as unknown as Json), /budget_exhausted/)
+})
+
+test("the budget shadows no lawful work — a settling turn never meets the supervisor", async () => {
+  const tape = new MemoryTape()
+  const model = new ScriptedModel([trap("load", { name: "x" }), say("done")])
+  const machine = new Machine(tape, model, TRAP_TABLE, 2)
+  const port = new Port(machine)
+  port.deliver("go")
+  await machine.settle()
+  const tip = machine.read(machine.state().chain.tip as Hash)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    if (block?.body.kind === "output") assert.notEqual(block.body.completion.stop, "watchdog")
+  }
+})
+
 test("the reach carries a closure whole and the advance gate races cleanly", async () => {
   const { tape, machine, port } = rig([say("one")])
   port.deliver("go")

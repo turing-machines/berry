@@ -38,4 +38,7 @@ do not survive power-off — the disk and the tape do.
 
 - Faults teach: `callable` lists what you may call here; `register_unset`
   means bind the register first.
+- The supervisor cuts a turn that burns its whole slice without a halt:
+  a watchdog output ends it and the machine idles until the world writes.
+  Next slice, conclude with what stands or switch back to your caller.
 - Never present recollection as a search or load you did not run.

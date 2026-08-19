@@ -400,7 +400,7 @@ budget, never by the machine's own hand.
 **The first service stands: `switch`** — an extracode seated by the
 composition, zero atoms added. A process is a register image, the pair
 (system, after); the image lives as a standing data record (`{ process:
-{ system, after } }` — a convention like the tree manifest), so the
+{ system, after, mail? } }` — a convention like the tree manifest), so the
 monitor's state derives from the tape and survives power-off. Switch saves
 the caller's image, writes the target's — a fresh context starts its
 window at the very call ({system}), a saved one restores verbatim ({to}) —
@@ -411,7 +411,34 @@ address). The mask never crosses a switch (restoring a wider saved mask
 would widen it — attenuation stays monotone), and the bindings deliberately
 stay outside the image: they are the shared return-register plane. A
 process whose mask lacks `switch` cannot switch — sandboxing falls out of
-attenuation for free. History's order is the roadmap's order:
-the bare machine is 1936–1951; the resident monitor (1955) and time-sharing
-(1961–64) arrive as one organ over it — reading the same tape, switching the
-same one register file, adding zero record kinds to the medium.
+attenuation for free.
+
+**The second service stands: `send`** — time-sharing's post (1961), one-way
+mail into a suspended image. The note joins the target's mail and a
+SUCCESSOR image lands: an address is a function of content, so mailing a
+process mints a new process value, and a *name* used as the target follows
+the successor by re-bind (a raw address pins; the recorded pair spells the
+successor for the sender to file). Delivery is the switch-in's act: the
+mail drafts as inputs the moment the process next takes the machine, and
+the drained mail never re-saves — a fresh image writes from the registers,
+which carry none. Send activates nothing: the ack is the recorded pair —
+enqueued, never answered — and the machine stays honestly idle until a
+write it owes arrives.
+
+**The supervisor's budget stands (1964)** — the roadmap's STIMER, enforced
+by the chooser: a turn may burn at most a seated number of cycles before
+the loop refuses the next slice. The burn is a derivation, never a
+counter — model cycles since the turn's last boundary (a halt, or a
+previous cut), read off the chain: the supervisor's clock is the tape.
+The cut is the machine's own watchdog output (§4: an external counter
+expired; provenance tells it from a vendor's cut) and it consumes
+nothing — the world's words stay queued — while standing as the next
+slice's boundary, so standing work buys a fresh slice and a pure trap
+loop goes honestly idle with the cut on the trace. The eternal callee is
+thereby bounded: infinite is now distinguishable from waiting — it reads
+as a recorded cut and an idle machine, and the mending act (conclude, or
+switch back to the caller) rides the teaching. History's order is the
+roadmap's order: the bare machine is 1936–1951; the resident monitor (1955)
+and time-sharing (1961–64) arrive as one organ over it — reading the same
+tape, switching the same one register file, adding zero record kinds to
+the medium.

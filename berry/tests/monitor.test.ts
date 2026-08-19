@@ -3,21 +3,31 @@ import assert from "node:assert/strict"
 import { canonicalText } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
-import { idOf } from "../tape/block.ts"
+import { draftOf, idOf } from "../tape/block.ts"
 import { Machine } from "../machine/machine.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { monitorSwitch, processOf } from "../world/monitor.ts"
+import { monitorSend, monitorSwitch, processOf } from "../world/monitor.ts"
 
 /**
- * The monitor (§13): its first service, witnessed. A process is a register
+ * The monitor (§13): its services, witnessed. A process is a register
  * image; switch saves the caller as a standing record and writes the
  * target's image — spawn starts a fresh window, restore is verbatim, the
  * mask never crosses, and the monitor's state derives from the tape.
+ * send mails a suspended image — one-way, delivered at switch-in.
  */
 
-const TABLE = { ...TRAP_TABLE, switch: monitorSwitch() }
+const TABLE = { ...TRAP_TABLE, switch: monitorSwitch(), send: monitorSend() }
+
+const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
+  const out: string[] = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    if (block?.body.kind === "result") out.push(JSON.stringify(block.body.content))
+  }
+  return out
+}
 
 const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
@@ -127,6 +137,118 @@ test("the mask never crosses a switch — attenuation is monotone through the mo
   const registers = machine.state().registers
   assert.equal(registers.system, pin) // the masked switch switched nothing
   assert.deepEqual(registers.tools, ["bind", "load", "close"]) // the sandbox held
+})
+
+test("send mails a suspended image — the successor lands, the name follows, and switch-in delivers", async () => {
+  const { tape, machine, model, port } = rig([
+    say("hello from root"),
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("send", { to: "caller", input: "progress: half done" }),
+    trap("switch", { to: "caller" }),
+    say("root reads the mail"),
+  ])
+  const rootPin = port.place("You are the root persona.")
+  const workerPin = port.place("You are the worker.")
+  machine.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("hi")
+  await machine.settle()
+  port.deliver("spawn")
+  await machine.settle()
+  // the round trip settled: root is back and the mailed note arrived as an input
+  const registers = machine.state().registers
+  assert.equal(registers.system, rootPin)
+  const home = model.contexts[model.contexts.length - 1]
+  const text = canonicalText(home as unknown as Json)
+  // canonical spelling of a delivered user message: the mail became an input
+  assert.match(text, /"content":\[\{"kind":"text","text":"progress: half done"\}\],"role":"user"/)
+  // exactly one image on the tape carries the mail: the successor; the
+  // drained mail never re-saved into any later image
+  const mailed: (readonly string[])[] = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    const image = block === undefined ? undefined : processOf(block.body)
+    if (image?.mail !== undefined) mailed.push(image.mail)
+  }
+  assert.deepEqual(mailed, [["progress: half done"]])
+})
+
+test("send activates nothing — the mail waits for the target's slice, the machine goes honestly idle", async () => {
+  const { machine, model, port } = rig([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("send", { to: "caller", input: "for later" }),
+    say("noted, still working"),
+    trap("switch", { to: "caller" }),
+    say("root got it"),
+  ])
+  const rootPin = port.place("root declaration")
+  const workerPin = port.place("worker declaration")
+  machine.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await machine.settle()
+  // the send acked and the worker halted: nothing owed, nothing delivered
+  const state = machine.state()
+  assert.equal(machine.owes(state), false)
+  assert.equal(state.chain.inputQueue.length, 0)
+  const before = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
+  assert.ok(!/"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/.test(before)) // not an input yet
+  // the world knocks; the worker goes home; the mail delivers at switch-in
+  port.deliver("come home")
+  await machine.settle()
+  const after = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
+  assert.match(after, /"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/)
+})
+
+test("send teaches its shape — missing fields, unknown targets and non-process pins refuse with the mending act", async () => {
+  const { tape, machine, port } = rig([
+    trap("send", {}),
+    trap("send", { to: "caller" }),
+    trap("send", { to: "ghost", input: "x" }),
+    trap("send", { to: "just-data", input: "x" }),
+    say("taught"),
+  ])
+  const pin = port.place("standing, not a process")
+  machine.writeRegisters([{ name: "just-data", block: pin }])
+  port.deliver("go")
+  await machine.settle()
+  const results = resultsOf(machine, tape)
+  assert.match(String(results[0]), /send_target_missing/)
+  assert.match(String(results[1]), /send_note_missing/)
+  assert.match(String(results[2]), /send_target_unknown/)
+  assert.match(String(results[3]), /process_invalid/)
+})
+
+test("a raw address pins — send to a spelled image rebinds nothing and the pair spells the successor", async () => {
+  // an address is a function of content: premint the image, hand it to the reel
+  const declaration = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "the program" }] }, "world"))
+  const image = idOf(
+    draftOf(
+      { kind: "data", content: [{ kind: "json", value: { process: { system: declaration as string } } }, { kind: "block", block: declaration }] },
+      "world",
+    ),
+  )
+  const { tape, machine, port } = rig([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
+  port.place("the program")
+  port.place([{ kind: "json", value: { process: { system: declaration as string } } }, { kind: "block", block: declaration }])
+  port.deliver("go")
+  await machine.settle()
+  assert.equal(machine.state().registers.bindings.size, 0) // a pin follows nobody
+  const results = resultsOf(machine, tape)
+  assert.match(String(results[0]), /"posted":/)
+  assert.match(String(results[0]), /"process":"sha256:/) // the successor, spelled for the sender to file
+  // the successor stands and reads back with the mail
+  const mailed = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    const held = block === undefined ? undefined : processOf(block.body)
+    if (held?.mail !== undefined) mailed.push(held.mail)
+  }
+  assert.deepEqual(mailed, [["pinned note"]])
 })
 
 test("the monitor's state derives from the tape — a saved process survives power-off", async () => {
