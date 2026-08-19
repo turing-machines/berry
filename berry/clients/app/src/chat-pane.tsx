@@ -1,5 +1,8 @@
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native"
+import type { WireBlock } from "../../../server/wire.ts"
+import type { AttachmentEntry } from "./attachments.tsx"
+import { Viewer } from "./attachments.tsx"
 import { buildFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
@@ -21,6 +24,13 @@ export const ChatPane = ({
   const feed = useMemo(() => (machine.page === undefined ? [] : [...buildFeed(machine.page)].reverse()), [machine.page])
   const closed = machine.page?.status === "closed"
   const debt = machine.page?.debt === true
+  // the page's descriptors, keyed for the gallery's one lookup
+  const descriptors = useMemo(() => {
+    const held = new Map<string, WireBlock>()
+    for (const block of machine.page?.descriptors ?? []) held.set(block.id, block)
+    return held
+  }, [machine.page])
+  const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
 
   return (
     <View style={[styles.pane, { backgroundColor: palette.bg }]}>
@@ -48,7 +58,15 @@ export const ChatPane = ({
         inverted
         data={feed}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <FeedRow item={item} palette={palette} blob={machine.api.blobUrl} />}
+        renderItem={({ item }) => (
+          <FeedRow
+            item={item}
+            palette={palette}
+            blob={machine.api.blobUrl}
+            descriptors={descriptors}
+            onOpen={(entries, index) => setViewing({ entries, index })}
+          />
+        )}
         style={styles.feed}
         contentContainerStyle={styles.feedInner}
       />
@@ -58,7 +76,16 @@ export const ChatPane = ({
           <Text style={[styles.teaching, { color: palette.bad }]}>{machine.teaching}</Text>
         </Pressable>
       )}
-      <Composer palette={palette} closed={closed} onSend={machine.send} />
+      <Composer palette={palette} closed={closed} onSend={machine.send} upload={machine.api.upload.bind(machine.api)} />
+      {viewing !== undefined && (
+        <Viewer
+          entries={viewing.entries}
+          index={viewing.index}
+          palette={palette}
+          onClose={() => setViewing(undefined)}
+          onIndex={(index) => setViewing((held) => (held === undefined ? held : { ...held, index }))}
+        />
+      )}
     </View>
   )
 }

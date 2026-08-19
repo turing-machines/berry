@@ -6,11 +6,14 @@ import type { TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
  * machine's topology, no counters. Pending rows are the server's queue.
  */
 
+/** A referenced attachment: the descriptor's address plus the name the
+ * input's json part gave it (the descriptor itself never carries one). */
+export type AttachmentRef = Readonly<{ block: string; name?: string }>
+
 export type FeedItem =
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; pending?: boolean; warn?: string }>
+  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; pending?: boolean; warn?: string; attachments?: readonly AttachmentRef[] }>
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
-  | Readonly<{ kind: "image"; id: string; descriptor: string }>
 
 export const partText = (content: WireContent): string => {
   const out: string[] = []
@@ -40,23 +43,35 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   for (const block of page.trace) {
     const body = block.body
     if (body.kind === "input") {
-      // words in the bubble; each referenced block renders on its own —
-      // the server serves an image descriptor's payload by GET /blob,
-      // anything else falls back to its address
+      // words in the bubble, referenced blocks as its gallery; the json
+      // part carrying { attachments } is the names' ride, not prose
       const words: string[] = []
       const blocks: string[] = []
+      let names: Readonly<{ [address: string]: string }> = {}
       for (const part of body.content) {
         if (part.kind === "text") words.push(part.text)
-        else if (part.kind === "json") words.push(JSON.stringify(part.value, null, 1))
-        else blocks.push(part.block)
+        else if (part.kind === "json") {
+          const value = part.value
+          const carried =
+            typeof value === "object" && value !== null && !Array.isArray(value)
+              ? (value as { readonly [key: string]: unknown })["attachments"]
+              : undefined
+          if (typeof carried === "object" && carried !== null && !Array.isArray(carried)) {
+            names = { ...names, ...(carried as { readonly [address: string]: string }) }
+          } else {
+            words.push(JSON.stringify(part.value, null, 1))
+          }
+        } else blocks.push(part.block)
       }
-      const text = words.join("\n")
-      if (text !== "" || blocks.length === 0) {
-        out.push({ kind: "bubble", id: block.id, side: "user", text, pending: queued.has(block.id) })
-      }
-      for (const held of blocks) {
-        out.push({ kind: "image", id: `${block.id}-${held}`, descriptor: held })
-      }
+      const attachments = blocks.map((held) => ({ block: held, ...(names[held] === undefined ? {} : { name: names[held] }) }))
+      out.push({
+        kind: "bubble",
+        id: block.id,
+        side: "user",
+        text: words.join("\n"),
+        pending: queued.has(block.id),
+        ...(attachments.length === 0 ? {} : { attachments }),
+      })
     } else if (body.kind === "output") {
       const completion = body.completion
       const text = partText(completion.content)

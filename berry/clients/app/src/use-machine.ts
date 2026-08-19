@@ -16,7 +16,7 @@ export type MachineHandle = Readonly<{
   lastFault: string | undefined
   teaching: string | undefined
   clearTeaching: () => void
-  send: (text: string) => Promise<boolean>
+  send: (text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]) => Promise<boolean>
   close: () => Promise<void>
 }>
 
@@ -64,9 +64,9 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     lastFault,
     teaching,
     clearTeaching: () => setTeaching(undefined),
-    send: async (text) => {
+    send: async (text, attachments) => {
       try {
-        await api.send(text)
+        await api.send(text, attachments)
         return true
       } catch (error) {
         teach(error)

@@ -1,32 +1,25 @@
-import { useState } from "react"
-import { Image, StyleSheet, Text, View } from "react-native"
+import { StyleSheet, Text, View } from "react-native"
+import type { WireBlock } from "../../../server/wire.ts"
+import type { AttachmentEntry } from "./attachments.tsx"
+import { Gallery, entriesOf } from "./attachments.tsx"
 import type { FeedItem } from "./feed.ts"
 import type { Palette } from "./theme.ts"
 
-/** A referenced block, rendered: the blob door serves an image
- * descriptor's payload; anything else (or a dead key's tombstone) falls
- * back to the address — the skeleton stays readable. */
-const BlockImage = ({ uri, descriptor, palette }: { uri: string; descriptor: string; palette: Palette }) => {
-  const [failed, setFailed] = useState(false)
-  if (failed) {
-    return (
-      <View style={styles.chipRow}>
-        <Text style={[styles.chip, { color: palette.dim, borderColor: palette.border }]}>{descriptor.replace("sha256:", "").slice(0, 10)}</Text>
-      </View>
-    )
-  }
-  return (
-    <View style={[styles.bubbleRow, styles.right]}>
-      <Image source={{ uri }} onError={() => setFailed(true)} resizeMode="cover" style={[styles.image, { borderColor: palette.border }]} />
-    </View>
-  )
-}
-
-/** One row of the feed: a bubble, a folded tool card, a chip, or an image. */
-export const FeedRow = ({ item, palette, blob }: { item: FeedItem; palette: Palette; blob: (descriptor: string) => string }) => {
-  if (item.kind === "image") {
-    return <BlockImage uri={blob(item.descriptor)} descriptor={item.descriptor} palette={palette} />
-  }
+/** One row of the feed: a bubble (with its attachment gallery), a folded
+ * tool card, or a chip. */
+export const FeedRow = ({
+  item,
+  palette,
+  blob,
+  descriptors,
+  onOpen,
+}: {
+  item: FeedItem
+  palette: Palette
+  blob: (descriptor: string) => string
+  descriptors: ReadonlyMap<string, WireBlock>
+  onOpen: (entries: readonly AttachmentEntry[], index: number) => void
+}) => {
   if (item.kind === "chip") {
     return (
       <View style={styles.chipRow}>
@@ -52,22 +45,36 @@ export const FeedRow = ({ item, palette, blob }: { item: FeedItem; palette: Pale
     )
   }
   const user = item.side === "user"
+  const entries =
+    item.attachments === undefined
+      ? []
+      : entriesOf(
+          item.attachments.map((held) => held.block),
+          descriptors,
+          Object.fromEntries(item.attachments.filter((held) => held.name !== undefined).map((held) => [held.block, held.name as string])),
+          blob,
+        )
   return (
     <View style={[styles.bubbleRow, user ? styles.right : styles.left]}>
-      <View
-        style={[
-          styles.bubble,
-          user
-            ? { backgroundColor: palette.accent, opacity: item.pending === true ? 0.55 : 1 }
-            : { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border },
-        ]}
-      >
-        {item.warn === undefined ? null : (
-          <Text style={{ color: palette.warn, fontSize: 11, marginBottom: 2 }}>{item.warn}</Text>
+      <View style={[styles.stack, user ? styles.stackRight : styles.stackLeft, item.pending === true && styles.pending]}>
+        {entries.length > 0 && <Gallery entries={entries} palette={palette} onOpen={(index) => onOpen(entries, index)} />}
+        {(item.text !== "" || entries.length === 0) && (
+          <View
+            style={[
+              styles.bubble,
+              user
+                ? { backgroundColor: palette.accent }
+                : { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border },
+            ]}
+          >
+            {item.warn === undefined ? null : (
+              <Text style={{ color: palette.warn, fontSize: 11, marginBottom: 2 }}>{item.warn}</Text>
+            )}
+            <Text style={{ color: user ? palette.accentText : palette.text, fontSize: 15, lineHeight: 21 }}>
+              {item.text === "" ? "·" : item.text}
+            </Text>
+          </View>
         )}
-        <Text style={{ color: user ? palette.accentText : palette.text, fontSize: 15, lineHeight: 21 }}>
-          {item.text === "" ? "·" : item.text}
-        </Text>
       </View>
     </View>
   )
@@ -77,6 +84,10 @@ const styles = StyleSheet.create({
   bubbleRow: { flexDirection: "row", paddingHorizontal: 14, marginVertical: 3 },
   left: { justifyContent: "flex-start" },
   right: { justifyContent: "flex-end" },
+  stack: { gap: 5, maxWidth: 640 },
+  stackRight: { alignItems: "flex-end" },
+  stackLeft: { alignItems: "flex-start" },
+  pending: { opacity: 0.55 },
   bubble: { maxWidth: 640, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9 },
   card: {
     marginHorizontal: 14,
@@ -91,7 +102,6 @@ const styles = StyleSheet.create({
   cardTitle: { fontWeight: "600", fontSize: 13 },
   cardBody: { fontFamily: "monospace" as never, fontSize: 12, marginTop: 5, lineHeight: 17 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  image: { width: 220, height: 220, borderRadius: 14, borderWidth: 1 },
   chipRow: { alignItems: "center", marginVertical: 6 },
   chip: { fontSize: 11, borderWidth: 1, borderRadius: 9, paddingHorizontal: 9, paddingVertical: 2, overflow: "hidden" },
 })

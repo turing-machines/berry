@@ -21,7 +21,6 @@
     "tsx": "^4.23.12"
   },
   "dependencies": {
-    "@openrouter/sdk": "^1.2.42",
     "openai": "^7.5.0"
   }
 }

@@ -16,29 +16,30 @@ export const assembleModel = (
   name: string,
   env: Readonly<{ [key: string]: string | undefined }> = process.env,
   tools: readonly ToolWire[] = [],
-  vision?: Vision,
+  vision?: Omit<Vision, "reads">,
 ): Model => {
-  let entry = catalog.models.get(name)
+  // the catalog is the ONE source of seats: an unknown name refuses with
+  // the roster — an ad hoc road once seated a live machine BLIND (an
+  // uncataloged name rode the vendor at the text floor, and the operator
+  // hunted a "vision bug" that was a silently degraded seat); a seat's
+  // modalities are declared in the catalog or the seat does not exist
+  const entry = catalog.models.get(name)
   if (entry === undefined) {
-    // charitable read: vendor/model is the natural spelling of an OpenRouter
-    // wire id — an uncataloged one rides that provider ad hoc, at the
-    // modality floor (text): sight is granted by the catalog, never guessed
-    const openrouter = catalog.providers.get("openrouter")
-    if (openrouter !== undefined && name.includes("/")) {
-      entry = { name, provider: openrouter, wire: name, reads: ["text"], emits: ["text"] }
-    } else {
-      throw new Error(`model ${name} is not in the catalog — listed: ${[...catalog.models.keys()].join(", ")}`)
-    }
+    throw new Error(`model ${name} is not in the catalog — listed: ${[...catalog.models.keys()].join(", ")}; add an entry to catalog/models.yaml to seat it`)
   }
   const key = env[entry.provider.authEnv]
   if (key === undefined || key === "") {
     throw new Error(`model ${name}: set ${entry.provider.authEnv} — the ${entry.provider.name} provider reads its key there`)
   }
+  // the plane reader seats only where the catalog grants a media
+  // modality, and the seat's own reads ride along — the unfold is per
+  // modality (image, video), declared, never guessed
+  const sighted = entry.reads.some((held) => held === "image" || held === "video")
   const held = {
     key,
     wire: entry.wire,
     ...(tools.length === 0 ? {} : { tools }),
-    ...(vision === undefined || !entry.reads.includes("image") ? {} : { vision }),
+    ...(vision === undefined || !sighted ? {} : { vision: { ...vision, reads: entry.reads } }),
     ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
     ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
   }

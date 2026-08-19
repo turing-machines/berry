@@ -59,6 +59,10 @@ export type TracePage = Readonly<{
    * unanswered continuation. "Busy" seen from the tape, not a register. */
   debt: boolean
   state: StateView
+  /** The bytes descriptors the trace's parts reference — served with the
+   * page so the feed can DRAW an attachment (kind, size) without a
+   * second fetch; the payloads themselves stay behind GET /blob. */
+  descriptors: readonly WireBlock[]
 }>
 
 /** A record before the tape mints its identity — the landing form. */

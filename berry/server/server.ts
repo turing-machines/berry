@@ -3,7 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Draft } from "../tape/block.ts"
-import { decodeBlock, draftOf, encodeDraft } from "../tape/block.ts"
+import { contentOfBody, decodeBlock, draftOf, encodeDraft } from "../tape/block.ts"
 import type { Json } from "../tape/hash.ts"
 import { isCanonicalAddress, isJsonRecord, mintHash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -177,9 +177,19 @@ export const serve = (deps: ServerDeps): Server => {
     if (route === "GET /trace") {
       const state = machine.state()
       const trace: WireBlock[] = []
+      // the descriptors the trace references ride the page (§3): the feed
+      // draws an attachment's kind and size with no second fetch, while
+      // the payloads stay behind GET /blob
+      const descriptors = new Map<string, WireBlock>()
       for (const hash of tape.scan()) {
         const block = machine.read(hash)
-        if (block !== undefined && TRACE_KINDS.includes(block.body.kind)) trace.push(block)
+        if (block === undefined || !TRACE_KINDS.includes(block.body.kind)) continue
+        trace.push(block)
+        for (const part of contentOfBody(block.body)) {
+          if (part.kind !== "block" || descriptors.has(part.block as string)) continue
+          const referenced = machine.read(part.block)
+          if (referenced !== undefined && referenced.body.kind === "bytes") descriptors.set(part.block as string, referenced)
+        }
       }
       answer(res, 200, {
         model,
@@ -189,6 +199,7 @@ export const serve = (deps: ServerDeps): Server => {
         queue: state.chain.inputQueue.map((held) => held as string),
         debt: machine.owes(state),
         state: stateView(),
+        descriptors: [...descriptors.values()],
       } satisfies TracePage)
       return
     }
@@ -273,29 +284,57 @@ export const serve = (deps: ServerDeps): Server => {
       const held = isJsonRecord(body) ? body : {}
       const spoken = held["text"]
       const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
+      // the referenced blocks: a lone `block`, or `attachments` — each an
+      // address with the name the bytes wore in the sender's world (the
+      // descriptor itself never carries a name: two senders may name one
+      // payload differently)
+      const spelledBlocks: { address: string; name?: string }[] = []
       const named = held["block"]
-      const block = isCanonicalAddress(named) ? named : undefined
-      if (text === undefined && named === undefined) {
-        fault(res, 400, "send_invalid", "POST /send { text?, block? } — words, a landed block's address, or both")
+      if (named !== undefined) {
+        if (!isCanonicalAddress(named)) {
+          fault(res, 400, "send_invalid", "block must be a canonical sha256:… address")
+          return
+        }
+        spelledBlocks.push({ address: named as string })
+      }
+      const attached = held["attachments"]
+      if (attached !== undefined) {
+        if (!Array.isArray(attached)) {
+          fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }]')
+          return
+        }
+        for (const item of attached) {
+          const row = isJsonRecord(item) ? item : {}
+          if (!isCanonicalAddress(row["block"])) {
+            fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }] — every block canonical')
+            return
+          }
+          spelledBlocks.push({ address: row["block"] as string, ...(typeof row["name"] === "string" && row["name"] !== "" ? { name: row["name"] } : {}) })
+        }
+      }
+      if (text === undefined && spelledBlocks.length === 0) {
+        fault(res, 400, "send_invalid", "POST /send { text?, block?, attachments? } — words, landed blocks, or both")
         return
       }
-      if (named !== undefined && block === undefined) {
-        fault(res, 400, "send_invalid", "block must be a canonical sha256:… address")
-        return
-      }
-      if (block !== undefined && machine.read(block) === undefined) {
-        fault(res, 404, "block_unknown", "the block must be landed before an input references it — land it through /blob or /closure first")
-        return
+      for (const spelled of spelledBlocks) {
+        if (machine.read(spelled.address as never) === undefined) {
+          fault(res, 404, "block_unknown", "the block must be landed before an input references it — land it through /blob or /closure first")
+          return
+        }
       }
       if (machine.state().chain.status !== "open") {
         fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
         return
       }
-      // the exposure law carries the referenced block as the input's parent
+      // the exposure law carries every referenced block as the input's
+      // parent; the names ride one json part — readable to the model and
+      // the glass alike
+      const names = Object.fromEntries(spelledBlocks.filter((spelled) => spelled.name !== undefined).map((spelled) => [spelled.address, spelled.name as string]))
       port.deliver(
         [
           ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
-          ...(block === undefined ? [] : [{ kind: "block" as const, block }]),
+          ...(Object.keys(names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: names } }]),
+          ...spelledBlocks.map((spelled) => ({ kind: "block" as const, block: spelled.address as never })),
         ],
         author,
       )

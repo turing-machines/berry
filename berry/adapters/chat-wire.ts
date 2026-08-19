@@ -77,7 +77,20 @@ export const textOfParts = (content: Json): string => {
 export type Vision = Readonly<{
   read: BlockReader
   bytes: Pick<Bytes, "read" | "has">
+  /** The seat's own read modalities from the catalog — the unfold is
+   * granted per modality, never guessed: a seat that reads image unfolds
+   * image descriptors, one that reads video unfolds video too. */
+  reads: readonly string[]
 }>
+
+/** The media grammar of the dialect, one row per modality: the declared
+ * type's prefix, the catalog modality that grants it, and the wire part
+ * it unfolds into. One table — a second spelling would let a modality
+ * unfold for a seat that never declared it. */
+const MEDIA_PARTS: readonly Readonly<{ prefix: string; modality: string; type: string; key: string }>[] = [
+  { prefix: "image/", modality: "image", type: "image_url", key: "image_url" },
+  { prefix: "video/", modality: "video", type: "video_url", key: "video_url" },
+]
 
 /** A user message's wire content. Without vision — or without any image
  * standing — the plain string it always was: the wire (and its cache
@@ -100,10 +113,14 @@ const userContent = (content: Json, vision: Vision | undefined): Json => {
   for (const part of content) {
     if (isJsonRecord(part) && part["kind"] === "block" && typeof part["block"] === "string") {
       const held = vision.read(part["block"] as never)
-      if (held !== undefined && held.body.kind === "bytes" && held.body.mediaType.startsWith("image/") && vision.bytes.has(held.body.blob)) {
+      const row =
+        held !== undefined && held.body.kind === "bytes"
+          ? MEDIA_PARTS.find((media) => held.body.kind === "bytes" && held.body.mediaType.startsWith(media.prefix) && vision.reads.includes(media.modality))
+          : undefined
+      if (row !== undefined && held !== undefined && held.body.kind === "bytes" && vision.bytes.has(held.body.blob)) {
         flush()
         const url = `data:${held.body.mediaType};base64,${Buffer.from(vision.bytes.read(held.body.blob)).toString("base64")}`
-        out.push({ type: "image_url", image_url: { url } })
+        out.push({ type: row.type, [row.key]: { url } })
         saw = true
         continue
       }

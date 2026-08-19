@@ -361,3 +361,33 @@ test("the plane's cap teaches at 413 and the tape holds no descriptor for the re
     close()
   }
 })
+
+test("a send carries attachments — names ride one json part, the trace page serves the referenced descriptors", async () => {
+  const { base, close } = await rig([])
+  try {
+    const posted = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "video/mp4" }, body: "not-really-a-video" })
+    const receipt = (await posted.json()) as BlobReceipt
+    const sent = await fetch(`${base}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text: "watch this", attachments: [{ block: receipt.descriptor, name: "clip.mp4" }] }),
+    })
+    assert.equal(sent.status, 202)
+    const page = await until(async () => {
+      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
+      return held.trace.some((block) => block.body.kind === "input") ? held : undefined
+    })
+    // the input: words, the names' json part, and the block reference
+    const input = page.trace.find((block) => block.body.kind === "input")
+    assert.ok(input !== undefined && input.body.kind === "input")
+    const spelled = JSON.stringify(input.body.content)
+    assert.match(spelled, /watch this/)
+    assert.match(spelled, /clip\.mp4/)
+    assert.ok(input.body.content.some((part) => part.kind === "block" && part.block === receipt.descriptor))
+    // the page serves the descriptor the feed needs to draw the tile
+    const described = page.descriptors.find((block) => block.id === receipt.descriptor)
+    assert.ok(described !== undefined && described.body.kind === "bytes")
+    assert.equal(described.body.mediaType, "video/mp4")
+  } finally {
+    close()
+  }
+})

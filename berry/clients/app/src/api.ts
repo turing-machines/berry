@@ -1,4 +1,4 @@
-import type { TracePage, WireFault } from "../../../server/wire.ts"
+import type { BlobReceipt, TracePage, WireFault } from "../../../server/wire.ts"
 
 /** The client's side of the door: plain JSON over fetch; every non-2xx is
  * the one fault envelope, rethrown as a Fault the UI can teach with. */
@@ -42,8 +42,24 @@ export class Api {
     return this.call("/trace") as Promise<TracePage>
   }
 
-  async send(text: string): Promise<void> {
-    await this.call("/send", { text })
+  /** The blob door's write side: the browser streams the file's body —
+   * the plane pours, a video never stands whole in this process. */
+  async upload(payload: Blob | ArrayBuffer, mediaType: string): Promise<BlobReceipt> {
+    const res = await fetch(`${this.base}/blob`, {
+      method: "POST",
+      headers: { "content-type": mediaType === "" ? "application/octet-stream" : mediaType },
+      body: payload,
+    })
+    const held = (await res.json()) as unknown
+    if (!res.ok) throw new FaultError((held as WireFault).fault ?? { code: `http_${res.status}` })
+    return held as BlobReceipt
+  }
+
+  async send(text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]): Promise<void> {
+    await this.call("/send", {
+      ...(text === "" ? {} : { text }),
+      ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
+    })
   }
 
   async close(): Promise<void> {

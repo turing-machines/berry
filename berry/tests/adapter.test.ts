@@ -169,7 +169,7 @@ test("the openai seat rides the official library — request carries model, tool
   assert.equal((seen.body["tools"] as Json[]).length, Object.keys(TRAP_TABLE).length)
 })
 
-test("the openrouter seat rides the official library — camel re-spelling stays inside the adapter", async () => {
+test("the openrouter seat speaks the REST wire — the endpoint's own spellings, no client-library opinion between", async () => {
   let seen: { url: string; body: { [key: string]: Json } } | undefined
   const fetcher: typeof globalThis.fetch = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init)
@@ -224,8 +224,10 @@ test("the catalog reads whole — every entry resolves its provider; teachings n
   assert.throws(() => assembleModel(catalog, "gpt-4o-mini", {}), /set OPENROUTER_API_KEY/)
   assert.ok(assembleModel(catalog, "gpt-4o-mini", { OPENROUTER_API_KEY: "k" }) instanceof OpenRouterModel)
   assert.ok(assembleModel(catalog, "gpt-5", { OPENAI_API_KEY: "k" }) instanceof OpenAIModel)
-  // vendor/model is the natural OpenRouter spelling: uncataloged ids ride that provider ad hoc
-  assert.ok(assembleModel(catalog, "some-vendor/some-model", { OPENROUTER_API_KEY: "k" }) instanceof OpenRouterModel)
+  // the catalog is the ONE source of seats: a vendor/model spelling does
+  // NOT ride ad hoc — that road once seated a live machine blind, and the
+  // silently degraded seat read as a vision bug
+  assert.throws(() => assembleModel(catalog, "some-vendor/some-model", { OPENROUTER_API_KEY: "k" }), /not in the catalog/)
 })
 
 test("a broken catalog refuses at the seam — unknown provider and unknown protocol teach", () => {
@@ -275,7 +277,7 @@ test("vision at the seam — a sighted seat unfolds the image descriptor; text a
     wire: "m",
     baseUrl: "https://example.test/v1",
     fetch: fetcher,
-    vision: { read: readerOf(tape), bytes: plane },
+    vision: { read: readerOf(tape), bytes: plane, reads: ["text", "image"] },
   })
   await sighted.complete(context)
   const seen = bodies[0]?.["messages"] as { [key: string]: Json }[]
@@ -289,6 +291,52 @@ test("vision at the seam — a sighted seat unfolds the image descriptor; text a
   await blind.complete(context)
   const unseen = bodies[1]?.["messages"] as { [key: string]: Json }[]
   assert.equal(unseen[1]?.["content"], `look\n${descriptor}`) // no sight granted: the address spells as it always did
+})
+
+test("modality is granted per seat — a video-reading seat unfolds video_url, an image-only seat spells the address", async () => {
+  const bodies: { [key: string]: Json }[] = []
+  const fetcher: typeof globalThis.fetch = async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as { [key: string]: Json })
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  }
+  const tape = new MemoryTape()
+  const machine = new Machine(tape, new ScriptedModel([]))
+  const port = new Port(machine)
+  const plane = new MemoryBytes()
+  const clip = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]) // an mp4's lead bytes
+  const blob = plane.write(clip)
+  const [held] = port.land([draftOf({ kind: "bytes", blob, mediaType: "video/mp4", size: clip.length }, "world")])
+  assert.ok(held !== undefined)
+  const context = {
+    system: [],
+    messages: [{ role: "user", content: [{ kind: "text", text: "watch" }, { kind: "block", block: held.id as string }] }] as unknown as Json[],
+  }
+  const watcher = new OpenAIModel({
+    key: "k",
+    wire: "m",
+    baseUrl: "https://example.test/v1",
+    fetch: fetcher,
+    vision: { read: readerOf(tape), bytes: plane, reads: ["text", "image", "video"] },
+  })
+  await watcher.complete(context)
+  const seen = bodies[0]?.["messages"] as { [key: string]: Json }[]
+  assert.deepEqual(seen[0]?.["content"], [
+    { type: "text", text: "watch" },
+    { type: "video_url", video_url: { url: `data:video/mp4;base64,${Buffer.from(clip).toString("base64")}` } },
+  ])
+  const imageOnly = new OpenAIModel({
+    key: "k",
+    wire: "m",
+    baseUrl: "https://example.test/v1",
+    fetch: fetcher,
+    vision: { read: readerOf(tape), bytes: plane, reads: ["text", "image"] },
+  })
+  await imageOnly.complete(context)
+  const unseen = bodies[1]?.["messages"] as { [key: string]: Json }[]
+  assert.equal(unseen[0]?.["content"], `watch\n${held.id}`) // video is not granted: the address spells
 })
 
 test("a user tool projects beside the machine instructions and narrows under the same mask", () => {
