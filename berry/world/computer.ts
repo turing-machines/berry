@@ -132,6 +132,45 @@ export const sealedEnv = (
 const PROGRAM_HINT =
   "a program is ONE command line, a #! text (a multi-line program runs as sent when its FIRST line is #! — e.g. #!/usr/bin/env python3), a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), or an ELF; multi-line text without #! is never guessed into a program"
 
+/** The one road from a spelled value to a program — run and spawn read
+ * through here, so the two gestures can never disagree on what a program
+ * is. The face is the program's readable identity for a registry line: a
+ * command line spells itself, a #! text its first line, a descriptor its
+ * declared type (two ids differing only in a hash tail read as one to a
+ * model — a live line spawned the same daemon twice off the ids alone). */
+export type ResolvedProgram = Readonly<{ program: Program; face: string }>
+
+export const resolveProgram = (
+  read: Parameters<Handler>[0]["read"],
+  registers: Parameters<Handler>[0]["registers"],
+  plane: Bytes,
+  spelled: string,
+): Readonly<{ resolved: ResolvedProgram } | { refused: ReturnType<typeof failure> }> => {
+  const firstLine = (text: string): string => (text.split("\n", 1)[0] ?? "").slice(0, 80)
+  const target = resolve(read, registers, spelled)
+  if (target !== undefined) {
+    const block = read(target)
+    if (block === undefined) return { refused: failure("block_unknown", { observed: target }) }
+    if (block.body.kind === "bytes") {
+      if (!plane.has(block.body.blob)) {
+        return { refused: failure("blob_shredded", { observed: block.body.blob, hint: "the payload's key is dead; the descriptor stands as its tombstone" }) }
+      }
+      return { resolved: { program: { bytes: plane.read(block.body.blob), mediaType: block.body.mediaType }, face: block.body.mediaType } }
+    }
+    const text = textOfBody(block.body)
+    return { resolved: { program: { bytes: utf8.encode(text) }, face: firstLine(text) } }
+  }
+  const line = spelled.trim()
+  if (line !== "" && !line.includes("\n") && !line.startsWith("#!")) {
+    return { resolved: { program: commandProgram(line), face: line.slice(0, 80) } }
+  }
+  return { resolved: { program: { bytes: utf8.encode(spelled) }, face: firstLine(spelled) } }
+}
+
+/** The projection's one refusal, spelled beside the projection. */
+export const notExecutable = (program: Program): ReturnType<typeof failure> =>
+  failure("program_not_executable", { observed: clipChars(program.bytes, 24), hint: PROGRAM_HINT })
+
 const concat = (chunks: readonly Uint8Array[]): Uint8Array => {
   const whole = new Uint8Array(chunks.reduce((sum, held) => sum + held.length, 0))
   let at = 0
@@ -169,28 +208,11 @@ export const computerRun = (
     // the program resolves by the addressing law (§5/§7): a descriptor
     // routes by its DECLARED type through the plane; a record whose text
     // begins #! runs as sent; an unresolved single line is a command
-    let program: Program
-    const target = resolve(read, registers, spelled)
-    if (target !== undefined) {
-      const block = read(target)
-      if (block === undefined) return failure("block_unknown", { observed: target })
-      if (block.body.kind === "bytes") {
-        if (!seat.bytes.has(block.body.blob)) {
-          return failure("blob_shredded", { observed: block.body.blob, hint: "the payload's key is dead; the descriptor stands as its tombstone" })
-        }
-        program = { bytes: seat.bytes.read(block.body.blob), mediaType: block.body.mediaType }
-      } else {
-        program = { bytes: utf8.encode(textOfBody(block.body)) }
-      }
-    } else {
-      const line = spelled.trim()
-      program =
-        !line.includes("\n") && !line.startsWith("#!") ? commandProgram(line) : { bytes: utf8.encode(spelled) }
-    }
+    const road = resolveProgram(read, registers, seat.bytes, spelled)
+    if ("refused" in road) return road.refused
+    const program = road.resolved.program
     const launch = launchOf(program)
-    if (launch === undefined) {
-      return failure("program_not_executable", { observed: clipChars(program.bytes, 24), hint: PROGRAM_HINT })
-    }
+    if (launch === undefined) return notExecutable(program)
 
     // spawn is a FACT, not a hope: a launch that fails is a named fault
     // whichever road the error took — never a fabricated exit

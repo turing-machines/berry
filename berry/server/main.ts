@@ -15,6 +15,7 @@ import { peerIdentity } from "../world/peer.ts"
 import { monitorSend, monitorSwitch } from "../world/monitor.ts"
 import { serperSearch } from "../adapters/serper.ts"
 import { computerRun, sealedEnv } from "../world/computer.ts"
+import { Processes, processSpawn, processStdin, processStop } from "../world/processes.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import type { Handler } from "../machine/instructions.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
@@ -38,6 +39,7 @@ const log = logOf("berry")
  *   BERRY_PEERS   comma-separated trusted peer public keys (base64 SPKI)
  *   BERRY_WORKSPACE  the computer's working directory (default: the disk partition — the ring)
  *   BERRY_RUN_MS  wall-clock budget for one run gesture (default: 120000)
+ *   BERRY_SPAWN_WATCH_MS  launch watch before a spawn pair settles (default: 1000)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
@@ -55,6 +57,15 @@ const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.y
 const tape = new WatchableTape(new FileTape(dir))
 // the byte plane (§3): payloads beside the tape, one file per digest
 const bytes = new FileBytes(join(dir, "blobs"))
+
+// the computer's one device instance: workspace = the partition (the
+// ring), environment sealed with the catalog-derived deny list
+const workspace = process.env["BERRY_WORKSPACE"] ?? join(import.meta.dirname, "..", "disk")
+const consumed = [...new Set([...catalog.providers.values()].map((held) => held.authEnv)), "SERPER_API_KEY"]
+const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consumed) })
+// the session manager seats after the port stands; the gestures reach it
+// through the closure, first called long after both exist
+let processes: Processes
 
 // user tools: the definition lives on the disk; the capability is a
 // handler seated here by name — a definition without its capability is
@@ -76,12 +87,12 @@ const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: stri
   // outside it. The child's environment is the host's minus every handle
   // the composition consumes — the deny list DERIVES from the catalog
   // (auth_env), never hand-enumerated
-  run: (env) => {
-    const workspace = env["BERRY_WORKSPACE"] ?? diskDir
-    const consumed = [...new Set([...catalog.providers.values()].map((held) => held.authEnv)), "SERPER_API_KEY"]
-    const computer = new HostComputer({ workspace, env: sealedEnv(env, consumed) })
-    return remounting(computerRun({ computer, bytes, budgetMs: Number(env["BERRY_RUN_MS"] ?? 120_000) }), diskDir, bytes)
-  },
+  run: (env) => remounting(computerRun({ computer, bytes, budgetMs: Number(env["BERRY_RUN_MS"] ?? 120_000) }), diskDir, bytes),
+  // standing processes: the machine gains atoms, never protocols — an
+  // MCP or ACP client is a program expressed over these three gestures
+  spawn: (env) => processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: Number(env["BERRY_SPAWN_WATCH_MS"] ?? 1000) }),
+  stdin: () => processStdin({ processes: () => processes }),
+  stop: () => processStop({ processes: () => processes }),
 }
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 const toolWires = []
@@ -115,6 +126,7 @@ let machine: Machine
 const model = switchboard({ pin: () => machine.state().registers.model, read, fallback, seat: seatOf })
 machine = new Machine(tape, model, table, budget)
 const berryPort = new Port(machine)
+processes = new Processes({ port: berryPort, plane: bytes })
 
 // power-on mounts the disk — the exchange is a closure (an unchanged
 // disk costs nothing) and the registers write from its pins
@@ -140,3 +152,13 @@ const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, 
 server.listen(port, bind, () => {
   console.log(`berry door: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
 })
+
+// power-off ends every standing session's group — no daemon outlives its
+// machine as an orphan (revival is the next floor; today's honesty is
+// the TERM)
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    processes.suspendAll()
+    process.exit(0)
+  })
+}

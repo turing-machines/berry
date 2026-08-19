@@ -1,0 +1,11 @@
+{
+  "name": "stop",
+  "description": "End a standing process: TERM to its whole group, KILL after a grace. The ack is only the ask — the { exit } input arriving on the tape is the truth of termination; escapees the program left behind are stated there as lingers.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "process": { "type": "string", "description": "the id the spawn pair taught (a tape address; a bound name resolves too)" }
+    },
+    "required": ["process"]
+  }
+}

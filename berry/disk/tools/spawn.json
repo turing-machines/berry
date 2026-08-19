@@ -1,0 +1,13 @@
+{
+  "name": "spawn",
+  "description": "Start a STANDING process on the host computer — a program that must outlive one invocation (servers, watchers, protocol clients). The program resolves exactly as in run: an address or name of a typed bytes descriptor, a #! text, or ONE command line. The pair settles after a short launch watch: a program that dies within it returns its exit and output right here and nothing stands; a live one returns { process, face } — the id its words will carry. Its output then arrives as inputs wearing process provenance ({ process, stream } beside the text; large or binary output arrives as a plane descriptor), and an { exit } input is the ONE truth of termination. Feed it with stdin { process, input }, end it with stop { process }. Waiting is idle: the next input wakes you — never poll or sleep.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "program": { "type": "string", "description": "address, name, #! text, or one command line" },
+      "args": { "type": "array", "items": { "type": "string" }, "description": "arguments handed to the program" },
+      "input": { "type": "string", "description": "first bytes written to its stdin; the pipe stays open" }
+    },
+    "required": ["program"]
+  }
+}
