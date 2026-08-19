@@ -178,7 +178,31 @@ test("a leaf is text or it is refused — binary never lands garbled", () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-bin-"))
   try {
     writeFileSync(join(dir, "blob.bin"), Buffer.from([0xff, 0x00, 0xc3, 0x28]))
+    // without a plane the refusal teaches where the payload belongs
     assert.throws(() => treeDrafts(dir), /not UTF-8 text — binary payloads ride the byte plane/)
+    // with a plane the payload rides it and the leaf is its descriptor —
+    // the type stays undeclared: the sink never sniffs
+    const plane = new MemoryBytes()
+    const { drafts } = treeDrafts(dir, plane)
+    const descriptor = drafts.find((held) => held.body.kind === "bytes")
+    assert.ok(descriptor !== undefined && descriptor.body.kind === "bytes")
+    assert.equal(descriptor.body.mediaType, "application/octet-stream")
+    assert.deepEqual([...plane.read(descriptor.body.blob)], [0xff, 0x00, 0xc3, 0x28])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the .run sandbox is machinery, never content of the shared partition", () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-runskip-"))
+  try {
+    writeFileSync(join(dir, "note.md"), "kept\n")
+    mkdirSync(join(dir, ".run"))
+    writeFileSync(join(dir, ".run", "copy"), "#!/bin/sh\n")
+    const { drafts } = treeDrafts(dir)
+    const spelled = JSON.stringify(drafts)
+    assert.match(spelled, /note\.md/)
+    assert.ok(!spelled.includes(".run"))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

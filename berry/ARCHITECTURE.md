@@ -314,6 +314,31 @@ compile that named it; every other seat sees the address spelled, the
 skeleton readable to the blind. A descriptor whose payload's key died
 (§9) answers as a tombstone, never as garbage.
 
+**The computer is a device of the world.** A von Neumann host hangs off a
+port the way a channel hung off a 1958 mainframe — and the polarity of
+ninety years inverts: the language machine is the subject, the computer
+its peripheral. The model's gesture is `run`, a user tool through the
+privileged layer §4 already grants — zero new record kinds, zero new
+machine gestures; the port's verbs (spawn, pipes, the exit) belong to the
+composition and the model never sees them. A program is bytes plus a
+DECLARED media type — a `bytes` descriptor routed through one interpreter
+table, a `#!` text, or ONE command line projected as the shell script it
+is; nothing is sniffed, and prose is never guessed into a program. The
+child runs sealed: a neutral manifest at the boundary, an environment
+composed minus every handle the composition itself consumes, its own
+session and process group. The bounded gesture drains to exit under the
+one wall-clock budget; large output lands on the plane and the pair
+carries the descriptor. A non-zero exit is a fact, a failed launch is a
+named fault, and group members alive after the exit are stated
+(`lingers`), never settled over with a silent ok. The computer's working
+directory IS the disk partition — one filesystem as the shared memory of
+both machines: a program writes a file, the partition's closure rides the
+gesture's own outcome (idempotent — an unchanged disk appends nothing),
+and the model loads it by path next look; the operator's classical
+editors close the same ring. A binary file in the partition rides the
+byte plane and mounts as its descriptor; the tape and the plane
+themselves stay outside the workspace.
+
 **Machines federate by closure.** A peer is another machine, named by
 its public key: identity mints at first power-on and lives beside the
 tape, never on it. A peer request signs the exact bytes of its body and

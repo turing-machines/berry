@@ -3,7 +3,7 @@ import { FileBytes, FileTape } from "../adapters/file-storage.ts"
 import { readerOf } from "../machine/fold.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
-import { mountDisk } from "../world/disk.ts"
+import { mountDisk, remounting } from "../world/disk.ts"
 import { loadDotEnv } from "../world/env.ts"
 import type { Model } from "../model/model.ts"
 import { readCatalog } from "../model/catalog.ts"
@@ -14,6 +14,8 @@ import { treeOf } from "../world/tree.ts"
 import { peerIdentity } from "../world/peer.ts"
 import { monitorSend, monitorSwitch } from "../world/monitor.ts"
 import { serperSearch } from "../adapters/serper.ts"
+import { computerRun, sealedEnv } from "../world/computer.ts"
+import { HostComputer } from "../adapters/host-computer.ts"
 import type { Handler } from "../machine/instructions.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import { logOf } from "../infra/log.ts"
@@ -34,6 +36,8 @@ const log = logOf("berry")
  *   BERRY_ORIGINS comma-separated extra allowed Origin values
  *   BERRY_BUDGET  cycles per slice before the supervisor cuts (default: 64)
  *   BERRY_PEERS   comma-separated trusted peer public keys (base64 SPKI)
+ *   BERRY_WORKSPACE  the computer's working directory (default: the disk partition — the ring)
+ *   BERRY_RUN_MS  wall-clock budget for one run gesture (default: 120000)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
@@ -48,6 +52,10 @@ const peers = (process.env["BERRY_PEERS"] ?? "").split(",").map((held) => held.t
 
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
 
+const tape = new WatchableTape(new FileTape(dir))
+// the byte plane (§3): payloads beside the tape, one file per digest
+const bytes = new FileBytes(join(dir, "blobs"))
+
 // user tools: the definition lives on the disk; the capability is a
 // handler seated here by name — a definition without its capability is
 // not projected (a dead tool teaches nobody) and the diary says why
@@ -61,6 +69,19 @@ const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: stri
   // over what the machine already hands a handler
   switch: () => monitorSwitch(),
   send: () => monitorSend(),
+  // the computer (§8): the host as a device of the world. The workspace
+  // IS the partition — one filesystem as the shared memory of both
+  // machines (the ring: a program writes a file, the remount rides the
+  // gesture, the model loads it by path); the tape and the plane stay
+  // outside it. The child's environment is the host's minus every handle
+  // the composition consumes — the deny list DERIVES from the catalog
+  // (auth_env), never hand-enumerated
+  run: (env) => {
+    const workspace = env["BERRY_WORKSPACE"] ?? diskDir
+    const consumed = [...new Set([...catalog.providers.values()].map((held) => held.authEnv)), "SERPER_API_KEY"]
+    const computer = new HostComputer({ workspace, env: sealedEnv(env, consumed) })
+    return remounting(computerRun({ computer, bytes, budgetMs: Number(env["BERRY_RUN_MS"] ?? 120_000) }), diskDir, bytes)
+  },
 }
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 const toolWires = []
@@ -74,10 +95,6 @@ for (const wire of readToolWires(join(diskDir, "tools"))) {
   table[wire.name] = handler
   toolWires.push(wire)
 }
-
-const tape = new WatchableTape(new FileTape(dir))
-// the byte plane (§3): payloads beside the tape, one file per digest
-const bytes = new FileBytes(join(dir, "blobs"))
 const read = readerOf(tape)
 // the seat's sight (§4): a model whose catalog entry reads images gets
 // the plane's reader; assembly gates by modality — per seat
@@ -101,7 +118,7 @@ const berryPort = new Port(machine)
 
 // power-on mounts the disk — the exchange is a closure (an unchanged
 // disk costs nothing) and the registers write from its pins
-const disk = mountDisk(machine, berryPort, diskDir)
+const disk = mountDisk(machine, berryPort, diskDir, bytes)
 console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mounted partition`)
 
 // the catalog lands as a partition too: `load models` lists the seats,

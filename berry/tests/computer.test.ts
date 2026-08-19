@@ -1,0 +1,333 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Json } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
+import { draftOf } from "../tape/block.ts"
+import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
+import { Machine } from "../machine/machine.ts"
+import type { HandlerOutcome } from "../machine/instructions.ts"
+import { TRAP_TABLE } from "../machine/instructions.ts"
+import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
+import { Port } from "../world/port.ts"
+import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.ts"
+import { clipChars, commandProgram, computerRun, launchOf, sealedEnv } from "../world/computer.ts"
+import { mountDisk, remounting } from "../world/disk.ts"
+import { HostComputer } from "../adapters/host-computer.ts"
+
+/**
+ * The computer (§8): the device's atoms, witnessed. Every witness pins a
+ * law bought by a named incident on a live predecessor tape — the
+ * projection, the seals, the bounded run gesture.
+ */
+
+const utf8 = new TextEncoder()
+const utf8back = new TextDecoder()
+
+const factOf = (outcome: HandlerOutcome): { readonly [key: string]: Json } => {
+  const part = outcome.content[0]
+  assert.ok(part !== undefined && part.kind === "json" && isJsonRecord(part.value), "the pair leads with one json fact")
+  return part.value
+}
+
+const textOf = (value: Json | undefined): string => {
+  assert.ok(typeof value === "string")
+  return value
+}
+
+/** A rig over the real host: a machine for the addressing law, a plane
+ * for spill, a tmp workspace that dies with the witness. */
+const rig = (opts?: Readonly<{ budgetMs?: number; inlineLimit?: number; graceMs?: number; env?: Readonly<{ [name: string]: string }> }>) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-computer-"))
+  const machine = new Machine(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(machine)
+  const plane = new MemoryBytes()
+  const computer = new HostComputer({ workspace, env: opts?.env ?? sealedEnv(process.env, []), graceMs: opts?.graceMs ?? 500 })
+  const handler = computerRun({
+    computer,
+    bytes: plane,
+    budgetMs: opts?.budgetMs ?? 10_000,
+    ...(opts?.inlineLimit === undefined ? {} : { inlineLimit: opts.inlineLimit }),
+  })
+  const call = port.place("call frame")
+  const run = (args: Json): Promise<HandlerOutcome> =>
+    Promise.resolve(handler({ read: machine.read, registers: machine.state().registers, args, call }))
+  const drop = (): void => rmSync(workspace, { recursive: true, force: true })
+  return { workspace, machine, port, plane, run, drop }
+}
+
+// ── the projection: one program contract, one table, one consumer ──────
+
+test("projection: #! and ELF exec directly, declared types exec by the table, prose is no program", () => {
+  assert.deepEqual(launchOf({ bytes: utf8.encode("#!/bin/sh\necho hi\n") })?.interpreter, [])
+  assert.deepEqual(launchOf({ bytes: new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02]) })?.interpreter, [])
+  assert.deepEqual(launchOf({ bytes: utf8.encode("print(1)"), mediaType: "text/x-python" })?.interpreter, ["python3"])
+  assert.deepEqual(launchOf({ bytes: utf8.encode("console.log(1)"), mediaType: "text/javascript" })?.interpreter, ["node"])
+  // undeclared prose never sniffs into a program
+  assert.equal(launchOf({ bytes: utf8.encode("install the server") }), undefined)
+})
+
+test("projection: a simple command execs with $@, an operator line keeps the shell alive", () => {
+  const simple = utf8back.decode(commandProgram("echo hi").bytes)
+  assert.equal(simple, '#!/bin/sh\nexec echo hi "$@"\n')
+  // the incident: `sleep 180 && echo TICK` under exec became bare sleep
+  const operator = utf8back.decode(commandProgram("sleep 180 && echo TICK").bytes)
+  assert.equal(operator, "#!/bin/sh\nsleep 180 && echo TICK\n")
+})
+
+test("the fault clip cuts by characters, never bytes", () => {
+  // a byte clip through "héllo" tears the two-byte é in half; the clip
+  // holds the torn tail back instead of teaching mojibake
+  assert.equal(clipChars(utf8.encode("héllo"), 2), "h")
+})
+
+// ── the run gesture over the real host ─────────────────────────────────
+
+test("run through the machine: echo lands as a pair with the exit fact", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-computer-"))
+  const model = new ScriptedModel([trap("run", { program: "echo hello" }), say("ran")])
+  const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
+  const handler = computerRun({ computer, bytes: new MemoryBytes(), budgetMs: 10_000 })
+  const tape = new MemoryTape()
+  const machine = new Machine(tape, model, { ...TRAP_TABLE, run: handler })
+  new Port(machine).deliver("go")
+  await machine.settle()
+  const pairs: string[] = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    if (block?.body.kind === "result") pairs.push(JSON.stringify(block.body.content))
+  }
+  assert.ok(pairs.some((held) => held.includes("hello\\n") && held.includes('"code":0')))
+  // the copy died with its process: the sandbox holds only its manifest seal
+  assert.deepEqual(readdirSync(join(workspace, ".run")), ["package.json"])
+  rmSync(workspace, { recursive: true, force: true })
+})
+
+test("args ride $@ on the exec branch; a bare string is the program", async () => {
+  const { run, drop } = rig()
+  const fact = factOf(await run({ program: "echo", args: ["hi", "there"] }))
+  assert.equal(textOf(fact["stdout"]), "hi there\n")
+  const bare = factOf(await run("echo bare"))
+  assert.equal(textOf(bare["stdout"]), "bare\n")
+  drop()
+})
+
+test("an operator line runs whole — the incident's other half", async () => {
+  const { run, drop } = rig()
+  const fact = factOf(await run({ program: "echo a && echo b" }))
+  assert.equal(textOf(fact["stdout"]), "a\nb\n")
+  drop()
+})
+
+test("stdin reaches the program; a non-zero exit is a fact, never a fault", async () => {
+  const { run, drop } = rig()
+  const fed = factOf(await run({ program: "cat", input: "ping" }))
+  assert.equal(textOf(fed["stdout"]), "ping")
+  const failed = factOf(await run({ program: "false" }))
+  assert.deepEqual(failed["exit"], { code: 1, signal: null })
+  assert.equal(failed["fault"], undefined)
+  drop()
+})
+
+test("multi-line prose faults with the teaching — never guessed into a program", async () => {
+  const { run, drop } = rig()
+  const fact = factOf(await run({ program: "install the server\nthen run it" }))
+  assert.equal(fact["fault"], "program_not_executable")
+  assert.match(textOf(fact["hint"]), /never guessed/)
+  drop()
+})
+
+test("a #! record runs by name — the bytes are the program", async () => {
+  const { machine, port, run, drop } = rig()
+  const record = port.place("#!/bin/sh\necho from-record\n")
+  machine.writeRegisters([{ name: "script", block: record }])
+  const fact = factOf(await run({ program: "script" }))
+  assert.equal(textOf(fact["stdout"]), "from-record\n")
+  drop()
+})
+
+test("a typed descriptor routes by its DECLARED type through the one table", async () => {
+  // the port-level witness: a fake computer records what the projection
+  // handed it — the incident was a lawful server faulted for a missing #!
+  // while its descriptor already said text/javascript
+  const machine = new Machine(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(machine)
+  const plane = new MemoryBytes()
+  const source = utf8.encode('print("hi")')
+  const blob = plane.write(source)
+  const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "text/x-python", size: source.length }, "world")])
+  assert.ok(descriptor !== undefined)
+  machine.writeRegisters([{ name: "prog", block: descriptor.id }])
+  const seen: { launch?: Launch; args?: readonly string[] } = {}
+  const fake: Computer = {
+    spawn: (launch, args) => {
+      seen.launch = launch
+      seen.args = args
+      const child: Process = {
+        writeStdin: () => Promise.resolve(),
+        closeStdin: () => Promise.resolve(),
+        lingers: () => false,
+        events: async function* (): AsyncGenerator<ProcessEvent> {
+          yield { kind: "stdout", bytes: utf8.encode("ok") }
+          yield { kind: "exit", code: 0, signal: null }
+        },
+      }
+      return Promise.resolve(child)
+    },
+  }
+  const handler = computerRun({ computer: fake, bytes: plane, budgetMs: 1000 })
+  const fact = factOf(
+    await handler({ read: machine.read, registers: machine.state().registers, args: { program: "prog", args: ["--x"] }, call: descriptor.id }),
+  )
+  assert.deepEqual(seen.launch?.interpreter, ["python3"])
+  assert.deepEqual([...(seen.launch?.bytes ?? [])], [...source])
+  assert.deepEqual(seen.args, ["--x"])
+  assert.equal(textOf(fact["stdout"]), "ok")
+})
+
+test("a descriptor whose payload's key died answers as its tombstone", async () => {
+  const { machine, port, plane, run, drop } = rig()
+  const gone = new MemoryBytes().write(utf8.encode("shredded")) // an address the rig's plane never held
+  assert.ok(!plane.has(gone))
+  const [descriptor] = port.land([draftOf({ kind: "bytes", blob: gone, mediaType: "text/x-python", size: 8 }, "world")])
+  assert.ok(descriptor !== undefined)
+  machine.writeRegisters([{ name: "dead", block: descriptor.id }])
+  const fact = factOf(await run({ program: "dead" }))
+  assert.equal(fact["fault"], "blob_shredded")
+  drop()
+})
+
+test("the manifest seal: an ESM program survives a commonjs workspace manifest", async () => {
+  // the incident: npm wrote `"type": "commonjs"` into the workspace and
+  // every ESM daemon died silently with exit 0
+  const { workspace, machine, port, plane, run, drop } = rig()
+  writeFileSync(join(workspace, "package.json"), '{"type":"commonjs"}\n')
+  const source = utf8.encode('import { basename } from "node:path"\nconsole.log("esm", basename("/x/ok"))\n')
+  const blob = plane.write(source)
+  const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "text/javascript", size: source.length }, "world")])
+  assert.ok(descriptor !== undefined)
+  machine.writeRegisters([{ name: "esm", block: descriptor.id }])
+  const fact = factOf(await run({ program: "esm" }))
+  assert.deepEqual(fact["exit"], { code: 0, signal: null })
+  assert.equal(textOf(fact["stdout"]), "esm ok\n")
+  // the sandbox manifest is the neutral seal, and the workspace manifest stood unrevised
+  assert.equal(readFileSync(join(workspace, ".run", "package.json"), "utf8"), "{}\n")
+  assert.equal(readFileSync(join(workspace, "package.json"), "utf8"), '{"type":"commonjs"}\n')
+  drop()
+})
+
+test("the environment seal: the child sees no machine handle, no provider key", async () => {
+  const sealed = sealedEnv(
+    { PATH: process.env["PATH"], BERRY_PORT: "8787", LOG: "debug", OPENAI_API_KEY: "sk-x", KEEP: "yes" },
+    ["OPENAI_API_KEY"],
+  )
+  assert.deepEqual(Object.keys(sealed).sort(), ["KEEP", "PATH"])
+  const { run, drop } = rig({ env: sealed })
+  const fact = factOf(
+    await run({ program: "printenv BERRY_PORT || echo NO-PORT; printenv OPENAI_API_KEY || echo NO-KEY; printenv KEEP" }),
+  )
+  assert.equal(textOf(fact["stdout"]), "NO-PORT\nNO-KEY\nyes\n")
+  drop()
+})
+
+test("output beyond the inline ceiling lands on the plane; the pair spells the descriptor", async () => {
+  const { plane, run, drop } = rig({ inlineLimit: 8 })
+  const outcome = await run({ program: "echo 0123456789abcdef" })
+  const fact = factOf(outcome)
+  const stdout = fact["stdout"]
+  assert.ok(isJsonRecord(stdout))
+  assert.equal(stdout["size"], 17)
+  assert.match(textOf(stdout["head"]), /^0123456789abcdef/)
+  // the descriptor rides appends and its json-spelled address matches —
+  // the pair commits before the appends, so the address is a string
+  const descriptor = (outcome.appends ?? [])[0]
+  assert.ok(descriptor !== undefined && descriptor.body.kind === "bytes")
+  assert.equal(utf8back.decode(plane.read(descriptor.body.blob)), "0123456789abcdef\n")
+  drop()
+})
+
+test("the budget ends an eternal program — TERM, then KILL, and the pair teaches", async () => {
+  const { run, drop } = rig({ budgetMs: 250, graceMs: 200 })
+  const started = Date.now()
+  const fact = factOf(await run({ program: "sleep 30" }))
+  assert.equal(fact["fault"], "run_budget_exhausted")
+  const exit = fact["exit"]
+  assert.ok(isJsonRecord(exit) && exit["signal"] === "SIGTERM")
+  assert.ok(Date.now() - started >= 250)
+  drop()
+})
+
+test("lingers: a shell that backgrounded a child and died leaves the fact, never a silent ok", async () => {
+  const { run, drop } = rig()
+  const fact = factOf(await run({ program: "sleep 2 >/dev/null 2>&1 & echo bg" }))
+  assert.equal(textOf(fact["stdout"]), "bg\n")
+  assert.equal(fact["lingers"], true)
+  drop()
+})
+
+test("a launch that fails is ONE named fault, never a fabricated exit", async () => {
+  // the port: whichever road the errno takes — a sync throw or an error
+  // event — one rejection, no fabricated exit (seven mute `exit
+  // null/null` records once taught nothing)
+  const workspace = mkdtempSync(join(tmpdir(), "berry-computer-"))
+  const host = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
+  await assert.rejects(
+    host.spawn({ bytes: utf8.encode("#!/bin/sh\n"), interpreter: ["berry-absent-interpreter"] }, [], new AbortController().signal),
+    /ENOENT/,
+  )
+  rmSync(workspace, { recursive: true, force: true })
+  // the gesture: the rejection meets the one named fault
+  const machine = new Machine(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(machine)
+  const failing: Computer = { spawn: () => Promise.reject(new Error("ETXTBSY: text file busy")) }
+  const handler = computerRun({ computer: failing, bytes: new MemoryBytes(), budgetMs: 1000 })
+  const call = port.place("call frame")
+  const fact = factOf(await handler({ read: machine.read, registers: machine.state().registers, args: "echo hi", call }))
+  assert.equal(fact["fault"], "process_spawn_failed")
+  assert.match(textOf(fact["observed"]), /ETXTBSY/)
+})
+
+test("the ring: a program writes a file into the partition and the model loads it by path", async () => {
+  // one filesystem as the shared memory of both machines — the workspace
+  // IS the disk: the gesture's own outcome carries the remount, so the
+  // file is on the tape before the model's next look
+  const disk = mkdtempSync(join(tmpdir(), "berry-ring-"))
+  writeFileSync(join(disk, "system.md"), "You are the ring witness.\n")
+  const plane = new MemoryBytes()
+  const computer = new HostComputer({ workspace: disk, env: sealedEnv(process.env, []) })
+  const handler = remounting(computerRun({ computer, bytes: plane, budgetMs: 10_000 }), disk, plane)
+  const model = new ScriptedModel([
+    trap("run", { program: "echo ring > note.md" }),
+    trap("load", { name: "disk/note.md" }),
+    say("closed"),
+  ])
+  const tape = new MemoryTape()
+  const machine = new Machine(tape, model, { ...TRAP_TABLE, run: handler })
+  const port = new Port(machine)
+  mountDisk(machine, port, disk, plane)
+  port.deliver("go")
+  await machine.settle()
+  const results: string[] = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    if (block?.body.kind === "result") results.push(JSON.stringify(block.body.content))
+  }
+  // the run's pair, then the load's pair carrying the file the program wrote
+  assert.ok(results.some((held) => held.includes('"code":0')))
+  assert.ok(results.some((held) => held.includes("ring\\n")))
+  // the register moved with the gesture: `disk` names the remounted root
+  const root = machine.state().registers.bindings.get("disk")
+  assert.ok(root !== undefined)
+  const spelled = JSON.stringify(machine.read(root)?.body)
+  assert.match(spelled, /note\.md/)
+  rmSync(disk, { recursive: true, force: true })
+})
+
+test("run without a program teaches the gesture's shape", async () => {
+  const { run, drop } = rig()
+  const fact = factOf(await run({}))
+  assert.equal(fact["fault"], "run_program_missing")
+  drop()
+})

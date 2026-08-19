@@ -1,5 +1,7 @@
 # machine-lived state: the tape and the byte plane — never content
 .berry/
+# the computer's sandbox of materialized program copies — machinery
+disk/.run/
 
 # dependencies and build output
 node_modules/

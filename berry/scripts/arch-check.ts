@@ -41,7 +41,9 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   // yaml: the catalog IS a yaml document; a proven parser is bought, never hand-rolled
   model: { may: ["tape", "model"], types: ["machine"], platform: ["node:fs"], npm: ["yaml"] },
   infra: { may: ["infra"], platform: ["node:fs"], npm: false },
-  adapters: { may: ["tape", "machine", "model", "infra", "adapters"], platform: "any", npm: true },
+  // types world: the device seam — a port declared in world (computer) is
+  // driven by an adapter; type-only, the mirror of world's ToolWire read
+  adapters: { may: ["tape", "machine", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
   // crypto: the peer door's keys — a machine's identity lives beside the tape, never on it
   world: { may: ["tape", "machine", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the door IS transport; RFC 6455 is a protocol automaton, bought

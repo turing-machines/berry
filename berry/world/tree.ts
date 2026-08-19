@@ -3,6 +3,7 @@ import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf, manifestOf, textOfBody } from "../tape/block.ts"
+import type { Bytes } from "../tape/bytes.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is a standing
@@ -17,8 +18,10 @@ import { draftOf, idOf, manifestOf, textOfBody } from "../tape/block.ts"
  * re-landing a tree costs exactly its changed path to the root.
  */
 
-/** Directories that are machinery, never content. */
-const NEVER_CONTENT = new Set([".git", "node_modules"])
+/** Directories that are machinery, never content — `.run` is the
+ * computer's sandbox of materialized program copies inside the shared
+ * partition. */
+const NEVER_CONTENT = new Set([".git", "node_modules", ".run"])
 
 /** The manifest's segment law, spelled once: a tree names children by
  * single path segments — anything else is a record trying to walk out of
@@ -42,8 +45,14 @@ const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
  * Compose a directory into a closure bundle: drafts in landing order
  * (leaves before roots) with pre-minted cross-references — an address is a
  * function of content alone, so the tree can be spelled before it lands.
+ *
+ * A binary file rides the byte plane, never a tree leaf: given a plane,
+ * the payload writes there and the leaf is its `bytes` descriptor — the
+ * media type stays undeclared (application/octet-stream), because the
+ * sink never sniffs; without a plane a binary file refuses, teaching
+ * where the payload belongs.
  */
-export const treeDrafts = (dir: string): Readonly<{ root: Hash; drafts: readonly Draft[] }> => {
+export const treeDrafts = (dir: string, plane?: Bytes): Readonly<{ root: Hash; drafts: readonly Draft[] }> => {
   const drafts: Draft[] = []
   const seen = new Set<string>()
   const push = (draft: Draft): Hash => {
@@ -65,9 +74,14 @@ export const treeDrafts = (dir: string): Readonly<{ root: Hash; drafts: readonly
         const bytes = readFileSync(path)
         const text = bytes.toString("utf8")
         if (!Buffer.from(text, "utf8").equals(bytes)) {
-          throw new Error(`tree: ${path} is not UTF-8 text — binary payloads ride the byte plane, not tree leaves`)
+          if (plane === undefined) {
+            throw new Error(`tree: ${path} is not UTF-8 text — binary payloads ride the byte plane, not tree leaves`)
+          }
+          const blob = plane.write(new Uint8Array(bytes))
+          entries[name] = push(draftOf({ kind: "bytes", blob, mediaType: "application/octet-stream", size: bytes.length }, "world"))
+        } else {
+          entries[name] = push(leafDraft(text))
         }
-        entries[name] = push(leafDraft(text))
       }
     }
     return push(treeDraft(entries))
