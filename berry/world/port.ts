@@ -8,7 +8,7 @@ import type { Machine } from "../machine/machine.ts"
  * machine's own traps use, so the record reads in one vocabulary whoever
  * the author was; authorship rides in provenance. Ports and the step are
  * the only writers (§12.4). Registers are not written here: power-on is
- * the machine's own boot — a register write, not a record.
+ * the machine's own power-on — a register write, not a record.
  */
 export class Port {
   private readonly machine: Machine

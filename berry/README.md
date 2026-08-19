@@ -51,16 +51,16 @@ npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trac
 
 ## The disk
 
-`disk/` is the machine's disk — its boot partition: power-on reads it,
-the exchange between disk and memory rides closures (a tree lands onto
-the tape — the MBR read) and the register file writes from its pins —
-`system.md` becomes the standing declaration, the whole partition stands
-bound as `disk`. Registers are volatile: every power-on boots them again,
-the way firmware loads a processor; an unchanged disk costs nothing
-(identical records collapse) and the chain always continues from the tape.
+`disk/` is the machine's disk: power-on mounts it — the exchange between
+disk and memory rides closures (a tree lands onto the tape) and the
+register file writes from its pins — `system.md` becomes the standing
+declaration, the whole partition stands bound as `disk`. Registers are
+volatile: every power-on writes them again, the way firmware loads a
+processor; an unchanged disk costs nothing (identical records collapse)
+and the chain always continues from the tape.
 
 User tools live at `disk/tools/*.json` — one wire definition per tool
-(name, description, parameters), landing with the boot closure so the
+(name, description, parameters), landing with the disk closure so the
 model can read its own instruments off the tape. The definition is data;
 the capability is a service the composition seats by name (the first:
 `web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition

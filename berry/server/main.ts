@@ -2,7 +2,7 @@ import { join } from "node:path"
 import { FileTape } from "../adapters/file-storage.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
-import { bootFromDisk } from "../world/disk.ts"
+import { mountDisk } from "../world/disk.ts"
 import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
@@ -38,7 +38,7 @@ const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) =>
 
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
 
-// user tools: the definition lives on the disk's boot partition; the capability is a
+// user tools: the definition lives on the disk; the capability is a
 // handler seated here by name — a definition without its capability is
 // not projected (a dead tool teaches nobody) and the diary says why
 const diskDir = join(import.meta.dirname, "..", "disk")
@@ -66,10 +66,10 @@ const tape = new WatchableTape(new FileTape(dir))
 const machine = new Machine(tape, model, table)
 const berryPort = new Port(machine)
 
-// power-on reads the disk's boot partition — the exchange is a closure
-// (an unchanged disk costs nothing) and the registers write from its pins
-const disk = bootFromDisk(machine, berryPort, diskDir)
-console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the boot partition`)
+// power-on mounts the disk — the exchange is a closure (an unchanged
+// disk costs nothing) and the registers write from its pins
+const disk = mountDisk(machine, berryPort, diskDir)
+console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mounted partition`)
 
 // power-on continues what the tape owes — recovery pairs and resumed
 // debts settle without waiting for the first knock on the door

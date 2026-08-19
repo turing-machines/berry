@@ -197,7 +197,7 @@ test("a path is a compound name — late at the root, pinned below; a missing se
     const machine = new Machine(tape, model)
     const port = new Port(machine)
     port.land(drafts)
-    machine.boot([{ name: "tree", block: root }])
+    machine.writeRegisters([{ name: "tree", block: root }])
     port.deliver("go")
     await machine.settle()
     const results = resultsOf(machine, tape)
@@ -235,7 +235,7 @@ test("the exact standing word wins over a walk, and a re-bound root moves every 
     writeFileSync(join(dir, "steps", "two.md"), "step two, revised", "utf8")
     const revised = treeDrafts(dir)
     port.land(revised.drafts)
-    machine.boot([
+    machine.writeRegisters([
       { name: "tree", block: revised.root },
       { name: "tree/ROUTINE.md", block: landedDecoy.id },
     ])

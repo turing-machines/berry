@@ -14,7 +14,7 @@ import type { Model } from "../model/model.ts"
 /**
  * The machine (§5–§7): the one subject. One register file, one chain, one
  * ALU. The registers are the processor's own volatile state — power-on
- * writes them (boot), `bind` re-writes them, power-off loses them; the
+ * writes them, `bind` re-writes them, power-off loses them; the
  * tape carries content and the chain's facts derive from it. The step is
  * the one appender within a cycle; ports are the only other writers
  * (§12.4). THE TAPE ACTIVATES: a committed write moves the fold, and the
@@ -48,10 +48,11 @@ export class Machine {
     this.recover()
   }
 
-  /** boot: write the register file — the power-on act. Something the tape
-   * already holds (a system record, a disk root) becomes configuration.
-   * Not a record, not an instruction: a register write from the world. */
-  boot(writes: readonly RegisterWrite[]): void {
+  /** Write the register file — the power-on act and nothing more.
+   * Something the tape already holds (a system record, a disk root)
+   * becomes configuration. Not a record, not an instruction: a register
+   * write from the world. */
+  writeRegisters(writes: readonly RegisterWrite[]): void {
     for (const write of writes) writeRegister(this.registers, write.name, write.block, write.tools)
   }
 

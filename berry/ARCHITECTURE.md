@@ -246,15 +246,15 @@ resumption is simply a fact the first look reads. A closed trace owes nothing:
 its close pair is terminal, never a continuation. Idle is a declared state: a
 machine with no debt is inactive, and this is visible.
 
-## 7. Boot: the Disk into the Registers
+## 7. Power-On: the Disk into the Registers
 
-**Boot is a register write, not a record and not an instruction.** The disk
-is persistent storage beside the volatile machine, and the exchange between
-disk and memory rides the one unit of exchange: power-on reads the disk's
-boot partition and lands it as a closure onto the tape (disk into memory —
-the MBR read; an unchanged disk costs nothing, identical records collapse),
-then writes the register file from its pins: `system.md` becomes the
-standing declaration, the whole partition stands bound to walk. Every power-on writes the
+**Power-on is a register write, not a record and not an instruction.** The
+disk is persistent storage beside the volatile machine, and the exchange
+between disk and memory rides the one unit of exchange: power-on MOUNTS the
+disk — its partition lands as a closure onto the tape (disk into memory; an
+unchanged disk costs nothing, identical records collapse), then the register
+file writes from its pins: `system.md` becomes the standing declaration, the
+whole partition stands bound to walk. Every power-on writes the
 registers again, the way firmware loads a processor; the chain, meanwhile,
 continues from the tape — **restart does not exist for the trace**: it
 continues or it is closed.

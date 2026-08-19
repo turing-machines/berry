@@ -15,7 +15,7 @@ import { compile } from "../machine/compile.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { bootFromDisk } from "../world/disk.ts"
+import { mountDisk } from "../world/disk.ts"
 
 /**
  * Conformance (ARCHITECTURE.md §12): the witnesses. One machine, one
@@ -68,7 +68,7 @@ test("§12.2 the chain refolds bit-for-bit — erase all materializations, fold 
 
 test("§12.3 compilation is byte-identical — the same tip and registers compile to a byte-equal context, twice", async () => {
   const { machine, port } = rig([say("noted")])
-  machine.boot([{ name: "notes", block: port.place("standing notes") }])
+  machine.writeRegisters([{ name: "notes", block: port.place("standing notes") }])
   port.deliver("hello")
   await machine.settle()
   port.deliver("pending input stays queued")
@@ -197,7 +197,7 @@ test("the registers are memory-mapped — load reads a pin, an unset pin and the
     say("done"),
   ])
   const declaration = port.place("You are the machine.")
-  machine.boot([{ name: "system", block: declaration }])
+  machine.writeRegisters([{ name: "system", block: declaration }])
   port.deliver("read your registers")
   await machine.settle()
   const results = resultsOf(machine, tape)
@@ -210,7 +210,7 @@ test("the registers are memory-mapped — load reads a pin, an unset pin and the
 test("the register file projects as a mapped region — the model reads its own registers by ordinary fetch", async () => {
   const { machine, port } = rig([say("seen")])
   const pin = port.place("declaration")
-  machine.boot([
+  machine.writeRegisters([
     { name: "system", block: pin },
     { name: "disk", block: pin },
   ])
@@ -230,7 +230,7 @@ test("the visibility cursor — the window begins after the block `after` names;
   const cut = machine.state().chain.tip as Hash
   port.deliver("two")
   await machine.settle()
-  machine.boot([{ name: "after", block: cut }])
+  machine.writeRegisters([{ name: "after", block: cut }])
   const context = compile(machine.read, machine.state())
   const text = canonicalText(context.messages as unknown as Json)
   assert.ok(!text.includes("first")) // before the cursor: out of view
@@ -374,12 +374,12 @@ test("recovery heals — a dangling trap pairs at power-on with a teaching fault
   assert.match(canonicalText(pair.body.content as unknown as Json), /machine_restarted/)
 })
 
-test("the machine boots from its disk — the closure lands, the registers write from its pins", () => {
+test("power-on mounts the disk — the closure lands, the registers write from its pins", () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-disk-"))
   try {
     writeFileSync(join(dir, "system.md"), "You are a helpful machine.", "utf8")
     const { tape, machine, port } = rig([])
-    const disk = bootFromDisk(machine, port, dir)
+    const disk = mountDisk(machine, port, dir)
     const registers = machine.state().registers
     assert.equal(registers.bindings.get("disk"), disk.root)
     assert.ok(registers.system !== undefined)
@@ -388,7 +388,7 @@ test("the machine boots from its disk — the closure lands, the registers write
     assert.match(canonicalText(system.body as unknown as Json), /helpful machine/)
     // an unchanged disk costs nothing: identical records collapse
     const before = [...tape.scan()].length
-    bootFromDisk(machine, port, dir)
+    mountDisk(machine, port, dir)
     assert.equal([...tape.scan()].length, before)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -398,13 +398,13 @@ test("the machine boots from its disk — the closure lands, the registers write
 test("erasure behind the visibility floor is invisible — the reader is total under a pruned tape", async () => {
   const { tape, machine, port } = rig([say("one"), say("two"), say("three")])
   const pin = port.place("standing declaration")
-  machine.boot([{ name: "system", block: pin }])
+  machine.writeRegisters([{ name: "system", block: pin }])
   port.deliver("first")
   await machine.settle()
   port.deliver("second")
   await machine.settle()
   const cut = machine.state().chain.tip as Hash // the second output becomes the visibility floor
-  machine.boot([{ name: "after", block: cut }])
+  machine.writeRegisters([{ name: "after", block: cut }])
   port.deliver("third")
   await machine.settle()
   const before = machine.state()
@@ -428,7 +428,7 @@ test("erasure behind the visibility floor is invisible — the reader is total u
   for (const hash of tape.scan()) if (visible.has(hash as string)) prunedTape.append(tape.read(hash))
   assert.ok([...prunedTape.scan()].length < [...tape.scan()].length) // something is truly gone
   const reborn = new Machine(prunedTape, new ScriptedModel([]))
-  reborn.boot([
+  reborn.writeRegisters([
     { name: "system", block: pin },
     { name: "after", block: cut }, // the floor's name survives; its bytes need not
   ])
