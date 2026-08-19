@@ -1,4 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Name } from "../tape/block.ts"
 import { decodeBlock } from "../tape/block.ts"
@@ -27,10 +28,6 @@ export type State = Readonly<{
 
 export type BlockReader = (hash: Hash) => Block | undefined
 
-/** The fold reads and scans; the writing port is out of its type reach —
- * §10.1 confinement of the one := extends to every derivation. */
-type Scannable = Pick<Tape, "scan">
-
 export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
   return (hash) => {
     let bytes: Uint8Array
@@ -56,8 +53,11 @@ const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; arg
  * unchained or forked write is inert. An answered close-trap is the
  * terminal. Inputs not yet drawn into the trace are the queue; standing
  * data (kind "data") is inert until fetched — it never queues.
+ *
+ * The fold reads and scans; the writing port is out of its type reach —
+ * §10.1 confinement of the one := extends to every derivation.
  */
-export const foldChain = (tape: Scannable, read: BlockReader): Chain => {
+export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain => {
   let tip: Hash | undefined
   let status: "open" | "closed" = "open"
   const inputs: Hash[] = []
@@ -85,13 +85,7 @@ export const foldChain = (tape: Scannable, read: BlockReader): Chain => {
       if (body.kind === "result" && callOf(read, body.call)?.tool === "close") {
         // a fault teaches; it closes nothing — only a clean pair is the terminal
         const record = body.content.find((part) => part.kind === "json")
-        const faulted =
-          record !== undefined &&
-          record.kind === "json" &&
-          typeof record.value === "object" &&
-          record.value !== null &&
-          !Array.isArray(record.value) &&
-          "fault" in record.value
+        const faulted = record?.kind === "json" && isJsonRecord(record.value) && "fault" in record.value
         if (!faulted) status = "closed"
       }
     }

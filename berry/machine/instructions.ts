@@ -1,5 +1,5 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { readHashText } from "../tape/hash.ts"
+import { isJsonRecord, readHashText } from "../tape/hash.ts"
 import type { Content, Draft, Name, Provenance } from "../tape/block.ts"
 import { contentOfBody, draftOf, idOf, manifestOf, pairOf } from "../tape/block.ts"
 import type { BlockReader } from "./fold.ts"
@@ -61,8 +61,10 @@ export const closeDrafts = (tip: Hash | undefined, provenance: Provenance): read
   return [output, pairOf(idOf(output), [{ kind: "json", value: { closed: true } }])]
 }
 
-const argsOf = (args: Json): { readonly [key: string]: Json } =>
-  typeof args === "object" && args !== null && !Array.isArray(args) ? (args as { [key: string]: Json }) : {}
+/** The charitable read of a call's args, spelled once: a json record
+ * passes whole, anything else reads empty — each service's own checks
+ * teach from there. Monitor services read theirs through here too. */
+export const argsOf = (args: Json): { readonly [key: string]: Json } => (isJsonRecord(args) ? args : {})
 
 /** The addressing law (§2.1/§5), spelled once: a spelled address pins; a
  * name resolves in the registers; a path (`disk/system.md`) resolves its

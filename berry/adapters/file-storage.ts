@@ -47,8 +47,8 @@ export class FileTape implements Tape {
     return this.memory.read(hash)
   }
 
-  scan(after?: Hash): Iterable<Hash> {
-    return this.memory.scan(after)
+  scan(): Iterable<Hash> {
+    return this.memory.scan()
   }
 }
 

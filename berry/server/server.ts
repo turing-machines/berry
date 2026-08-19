@@ -4,7 +4,8 @@ import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Draft } from "../tape/block.ts"
 import { decodeBlock, encodeDraft } from "../tape/block.ts"
-import { mintHash } from "../tape/hash.ts"
+import type { Json } from "../tape/hash.ts"
+import { isJsonRecord, mintHash } from "../tape/hash.ts"
 import { reach } from "../machine/fold.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "../world/port.ts"
@@ -54,7 +55,7 @@ const answer = (res: ServerResponse, status: number, body: unknown): void => {
 const fault = (res: ServerResponse, status: number, code: string, hint?: string): void =>
   answer(res, status, { fault: { code, ...(hint === undefined ? {} : { hint }) } })
 
-const readBody = (req: IncomingMessage): Promise<unknown> =>
+const readBody = (req: IncomingMessage): Promise<Json> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
@@ -65,19 +66,13 @@ const readBody = (req: IncomingMessage): Promise<unknown> =>
     })
     req.on("end", () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"))
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Json)
       } catch {
         reject(new Error("body is not JSON"))
       }
     })
     req.on("error", reject)
   })
-
-const field = (body: unknown, name: string): string | undefined => {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined
-  const held = (body as { [key: string]: unknown })[name]
-  return typeof held === "string" && held !== "" ? held : undefined
-}
 
 /** Trace-bearing kinds: what the conversation page shows. Standing data
  * and byte-plane records stay off — the closure door reads them by root. */
@@ -93,11 +88,6 @@ export const serve = (deps: ServerDeps): Server => {
     for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(text)
   }
 
-  // THE TAPE ACTIVATES, the wire included: every landed write notifies
-  tape.watch((hash) => {
-    broadcast({ kind: "tape", tip: hash as string })
-  })
-
   // the door never steps; one settle runs and reports its faults loudly
   const kick = (): void => {
     machine.settle().catch((error: unknown) => {
@@ -105,11 +95,15 @@ export const serve = (deps: ServerDeps): Server => {
       broadcast({ kind: "fault", code: "settle_failed", hint: String(error).slice(0, 300) })
     })
   }
-  // THE TAPE ACTIVATES, the loop included: every landed write pumps one
-  // settle — no route or program can forget to wake the machine, because
-  // waking is the write's own act, never the writer's memory. The microtask
-  // lets a multi-record act land whole before the loop looks.
-  tape.watch(() => queueMicrotask(kick))
+  // THE TAPE ACTIVATES, the wire and the loop alike: every landed write
+  // notifies the clients and pumps one settle — no route or program can
+  // forget to wake the machine, because waking is the write's own act,
+  // never the writer's memory. The microtask lets a multi-record act land
+  // whole before the loop looks.
+  tape.watch((hash) => {
+    broadcast({ kind: "tape", tip: hash as string })
+    queueMicrotask(kick)
+  })
 
   const stateView = (): StateView => {
     const registers = machine.state().registers
@@ -164,7 +158,7 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "POST /closure") {
       const body = await readBody(req)
-      const records = (body as { records?: unknown }).records
+      const records = isJsonRecord(body) ? body["records"] : undefined
       if (!Array.isArray(records) || records.length === 0) {
         fault(res, 400, "closure_invalid", "POST /closure { records: [...] } — leaves before roots, 1MB per bundle")
         return
@@ -174,7 +168,7 @@ export const serve = (deps: ServerDeps): Server => {
       const drafts: Draft[] = []
       const landing = new Set<string>()
       for (const [index, held] of records.entries()) {
-        const draft = held as Draft
+        const draft = held as unknown as Draft
         // decodeBlock validates the record's shape; the id is carried, not
         // checked, so a placeholder address serves the validation
         const bytes = encodeDraft(draft)
@@ -225,7 +219,8 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "POST /send") {
       const body = await readBody(req)
-      const text = field(body, "text")
+      const spoken = isJsonRecord(body) ? body["text"] : undefined
+      const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
       if (text === undefined) {
         fault(res, 400, "send_invalid", "POST /send { text }")
         return

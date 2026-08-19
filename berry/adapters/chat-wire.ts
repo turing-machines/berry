@@ -1,4 +1,5 @@
 import type { Json } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
 import type { Completion, Name } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
 
@@ -50,20 +51,20 @@ export const textOfParts = (content: Json): string => {
   if (!Array.isArray(content)) return ""
   const out: string[] = []
   for (const part of content) {
-    if (typeof part !== "object" || part === null || Array.isArray(part)) continue
-    const held = part as { [key: string]: Json }
-    if (held["kind"] === "text" && typeof held["text"] === "string") out.push(held["text"])
-    else if (held["kind"] === "json") out.push(JSON.stringify(held["value"]))
-    else if (held["kind"] === "block" && typeof held["block"] === "string") out.push(held["block"])
+    if (!isJsonRecord(part)) continue
+    if (part["kind"] === "text" && typeof part["text"] === "string") out.push(part["text"])
+    else if (part["kind"] === "json") out.push(JSON.stringify(part["value"]))
+    else if (part["kind"] === "block" && typeof part["block"] === "string") out.push(part["block"])
   }
   return out.join("\n")
 }
 
 type WireMessage = { [key: string]: Json }
 
-/** The dialect caps a call id at 64 characters; the bare digest is the
+/** The dialect caps a call id at 64 characters; a call is a tape address
+ * (the decode law spells it sha256:<64 hex>), so the bare digest IS the
  * address inside the cap — still minted by our own tape, never by the wire. */
-const wireCallId = (call: string): string => (call.startsWith("sha256:") ? call.slice(7) : call.slice(0, 64))
+const wireCallId = (call: string): string => call.slice("sha256:".length)
 
 /** Render the canonical context onto the wire. A trap output and its result
  * always ride the trace in the same breath (§3 pairing law), so pairing is
@@ -77,22 +78,18 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
 
   let pending: { at: number; call: Readonly<{ tool: string; args: Json }> } | undefined
   for (const message of context.messages) {
-    if (typeof message !== "object" || message === null || Array.isArray(message)) continue
-    const held = message as { [key: string]: Json }
-    const role = held["role"]
+    if (!isJsonRecord(message)) continue
+    const role = message["role"]
     if (role === "user") {
-      out.push({ role: "user", content: textOfParts(held["content"] ?? null) })
+      out.push({ role: "user", content: textOfParts(message["content"] ?? null) })
     } else if (role === "assistant") {
-      const text = textOfParts(held["content"] ?? null)
+      const text = textOfParts(message["content"] ?? null)
       out.push({ role: "assistant", content: text === "" ? null : text })
-      const call = held["call"]
-      pending =
-        typeof call === "object" && call !== null && !Array.isArray(call)
-          ? { at: out.length - 1, call: call as { tool: string; args: Json } }
-          : undefined
+      const call = message["call"]
+      pending = isJsonRecord(call) ? { at: out.length - 1, call: call as { tool: string; args: Json } } : undefined
     } else if (role === "result") {
-      const call = typeof held["call"] === "string" ? (held["call"] as string) : ""
-      const text = textOfParts(held["content"] ?? null)
+      const call = typeof message["call"] === "string" ? message["call"] : ""
+      const text = textOfParts(message["content"] ?? null)
       if (pending !== undefined && call !== "") {
         const assistant = out[pending.at] as WireMessage
         const id = wireCallId(call)
@@ -131,14 +128,11 @@ export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = [
  * do not live here — a provider's own noise dies in that provider's
  * adapter, before this reader. */
 export const readCompletion = (payload: Json): Completion => {
-  const root = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as { [key: string]: Json }) : {}
+  const root = isJsonRecord(payload) ? payload : {}
   const choices = root["choices"]
   const choice = Array.isArray(choices) && choices.length > 0 ? choices[0] : undefined
-  const held = typeof choice === "object" && choice !== null && !Array.isArray(choice) ? (choice as { [key: string]: Json }) : {}
-  const message =
-    typeof held["message"] === "object" && held["message"] !== null && !Array.isArray(held["message"])
-      ? (held["message"] as { [key: string]: Json })
-      : {}
+  const held = isJsonRecord(choice) ? choice : {}
+  const message = isJsonRecord(held["message"]) ? held["message"] : {}
 
   const content: { kind: "text"; text: string }[] = []
   if (typeof message["content"] === "string" && message["content"] !== "") {
@@ -148,11 +142,8 @@ export const readCompletion = (payload: Json): Completion => {
   const calls = message["tool_calls"]
   if (Array.isArray(calls) && calls.length > 0) {
     const first = calls[0]
-    const call = typeof first === "object" && first !== null && !Array.isArray(first) ? (first as { [key: string]: Json }) : {}
-    const fn =
-      typeof call["function"] === "object" && call["function"] !== null && !Array.isArray(call["function"])
-        ? (call["function"] as { [key: string]: Json })
-        : {}
+    const call = isJsonRecord(first) ? first : {}
+    const fn = isJsonRecord(call["function"]) ? call["function"] : {}
     const spelled = typeof fn["name"] === "string" ? fn["name"] : ""
     const tool = spelled.replace(/^(functions?[./]|tools[./])/, "") // tools/<name> and <name> are the same tool
     let args: Json = null

@@ -96,7 +96,7 @@ type Hash = string & { readonly __mint: "tape" }
 interface Tape {
   append(bytes: Uint8Array): Hash      // the machine's one := ; the address is the OUTPUT
   read(hash: Hash): Uint8Array         // re-hashed and verified on the way out
-  scan(after?: Hash): Iterable<Hash>   // tape order IS machine time
+  scan(): Iterable<Hash>               // tape order IS machine time
 }
 ```
 

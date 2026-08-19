@@ -2,6 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
+import { closeDrafts } from "../machine/instructions.ts"
 
 /**
  * A port (§8): the world writing onto the tape — in the same format the
@@ -50,9 +51,12 @@ export class Port {
     this.machine.commit([draftOf({ kind: "input", content: parts }, "world", ...(moment === undefined ? [] : [moment]))])
   }
 
-  /** Close from the world: the same trap/result pair the machine's own
-   * gesture leaves, wearing world provenance (§8) — one close mechanism. */
+  /** Close from the world (§8): the same atomic trap/result pair the
+   * machine's own gesture leaves, composed by the one composer, wearing
+   * world provenance — one close mechanism, and it is a port act (§12.4). */
   close(): void {
-    this.machine.close()
+    const chain = this.machine.state().chain
+    if (chain.status !== "open") return
+    this.machine.commit(closeDrafts(chain.tip, "world"), { tip: chain.tip })
   }
 }

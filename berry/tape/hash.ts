@@ -18,6 +18,11 @@ export type Hash = string & { readonly __mint: "tape" }
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
+/** The json-record test, spelled once: a record value is an object — never
+ * null, never an array. Every charitable reader narrows through here. */
+export const isJsonRecord = (value: Json | undefined): value is { readonly [key: string]: Json } =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
 const STRICT = /^sha256:[0-9a-f]{64}$/
 const ANY_CASE = /^sha256:[0-9a-fA-F]{64}$/
 

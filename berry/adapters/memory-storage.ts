@@ -27,14 +27,8 @@ export class MemoryTape implements Tape {
     return verifyServed(hash, bytes)
   }
 
-  *scan(after?: Hash): Iterable<Hash> {
-    let from = 0
-    if (after !== undefined) {
-      const at = this.order.indexOf(after)
-      if (at < 0) throw new Error(`tape: unknown scan point ${after}`)
-      from = at + 1
-    }
-    for (let i = from; i < this.order.length; i++) yield this.order[i] as Hash
+  *scan(): Iterable<Hash> {
+    yield* this.order
   }
 }
 

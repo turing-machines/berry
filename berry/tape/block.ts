@@ -1,5 +1,5 @@
 import type { Hash, Json } from "./hash.ts"
-import { canonicalBytes, isCanonicalAddress, mintHash, textOfBytes } from "./hash.ts"
+import { canonicalBytes, isCanonicalAddress, isJsonRecord, mintHash, textOfBytes } from "./hash.ts"
 
 /**
  * The record format (§3): four fields, no fifth. A block's id IS its tape
@@ -51,17 +51,13 @@ export const encodeDraft = (draft: Draft): Uint8Array =>
     provenance: draft.provenance,
   })
 
-const isObject = (value: unknown): value is { [key: string]: Json } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
-const isContent = (value: unknown): value is Content =>
+const isContent = (value: Json | undefined): value is Content =>
   Array.isArray(value) &&
   value.every((part) => {
-    if (!isObject(part as Json)) return false
-    const held = part as { [key: string]: Json }
-    if (held["kind"] === "text") return typeof held["text"] === "string"
-    if (held["kind"] === "json") return "value" in held
-    if (held["kind"] === "block") return isCanonicalAddress(held["block"])
+    if (!isJsonRecord(part)) return false
+    if (part["kind"] === "text") return typeof part["text"] === "string"
+    if (part["kind"] === "json") return "value" in part
+    if (part["kind"] === "block") return isCanonicalAddress(part["block"])
     return false
   })
 
@@ -76,11 +72,11 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
       return isContent(body["content"])
     case "output": {
       const completion = body["completion"]
-      if (!isObject(completion)) return false
+      if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
       if (!isContent(completion["content"])) return false
       const call = completion["call"]
-      return call === undefined || (isObject(call) && typeof call["tool"] === "string")
+      return call === undefined || (isJsonRecord(call) && typeof call["tool"] === "string")
     }
     case "result":
       return isCanonicalAddress(body["call"]) && isContent(body["content"])
@@ -100,11 +96,11 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   } catch {
     return undefined // not a record — byte-plane material stays inert to the fold
   }
-  if (!isObject(value)) return undefined
+  if (!isJsonRecord(value)) return undefined
   const parents = value["parents"]
   const body = value["body"]
   const provenance = value["provenance"]
-  if (!Array.isArray(parents) || !isObject(body)) return undefined
+  if (!Array.isArray(parents) || !isJsonRecord(body)) return undefined
   if (typeof provenance !== "string" || !PROVENANCES.includes(provenance)) return undefined
   if (typeof body["kind"] !== "string" || !wellFormed(body)) return undefined
   const pins: Hash[] = []
@@ -159,10 +155,9 @@ const exposedHashes = (body: Body): readonly Hash[] => {
 export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | undefined => {
   if (body.kind !== "data") return undefined
   for (const part of body.content) {
-    if (part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value)) {
-      const tree = (part.value as { readonly [key: string]: unknown })["tree"]
-      if (typeof tree === "object" && tree !== null && !Array.isArray(tree)) return tree as { [name: string]: string }
-    }
+    if (part.kind !== "json" || !isJsonRecord(part.value)) continue
+    const tree = part.value["tree"]
+    if (isJsonRecord(tree)) return tree as { [name: string]: string }
   }
   return undefined
 }

@@ -43,7 +43,7 @@ export class OpenAIModel implements Model {
 
   async complete(context: Context): Promise<Completion> {
     const temperature = this.seat.temperature
-    const tools = wireTools(context.tools, this.seat.tools ?? [])
+    const tools = wireTools(context.tools, this.seat.tools)
     const started = Date.now()
     try {
       const response = await this.client.chat.completions.create({

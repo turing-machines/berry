@@ -1,8 +1,9 @@
 import type { Hash } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import type { Handler, RegisterWrite } from "../machine/instructions.ts"
-import { failure, resolve } from "../machine/instructions.ts"
+import { argsOf, failure, resolve } from "../machine/instructions.ts"
 
 /**
  * The monitor (§13): programs over the tape, never atoms of the machine.
@@ -25,23 +26,21 @@ import { failure, resolve } from "../machine/instructions.ts"
 export const processOf = (body: Body): Readonly<{ system?: Hash; after?: Hash }> | undefined => {
   if (body.kind !== "data") return undefined
   for (const part of body.content) {
-    if (part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value)) {
-      const held = (part.value as { readonly [key: string]: unknown })["process"]
-      if (typeof held === "object" && held !== null && !Array.isArray(held)) {
-        const image = held as { readonly [key: string]: unknown }
-        return {
-          ...(typeof image["system"] === "string" ? { system: image["system"] as Hash } : {}),
-          ...(typeof image["after"] === "string" ? { after: image["after"] as Hash } : {}),
-        }
-      }
+    if (part.kind !== "json" || !isJsonRecord(part.value)) continue
+    const image = part.value["process"]
+    if (!isJsonRecord(image)) continue
+    return {
+      ...(typeof image["system"] === "string" ? { system: image["system"] as Hash } : {}),
+      ...(typeof image["after"] === "string" ? { after: image["after"] as Hash } : {}),
     }
   }
   return undefined
 }
 
 /** The image as a standing record: json for the reader, typed block parts
- * for the exposure law — the record's closure carries the declaration. */
-const imageDraft = (image: Readonly<{ system?: Hash; after?: Hash }>): Draft => {
+ * for the exposure law — the record's closure carries the declaration.
+ * Absence lives here alone: the caller hands its registers as they stand. */
+const imageDraft = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined }>): Draft => {
   const content: Content = [
     {
       kind: "json",
@@ -57,9 +56,6 @@ const imageDraft = (image: Readonly<{ system?: Hash; after?: Hash }>): Draft => 
   return draftOf({ kind: "data", content }, "machine")
 }
 
-const argsOf = (args: unknown): { readonly [key: string]: unknown } =>
-  typeof args === "object" && args !== null && !Array.isArray(args) ? (args as { readonly [key: string]: unknown }) : {}
-
 /** switch: save the current process as a record, write the registers from
  * the target — spawn on a declaration ({system}) with a window starting
  * here, or restore a saved image verbatim ({to}). The pair lands as the
@@ -67,42 +63,37 @@ const argsOf = (args: unknown): { readonly [key: string]: unknown } =>
 export const monitorSwitch = (): Handler => {
   return ({ read, registers, args, call }) => {
     const input = argsOf(args)
-    const toRaw = typeof input["to"] === "string" ? (input["to"] as string) : undefined
-    const systemRaw = typeof input["system"] === "string" ? (input["system"] as string) : undefined
-    if (toRaw === undefined && systemRaw === undefined) {
+    const toRaw = typeof input["to"] === "string" ? input["to"] : undefined
+    const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
+    const spelled = toRaw ?? systemRaw
+    if (spelled === undefined) {
       return failure("switch_target_missing", {
         expected: "switch { system: declaration } spawns a fresh context; switch { to: saved-process-address } restores one",
       })
     }
 
-    // the target image
+    // the target image — one resolve, one read, for both roads
+    const target = resolve(read, registers, spelled)
+    const block = target === undefined ? undefined : read(target)
+    if (target === undefined || block === undefined) {
+      return failure("switch_target_unknown", {
+        observed: spelled.slice(0, 80),
+        expected: toRaw !== undefined ? "the address or name of a saved process record" : "the address, name or path of a declaration",
+      })
+    }
     let image: Readonly<{ system?: Hash; after?: Hash }>
-    let switched: string
     if (toRaw !== undefined) {
-      const target = resolve(read, registers, toRaw)
-      if (target === undefined || read(target) === undefined) {
-        return failure("switch_target_unknown", { observed: toRaw.slice(0, 80), expected: "the address or name of a saved process record" })
-      }
-      const held = processOf((read(target) as NonNullable<ReturnType<typeof read>>).body)
+      const held = processOf(block.body)
       if (held === undefined) {
         return failure("process_invalid", { observed: target, hint: "a process record is standing data with { process: { system, after } }" })
       }
       image = held
-      switched = target as string
     } else {
-      const system = resolve(read, registers, systemRaw as string)
-      if (system === undefined || read(system) === undefined) {
-        return failure("switch_target_unknown", { observed: (systemRaw as string).slice(0, 80), expected: "the address, name or path of a declaration" })
-      }
-      image = { system, after: call } // a fresh context: its window starts at this very call
-      switched = system as string
+      image = { system: target, after: call } // a fresh context: its window starts at this very call
     }
 
     // save the caller's image verbatim — the monitor's state is a record
-    const saved = imageDraft({
-      ...(registers.system === undefined ? {} : { system: registers.system }),
-      ...(registers.after === undefined ? {} : { after: registers.after }),
-    })
+    const saved = imageDraft({ system: registers.system, after: registers.after })
     const appends: Draft[] = [saved]
 
     // the Wheeler return by register: `returned` names the block the
@@ -127,7 +118,7 @@ export const monitorSwitch = (): Handler => {
         {
           kind: "json",
           value: {
-            switched,
+            switched: target as string,
             saved: idOf(saved) as string,
             note: "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)",
           },

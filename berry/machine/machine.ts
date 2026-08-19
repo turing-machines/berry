@@ -6,7 +6,7 @@ import type { BlockReader, Chain, State } from "./fold.ts"
 import { foldChain, readerOf, unansweredTrap } from "./fold.ts"
 import { compile } from "./compile.ts"
 import type { Handler, RegisterWrite } from "./instructions.ts"
-import { closeDrafts, TRAP_TABLE } from "./instructions.ts"
+import { TRAP_TABLE } from "./instructions.ts"
 import type { Registers } from "./registers.ts"
 import { writeRegister } from "./registers.ts"
 import type { Model } from "../model/model.ts"
@@ -112,14 +112,6 @@ export class Machine {
         },
       },
     ])
-  }
-
-  /** The world's close road (§8): the same atomic pair the machine's own
-   * gesture leaves, composed by the one composer, wearing world provenance. */
-  close(): void {
-    const chain = this.state().chain
-    if (chain.status !== "open") return
-    this.commit(closeDrafts(chain.tip, "world"), { tip: chain.tip })
   }
 
   /** The debt (§6): queued inputs, or a trap result the model has not yet

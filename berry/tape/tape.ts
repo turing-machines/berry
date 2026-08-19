@@ -12,7 +12,7 @@ import { mintHash } from "./hash.ts"
 export interface Tape {
   append(bytes: Uint8Array): Hash
   read(hash: Hash): Uint8Array
-  scan(after?: Hash): Iterable<Hash>
+  scan(): Iterable<Hash>
 }
 
 /** The read law, spelled at the port: wrong bytes cannot be served —
