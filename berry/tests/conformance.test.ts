@@ -395,6 +395,53 @@ test("the machine boots from its disk — the closure lands, the registers write
   }
 })
 
+test("erasure behind the visibility floor is invisible — the reader is total under a pruned tape", async () => {
+  const { tape, machine, port } = rig([say("one"), say("two"), say("three")])
+  const pin = port.place("standing declaration")
+  machine.boot([{ name: "system", block: pin }])
+  port.deliver("first")
+  await machine.settle()
+  port.deliver("second")
+  await machine.settle()
+  const cut = machine.state().chain.tip as Hash // the second output becomes the visibility floor
+  machine.boot([{ name: "after", block: cut }])
+  port.deliver("third")
+  await machine.settle()
+  const before = machine.state()
+  const context = compile(machine.read, before)
+  // the medium evicts: survivors = the floor's reach — the registers' pins,
+  // the window walk with its drawn inputs, the queue; copied in tape order
+  // (compaction), everything behind the floor dropped, its addresses
+  // surviving only as names inside the survivors
+  const visible = new Set<string>([pin as string])
+  let cursor = before.chain.tip
+  while (cursor !== undefined && cursor !== cut) {
+    visible.add(cursor as string)
+    const block = machine.read(cursor)
+    if (block === undefined) break
+    for (const parent of block.parents) {
+      if (machine.read(parent)?.body.kind === "input") visible.add(parent as string)
+    }
+    cursor = block.parents[0]
+  }
+  const prunedTape = new MemoryTape()
+  for (const hash of tape.scan()) if (visible.has(hash as string)) prunedTape.append(tape.read(hash))
+  assert.ok([...prunedTape.scan()].length < [...tape.scan()].length) // something is truly gone
+  const reborn = new Machine(prunedTape, new ScriptedModel([]))
+  reborn.boot([
+    { name: "system", block: pin },
+    { name: "after", block: cut }, // the floor's name survives; its bytes need not
+  ])
+  const after = reborn.state()
+  assert.equal(after.chain.tip, before.chain.tip) // the edge is unchanged
+  assert.equal(after.chain.status, before.chain.status)
+  assert.deepEqual(after.chain.inputQueue, before.chain.inputQueue)
+  // the law of lawful erasure: no future compile changes by a byte
+  const recompiled = compile(reborn.read, after)
+  assert.equal(canonicalText(recompiled as unknown as Json), canonicalText(context as unknown as Json))
+  assert.ok(reach(reborn.read, after.chain.tip as Hash).size > 0) // reach terminates over the holes
+})
+
 test("the reach carries a closure whole and the advance gate races cleanly", async () => {
   const { tape, machine, port } = rig([say("one")])
   port.deliver("go")

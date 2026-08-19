@@ -219,8 +219,10 @@ type Registers = {                   // volatile: written, never derived
 
 **Refold law.** A chain fold from a snapshot equals a fold from scratch —
 otherwise the snapshot lies. Erase every materialization and the chain's facts
-are restored bit-for-bit. Registers are excluded by declaration: they are
-volatile, and their restoration road is the disk (§7), not the fold.
+are restored bit-for-bit from the surviving tape; a medium pruned behind the
+visibility floor (§9) folds to the same facts, because the readers are total
+against the holes. Registers are excluded by declaration: they are volatile,
+and their restoration road is the disk (§7), not the fold.
 
 **Advancement law.** A step ends in exactly one outcome; the write arbiter
 decides races — advancement is a compare-and-swap on the chain's edge, and the
@@ -306,13 +308,24 @@ capacity, not fidelity — recall degrades non-uniformly as the occupied window
 grows. A bounded, curated working set — `after` plus compaction-with-snapshot at
 the boundary — is the correct design under any window size, not a workaround.
 
-The tape itself grows without bound, by design — and the refold law constrains
-*erasure*, never *locality*. Content addressing makes the tape a logical entity
-over tiers: the closure of the live chain (base to tip) is the working set;
-everything outside it can move to cold storage and be fetched back by address,
-like any content-addressed archive. Forgetting is unrepresentable; distance is
-not. Trimming the record is not a supported operation of this machine — an
-economy that needs one is running a different machine.
+The tape grows, and every medium is finite — so erasure exists, with a law.
+Content addressing makes the tape a logical entity over tiers: the reach of
+the **visibility floor** — `after`, the registers' pins, the queue — is the
+working set; everything outside it can move to cold storage, and what the
+machine can never see again a finite medium may EVICT. **Erasure is lawful
+exactly when no future compile changes by a byte.** A cut needs no splice:
+an address is a checksum, never an offset, so the survivors' scan order — a
+subsequence of the total order — stays consistent with causality (§2.4), the
+pruned addresses survive as names inside the surviving records (the graph's
+skeleton outlives its flesh), and every reader is total against the holes:
+the fold starts its chain at the first surviving output, the compile walk
+ends at the floor, the reach returns the surviving subgraph. Where a copy
+lives beyond the medium's reach — federation, caches — erasure is the death
+of a key: the byte plane's payloads shred cryptographically, their
+descriptors standing as tombstones by construction. Eviction itself is
+never a machine operation: it is the medium's program, run by the monitor's
+policy (§13). Forgetting is unrepresentable within the visible machine;
+distance and erasure live behind its floor.
 
 ## 10. Five Invariants — By Construction
 
@@ -370,6 +383,9 @@ not as claims. Each is a one-line check; together they are the machine.
    fresh file; the chain's facts refold whole.
 8. **One serializer** — a log line equals, byte for byte, the canonical text of
    the same record; second framings of durable bytes do not exist.
+9. **Erasure is invisible** — prune a tape behind the visibility floor: every
+   future compile is byte-identical, the fold's facts are unchanged, and the
+   readers stay total over the holes.
 
 ## 13. The Monitor — the Next Layer, Not the Machine
 
@@ -377,7 +393,9 @@ Everything plural lives above the core, as data and programs over the tape,
 never as atoms of the machine: processes (named contexts with their own
 register images), spawn and send between them, waiting on another's terminal,
 the return of a terminated context's answer (the debt program along the
-Wheeler edge), budgets and policies. History's order is the roadmap's order:
+Wheeler edge), budgets and policies — including the eviction program (§9):
+the medium's compaction behind the visibility floor, run on the monitor's
+budget, never by the machine's own hand. History's order is the roadmap's order:
 the bare machine is 1936–1951; the resident monitor (1955) and time-sharing
 (1961–64) arrive as one organ over it — reading the same tape, switching the
 same one register file, adding zero record kinds to the medium.
