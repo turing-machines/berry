@@ -1,8 +1,9 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
-import type { Handler } from "../machine/instructions.ts"
-import { argsOf, failure } from "../machine/instructions.ts"
+import type { Handler } from "../processor/instructions.ts"
+import { argsOf, failure } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 
 const log = logOf("wire")
 
@@ -13,6 +14,25 @@ const log = logOf("wire")
  * returns the top results as one json part. Faults teach at the point of
  * failure; the key is seated at composition, never read ambiently.
  */
+/** The instrument's wire, resident with its handler — control rides the
+ * code, never the partition (the ring is content, writable by programs). */
+export const WEB_SEARCH_WIRE: ToolWire = {
+  "name": "web-search",
+  "description": "Search the web. Returns the top results as { results: [{ title, link, snippet }] }. Use it when the answer needs current or external facts.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "the search query"
+      }
+    },
+    "required": [
+      "query"
+    ]
+  }
+}
+
 export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof globalThis.fetch }>): Handler => {
   const fetcher = seat.fetcher ?? globalThis.fetch
   return async ({ args }) => {

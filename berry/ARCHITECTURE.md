@@ -31,6 +31,14 @@ closure — the bigram "block closure" is forbidden; where a bare API noun is
 needed, use `reach`. The core knows no processes and no heads: those are the
 monitor's words (§13), data over the tape, never atoms of the machine.
 
+Two words carry the hardware split and never substitute: **the machine** is
+the whole — tape, processor, monitor, doors, disk — the thing a peer sees as
+one identity; **the processor** is the core alone — the register file, the
+sequencer, the trap dispatch, the write arbiter: the code under `processor/`,
+the part §11 freezes. The machine restarts, idles, federates; the processor
+steps, decodes, applies. ("Machine instructions" keeps its classical sense:
+the instructions the processor decodes.)
+
 ## 1. The Five Organs
 
 | Organ | What it is | The one assumption it corrects |
@@ -338,11 +346,16 @@ one wall-clock budget; large output lands on the plane and the pair
 carries the descriptor. A non-zero exit is a fact, a failed launch is a
 named fault, and group members alive after the exit are stated
 (`lingers`), never settled over with a silent ok. The computer's working
-directory IS the disk partition — one filesystem as the shared memory of
-both machines: a program writes a file, the partition's closure rides the
-gesture's own outcome (idempotent — an unchanged disk appends nothing),
-and the model loads it by path next look; the operator's classical
-editors close the same ring. A binary file in the partition rides the
+directory is the RING — `disk/workspace`, a mounted sub-partition of the
+disk: one filesystem as the shared memory of both machines — a program
+writes a file, the partition's closure rides the gesture's own outcome
+(idempotent — an unchanged disk appends nothing), and the model loads it
+by path next look; the operator's classical editors close the same ring.
+The partition ROOT stays the operator's: the declaration, the manual and
+the routines never share a directory with a program's droppings (a live
+one once wrote package.json into the boot partition), and a definition
+that gates seating never lives on the partition at all — control rides
+the code, beside its handler. A binary file in the partition rides the
 byte plane and mounts as its descriptor; the tape and the plane
 themselves stay outside the workspace.
 
@@ -460,7 +473,7 @@ not as claims. Each is a one-line check; together they are the machine.
 6. **Pairing after a crash** — kill the machine between a call and its result:
    after restart every started call has exactly one result, read forward off the
    tape.
-7. **Registers are volatile** — a new machine over the same tape starts with a
+7. **Registers are volatile** — a new processor over the same tape starts with a
    fresh file; the chain's facts refold whole.
 8. **One serializer** — a log line equals, byte for byte, the canonical text of
    the same record; second framings of durable bytes do not exist.
@@ -519,6 +532,27 @@ loop goes honestly idle with the cut on the trace. The eternal callee is
 thereby bounded: infinite is now distinguishable from waiting — it reads
 as a recorded cut and an idle machine, and the mending act (conclude, or
 switch back to the caller) rides the teaching.
+
+**The return program stands (the debt along the Wheeler edge; OS/360
+end-of-task, 1964)** — a CALLED context's rest returns. The processor gains
+one seam, not an atom: a seated rest program the loop consults when it
+finds no debt — the classical exit routine that runs when a program falls
+off its end. The monitor's program derives everything from the tape: the
+discriminator is the birth road (`after` naming a switch call means this
+context was spawned to serve it — a restored image keeps its birth
+`after`, so the law follows the context through any number of yields,
+while a base context rests freely); the return frame is the birth
+handoff's own `saved` field, never the `caller` register (the shared
+plane lawfully moves under nesting — the ping-pong rebind). The fire
+saves the resting image, restores the caller's frame, binds `caller` and
+`returned`, and delivers a machine-provenance input: a short excerpt of
+the last words — the window carries the whole guest segment, so the
+input is the activation, not the report. Unwinding pops frame by frame
+to the base and terminates by construction; firing rewrites `after`, so
+a fire cannot repeat. The class this kills was measured live: a seat
+that spelled its return gesture as prose inside a halt, and one that
+announced the switch and halted — each strand was a dropped return, and
+falling off the end now returns, as a subroutine always has.
 
 **The eviction program stands (Atlas, 1962)** — the medium's compaction
 behind the visibility floor (§9), run on the monitor's policy and never

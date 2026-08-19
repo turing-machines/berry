@@ -1,13 +1,15 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import type { ToolWire } from "../adapters/chat-wire.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 
 /**
- * User tool definitions live on the disk (§11: the machine's
- * namespace is reserved; everything else is tools/*): one json file per
- * tool under disk/tools/, landing with the disk closure so the model can
- * read its own instruments off the tape. The definition is data; the
- * capability is a handler the composition seats by name.
+ * The partition's tool declarations (§11: the machine's namespace is
+ * reserved; everything else is tools/*): one json file per tool under
+ * disk/tools/, for USER tools whose implementation also lives on the
+ * disk — definition and program travel as one closure. RESIDENT
+ * instruments never read their wire from here: control rides the code,
+ * beside its handler — the ring is content, writable by any run program,
+ * and a definition that gates seating must stay out of its reach.
  */
 const WIRE_SAFE = /^[a-zA-Z0-9_-]{1,64}$/
 

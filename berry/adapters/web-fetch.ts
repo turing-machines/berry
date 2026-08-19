@@ -3,9 +3,10 @@ import { clipChars, textOr } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
-import type { Handler } from "../machine/instructions.ts"
-import { argsOf, failure } from "../machine/instructions.ts"
+import type { Handler } from "../processor/instructions.ts"
+import { argsOf, failure } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 
 const log = logOf("wire")
 
@@ -23,6 +24,25 @@ const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.te
  * A non-2xx status is a FACT beside its body, never a fault — the model
  * judges; only a wire that refused or outlived the budget faults.
  */
+/** The instrument's wire, resident with its handler — control rides the
+ * code, never the partition (the ring is content, writable by programs). */
+export const WEB_FETCH_WIRE: ToolWire = {
+  "name": "web-fetch",
+  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering (pipe through run for refinement). The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary lands on the byte plane and the result carries { record, head } — load the record's address or run a program over it. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "description": "an absolute http(s) URL"
+      }
+    },
+    "required": [
+      "url"
+    ]
+  }
+}
+
 export const webFetch = (
   seat: Readonly<{ bytes: Bytes; inlineLimit: number; budgetMs?: number; fetcher?: typeof globalThis.fetch }>,
 ): Handler => {

@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs"
 import type { Hash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import type { Machine } from "../machine/machine.ts"
-import type { Handler, RegisterWrite } from "../machine/instructions.ts"
+import type { Processor } from "../processor/processor.ts"
+import type { Handler, RegisterWrite } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
 import type { Draft } from "../tape/block.ts"
 import { manifestOf } from "../tape/block.ts"
@@ -40,10 +40,10 @@ export const partitionOf = (
   return { root, system, drafts }
 }
 
-export const mountDisk = (machine: Machine, port: Port, dir: string, plane?: Bytes): Readonly<{ root: Hash }> => {
+export const mountDisk = (processor: Processor, port: Port, dir: string, plane?: Bytes): Readonly<{ root: Hash }> => {
   const { root, system, drafts } = partitionOf(dir, plane)
   port.land(drafts)
-  machine.writeRegisters([
+  processor.writeRegisters([
     { name: "disk", block: root },
     ...(system === undefined ? [] : [{ name: "system", block: system }]),
   ])

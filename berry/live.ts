@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import { MemoryTape } from "./adapters/memory-storage.ts"
-import { Machine } from "./machine/machine.ts"
+import { Processor } from "./processor/processor.ts"
 import { Port } from "./world/port.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./adapters/assemble.ts"
@@ -29,14 +29,14 @@ const catalog = readCatalog(join(import.meta.dirname, "catalog", "models.yaml"))
 const model = assembleModel(catalog, modelName)
 
 const tape = new MemoryTape()
-const machine = new Machine(tape, model)
-const port = new Port(machine)
+const processor = new Processor(tape, model)
+const port = new Port(processor)
 
 port.deliver(prompt)
-await machine.settle()
+await processor.settle()
 
 for (const hash of tape.scan()) {
-  const block = machine.read(hash)
+  const block = processor.read(hash)
   if (block === undefined) continue
   const body = block.body
   const line =
@@ -49,5 +49,5 @@ for (const hash of tape.scan()) {
           : body.kind
   console.log(`${block.provenance} ${line}`)
 }
-const state = machine.state()
+const state = processor.state()
 console.log(`-- ${state.chain.status}, queue ${state.chain.inputQueue.length}, blocks ${[...tape.scan()].length}`)

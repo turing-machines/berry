@@ -1,8 +1,8 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
-import type { Machine } from "../machine/machine.ts"
-import { closeDrafts } from "../machine/instructions.ts"
+import type { Processor } from "../processor/processor.ts"
+import { closeDrafts } from "../processor/instructions.ts"
 
 /**
  * A port (§8): the world writing onto the tape — in the same format the
@@ -16,10 +16,10 @@ const partsOf = (content: Content | string): Content =>
   typeof content === "string" ? [{ kind: "text", text: content }] : content
 
 export class Port {
-  private readonly machine: Machine
+  private readonly processor: Processor
 
-  constructor(machine: Machine) {
-    this.machine = machine
+  constructor(processor: Processor) {
+    this.processor = processor
   }
 
   /** Land standing data on the tape: a data record belongs to no trace and
@@ -36,7 +36,7 @@ export class Port {
    * data activates nothing; activation stays with the input that will
    * reference the root. Idempotent: identical records collapse. */
   land(drafts: readonly Draft[]): readonly Block[] {
-    return this.machine.commit(drafts)
+    return this.processor.commit(drafts)
   }
 
   /** Deliver an input — the write is the activation (§6); authorship rides
@@ -47,20 +47,20 @@ export class Port {
    * input, else the chain's tip — so the same words at two moments are
    * two events, never one collapsed block. */
   deliver(content: Content | string, author: "world" | "process" = "world"): void {
-    const chain = this.machine.state().chain
+    const chain = this.processor.state().chain
     if (chain.status !== "open") {
       throw new Error("port: the machine is closed — the trace stays readable but takes no input")
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
-    this.machine.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])
+    this.processor.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])
   }
 
   /** Close from the world (§8): the same atomic trap/result pair the
    * machine's own gesture leaves, composed by the one composer, wearing
    * world provenance — one close mechanism, and it is a port act (§12.4). */
   close(): void {
-    const chain = this.machine.state().chain
+    const chain = this.processor.state().chain
     if (chain.status !== "open") return
-    this.machine.commit(closeDrafts(chain.tip, "world"), { tip: chain.tip })
+    this.processor.commit(closeDrafts(chain.tip, "world"), { tip: chain.tip })
   }
 }

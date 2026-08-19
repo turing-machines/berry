@@ -1,5 +1,5 @@
 import type { Completion } from "../tape/block.ts"
-import type { Context } from "../machine/compile.ts"
+import type { Context } from "../processor/compile.ts"
 
 /**
  * The compute organ (§1): context → completion — the machine's finite

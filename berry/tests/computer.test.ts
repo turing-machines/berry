@@ -7,9 +7,9 @@ import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import { draftOf } from "../tape/block.ts"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
-import { Machine } from "../machine/machine.ts"
-import type { HandlerOutcome } from "../machine/instructions.ts"
-import { TRAP_TABLE } from "../machine/instructions.ts"
+import { Processor } from "../processor/processor.ts"
+import type { HandlerOutcome } from "../processor/instructions.ts"
+import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.ts"
@@ -42,8 +42,8 @@ const textOf = (value: Json | undefined): string => {
  * for spill, a tmp workspace that dies with the witness. */
 const rig = (opts?: Readonly<{ budgetMs?: number; inlineLimit?: number; graceMs?: number; env?: Readonly<{ [name: string]: string }> }>) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-computer-"))
-  const machine = new Machine(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
-  const port = new Port(machine)
+  const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(processor)
   const plane = new MemoryBytes()
   const computer = new HostComputer({ workspace, env: opts?.env ?? sealedEnv(process.env, []), graceMs: opts?.graceMs ?? 500 })
   const handler = computerRun({
@@ -54,9 +54,9 @@ const rig = (opts?: Readonly<{ budgetMs?: number; inlineLimit?: number; graceMs?
   })
   const call = port.place("call frame")
   const run = (args: Json): Promise<HandlerOutcome> =>
-    Promise.resolve(handler({ read: machine.read, registers: machine.state().registers, args, call }))
+    Promise.resolve(handler({ read: processor.read, registers: processor.state().registers, args, call }))
   const drop = (): void => rmSync(workspace, { recursive: true, force: true })
-  return { workspace, machine, port, plane, run, drop }
+  return { workspace, processor, port, plane, run, drop }
 }
 
 // ── the projection: one program contract, one table, one consumer ──────
@@ -92,12 +92,12 @@ test("run through the machine: echo lands as a pair with the exit fact", async (
   const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
   const handler = computerRun({ computer, bytes: new MemoryBytes(), budgetMs: 10_000 })
   const tape = new MemoryTape()
-  const machine = new Machine(tape, model, { ...TRAP_TABLE, run: handler })
-  new Port(machine).deliver("go")
-  await machine.settle()
+  const processor = new Processor(tape, model, { ...TRAP_TABLE, run: handler })
+  new Port(processor).deliver("go")
+  await processor.settle()
   const pairs: string[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block?.body.kind === "result") pairs.push(JSON.stringify(block.body.content))
   }
   assert.ok(pairs.some((held) => held.includes("hello\\n") && held.includes('"code":0')))
@@ -141,9 +141,9 @@ test("multi-line prose faults with the teaching — never guessed into a program
 })
 
 test("a #! record runs by name — the bytes are the program", async () => {
-  const { machine, port, run, drop } = rig()
+  const { processor, port, run, drop } = rig()
   const record = port.place("#!/bin/sh\necho from-record\n")
-  machine.writeRegisters([{ name: "script", block: record }])
+  processor.writeRegisters([{ name: "script", block: record }])
   const fact = factOf(await run({ program: "script" }))
   assert.equal(textOf(fact["stdout"]), "from-record\n")
   drop()
@@ -153,14 +153,14 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
   // the port-level witness: a fake computer records what the projection
   // handed it — the incident was a lawful server faulted for a missing #!
   // while its descriptor already said text/javascript
-  const machine = new Machine(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
-  const port = new Port(machine)
+  const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(processor)
   const plane = new MemoryBytes()
   const source = utf8.encode('print("hi")')
   const blob = plane.write(source)
   const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "text/x-python", size: source.length }, "world")])
   assert.ok(descriptor !== undefined)
-  machine.writeRegisters([{ name: "prog", block: descriptor.id }])
+  processor.writeRegisters([{ name: "prog", block: descriptor.id }])
   const seen: { launch?: Launch; args?: readonly string[] } = {}
   const fake: Computer = {
     spawn: (launch, args) => {
@@ -180,7 +180,7 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
   }
   const handler = computerRun({ computer: fake, bytes: plane, budgetMs: 1000 })
   const fact = factOf(
-    await handler({ read: machine.read, registers: machine.state().registers, args: { program: "prog", args: ["--x"] }, call: descriptor.id }),
+    await handler({ read: processor.read, registers: processor.state().registers, args: { program: "prog", args: ["--x"] }, call: descriptor.id }),
   )
   assert.deepEqual(seen.launch?.interpreter, ["python3"])
   assert.deepEqual([...(seen.launch?.bytes ?? [])], [...source])
@@ -189,12 +189,12 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
 })
 
 test("a descriptor whose payload's key died answers as its tombstone", async () => {
-  const { machine, port, plane, run, drop } = rig()
+  const { processor, port, plane, run, drop } = rig()
   const gone = new MemoryBytes().write(utf8.encode("shredded")) // an address the rig's plane never held
   assert.ok(!plane.has(gone))
   const [descriptor] = port.land([draftOf({ kind: "bytes", blob: gone, mediaType: "text/x-python", size: 8 }, "world")])
   assert.ok(descriptor !== undefined)
-  machine.writeRegisters([{ name: "dead", block: descriptor.id }])
+  processor.writeRegisters([{ name: "dead", block: descriptor.id }])
   const fact = factOf(await run({ program: "dead" }))
   assert.equal(fact["fault"], "blob_shredded")
   drop()
@@ -203,13 +203,13 @@ test("a descriptor whose payload's key died answers as its tombstone", async () 
 test("the manifest seal: an ESM program survives a commonjs workspace manifest", async () => {
   // the incident: npm wrote `"type": "commonjs"` into the workspace and
   // every ESM daemon died silently with exit 0
-  const { workspace, machine, port, plane, run, drop } = rig()
+  const { workspace, processor, port, plane, run, drop } = rig()
   writeFileSync(join(workspace, "package.json"), '{"type":"commonjs"}\n')
   const source = utf8.encode('import { basename } from "node:path"\nconsole.log("esm", basename("/x/ok"))\n')
   const blob = plane.write(source)
   const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "text/javascript", size: source.length }, "world")])
   assert.ok(descriptor !== undefined)
-  machine.writeRegisters([{ name: "esm", block: descriptor.id }])
+  processor.writeRegisters([{ name: "esm", block: descriptor.id }])
   const fact = factOf(await run({ program: "esm" }))
   assert.deepEqual(fact["exit"], { code: 0, signal: null })
   assert.equal(textOf(fact["stdout"]), "esm ok\n")
@@ -280,12 +280,12 @@ test("a launch that fails is ONE named fault, never a fabricated exit", async ()
   )
   rmSync(workspace, { recursive: true, force: true })
   // the gesture: the rejection meets the one named fault
-  const machine = new Machine(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
-  const port = new Port(machine)
+  const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(processor)
   const failing: Computer = { spawn: () => Promise.reject(new Error("ETXTBSY: text file busy")) }
   const handler = computerRun({ computer: failing, bytes: new MemoryBytes(), budgetMs: 1000 })
   const call = port.place("call frame")
-  const fact = factOf(await handler({ read: machine.read, registers: machine.state().registers, args: "echo hi", call }))
+  const fact = factOf(await handler({ read: processor.read, registers: processor.state().registers, args: "echo hi", call }))
   assert.equal(fact["fault"], "process_spawn_failed")
   assert.match(textOf(fact["observed"]), /ETXTBSY/)
 })
@@ -305,23 +305,23 @@ test("the ring: a program writes a file into the partition and the model loads i
     say("closed"),
   ])
   const tape = new MemoryTape()
-  const machine = new Machine(tape, model, { ...TRAP_TABLE, run: handler })
-  const port = new Port(machine)
-  mountDisk(machine, port, disk, plane)
+  const processor = new Processor(tape, model, { ...TRAP_TABLE, run: handler })
+  const port = new Port(processor)
+  mountDisk(processor, port, disk, plane)
   port.deliver("go")
-  await machine.settle()
+  await processor.settle()
   const results: string[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block?.body.kind === "result") results.push(JSON.stringify(block.body.content))
   }
   // the run's pair, then the load's pair carrying the file the program wrote
   assert.ok(results.some((held) => held.includes('"code":0')))
   assert.ok(results.some((held) => held.includes("ring\\n")))
   // the register moved with the gesture: `disk` names the remounted root
-  const root = machine.state().registers.bindings.get("disk")
+  const root = processor.state().registers.bindings.get("disk")
   assert.ok(root !== undefined)
-  const spelled = JSON.stringify(machine.read(root)?.body)
+  const spelled = JSON.stringify(processor.read(root)?.body)
   assert.match(spelled, /note\.md/)
   rmSync(disk, { recursive: true, force: true })
 })

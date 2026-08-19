@@ -7,12 +7,17 @@ import type { Registers } from "./registers.ts"
 import { CONFIG_PINS } from "./registers.ts"
 
 /**
- * The trap table (§4, §11): the machine's instructions. The model issues a
+ * The trap table (§4, §11): the machine instructions the processor decodes. The model issues a
  * service REQUEST (§4); the table holds the HANDLER that services it — the
  * OS canon's trap handler, a one-shot function, never a daemon. A handler
  * is handed READ access only and returns content, drafts and register
  * writes — the step appends and applies (§10.5: a trap does not write).
  */
+
+/** An instrument's wire: the model-facing declaration the table projects —
+ * the name, the teaching, the schema. Declared beside the Handler because
+ * an instrument IS the pair; dialects consume it, never define it. */
+export type ToolWire = Readonly<{ name: string; description: string; parameters: unknown }>
 
 export type HandlerContext = Readonly<{
   read: BlockReader

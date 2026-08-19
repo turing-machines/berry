@@ -7,8 +7,8 @@ import { contentOfBody, decodeBlock, draftOf, encodeDraft } from "../tape/block.
 import type { Json } from "../tape/hash.ts"
 import { isCanonicalAddress, isJsonRecord, mintHash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import { reach } from "../machine/fold.ts"
-import type { Machine } from "../machine/machine.ts"
+import { reach } from "../processor/fold.ts"
+import type { Processor } from "../processor/processor.ts"
 import type { Port } from "../world/port.ts"
 import { verifyPeer } from "../world/peer.ts"
 import type { WatchableTape } from "./watch.ts"
@@ -26,7 +26,7 @@ const log = logOf("door")
  */
 
 export type ServerDeps = Readonly<{
-  machine: Machine
+  processor: Processor
   port: Port
   tape: WatchableTape
   /** The byte plane (§3): payloads beside the tape, served by descriptor. */
@@ -92,7 +92,7 @@ const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 const JSON_CAP = 1_000_000
 
 export const serve = (deps: ServerDeps): Server => {
-  const { machine, port, tape, bytes, model } = deps
+  const { processor, port, tape, bytes, model } = deps
   const extra = deps.origins ?? []
   const peers = deps.peers ?? []
   const sockets = new Set<WebSocket>()
@@ -130,7 +130,7 @@ export const serve = (deps: ServerDeps): Server => {
 
   // the door never steps; one settle runs and reports its faults loudly
   const kick = (): void => {
-    machine.settle().catch((error: unknown) => {
+    processor.settle().catch((error: unknown) => {
       log.fault("settle_failed", { hint: String(error).slice(0, 300) })
       broadcast({ kind: "fault", code: "settle_failed", hint: String(error).slice(0, 300) })
     })
@@ -146,7 +146,7 @@ export const serve = (deps: ServerDeps): Server => {
   })
 
   const stateView = (): StateView => {
-    const registers = machine.state().registers
+    const registers = processor.state().registers
     return {
       bindings: Object.fromEntries([...registers.bindings].map(([bound, pin]) => [bound, pin as string])),
       config: {
@@ -178,19 +178,19 @@ export const serve = (deps: ServerDeps): Server => {
     log.trace(route)
 
     if (route === "GET /trace") {
-      const state = machine.state()
+      const state = processor.state()
       const trace: WireBlock[] = []
       // the descriptors the trace references ride the page (§3): the feed
       // draws an attachment's kind and size with no second fetch, while
       // the payloads stay behind GET /blob
       const descriptors = new Map<string, WireBlock>()
       for (const hash of tape.scan()) {
-        const block = machine.read(hash)
+        const block = processor.read(hash)
         if (block === undefined || !TRACE_KINDS.includes(block.body.kind)) continue
         trace.push(block)
         for (const part of contentOfBody(block.body)) {
           if (part.kind !== "block" || descriptors.has(part.block as string)) continue
-          const referenced = machine.read(part.block)
+          const referenced = processor.read(part.block)
           if (referenced !== undefined && referenced.body.kind === "bytes") descriptors.set(part.block as string, referenced)
         }
       }
@@ -200,7 +200,7 @@ export const serve = (deps: ServerDeps): Server => {
         ...(state.chain.tip === undefined ? {} : { tip: state.chain.tip as string }),
         trace,
         queue: state.chain.inputQueue.map((held) => held as string),
-        debt: machine.owes(state),
+        debt: processor.owes(state),
         state: stateView(),
         descriptors: [...descriptors.values()],
       } satisfies TracePage)
@@ -247,7 +247,7 @@ export const serve = (deps: ServerDeps): Server => {
         }
         // leaves before roots, enforced: every edge points at what stands
         for (const parent of draft.parents) {
-          if (!landing.has(parent as string) && machine.read(parent) === undefined) {
+          if (!landing.has(parent as string) && processor.read(parent) === undefined) {
             fault(res, 400, "closure_broken", `record #${index} references ${parent} which neither stands nor lands earlier — nothing landed`)
             return
           }
@@ -263,15 +263,15 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "GET /closure") {
       const root = url.searchParams.get("root") ?? ""
-      if (machine.read(root as never) === undefined) {
+      if (processor.read(root as never) === undefined) {
         fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a landed record")
         return
       }
-      const held = reach(machine.read, root as never)
+      const held = reach(processor.read, root as never)
       const records: WireBlock[] = []
       for (const hash of tape.scan()) {
         if (held.has(hash)) {
-          const block = machine.read(hash)
+          const block = processor.read(hash)
           if (block !== undefined) records.push(block)
         }
       }
@@ -320,12 +320,12 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       for (const spelled of spelledBlocks) {
-        if (machine.read(spelled.address as never) === undefined) {
+        if (processor.read(spelled.address as never) === undefined) {
           fault(res, 404, "block_unknown", "the block must be landed before an input references it — land it through /blob or /closure first")
           return
         }
       }
-      if (machine.state().chain.status !== "open") {
+      if (processor.state().chain.status !== "open") {
         fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
         return
       }
@@ -391,7 +391,7 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "GET /blob") {
       const spelled = url.searchParams.get("descriptor") ?? ""
-      const block = machine.read(spelled as never)
+      const block = processor.read(spelled as never)
       if (block === undefined || block.body.kind !== "bytes") {
         fault(res, 404, "blob_unknown", "GET /blob?descriptor=sha256:… — a landed bytes descriptor names the payload")
         return
@@ -438,7 +438,7 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /close") {
-      if (machine.state().chain.status !== "open") {
+      if (processor.state().chain.status !== "open") {
         answer(res, 200, { status: "already-closed" })
         return
       }

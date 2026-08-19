@@ -11,7 +11,7 @@ import { readHashText } from "./tape/hash.ts"
 
 /**
  * The eviction road, from the shell (§9, §13): the medium's program on
- * the monitor's policy — never a machine operation.
+ * the monitor's policy — never a processor operation.
  *
  *   npx tsx evict.ts <tapeDir> [--disk <dir>] [--after <hash>] [--pin <hash>]... [--dry]
  *

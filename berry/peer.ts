@@ -4,7 +4,7 @@ import { peerIdentity } from "./world/peer.ts"
 import type { ClosurePage, WireDraft } from "./server/wire.ts"
 
 /**
- * The peer road, from the shell: speak to another machine by key.
+ * The peer road, from the shell: speak to another processor by key.
  *
  *   npx tsx peer.ts id [--key <dir>]
  *   npx tsx peer.ts send <peerUrl> "<text>" [--block sha256:…] [--key <dir>]
@@ -17,7 +17,7 @@ import type { ClosurePage, WireDraft } from "./server/wire.ts"
  * lands it on the peer: the same records land under the same addresses,
  * so re-landing costs exactly the changed path. `send` delivers words
  * that arrive wearing process provenance — the far trace says an
- * external machine spoke.
+ * external processor spoke.
  */
 
 const args = process.argv.slice(2)

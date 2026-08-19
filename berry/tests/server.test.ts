@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
-import { Machine } from "../machine/machine.ts"
+import { Processor } from "../processor/processor.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../server/watch.ts"
@@ -34,14 +34,14 @@ void _wireHoldsTheDraft
 
 const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = [], blobCap?: number) => {
   const tape = new WatchableTape(new MemoryTape())
-  const machine = new Machine(tape, new ScriptedModel(reel))
-  const port = new Port(machine)
+  const processor = new Processor(tape, new ScriptedModel(reel))
+  const port = new Port(processor)
   const bytes = new MemoryBytes()
-  const server = serve({ machine, port, tape, bytes, model: "scripted", peers, ...(blobCap === undefined ? {} : { blobCap }) })
-  return new Promise<{ base: string; close: () => void; tape: WatchableTape; machine: Machine; port: Port; bytes: MemoryBytes }>((resolve) => {
+  const server = serve({ processor, port, tape, bytes, model: "scripted", peers, ...(blobCap === undefined ? {} : { blobCap }) })
+  return new Promise<{ base: string; close: () => void; tape: WatchableTape; processor: Processor; port: Port; bytes: MemoryBytes }>((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const at = server.address() as AddressInfo
-      resolve({ base: `http://127.0.0.1:${at.port}`, close: () => server.close(), tape, machine, port, bytes })
+      resolve({ base: `http://127.0.0.1:${at.port}`, close: () => server.close(), tape, processor, port, bytes })
     })
   })
 }
@@ -147,7 +147,7 @@ test("a deduplicated append notifies nobody — identical content is not a new w
 })
 
 test("the blob door — the plane writes first, the descriptor lands after, and the payload reads back byte-exact", async () => {
-  const { base, close, machine, bytes } = await rig([])
+  const { base, close, processor, bytes } = await rig([])
   try {
     const payload = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
     const posted = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/png" }, body: payload })
@@ -158,7 +158,7 @@ test("the blob door — the plane writes first, the descriptor lands after, and 
     assert.equal(receipt.size, payload.length)
     // the plane holds the payload; the tape holds the descriptor — both stand
     assert.ok(bytes.has(receipt.blob as never))
-    const record = machine.read(receipt.descriptor as never)
+    const record = processor.read(receipt.descriptor as never)
     assert.ok(record !== undefined && record.body.kind === "bytes" && record.body.mediaType === "image/png")
     // served back byte-exact by its descriptor: an address is a checksum, so forever cacheable
     const served = await fetch(`${base}/blob?descriptor=${encodeURIComponent(receipt.descriptor)}`)

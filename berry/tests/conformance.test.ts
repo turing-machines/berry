@@ -9,10 +9,16 @@ import { FileTape } from "../adapters/file-storage.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, encodeDraft, idOf } from "../tape/block.ts"
-import { AdvanceRace, Machine } from "../machine/machine.ts"
-import { foldChain, readerOf, reach, unansweredTrap } from "../machine/fold.ts"
-import { compile } from "../machine/compile.ts"
-import { TRAP_TABLE } from "../machine/instructions.ts"
+import { AdvanceRace, Processor } from "../processor/processor.ts"
+import { foldChain, readerOf, reach, unansweredTrap } from "../processor/fold.ts"
+import { compile } from "../processor/compile.ts"
+import { TRAP_TABLE } from "../processor/instructions.ts"
+import { SEND_WIRE, SWITCH_WIRE } from "../world/monitor.ts"
+import { SPAWN_WIRE, STDIN_WIRE, STOP_WIRE } from "../world/processes.ts"
+import { RUN_WIRE } from "../world/computer.ts"
+import { WEB_FETCH_WIRE } from "../adapters/web-fetch.ts"
+import { WEB_SEARCH_WIRE } from "../adapters/serper.ts"
+import { readToolWires } from "../world/tools.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import { mountDisk } from "../world/disk.ts"
@@ -27,23 +33,23 @@ import { evict, workingSet } from "../world/evict.ts"
 const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
-  const machine = new Machine(tape, model)
-  const port = new Port(machine)
-  return { tape, model, machine, port }
+  const processor = new Processor(tape, model)
+  const port = new Port(processor)
+  return { tape, model, processor, port }
 }
 
-const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
+const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
   const out: string[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block?.body.kind === "result") out.push(JSON.stringify(block.body.content))
   }
   return out
 }
 
-const kindsOf = (machine: Machine, tape: MemoryTape): (string | undefined)[] => {
+const kindsOf = (processor: Processor, tape: MemoryTape): (string | undefined)[] => {
   const out: (string | undefined)[] = []
-  for (const hash of tape.scan()) out.push(machine.read(hash)?.body.kind)
+  for (const hash of tape.scan()) out.push(processor.read(hash)?.body.kind)
   return out
 }
 
@@ -56,40 +62,40 @@ test("§12.1 overwrite is unrepresentable — the tape has no write-at-address o
 })
 
 test("§12.2 the chain refolds bit-for-bit — erase all materializations, fold the one tape: deep-equal", async () => {
-  const { tape, machine, port } = rig([say("one"), say("two")])
+  const { tape, processor, port } = rig([say("one"), say("two")])
   port.deliver("hello")
-  await machine.settle()
+  await processor.settle()
   port.deliver("again")
-  await machine.settle()
-  const before = machine.state().chain
-  machine.dropCaches()
-  const after = machine.state().chain
+  await processor.settle()
+  const before = processor.state().chain
+  processor.dropCaches()
+  const after = processor.state().chain
   assert.deepEqual(after, before)
   assert.deepEqual(foldChain(tape, readerOf(tape)), before)
 })
 
 test("§12.3 compilation is byte-identical — the same tip and registers compile to a byte-equal context, twice", async () => {
-  const { machine, port } = rig([say("noted")])
-  machine.writeRegisters([{ name: "notes", block: port.place("standing notes") }])
+  const { processor, port } = rig([say("noted")])
+  processor.writeRegisters([{ name: "notes", block: port.place("standing notes") }])
   port.deliver("hello")
-  await machine.settle()
+  await processor.settle()
   port.deliver("pending input stays queued")
-  const state = machine.state()
-  const one = compile(machine.read, state)
-  const two = compile(machine.read, state)
+  const state = processor.state()
+  const one = compile(processor.read, state)
+  const two = compile(processor.read, state)
   assert.equal(canonicalText(one as unknown as Json), canonicalText(two as unknown as Json))
 })
 
 test("§12.4 one writer — everything but the step and the ports is out of the writing port's reach", () => {
   // witnessed at the source seam: no derivation module touches the one :=
-  const instructions = readFileSync(join(import.meta.dirname, "..", "machine", "instructions.ts"), "utf8")
+  const instructions = readFileSync(join(import.meta.dirname, "..", "processor", "instructions.ts"), "utf8")
   assert.ok(!instructions.includes("tape/tape"), "instructions must not import the tape")
   assert.ok(!instructions.includes("commit"), "a handler never commits")
   for (const [dir, file] of [
-    ["machine", "instructions.ts"],
-    ["machine", "fold.ts"],
-    ["machine", "compile.ts"],
-    ["machine", "registers.ts"],
+    ["processor", "instructions.ts"],
+    ["processor", "fold.ts"],
+    ["processor", "compile.ts"],
+    ["processor", "registers.ts"],
     ["model", "model.ts"],
   ] as const) {
     const source = readFileSync(join(import.meta.dirname, "..", dir, file), "utf8")
@@ -98,13 +104,13 @@ test("§12.4 one writer — everything but the step and the ports is out of the 
 })
 
 test("§12.5 the write activates — delivery activates the machine without a hand-written activation call", async () => {
-  const { machine, port } = rig([say("answered")])
+  const { processor, port } = rig([say("answered")])
   // the machine exposes no wake/activate method: activation is the derivation's own act
-  const surface = Object.getOwnPropertyNames(Object.getPrototypeOf(machine))
+  const surface = Object.getOwnPropertyNames(Object.getPrototypeOf(processor))
   assert.ok(surface.every((name) => !/wake|activate|notify/i.test(name)))
   port.deliver("knock")
-  await machine.settle()
-  const tip = machine.read(machine.state().chain.tip as Hash)
+  await processor.settle()
+  const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
@@ -114,29 +120,29 @@ test("§11 the contract: the trap table holds exactly bind, load, close", () => 
 
 test("bind writes a register and the pair records the act — the step applies, the tape explains", async () => {
   const placed = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "the notes" }] }, "world"))
-  const { tape, machine, port } = rig([trap("bind", { name: "notes", value: placed as string }), say("bound")])
+  const { tape, processor, port } = rig([trap("bind", { name: "notes", value: placed as string }), say("bound")])
   assert.equal(port.place("the notes"), placed) // an address is a function of content
   port.deliver("bind my notes")
-  await machine.settle()
-  assert.equal(machine.state().registers.bindings.get("notes"), placed)
-  assert.deepEqual(kindsOf(machine, tape), ["data", "input", "output", "result", "output"])
+  await processor.settle()
+  assert.equal(processor.state().registers.bindings.get("notes"), placed)
+  assert.deepEqual(kindsOf(processor, tape), ["data", "input", "output", "result", "output"])
 })
 
 test("registers are volatile — a new machine over the same tape starts with a fresh file", async () => {
   const placed = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "standing" }] }, "world"))
-  const { tape, machine, port } = rig([trap("bind", { name: "notes", value: placed as string }), say("ok")])
+  const { tape, processor, port } = rig([trap("bind", { name: "notes", value: placed as string }), say("ok")])
   port.place("standing")
   port.deliver("go")
-  await machine.settle()
-  assert.equal(machine.state().registers.bindings.get("notes"), placed)
+  await processor.settle()
+  assert.equal(processor.state().registers.bindings.get("notes"), placed)
   // power-off, power-on: the tape keeps the trace; the registers do not survive
-  const reborn = new Machine(tape, new ScriptedModel([]))
+  const reborn = new Processor(tape, new ScriptedModel([]))
   assert.equal(reborn.state().registers.bindings.get("notes"), undefined)
-  assert.deepEqual(reborn.state().chain, machine.state().chain) // the chain's facts refold whole
+  assert.deepEqual(reborn.state().chain, processor.state().chain) // the chain's facts refold whole
 })
 
 test("attenuation (§7): the mask narrows, never widens, never clears, never loses bind", async () => {
-  const { machine, port } = rig([
+  const { processor, port } = rig([
     trap("bind", { name: "tools", value: ["bind", "load"] }), // narrows
     say("narrowed"),
     trap("bind", { name: "tools", value: ["bind", "load", "close"] }), // widening refused
@@ -147,21 +153,21 @@ test("attenuation (§7): the mask narrows, never widens, never clears, never los
     say("done"),
   ])
   port.deliver("narrow")
-  await machine.settle()
-  assert.deepEqual(machine.state().registers.tools, ["bind", "load"])
+  await processor.settle()
+  assert.deepEqual(processor.state().registers.tools, ["bind", "load"])
   port.deliver("widen")
-  await machine.settle()
-  assert.deepEqual(machine.state().registers.tools, ["bind", "load"]) // unmoved
+  await processor.settle()
+  assert.deepEqual(processor.state().registers.tools, ["bind", "load"]) // unmoved
   port.deliver("clear")
-  await machine.settle()
-  assert.deepEqual(machine.state().registers.tools, ["bind", "load"]) // unmoved
+  await processor.settle()
+  assert.deepEqual(processor.state().registers.tools, ["bind", "load"]) // unmoved
   port.deliver("lock out")
-  await machine.settle()
-  assert.deepEqual(machine.state().registers.tools, ["bind", "load"]) // bind survives every road
+  await processor.settle()
+  assert.deepEqual(processor.state().registers.tools, ["bind", "load"]) // bind survives every road
 })
 
 test("the mask enforces and the faults teach — tool_masked and tool_unknown carry what is callable", async () => {
-  const { tape, machine, port } = rig([
+  const { tape, processor, port } = rig([
     trap("bind", { name: "tools", value: ["bind", "load"] }),
     say("masked"),
     trap("close", {}), // masked off
@@ -170,39 +176,39 @@ test("the mask enforces and the faults teach — tool_masked and tool_unknown ca
     say("done"),
   ])
   port.deliver("go")
-  await machine.settle()
+  await processor.settle()
   port.deliver("try close")
-  await machine.settle()
+  await processor.settle()
   port.deliver("try ghost")
-  await machine.settle()
-  const results = resultsOf(machine, tape)
+  await processor.settle()
+  const results = resultsOf(processor, tape)
   assert.match(String(results[1]), /tool_masked/)
   assert.match(String(results[1]), /"callable":\["bind","load"\]/)
   assert.match(String(results[2]), /tool_unknown/)
-  assert.equal(machine.state().chain.status, "open") // the masked close closed nothing
+  assert.equal(processor.state().chain.status, "open") // the masked close closed nothing
 })
 
 test("the pairing law is total — a trap without a call pairs immediately with a teaching fault", async () => {
-  const { tape, machine, port } = rig([{ stop: "trap", content: [] }, say("recovered")])
+  const { tape, processor, port } = rig([{ stop: "trap", content: [] }, say("recovered")])
   port.deliver("go")
-  await machine.settle()
-  assert.match(String(resultsOf(machine, tape)[0]), /call_missing/)
-  const tip = machine.read(machine.state().chain.tip as Hash)
+  await processor.settle()
+  assert.match(String(resultsOf(processor, tape)[0]), /call_missing/)
+  const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
 test("the registers are memory-mapped — load reads a pin, an unset pin and the mask teach", async () => {
-  const { tape, machine, port } = rig([
+  const { tape, processor, port } = rig([
     trap("load", { name: "system" }),
     trap("load", { name: "model" }),
     trap("load", { name: "tools" }),
     say("done"),
   ])
   const declaration = port.place("You are the machine.")
-  machine.writeRegisters([{ name: "system", block: declaration }])
+  processor.writeRegisters([{ name: "system", block: declaration }])
   port.deliver("read your registers")
-  await machine.settle()
-  const results = resultsOf(machine, tape)
+  await processor.settle()
+  const results = resultsOf(processor, tape)
   assert.match(String(results[0]), /You are the machine/) // the pin answered resolution
   assert.match(String(results[1]), /register_unset/)
   assert.match(String(results[1]), /bind model sets it/)
@@ -210,82 +216,82 @@ test("the registers are memory-mapped — load reads a pin, an unset pin and the
 })
 
 test("the register file projects as a mapped region — the model reads its own registers by ordinary fetch", async () => {
-  const { machine, port } = rig([say("seen")])
+  const { processor, port } = rig([say("seen")])
   const pin = port.place("declaration")
-  machine.writeRegisters([
+  processor.writeRegisters([
     { name: "system", block: pin },
     { name: "disk", block: pin },
   ])
   port.deliver("look")
-  await machine.settle()
-  const context = compile(machine.read, machine.state())
+  await processor.settle()
+  const context = compile(processor.read, processor.state())
   const region = canonicalText(context.system as unknown as Json)
-  assert.match(region, /"machine":/)
+  assert.match(region, /"processor":/)
   assert.match(region, /"disk":/)
   assert.match(region, /"system":/)
 })
 
 test("the visibility cursor — the window begins after the block `after` names; the tape keeps everything", async () => {
-  const { machine, port } = rig([say("first"), say("second")])
+  const { processor, port } = rig([say("first"), say("second")])
   port.deliver("one")
-  await machine.settle()
-  const cut = machine.state().chain.tip as Hash
+  await processor.settle()
+  const cut = processor.state().chain.tip as Hash
   port.deliver("two")
-  await machine.settle()
-  machine.writeRegisters([{ name: "after", block: cut }])
-  const context = compile(machine.read, machine.state())
+  await processor.settle()
+  processor.writeRegisters([{ name: "after", block: cut }])
+  const context = compile(processor.read, processor.state())
   const text = canonicalText(context.messages as unknown as Json)
   assert.ok(!text.includes("first")) // before the cursor: out of view
   assert.match(text, /second/)
 })
 
 test("junk cannot crash the fold — raw bytes and unknown kinds read inert, the chain holds", async () => {
-  const { tape, machine, port } = rig([say("fine")])
+  const { tape, processor, port } = rig([say("fine")])
   port.deliver("go")
-  await machine.settle()
-  const before = machine.state().chain
+  await processor.settle()
+  const before = processor.state().chain
   tape.append(new TextEncoder().encode("not json at all"))
   tape.append(encodeDraft(draftOf({ kind: "hologram", shimmer: true } as never, "world")))
-  machine.dropCaches()
-  assert.deepEqual(machine.state().chain, before) // inert, not fatal
+  processor.dropCaches()
+  assert.deepEqual(processor.state().chain, before) // inert, not fatal
 })
 
 test("identical content collapses — landing twice is one block; standing data queues nowhere", () => {
-  const { tape, machine, port } = rig([])
+  const { tape, processor, port } = rig([])
   const first = port.place("the same words")
   const second = port.place("the same words")
   assert.equal(first, second)
   assert.equal([...tape.scan()].length, 1)
-  assert.equal(machine.state().chain.inputQueue.length, 0) // data is inert until fetched
-  assert.equal(machine.owes(machine.state()), false)
+  assert.equal(processor.state().chain.inputQueue.length, 0) // data is inert until fetched
+  assert.equal(processor.owes(processor.state()), false)
 })
 
 test("an input is an event — the same words at two moments are two blocks, never one", async () => {
-  const { machine, port } = rig([say("one"), say("two")])
+  const { processor, port } = rig([say("one"), say("two")])
   port.deliver("yes")
   port.deliver("yes") // queued back-to-back: the second leads with the first
-  assert.equal(machine.state().chain.inputQueue.length, 2)
-  await machine.settle()
+  assert.equal(processor.state().chain.inputQueue.length, 2)
+  await processor.settle()
   port.deliver("yes") // after consumption: a fresh moment, a fresh event
-  assert.equal(machine.state().chain.inputQueue.length, 1)
+  assert.equal(processor.state().chain.inputQueue.length, 1)
 })
 
 test("the trajectory is the chain — a forked or unchained write is inert to the fold", async () => {
-  const { tape, machine, port } = rig([say("real")])
+  const { tape, processor, port } = rig([say("real")])
   port.deliver("go")
-  await machine.settle()
-  const tip = machine.state().chain.tip
+  await processor.settle()
+  const tip = processor.state().chain.tip
   // a result cannot start or fork a chain: wrong parents are inert
   tape.append(encodeDraft(draftOf({ kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "fork" }] } }, "model")))
-  machine.dropCaches()
-  assert.equal(machine.state().chain.tip, tip) // the fork did not move the edge
+  processor.dropCaches()
+  assert.equal(processor.state().chain.tip, tip) // the fork did not move the edge
 })
 
 test("a fault re-binds nothing — a failed bind leaves the register file untouched, structurally", async () => {
-  const { machine, port } = rig([trap("bind", { name: "notes", value: "no-such-name" }), say("taught")])
+  const { processor, port } = rig([trap("bind", { name: "notes", value: "no-such-name" }), say("taught")])
   port.deliver("go")
-  await machine.settle()
-  assert.equal(machine.state().registers.bindings.size, 0) // a failure returns no writes — nothing to forget
+  await processor.settle()
+  assert.equal(processor.state().registers.bindings.size, 0) // a failure returns no writes — nothing to forget
 })
 
 test("a record spells addresses one way — an uppercase parent is not a record; model-spelled case restores", async () => {
@@ -294,16 +300,16 @@ test("a record spells addresses one way — an uppercase parent is not a record;
     body: { kind: "data", content: [] },
     provenance: "world",
   }
-  const { tape, machine, port } = rig([])
+  const { tape, processor, port } = rig([])
   const before = [...tape.scan()].length
   tape.append(encodeDraft(junk))
-  machine.dropCaches()
+  processor.dropCaches()
   // the appended bytes are not a record: the reader refuses them
-  const decoded = [...tape.scan()].map((hash) => machine.read(hash)).filter((held) => held !== undefined)
+  const decoded = [...tape.scan()].map((hash) => processor.read(hash)).filter((held) => held !== undefined)
   assert.equal(decoded.length, before)
   // a model-spelled UPPERCASE address restores through the charitable reader
   const placed = port.place("case study")
-  const { machine: m2, port: p2, tape: t2 } = rig([
+  const { processor: m2, port: p2, tape: t2 } = rig([
     trap("bind", { name: "doc", value: (placed as string).toUpperCase().replace("SHA256:", "sha256:") }),
     say("ok"),
   ])
@@ -315,12 +321,12 @@ test("a record spells addresses one way — an uppercase parent is not a record;
 })
 
 test("extension is additive — a record with an unknown envelope field reads whole; the field carries no load", () => {
-  const { tape, machine } = rig([])
+  const { tape, processor } = rig([])
   const bytes = new TextEncoder().encode(
     JSON.stringify({ parents: [], body: { kind: "data", content: [{ kind: "text", text: "x" }] }, provenance: "world", vintage: 2033 }),
   )
   const id = tape.append(bytes)
-  const block = machine.read(id)
+  const block = processor.read(id)
   assert.ok(block !== undefined && block.body.kind === "data")
 })
 
@@ -328,8 +334,8 @@ test("wrong bytes cannot be served — a tampered log line loses its address; id
   const dir = mkdtempSync(join(tmpdir(), "berry-tamper-"))
   try {
     const tape = new FileTape(dir)
-    const machine = new Machine(tape, new ScriptedModel([]))
-    const port = new Port(machine)
+    const processor = new Processor(tape, new ScriptedModel([]))
+    const port = new Port(processor)
     const placed = port.place("the truth")
     const path = join(dir, "tape.log")
     writeFileSync(path, readFileSync(path, "utf8").replace("the truth", "the lies!"), "utf8")
@@ -341,34 +347,34 @@ test("wrong bytes cannot be served — a tampered log line loses its address; id
 })
 
 test("close is atomic on both roads — a closed machine with an unanswered call is unrepresentable", async () => {
-  const { machine, port } = rig([trap("close", {})])
+  const { processor, port } = rig([trap("close", {})])
   port.deliver("enough")
-  await machine.settle()
-  const state = machine.state()
+  await processor.settle()
+  const state = processor.state()
   assert.equal(state.chain.status, "closed")
-  assert.equal(unansweredTrap(machine.read, state.chain), undefined)
-  assert.equal(machine.owes(state), false) // a closed trace owes nothing — the close pair is terminal
+  assert.equal(unansweredTrap(processor.read, state.chain), undefined)
+  assert.equal(processor.owes(state), false) // a closed trace owes nothing — the close pair is terminal
   assert.throws(() => port.deliver("more"), /closed/)
   // the world road: same shape
   const world = rig([say("hi")])
   world.port.deliver("hello")
-  await world.machine.settle()
+  await world.processor.settle()
   world.port.close()
-  const closed = world.machine.state()
+  const closed = world.processor.state()
   assert.equal(closed.chain.status, "closed")
-  assert.equal(unansweredTrap(world.machine.read, closed.chain), undefined)
+  assert.equal(unansweredTrap(world.processor.read, closed.chain), undefined)
   world.port.close() // idempotent: a second close is quiet
 })
 
 test("recovery heals — a dangling trap pairs at power-on with a teaching fault, zero migration", async () => {
-  const { tape, machine, port } = rig([say("fine")])
+  const { tape, processor, port } = rig([say("fine")])
   port.deliver("go")
-  await machine.settle()
-  const tip = machine.state().chain.tip as Hash
+  await processor.settle()
+  const tip = processor.state().chain.tip as Hash
   // the wound: a trap output lands with no pair (a crash mid-step)
   const wound = draftOf({ kind: "output", completion: { stop: "trap", content: [], call: { tool: "load", args: {} } } }, "model", tip)
   tape.append(encodeDraft(wound))
-  const healed = new Machine(tape, new ScriptedModel([]))
+  const healed = new Processor(tape, new ScriptedModel([]))
   const state = healed.state()
   assert.equal(unansweredTrap(healed.read, state.chain), undefined)
   const pair = healed.read(state.chain.tip as Hash)
@@ -380,17 +386,17 @@ test("power-on mounts the disk — the closure lands, the registers write from i
   const dir = mkdtempSync(join(tmpdir(), "berry-disk-"))
   try {
     writeFileSync(join(dir, "system.md"), "You are a helpful machine.", "utf8")
-    const { tape, machine, port } = rig([])
-    const disk = mountDisk(machine, port, dir)
-    const registers = machine.state().registers
+    const { tape, processor, port } = rig([])
+    const disk = mountDisk(processor, port, dir)
+    const registers = processor.state().registers
     assert.equal(registers.bindings.get("disk"), disk.root)
     assert.ok(registers.system !== undefined)
-    const system = machine.read(registers.system)
+    const system = processor.read(registers.system)
     assert.ok(system !== undefined)
     assert.match(canonicalText(system.body as unknown as Json), /helpful machine/)
     // an unchanged disk costs nothing: identical records collapse
     const before = [...tape.scan()].length
-    mountDisk(machine, port, dir)
+    mountDisk(processor, port, dir)
     assert.equal([...tape.scan()].length, before)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -398,29 +404,29 @@ test("power-on mounts the disk — the closure lands, the registers write from i
 })
 
 test("erasure behind the visibility floor is invisible — the reader is total under a pruned tape", async () => {
-  const { tape, machine, port } = rig([say("one"), say("two"), say("three")])
+  const { tape, processor, port } = rig([say("one"), say("two"), say("three")])
   const pin = port.place("standing declaration")
-  machine.writeRegisters([{ name: "system", block: pin }])
+  processor.writeRegisters([{ name: "system", block: pin }])
   port.deliver("first")
-  await machine.settle()
+  await processor.settle()
   port.deliver("second")
-  await machine.settle()
-  const cut = machine.state().chain.tip as Hash // the second output becomes the visibility floor
-  machine.writeRegisters([{ name: "after", block: cut }])
+  await processor.settle()
+  const cut = processor.state().chain.tip as Hash // the second output becomes the visibility floor
+  processor.writeRegisters([{ name: "after", block: cut }])
   port.deliver("third")
-  await machine.settle()
-  const before = machine.state()
-  const context = compile(machine.read, before)
+  await processor.settle()
+  const before = processor.state()
+  const context = compile(processor.read, before)
   // the medium evicts: survivors = the working set the eviction program
   // derives (§9) — the pins' standing reach, the window walk with its
   // drawn inputs, the queue; copied in tape order (compaction),
   // everything behind the floor dropped, its addresses surviving only as
   // names inside the survivors
-  const visible = workingSet(machine.read, before.chain, { system: pin, after: cut })
+  const visible = workingSet(processor.read, before.chain, { system: pin, after: cut })
   const prunedTape = new MemoryTape()
   for (const hash of tape.scan()) if (visible.has(hash)) prunedTape.append(tape.read(hash))
   assert.ok([...prunedTape.scan()].length < [...tape.scan()].length) // something is truly gone
-  const reborn = new Machine(prunedTape, new ScriptedModel([]))
+  const reborn = new Processor(prunedTape, new ScriptedModel([]))
   reborn.writeRegisters([
     { name: "system", block: pin },
     { name: "after", block: cut }, // the floor's name survives; its bytes need not
@@ -439,17 +445,17 @@ test("the eviction program compacts the medium and proves the law — orphans di
   const dir = mkdtempSync(join(tmpdir(), "berry-evict-"))
   try {
     writeFileSync(join(dir, "system.md"), "You are v1.", "utf8")
-    const { tape, machine, port } = rig([say("one"), say("two")])
-    const first = mountDisk(machine, port, dir)
+    const { tape, processor, port } = rig([say("one"), say("two")])
+    const first = mountDisk(processor, port, dir)
     port.deliver("hello")
-    await machine.settle()
+    await processor.settle()
     // the disk changes: a new closure lands, the old version's records orphan
     writeFileSync(join(dir, "system.md"), "You are v2, larger and different.", "utf8")
-    const second = mountDisk(machine, port, dir)
+    const second = mountDisk(processor, port, dir)
     assert.notEqual(second.root, first.root)
     port.deliver("again")
-    await machine.settle()
-    const state = machine.state()
+    await processor.settle()
+    const state = processor.state()
     const system = state.registers.system as Hash
     assert.ok(system !== undefined)
     const compacted = new MemoryTape()
@@ -457,7 +463,7 @@ test("the eviction program compacts the medium and proves the law — orphans di
     assert.ok(report.evicted > 0) // v1's orphans are truly gone
     assert.equal(report.kept + report.evicted, [...tape.scan()].length)
     // a reborn machine over the compacted medium: same facts, same bytes
-    const reborn = new Machine(compacted, new ScriptedModel([]))
+    const reborn = new Processor(compacted, new ScriptedModel([]))
     reborn.writeRegisters([
       { name: "system", block: system },
       { name: "disk", block: second.root },
@@ -465,30 +471,30 @@ test("the eviction program compacts the medium and proves the law — orphans di
     assert.deepEqual(reborn.state().chain, state.chain)
     assert.equal(
       canonicalText(compile(reborn.read, reborn.state()) as unknown as Json),
-      canonicalText(compile(machine.read, state) as unknown as Json),
+      canonicalText(compile(processor.read, state) as unknown as Json),
     )
     // the pinned partition reads back whole off the compacted medium
-    assert.deepEqual(readTree(reborn.read, second.root), readTree(machine.read, second.root))
+    assert.deepEqual(readTree(reborn.read, second.root), readTree(processor.read, second.root))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
 test("unlawful erasure is unconstructible — a floor that would fork the fold refuses, and nothing is believed", async () => {
-  const { tape, machine, port } = rig([say("one"), say("two")])
+  const { tape, processor, port } = rig([say("one"), say("two")])
   port.deliver("a")
-  await machine.settle()
-  const early = machine.state().chain.tip as Hash
+  await processor.settle()
+  const early = processor.state().chain.tip as Hash
   port.deliver("b")
-  await machine.settle()
-  const tip = machine.state().chain.tip as Hash
+  await processor.settle()
+  const tip = processor.state().chain.tip as Hash
   // the floor at the very tip with an old chain block pinned: on the
   // compacted medium that survivor would start a forked chain — the
   // proof runs before the medium believes anything, and refuses
   assert.throws(() => evict(tape, new MemoryTape(), { after: tip, pins: [early] }), /fold's facts changed .* discard the target/)
 })
 
-test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is the machine's own watchdog, the machine goes honestly idle", async () => {
+test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is the machine's own watchdog, the processor goes honestly idle", async () => {
   const tape = new MemoryTape()
   const model = new ScriptedModel([
     trap("load", { name: "nothing" }),
@@ -497,22 +503,22 @@ test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is 
     trap("load", { name: "nothing" }),
     trap("load", { name: "nothing" }),
   ])
-  const machine = new Machine(tape, model, TRAP_TABLE, 2)
-  const port = new Port(machine)
+  const processor = new Processor(tape, model, TRAP_TABLE, 2)
+  const port = new Port(processor)
   port.deliver("run forever")
-  await machine.settle()
+  await processor.settle()
   // exactly two model calls burned, then the cut — the reel's tail never ran
   assert.equal(model.contexts.length, 2)
-  const tip = machine.read(machine.state().chain.tip as Hash)
+  const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "watchdog")
   assert.equal(tip.provenance, "machine") // the supervisor's cut, never the model's words
   assert.match(canonicalText(tip.body.kind === "output" ? (tip.body.completion.content as unknown as Json) : null), /budget_exhausted/)
-  assert.equal(machine.owes(machine.state()), false) // the debt is cut: honestly idle
+  assert.equal(processor.owes(processor.state()), false) // the debt is cut: honestly idle
   // the cut is the next slice's boundary: the world's write buys a fresh slice
   port.deliver("carry on")
-  await machine.settle()
+  await processor.settle()
   assert.equal(model.contexts.length, 4) // two more cycles, then cut again — never the reel's fifth
-  assert.equal(machine.owes(machine.state()), false)
+  assert.equal(processor.owes(processor.state()), false)
   // the trace tells the model on its next compile: the first cut is in its window
   assert.match(canonicalText(model.contexts[2] as unknown as Json), /budget_exhausted/)
 })
@@ -520,29 +526,43 @@ test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is 
 test("the budget shadows no lawful work — a settling turn never meets the supervisor", async () => {
   const tape = new MemoryTape()
   const model = new ScriptedModel([trap("load", { name: "x" }), say("done")])
-  const machine = new Machine(tape, model, TRAP_TABLE, 2)
-  const port = new Port(machine)
+  const processor = new Processor(tape, model, TRAP_TABLE, 2)
+  const port = new Port(processor)
   port.deliver("go")
-  await machine.settle()
-  const tip = machine.read(machine.state().chain.tip as Hash)
+  await processor.settle()
+  const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block?.body.kind === "output") assert.notEqual(block.body.completion.stop, "watchdog")
   }
 })
 
 test("the reach carries a closure whole and the advance gate races cleanly", async () => {
-  const { tape, machine, port } = rig([say("one")])
+  const { tape, processor, port } = rig([say("one")])
   port.deliver("go")
-  await machine.settle()
-  const tip = machine.state().chain.tip as Hash
-  const held = reach(machine.read, tip)
+  await processor.settle()
+  const tip = processor.state().chain.tip as Hash
+  const held = reach(processor.read, tip)
   assert.ok(held.size >= 2) // the output and its consumed input at least
   // CAS: a stale expectation refuses
   assert.throws(
-    () => machine.commit([draftOf({ kind: "data", content: [] }, "world")], { tip: ("sha256:" + "1".repeat(64)) as Hash }),
+    () => processor.commit([draftOf({ kind: "data", content: [] }, "world")], { tip: ("sha256:" + "1".repeat(64)) as Hash }),
     AdvanceRace,
   )
   void tape
+})
+
+test("control rides the code — resident instruments carry their wire beside the handler, the partition holds none", () => {
+  const resident = [SWITCH_WIRE, SEND_WIRE, RUN_WIRE, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, WEB_FETCH_WIRE, WEB_SEARCH_WIRE]
+  for (const wire of resident) {
+    assert.match(wire.name, /^[a-zA-Z0-9_-]{1,64}$/) // wire-safe, the reader's own law
+    assert.ok(wire.description.length > 0, `${wire.name}: a wire without a description teaches nobody`)
+  }
+  // the ring is content, writable by any run program; a partition file
+  // wearing a resident name would put the control plane in its reach
+  const names = new Set(resident.map((held) => held.name))
+  for (const wire of readToolWires(join(import.meta.dirname, "..", "disk", "tools"))) {
+    assert.ok(!names.has(wire.name), `resident instrument ${wire.name} must not read its wire from the partition`)
+  }
 })

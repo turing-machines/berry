@@ -4,13 +4,14 @@ import type { Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
-import type { BlockReader } from "../machine/fold.ts"
-import type { Registers } from "../machine/registers.ts"
-import type { Handler } from "../machine/instructions.ts"
-import { argsOf, failure, resolve } from "../machine/instructions.ts"
+import type { BlockReader } from "../processor/fold.ts"
+import type { Registers } from "../processor/registers.ts"
+import type { Handler } from "../processor/instructions.ts"
+import { argsOf, failure, resolve } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "./computer.ts"
 import { INLINE_LIMIT, exitFact, readProgramCall, spawnFailure } from "./computer.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 
 /**
  * Standing processes (the legacy's §11.4–13, ported as axioms): the
@@ -294,6 +295,36 @@ export class Processes {
   }
 }
 
+/** The instrument's wire, resident with its handler — control rides the
+ * code, never the partition (the ring is content, writable by programs). */
+export const SPAWN_WIRE: ToolWire = {
+  "name": "spawn",
+  "description": "Start a STANDING process on the host computer — a program that must outlive one invocation (servers, watchers, protocol clients). The program resolves exactly as in run: an address or name of a typed bytes descriptor, a #! text, or ONE command line. The pair settles after a short launch watch: a program that dies within it returns its exit and output right here and nothing stands; a live one returns { process, face } — the id its words will carry. Its output then arrives as inputs wearing process provenance ({ process, stream } beside the text; large or binary output arrives as a plane descriptor), and an { exit } input is the ONE truth of termination. Feed it with stdin { process, input }, end it with stop { process }. Waiting is idle: the next input wakes you — never poll or sleep.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "program": {
+        "type": "string",
+        "description": "address, name, #! text, or one command line"
+      },
+      "args": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "arguments handed to the program"
+      },
+      "input": {
+        "type": "string",
+        "description": "first bytes written to its stdin; the pipe stays open"
+      }
+    },
+    "required": [
+      "program"
+    ]
+  }
+}
+
 /**
  * spawn: a program that must outlive one invocation — the persistent
  * gesture beside the bounded run. The program resolves through the ONE
@@ -365,6 +396,32 @@ const targetOf = (read: BlockReader, registers: Registers, args: Readonly<{ [key
 
 const PROCESS_HINT = "no live process wears this id — spawn one, or read its exit input on the tape"
 
+/** The pipe's wire, resident like the gesture. */
+export const STDIN_WIRE: ToolWire = {
+  "name": "stdin",
+  "description": "Write a LINE into a standing process's stdin — the pipe, not the tape. A missing trailing newline is appended (line protocols answer on the terminator; the output side frames by lines too). end: true closes the pipe after writing, declaring the LAST write — most servers exit on EOF, so keep the pipe open while the conversation lives. The pair states { written }; the process answers, if it answers, as its own inputs on the tape — do not poll for them.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "process": {
+        "type": "string",
+        "description": "the id the spawn pair taught (a tape address; a bound name resolves too)"
+      },
+      "input": {
+        "type": "string",
+        "description": "the bytes to write"
+      },
+      "end": {
+        "type": "boolean",
+        "description": "close the pipe after writing"
+      }
+    },
+    "required": [
+      "process"
+    ]
+  }
+}
+
 /** stdin: write into a standing process — the pipe, not the tape. */
 export const processStdin = (seat: Readonly<{ processes: () => Processes; budgetMs?: number }>): Handler => {
   return async ({ read, registers, args }) => {
@@ -387,6 +444,24 @@ export const processStdin = (seat: Readonly<{ processes: () => Processes; budget
         hint: PROCESS_HINT,
       })
     }
+  }
+}
+
+/** The stop's wire, resident like the gesture. */
+export const STOP_WIRE: ToolWire = {
+  "name": "stop",
+  "description": "End a standing process: TERM to its whole group, KILL after a grace. The ack is only the ask — the { exit } input arriving on the tape is the truth of termination; escapees the program left behind are stated there as lingers.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "process": {
+        "type": "string",
+        "description": "the id the spawn pair taught (a tape address; a bound name resolves too)"
+      }
+    },
+    "required": [
+      "process"
+    ]
   }
 }
 

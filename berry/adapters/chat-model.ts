@@ -1,11 +1,12 @@
 import OpenAI from "openai"
 import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
-import type { Context } from "../machine/compile.ts"
+import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import type { Protocol } from "../model/catalog.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolWire, Vision } from "./chat-wire.ts"
+import type { Vision } from "./chat-wire.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 import { readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
 
 const log = logOf("wire")

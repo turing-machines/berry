@@ -13,7 +13,7 @@ import { treeDrafts, readTree } from "./world/tree.ts"
  * `land` composes a directory into a closure (leaves before roots, every
  * cross-reference pre-minted — an address is a function of content) and
  * lands it through the door; the root address is the result. `--send`
- * delivers the root to the machine as an input — landing itself is quiet.
+ * delivers the root to the processor as an input — landing itself is quiet.
  * `read` pulls the reach of a root and lays the tree back onto disk.
  */
 
@@ -49,13 +49,13 @@ if (verb === "land") {
   const root = args[1]
   const out = args[2]
   if (root === undefined || out === undefined || out.startsWith("--")) die("usage: closure.ts read <root> <outDir> [--server url]")
-  const page = await fetch(`${server}/closure?root=${encodeURIComponent(root)}`)
+  const page = await fetch(`${server}/closure?root=${encodeURIComponent(root as string)}`)
   if (!page.ok) die(`read refused: ${await page.text()}`)
   const { records } = (await page.json()) as { records: Block[] }
   const byId = new Map(records.map((block) => [block.id as string, block]))
   const files = readTree((hash) => byId.get(hash as string), root as Hash)
   for (const [path, text] of Object.entries(files)) {
-    const target = join(out, path)
+    const target = join(out as string, path)
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, text, "utf8")
   }

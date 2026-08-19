@@ -1,14 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { canonicalText } from "../tape/hash.ts"
+import { canonicalText, isJsonRecord } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { draftOf, idOf } from "../tape/block.ts"
-import { Machine } from "../machine/machine.ts"
-import { TRAP_TABLE } from "../machine/instructions.ts"
+import { Processor } from "../processor/processor.ts"
+import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { monitorSend, monitorSwitch, processOf } from "../world/monitor.ts"
+import { monitorReturn, monitorSend, monitorSwitch, processOf } from "../world/monitor.ts"
 
 /**
  * The monitor (§13): its services, witnessed. A process is a register
@@ -20,10 +20,10 @@ import { monitorSend, monitorSwitch, processOf } from "../world/monitor.ts"
 
 const TABLE = { ...TRAP_TABLE, switch: monitorSwitch(), send: monitorSend() }
 
-const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
+const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
   const out: string[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block?.body.kind === "result") out.push(JSON.stringify(block.body.content))
   }
   return out
@@ -32,14 +32,35 @@ const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
 const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
-  const machine = new Machine(tape, model, TABLE)
-  const port = new Port(machine)
-  return { tape, model, machine, port }
+  const processor = new Processor(tape, model, TABLE)
+  const port = new Port(processor)
+  return { tape, model, processor, port }
+}
+
+/** The production rig: the monitor's rest program seated beside the table. */
+const supervisedRig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
+  const tape = new MemoryTape()
+  const model = new ScriptedModel(reel)
+  const processor = new Processor(tape, model, TABLE, 64, monitorReturn())
+  const port = new Port(processor)
+  return { tape, model, processor, port }
+}
+
+/** Machine-provenance return inputs on the tape — the fire's own footprint. */
+const returnsOn = (processor: Processor, tape: MemoryTape): number => {
+  let count = 0
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "input" || block.provenance !== "machine") continue
+    const record = block.body.content.find((part) => part.kind === "json")
+    if (record?.kind === "json" && isJsonRecord(record.value) && typeof record.value["returned"] === "string") count += 1
+  }
+  return count
 }
 
 test("switch spawns a fresh context — the window starts at the call, the handoff is its first sight", async () => {
   // reel: root chats, then spawns; the worker answers in its own window
-  const { machine: m, model: mm, port: p } = rig([
+  const { processor: m, model: mm, port: p } = rig([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "solve 6*7" }),
     say("42 — solved in a clean window"),
@@ -73,7 +94,7 @@ test("switch spawns a fresh context — the window starts at the call, the hando
 
 test("switch restores a saved image verbatim and `returned` carries the Wheeler register", async () => {
   const declarationText = "You are the root persona."
-  const { machine, model, port } = rig([
+  const { processor, model, port } = rig([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     say("worker done"),
@@ -82,7 +103,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
   ])
   const rootPin = port.place(declarationText)
   const workerPin = port.place("You are the worker.")
-  machine.writeRegisters([
+  processor.writeRegisters([
     { name: "system", block: rootPin },
     { name: "worker-pin", block: workerPin },
   ])
@@ -96,19 +117,19 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
     },
     provenance: "machine",
   })
-  machine.writeRegisters([{ name: "saved-root", block: savedRoot }])
+  processor.writeRegisters([{ name: "saved-root", block: savedRoot }])
   port.deliver("hi")
-  await machine.settle()
+  await processor.settle()
   port.deliver("go")
-  await machine.settle()
+  await processor.settle()
   port.deliver("come home") // the worker's terminal is knocked; it switches back
-  await machine.settle()
+  await processor.settle()
   // after the round trip the root image is back, verbatim
-  const registers = machine.state().registers
+  const registers = processor.state().registers
   assert.equal(registers.system, rootPin)
   assert.equal(registers.after, undefined) // root never had a cursor; the restore unbinds it
   // the process record stands on the tape and reads back as the image
-  const record = machine.read(savedRoot)
+  const record = processor.read(savedRoot)
   assert.ok(record !== undefined)
   assert.deepEqual(processOf(record.body), { system: rootPin })
   // the Wheeler register: `returned` names the worker's last block, and the
@@ -122,25 +143,25 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
 })
 
 test("the mask never crosses a switch — attenuation is monotone through the monitor", async () => {
-  const { machine, port } = rig([
+  const { processor, port } = rig([
     trap("bind", { name: "tools", value: ["bind", "load", "close"] }), // switch masked off
     say("narrowed"),
     trap("switch", { system: "somewhere" }),
     say("held"),
   ])
   const pin = port.place("declaration")
-  machine.writeRegisters([{ name: "system", block: pin }])
+  processor.writeRegisters([{ name: "system", block: pin }])
   port.deliver("narrow")
-  await machine.settle()
+  await processor.settle()
   port.deliver("try to switch")
-  await machine.settle()
-  const registers = machine.state().registers
+  await processor.settle()
+  const registers = processor.state().registers
   assert.equal(registers.system, pin) // the masked switch switched nothing
   assert.deepEqual(registers.tools, ["bind", "load", "close"]) // the sandbox held
 })
 
 test("send mails a suspended image — the successor lands, the name follows, and switch-in delivers", async () => {
-  const { tape, machine, model, port } = rig([
+  const { tape, processor, model, port } = rig([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("send", { to: "caller", input: "progress: half done" }),
@@ -149,16 +170,16 @@ test("send mails a suspended image — the successor lands, the name follows, an
   ])
   const rootPin = port.place("You are the root persona.")
   const workerPin = port.place("You are the worker.")
-  machine.writeRegisters([
+  processor.writeRegisters([
     { name: "system", block: rootPin },
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("hi")
-  await machine.settle()
+  await processor.settle()
   port.deliver("spawn")
-  await machine.settle()
+  await processor.settle()
   // the round trip settled: root is back and the mailed note arrived as an input
-  const registers = machine.state().registers
+  const registers = processor.state().registers
   assert.equal(registers.system, rootPin)
   const home = model.contexts[model.contexts.length - 1]
   const text = canonicalText(home as unknown as Json)
@@ -168,7 +189,7 @@ test("send mails a suspended image — the successor lands, the name follows, an
   // drained mail never re-saved into any later image
   const mailed: (readonly string[])[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     const image = block === undefined ? undefined : processOf(block.body)
     if (image?.mail !== undefined) mailed.push(image.mail)
   }
@@ -176,7 +197,7 @@ test("send mails a suspended image — the successor lands, the name follows, an
 })
 
 test("send activates nothing — the mail waits for the target's slice, the machine goes honestly idle", async () => {
-  const { machine, model, port } = rig([
+  const { processor, model, port } = rig([
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("send", { to: "caller", input: "for later" }),
     say("noted, still working"),
@@ -185,27 +206,27 @@ test("send activates nothing — the mail waits for the target's slice, the mach
   ])
   const rootPin = port.place("root declaration")
   const workerPin = port.place("worker declaration")
-  machine.writeRegisters([
+  processor.writeRegisters([
     { name: "system", block: rootPin },
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("go")
-  await machine.settle()
+  await processor.settle()
   // the send acked and the worker halted: nothing owed, nothing delivered
-  const state = machine.state()
-  assert.equal(machine.owes(state), false)
+  const state = processor.state()
+  assert.equal(processor.owes(state), false)
   assert.equal(state.chain.inputQueue.length, 0)
   const before = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
   assert.ok(!/"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/.test(before)) // not an input yet
   // the world knocks; the worker goes home; the mail delivers at switch-in
   port.deliver("come home")
-  await machine.settle()
+  await processor.settle()
   const after = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
   assert.match(after, /"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/)
 })
 
 test("send teaches its shape — missing fields, unknown targets and non-process pins refuse with the mending act", async () => {
-  const { tape, machine, port } = rig([
+  const { tape, processor, port } = rig([
     trap("send", {}),
     trap("send", { to: "caller" }),
     trap("send", { to: "ghost", input: "x" }),
@@ -213,10 +234,10 @@ test("send teaches its shape — missing fields, unknown targets and non-process
     say("taught"),
   ])
   const pin = port.place("standing, not a process")
-  machine.writeRegisters([{ name: "just-data", block: pin }])
+  processor.writeRegisters([{ name: "just-data", block: pin }])
   port.deliver("go")
-  await machine.settle()
-  const results = resultsOf(machine, tape)
+  await processor.settle()
+  const results = resultsOf(processor, tape)
   assert.match(String(results[0]), /send_target_missing/)
   assert.match(String(results[1]), /send_note_missing/)
   assert.match(String(results[2]), /send_target_unknown/)
@@ -232,19 +253,19 @@ test("a raw address pins — send to a spelled image rebinds nothing and the pai
       "world",
     ),
   )
-  const { tape, machine, port } = rig([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
+  const { tape, processor, port } = rig([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
   port.place("the program")
   port.place([{ kind: "json", value: { process: { system: declaration as string } } }, { kind: "block", block: declaration }])
   port.deliver("go")
-  await machine.settle()
-  assert.equal(machine.state().registers.bindings.size, 0) // a pin follows nobody
-  const results = resultsOf(machine, tape)
+  await processor.settle()
+  assert.equal(processor.state().registers.bindings.size, 0) // a pin follows nobody
+  const results = resultsOf(processor, tape)
   assert.match(String(results[0]), /"posted":/)
   assert.match(String(results[0]), /"process":"sha256:/) // the successor, spelled for the sender to file
   // the successor stands and reads back with the mail
   const mailed = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     const held = block === undefined ? undefined : processOf(block.body)
     if (held?.mail !== undefined) mailed.push(held.mail)
   }
@@ -252,17 +273,17 @@ test("a raw address pins — send to a spelled image rebinds nothing and the pai
 })
 
 test("the monitor's state derives from the tape — a saved process survives power-off", async () => {
-  const { tape, machine, port } = rig([trap("switch", { system: "worker-pin" }), say("switched")])
+  const { tape, processor, port } = rig([trap("switch", { system: "worker-pin" }), say("switched")])
   const rootPin = port.place("root declaration")
   const workerPin = port.place("worker declaration")
-  machine.writeRegisters([
+  processor.writeRegisters([
     { name: "system", block: rootPin },
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("go")
-  await machine.settle()
+  await processor.settle()
   // power-off: registers die with the machine; the record does not
-  const reborn = new Machine(tape, new ScriptedModel([trap("switch", { to: "saved" }), say("restored")]), TABLE)
+  const reborn = new Processor(tape, new ScriptedModel([trap("switch", { to: "saved" }), say("restored")]), TABLE)
   const rebornPort = new Port(reborn)
   const saved = idOf({
     parents: [rootPin],
@@ -277,4 +298,87 @@ test("the monitor's state derives from the tape — a saved process survives pow
   rebornPort.deliver("restore the root")
   await reborn.settle()
   assert.equal(reborn.state().registers.system, rootPin) // restored from the tape alone
+})
+
+test("a called context's rest returns to its caller with its last word", async () => {
+  // the worker HALTS instead of switching back — the dropped-return class
+  // a live eval measured; the monitor's rest program performs the return
+  const { tape, processor, model, port } = supervisedRig([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    say("the answer is 42"),
+    say("root heard it"),
+  ])
+  const rootPin = port.place("You are the root persona.")
+  const workerPin = port.place("You are the worker.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.settle()
+  // the caller's frame is back and the way to the resting worker stands
+  const registers = processor.state().registers
+  assert.equal(registers.system, rootPin)
+  assert.ok(registers.bindings.get("caller") !== undefined)
+  assert.ok(registers.bindings.get("returned") !== undefined)
+  // exactly one machine return fired, and the resumed root saw the words
+  assert.equal(returnsOn(processor, tape), 1)
+  const home = model.contexts[model.contexts.length - 1]
+  const text = canonicalText(home as unknown as Json)
+  assert.match(text, /the answer is 42/)
+  assert.match(text, /came to rest without switching back/)
+})
+
+test("the return unwinds the whole stack — frame by frame to the base", async () => {
+  // root spawns outer, outer spawns inner; BOTH drop their return; the
+  // monitor pops inner→outer, then outer→root, and the base rests free
+  const { tape, processor, model, port } = supervisedRig([
+    trap("switch", { system: "outer-pin", input: "go deep" }),
+    trap("switch", { system: "inner-pin", input: "work" }),
+    say("inner says 42"),
+    say("outer adds 100: 142"),
+    say("root reports 142"),
+  ])
+  const rootPin = port.place("You are the root persona.")
+  const outerPin = port.place("You are the outer frame.")
+  const innerPin = port.place("You are the inner subroutine.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "outer-pin", block: outerPin },
+    { name: "inner-pin", block: innerPin },
+  ])
+  port.deliver("go")
+  await processor.settle()
+  const registers = processor.state().registers
+  assert.equal(registers.system, rootPin) // unwound to the base
+  assert.equal(returnsOn(processor, tape), 2) // one pop per dropped return
+  // the outer frame resumed BETWEEN the pops: it saw inner's words
+  const text = canonicalText(model.contexts as unknown as Json)
+  assert.match(text, /inner says 42/)
+  const home = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
+  assert.match(home, /outer adds 100: 142/)
+})
+
+test("a base context rests freely — a bound caller alone owes no return", async () => {
+  // the coroutine driver's guard: after a model-issued round trip the
+  // root halts with `caller` bound, and the machine goes honestly idle —
+  // the discriminator is the birth road, never the register
+  const { tape, processor, port } = supervisedRig([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("switch", { to: "caller" }),
+    say("home, resting"),
+  ])
+  const rootPin = port.place("You are the root persona.")
+  const workerPin = port.place("You are the worker.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.settle()
+  const registers = processor.state().registers
+  assert.equal(registers.system, rootPin)
+  assert.ok(registers.bindings.get("caller") !== undefined) // bound, and still resting
+  assert.equal(returnsOn(processor, tape), 0) // no fire at the base
+  assert.equal(processor.owes(processor.state()), false)
 })

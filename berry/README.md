@@ -15,9 +15,10 @@ never atoms of the machine.
   the contract (§11), conformance (§12), the monitor roadmap (§13)
 - `tape/` — addresses and the one serializer; the append-only tape (memory
   and file); the record format with its laws (exposure, the one parent rule)
-- `machine/` — the register file (volatile processor state), the chain fold
-  (derived from the tape), the compiler (microcode), the trap table
-  (instructions: bind · load · close), the machine (commit gate, step, loop)
+- `processor/` — the core the contract freezes: the register file (volatile
+  processor state), the chain fold (derived from the tape), the compiler
+  (microcode), the trap table (instructions: bind · load · close), the
+  processor itself (commit gate, step, loop)
 - `model/` — the compute organ interface, a scripted model for witnesses,
   the model catalog reader
 - `adapters/` — dialect adapters (§4): vendor spellings die here; the trap

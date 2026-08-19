@@ -4,10 +4,11 @@ import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
-import type { BlockReader } from "../machine/fold.ts"
-import type { Registers } from "../machine/registers.ts"
-import type { Handler, HandlerOutcome } from "../machine/instructions.ts"
-import { argsOf, failure, resolve } from "../machine/instructions.ts"
+import type { BlockReader } from "../processor/fold.ts"
+import type { Registers } from "../processor/registers.ts"
+import type { Handler, HandlerOutcome } from "../processor/instructions.ts"
+import { argsOf, failure, resolve } from "../processor/instructions.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 
 /**
  * The computer (§8): a von Neumann machine as a DEVICE of the world,
@@ -261,6 +262,36 @@ export const exitFact = (
  * closed on cycles — this is its wall-clock twin). Framing needs no
  * bridges at all: one drain to exit, whole-stream decode at the end.
  */
+/** The instrument's wire, resident with its handler — control rides the
+ * code, never the partition (the ring is content, writable by programs). */
+export const RUN_WIRE: ToolWire = {
+  "name": "run",
+  "description": "Run a program on the host computer, bounded: spawn, feed input to stdin, drain to exit, one result. program is the address or name of a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), a #! text — a multi-line program runs AS SENT when its first line is #! (e.g. #!/usr/bin/env python3), the simplest road for any script — or ONE shell command line (args ride as $1…; a line with ; & | < > ( ) runs as a shell script). Multi-line text without #! is never guessed into a program. The result is { exit: { code, signal }, ms, stdout?, stderr?, lingers? }: a non-zero exit is a fact, not a fault; output beyond the inline ceiling lands on the byte plane and the field carries { record, size, head } instead of text; lingers: true means the program left members of its group alive. A program that outlives the run budget is ended (TERM then KILL) and the result teaches run_budget_exhausted with what stood.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "program": {
+        "type": "string",
+        "description": "address, name, #! text, or one command line"
+      },
+      "args": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "arguments handed to the program"
+      },
+      "input": {
+        "type": "string",
+        "description": "fed to the program's stdin, then stdin closes"
+      }
+    },
+    "required": [
+      "program"
+    ]
+  }
+}
+
 export const computerRun = (
   seat: Readonly<{ computer: Computer; bytes: Bytes; budgetMs?: number; inlineLimit?: number }>,
 ): Handler => {

@@ -1,10 +1,10 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { canonicalText } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import type { BlockReader, Chain } from "../machine/fold.ts"
-import { foldChain, readerOf } from "../machine/fold.ts"
-import { compile } from "../machine/compile.ts"
-import type { Registers } from "../machine/registers.ts"
+import type { BlockReader, Chain } from "../processor/fold.ts"
+import { foldChain, readerOf } from "../processor/fold.ts"
+import { compile } from "../processor/compile.ts"
+import type { Registers } from "../processor/registers.ts"
 
 /**
  * The eviction program (§9, §13): the medium's compaction behind the

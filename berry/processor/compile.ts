@@ -40,7 +40,7 @@ export const compile = (read: BlockReader, state: State): Context => {
   // instructions.
   if (registers.bindings.size > 0 || registers.system !== undefined || registers.model !== undefined || registers.after !== undefined || registers.tools !== undefined) {
     const region = {
-      machine: {
+      processor: {
         bindings: Object.fromEntries([...registers.bindings].map(([name, pin]) => [name, pin as string])),
         ...(registers.system === undefined ? {} : { system: registers.system as string }),
         ...(registers.model === undefined ? {} : { model: registers.model as string }),

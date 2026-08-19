@@ -37,20 +37,20 @@ type Layer = Readonly<{
 
 const LAYERS: Readonly<{ [name: string]: Layer }> = {
   tape: { may: ["tape"], platform: ["node:crypto"], npm: false },
-  machine: { may: ["tape", "machine"], types: ["model"], platform: [], npm: false },
+  processor: { may: ["tape", "processor"], types: ["model"], platform: [], npm: false },
   // yaml: the catalog IS a yaml document; a proven parser is bought, never hand-rolled
-  model: { may: ["tape", "model"], types: ["machine"], platform: ["node:fs"], npm: ["yaml"] },
+  model: { may: ["tape", "model"], types: ["processor"], platform: ["node:fs"], npm: ["yaml"] },
   infra: { may: ["infra"], platform: ["node:fs"], npm: false },
   // types world: the device seam — a port declared in world (computer) is
   // driven by an adapter; type-only, the mirror of world's ToolWire read
-  adapters: { may: ["tape", "machine", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
+  adapters: { may: ["tape", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
   // crypto: the peer door's keys — a machine's identity lives beside the tape, never on it
-  world: { may: ["tape", "machine", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
+  world: { may: ["tape", "processor", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the door IS transport; RFC 6455 is a protocol automaton, bought
-  server: { may: ["tape", "machine", "model", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
+  server: { may: ["tape", "processor", "model", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
   composition: {
-    may: ["tape", "machine", "model", "infra", "adapters", "world", "server", "composition"],
+    may: ["tape", "processor", "model", "infra", "adapters", "world", "server", "composition"],
     platform: "any",
     npm: false,
   },

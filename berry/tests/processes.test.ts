@@ -7,9 +7,9 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
-import { Machine } from "../machine/machine.ts"
-import type { HandlerOutcome } from "../machine/instructions.ts"
-import { TRAP_TABLE } from "../machine/instructions.ts"
+import { Processor } from "../processor/processor.ts"
+import type { HandlerOutcome } from "../processor/instructions.ts"
+import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import { sealedEnv } from "../world/computer.ts"
@@ -41,35 +41,35 @@ const arrives = async (probe: () => boolean, what: string, deadlineMs = 5000): P
   }
 }
 
-const processInputs = (machine: Machine, tape: MemoryTape): readonly Block[] => {
+const processInputs = (processor: Processor, tape: MemoryTape): readonly Block[] => {
   const out: Block[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block !== undefined && block.provenance === "process" && block.body.kind === "input") out.push(block)
   }
   return out
 }
 
-const spelledInputs = (machine: Machine, tape: MemoryTape): string =>
-  JSON.stringify(processInputs(machine, tape).map((held) => held.body))
+const spelledInputs = (processor: Processor, tape: MemoryTape): string =>
+  JSON.stringify(processInputs(processor, tape).map((held) => held.body))
 
 const rig = (opts?: Readonly<{ watchMs?: number; inlineLimit?: number }>) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-processes-"))
   const tape = new MemoryTape()
-  const machine = new Machine(tape, new ScriptedModel([]), TRAP_TABLE)
-  const port = new Port(machine)
+  const processor = new Processor(tape, new ScriptedModel([]), TRAP_TABLE)
+  const port = new Port(processor)
   const plane = new MemoryBytes()
   const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []), graceMs: 300 })
   const processes = new Processes({ port, plane, ...(opts?.inlineLimit === undefined ? {} : { inlineLimit: opts.inlineLimit }) })
   const spawn = processSpawn({ computer, plane, processes: () => processes, watchMs: opts?.watchMs ?? 300 })
   const stdin = processStdin({ processes: () => processes })
   const stop = processStop({ processes: () => processes })
-  const ctx = (args: Json, call: Hash) => ({ read: machine.read, registers: machine.state().registers, args, call })
+  const ctx = (args: Json, call: Hash) => ({ read: processor.read, registers: processor.state().registers, args, call })
   const drop = (): void => {
     processes.suspendAll() // no witness leaves a child holding the event loop
     rmSync(workspace, { recursive: true, force: true })
   }
-  return { tape, machine, port, plane, processes, spawn, stdin, stop, ctx, drop }
+  return { tape, processor, port, plane, processes, spawn, stdin, stop, ctx, drop }
 }
 
 test("the line bridge: lines frame, neighbors coalesce, the tail waits, bytes stay total", () => {
@@ -91,7 +91,7 @@ test("the line bridge: lines frame, neighbors coalesce, the tail waits, bytes st
 })
 
 test("a standing process: spawn teaches the id, stdin feeds it, its words arrive as inputs, stop's truth is the exit", async () => {
-  const { tape, machine, port, spawn, stdin, stop, ctx, processes, drop } = rig()
+  const { tape, processor, port, spawn, stdin, stop, ctx, processes, drop } = rig()
   try {
     const call = port.place("spawn frame")
     const spawned = factOf(await spawn(ctx({ program: "cat" }, call)))
@@ -104,14 +104,14 @@ test("a standing process: spawn teaches the id, stdin feeds it, its words arrive
     // a line-delimited server sat silent on a full buffer)
     const wrote = factOf(await stdin(ctx({ process: call as string, input: "ping" }, call)))
     assert.equal(wrote["written"], 5)
-    await arrives(() => spelledInputs(machine, tape).includes("ping"), "the echo input")
-    const echo = processInputs(machine, tape)[0]
+    await arrives(() => spelledInputs(processor, tape).includes("ping"), "the echo input")
+    const echo = processInputs(processor, tape)[0]
     assert.ok(echo !== undefined)
     assert.match(JSON.stringify(echo.body), new RegExp(call.slice(7, 20))) // the frame carries its process id
     // stop: the ack is the ask; the exit input is the truth
     const stopping = factOf(await stop(ctx({ process: call as string }, call)))
     assert.equal(stopping["stopping"], call as string)
-    await arrives(() => spelledInputs(machine, tape).includes("SIGTERM"), "the exit input")
+    await arrives(() => spelledInputs(processor, tape).includes("SIGTERM"), "the exit input")
     assert.equal(processes.session(call), undefined)
   } finally {
     drop()
@@ -119,7 +119,7 @@ test("a standing process: spawn teaches the id, stdin feeds it, its words arrive
 })
 
 test("alive is a fact: a program that dies within the watch has its whole story in the pair, nothing stands", async () => {
-  const { tape, machine, port, spawn, ctx, processes, drop } = rig()
+  const { tape, processor, port, spawn, ctx, processes, drop } = rig()
   try {
     const call = port.place("doa frame")
     const fact = factOf(await spawn(ctx({ program: "echo doa; exit 3" }, call)))
@@ -128,7 +128,7 @@ test("alive is a fact: a program that dies within the watch has its whole story 
     assert.equal(fact["stdout"], "doa\n")
     assert.equal(fact["process"], undefined) // nothing stands
     assert.equal(processes.session(call), undefined)
-    assert.equal(processInputs(machine, tape).length, 0) // and the tape carries no orphan frames
+    assert.equal(processInputs(processor, tape).length, 0) // and the tape carries no orphan frames
   } finally {
     drop()
   }
@@ -146,16 +146,16 @@ test("the watch's early words flush behind the pair — tape order is the story'
     ...TRAP_TABLE,
     spawn: processSpawn({ computer, plane, processes: () => processes, watchMs: 300 }),
   }
-  const machine = new Machine(tape, model, table)
-  const port = new Port(machine)
+  const processor = new Processor(tape, model, table)
+  const port = new Port(processor)
   processes = new Processes({ port, plane })
   try {
     port.deliver("go")
-    await machine.settle()
-    await arrives(() => spelledInputs(machine, tape).includes("early"), "the buffered frame")
+    await processor.settle()
+    await arrives(() => spelledInputs(processor, tape).includes("early"), "the buffered frame")
     const kinds: string[] = []
     for (const hash of tape.scan()) {
-      const block = machine.read(hash)
+      const block = processor.read(hash)
       if (block?.body.kind === "result") kinds.push("pair")
       if (block?.body.kind === "input" && block.provenance === "process") kinds.push("frame")
     }
@@ -167,13 +167,13 @@ test("the watch's early words flush behind the pair — tape order is the story'
 })
 
 test("a closed pipe is a program's own end: stdin end lets cat finish with exit 0", async () => {
-  const { tape, machine, port, spawn, stdin, ctx, drop } = rig()
+  const { tape, processor, port, spawn, stdin, ctx, drop } = rig()
   try {
     const call = port.place("end frame")
     factOf(await spawn(ctx({ program: "cat", input: "one\n" }, call)))
     const closed = factOf(await stdin(ctx({ process: call as string, end: true }, call)))
     assert.equal(closed["closed"], true)
-    await arrives(() => spelledInputs(machine, tape).includes('"code":0'), "the natural exit")
+    await arrives(() => spelledInputs(processor, tape).includes('"code":0'), "the natural exit")
   } finally {
     drop()
   }

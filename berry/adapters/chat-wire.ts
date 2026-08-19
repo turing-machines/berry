@@ -2,8 +2,9 @@ import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Completion, Name } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import type { BlockReader } from "../machine/fold.ts"
-import type { Context } from "../machine/compile.ts"
+import type { BlockReader } from "../processor/fold.ts"
+import type { Context } from "../processor/compile.ts"
+import type { ToolWire } from "../processor/instructions.ts"
 
 /**
  * The chat dialect (§4), transport-free: the one translation between the
@@ -26,6 +27,9 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
       properties: {
         name: { type: "string", description: "the name to bind" },
         value: {
+          // an untyped slot invites husks: a live seat wrapped the mask
+          // array in {"item": [...]} until the shape was declared
+          anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }],
           description: "a sha256:… address, a standing name, an array of instruction names (for tools), or null to unbind",
         },
       },
@@ -42,7 +46,8 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
     },
   },
   close: {
-    description: "End this trace with a terminal, forever. The tape stays readable but takes no more input.",
+    description:
+      "End this trace with a terminal, forever. The tape stays readable but takes no more input. Say your final words in this same turn — the closing turn's words are the trace's last word, and a silent close reports nothing.",
     parameters: { type: "object", properties: {} },
   },
 }
@@ -188,7 +193,6 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
   return out
 }
 
-export type ToolWire = Readonly<{ name: string; description: string; parameters: unknown }>
 
 /** The trap table's wire projection, narrowed by the mask — the
  * machine instructions and the seated user tools ride the same law. */

@@ -12,8 +12,8 @@ import { writeRegister } from "./registers.ts"
 import type { Model } from "../model/model.ts"
 
 /**
- * The machine (§5–§7): the one subject. One register file, one chain, one
- * ALU. The registers are the processor's own volatile state — power-on
+ * The processor (§5–§7): the machine's core and the one subject. One
+ * register file, one chain, one ALU. The registers are the processor's own volatile state — power-on
  * writes them, `bind` re-writes them, power-off loses them; the
  * tape carries content and the chain's facts derive from it. The step is
  * the one appender within a cycle; ports are the only other writers
@@ -28,7 +28,17 @@ export class AdvanceRace extends Error {
   }
 }
 
-export class Machine {
+/** The supervisor's rest program (§13; OS/360 end-of-task, 1964): when
+ * the loop finds no debt, the seated program may rule the rest unearned
+ * and act — the classical exit routine that runs when a program falls
+ * off its end. It derives from what the machine already shows and
+ * returns one commit's worth of drafts and register writes; undefined
+ * is true rest. The machine knows nothing of its reasons. */
+export type RestProgram = (
+  view: Readonly<{ read: BlockReader; registers: Registers; chain: Chain }>,
+) => Readonly<{ appends: readonly Draft[]; writes?: readonly RegisterWrite[] }> | undefined
+
+export class Processor {
   private readonly tape: Tape
   private readonly model: Model
   private readonly table: Readonly<{ [tool: string]: Handler }>
@@ -44,11 +54,15 @@ export class Machine {
    * monitor's policy as a number; the loop enforces. */
   private readonly budget: number
 
-  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE, budget = 64) {
+  /** The seated rest program — the monitor's, or none. */
+  private readonly rest: RestProgram | undefined
+
+  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE, budget = 64, rest?: RestProgram) {
     this.tape = tape
     this.model = model
     this.table = table
     this.budget = Number.isFinite(budget) ? Math.max(1, Math.floor(budget)) : 64
+    this.rest = rest
     this.read = readerOf(tape)
     this.registers = { bindings: new Map() }
     this.recover()
@@ -200,7 +214,16 @@ export class Machine {
     try {
       for (;;) {
         const state = this.state()
-        if (!this.owes(state)) return
+        if (!this.owes(state)) {
+          // the supervisor's end-of-task look: a seated rest program may
+          // rule the rest unearned and act once — its commit changes what
+          // the next look derives, so a fire cannot repeat itself
+          const act = this.rest?.({ read: this.read, registers: this.registers, chain: state.chain })
+          if (act === undefined) return
+          this.commit(act.appends, { tip: state.chain.tip })
+          this.writeRegisters(act.writes ?? [])
+          continue
+        }
         try {
           const burned = burnOf(this.read, state.chain)
           if (burned >= this.budget) {

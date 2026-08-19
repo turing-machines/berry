@@ -1,6 +1,6 @@
 import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
-import type { Context } from "../machine/compile.ts"
+import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 
 /** A scripted compute organ for witnesses: completions come from a fixed

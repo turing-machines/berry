@@ -2,12 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
-import { Machine } from "../machine/machine.ts"
+import { Processor } from "../processor/processor.ts"
 import { Port } from "../world/port.ts"
 import { treeOf } from "../world/tree.ts"
-import { compile } from "../machine/compile.ts"
-import { foldChain, readerOf } from "../machine/fold.ts"
-import type { Registers } from "../machine/registers.ts"
+import { compile } from "../processor/compile.ts"
+import { foldChain, readerOf } from "../processor/fold.ts"
+import type { Registers } from "../processor/registers.ts"
 import { canonicalText, mintHash, textOfBytes } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
@@ -28,15 +28,15 @@ export type Kit = Readonly<{ tapeLog: string; chain: string; compiles: string }>
 export const buildKit = async (): Promise<Kit> => {
   const tape = new MemoryTape()
   const model = new ScriptedModel([trap("load", { name: "system" }), say("the reply")])
-  const machine = new Machine(tape, model)
-  const port = new Port(machine)
+  const processor = new Processor(tape, model)
+  const port = new Port(processor)
 
   const system = port.place("the standing declaration")
-  machine.writeRegisters([{ name: "system", block: system }])
+  processor.writeRegisters([{ name: "system", block: system }])
   const grove = treeOf({ "a.md": "alpha", "b.md": "beta" })
   port.land(grove.drafts)
   port.deliver("hello machine")
-  await machine.settle()
+  await processor.settle()
   port.deliver("queued words") // stays pending: the queue is part of the kit
   // a byte-plane descriptor, an unknown kind and junk bytes: inert to the fold
   const blob = mintHash(new TextEncoder().encode("payload bytes"))

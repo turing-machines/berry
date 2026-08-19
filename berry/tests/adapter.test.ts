@@ -6,19 +6,19 @@ import { join } from "node:path"
 import type { Hash, Json } from "../tape/hash.ts"
 import { canonicalText, mintHash } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
-import { TRAP_TABLE } from "../machine/instructions.ts"
-import { readerOf } from "../machine/fold.ts"
+import { TRAP_TABLE } from "../processor/instructions.ts"
+import { readerOf } from "../processor/fold.ts"
 import { switchboard } from "../adapters/switchboard.ts"
 import { treeOf } from "../world/tree.ts"
-import type { Context } from "../machine/compile.ts"
+import type { Context } from "../processor/compile.ts"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
-import { Machine } from "../machine/machine.ts"
+import { Processor } from "../processor/processor.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { INSTRUCTION_WIRE, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
 import { ChatModel } from "../adapters/chat-model.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
-import { serperSearch } from "../adapters/serper.ts"
+import { WEB_SEARCH_WIRE, serperSearch } from "../adapters/serper.ts"
 import { webFetch } from "../adapters/web-fetch.ts"
 import { readToolWires } from "../world/tools.ts"
 import { assembleModel } from "../adapters/assemble.ts"
@@ -98,12 +98,12 @@ test("the compiler projects the mask — a masked head's context names exactly i
     say("narrowed"),
     say("after mask"),
   ])
-  const machine = new Machine(tape, model)
-  const port = new Port(machine)
+  const processor = new Processor(tape, model)
+  const port = new Port(processor)
   port.deliver("begin")
-  await machine.settle()
+  await processor.settle()
   port.deliver("again")
-  await machine.settle()
+  await processor.settle()
   const last = model.contexts[model.contexts.length - 1]
   assert.deepEqual(last?.tools, ["bind", "load"])
   assert.equal(model.contexts[0]?.tools, undefined) // unmasked: the whole table projects
@@ -304,8 +304,8 @@ test("modality is granted per seat — a video-reading seat unfolds video_url, a
     })
   }
   const tape = new MemoryTape()
-  const machine = new Machine(tape, new ScriptedModel([]))
-  const port = new Port(machine)
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const port = new Port(processor)
   const plane = new MemoryBytes()
   const clip = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]) // an mp4's lead bytes
   const blob = plane.write(clip)
@@ -351,16 +351,22 @@ test("a user tool projects beside the machine instructions and narrows under the
   assert.equal(wireTools(["bind"], extra).length, 1) // the mask hides the tool like any instruction
 })
 
-test("the disk defines the tool; the definitions read whole and junk teaches", () => {
-  const wires = readToolWires(join(import.meta.dirname, "..", "disk", "tools"))
-  assert.ok(wires.some((held) => held.name === "web-search"))
+test("the partition declares user tools and junk teaches; a resident wire never comes from the disk", () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-tools-"))
   try {
+    writeFileSync(join(dir, "mine.json"), JSON.stringify({ name: "my-tool", description: "a user tool" }), "utf8")
+    assert.deepEqual(
+      readToolWires(dir).map((held) => held.name),
+      ["my-tool"],
+    ) // a lawful declaration reads whole
     writeFileSync(join(dir, "bad.json"), JSON.stringify({ name: "tools/web", description: "x" }), "utf8")
     assert.throws(() => readToolWires(dir), /name must match/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+  // control rides the code: the instrument's wire stands beside its handler
+  assert.equal(WEB_SEARCH_WIRE.name, "web-search")
+  assert.ok(WEB_SEARCH_WIRE.description.length > 0)
 })
 
 test("the serper seat searches through the privileged layer — charitable args, teaching faults, mapped results", async () => {
@@ -423,35 +429,35 @@ test("bind model moves the compute organ next cycle — the expensive seat plans
   const tape = new MemoryTape()
   const expensive = new ScriptedModel([trap("bind", { name: "model", value: "models/cheap" }), say("expensive concludes")])
   const cheap = new ScriptedModel([say("cheap executes"), trap("bind", { name: "model", value: null })])
-  let machine: Machine
+  let processor: Processor
   const board = switchboard({
-    pin: () => machine.state().registers.model,
+    pin: () => processor.state().registers.model,
     read: readerOf(tape),
     fallback: expensive,
     seat: (name) => (name === "cheap" ? cheap : undefined),
   })
-  machine = new Machine(tape, board)
-  const port = new Port(machine)
+  processor = new Processor(tape, board)
+  const port = new Port(processor)
   // the catalog's projection: a one-level tree of seat names, bound `models`
   const seats = treeOf({ cheap: "cheap" })
   port.land(seats.drafts)
-  machine.writeRegisters([{ name: "models", block: seats.root }])
+  processor.writeRegisters([{ name: "models", block: seats.root }])
   port.deliver("plan")
-  await machine.settle()
+  await processor.settle()
   // the expensive seat bound the cheap one; the very NEXT cycle ran on it
-  assert.ok(machine.state().registers.model !== undefined)
+  assert.ok(processor.state().registers.model !== undefined)
   assert.equal(expensive.contexts.length, 1)
   assert.equal(cheap.contexts.length, 1)
-  const tip1 = machine.read(machine.state().chain.tip as Hash)
+  const tip1 = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip1 !== undefined && tip1.body.kind === "output")
   assert.match(canonicalText(tip1.body.kind === "output" ? (tip1.body.completion.content as unknown as Json) : null), /cheap executes/)
   // the cheap seat hands the organ back: null unbinds, the default returns
   port.deliver("wrap up")
-  await machine.settle()
-  assert.equal(machine.state().registers.model, undefined)
+  await processor.settle()
+  assert.equal(processor.state().registers.model, undefined)
   assert.equal(expensive.contexts.length, 2)
   assert.equal(cheap.contexts.length, 2)
-  const tip2 = machine.read(machine.state().chain.tip as Hash)
+  const tip2 = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip2 !== undefined && tip2.body.kind === "output")
   assert.match(canonicalText(tip2.body.kind === "output" ? (tip2.body.completion.content as unknown as Json) : null), /expensive concludes/)
 })
@@ -464,15 +470,15 @@ test("an async user tool runs the whole trap cycle — the privileged layer awai
     })
   const tape = new MemoryTape()
   const model = new ScriptedModel([trap("web-search", { query: "berry" }), say("found it")])
-  const machine = new Machine(tape, model, { ...TRAP_TABLE, "web-search": serperSearch({ key: "k", fetcher }) })
-  const port = new Port(machine)
+  const processor = new Processor(tape, model, { ...TRAP_TABLE, "web-search": serperSearch({ key: "k", fetcher }) })
+  const port = new Port(processor)
   port.deliver("search please")
-  await machine.settle()
-  const state = machine.state()
-  const tip = machine.read(state.chain.tip as never)
+  await processor.settle()
+  const state = processor.state()
+  const tip = processor.read(state.chain.tip as never)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
   const kinds = []
-  for (const hash of tape.scan()) kinds.push(machine.read(hash)?.body.kind)
+  for (const hash of tape.scan()) kinds.push(processor.read(hash)?.body.kind)
   assert.deepEqual(kinds, ["input", "output", "result", "output"]) // trap → awaited service → pair → continuation
 })
 

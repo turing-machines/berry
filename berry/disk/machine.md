@@ -6,7 +6,7 @@ Everything you write is recorded forever; nothing is ever overwritten.
 
 ## registers
 
-Shown beside your declaration as `{"machine": …}` — this is your actual
+Shown beside your declaration as `{"processor": …}` — this is your actual
 register file, not a guess. Registers are the processor's own state:
 power-on writes them from the disk, `bind` re-writes them, and they
 do not survive power-off — the disk and the tape do.
@@ -38,6 +38,13 @@ do not survive power-off — the disk and the tape do.
 
 ## laws you will meet
 
+- A gesture is real only as a tool call. Spelling one inside your prose —
+  `switch { to: "caller" }` as text — performs nothing; the machine reads
+  calls, not intentions.
+- A context spawned by `switch { system }` that halts without switching
+  back is returned to its caller by the monitor, its last words
+  delivered. Falling off the end returns; still, an explicit
+  switch back with your own words is the better report.
 - Faults teach: `callable` lists what you may call here; `register_unset`
   means bind the register first.
 - An input wearing `process` provenance came from a peer machine,

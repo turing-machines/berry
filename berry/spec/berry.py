@@ -209,12 +209,12 @@ def compile_context(records, chain, registers):
         block = read(registers["system"])
         system.append(content_of(block["body"]) if block is not None else [])
     if bindings or any(registers.get(pin) is not None for pin in ("system", "model", "after", "tools")):
-        region = {"machine": {"bindings": dict(bindings)}}
+        region = {"processor": {"bindings": dict(bindings)}}
         for pin in ("system", "model", "after"):
             if registers.get(pin) is not None:
-                region["machine"][pin] = registers[pin]
+                region["processor"][pin] = registers[pin]
         if registers.get("tools") is not None:
-            region["machine"]["tools"] = list(registers["tools"])
+            region["processor"]["tools"] = list(registers["tools"])
         system.append([{"kind": "json", "value": region}])
 
     window = []

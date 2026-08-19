@@ -8,8 +8,8 @@ import type { Hash } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
-import { Machine } from "../machine/machine.ts"
-import { reach } from "../machine/fold.ts"
+import { Processor } from "../processor/processor.ts"
+import { reach } from "../processor/fold.ts"
 import { Port } from "../world/port.ts"
 import { readTree, treeDrafts } from "../world/tree.ts"
 import { WatchableTape } from "../server/watch.ts"
@@ -32,10 +32,10 @@ const grove = (): string => {
   return dir
 }
 
-const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
+const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
   const out: string[] = []
   for (const hash of tape.scan()) {
-    const block = machine.read(hash)
+    const block = processor.read(hash)
     if (block?.body.kind === "result") out.push(JSON.stringify(block.body.content))
   }
   return out
@@ -45,23 +45,23 @@ test("a tree lands as a closure and reads back whole — quiet, idempotent, carr
   const dir = grove()
   try {
     const tape = new MemoryTape()
-    const machine = new Machine(tape, new ScriptedModel([]))
-    const port = new Port(machine)
+    const processor = new Processor(tape, new ScriptedModel([]))
+    const port = new Port(processor)
     const { root, drafts } = treeDrafts(dir)
     port.land(drafts)
     // read back whole
-    assert.deepEqual(readTree(machine.read, root), {
+    assert.deepEqual(readTree(processor.read, root), {
       "ROUTINE.md": "# researcher\nread widely.",
       "steps/one.md": "step one",
       "steps/two.md": "step two",
       "steps/deep/three.md": "step three",
     })
     // the reach carries every record of the tree
-    const held = reach(machine.read, root)
+    const held = reach(processor.read, root)
     assert.ok(held.size >= drafts.length)
     // quiet: standing data queues nowhere, nothing owes a cycle
-    assert.equal(machine.state().chain.inputQueue.length, 0)
-    assert.equal(machine.owes(machine.state()), false)
+    assert.equal(processor.state().chain.inputQueue.length, 0)
+    assert.equal(processor.owes(processor.state()), false)
     // idempotent: re-landing the same grove adds nothing and keeps the root
     const before = [...tape.scan()].length
     const again = treeDrafts(dir)
@@ -82,9 +82,9 @@ test("a tree lands as a closure and reads back whole — quiet, idempotent, carr
 test("the closure doors — a bundle lands whole or not at all; the reach comes back in tape order", async () => {
   const dir = grove()
   const tape = new WatchableTape(new MemoryTape())
-  const machine = new Machine(tape, new ScriptedModel([]))
-  const port = new Port(machine)
-  const server = serve({ machine, port, tape, bytes: new MemoryBytes(), model: "scripted" })
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const port = new Port(processor)
+  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -99,7 +99,7 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
     const page = (await (await fetch(`${base}/closure?root=${encodeURIComponent(root as string)}`)).json()) as ClosurePage
     assert.equal(page.records.length, drafts.length)
     const byId = new Map(page.records.map((block) => [block.id, block]))
-    assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root as Hash), readTree(machine.read, root))
+    assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root as Hash), readTree(processor.read, root))
 
     // atomicity: one junk record refuses the whole bundle — nothing lands
     const before = [...tape.scan()].length
@@ -126,9 +126,9 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
 
 test("the closure door is not a forge — trace records, foreign provenance and dangling parents are refused whole", async () => {
   const tape = new WatchableTape(new MemoryTape())
-  const machine = new Machine(tape, new ScriptedModel([]))
-  const port = new Port(machine)
-  const server = serve({ machine, port, tape, bytes: new MemoryBytes(), model: "scripted" })
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const port = new Port(processor)
+  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -153,8 +153,8 @@ test("the closure door is not a forge — trace records, foreign provenance and 
 
 test("the tree reader refuses names that walk — a manifest names children by plain segments only", () => {
   const tape = new MemoryTape()
-  const machine = new Machine(tape, new ScriptedModel([]))
-  const port = new Port(machine)
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const port = new Port(processor)
   const [leaf] = port.land([{ parents: [], body: { kind: "data", content: [{ kind: "text", text: "x" }] }, provenance: "world" } satisfies Draft])
   assert.ok(leaf !== undefined)
   const [evil] = port.land([
@@ -171,7 +171,7 @@ test("the tree reader refuses names that walk — a manifest names children by p
     } satisfies Draft,
   ])
   assert.ok(evil !== undefined)
-  assert.throws(() => readTree(machine.read, evil.id), /not a plain segment/)
+  assert.throws(() => readTree(processor.read, evil.id), /not a plain segment/)
 })
 
 test("a leaf is text or it is refused — binary never lands garbled", () => {
@@ -218,13 +218,13 @@ test("a path is a compound name — late at the root, pinned below; a missing se
       trap("load", { name: "tree/steps/ghost.md" }), // a missing segment teaches
       say("done"),
     ])
-    const machine = new Machine(tape, model)
-    const port = new Port(machine)
+    const processor = new Processor(tape, model)
+    const port = new Port(processor)
     port.land(drafts)
-    machine.writeRegisters([{ name: "tree", block: root }])
+    processor.writeRegisters([{ name: "tree", block: root }])
     port.deliver("go")
-    await machine.settle()
-    const results = resultsOf(machine, tape)
+    await processor.settle()
+    const results = resultsOf(processor, tape)
     assert.equal(results.length, 2)
     assert.match(String(results[0]), /step one/) // the leaf came back through the path
     assert.match(String(results[1]), /name_unknown/)
@@ -250,8 +250,8 @@ test("the exact standing word wins over a walk, and a re-bound root moves every 
       trap("load", { name: "tree/steps/two.md" }), // the path follows the current root
       say("done"),
     ])
-    const machine = new Machine(tape, model)
-    const port = new Port(machine)
+    const processor = new Processor(tape, model)
+    const port = new Port(processor)
     port.land(drafts)
     const [landedDecoy] = port.land([decoy])
     assert.ok(landedDecoy !== undefined)
@@ -259,13 +259,13 @@ test("the exact standing word wins over a walk, and a re-bound root moves every 
     writeFileSync(join(dir, "steps", "two.md"), "step two, revised", "utf8")
     const revised = treeDrafts(dir)
     port.land(revised.drafts)
-    machine.writeRegisters([
+    processor.writeRegisters([
       { name: "tree", block: revised.root },
       { name: "tree/ROUTINE.md", block: landedDecoy.id },
     ])
     port.deliver("go")
-    await machine.settle()
-    const results = resultsOf(machine, tape)
+    await processor.settle()
+    const results = resultsOf(processor, tape)
     assert.match(String(results[0]), /the exact word/) // the literal binding beat the walk
     assert.match(String(results[1]), /step two, revised/) // the path followed the current root
   } finally {
