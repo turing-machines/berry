@@ -13,3 +13,4 @@ clients/desktop/release/
 
 # private research stays local
 research/
+__pycache__/
