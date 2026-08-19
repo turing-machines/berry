@@ -43,6 +43,10 @@ export const processOf = (body: Body): Readonly<{ system?: Hash; after?: Hash; m
   return undefined
 }
 
+/** The convention's one teaching, shared by every service that reads an
+ * image — identical by construction, never by discipline. */
+const PROCESS_HINT = "a process record is standing data with { process: { system, after } }"
+
 /** The image as a standing record: json for the reader, typed block parts
  * for the exposure law — the record's closure carries the declaration.
  * Absence lives here alone: the caller hands its registers as they stand. */
@@ -93,7 +97,7 @@ export const monitorSwitch = (): Handler => {
     if (toRaw !== undefined) {
       const held = processOf(block.body)
       if (held === undefined) {
-        return failure("process_invalid", { observed: target, hint: "a process record is standing data with { process: { system, after } }" })
+        return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
       }
       image = held
     } else {
@@ -116,22 +120,21 @@ export const monitorSwitch = (): Handler => {
       ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
     ]
 
-    // mail delivery (§13): a restored image's pending notes become inputs
-    // the moment the process takes the machine — the mail rode the image,
-    // and the drained mail never re-saves (a fresh save writes from the
-    // registers, which carry none). Each input is an event: it leads with
-    // the moment before it, so order is the mail's order.
+    // activations riding the commit (§13): the restored image's mail
+    // delivers the moment the process takes the machine, then the fresh
+    // call's own input — one composer; each input is an event leading
+    // with the moment before it, so order is arrival's order, and the
+    // drained mail never re-saves (a fresh save writes from the
+    // registers, which carry none)
     const mail = image.mail ?? []
     let moment = call
-    for (const note of mail) {
-      const delivered = draftOf({ kind: "input", content: [{ kind: "text", text: note }] }, "machine", moment)
+    const activate = (text: string): void => {
+      const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "machine", moment)
       appends.push(delivered)
       moment = idOf(delivered)
     }
-    // the first activation of the fresh context rides the same commit
-    if (typeof input["input"] === "string" && input["input"] !== "") {
-      appends.push(draftOf({ kind: "input", content: [{ kind: "text", text: input["input"] as string }] }, "machine", moment))
-    }
+    for (const note of mail) activate(note)
+    if (typeof input["input"] === "string" && input["input"] !== "") activate(input["input"])
 
     return {
       content: [
@@ -185,7 +188,7 @@ export const monitorSend = (): Handler => {
     }
     const image = processOf(block.body)
     if (image === undefined) {
-      return failure("process_invalid", { observed: target, hint: "a process record is standing data with { process: { system, after } }" })
+      return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
     }
     const mailed = imageDraft({ ...image, mail: [...(image.mail ?? []), note] })
     const successor = idOf(mailed)

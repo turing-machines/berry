@@ -29,10 +29,6 @@ import { readHashText } from "./tape/hash.ts"
  */
 
 const args = process.argv.slice(2)
-const flag = (name: string): string | undefined => {
-  const at = args.indexOf(name)
-  return at >= 0 ? args[at + 1] : undefined
-}
 const flags = (name: string): string[] => {
   const out: string[] = []
   for (let at = 0; at < args.length; at++) {
@@ -41,6 +37,7 @@ const flags = (name: string): string[] => {
   }
   return out
 }
+const flag = (name: string): string | undefined => flags(name)[0]
 const die = (teaching: string): never => {
   console.error(teaching)
   process.exit(2)

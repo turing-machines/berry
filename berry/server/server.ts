@@ -205,6 +205,7 @@ export const serve = (deps: ServerDeps): Server => {
       // as itself before the first append
       const drafts: Draft[] = []
       const landing = new Set<string>()
+      const provenances: readonly string[] = author === "process" ? ["world", "process"] : ["world"]
       for (const [index, held] of records.entries()) {
         const draft = held as unknown as Draft
         // decodeBlock validates the record's shape; the id is carried, not
@@ -219,7 +220,6 @@ export const serve = (deps: ServerDeps): Server => {
         // port is the trust boundary). A verified peer lands its records
         // verbatim, provenance and all — the same bytes, the same address
         // on every machine
-        const provenances: readonly string[] = author === "process" ? ["world", "process"] : ["world"]
         if (draft.body.kind !== "data" || !provenances.includes(draft.provenance)) {
           fault(
             res,
@@ -268,9 +268,10 @@ export const serve = (deps: ServerDeps): Server => {
       const author = admit(req, raw, res)
       if (author === undefined) return
       const body = jsonOf(raw)
-      const spoken = isJsonRecord(body) ? body["text"] : undefined
+      const held = isJsonRecord(body) ? body : {}
+      const spoken = held["text"]
       const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
-      const named = isJsonRecord(body) ? body["block"] : undefined
+      const named = held["block"]
       const block = isCanonicalAddress(named) ? named : undefined
       if (text === undefined && named === undefined) {
         fault(res, 400, "send_invalid", "POST /send { text?, block? } — words, a landed block's address, or both")
