@@ -34,6 +34,10 @@ const seal = (dir: string): void => {
   }
 }
 
+/** The one shaping of a launch errno, whichever road it took. */
+const shaped = (error: NodeJS.ErrnoException): Error =>
+  new Error(`${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`)
+
 /** The signal reaches the child's whole PROCESS GROUP (it leads one —
  * spawned detached); a group already gone falls back to the direct child
  * so a stop never throws on a corpse. */
@@ -117,12 +121,11 @@ export class HostComputer implements Computer {
       // watched seven mute `exit null/null` records teach nothing)
       await new Promise<void>((ready, failed) => {
         child.once("spawn", ready)
-        child.once("error", (error: NodeJS.ErrnoException) => failed(new Error(`${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`)))
+        child.once("error", (error: NodeJS.ErrnoException) => failed(shaped(error)))
       })
     } catch (error) {
       this.release(path)
-      const held = error as NodeJS.ErrnoException
-      throw error instanceof Error && held.code === undefined ? error : new Error(`${held.code ?? "ERROR"}: ${String(held.message).slice(0, 200)}`)
+      throw error instanceof Error && (error as NodeJS.ErrnoException).code === undefined ? error : shaped(error as NodeJS.ErrnoException)
     }
     child.once("close", () => this.release(path))
     // the lifetime signal ends the child — TERM, then KILL after the

@@ -1,8 +1,10 @@
-import type { Hash, Json } from "../tape/hash.ts"
+import type { Json } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import type { Handler } from "../machine/instructions.ts"
+import type { BlockReader } from "../machine/fold.ts"
+import type { Registers } from "../machine/registers.ts"
+import type { Handler, HandlerOutcome } from "../machine/instructions.ts"
 import { argsOf, failure, resolve } from "../machine/instructions.ts"
 
 /**
@@ -61,13 +63,20 @@ export interface Computer {
  * server twice for a missing `#!` while its own descriptor already said
  * `text/javascript`.
  */
-export const PROGRAM_INTERPRETERS: Readonly<{ [mediaType: string]: readonly string[] }> = {
+const PROGRAM_INTERPRETERS: Readonly<{ [mediaType: string]: readonly string[] }> = {
   "text/javascript": ["node"],
   "text/x-python": ["python3"],
   "application/x-sh": ["bash"],
 }
 
 const utf8 = new TextEncoder()
+
+/** The one default inline ceiling for program output — text up to this
+ * size is context material; beyond it (or binary) the payload rides the
+ * plane and the record carries the descriptor. One spelling: the bounded
+ * run and the session manager both read it, so the two roads cannot
+ * disagree on where the plane begins. */
+export const INLINE_LIMIT = 64 * 1024
 
 /** The fault clip cuts by CHARACTERS, never bytes: `stream: true` holds
  * back a multibyte character the byte clip tore — a live fault clip ended
@@ -132,20 +141,17 @@ export const sealedEnv = (
 const PROGRAM_HINT =
   "a program is ONE command line, a #! text (a multi-line program runs as sent when its FIRST line is #! — e.g. #!/usr/bin/env python3), a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), or an ELF; multi-line text without #! is never guessed into a program"
 
-/** The one road from a spelled value to a program — run and spawn read
- * through here, so the two gestures can never disagree on what a program
- * is. The face is the program's readable identity for a registry line: a
- * command line spells itself, a #! text its first line, a descriptor its
- * declared type (two ids differing only in a hash tail read as one to a
- * model — a live line spawned the same daemon twice off the ids alone). */
-export type ResolvedProgram = Readonly<{ program: Program; face: string }>
-
-export const resolveProgram = (
-  read: Parameters<Handler>[0]["read"],
-  registers: Parameters<Handler>[0]["registers"],
+/** The one road from a spelled value to a program. The face is the
+ * program's readable identity for a registry line: a command line spells
+ * itself, a #! text its first line, a descriptor its declared type (two
+ * ids differing only in a hash tail read as one to a model — a live line
+ * spawned the same daemon twice off the ids alone). */
+const resolveProgram = (
+  read: BlockReader,
+  registers: Registers,
   plane: Bytes,
   spelled: string,
-): Readonly<{ resolved: ResolvedProgram } | { refused: ReturnType<typeof failure> }> => {
+): Readonly<{ resolved: Readonly<{ program: Program; face: string }> } | { refused: HandlerOutcome }> => {
   const firstLine = (text: string): string => (text.split("\n", 1)[0] ?? "").slice(0, 80)
   const target = resolve(read, registers, spelled)
   if (target !== undefined) {
@@ -162,14 +168,46 @@ export const resolveProgram = (
   }
   const line = spelled.trim()
   if (line !== "" && !line.includes("\n") && !line.startsWith("#!")) {
-    return { resolved: { program: commandProgram(line), face: line.slice(0, 80) } }
+    return { resolved: { program: commandProgram(line), face: firstLine(line) } }
   }
   return { resolved: { program: { bytes: utf8.encode(spelled) }, face: firstLine(spelled) } }
 }
 
-/** The projection's one refusal, spelled beside the projection. */
-export const notExecutable = (program: Program): ReturnType<typeof failure> =>
-  failure("program_not_executable", { observed: clipChars(program.bytes, 24), hint: PROGRAM_HINT })
+/**
+ * The one reader of a program gesture's call — run and spawn read through
+ * here, so the two gestures can never disagree on what a program is, how
+ * arguments ride, or how the refusals teach. A bare string is the
+ * program (the charitable read); `expected` is the gesture's own
+ * teaching for a missing one.
+ */
+export const readProgramCall = (
+  read: BlockReader,
+  registers: Registers,
+  plane: Bytes,
+  args: Json,
+  expected: string,
+): Readonly<{ refused: HandlerOutcome } | { launch: Launch; face: string; argv: readonly string[]; note?: string }> => {
+  const input = argsOf(args)
+  const spelled = typeof args === "string" ? args : typeof input["program"] === "string" ? input["program"] : undefined
+  if (spelled === undefined || spelled === "") return { refused: failure("program_missing", { expected }) }
+  const argv = Array.isArray(input["args"]) ? input["args"].filter((held): held is string => typeof held === "string") : []
+  const road = resolveProgram(read, registers, plane, spelled)
+  if ("refused" in road) return road
+  const launch = launchOf(road.resolved.program)
+  if (launch === undefined) {
+    return { refused: failure("program_not_executable", { observed: clipChars(road.resolved.program.bytes, 24), hint: PROGRAM_HINT }) }
+  }
+  const note = typeof input["input"] === "string" ? input["input"] : undefined
+  return { launch, face: road.resolved.face, argv, ...(note === undefined ? {} : { note }) }
+}
+
+/** The one named fault of a launch that failed, whichever errno road the
+ * error took — never a fabricated exit. */
+export const spawnFailure = (error: unknown): HandlerOutcome =>
+  failure("process_spawn_failed", {
+    observed: String(error instanceof Error ? error.message : error).slice(0, 200),
+    hint: "the program or its interpreter could not be executed on this host",
+  })
 
 const concat = (chunks: readonly Uint8Array[]): Uint8Array => {
   const whole = new Uint8Array(chunks.reduce((sum, held) => sum + held.length, 0))
@@ -184,6 +222,53 @@ const concat = (chunks: readonly Uint8Array[]): Uint8Array => {
 const strict = new TextDecoder("utf-8", { fatal: true })
 
 /**
+ * The one telling of a finished program — run's pair and a spawn that
+ * died within its watch speak through here, so the two gestures cannot
+ * disagree on how an exit reads. Inline text is context material; large
+ * or binary output goes to the PLANE and the fact spells the
+ * descriptor's address as a json string — the pair commits before the
+ * appends, so a typed edge could only point at what is not yet written.
+ * Escapees are stated, never settled over with a silent ok.
+ */
+export const exitFact = (
+  plane: Bytes,
+  inlineLimit: number,
+  out: readonly Uint8Array[],
+  err: readonly Uint8Array[],
+  exit: Readonly<{ code: number | null; signal: string | null }>,
+  lingers: boolean,
+): Readonly<{ value: { readonly [key: string]: Json }; appends: readonly Draft[] }> => {
+  const appends: Draft[] = []
+  const streamFact = (chunks: readonly Uint8Array[]): Json | undefined => {
+    const whole = concat(chunks)
+    if (whole.length === 0) return undefined
+    let text: string | undefined
+    try {
+      text = strict.decode(whole)
+    } catch {
+      text = undefined // not UTF-8: bytes go to the plane, never mojibake
+    }
+    if (text !== undefined && whole.length <= inlineLimit) return text
+    const blob = plane.write(whole)
+    const mediaType = text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8"
+    const descriptor = draftOf({ kind: "bytes", blob, mediaType, size: whole.length }, "machine")
+    appends.push(descriptor)
+    return { record: idOf(descriptor) as string, size: whole.length, head: clipChars(whole, 400) }
+  }
+  const stdout = streamFact(out)
+  const stderr = streamFact(err)
+  return {
+    value: {
+      exit: { code: exit.code, signal: exit.signal },
+      ...(stdout === undefined ? {} : { stdout }),
+      ...(stderr === undefined ? {} : { stderr }),
+      ...(lingers ? { lingers: true } : {}),
+    },
+    appends,
+  }
+}
+
+/**
  * run: the bounded gesture — spawn, feed stdin, drain to exit, one pair.
  * The wall-clock budget is the ONE new atom of time: without it an
  * eternal program wedges the step (the eternal-callee lesson, already
@@ -194,49 +279,29 @@ export const computerRun = (
   seat: Readonly<{ computer: Computer; bytes: Bytes; budgetMs?: number; inlineLimit?: number }>,
 ): Handler => {
   const budgetMs = seat.budgetMs ?? 120_000
-  const inlineLimit = seat.inlineLimit ?? 64 * 1024
+  const inlineLimit = seat.inlineLimit ?? INLINE_LIMIT
   return async ({ read, registers, args }) => {
-    const input = argsOf(args)
-    const spelled = typeof args === "string" ? args : typeof input["program"] === "string" ? input["program"] : undefined
-    if (spelled === undefined || spelled === "") {
-      return failure("run_program_missing", {
-        expected: 'run { program: address | name | one-line command, args?: ["…"], input?: "fed to stdin" }',
-      })
-    }
-    const argv = Array.isArray(input["args"]) ? input["args"].filter((held): held is string => typeof held === "string") : []
+    const gesture = readProgramCall(read, registers, seat.bytes, args,
+      'run { program: address | name | one-line command, args?: ["…"], input?: "fed to stdin" }')
+    if ("refused" in gesture) return gesture.refused
 
-    // the program resolves by the addressing law (§5/§7): a descriptor
-    // routes by its DECLARED type through the plane; a record whose text
-    // begins #! runs as sent; an unresolved single line is a command
-    const road = resolveProgram(read, registers, seat.bytes, spelled)
-    if ("refused" in road) return road.refused
-    const program = road.resolved.program
-    const launch = launchOf(program)
-    if (launch === undefined) return notExecutable(program)
-
-    // spawn is a FACT, not a hope: a launch that fails is a named fault
-    // whichever road the error took — never a fabricated exit
     const started = Date.now()
     const life = new AbortController()
     const cut = setTimeout(() => life.abort(), budgetMs)
     let child: Process
     try {
-      child = await seat.computer.spawn(launch, argv, life.signal)
+      child = await seat.computer.spawn(gesture.launch, gesture.argv, life.signal)
     } catch (error) {
       clearTimeout(cut)
-      return failure("process_spawn_failed", {
-        observed: String(error instanceof Error ? error.message : error).slice(0, 200),
-        hint: "the program or its interpreter could not be executed on this host",
-      })
+      return spawnFailure(error)
     }
 
     // feed rides beside the drain — sequencing them would deadlock on
     // pipe backpressure (child blocked writing while we block feeding);
     // a program is free to exit without reading its pipe (EPIPE is not news)
-    const note = typeof input["input"] === "string" ? input["input"] : undefined
     void (async () => {
       try {
-        if (note !== undefined && note !== "") await child.writeStdin(utf8.encode(note), life.signal)
+        if (gesture.note !== undefined && gesture.note !== "") await child.writeStdin(utf8.encode(gesture.note), life.signal)
         await child.closeStdin()
       } catch {
         /* the exit carries the truth */
@@ -253,38 +318,8 @@ export const computerRun = (
     }
     clearTimeout(cut)
 
-    // the stream fact: inline text is context material; large or binary
-    // output goes to the PLANE and the pair spells the descriptor's
-    // address as a json string — the pair commits before the appends, so
-    // a typed edge could only point at what is not yet written
-    const appends: Draft[] = []
-    const streamFact = (chunks: readonly Uint8Array[]): Json | undefined => {
-      const whole = concat(chunks)
-      if (whole.length === 0) return undefined
-      let text: string | undefined
-      try {
-        text = strict.decode(whole)
-      } catch {
-        text = undefined // not UTF-8: bytes go to the plane, never mojibake
-      }
-      if (text !== undefined && whole.length <= inlineLimit) return text
-      const blob = seat.bytes.write(whole)
-      const mediaType = text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8"
-      const descriptor = draftOf({ kind: "bytes", blob, mediaType, size: whole.length }, "machine")
-      appends.push(descriptor)
-      return { record: idOf(descriptor) as string, size: whole.length, head: clipChars(whole, 400) }
-    }
-    const stdout = streamFact(out)
-    const stderr = streamFact(err)
-    const fact: { [key: string]: Json } = {
-      exit: { code: exit.code, signal: exit.signal },
-      ms: Date.now() - started,
-      ...(stdout === undefined ? {} : { stdout }),
-      ...(stderr === undefined ? {} : { stderr }),
-      // honesty about escapees: members of the child's group alive after
-      // its own death are stated, never settled over with a silent ok
-      ...(child.lingers() ? { lingers: true } : {}),
-    }
+    const death = exitFact(seat.bytes, inlineLimit, out, err, exit, child.lingers())
+    const fact = { ...death.value, ms: Date.now() - started }
     if (life.signal.aborted) {
       return {
         content: failure("run_budget_exhausted", {
@@ -292,11 +327,11 @@ export const computerRun = (
           budgetMs,
           hint: "the program outlived the run budget; the machine ended its whole group — TERM, then KILL; what stood before the cut is here",
         }).content,
-        appends,
+        appends: death.appends,
       }
     }
     // a non-zero exit is a FACT, never a fault: the machine reports, the
     // model judges
-    return { content: [{ kind: "json", value: fact }], appends }
+    return { content: [{ kind: "json", value: fact }], appends: death.appends }
   }
 }

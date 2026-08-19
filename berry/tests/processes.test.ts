@@ -121,7 +121,8 @@ test("alive is a fact: a program that dies within the watch has its whole story 
     const call = port.place("doa frame")
     const fact = factOf(await spawn(ctx({ program: "echo doa; exit 3" }, call)))
     assert.deepEqual(fact["exit"], { code: 3, signal: null })
-    assert.equal(fact["stdout"], "doa")
+    // the one telling: a death inside the watch reads exactly as run reads
+    assert.equal(fact["stdout"], "doa\n")
     assert.equal(fact["process"], undefined) // nothing stands
     assert.equal(processes.session(call), undefined)
     assert.equal(processInputs(machine, tape).length, 0) // and the tape carries no orphan frames

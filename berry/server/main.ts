@@ -58,9 +58,11 @@ const tape = new WatchableTape(new FileTape(dir))
 // the byte plane (§3): payloads beside the tape, one file per digest
 const bytes = new FileBytes(join(dir, "blobs"))
 
+const diskDir = join(import.meta.dirname, "..", "disk")
+
 // the computer's one device instance: workspace = the partition (the
 // ring), environment sealed with the catalog-derived deny list
-const workspace = process.env["BERRY_WORKSPACE"] ?? join(import.meta.dirname, "..", "disk")
+const workspace = process.env["BERRY_WORKSPACE"] ?? diskDir
 const consumed = [...new Set([...catalog.providers.values()].map((held) => held.authEnv)), "SERPER_API_KEY"]
 const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consumed) })
 // the session manager seats after the port stands; the gestures reach it
@@ -70,7 +72,6 @@ let processes: Processes
 // user tools: the definition lives on the disk; the capability is a
 // handler seated here by name — a definition without its capability is
 // not projected (a dead tool teaches nobody) and the diary says why
-const diskDir = join(import.meta.dirname, "..", "disk")
 const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: string | undefined }>) => Handler | undefined }> = {
   "web-search": (env) => {
     const key = env["SERPER_API_KEY"]

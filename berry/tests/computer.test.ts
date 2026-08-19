@@ -328,6 +328,7 @@ test("the ring: a program writes a file into the partition and the model loads i
 test("run without a program teaches the gesture's shape", async () => {
   const { run, drop } = rig()
   const fact = factOf(await run({}))
-  assert.equal(fact["fault"], "run_program_missing")
+  assert.equal(fact["fault"], "program_missing")
+  assert.match(textOf(fact["expected"]), /^run /) // the teaching is the gesture's own
   drop()
 })
