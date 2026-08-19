@@ -3,11 +3,13 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Json } from "../tape/hash.ts"
-import { mintHash } from "../tape/hash.ts"
+import type { Hash, Json } from "../tape/hash.ts"
+import { canonicalText, mintHash } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import { readerOf } from "../machine/fold.ts"
+import { switchboard } from "../adapters/switchboard.ts"
+import { treeOf } from "../world/tree.ts"
 import type { Context } from "../machine/compile.ts"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { Machine } from "../machine/machine.ts"
@@ -335,6 +337,71 @@ test("the serper seat searches through the privileged layer — charitable args,
   const down: typeof globalThis.fetch = async () => new Response("busy", { status: 429 })
   const refused = await serperSearch({ key: "k", fetcher: down })({ args: { query: "x" } } as never)
   assert.match(JSON.stringify(refused.content), /search_failed/)
+})
+
+test("the switchboard routes by the model pin — the named seat runs, unset or unknown falls back, a seat assembles once", async () => {
+  const tape = new MemoryTape()
+  const read = readerOf(tape)
+  const cheapPin = tape.append(encodeDraft(draftOf({ kind: "data", content: [{ kind: "text", text: "cheap" }] }, "world")))
+  const ghostPin = tape.append(encodeDraft(draftOf({ kind: "data", content: [{ kind: "text", text: "ghost" }] }, "world")))
+  let pin: Hash | undefined
+  const fallback = new ScriptedModel([say("A1"), say("A2")])
+  const cheap = new ScriptedModel([say("B1"), say("B2")])
+  let seatCalls = 0
+  const board = switchboard({
+    pin: () => pin,
+    read,
+    fallback,
+    seat: (name) => {
+      seatCalls += 1
+      return name === "cheap" ? cheap : undefined
+    },
+  })
+  const empty = { system: [], messages: [] }
+  assert.deepEqual((await board.complete(empty)).content, [{ kind: "text", text: "A1" }]) // unset: the default seat
+  pin = cheapPin
+  assert.deepEqual((await board.complete(empty)).content, [{ kind: "text", text: "B1" }]) // the pin names the seat
+  assert.deepEqual((await board.complete(empty)).content, [{ kind: "text", text: "B2" }])
+  assert.equal(seatCalls, 1) // seated once, then held
+  pin = ghostPin
+  assert.deepEqual((await board.complete(empty)).content, [{ kind: "text", text: "A2" }]) // unseatable: the machine still runs
+})
+
+test("bind model moves the compute organ next cycle — the expensive seat plans, the cheap one executes, null returns the default", async () => {
+  const tape = new MemoryTape()
+  const expensive = new ScriptedModel([trap("bind", { name: "model", value: "models/cheap" }), say("expensive concludes")])
+  const cheap = new ScriptedModel([say("cheap executes"), trap("bind", { name: "model", value: null })])
+  let machine: Machine
+  const board = switchboard({
+    pin: () => machine.state().registers.model,
+    read: readerOf(tape),
+    fallback: expensive,
+    seat: (name) => (name === "cheap" ? cheap : undefined),
+  })
+  machine = new Machine(tape, board)
+  const port = new Port(machine)
+  // the catalog's projection: a one-level tree of seat names, bound `models`
+  const seats = treeOf({ cheap: "cheap" })
+  port.land(seats.drafts)
+  machine.writeRegisters([{ name: "models", block: seats.root }])
+  port.deliver("plan")
+  await machine.settle()
+  // the expensive seat bound the cheap one; the very NEXT cycle ran on it
+  assert.ok(machine.state().registers.model !== undefined)
+  assert.equal(expensive.contexts.length, 1)
+  assert.equal(cheap.contexts.length, 1)
+  const tip1 = machine.read(machine.state().chain.tip as Hash)
+  assert.ok(tip1 !== undefined && tip1.body.kind === "output")
+  assert.match(canonicalText(tip1.body.kind === "output" ? (tip1.body.completion.content as unknown as Json) : null), /cheap executes/)
+  // the cheap seat hands the organ back: null unbinds, the default returns
+  port.deliver("wrap up")
+  await machine.settle()
+  assert.equal(machine.state().registers.model, undefined)
+  assert.equal(expensive.contexts.length, 2)
+  assert.equal(cheap.contexts.length, 2)
+  const tip2 = machine.read(machine.state().chain.tip as Hash)
+  assert.ok(tip2 !== undefined && tip2.body.kind === "output")
+  assert.match(canonicalText(tip2.body.kind === "output" ? (tip2.body.completion.content as unknown as Json) : null), /expensive concludes/)
 })
 
 test("an async user tool runs the whole trap cycle — the privileged layer awaits and the pair lands", async () => {

@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""berry.py — a second implementation of the berry-1 contract (see CONTRACT.md).
+
+Implements the frozen surface from the contract text alone: the canonical
+serializer, addresses, the record grammar, the chain fold and the compile —
+and checks itself against the conformance kit:
+
+    python3 spec/berry.py check spec/kit
+
+The check proves, byte for byte: every record on the kit tape re-serializes
+to its own line (one serializer), the fold derives exactly the published
+chain, and each published register file compiles to exactly the published
+context. Green here means two independent implementations agree on the
+medium — the contract holds outside its birth codebase.
+"""
+
+import json
+import hashlib
+import re
+import sys
+
+ADDRESS = re.compile(r"^sha256:[0-9a-f]{64}$")
+PROVENANCES = ("model", "machine", "world", "process")
+STOPS = ("halt", "trap", "watchdog", "policy")
+
+
+# --- the one serializer -------------------------------------------------
+
+def canonical(value):
+    """Sorted keys, no whitespace, UTF-8; numbers finite. Byte-identical
+    to the reference serializer (the kit prefers integers; float spelling
+    follows the ECMAScript rules per the contract)."""
+    if value is None or value is True or value is False or isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("canonical: non-finite number")
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ",".join(canonical(held) for held in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(
+            json.dumps(key, ensure_ascii=False) + ":" + canonical(value[key])
+            for key in sorted(value)
+        ) + "}"
+    raise ValueError("canonical: not a json value")
+
+
+def mint(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+# --- the record grammar -------------------------------------------------
+
+def is_content(value):
+    if not isinstance(value, list):
+        return False
+    for part in value:
+        if not isinstance(part, dict):
+            return False
+        kind = part.get("kind")
+        if kind == "text":
+            if not isinstance(part.get("text"), str):
+                return False
+        elif kind == "json":
+            if "value" not in part:
+                return False
+        elif kind == "block":
+            held = part.get("block")
+            if not isinstance(held, str) or not ADDRESS.match(held):
+                return False
+        else:
+            return False
+    return True
+
+
+def well_formed(body):
+    kind = body.get("kind")
+    if kind in ("input", "data"):
+        return is_content(body.get("content"))
+    if kind == "output":
+        completion = body.get("completion")
+        if not isinstance(completion, dict):
+            return False
+        if completion.get("stop") not in STOPS:
+            return False
+        if not is_content(completion.get("content")):
+            return False
+        call = completion.get("call")
+        return call is None or (isinstance(call, dict) and isinstance(call.get("tool"), str))
+    if kind == "result":
+        held = body.get("call")
+        return isinstance(held, str) and bool(ADDRESS.match(held)) and is_content(body.get("content"))
+    if kind == "bytes":
+        blob = body.get("blob")
+        return (
+            isinstance(blob, str) and bool(ADDRESS.match(blob))
+            and isinstance(body.get("mediaType"), str)
+            and isinstance(body.get("size"), (int, float))
+        )
+    return True  # unknown kinds are inert
+
+
+def decode(record_id, line: str):
+    try:
+        value = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    parents = value.get("parents")
+    body = value.get("body")
+    if not isinstance(parents, list) or not isinstance(body, dict):
+        return None
+    if value.get("provenance") not in PROVENANCES:
+        return None
+    if not isinstance(body.get("kind"), str) or not well_formed(body):
+        return None
+    for parent in parents:
+        if not isinstance(parent, str) or not ADDRESS.match(parent):
+            return None
+    return {"id": record_id, "parents": parents, "body": body, "provenance": value["provenance"]}
+
+
+def content_of(body):
+    kind = body.get("kind")
+    if kind in ("input", "data", "result"):
+        return body.get("content", [])
+    if kind == "output":
+        return body.get("completion", {}).get("content", [])
+    return []
+
+
+# --- the tape and the fold ----------------------------------------------
+
+def read_tape(path: str):
+    """The log encoding: one record per line, the line being the record's
+    canonical text — identity is the hash of those exact bytes."""
+    order = []
+    records = {}
+    with open(path, "rb") as held:
+        for raw in held.read().split(b"\n"):
+            if raw == b"":
+                continue
+            record_id = mint(raw)
+            order.append((record_id, raw))
+            decoded = decode(record_id, raw.decode("utf-8", errors="replace"))
+            if decoded is not None:
+                records[record_id] = decoded
+    return order, records
+
+
+def fold(order, records):
+    read = records.get
+    tip = None
+    status = "open"
+    inputs = []
+    consumed = set()
+    for record_id, _raw in order:
+        block = read(record_id)
+        if block is None:
+            continue
+        body = block["body"]
+        kind = body.get("kind")
+        if kind == "input":
+            inputs.append(record_id)
+            continue
+        if kind in ("output", "result"):
+            if tip is None:
+                if kind != "output":
+                    continue  # a result cannot start a chain
+            elif not block["parents"] or block["parents"][0] != tip:
+                continue
+            tip = record_id
+            if kind == "output":
+                for parent in block["parents"]:
+                    consumed.add(parent)
+            if kind == "result":
+                call = read(body.get("call"))
+                tool = None
+                if call is not None and call["body"].get("kind") == "output":
+                    named = call["body"].get("completion", {}).get("call")
+                    if isinstance(named, dict):
+                        tool = named.get("tool")
+                if tool == "close":
+                    faulted = False
+                    for part in body.get("content", []):
+                        if part.get("kind") == "json":
+                            held = part.get("value")
+                            faulted = isinstance(held, dict) and "fault" in held
+                            break
+                    if not faulted:
+                        status = "closed"
+    chain = {"status": status, "inputQueue": [held for held in inputs if held not in consumed]}
+    if tip is not None:
+        chain["tip"] = tip
+    return chain
+
+
+# --- the compile ---------------------------------------------------------
+
+def compile_context(records, chain, registers):
+    read = records.get
+    bindings = registers.get("bindings", {})
+    system = []
+    if registers.get("system") is not None:
+        block = read(registers["system"])
+        system.append(content_of(block["body"]) if block is not None else [])
+    if bindings or any(registers.get(pin) is not None for pin in ("system", "model", "after", "tools")):
+        region = {"machine": {"bindings": dict(bindings)}}
+        for pin in ("system", "model", "after"):
+            if registers.get(pin) is not None:
+                region["machine"][pin] = registers[pin]
+        if registers.get("tools") is not None:
+            region["machine"]["tools"] = list(registers["tools"])
+        system.append([{"kind": "json", "value": region}])
+
+    window = []
+    cursor = chain.get("tip")
+    while cursor is not None:
+        if registers.get("after") is not None and cursor == registers["after"]:
+            break
+        block = read(cursor)
+        if block is None:
+            break
+        body = block["body"]
+        if body.get("kind") == "output":
+            completion = body["completion"]
+            message = {"role": "assistant", "stop": completion["stop"], "content": completion["content"]}
+            if completion.get("call") is not None:
+                message["call"] = completion["call"]
+            window.append(message)
+            nxt = None
+            drawn = []
+            for parent in block["parents"]:
+                held = read(parent)
+                if held is None:
+                    continue
+                held_kind = held["body"].get("kind")
+                if nxt is None and held_kind in ("output", "result"):
+                    nxt = parent
+                elif held_kind == "input":
+                    drawn.append(parent)
+            for parent in reversed(drawn):
+                held = read(parent)
+                window.append({"role": "user", "content": content_of(held["body"]) if held else []})
+            cursor = nxt
+            continue
+        if body.get("kind") == "result":
+            window.append({"role": "result", "call": body["call"], "content": body["content"]})
+            cursor = block["parents"][0] if block["parents"] else None
+            continue
+        break
+    window.reverse()
+
+    pending = []
+    for held in chain.get("inputQueue", []):
+        block = read(held)
+        pending.append({"role": "user", "content": content_of(block["body"]) if block else []})
+
+    context = {"system": system, "messages": window + pending}
+    if registers.get("tools") is not None:
+        context["tools"] = list(registers["tools"])
+    return context
+
+
+# --- the check ------------------------------------------------------------
+
+def check(kit_dir: str) -> int:
+    failures = 0
+
+    def report(name, ok, teaching=""):
+        nonlocal failures
+        print(("ok  " if ok else "FAIL") + " " + name + ("" if ok else " — " + teaching))
+        if not ok:
+            failures += 1
+
+    order, records = read_tape(kit_dir + "/tape.log")
+
+    # one serializer: every record's line IS its own canonical text
+    stable = all(
+        canonical(json.loads(raw.decode("utf-8"))) == raw.decode("utf-8")
+        for record_id, raw in order
+        if record_id in records
+    )
+    report("one serializer — every record re-serializes to its own line", stable,
+           "a decodable line did not round-trip through the canonical serializer")
+
+    with open(kit_dir + "/chain.json", "r", encoding="utf-8") as held:
+        published_chain = held.read().rstrip("\n")
+    derived = fold(order, records)
+    report("the fold — the chain derives byte-identically", canonical(derived) == published_chain,
+           "derived " + canonical(derived))
+
+    with open(kit_dir + "/compiles.json", "r", encoding="utf-8") as held:
+        published_compiles = held.read().rstrip("\n")
+    cases = json.loads(published_compiles)
+    rebuilt = []
+    for case in cases:
+        context = compile_context(records, derived, case["registers"])
+        rebuilt.append({"context": context, "registers": case["registers"]})
+    report("the compile — every register file compiles byte-identically", canonical(rebuilt) == published_compiles,
+           "a compiled context diverged from the published one")
+
+    if failures == 0:
+        print("conformant: two implementations agree on the medium")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "check":
+        sys.exit(check(sys.argv[2]))
+    print("usage: berry.py check <kit-dir>")
+    sys.exit(2)

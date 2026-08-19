@@ -5,9 +5,13 @@ import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
 import { mountDisk } from "../world/disk.ts"
 import { loadDotEnv } from "../world/env.ts"
+import type { Model } from "../model/model.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
+import { switchboard } from "../adapters/switchboard.ts"
 import { readToolWires } from "../world/tools.ts"
+import { treeOf } from "../world/tree.ts"
+import { peerIdentity } from "../world/peer.ts"
 import { monitorSend, monitorSwitch } from "../world/monitor.ts"
 import { serperSearch } from "../adapters/serper.ts"
 import type { Handler } from "../machine/instructions.ts"
@@ -29,6 +33,7 @@ const log = logOf("berry")
  *   BERRY_BIND    bind address              (default: 127.0.0.1; 0.0.0.0 opens the LAN)
  *   BERRY_ORIGINS comma-separated extra allowed Origin values
  *   BERRY_BUDGET  cycles per slice before the supervisor cuts (default: 64)
+ *   BERRY_PEERS   comma-separated trusted peer public keys (base64 SPKI)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
@@ -39,6 +44,7 @@ const port = Number(process.env["BERRY_PORT"] ?? 8787)
 const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
 const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
+const peers = (process.env["BERRY_PEERS"] ?? "").split(",").map((held) => held.trim()).filter((held) => held !== "")
 
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
 
@@ -72,10 +78,25 @@ for (const wire of readToolWires(join(diskDir, "tools"))) {
 const tape = new WatchableTape(new FileTape(dir))
 // the byte plane (§3): payloads beside the tape, one file per digest
 const bytes = new FileBytes(join(dir, "blobs"))
+const read = readerOf(tape)
 // the seat's sight (§4): a model whose catalog entry reads images gets
-// the plane's reader; assembly gates by modality
-const model = assembleModel(catalog, modelName, process.env, toolWires, { read: readerOf(tape), bytes })
-const machine = new Machine(tape, model, table, budget)
+// the plane's reader; assembly gates by modality — per seat
+const vision = { read, bytes }
+const fallback = assembleModel(catalog, modelName, process.env, toolWires, vision)
+const seatOf = (name: string): Model | undefined => {
+  try {
+    return assembleModel(catalog, name, process.env, toolWires, vision)
+  } catch (error) {
+    log.warn("seat_refused", { name, hint: String(error).slice(0, 200) })
+    return undefined
+  }
+}
+// the switchboard (§5): the composition's one reader of the model pin —
+// it closes over the machine built one line below; the first completion
+// runs long after both stand
+let machine: Machine
+const model = switchboard({ pin: () => machine.state().registers.model, read, fallback, seat: seatOf })
+machine = new Machine(tape, model, table, budget)
 const berryPort = new Port(machine)
 
 // power-on mounts the disk — the exchange is a closure (an unchanged
@@ -83,11 +104,22 @@ const berryPort = new Port(machine)
 const disk = mountDisk(machine, berryPort, diskDir)
 console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mounted partition`)
 
+// the catalog lands as a partition too: `load models` lists the seats,
+// `bind model models/<name>` moves the compute organ next cycle
+const seats = treeOf(Object.fromEntries([...catalog.models.keys()].map((name) => [name, name])))
+berryPort.land(seats.drafts)
+machine.writeRegisters([{ name: "models", block: seats.root }])
+
 // power-on continues what the tape owes — recovery pairs and resumed
 // debts settle without waiting for the first knock on the door
 void machine.settle().catch((error: unknown) => log.fault("settle_failed", { hint: String(error).slice(0, 300) }))
 
-const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, origins })
+// the machine's own name among machines: minted at first power-on,
+// living beside the tape — hand it to a peer's BERRY_PEERS
+const identity = peerIdentity(dir)
+console.log(`peer identity ${identity.spki}`)
+
+const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, origins, peers })
 server.listen(port, bind, () => {
   console.log(`berry door: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
 })

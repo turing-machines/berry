@@ -1,5 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
@@ -11,7 +14,9 @@ import { serve } from "../server/server.ts"
 import type { Block, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import { mintHash } from "../tape/hash.ts"
-import type { BlobReceipt, Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
+import { peerIdentity } from "../world/peer.ts"
+import { readTree, treeOf } from "../world/tree.ts"
+import type { BlobReceipt, ClosurePage, Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
 
 // the compile-time drift witnesses: the record IS the wire view — every
 // Block is assignable to a WireBlock and every Draft to a WireDraft; a
@@ -27,12 +32,12 @@ void _wireHoldsTheDraft
  * itself — the tape's own pump settles.
  */
 
-const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
+const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = []) => {
   const tape = new WatchableTape(new MemoryTape())
   const machine = new Machine(tape, new ScriptedModel(reel))
   const port = new Port(machine)
   const bytes = new MemoryBytes()
-  const server = serve({ machine, port, tape, bytes, model: "scripted" })
+  const server = serve({ machine, port, tape, bytes, model: "scripted", peers })
   return new Promise<{ base: string; close: () => void; tape: WatchableTape; machine: Machine; port: Port; bytes: MemoryBytes }>((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const at = server.address() as AddressInfo
@@ -212,6 +217,87 @@ test("a dead key serves a tombstone — a descriptor without its payload answers
     assert.equal(((await served.json()) as WireFault).fault.code, "blob_shredded")
   } finally {
     close()
+  }
+})
+
+test("a peer speaks by key — the signed send lands an input wearing process provenance; wrong keys and torn signatures refuse", async () => {
+  const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
+  const strangerDir = mkdtempSync(join(tmpdir(), "berry-stranger-"))
+  let closeDoor: (() => void) | undefined
+  try {
+    const identity = peerIdentity(keyDir)
+    const stranger = peerIdentity(strangerDir)
+    const { base, close } = await rig([say("heard")], [identity.spki])
+    closeDoor = close
+    const body = JSON.stringify({ text: "hello from a peer machine" })
+    const sent = await fetch(`${base}/send`, {
+      method: "POST",
+      body,
+      headers: { "x-berry-peer": identity.spki, "x-berry-signature": identity.sign(Buffer.from(body)) },
+    })
+    assert.equal(sent.status, 202)
+    const page = await until(async () => {
+      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
+      return held.trace.some((block) => block.body.kind === "output") ? held : undefined
+    })
+    const input = page.trace.find((block) => block.body.kind === "input")
+    assert.ok(input !== undefined)
+    assert.equal(input.provenance, "process") // an external machine spoke, and the trace says so
+    // an unknown key refuses in the one envelope
+    const unknown = await fetch(`${base}/send`, {
+      method: "POST",
+      body,
+      headers: { "x-berry-peer": stranger.spki, "x-berry-signature": stranger.sign(Buffer.from(body)) },
+    })
+    assert.equal(unknown.status, 403)
+    assert.equal(((await unknown.json()) as WireFault).fault.code, "peer_unknown")
+    // a known key over different bytes refuses
+    const torn = await fetch(`${base}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text: "tampered" }),
+      headers: { "x-berry-peer": identity.spki, "x-berry-signature": identity.sign(Buffer.from(body)) },
+    })
+    assert.equal(torn.status, 403)
+    assert.equal(((await torn.json()) as WireFault).fault.code, "peer_signature_invalid")
+    // identity is durable: the key file re-opens to the same public name
+    assert.equal(peerIdentity(keyDir).spki, identity.spki)
+  } finally {
+    closeDoor?.()
+    rmSync(keyDir, { recursive: true, force: true })
+    rmSync(strangerDir, { recursive: true, force: true })
+  }
+})
+
+test("machines federate by closure — a signed bundle lands verbatim under the same addresses; unsigned, the gate refuses it whole", async () => {
+  const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
+  let closeDoor: (() => void) | undefined
+  try {
+    const identity = peerIdentity(keyDir)
+    const { base, close } = await rig([], [identity.spki])
+    closeDoor = close
+    // composed on another machine: a tree and an already-federated record
+    const { root, drafts } = treeOf({ "note.md": "hello from another machine" })
+    const foreign = draftOf({ kind: "data", content: [{ kind: "text", text: "an already-federated record" }] }, "process")
+    const body = JSON.stringify({ records: [foreign, ...drafts] })
+    // unsigned, the process record refuses the bundle whole
+    const refused = await fetch(`${base}/closure`, { method: "POST", body })
+    assert.equal(refused.status, 400)
+    assert.equal(((await refused.json()) as WireFault).fault.code, "closure_forbidden")
+    // signed by a known peer, it lands verbatim — provenance and all
+    const landed = await fetch(`${base}/closure`, {
+      method: "POST",
+      body,
+      headers: { "x-berry-peer": identity.spki, "x-berry-signature": identity.sign(Buffer.from(body)) },
+    })
+    assert.equal(landed.status, 201)
+    const { landed: ids } = (await landed.json()) as { landed: string[] }
+    assert.equal(ids[ids.length - 1], root as string) // the same address there as here
+    const page = (await (await fetch(`${base}/closure?root=${encodeURIComponent(root as string)}`)).json()) as ClosurePage
+    const byId = new Map(page.records.map((block) => [block.id, block]))
+    assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root), { "note.md": "hello from another machine" })
+  } finally {
+    closeDoor?.()
+    rmSync(keyDir, { recursive: true, force: true })
   }
 })
 

@@ -42,7 +42,8 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   model: { may: ["tape", "model"], types: ["machine"], platform: ["node:fs"], npm: ["yaml"] },
   infra: { may: ["infra"], platform: ["node:fs"], npm: false },
   adapters: { may: ["tape", "machine", "model", "infra", "adapters"], platform: "any", npm: true },
-  world: { may: ["tape", "machine", "world"], types: ["adapters"], platform: ["node:fs", "node:path"], npm: false },
+  // crypto: the peer door's keys — a machine's identity lives beside the tape, never on it
+  world: { may: ["tape", "machine", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the door IS transport; RFC 6455 is a protocol automaton, bought
   server: { may: ["tape", "machine", "model", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
@@ -53,7 +54,7 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   },
 }
 
-const SKIP_DIRS = new Set(["node_modules", "clients", "scripts", "tests", "catalog", "disk"])
+const SKIP_DIRS = new Set(["node_modules", "clients", "scripts", "tests", "catalog", "disk", "spec"])
 
 const walk = (dir: string, out: string[]): void => {
   for (const name of readdirSync(dir)) {

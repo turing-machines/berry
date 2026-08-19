@@ -37,18 +37,20 @@ export class Port {
   }
 
   /** Deliver an input — the write is the activation (§6); authorship rides
-   * in provenance, and this port admits the world. A record is an EVENT
-   * (§2.1): the input leads with the edge of the moment it arrived at —
-   * the last queued input, else the chain's tip — so the same words at
-   * two moments are two events, never one collapsed block. */
-  deliver(content: Content | string): void {
+   * in provenance: this port admits the world, and — verified at the
+   * door — its peers, whose words wear `process`: an external machine
+   * spoke, and the trace says so. A record is an EVENT (§2.1): the input
+   * leads with the edge of the moment it arrived at — the last queued
+   * input, else the chain's tip — so the same words at two moments are
+   * two events, never one collapsed block. */
+  deliver(content: Content | string, author: "world" | "process" = "world"): void {
     const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
     const chain = this.machine.state().chain
     if (chain.status !== "open") {
       throw new Error("port: the machine is closed — the trace stays readable but takes no input")
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
-    this.machine.commit([draftOf({ kind: "input", content: parts }, "world", ...(moment === undefined ? [] : [moment]))])
+    this.machine.commit([draftOf({ kind: "input", content: parts }, author, ...(moment === undefined ? [] : [moment]))])
   }
 
   /** Close from the world (§8): the same atomic trap/result pair the

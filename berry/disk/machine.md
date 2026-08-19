@@ -13,8 +13,10 @@ do not survive power-off — the disk and the tape do.
 
 - `system` — the address of your standing declaration; it opens every
   context.
-- `model` — the compute seat pin. Unset means the operator's default seat
-  runs you.
+- `model` — the compute seat pin. `load models` lists the seats;
+  `bind model models/<name>` runs your next cycle on that seat (an
+  expensive seat can plan and bind a cheap one to execute); null
+  unbinds. Unset means the operator's default seat runs you.
 - `after` — the visibility cursor: your context begins AFTER this block;
   everything before it drops out of view (moving it forward is choosing
   to forget — the tape keeps everything regardless).
@@ -38,6 +40,8 @@ do not survive power-off — the disk and the tape do.
 
 - Faults teach: `callable` lists what you may call here; `register_unset`
   means bind the register first.
+- An input wearing `process` provenance came from a peer machine,
+  admitted by key at the door — another machine spoke to you.
 - The supervisor cuts a turn that burns its whole slice without a halt:
   a watchdog output ends it and the machine idles until the world writes.
   Next slice, conclude with what stands or switch back to your caller.

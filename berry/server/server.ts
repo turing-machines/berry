@@ -10,6 +10,7 @@ import type { Bytes } from "../tape/bytes.ts"
 import { reach } from "../machine/fold.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "../world/port.ts"
+import { verifyPeer } from "../world/peer.ts"
 import type { WatchableTape } from "./watch.ts"
 import type { BlobReceipt, ClosurePage, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
 import { BEAT_MS } from "./wire.ts"
@@ -33,6 +34,8 @@ export type ServerDeps = Readonly<{
   model: string
   /** Extra allowed Origin values beside loopback; native clients send none. */
   origins?: readonly string[]
+  /** Trusted peer machines, each named by its public key (base64 SPKI). */
+  peers?: readonly string[]
 }>
 
 const loopback = (origin: string): boolean => {
@@ -71,14 +74,13 @@ const readRaw = (req: IncomingMessage, cap: number): Promise<Buffer> =>
     req.on("error", reject)
   })
 
-const readBody = (req: IncomingMessage): Promise<Json> =>
-  readRaw(req, 1_000_000).then((held) => {
-    try {
-      return JSON.parse(held.toString("utf8") || "{}") as Json
-    } catch {
-      throw new Error("body is not JSON")
-    }
-  })
+const jsonOf = (raw: Buffer): Json => {
+  try {
+    return JSON.parse(raw.toString("utf8") || "{}") as Json
+  } catch {
+    throw new Error("body is not JSON")
+  }
+}
 
 /** Trace-bearing kinds: what the conversation page shows. Standing data
  * and byte-plane records stay off — the closure door reads them by root. */
@@ -87,7 +89,34 @@ const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 export const serve = (deps: ServerDeps): Server => {
   const { machine, port, tape, bytes, model } = deps
   const extra = deps.origins ?? []
+  const peers = deps.peers ?? []
   const sockets = new Set<WebSocket>()
+
+  /** The peer gate, one spelling for every door that takes a body: no
+   * headers — the local world; both headers, a known key, a signature
+   * over the exact bytes — a peer, whose words wear `process`. Anything
+   * between refuses with the mending act, and the refusal leaves no tape
+   * record — only the diary sees it. */
+  const admit = (req: IncomingMessage, raw: Buffer, res: ServerResponse): "world" | "process" | undefined => {
+    const spelled = req.headers["x-berry-peer"]
+    const signature = req.headers["x-berry-signature"]
+    if (spelled === undefined && signature === undefined) return "world"
+    if (typeof spelled !== "string" || typeof signature !== "string") {
+      fault(res, 400, "peer_invalid", "a peer request carries both x-berry-peer (public key) and x-berry-signature (over the exact body bytes)")
+      return undefined
+    }
+    if (!peers.includes(spelled)) {
+      log.warn("peer_unknown", { peer: spelled.slice(0, 16) })
+      fault(res, 403, "peer_unknown", "this door holds no such peer key — BERRY_PEERS lists the machines it trusts")
+      return undefined
+    }
+    if (!verifyPeer(spelled, signature, raw)) {
+      log.warn("peer_signature_invalid", { peer: spelled.slice(0, 16) })
+      fault(res, 403, "peer_signature_invalid", "the signature does not cover these exact bytes — sign the body you send")
+      return undefined
+    }
+    return "process"
+  }
 
   const broadcast = (notice: Notice): void => {
     const text = JSON.stringify(notice)
@@ -163,7 +192,10 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /closure") {
-      const body = await readBody(req)
+      const raw = await readRaw(req, 1_000_000)
+      const author = admit(req, raw, res)
+      if (author === undefined) return
+      const body = jsonOf(raw)
       const records = isJsonRecord(body) ? body["records"] : undefined
       if (!Array.isArray(records) || records.length === 0) {
         fault(res, 400, "closure_invalid", "POST /closure { records: [...] } — leaves before roots, 1MB per bundle")
@@ -184,9 +216,17 @@ export const serve = (deps: ServerDeps): Server => {
         }
         // the closure door lands STANDING DATA only: a trace record forged
         // here would fold as truth — inputs enter through /send (§8: the
-        // port is the trust boundary)
-        if (draft.body.kind !== "data" || draft.provenance !== "world") {
-          fault(res, 400, "closure_forbidden", `record #${index}: this door lands standing data with world provenance only — nothing landed`)
+        // port is the trust boundary). A verified peer lands its records
+        // verbatim, provenance and all — the same bytes, the same address
+        // on every machine
+        const provenances: readonly string[] = author === "process" ? ["world", "process"] : ["world"]
+        if (draft.body.kind !== "data" || !provenances.includes(draft.provenance)) {
+          fault(
+            res,
+            400,
+            "closure_forbidden",
+            `record #${index}: this door lands standing data only — world provenance from the local world; world or process from a signed peer — nothing landed`,
+          )
           return
         }
         // leaves before roots, enforced: every edge points at what stands
@@ -224,7 +264,10 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /send") {
-      const body = await readBody(req)
+      const raw = await readRaw(req, 1_000_000)
+      const author = admit(req, raw, res)
+      if (author === undefined) return
+      const body = jsonOf(raw)
       const spoken = isJsonRecord(body) ? body["text"] : undefined
       const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
       const named = isJsonRecord(body) ? body["block"] : undefined
@@ -246,11 +289,14 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       // the exposure law carries the referenced block as the input's parent
-      port.deliver([
-        ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
-        ...(block === undefined ? [] : [{ kind: "block" as const, block }]),
-      ])
-      log.info("send", {})
+      port.deliver(
+        [
+          ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
+          ...(block === undefined ? [] : [{ kind: "block" as const, block }]),
+        ],
+        author,
+      )
+      log.info("send", author === "process" ? { peer: true } : {})
       answer(res, 202, { enqueued: true })
       return
     }

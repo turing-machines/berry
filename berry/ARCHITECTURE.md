@@ -217,6 +217,19 @@ type Registers = {                   // volatile: written, never derived
 }
 ```
 
+**The compute seat is a register.** `bind model` pins a record whose
+text names a catalog entry, and the NEXT cycle's completion runs through
+that seat: the switchboard — the composition's one reader of the pin —
+resolves name → seat at each call, seats a name once and holds it, and
+falls back to the operator's default whenever the pin is unset,
+unreadable or names nothing seatable — the machine always runs, and the
+diary says why the default ran. Power-on lands the catalog as a tree
+bound `models`, so `load models` lists the seats and `bind model
+models/<name>` is the whole gesture: the expensive seat plans and binds
+a cheap one to execute, by register, never by feature. Selection is
+sampling-side (§2.3): the same tip and registers compile to the same
+bytes whoever answers.
+
 **Refold law.** A chain fold from a snapshot equals a fold from scratch —
 otherwise the snapshot lies. Erase every materialization and the chain's facts
 are restored bit-for-bit from the surviving tape; a medium pruned behind the
@@ -301,6 +314,21 @@ compile that named it; every other seat sees the address spelled, the
 skeleton readable to the blind. A descriptor whose payload's key died
 (§9) answers as a tombstone, never as garbage.
 
+**Machines federate by closure.** A peer is another machine, named by
+its public key: identity mints at first power-on and lives beside the
+tape, never on it. A peer request signs the exact bytes of its body and
+the door verifies at admission — the same doors, authenticated: a signed
+closure lands the peer's standing data verbatim, provenance and all,
+and a signed send delivers the peer's words as an input wearing
+`process` provenance, so the trace says an external machine spoke. The
+signature is one line over the body; content addressing extends the
+proof to every record beneath a root — the same records land under the
+same addresses on every machine, so federation deduplicates by
+construction and re-landing costs exactly the changed path. Admission is
+the whole proof-moment: past the door, provenance stays a record of
+what the port knew, never authority, and what a peer may never land is
+what nobody may — a trace record enters only through its own gesture.
+
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a
 record of what the admitting port knew, not a proof. Authenticity, where a
@@ -374,6 +402,12 @@ free.
 
 Deliberately *not* contract: the snapshot format (a cache), region layout
 (microcode), retry ladders (policy), dialect vocabularies (adapters).
+
+The contract's standalone spelling is `spec/CONTRACT.md`, with a
+language-neutral conformance kit (`spec/kit` — a golden tape, its fold,
+its compiles, all byte-exact) and a reference second implementation
+(`spec/berry.py`) that passes it from the contract text alone. The
+freeze itself still waits on the first foreign implementation.
 
 ## 12. Conformance
 

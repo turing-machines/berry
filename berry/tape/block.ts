@@ -179,6 +179,14 @@ export const contentOfBody = (body: Body): Content => {
   }
 }
 
+/** The one text reader: a body's text parts, joined. Tree leaves and
+ * pinned name records read through here — a second joining would drift. */
+export const textOfBody = (body: Body): string =>
+  contentOfBody(body)
+    .filter((part): part is Extract<Part, { kind: "text" }> => part.kind === "text")
+    .map((part) => part.text)
+    .join("")
+
 /**
  * THE ONE PARENT RULE (§3): parents are the leading trace/base edges plus
  * everything the body exposes — no draft composes its parents by hand, so

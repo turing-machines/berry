@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
-import { draftOf, idOf, manifestOf } from "../tape/block.ts"
+import { draftOf, idOf, manifestOf, textOfBody } from "../tape/block.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is a standing
@@ -19,6 +19,13 @@ import { draftOf, idOf, manifestOf } from "../tape/block.ts"
 
 /** Directories that are machinery, never content. */
 const NEVER_CONTENT = new Set([".git", "node_modules"])
+
+/** The manifest's segment law, spelled once: a tree names children by
+ * single path segments — anything else is a record trying to walk out of
+ * its directory. The composer refuses to write one; the reader refuses
+ * to follow one. */
+const plainSegment = (name: string): boolean =>
+  name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
 
 const leafDraft = (text: string): Draft => draftOf({ kind: "data", content: [{ kind: "text", text }] }, "world")
 
@@ -69,15 +76,25 @@ export const treeDrafts = (dir: string): Readonly<{ root: Hash; drafts: readonly
   return { root, drafts }
 }
 
-type TreeReader = (hash: Hash) => Block | undefined
-
-const textOf = (block: Block): string => {
-  if (block.body.kind !== "data") return ""
-  return block.body.content
-    .filter((part): part is { kind: "text"; text: string } => part.kind === "text")
-    .map((part) => part.text)
-    .join("")
+/**
+ * Compose a one-level tree from names to leaf texts — the same manifest
+ * convention with no filesystem underneath: the catalog and other
+ * in-memory partitions land through here.
+ */
+export const treeOf = (leaves: Readonly<{ [name: string]: string }>): Readonly<{ root: Hash; drafts: readonly Draft[] }> => {
+  const entries: { [name: string]: Hash } = {}
+  const drafts: Draft[] = []
+  for (const name of Object.keys(leaves).sort()) {
+    if (!plainSegment(name)) throw new Error(`tree: ${JSON.stringify(name)} is not a plain segment — a manifest names children by single segments`)
+    const draft = leafDraft(leaves[name] as string)
+    entries[name] = idOf(draft)
+    drafts.push(draft)
+  }
+  const root = treeDraft(entries)
+  return { root: idOf(root), drafts: [...drafts, root] }
 }
+
+type TreeReader = (hash: Hash) => Block | undefined
 
 /** Read a tree whole: root address → { path: text }. A root that is not a
  * tree record teaches instead of guessing. */
@@ -93,13 +110,11 @@ export const readTree = (read: TreeReader, root: Hash): Readonly<{ [path: string
     if (block === undefined) throw new Error(`tree: missing record ${at} — the closure did not land whole`)
     const manifest = manifestOf(block.body)
     if (manifest === undefined) {
-      out[prefix] = textOf(block)
+      out[prefix] = block.body.kind === "data" ? textOfBody(block.body) : ""
       return
     }
     for (const [name, address] of Object.entries(manifest)) {
-      // a manifest names children by single path segments — anything else
-      // is a record trying to walk out of its directory
-      if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+      if (!plainSegment(name)) {
         throw new Error(`tree: manifest name ${JSON.stringify(name)} is not a plain segment`)
       }
       walk(address as Hash, prefix === "" ? name : `${prefix}/${name}`)
