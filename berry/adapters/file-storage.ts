@@ -1,7 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
+import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { mintHash, textOfBytes } from "../tape/hash.ts"
+import { mintHash, mintStream, textOfBytes } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import { verifyServed } from "../tape/tape.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -52,8 +53,14 @@ export class FileTape implements Tape {
   }
 }
 
-/** One file per payload, named by its digest; a write lands whole or not
- * at all (temp + rename), and landing twice is the same file. */
+/**
+ * One file per payload, named by its digest; a write lands whole or not
+ * at all (a uniquely named staging sibling, ONE rename), and landing
+ * twice is the same file. Durability is the §3 promise made real: the
+ * data flushes before the rename and the directory entry fsyncs after
+ * it — a durable tape line naming a payload whose entry a power loss
+ * dropped would be a boot brick (the predecessor's own incident class).
+ */
 export class FileBytes implements Bytes {
   private readonly dir: string
 
@@ -66,21 +73,78 @@ export class FileBytes implements Bytes {
     return join(this.dir, (hash as string).slice("sha256:".length))
   }
 
+  /** The staging sibling is unique per landing — concurrent spillers of
+   * one payload never share a half-written file. */
+  private staging(): string {
+    return join(this.dir, `.landing-${process.pid}-${randomBytes(6).toString("hex")}`)
+  }
+
+  /** The claim: one rename takes the digest-named place, and the
+   * directory entry becomes durable — one spelling for both intakes. */
+  private claim(staging: string, path: string): void {
+    renameSync(staging, path)
+    const dir = openSync(this.dir, "r")
+    try {
+      fsyncSync(dir)
+    } finally {
+      closeSync(dir)
+    }
+  }
+
   write(bytes: Uint8Array): Hash {
     const hash = mintHash(bytes)
     const path = this.pathOf(hash)
     if (!existsSync(path)) {
-      const staging = `${path}.landing`
-      writeFileSync(staging, bytes)
-      renameSync(staging, path)
+      const staging = this.staging()
+      writeFileSync(staging, bytes, { flush: true })
+      this.claim(staging, path)
     }
     return hash
   }
 
+  async pour(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
+    const digest = mintStream()
+    const staging = this.staging()
+    const fd = openSync(staging, "w")
+    try {
+      for await (const chunk of chunks) {
+        digest.update(chunk)
+        writeSync(fd, chunk)
+      }
+      fsyncSync(fd)
+    } catch (error) {
+      closeSync(fd)
+      unlinkSync(staging) // a torn pour leaves no half-payload behind
+      throw error
+    }
+    closeSync(fd)
+    const hash = digest.settle()
+    const path = this.pathOf(hash)
+    if (existsSync(path)) unlinkSync(staging) // idempotent landing: the first copy stands
+    else this.claim(staging, path)
+    return hash
+  }
+
   read(hash: Hash): Uint8Array {
+    let raw: Buffer
+    try {
+      raw = readFileSync(this.pathOf(hash))
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === "ENOENT") throw new Error(`bytes: unknown payload ${hash}`)
+      // adapter failures surface by errno code alone — a raw message
+      // would carry paths and layout, which stay private adapter detail
+      throw new Error(`bytes: storage failed (${code ?? "unknown"})`)
+    }
+    return verifyServed(hash, new Uint8Array(raw)) // the port serves Uint8Array, never a Buffer subtype
+  }
+
+  async *serve(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
     const path = this.pathOf(hash)
     if (!existsSync(path)) throw new Error(`bytes: unknown payload ${hash}`)
-    return verifyServed(hash, new Uint8Array(readFileSync(path))) // the port serves Uint8Array, never a Buffer subtype
+    if (end !== undefined && end <= start) return
+    const stream = createReadStream(path, { start, ...(end === undefined ? {} : { end: end - 1 }) })
+    for await (const chunk of stream) yield new Uint8Array(chunk as Buffer)
   }
 
   has(hash: Hash): boolean {

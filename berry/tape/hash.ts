@@ -32,6 +32,17 @@ const utf8back = new TextDecoder("utf-8", { fatal: true })
 export const mintHash = (bytes: Uint8Array): Hash =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}` as Hash
 
+/** The incremental twin of mintHash — the ONE address law for payloads
+ * that never stand whole in memory: update eats chunks, settle mints the
+ * same address mintHash would. */
+export const mintStream = (): Readonly<{ update: (bytes: Uint8Array) => void; settle: () => Hash }> => {
+  const digest = createHash("sha256")
+  return {
+    update: (bytes) => void digest.update(bytes),
+    settle: () => `sha256:${digest.digest("hex")}` as Hash,
+  }
+}
+
 /** The strict reader of a record's own addresses: a durable record spells
  * an address exactly one way — the one serializer writes lowercase hex, and
  * any other spelling is not a record. Model-spelled text goes through

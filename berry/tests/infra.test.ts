@@ -46,6 +46,34 @@ test("the byte plane speaks the address discipline — collapse, verification, r
   assert.throws(() => plane.read(mintHash(new Uint8Array([1])) as Hash), /unknown payload/)
 })
 
+test("the pouring intake mints the same address as write; the outlet serves ranges; a torn pour leaves nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-pour-"))
+  try {
+    const plane = new FileBytes(dir)
+    const encode = new TextEncoder()
+    const chunks = [encode.encode("alpha-"), encode.encode("beta-"), encode.encode("gamma")]
+    const whole = encode.encode("alpha-beta-gamma")
+    const poured = await plane.pour((async function* () { yield* chunks })())
+    assert.equal(poured, plane.write(whole)) // ONE address law: mintStream = mintHash
+    assert.deepEqual(plane.read(poured), whole)
+    const collect = async (held: AsyncIterable<Uint8Array>): Promise<Uint8Array> => {
+      const out: number[] = []
+      for await (const chunk of held) out.push(...chunk)
+      return new Uint8Array(out)
+    }
+    assert.deepEqual(await collect(plane.serve(poured, 6, 11)), encode.encode("beta-")) // half-open [start, end)
+    assert.deepEqual(await collect(plane.serve(poured)), whole) // a full serve equals the read
+    // a torn pour leaves no half-payload behind
+    await assert.rejects(
+      plane.pour((async function* (): AsyncGenerator<Uint8Array> { yield chunks[0] as Uint8Array; throw new Error("torn wire") })()),
+      /torn wire/,
+    )
+    assert.deepEqual(readdirSync(dir).filter((held) => held.startsWith(".landing")), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("the durable byte plane survives reopen and refuses tampered bytes", () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-bytes-"))
   try {

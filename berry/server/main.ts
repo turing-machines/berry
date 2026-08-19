@@ -41,6 +41,7 @@ const log = logOf("berry")
  *   BERRY_WORKSPACE  the computer's working directory (default: the disk partition — the ring)
  *   BERRY_RUN_MS  wall-clock budget for one run gesture (default: 120000)
  *   BERRY_SPAWN_WATCH_MS  launch watch before a spawn pair settles (default: 1000)
+ *   BERRY_BLOB_MAX  the most bytes one poured payload may carry (default: 1 GiB)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
@@ -152,7 +153,7 @@ void machine.settle().catch((error: unknown) => log.fault("settle_failed", { hin
 const identity = peerIdentity(dir)
 console.log(`peer identity ${identity.spki}`)
 
-const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, origins, peers })
+const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, origins, peers, blobCap: Number(process.env["BERRY_BLOB_MAX"] ?? 1_073_741_824) })
 server.listen(port, bind, () => {
   console.log(`berry door: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
 })

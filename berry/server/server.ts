@@ -36,6 +36,8 @@ export type ServerDeps = Readonly<{
   origins?: readonly string[]
   /** Trusted peer machines, each named by its public key (base64 SPKI). */
   peers?: readonly string[]
+  /** The most bytes one poured payload may carry (default 1 GiB). */
+  blobCap?: number
 }>
 
 const loopback = (origin: string): boolean => {
@@ -305,25 +307,43 @@ export const serve = (deps: ServerDeps): Server => {
     if (route === "POST /blob") {
       // the byte plane's door (§3): the plane writes FIRST, the descriptor
       // lands after — bytes are durable before the referencing write, by
-      // the order of these two acts
+      // the order of these two acts. The body POURS: a video never stands
+      // whole in this process's memory
       const mediaType = req.headers["content-type"]
       if (typeof mediaType !== "string" || mediaType === "" || mediaType.startsWith("application/json")) {
         fault(res, 400, "blob_invalid", "POST /blob with the payload as the raw body and its media type in content-type")
         return
       }
-      const payload = await readRaw(req, 16_000_000)
-      if (payload.length === 0) {
+      const cap = deps.blobCap ?? 1_073_741_824
+      let size = 0
+      const counted = async function* (): AsyncIterable<Uint8Array> {
+        for await (const chunk of req) {
+          size += (chunk as Buffer).length
+          if (size > cap) throw new Error("blob_over_cap")
+          yield new Uint8Array(chunk as Buffer)
+        }
+      }
+      let blob
+      try {
+        blob = await bytes.pour(counted())
+      } catch (error) {
+        if (String(error).includes("blob_over_cap")) {
+          fault(res, 413, "blob_over_cap", `the payload exceeds the plane's cap of ${cap} bytes`)
+          return
+        }
+        throw error
+      }
+      if (size === 0) {
         fault(res, 400, "blob_invalid", "an empty body is not a payload")
         return
       }
-      const blob = bytes.write(new Uint8Array(payload))
-      const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType, size: payload.length }, "world")])
+      const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType, size }, "world")])
       if (descriptor === undefined) {
         fault(res, 500, "blob_invalid", "the tape returned no address for the descriptor")
         return
       }
-      log.info("blob_landed", { mediaType, size: payload.length })
-      answer(res, 201, { descriptor: descriptor.id as string, blob: blob as string, mediaType, size: payload.length } satisfies BlobReceipt)
+      log.info("blob_landed", { mediaType, size })
+      answer(res, 201, { descriptor: descriptor.id as string, blob: blob as string, mediaType, size } satisfies BlobReceipt)
       return
     }
 
@@ -339,15 +359,39 @@ export const serve = (deps: ServerDeps): Server => {
         fault(res, 410, "blob_shredded", "the payload's key is dead; the descriptor stands as its tombstone")
         return
       }
-      const payload = bytes.read(block.body.blob)
-      res.writeHead(200, {
+      // the payload POURS out — a video never stands whole in memory, and
+      // a Range answers 206 so a player can seek; an address is a
+      // checksum, so every answer is immutable and cacheable forever
+      const size = block.body.size
+      const shared = {
         "content-type": block.body.mediaType,
-        "content-length": payload.length,
-        // an address is a checksum: the payload can never change under it
+        "accept-ranges": "bytes",
         "cache-control": "public, max-age=31536000, immutable",
         "access-control-allow-origin": "*",
-      })
-      res.end(Buffer.from(payload))
+      }
+      const asked = /^bytes=(\d*)-(\d*)$/.exec(req.headers["range"] ?? "")
+      let start = 0
+      let end = size
+      if (asked !== null) {
+        const [, fromRaw, toRaw] = asked
+        if (fromRaw === "" && toRaw !== "") start = Math.max(0, size - Number(toRaw))
+        else {
+          start = Number(fromRaw === "" ? 0 : fromRaw)
+          end = toRaw === "" ? size : Math.min(size, Number(toRaw) + 1)
+        }
+        if (start >= size || start >= end) {
+          res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
+          res.end()
+          return
+        }
+        res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
+      } else {
+        res.writeHead(200, { ...shared, "content-length": size })
+      }
+      for await (const chunk of bytes.serve(block.body.blob, start, end)) {
+        if (!res.write(Buffer.from(chunk))) await new Promise((drained) => res.once("drain", drained))
+      }
+      res.end()
       return
     }
 

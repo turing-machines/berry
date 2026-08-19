@@ -32,12 +32,12 @@ void _wireHoldsTheDraft
  * itself — the tape's own pump settles.
  */
 
-const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = []) => {
+const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = [], blobCap?: number) => {
   const tape = new WatchableTape(new MemoryTape())
   const machine = new Machine(tape, new ScriptedModel(reel))
   const port = new Port(machine)
   const bytes = new MemoryBytes()
-  const server = serve({ machine, port, tape, bytes, model: "scripted", peers })
+  const server = serve({ machine, port, tape, bytes, model: "scripted", peers, ...(blobCap === undefined ? {} : { blobCap }) })
   return new Promise<{ base: string; close: () => void; tape: WatchableTape; machine: Machine; port: Port; bytes: MemoryBytes }>((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const at = server.address() as AddressInfo
@@ -315,6 +315,48 @@ test("the trap cycle crosses the door whole — a scripted trap lands its pair a
       ["input", "output", "result", "output"],
     )
     assert.equal(page.debt, false)
+  } finally {
+    close()
+  }
+})
+
+test("the blob door pours both ways — a body streams in, a Range streams out, so a player can seek", async () => {
+  const { base, close } = await rig([])
+  try {
+    const payload = "0123456789abcdef".repeat(64) // 1 KiB
+    const landed = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: payload })
+    assert.equal(landed.status, 201)
+    const receipt = (await landed.json()) as { descriptor: string; size: number }
+    assert.equal(receipt.size, 1024)
+    const range = await fetch(`${base}/blob?descriptor=${receipt.descriptor}`, { headers: { range: "bytes=4-7" } })
+    assert.equal(range.status, 206)
+    assert.equal(range.headers.get("content-range"), "bytes 4-7/1024")
+    assert.equal(await range.text(), "4567")
+    const tail = await fetch(`${base}/blob?descriptor=${receipt.descriptor}`, { headers: { range: "bytes=-4" } })
+    assert.equal(tail.status, 206)
+    assert.equal(await tail.text(), "cdef")
+    const whole = await fetch(`${base}/blob?descriptor=${receipt.descriptor}`)
+    assert.equal(whole.status, 200)
+    assert.equal(whole.headers.get("accept-ranges"), "bytes")
+    assert.equal((await whole.text()).length, 1024)
+    const beyond = await fetch(`${base}/blob?descriptor=${receipt.descriptor}`, { headers: { range: "bytes=5000-" } })
+    assert.equal(beyond.status, 416)
+    assert.equal(beyond.headers.get("content-range"), "bytes */1024")
+  } finally {
+    close()
+  }
+})
+
+test("the plane's cap teaches at 413 and the tape holds no descriptor for the refused payload", async () => {
+  const { base, close, tape } = await rig([], [], 64)
+  try {
+    const refused = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "text/plain" }, body: "x".repeat(100) })
+    assert.equal(refused.status, 413)
+    assert.match(JSON.stringify(await refused.json()), /blob_over_cap/)
+    // nothing landed: a refused payload leaves no descriptor on the tape
+    for (const hash of tape.scan()) {
+      assert.ok(!new TextDecoder().decode(tape.read(hash)).includes('"kind":"bytes"'))
+    }
   } finally {
     close()
   }

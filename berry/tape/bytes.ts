@@ -18,6 +18,17 @@ export interface Bytes {
   write(bytes: Uint8Array): Hash
   read(hash: Hash): Uint8Array
   has(hash: Hash): boolean
+  /** The pouring intake: chunks stream in, the address comes out — the
+   * SAME address law as write (one digest, mintStream), for payloads that
+   * must never stand whole in memory (video, archives). The payload is
+   * durable before the address returns, exactly as write promises. */
+  pour(chunks: AsyncIterable<Uint8Array>): Promise<Hash>
+  /** The pouring outlet: the payload streams out, optionally a half-open
+   * byte range [start, end) — the road a video rides. A range cannot
+   * re-derive the address, so partial integrity rests on the landing law
+   * (bytes claim their digest-named place atomically and never mutate);
+   * the whole-payload road (read) re-decides identity as ever. */
+  serve(hash: Hash, start?: number, end?: number): AsyncIterable<Uint8Array>
 }
 
 /** The plane law's composing half, spelled once (§3): the payload writes

@@ -41,10 +41,32 @@ export class MemoryBytes implements Bytes {
     return hash
   }
 
+  async pour(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
+    const held: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of chunks) {
+      held.push(chunk)
+      size += chunk.length
+    }
+    const whole = new Uint8Array(size)
+    let at = 0
+    for (const chunk of held) {
+      whole.set(chunk, at)
+      at += chunk.length
+    }
+    return this.write(whole)
+  }
+
   read(hash: Hash): Uint8Array {
     const bytes = this.held.get(hash)
     if (bytes === undefined) throw new Error(`bytes: unknown payload ${hash}`)
     return verifyServed(hash, bytes)
+  }
+
+  async *serve(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
+    const whole = this.read(hash)
+    const cut = whole.slice(start, end)
+    if (cut.length > 0) yield cut
   }
 
   has(hash: Hash): boolean {

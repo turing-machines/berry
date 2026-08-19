@@ -302,9 +302,16 @@ is unrepresentable at this door.
 **The byte plane has a door.** A payload enters as raw bytes with its
 media type: the plane writes FIRST and the descriptor (`bytes` — blob,
 mediaType, size) lands after, so bytes are durable before the referencing
-write (§3), and landing twice is one descriptor. The payload serves back
-by its descriptor under its own media type, and content addressing makes
-the answer immutable — cacheable forever. An input may carry the
+write (§3), and landing twice is one descriptor. Large payloads POUR: the
+intake streams chunks under the one address law (an incremental digest
+mints exactly what the whole-payload write would), the outlet streams
+back with byte ranges, so a video crosses the door in both directions
+without ever standing whole in memory — and durability is real: data
+flushes before the one rename claims the digest-named place, and the
+directory entry fsyncs after it, because a durable tape line naming a
+payload a power loss dropped would be a boot brick. The payload serves
+back by its descriptor under its own media type, and content addressing
+makes the answer immutable — cacheable forever. An input may carry the
 descriptor as a typed block part: the exposure law makes the image a
 parent of the words that showed it. A seat whose catalog entry reads
 images unfolds such a part into the dialect's image at the wire (§4:
