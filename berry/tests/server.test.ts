@@ -2,14 +2,16 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
-import { MemoryTape } from "../adapters/memory-storage.ts"
+import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
 import type { Block, Draft } from "../tape/block.ts"
-import type { Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
+import { draftOf } from "../tape/block.ts"
+import { mintHash } from "../tape/hash.ts"
+import type { BlobReceipt, Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
 
 // the compile-time drift witnesses: the record IS the wire view — every
 // Block is assignable to a WireBlock and every Draft to a WireDraft; a
@@ -29,11 +31,12 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new WatchableTape(new MemoryTape())
   const machine = new Machine(tape, new ScriptedModel(reel))
   const port = new Port(machine)
-  const server = serve({ machine, port, tape, model: "scripted" })
-  return new Promise<{ base: string; close: () => void; tape: WatchableTape }>((resolve) => {
+  const bytes = new MemoryBytes()
+  const server = serve({ machine, port, tape, bytes, model: "scripted" })
+  return new Promise<{ base: string; close: () => void; tape: WatchableTape; machine: Machine; port: Port; bytes: MemoryBytes }>((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const at = server.address() as AddressInfo
-      resolve({ base: `http://127.0.0.1:${at.port}`, close: () => server.close(), tape })
+      resolve({ base: `http://127.0.0.1:${at.port}`, close: () => server.close(), tape, machine, port, bytes })
     })
   })
 }
@@ -136,6 +139,80 @@ test("a deduplicated append notifies nobody — identical content is not a new w
   tape.append(bytes)
   tape.append(bytes)
   assert.equal(woken, 1)
+})
+
+test("the blob door — the plane writes first, the descriptor lands after, and the payload reads back byte-exact", async () => {
+  const { base, close, machine, bytes } = await rig([])
+  try {
+    const payload = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
+    const posted = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/png" }, body: payload })
+    assert.equal(posted.status, 201)
+    const receipt = (await posted.json()) as BlobReceipt
+    assert.match(receipt.descriptor, /^sha256:/)
+    assert.match(receipt.blob, /^sha256:/)
+    assert.equal(receipt.size, payload.length)
+    // the plane holds the payload; the tape holds the descriptor — both stand
+    assert.ok(bytes.has(receipt.blob as never))
+    const record = machine.read(receipt.descriptor as never)
+    assert.ok(record !== undefined && record.body.kind === "bytes" && record.body.mediaType === "image/png")
+    // served back byte-exact by its descriptor: an address is a checksum, so forever cacheable
+    const served = await fetch(`${base}/blob?descriptor=${encodeURIComponent(receipt.descriptor)}`)
+    assert.equal(served.status, 200)
+    assert.equal(served.headers.get("content-type"), "image/png")
+    assert.match(String(served.headers.get("cache-control")), /immutable/)
+    assert.deepEqual(new Uint8Array(await served.arrayBuffer()), payload)
+    // landing twice is one descriptor
+    const again = (await (
+      await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/png" }, body: payload })
+    ).json()) as BlobReceipt
+    assert.equal(again.descriptor, receipt.descriptor)
+    // the unknown teaches in the one envelope
+    const lost = await fetch(`${base}/blob?descriptor=sha256:${"9".repeat(64)}`)
+    assert.equal(lost.status, 404)
+    assert.equal(((await lost.json()) as WireFault).fault.code, "blob_unknown")
+  } finally {
+    close()
+  }
+})
+
+test("an input carries the image — /send references the descriptor and the exposure law makes it a parent", async () => {
+  const { base, close } = await rig([say("seen")])
+  try {
+    const payload = new Uint8Array([1, 2, 3, 4])
+    const receipt = (await (
+      await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/jpeg" }, body: payload })
+    ).json()) as BlobReceipt
+    const sent = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "look at this", block: receipt.descriptor }) })
+    assert.equal(sent.status, 202)
+    const page = await until(async () => {
+      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
+      return held.trace.some((block) => block.body.kind === "output") ? held : undefined
+    })
+    const input = page.trace.find((block) => block.body.kind === "input")
+    assert.ok(input !== undefined && input.body.kind === "input")
+    assert.ok(input.body.content.some((part) => part.kind === "block" && part.block === receipt.descriptor))
+    assert.ok(input.parents.includes(receipt.descriptor)) // the exposure law laid the edge
+    // a dangling block refuses with the mending act
+    const dangling = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ block: `sha256:${"7".repeat(64)}` }) })
+    assert.equal(dangling.status, 404)
+    assert.equal(((await dangling.json()) as WireFault).fault.code, "block_unknown")
+  } finally {
+    close()
+  }
+})
+
+test("a dead key serves a tombstone — a descriptor without its payload answers as a grave, never as garbage", async () => {
+  const { base, close, port } = await rig([])
+  try {
+    const blob = mintHash(new Uint8Array([9, 9, 9]))
+    const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")])
+    assert.ok(descriptor !== undefined)
+    const served = await fetch(`${base}/blob?descriptor=${encodeURIComponent(descriptor.id as string)}`)
+    assert.equal(served.status, 410)
+    assert.equal(((await served.json()) as WireFault).fault.code, "blob_shredded")
+  } finally {
+    close()
+  }
 })
 
 test("the trap cycle crosses the door whole — a scripted trap lands its pair and the machine goes quiet", async () => {

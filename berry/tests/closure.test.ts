@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import type { Hash } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
-import { MemoryTape } from "../adapters/memory-storage.ts"
+import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Machine } from "../machine/machine.ts"
 import { reach } from "../machine/fold.ts"
@@ -84,7 +84,7 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
   const tape = new WatchableTape(new MemoryTape())
   const machine = new Machine(tape, new ScriptedModel([]))
   const port = new Port(machine)
-  const server = serve({ machine, port, tape, model: "scripted" })
+  const server = serve({ machine, port, tape, bytes: new MemoryBytes(), model: "scripted" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -128,7 +128,7 @@ test("the closure door is not a forge — trace records, foreign provenance and 
   const tape = new WatchableTape(new MemoryTape())
   const machine = new Machine(tape, new ScriptedModel([]))
   const port = new Port(machine)
-  const server = serve({ machine, port, tape, model: "scripted" })
+  const server = serve({ machine, port, tape, bytes: new MemoryBytes(), model: "scripted" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })

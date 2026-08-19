@@ -6,6 +6,11 @@ import { parse } from "yaml"
  * provider is a wire endpoint speaking a known protocol; a model entry
  * seats one wire model behind a catalog name. The catalog never holds a
  * key — it names the environment variable that does.
+ *
+ * Modalities: `reads` and `emits` name what the seat takes in and puts
+ * out (text, image, …). Text is every model's floor and the default;
+ * the words are open — an unknown modality parses fine and simply finds
+ * no consumer yet.
  */
 
 export type Protocol = "openai" | "openrouter"
@@ -23,6 +28,9 @@ export type ModelEntry = Readonly<{
   name: string
   provider: Provider
   wire: string
+  /** The modalities the seat reads (in) and emits (out); text is the floor. */
+  reads: readonly string[]
+  emits: readonly string[]
   maxOutput?: number
   temperature?: number
 }>
@@ -43,6 +51,14 @@ const numberOr = (path: string, value: unknown): number | undefined => {
   if (value === undefined) return undefined
   if (typeof value !== "number" || !Number.isFinite(value)) refuse(path, "expected a finite number")
   return value as number
+}
+
+const modalitiesOr = (path: string, value: unknown): readonly string[] | undefined => {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0 || value.some((held) => typeof held !== "string" || held === "")) {
+    refuse(path, "a non-empty list of modality words (text, image, …)")
+  }
+  return value as string[]
 }
 
 export const parseCatalog = (text: string): Catalog => {
@@ -92,10 +108,14 @@ export const parseCatalog = (text: string): Catalog => {
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
     const maxOutput = numberOr(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
+    const reads = modalitiesOr(`models.${name}.reads`, held["reads"]) ?? ["text"]
+    const emits = modalitiesOr(`models.${name}.emits`, held["emits"]) ?? ["text"]
     models.set(name, {
       name,
       provider: provider as Provider,
       wire: wire as string,
+      reads,
+      emits,
       ...(maxOutput === undefined ? {} : { maxOutput }),
       ...(temperature === undefined ? {} : { temperature }),
     })

@@ -1,5 +1,6 @@
 import { join } from "node:path"
-import { FileTape } from "../adapters/file-storage.ts"
+import { FileBytes, FileTape } from "../adapters/file-storage.ts"
+import { readerOf } from "../machine/fold.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
 import { mountDisk } from "../world/disk.ts"
@@ -68,8 +69,12 @@ for (const wire of readToolWires(join(diskDir, "tools"))) {
   toolWires.push(wire)
 }
 
-const model = assembleModel(catalog, modelName, process.env, toolWires)
 const tape = new WatchableTape(new FileTape(dir))
+// the byte plane (§3): payloads beside the tape, one file per digest
+const bytes = new FileBytes(join(dir, "blobs"))
+// the seat's sight (§4): a model whose catalog entry reads images gets
+// the plane's reader; assembly gates by modality
+const model = assembleModel(catalog, modelName, process.env, toolWires, { read: readerOf(tape), bytes })
 const machine = new Machine(tape, model, table, budget)
 const berryPort = new Port(machine)
 
@@ -82,7 +87,7 @@ console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mo
 // debts settle without waiting for the first knock on the door
 void machine.settle().catch((error: unknown) => log.fault("settle_failed", { hint: String(error).slice(0, 300) }))
 
-const server = serve({ machine, port: berryPort, tape, model: modelName, origins })
+const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, origins })
 server.listen(port, bind, () => {
   console.log(`berry door: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
 })

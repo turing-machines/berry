@@ -3,6 +3,9 @@
 # A provider names a vendor adapter (its protocol) and the environment
 # variable holding the key — never the key itself. An OpenAI-compatible
 # self-hosted server rides the openai protocol with its own base_url.
+#
+# reads / emits name the seat's modalities (text is the floor and the
+# default): a seat that reads image unfolds image descriptors at the wire.
 
 providers:
   openai:
@@ -17,18 +20,26 @@ models:
     provider: openai
     wire: gpt-5
     max_output: 32768
+    reads: [text, image]
+    emits: [text]
   gpt-5-mini:
     provider: openai
     wire: gpt-5-mini
     max_output: 32768
+    reads: [text, image]
+    emits: [text]
   gpt-4o-mini:
     provider: openrouter
     wire: openai/gpt-4o-mini
     max_output: 16384
+    reads: [text, image]
+    emits: [text]
   claude-sonnet:
     provider: openrouter
     wire: anthropic/claude-sonnet-4
     max_output: 32768
+    reads: [text, image]
+    emits: [text]
   qwen3-coder:
     provider: openrouter
     wire: qwen/qwen3-coder

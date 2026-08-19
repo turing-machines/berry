@@ -4,7 +4,7 @@ import type { Completion } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
 import type { Model } from "../model/model.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolWire } from "./chat-wire.ts"
+import type { ToolWire, Vision } from "./chat-wire.ts"
 import { readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
 
 const log = logOf("wire")
@@ -23,6 +23,8 @@ export type OpenRouterSeat = Readonly<{
   /** User tool wires seated at composition — they project beside the
    * machine instructions under the same mask. */
   tools?: readonly ToolWire[]
+  /** The plane reader for a seat that reads images (§4 vision). */
+  vision?: Vision
   /** Witnesses inject their own fetch; production uses the platform's. */
   fetch?: typeof globalThis.fetch
 }>
@@ -105,7 +107,7 @@ export class OpenRouterModel implements Model {
       const result = await this.client.chat.send({
         chatRequest: {
           model: this.seat.wire,
-          messages: sdkMessagesOf(wireMessages(context)),
+          messages: sdkMessagesOf(wireMessages(context, this.seat.vision)),
           stream: false,
           ...(tools.length === 0 ? {} : { tools }),
           ...(temperature === undefined ? {} : { temperature }),

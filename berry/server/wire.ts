@@ -71,6 +71,10 @@ export type WireDraft = Readonly<{
 /** A closure read back: the reach of one root, in tape order. */
 export type ClosurePage = Readonly<{ root: string; records: readonly WireBlock[] }>
 
+/** The blob door's receipt (§3): the payload stands on the plane, the
+ * descriptor on the tape — reference the descriptor from an input. */
+export type BlobReceipt = Readonly<{ descriptor: string; blob: string; mediaType: string; size: number }>
+
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
 /** Notices carry no payload data — a tape notice says "the tape moved,

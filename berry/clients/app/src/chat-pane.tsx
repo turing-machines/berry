@@ -48,7 +48,7 @@ export const ChatPane = ({
         inverted
         data={feed}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <FeedRow item={item} palette={palette} />}
+        renderItem={({ item }) => <FeedRow item={item} palette={palette} blob={machine.api.blobUrl} />}
         style={styles.feed}
         contentContainerStyle={styles.feedInner}
       />

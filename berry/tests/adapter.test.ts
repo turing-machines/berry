@@ -4,9 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
+import { mintHash } from "../tape/hash.ts"
+import { draftOf, encodeDraft } from "../tape/block.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
+import { readerOf } from "../machine/fold.ts"
 import type { Context } from "../machine/compile.ts"
-import { MemoryTape } from "../adapters/memory-storage.ts"
+import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { Machine } from "../machine/machine.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
@@ -231,6 +234,58 @@ test("a broken catalog refuses at the seam — unknown provider and unknown prot
     () => parseCatalog("providers:\n  p:\n    protocol: soap\n    auth_env: E\nmodels: {}\n"),
     /unknown protocol soap — known: openai, openrouter/,
   )
+})
+
+test("the catalog carries modalities — reads and emits parse with a text floor, and junk refuses at the seam", () => {
+  const catalog = readCatalog(CATALOG_PATH)
+  assert.deepEqual(catalog.models.get("gpt-4o-mini")?.reads, ["text", "image"])
+  assert.deepEqual(catalog.models.get("qwen3-coder")?.reads, ["text"]) // the floor, by default
+  assert.deepEqual(catalog.models.get("qwen3-coder")?.emits, ["text"])
+  assert.throws(
+    () => parseCatalog("providers:\n  p:\n    protocol: openai\n    auth_env: E\nmodels:\n  x:\n    provider: p\n    wire: v\n    reads: []\n"),
+    /non-empty list of modality words/,
+  )
+})
+
+test("vision at the seam — a sighted seat unfolds the image descriptor; text and the blind stay on the plain wire", async () => {
+  const tape = new MemoryTape()
+  const plane = new MemoryBytes()
+  const payload = new Uint8Array([1, 2, 3])
+  const blob = plane.write(payload)
+  const descriptor = tape.append(encodeDraft(draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")))
+  const tombstone = tape.append(encodeDraft(draftOf({ kind: "bytes", blob: mintHash(new Uint8Array([9])), mediaType: "image/png", size: 1 }, "world")))
+  const bodies: { [key: string]: Json }[] = []
+  const fetcher: typeof globalThis.fetch = async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as { [key: string]: Json })
+    return new Response(JSON.stringify(vendorSays({ content: "seen" }, "stop")), { status: 200, headers: { "content-type": "application/json" } })
+  }
+  const context: Context = {
+    system: [],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: "plain words" }] },
+      { role: "user", content: [{ kind: "text", text: "look" }, { kind: "block", block: descriptor as string }] },
+      { role: "user", content: [{ kind: "block", block: tombstone as string }] },
+    ] as unknown as Json[],
+  }
+  const sighted = new OpenAIModel({
+    key: "k",
+    wire: "m",
+    baseUrl: "https://example.test/v1",
+    fetch: fetcher,
+    vision: { read: readerOf(tape), bytes: plane },
+  })
+  await sighted.complete(context)
+  const seen = bodies[0]?.["messages"] as { [key: string]: Json }[]
+  assert.equal(seen[0]?.["content"], "plain words") // text-only stays the plain string: the cache prefix never moves
+  assert.deepEqual(seen[1]?.["content"], [
+    { type: "text", text: "look" },
+    { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(payload).toString("base64")}` } },
+  ])
+  assert.equal(seen[2]?.["content"], tombstone as string) // a dead key spells its address: the skeleton outlives the flesh
+  const blind = new OpenAIModel({ key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
+  await blind.complete(context)
+  const unseen = bodies[1]?.["messages"] as { [key: string]: Json }[]
+  assert.equal(unseen[1]?.["content"], `look\n${descriptor}`) // no sight granted: the address spells as it always did
 })
 
 test("a user tool projects beside the machine instructions and narrows under the same mask", () => {

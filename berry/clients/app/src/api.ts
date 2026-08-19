@@ -24,6 +24,10 @@ export class Api {
     return `${this.base.replace(/^http/, "ws")}/events`
   }
 
+  /** The blob door's read side: a descriptor's payload, served immutable —
+   * an address is a checksum, so the browser may cache forever. */
+  blobUrl = (descriptor: string): string => `${this.base}/blob?descriptor=${encodeURIComponent(descriptor)}`
+
   private async call(path: string, body?: unknown): Promise<unknown> {
     const res = await fetch(`${this.base}${path}`, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) })
     const held = (await res.json()) as unknown

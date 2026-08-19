@@ -3,14 +3,15 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Draft } from "../tape/block.ts"
-import { decodeBlock, encodeDraft } from "../tape/block.ts"
+import { decodeBlock, draftOf, encodeDraft } from "../tape/block.ts"
 import type { Json } from "../tape/hash.ts"
-import { isJsonRecord, mintHash } from "../tape/hash.ts"
+import { isCanonicalAddress, isJsonRecord, mintHash } from "../tape/hash.ts"
+import type { Bytes } from "../tape/bytes.ts"
 import { reach } from "../machine/fold.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "../world/port.ts"
 import type { WatchableTape } from "./watch.ts"
-import type { ClosurePage, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
+import type { BlobReceipt, ClosurePage, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
 import { BEAT_MS } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
 
@@ -27,6 +28,8 @@ export type ServerDeps = Readonly<{
   machine: Machine
   port: Port
   tape: WatchableTape
+  /** The byte plane (§3): payloads beside the tape, served by descriptor. */
+  bytes: Bytes
   model: string
   /** Extra allowed Origin values beside loopback; native clients send none. */
   origins?: readonly string[]
@@ -55,23 +58,26 @@ const answer = (res: ServerResponse, status: number, body: unknown): void => {
 const fault = (res: ServerResponse, status: number, code: string, hint?: string): void =>
   answer(res, status, { fault: { code, ...(hint === undefined ? {} : { hint }) } })
 
-const readBody = (req: IncomingMessage): Promise<Json> =>
+const readRaw = (req: IncomingMessage, cap: number): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
     req.on("data", (chunk: Buffer) => {
       size += chunk.length
-      if (size > 1_000_000) reject(new Error("body over 1MB"))
+      if (size > cap) reject(new Error(`body over ${cap} bytes`))
       else chunks.push(chunk)
     })
-    req.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Json)
-      } catch {
-        reject(new Error("body is not JSON"))
-      }
-    })
+    req.on("end", () => resolve(Buffer.concat(chunks)))
     req.on("error", reject)
+  })
+
+const readBody = (req: IncomingMessage): Promise<Json> =>
+  readRaw(req, 1_000_000).then((held) => {
+    try {
+      return JSON.parse(held.toString("utf8") || "{}") as Json
+    } catch {
+      throw new Error("body is not JSON")
+    }
   })
 
 /** Trace-bearing kinds: what the conversation page shows. Standing data
@@ -79,7 +85,7 @@ const readBody = (req: IncomingMessage): Promise<Json> =>
 const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 
 export const serve = (deps: ServerDeps): Server => {
-  const { machine, port, tape, model } = deps
+  const { machine, port, tape, bytes, model } = deps
   const extra = deps.origins ?? []
   const sockets = new Set<WebSocket>()
 
@@ -221,17 +227,80 @@ export const serve = (deps: ServerDeps): Server => {
       const body = await readBody(req)
       const spoken = isJsonRecord(body) ? body["text"] : undefined
       const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
-      if (text === undefined) {
-        fault(res, 400, "send_invalid", "POST /send { text }")
+      const named = isJsonRecord(body) ? body["block"] : undefined
+      const block = isCanonicalAddress(named) ? named : undefined
+      if (text === undefined && named === undefined) {
+        fault(res, 400, "send_invalid", "POST /send { text?, block? } — words, a landed block's address, or both")
+        return
+      }
+      if (named !== undefined && block === undefined) {
+        fault(res, 400, "send_invalid", "block must be a canonical sha256:… address")
+        return
+      }
+      if (block !== undefined && machine.read(block) === undefined) {
+        fault(res, 404, "block_unknown", "the block must be landed before an input references it — land it through /blob or /closure first")
         return
       }
       if (machine.state().chain.status !== "open") {
         fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
         return
       }
-      port.deliver(text)
+      // the exposure law carries the referenced block as the input's parent
+      port.deliver([
+        ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
+        ...(block === undefined ? [] : [{ kind: "block" as const, block }]),
+      ])
       log.info("send", {})
       answer(res, 202, { enqueued: true })
+      return
+    }
+
+    if (route === "POST /blob") {
+      // the byte plane's door (§3): the plane writes FIRST, the descriptor
+      // lands after — bytes are durable before the referencing write, by
+      // the order of these two acts
+      const mediaType = req.headers["content-type"]
+      if (typeof mediaType !== "string" || mediaType === "" || mediaType.startsWith("application/json")) {
+        fault(res, 400, "blob_invalid", "POST /blob with the payload as the raw body and its media type in content-type")
+        return
+      }
+      const payload = await readRaw(req, 16_000_000)
+      if (payload.length === 0) {
+        fault(res, 400, "blob_invalid", "an empty body is not a payload")
+        return
+      }
+      const blob = bytes.write(new Uint8Array(payload))
+      const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType, size: payload.length }, "world")])
+      if (descriptor === undefined) {
+        fault(res, 500, "blob_invalid", "the tape returned no address for the descriptor")
+        return
+      }
+      log.info("blob_landed", { mediaType, size: payload.length })
+      answer(res, 201, { descriptor: descriptor.id as string, blob: blob as string, mediaType, size: payload.length } satisfies BlobReceipt)
+      return
+    }
+
+    if (route === "GET /blob") {
+      const spelled = url.searchParams.get("descriptor") ?? ""
+      const block = machine.read(spelled as never)
+      if (block === undefined || block.body.kind !== "bytes") {
+        fault(res, 404, "blob_unknown", "GET /blob?descriptor=sha256:… — a landed bytes descriptor names the payload")
+        return
+      }
+      if (!bytes.has(block.body.blob)) {
+        // §9: erasure is the death of a key — the descriptor stands as its tombstone
+        fault(res, 410, "blob_shredded", "the payload's key is dead; the descriptor stands as its tombstone")
+        return
+      }
+      const payload = bytes.read(block.body.blob)
+      res.writeHead(200, {
+        "content-type": block.body.mediaType,
+        "content-length": payload.length,
+        // an address is a checksum: the payload can never change under it
+        "cache-control": "public, max-age=31536000, immutable",
+        "access-control-allow-origin": "*",
+      })
+      res.end(Buffer.from(payload))
       return
     }
 
@@ -251,7 +320,7 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /close · WS /events")
+    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /blob · GET /blob?descriptor= · POST /close · WS /events")
   }
 
   const server = createServer((req, res) => {

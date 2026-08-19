@@ -16,6 +16,8 @@ import { TRAP_TABLE } from "../machine/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import { mountDisk } from "../world/disk.ts"
+import { readTree } from "../world/tree.ts"
+import { evict, workingSet } from "../world/evict.ts"
 
 /**
  * Conformance (ARCHITECTURE.md §12): the witnesses. One machine, one
@@ -409,23 +411,14 @@ test("erasure behind the visibility floor is invisible — the reader is total u
   await machine.settle()
   const before = machine.state()
   const context = compile(machine.read, before)
-  // the medium evicts: survivors = the floor's reach — the registers' pins,
-  // the window walk with its drawn inputs, the queue; copied in tape order
-  // (compaction), everything behind the floor dropped, its addresses
-  // surviving only as names inside the survivors
-  const visible = new Set<string>([pin as string])
-  let cursor = before.chain.tip
-  while (cursor !== undefined && cursor !== cut) {
-    visible.add(cursor as string)
-    const block = machine.read(cursor)
-    if (block === undefined) break
-    for (const parent of block.parents) {
-      if (machine.read(parent)?.body.kind === "input") visible.add(parent as string)
-    }
-    cursor = block.parents[0]
-  }
+  // the medium evicts: survivors = the working set the eviction program
+  // derives (§9) — the pins' standing reach, the window walk with its
+  // drawn inputs, the queue; copied in tape order (compaction),
+  // everything behind the floor dropped, its addresses surviving only as
+  // names inside the survivors
+  const visible = workingSet(machine.read, before.chain, { system: pin, after: cut })
   const prunedTape = new MemoryTape()
-  for (const hash of tape.scan()) if (visible.has(hash as string)) prunedTape.append(tape.read(hash))
+  for (const hash of tape.scan()) if (visible.has(hash)) prunedTape.append(tape.read(hash))
   assert.ok([...prunedTape.scan()].length < [...tape.scan()].length) // something is truly gone
   const reborn = new Machine(prunedTape, new ScriptedModel([]))
   reborn.writeRegisters([
@@ -440,6 +433,59 @@ test("erasure behind the visibility floor is invisible — the reader is total u
   const recompiled = compile(reborn.read, after)
   assert.equal(canonicalText(recompiled as unknown as Json), canonicalText(context as unknown as Json))
   assert.ok(reach(reborn.read, after.chain.tip as Hash).size > 0) // reach terminates over the holes
+})
+
+test("the eviction program compacts the medium and proves the law — orphans die, pins survive whole, the compile is byte-identical", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-evict-"))
+  try {
+    writeFileSync(join(dir, "system.md"), "You are v1.", "utf8")
+    const { tape, machine, port } = rig([say("one"), say("two")])
+    const first = mountDisk(machine, port, dir)
+    port.deliver("hello")
+    await machine.settle()
+    // the disk changes: a new closure lands, the old version's records orphan
+    writeFileSync(join(dir, "system.md"), "You are v2, larger and different.", "utf8")
+    const second = mountDisk(machine, port, dir)
+    assert.notEqual(second.root, first.root)
+    port.deliver("again")
+    await machine.settle()
+    const state = machine.state()
+    const system = state.registers.system as Hash
+    assert.ok(system !== undefined)
+    const compacted = new MemoryTape()
+    const report = evict(tape, compacted, { system, pins: [second.root] })
+    assert.ok(report.evicted > 0) // v1's orphans are truly gone
+    assert.equal(report.kept + report.evicted, [...tape.scan()].length)
+    // a reborn machine over the compacted medium: same facts, same bytes
+    const reborn = new Machine(compacted, new ScriptedModel([]))
+    reborn.writeRegisters([
+      { name: "system", block: system },
+      { name: "disk", block: second.root },
+    ])
+    assert.deepEqual(reborn.state().chain, state.chain)
+    assert.equal(
+      canonicalText(compile(reborn.read, reborn.state()) as unknown as Json),
+      canonicalText(compile(machine.read, state) as unknown as Json),
+    )
+    // the pinned partition reads back whole off the compacted medium
+    assert.deepEqual(readTree(reborn.read, second.root), readTree(machine.read, second.root))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("unlawful erasure is unconstructible — a floor that would fork the fold refuses, and nothing is believed", async () => {
+  const { tape, machine, port } = rig([say("one"), say("two")])
+  port.deliver("a")
+  await machine.settle()
+  const early = machine.state().chain.tip as Hash
+  port.deliver("b")
+  await machine.settle()
+  const tip = machine.state().chain.tip as Hash
+  // the floor at the very tip with an old chain block pinned: on the
+  // compacted medium that survivor would start a forked chain — the
+  // proof runs before the medium believes anything, and refuses
+  assert.throws(() => evict(tape, new MemoryTape(), { after: tip, pins: [early] }), /fold's facts changed .* discard the target/)
 })
 
 test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is the machine's own watchdog, the machine goes honestly idle", async () => {

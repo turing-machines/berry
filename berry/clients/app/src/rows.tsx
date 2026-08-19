@@ -1,9 +1,32 @@
-import { StyleSheet, Text, View } from "react-native"
+import { useState } from "react"
+import { Image, StyleSheet, Text, View } from "react-native"
 import type { FeedItem } from "./feed.ts"
 import type { Palette } from "./theme.ts"
 
-/** One row of the feed: a bubble, a folded tool card, or a chip. */
-export const FeedRow = ({ item, palette }: { item: FeedItem; palette: Palette }) => {
+/** A referenced block, rendered: the blob door serves an image
+ * descriptor's payload; anything else (or a dead key's tombstone) falls
+ * back to the address — the skeleton stays readable. */
+const BlockImage = ({ uri, descriptor, palette }: { uri: string; descriptor: string; palette: Palette }) => {
+  const [failed, setFailed] = useState(false)
+  if (failed) {
+    return (
+      <View style={styles.chipRow}>
+        <Text style={[styles.chip, { color: palette.dim, borderColor: palette.border }]}>{descriptor.replace("sha256:", "").slice(0, 10)}</Text>
+      </View>
+    )
+  }
+  return (
+    <View style={[styles.bubbleRow, styles.right]}>
+      <Image source={{ uri }} onError={() => setFailed(true)} resizeMode="cover" style={[styles.image, { borderColor: palette.border }]} />
+    </View>
+  )
+}
+
+/** One row of the feed: a bubble, a folded tool card, a chip, or an image. */
+export const FeedRow = ({ item, palette, blob }: { item: FeedItem; palette: Palette; blob: (descriptor: string) => string }) => {
+  if (item.kind === "image") {
+    return <BlockImage uri={blob(item.descriptor)} descriptor={item.descriptor} palette={palette} />
+  }
   if (item.kind === "chip") {
     return (
       <View style={styles.chipRow}>
@@ -68,6 +91,7 @@ const styles = StyleSheet.create({
   cardTitle: { fontWeight: "600", fontSize: 13 },
   cardBody: { fontFamily: "monospace" as never, fontSize: 12, marginTop: 5, lineHeight: 17 },
   dot: { width: 7, height: 7, borderRadius: 4 },
+  image: { width: 220, height: 220, borderRadius: 14, borderWidth: 1 },
   chipRow: { alignItems: "center", marginVertical: 6 },
   chip: { fontSize: 11, borderWidth: 1, borderRadius: 9, paddingHorizontal: 9, paddingVertical: 2, overflow: "hidden" },
 })

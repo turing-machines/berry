@@ -1,6 +1,8 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Completion, Name } from "../tape/block.ts"
+import type { Bytes } from "../tape/bytes.ts"
+import type { BlockReader } from "../machine/fold.ts"
 import type { Context } from "../machine/compile.ts"
 
 /**
@@ -45,18 +47,73 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
   },
 }
 
-/** Flatten canonical content parts into wire text: text speaks, json spells
- * itself, a block part spells its address (bind or load reads it back). */
+/** One part's wire spelling: text speaks, json spells itself, a block
+ * part spells its address (bind or load reads it back). */
+const spellPart = (part: Json): string | undefined => {
+  if (!isJsonRecord(part)) return undefined
+  if (part["kind"] === "text" && typeof part["text"] === "string") return part["text"]
+  if (part["kind"] === "json") return JSON.stringify(part["value"])
+  if (part["kind"] === "block" && typeof part["block"] === "string") return part["block"]
+  return undefined
+}
+
+/** Flatten canonical content parts into wire text — every part through
+ * the one speller. */
 export const textOfParts = (content: Json): string => {
   if (!Array.isArray(content)) return ""
   const out: string[] = []
   for (const part of content) {
-    if (!isJsonRecord(part)) continue
-    if (part["kind"] === "text" && typeof part["text"] === "string") out.push(part["text"])
-    else if (part["kind"] === "json") out.push(JSON.stringify(part["value"]))
-    else if (part["kind"] === "block" && typeof part["block"] === "string") out.push(part["block"])
+    const held = spellPart(part)
+    if (held !== undefined) out.push(held)
   }
   return out.join("\n")
+}
+
+/** Vision (§4): the seat's sight of the byte plane, seated at composition
+ * for a model whose catalog entry reads images. A block part naming an
+ * image descriptor unfolds into the dialect's image at the wire — the
+ * bytes resolve through their checksum address, so the rendered request
+ * is as deterministic as the compile that named it. */
+export type Vision = Readonly<{
+  read: BlockReader
+  bytes: Pick<Bytes, "read" | "has">
+}>
+
+/** A user message's wire content. Without vision — or without any image
+ * standing — the plain string it always was: the wire (and its cache
+ * prefix) never moves for text. With vision, an image descriptor's block
+ * part becomes the dialect's image part; a descriptor whose payload's
+ * key died spells its address instead — the skeleton readable to the
+ * blind and the sighted alike. */
+const userContent = (content: Json, vision: Vision | undefined): Json => {
+  const spelled = textOfParts(content)
+  if (vision === undefined || !Array.isArray(content)) return spelled
+  const out: Json[] = []
+  const words: string[] = []
+  const flush = (): void => {
+    if (words.length > 0) {
+      out.push({ type: "text", text: words.join("\n") })
+      words.length = 0
+    }
+  }
+  let saw = false
+  for (const part of content) {
+    if (isJsonRecord(part) && part["kind"] === "block" && typeof part["block"] === "string") {
+      const held = vision.read(part["block"] as never)
+      if (held !== undefined && held.body.kind === "bytes" && held.body.mediaType.startsWith("image/") && vision.bytes.has(held.body.blob)) {
+        flush()
+        const url = `data:${held.body.mediaType};base64,${Buffer.from(vision.bytes.read(held.body.blob)).toString("base64")}`
+        out.push({ type: "image_url", image_url: { url } })
+        saw = true
+        continue
+      }
+    }
+    const word = spellPart(part)
+    if (word !== undefined) words.push(word)
+  }
+  if (!saw) return spelled
+  flush()
+  return out as unknown as Json
 }
 
 type WireMessage = { [key: string]: Json }
@@ -71,7 +128,7 @@ const wireCallId = (call: string): string => call.slice("sha256:".length)
  * positional: the result's call — the trap output's tape address — becomes
  * the wire call id on both sides. A result whose trap fell outside the
  * window (the after cursor cut it) renders as delivered information. */
-export const wireMessages = (context: Context): readonly WireMessage[] => {
+export const wireMessages = (context: Context, vision?: Vision): readonly WireMessage[] => {
   const out: WireMessage[] = []
   const standing = context.system.map((held) => textOfParts(held)).filter((held) => held !== "")
   if (standing.length > 0) out.push({ role: "system", content: standing.join("\n\n") })
@@ -81,7 +138,7 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
     if (!isJsonRecord(message)) continue
     const role = message["role"]
     if (role === "user") {
-      out.push({ role: "user", content: textOfParts(message["content"] ?? null) })
+      out.push({ role: "user", content: userContent(message["content"] ?? null, vision) })
     } else if (role === "assistant") {
       const text = textOfParts(message["content"] ?? null)
       out.push({ role: "assistant", content: text === "" ? null : text })

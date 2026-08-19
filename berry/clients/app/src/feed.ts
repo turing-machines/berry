@@ -10,6 +10,7 @@ export type FeedItem =
   | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; pending?: boolean; warn?: string }>
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
+  | Readonly<{ kind: "image"; id: string; descriptor: string }>
 
 export const partText = (content: WireContent): string => {
   const out: string[] = []
@@ -39,7 +40,23 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   for (const block of page.trace) {
     const body = block.body
     if (body.kind === "input") {
-      out.push({ kind: "bubble", id: block.id, side: "user", text: partText(body.content), pending: queued.has(block.id) })
+      // words in the bubble; each referenced block renders on its own —
+      // the server serves an image descriptor's payload by GET /blob,
+      // anything else falls back to its address
+      const words: string[] = []
+      const blocks: string[] = []
+      for (const part of body.content) {
+        if (part.kind === "text") words.push(part.text)
+        else if (part.kind === "json") words.push(JSON.stringify(part.value, null, 1))
+        else blocks.push(part.block)
+      }
+      const text = words.join("\n")
+      if (text !== "" || blocks.length === 0) {
+        out.push({ kind: "bubble", id: block.id, side: "user", text, pending: queued.has(block.id) })
+      }
+      for (const held of blocks) {
+        out.push({ kind: "image", id: `${block.id}-${held}`, descriptor: held })
+      }
     } else if (body.kind === "output") {
       const completion = body.completion
       const text = partText(completion.content)

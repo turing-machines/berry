@@ -286,6 +286,21 @@ parent already standing or landing earlier in the bundle, the whole bundle or
 nothing; a trace record enters only through its own gesture, so a forged step
 is unrepresentable at this door.
 
+**The byte plane has a door.** A payload enters as raw bytes with its
+media type: the plane writes FIRST and the descriptor (`bytes` — blob,
+mediaType, size) lands after, so bytes are durable before the referencing
+write (§3), and landing twice is one descriptor. The payload serves back
+by its descriptor under its own media type, and content addressing makes
+the answer immutable — cacheable forever. An input may carry the
+descriptor as a typed block part: the exposure law makes the image a
+parent of the words that showed it. A seat whose catalog entry reads
+images unfolds such a part into the dialect's image at the wire (§4:
+vendor encodings die at the adapter) — the bytes resolve through their
+checksum address, so the rendered request is as deterministic as the
+compile that named it; every other seat sees the address spelled, the
+skeleton readable to the blind. A descriptor whose payload's key died
+(§9) answers as a tombstone, never as garbage.
+
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a
 record of what the admitting port knew, not a proof. Authenticity, where a
@@ -437,8 +452,25 @@ slice's boundary, so standing work buys a fresh slice and a pure trap
 loop goes honestly idle with the cut on the trace. The eternal callee is
 thereby bounded: infinite is now distinguishable from waiting — it reads
 as a recorded cut and an idle machine, and the mending act (conclude, or
-switch back to the caller) rides the teaching. History's order is the
-roadmap's order: the bare machine is 1936–1951; the resident monitor (1955)
-and time-sharing (1961–64) arrive as one organ over it — reading the same
-tape, switching the same one register file, adding zero record kinds to
-the medium.
+switch back to the caller) rides the teaching.
+
+**The eviction program stands (Atlas, 1962)** — the medium's compaction
+behind the visibility floor (§9), run on the monitor's policy and never
+as a machine operation: derive the working set — the pins with their
+standing closure (the walk descends through data records alone, so a
+pinned chain block keeps its bytes without resurrecting the trace), the
+window from the tip to the floor with its drawn inputs, the queue's own
+words — and copy the survivors onto a FRESH medium as a subsequence of
+the tape's order, proving §12.9 before the medium believes it: the
+fold's facts must deep-equal and the compile must return byte-identical,
+or the program refuses and nothing is swapped — unlawful erasure is
+unconstructible through this road, and the source is never written. The
+old log stands aside whole as cold storage (Atlas's drum beside the
+core); deleting it is the death of a key — a human act behind the floor.
+The disk needs no pinning to survive: every power-on re-mounts it from
+the filesystem, so its records re-land for free; what else should
+outlive the cold belongs to the disk or to an explicit pin. History's
+order is the roadmap's order: the bare machine is 1936–1951; the resident
+monitor (1955) and time-sharing (1961–64) arrive as one organ over it —
+reading the same tape, switching the same one register file, adding zero
+record kinds to the medium.
