@@ -1,5 +1,5 @@
 import type { Hash, Json } from "./hash.ts"
-import { canonicalBytes, isCanonicalAddress, textOfBytes } from "./hash.ts"
+import { canonicalBytes, isCanonicalAddress, mintHash, textOfBytes } from "./hash.ts"
 
 /**
  * The record format (§3): five fields, no sixth. A block's id IS its tape
@@ -233,3 +233,14 @@ export const draftOf = (head: HeadId, body: Body, provenance: Provenance, ...lea
   }
   return { head, parents, body, provenance }
 }
+
+/** The §3 pair of a call, spelled once: a result draft whose first parent
+ * IS the call (the exposure law lays it), whoever pairs — the step, a
+ * close, or the debt program. */
+export const pairOf = (head: HeadId, call: Hash, content: Content, provenance: Provenance = "machine"): Draft =>
+  draftOf(head, { kind: "result", call, content }, provenance)
+
+/** An address is a function of content alone (§2.1): a draft's identity
+ * mints before it lands — closures and atomic pairs spell themselves
+ * ahead of the tape. */
+export const idOf = (draft: Draft): Hash => mintHash(encodeDraft(draft))

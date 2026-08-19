@@ -231,7 +231,10 @@ exactly when it extends the trace the cycle is standing on. Switching heads is f
 **THE TAPE ACTIVATES:** every write activates the heads it touched; a hand-written
 "wake" call does not exist — there is nothing to forget. The loop (policy: who
 steps and when) is separate from the step (mechanics: one cycle of the head it is
-handed): the step never chooses, the chooser never steps.
+handed): the step never chooses, the chooser never steps. The served set is a
+derivation, never state: each round the loop refolds who owes (open ∧ owes) from
+the tape and steps every member once — no worklist exists, so power-on resumption
+is simply a fact the first round reads, and fairness holds by construction.
 
 **Debt.** Transfer of control is a recorded obligation, not a call stack; the
 answer returns by closure delivery along the account record, and a child head's
@@ -240,7 +243,17 @@ delivery are programs over the tape, never step mechanics). Delivery is
 exactly-once by content: the delivery record is a deterministic function of the
 child's trace, so a replay collapses into the same address — the tape is the
 ledger, and a crash between the termination and its delivery heals on the next
-sweep with no bookkeeping. Idle is a declared state: a head
+sweep with no bookkeeping.
+
+**The monitor-wait.** A call may defer its pairing: the trap stays lawfully
+waiting, the caller's edge freezes (it owes nothing it can act on; inputs
+queue and keep), and the debt program pairs that very call with the callee's
+final at its close — the caller resumes as from any trap. Waiting is
+distinguishable from a crash by the graph alone: a live callee's boot edge
+names the trap it answers, so the account record is a derivation of the
+Wheeler edges, never bookkeeping. Wait blocks a head, never the machine —
+the loop runs every other head meanwhile. Wait cycles are unrepresentable:
+wait follows boot edges, and boot edges point only into the past. Idle is a declared state: a head
 with no debt is inactive, and this is visible.
 
 **The send acknowledgment tells the truth:** "enqueued — this is not a reply";

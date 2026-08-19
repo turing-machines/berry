@@ -1,9 +1,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { mintHash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
-import { SEED_HEAD, draftOf, encodeDraft, manifestOf } from "../tape/block.ts"
+import { SEED_HEAD, draftOf, idOf, manifestOf } from "../tape/block.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is an ordinary
@@ -31,8 +30,6 @@ const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
   ]
   return draftOf(SEED_HEAD, { kind: "input", content }, "world")
 }
-
-const idOf = (draft: Draft): Hash => mintHash(encodeDraft(draft))
 
 /**
  * Compose a directory into a closure bundle: drafts in landing order

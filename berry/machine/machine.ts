@@ -1,12 +1,12 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Content, Draft, HeadId } from "../tape/block.ts"
-import { decodeBlock, draftOf, encodeDraft } from "../tape/block.ts"
+import { decodeBlock, draftOf, encodeDraft, pairOf } from "../tape/block.ts"
 import type { BlockReader, HeadState } from "./fold.ts"
 import { foldHead, listHeads, readerOf, unansweredTrap } from "./fold.ts"
 import { compile } from "./compile.ts"
 import type { Handler } from "./instructions.ts"
-import { closeTrapDraft, TRAP_TABLE } from "./instructions.ts"
+import { closeDrafts, TRAP_TABLE } from "./instructions.ts"
 import type { Model } from "../model/model.ts"
 
 /**
@@ -30,7 +30,6 @@ export class Machine {
   readonly read: BlockReader
   /** Caches — erasable by law (§12.2): the fold is the truth. */
   private states = new Map<HeadId, HeadState>()
-  private readonly active = new Set<HeadId>()
   private running = false
 
   constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE) {
@@ -39,14 +38,6 @@ export class Machine {
     this.table = table
     this.read = readerOf(tape)
     this.recover()
-    // power-on resumes every owed debt: the worklist is no second truth —
-    // it re-derives from the fold, so a machine restarted over a tape with
-    // queued inputs or an unanswered continuation picks its work back up
-    // (§6: idle is DECLARED — a head with debt is never idle)
-    for (const head of this.heads()) {
-      const state = this.headOf(head)
-      if (state !== undefined && state.status === "open" && this.owes(state)) this.active.add(head)
-    }
   }
 
   /** The fold, cached; the cache is a snapshot the refold law governs. */
@@ -84,8 +75,9 @@ export class Machine {
       const block = decodeBlock(id, bytes)
       if (block === undefined) throw new Error("machine: the one serializer produced an unreadable record")
       landed.push(block)
-      this.states.delete(draft.head) // the fold is the truth; the cache follows the tape
-      this.active.add(draft.head) // THE TAPE ACTIVATES
+      // THE TAPE ACTIVATES (§12.5): no hand-written wake — the write moved
+      // the fold, and the loop's next round derives who owes from it
+      this.states.delete(draft.head)
     }
     return landed
   }
@@ -100,17 +92,27 @@ export class Machine {
     appends: readonly Draft[] = [],
     expect?: Readonly<{ head: HeadId; tip: Hash }>,
   ): readonly Block[] {
-    return this.commit([draftOf(output.head, { kind: "result", call: output.id, content }, "machine"), ...appends], expect)
+    return this.commit([pairOf(output.head, output.id, content), ...appends], expect)
   }
 
   /** Recovery (§3 pairing law): every started call gets exactly one result —
    * read forward off the tape after any interruption. */
   private recover(): void {
+    // a waiting trap is not a crash: some callee's boot edge names it —
+    // the graph is the account record, no bookkeeping to consult
+    const awaited = new Set<string>()
+    for (const hash of this.tape.scan()) {
+      const block = this.read(hash)
+      if (block?.body.kind === "boot" && block.parents[0] !== undefined) awaited.add(block.parents[0] as string)
+    }
     for (const head of this.heads()) {
       const state = this.headOf(head)
-      if (state === undefined || state.status !== "open") continue
+      if (state === undefined) continue
+      // the pairing law is total — a closed trace heals too (a crash between
+      // a close and its pair, before the close composer went atomic)
       const dangling = unansweredTrap(this.read, state)
       if (dangling === undefined) continue
+      if (awaited.has(dangling.id as string)) continue // lawfully waiting — its pair comes from the callee
       this.pairTrap(dangling, [
         {
           kind: "json",
@@ -123,21 +125,24 @@ export class Machine {
     }
   }
 
-  /** The world's close road (§8): the same pair the machine's own gesture
-   * leaves, composed by the one composer, wearing world provenance. */
+  /** The world's close road (§8): the same atomic pair the machine's own
+   * gesture leaves, composed by the one composer, wearing world provenance. */
   closeHead(head: HeadId): void {
     const state = this.headOf(head)
     if (state === undefined || state.status !== "open") return
-    const [output] = this.commit([closeTrapDraft(head, state.tip, "world")], { head, tip: state.tip })
-    if (output !== undefined) this.pairTrap(output, [{ kind: "json", value: { closed: head as string } }])
+    this.commit(closeDrafts(head, state.tip, "world"), { head, tip: state.tip })
   }
 
   /** The debt (§6): queued inputs, or a trap result the model has not yet
    * answered — a continuation is owed until a halt ends the turn. The one
    * spelling: the loop and every door read busyness through here. */
   owes(state: HeadState): boolean {
+    const tip = this.read(state.tip)
+    // a lawfully waiting trap freezes the edge: the head owes nothing IT
+    // can act on — its debt is the callee's; inputs queue and keep
+    if (tip?.body.kind === "output" && tip.body.completion.stop === "trap") return false
     if (state.inputQueue.length > 0) return true
-    return this.read(state.tip)?.body.kind === "result"
+    return tip?.body.kind === "result"
   }
 
   /** One cycle of one head (§4): compile → complete → append; on a trap the
@@ -172,6 +177,7 @@ export class Machine {
     if (after === undefined) return
     let content: Content
     let appends: readonly Draft[] = []
+    let outcome: Awaited<ReturnType<Handler>> | undefined
     const callable = Object.keys(this.table).filter(
       (name) => after.config.tools === undefined || after.config.tools.includes(name),
     )
@@ -181,7 +187,7 @@ export class Machine {
       content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
     } else {
       try {
-        const outcome = await handler({
+        outcome = await handler({
           read: this.read,
           self: head,
           state: after,
@@ -194,30 +200,33 @@ export class Machine {
         content = [{ kind: "json", value: { fault: "tool_failed", detail: String(error) } }]
       }
     }
-    const landed = this.pairTrap(output, content, appends, { head, tip: output.id })
-    // a foreign close lands as an unanswered trap on the target — the step
-    // pairs it in the same breath (§3 pairing law), through the one composer
-    for (const block of landed) {
-      if (block.head !== head && block.body.kind === "output" && block.body.completion.stop === "trap") {
-        this.pairTrap(block, [{ kind: "json", value: { closed: block.head as string } }])
-      }
+    if (outcome !== undefined && outcome.defer === true) {
+      // the pairing is deferred (§6 monitor-wait): land the callee's
+      // records and freeze — the debt program answers this very call at
+      // the callee's close
+      this.commit(appends, { head, tip: output.id })
+      return
     }
+    this.pairTrap(output, content, appends, { head, tip: output.id })
   }
 
-  /** The loop (§6): policy. Runs activated heads until the machine is quiet.
+  /** The loop (§6): policy. The served set is a DERIVATION — each round
+   * refolds who owes (open ∧ owes) in tape order and steps every member
+   * once; no worklist exists, so power-on resumption and every wake are
+   * facts the round reads, never state anyone maintains. Rounds are fair
+   * by construction: no head starves while another settles a long queue.
    * The step never chooses; the chooser never steps. */
   async settle(): Promise<void> {
     if (this.running) return
     this.running = true
     try {
       for (;;) {
-        const next = [...this.active][0]
-        if (next === undefined) return
-        this.active.delete(next)
-        const state = this.headOf(next)
-        if (state === undefined || state.status !== "open" || !this.owes(state)) continue
-        await this.step(next)
-        this.active.add(next) // more debt may remain; the next look decides quietly
+        const round = this.heads().filter((head) => {
+          const state = this.headOf(head)
+          return state !== undefined && state.status === "open" && this.owes(state)
+        })
+        if (round.length === 0) return
+        for (const head of round) await this.step(head)
       }
     } finally {
       this.running = false

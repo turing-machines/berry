@@ -12,7 +12,8 @@ import type { Context } from "../machine/compile.ts"
 import { encodeDraft, exposedHashes } from "../tape/block.ts"
 import { mintHash } from "../tape/hash.ts"
 import { AdvanceRace, Machine } from "../machine/machine.ts"
-import { foldHead, listHeads, reach, readerOf } from "../machine/fold.ts"
+import { foldHead, listHeads, reach, readerOf, unansweredTrap } from "../machine/fold.ts"
+import { closeDrafts } from "../machine/instructions.ts"
 import { compile } from "../machine/compile.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
@@ -305,6 +306,42 @@ test("a foreign close closes the target and never the asker", async () => {
   assert.equal(worker.status, "closed")
   assert.equal(asker.status, "open") // the same answered pair rides both traces; only the named head closes
   assert.throws(() => port.deliver("worker" as HeadId, "more"), /closed/)
+})
+
+test("close is atomic — a closed head with an unanswered call is unrepresentable, on every road", async () => {
+  const { tape, machine, port } = rig([trap("boot", { name: "kid" }), trap("close", { head: "kid" }), say("done")])
+  port.boot(main, "begin")
+  await machine.settle() // the gesture road closes kid
+  machine.closeHead(main) // the world road closes main
+  const read = readerOf(tape)
+  for (const head of [main, "kid" as HeadId]) {
+    const state = foldHead(tape, read, head)
+    assert.ok(state !== undefined)
+    assert.equal(state.status, "closed")
+    assert.equal(unansweredTrap(read, state), undefined) // the pair landed in the same act as the trap
+    const tip = read(state.tip)
+    assert.ok(tip !== undefined && tip.body.kind === "result") // the trace ends answered
+  }
+})
+
+test("recovery heals a closed trace too — the pairing law is total, status does not exempt it", async () => {
+  const { tape, machine, port } = rig([say("quiet")])
+  port.boot(main, "begin")
+  await machine.settle()
+  // the pre-atomic wound: a close output lands with no pair (a crash between
+  // the two phases of the old two-commit close)
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  const [woundOnly] = closeDrafts(main, state.tip, "world")
+  tape.append(encodeDraft(woundOnly))
+  const healed = new Machine(tape, new ScriptedModel([]))
+  const after = healed.headOf(main)
+  assert.ok(after !== undefined)
+  assert.equal(after.status, "closed")
+  assert.equal(unansweredTrap(healed.read, after), undefined) // power-on paired the dangling call
+  const tip = healed.read(after.tip)
+  assert.ok(tip !== undefined && tip.body.kind === "result")
+  assert.match(canonicalText(tip.body.content as unknown as Json), /machine_restarted/)
 })
 
 test("attenuation crosses boot: the child is bounded by the parent mask; omission is not an escape", async () => {

@@ -1,6 +1,6 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Content, HeadId } from "../tape/block.ts"
-import { reservedHead } from "../tape/block.ts"
+import { pairOf, reservedHead } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "./port.ts"
 
@@ -22,29 +22,30 @@ import type { Port } from "./port.ts"
  * the close and the delivery heals on the next sweep, no bookkeeping.
  */
 
-/** Walk the chain from tip to the boot block. */
-const walkTo = (machine: Machine, tip: Hash, kind: "boot"): Hash | undefined => {
+/** Walk the chain from tip to its boot block. */
+const bootOf = (machine: Machine, tip: Hash): Hash | undefined => {
   let cursor: Hash | undefined = tip
   while (cursor !== undefined) {
     const block = machine.read(cursor)
     if (block === undefined) return undefined
-    if (block.body.kind === kind) return block.id
+    if (block.body.kind === "boot") return block.id
     cursor = block.parents[0]
   }
   return undefined
 }
 
-/** The Wheeler address: the caller whose trace the child's boot extends. */
-const parentOf = (machine: Machine, child: HeadId): HeadId | undefined => {
+/** The Wheeler address: the caller whose trace the child's boot extends —
+ * and the exact base block, for telling a waiting call from a moved-on one. */
+const wheelerOf = (machine: Machine, child: HeadId): Readonly<{ parent: HeadId; base: Hash }> | undefined => {
   const state = machine.headOf(child)
   if (state === undefined) return undefined
-  const bootId = walkTo(machine, state.tip, "boot")
+  const bootId = bootOf(machine, state.tip)
   if (bootId === undefined) return undefined
   const base = machine.read(bootId)?.parents[0]
   if (base === undefined) return undefined
   const parent = machine.read(base)?.head
   if (parent === undefined || parent === child || reservedHead(parent as string)) return undefined
-  return machine.headOf(parent) === undefined ? undefined : parent
+  return machine.headOf(parent) === undefined ? undefined : { parent, base }
 }
 
 /** The final answer: the last output that said anything, else the tip. */
@@ -67,16 +68,40 @@ const finalOf = (machine: Machine, child: HeadId): Hash | undefined => {
 export const deliverTermination = (machine: Machine, port: Port, child: HeadId): boolean => {
   const state = machine.headOf(child)
   if (state === undefined || state.status !== "closed") return false
-  const parent = parentOf(machine, child)
-  if (parent === undefined) return false
-  if (machine.headOf(parent)?.status !== "open") return false
+  const wheeler = wheelerOf(machine, child)
+  if (wheeler === undefined) return false
+  const parentState = machine.headOf(wheeler.parent)
+  if (parentState === undefined || parentState.status !== "open") return false
   const final = finalOf(machine, child)
   if (final === undefined) return false
   const content: Content = [
     { kind: "json", value: { returned: child as string, final: final as string, note: "load the final address to read the answer; its closure follows" } },
     { kind: "block", block: final },
   ]
-  port.deliver(parent, content, "process")
+  // already answered by the debt program? the graph remembers — a pair it
+  // authored wears process provenance; finding one on the caller's chain
+  // ends the replay here (the step's own boot ack, machine-authored, does
+  // not count: that road returns by input, and its replay dedups)
+  let answered: Hash | undefined = parentState.tip
+  while (answered !== undefined && answered !== wheeler.base) {
+    const held = machine.read(answered)
+    if (held === undefined) break
+    if (held.body.kind === "result" && held.body.call === wheeler.base && held.provenance === "process") return false
+    if (held.body.kind === "boot") break
+    answered = held.parents[0]
+  }
+  // a WAITING call is answered with its own pair: the caller's edge still
+  // stands on the very trap that booted this child, so the callee's final
+  // IS that call's result — the caller resumes as from any trap
+  if (parentState.tip === wheeler.base) {
+    const trap = machine.read(wheeler.base)
+    if (trap !== undefined && trap.body.kind === "output" && trap.body.completion.stop === "trap") {
+      port.land([pairOf(wheeler.parent, wheeler.base, content, "process")])
+      return true
+    }
+  }
+  // otherwise the caller moved on: the return arrives as a fresh input
+  port.deliver(wheeler.parent, content, "process")
   return true
 }
 

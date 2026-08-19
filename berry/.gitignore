@@ -10,3 +10,6 @@ clients/desktop/release/
 
 # keys live in the environment, never in the record
 .env
+
+# private research stays local
+research/

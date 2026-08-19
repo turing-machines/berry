@@ -102,3 +102,97 @@ test("a child closing after its parent closed returns quietly — no throw, no f
   assert.equal(deliverTermination(machine, port, worker), false)
   assert.equal([...tape.scan()].length, before)
 })
+
+test("the monitor-wait — the trap waits lawfully, the callee's final IS its result, the caller resumes", async () => {
+  const { tape, machine, port } = rig([
+    trap("boot", { name: "worker", input: "task", wait: true }),
+    closeWithAnswer("42"), // the worker answers in its close and terminates
+    say("resumed with the answer"),
+  ])
+  port.boot(main, "go")
+  await machine.settle()
+  // the caller is frozen on its own trap; the worker already closed
+  const frozen = machine.headOf(main)
+  assert.ok(frozen !== undefined)
+  const trapBlock = machine.read(frozen.tip)
+  assert.ok(trapBlock !== undefined && trapBlock.body.kind === "output" && trapBlock.body.completion.stop === "trap")
+  assert.equal(machine.owes(frozen), false) // the edge is frozen: it owes nothing IT can act on
+  assert.equal(machine.headOf("worker" as HeadId)?.status, "closed")
+
+  sweepDebts(machine, port)
+  await machine.settle()
+  const after = [...tape.scan()].length
+  // the pair: the trap's own result, from the callee, wearing process
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  const kinds: string[] = []
+  let pair
+  let cursor = state.tip
+  for (;;) {
+    const block = machine.read(cursor)
+    if (block === undefined) break
+    kinds.push(block.body.kind)
+    if (block.body.kind === "result") pair = block
+    if (block.body.kind === "boot") break
+    const next = block.parents[0]
+    if (next === undefined) break
+    cursor = next
+  }
+  assert.deepEqual(kinds.reverse(), ["boot", "output", "result", "output"]) // trap → its deferred pair → resumption
+  assert.ok(pair !== undefined && pair.body.kind === "result")
+  assert.equal(pair.body.call, trapBlock.id) // the callee's final answered THE CALL itself
+  assert.equal(pair.provenance, "process")
+  assert.ok(pair.parents[0] === trapBlock.id) // chain discipline holds through the deferred pair
+  // exactly-once: replay collapses
+  sweepDebts(machine, port)
+  sweepDebts(machine, port)
+  assert.equal([...tape.scan()].length, after)
+})
+
+test("inputs during a wait queue and keep — the frozen edge takes them only after the pair", async () => {
+  const { machine, port } = rig([
+    trap("boot", { name: "worker", input: "task", wait: true }),
+    closeWithAnswer("done"),
+    say("resumed, consuming the meanwhile"),
+  ])
+  port.boot(main, "go")
+  await machine.settle()
+  port.deliver(main, "meanwhile")
+  const frozen = machine.headOf(main)
+  assert.ok(frozen !== undefined)
+  assert.equal(frozen.inputQueue.length, 1)
+  assert.equal(machine.owes(frozen), false) // queued, but the edge stays frozen
+  await machine.settle() // a no-op for the frozen head
+  sweepDebts(machine, port)
+  await machine.settle()
+  const state = machine.headOf(main)
+  assert.ok(state !== undefined)
+  assert.equal(state.inputQueue.length, 0) // the resumption drew the meanwhile in
+  const tip = machine.read(state.tip)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
+})
+
+test("recovery tells a waiting call from a crash by the graph alone — no false terminal, the pair still arrives", async () => {
+  const tape = new MemoryTape()
+  {
+    const machine = new Machine(tape, new ScriptedModel([trap("boot", { name: "worker", input: "task", wait: true })]))
+    const port = new Port(machine)
+    port.boot(main, "go")
+    await machine.settle() // main freezes; the worker idles open (empty reel halts it)
+  }
+  const revived = new Machine(tape, new ScriptedModel([closeWithAnswer("late answer"), say("resumed after restart")]))
+  const port = new Port(revived)
+  // recovery did NOT terminalize the waiting trap
+  for (const hash of tape.scan()) {
+    const block = revived.read(hash)
+    assert.ok(!JSON.stringify(block?.body ?? null).includes("machine_restarted"), "a waiting call must survive recovery")
+  }
+  port.deliver("worker" as HeadId, "finish now")
+  await revived.settle() // the worker closes with its answer
+  sweepDebts(revived, port)
+  await revived.settle()
+  const state = revived.headOf(main)
+  assert.ok(state !== undefined)
+  const tip = revived.read(state.tip)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt") // resumed
+})

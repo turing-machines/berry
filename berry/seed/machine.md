@@ -30,7 +30,13 @@ state, not a guess:
   address, or path. It applies nothing.
 - `boot` — power on (spawn) a NEW head with exactly the table you hand
   it; no inheritance. Restart does not exist: send to a head, close it,
-  or boot a new name.
+  or boot a new name. Tools are machine-seated: a child gets them under
+  your mask automatically — grant blocks, never tools. Hand your `system`
+  register (`config: {system: "system"}`) if the child should keep your
+  laws; a bare child runs on its input alone. With `wait: true` your turn
+  suspends until the callee closes — its final answer arrives as this
+  call's own result; without it you continue at once and the answer
+  arrives later as a process input.
 - `send` — one-way delivery into another head's queue. The ack means
   enqueued, never answered; answers, if any, arrive as future inputs.
 - `close` — end a trace forever; it stays readable, takes no input.

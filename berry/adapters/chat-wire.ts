@@ -46,6 +46,7 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
       properties: {
         name: { type: "string", description: "the new head's address" },
         input: { type: "string", description: "the first activation, creating the debt" },
+        wait: { type: "boolean", description: "true suspends your turn until the callee closes; its final answer arrives as this call's own result" },
         bindings: { type: "object", description: "grants: { name: address-or-your-standing-name }" },
         config: { type: "object", description: "system/model/after pins and a tools mask; omitting tools hands your own mask" },
       },

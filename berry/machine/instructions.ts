@@ -1,7 +1,7 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { readHashText } from "../tape/hash.ts"
 import type { BootConfig, Content, Draft, HeadId, Name, Provenance } from "../tape/block.ts"
-import { CONFIG_NAMES, CONFIG_PINS, contentOfBody, draftOf, manifestOf, reservedHead } from "../tape/block.ts"
+import { CONFIG_NAMES, CONFIG_PINS, contentOfBody, draftOf, idOf, manifestOf, pairOf, reservedHead } from "../tape/block.ts"
 import type { BlockReader, HeadState } from "./fold.ts"
 
 /**
@@ -25,6 +25,11 @@ export type HandlerContext = Readonly<{
 export type HandlerOutcome = Readonly<{
   content: Content
   appends?: readonly Draft[]
+  /** The monitor-wait (§6): defer the pairing — the trap stays lawfully
+   * waiting, the head's edge freezes, and the debt program pairs this
+   * very call with the callee's final when it closes. Distinguishable
+   * from a crash by the graph alone: the callee's boot edge names it. */
+  defer?: boolean
 }>
 
 /** A handler may reach the world (§4: the privileged layer executes by
@@ -38,15 +43,20 @@ const failure = (fault: string, detail: { readonly [key: string]: Json }): Handl
   content: [{ kind: "json", value: { fault, ...detail } }],
 })
 
-/** The one composer of a close-trap output (§4, §8): the pair lands on the
- * closing head's own trace whoever asked — the fold reads one shape. */
-export const closeTrapDraft = (head: HeadId, tip: Hash, provenance: Provenance): Draft =>
-  draftOf(
+/** The one composer of a close (§3, §4, §8): the trace-ending trap and its
+ * pair land as one atomic act, whoever asked — a closed head with an
+ * unanswered call is unrepresentable. The output's address is minted from
+ * its content (an address is a function of content), so the pair names its
+ * call with no second phase. */
+export const closeDrafts = (head: HeadId, tip: Hash, provenance: Provenance): readonly [Draft, Draft] => {
+  const output = draftOf(
     head,
     { kind: "output", completion: { stop: "trap", content: [], call: { tool: "close", args: { head: head as string } } } },
     provenance,
     tip,
   )
+  return [output, pairOf(head, idOf(output), [{ kind: "json", value: { closed: head as string } }])]
+}
 
 const argsOf = (args: Json): { readonly [key: string]: Json } =>
   typeof args === "object" && args !== null && !Array.isArray(args) ? (args as { [key: string]: Json }) : {}
@@ -243,6 +253,11 @@ const boot: Handler = ({ read, state, headOf, args }) => {
   if (typeof opening === "string" && opening !== "") {
     drafts.push(draftOf(child, { kind: "input", content: [{ kind: "text", text: opening }] }, "machine"))
   }
+  if (input["wait"] === true) {
+    // the monitor-wait: no ack now — this trap's own result will be the
+    // callee's final, paired by the debt program at its close
+    return { content: [], appends: drafts, defer: true }
+  }
   return { content: [{ kind: "json", value: { booted: name } }], appends: drafts }
 }
 
@@ -292,7 +307,7 @@ const close: Handler = ({ self, headOf, args }) => {
   if (state.status !== "open") return { content: [{ kind: "json", value: { closed: target as string, already: true } }] }
   return {
     content: [{ kind: "json", value: { closed: target as string } }],
-    appends: [closeTrapDraft(target, state.tip, "machine")], // the step pairs it on the target's trace
+    appends: closeDrafts(target, state.tip, "machine"),
   }
 }
 
