@@ -98,8 +98,11 @@ test("a standing process: spawn teaches the id, stdin feeds it, its words arrive
     assert.equal(spawned["process"], call as string)
     assert.equal(spawned["face"], "cat")
     assert.ok(processes.session(call) !== undefined)
-    // the pipe: cat echoes the line back as an input wearing process provenance
-    const wrote = factOf(await stdin(ctx({ process: call as string, input: "ping\n" }, call)))
+    // the pipe: cat echoes the line back as an input wearing process
+    // provenance. The gesture writes a LINE — the missing terminator is
+    // appended (a live model sent initialize three times without one and
+    // a line-delimited server sat silent on a full buffer)
+    const wrote = factOf(await stdin(ctx({ process: call as string, input: "ping" }, call)))
     assert.equal(wrote["written"], 5)
     await arrives(() => spelledInputs(machine, tape).includes("ping"), "the echo input")
     const echo = processInputs(machine, tape)[0]

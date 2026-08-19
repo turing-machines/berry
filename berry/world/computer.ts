@@ -2,6 +2,7 @@ import type { Json } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
+import { descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader } from "../machine/fold.ts"
 import type { Registers } from "../machine/registers.ts"
 import type { Handler, HandlerOutcome } from "../machine/instructions.ts"
@@ -249,9 +250,7 @@ export const exitFact = (
       text = undefined // not UTF-8: bytes go to the plane, never mojibake
     }
     if (text !== undefined && whole.length <= inlineLimit) return text
-    const blob = plane.write(whole)
-    const mediaType = text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8"
-    const descriptor = draftOf({ kind: "bytes", blob, mediaType, size: whole.length }, "machine")
+    const descriptor = descriptorOf(plane, whole, text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8", "machine")
     appends.push(descriptor)
     return { record: idOf(descriptor) as string, size: whole.length, head: clipChars(whole, 400) }
   }

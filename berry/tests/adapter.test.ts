@@ -20,6 +20,7 @@ import { OpenAIModel } from "../adapters/openai.ts"
 import { OpenRouterModel } from "../adapters/openrouter.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
 import { serperSearch } from "../adapters/serper.ts"
+import { webFetch } from "../adapters/web-fetch.ts"
 import { readToolWires } from "../world/tools.ts"
 import { assembleModel } from "../adapters/assemble.ts"
 
@@ -422,4 +423,46 @@ test("an async user tool runs the whole trap cycle — the privileged layer awai
   const kinds = []
   for (const hash of tape.scan()) kinds.push(machine.read(hash)?.body.kind)
   assert.deepEqual(kinds, ["input", "output", "result", "output"]) // trap → awaited service → pair → continuation
+})
+
+test("web-fetch: a textual page within the ceiling is context material; the status is a fact, never a fault", async () => {
+  const fetcher: typeof globalThis.fetch = async () =>
+    new Response("hello page", { status: 404, headers: { "content-type": "text/html; charset=utf-8" } })
+  const handler = webFetch({ bytes: new MemoryBytes(), inlineLimit: 1024, fetcher })
+  const outcome = await handler({ read: () => undefined, registers: { bindings: new Map() }, args: "https://example.test/x", call: "sha256:0" as never })
+  const part = outcome.content[0]
+  assert.ok(part !== undefined && part.kind === "json" && part.value !== null && typeof part.value === "object")
+  const fact = part.value as { [key: string]: unknown }
+  assert.equal(fact["text"], "hello page")
+  assert.equal(fact["status"], 404) // the model judges; the wire only reports
+  assert.equal(fact["fault"], undefined)
+})
+
+test("web-fetch: large or binary bodies ride the plane wearing the server's DECLARED type", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00])
+  const fetcher: typeof globalThis.fetch = async () =>
+    new Response(png, { status: 200, headers: { "content-type": "image/png" } })
+  const plane = new MemoryBytes()
+  const handler = webFetch({ bytes: plane, inlineLimit: 1024, fetcher })
+  const outcome = await handler({ read: () => undefined, registers: { bindings: new Map() }, args: { url: "https://example.test/i.png" }, call: "sha256:0" as never })
+  const descriptor = (outcome.appends ?? [])[0]
+  assert.ok(descriptor !== undefined && descriptor.body.kind === "bytes")
+  assert.equal(descriptor.body.mediaType, "image/png") // declared, never sniffed
+  assert.deepEqual([...plane.read(descriptor.body.blob)], [...png])
+  const fact = (outcome.content[0] as { value: { [key: string]: unknown } }).value
+  assert.equal(typeof fact["record"], "string")
+  assert.equal(fact["text"], undefined)
+})
+
+test("web-fetch: refusals teach — a scheme outside http(s), a torn wire", async () => {
+  const failing: typeof globalThis.fetch = async () => {
+    throw new Error("getaddrinfo ENOTFOUND nowhere.test")
+  }
+  const handler = webFetch({ bytes: new MemoryBytes(), inlineLimit: 1024, fetcher: failing })
+  const ctx = (args: unknown) => ({ read: () => undefined, registers: { bindings: new Map() }, args: args as never, call: "sha256:0" as never })
+  const scheme = await handler(ctx({ url: "ftp://example.test/x" }))
+  assert.match(JSON.stringify(scheme.content), /url_unsupported/)
+  const torn = await handler(ctx("https://nowhere.test/"))
+  assert.match(JSON.stringify(torn.content), /fetch_failed/)
+  assert.match(JSON.stringify(torn.content), /ENOTFOUND/)
 })

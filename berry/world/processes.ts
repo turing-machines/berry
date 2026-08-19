@@ -2,6 +2,7 @@ import type { Hash, Json } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
+import { descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader } from "../machine/fold.ts"
 import type { Registers } from "../machine/registers.ts"
 import type { Handler } from "../machine/instructions.ts"
@@ -207,9 +208,7 @@ export class Processes {
       }
     }
     const payload = frame.part.kind === "text" ? utf8.encode(frame.part.text) : frame.part.bytes
-    const blob = this.plane.write(payload)
-    const mediaType = frame.part.kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream"
-    const descriptor: Draft = draftOf({ kind: "bytes", blob, mediaType, size: payload.length }, "world")
+    const descriptor = descriptorOf(this.plane, payload, frame.part.kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream", "world")
     return {
       content: [
         { kind: "json", value: { process: id as string, stream: frame.stream, size: payload.length } },
@@ -253,11 +252,18 @@ export class Processes {
   /** Bounded like every trap: a full pipe under a program that stopped
    * reading would wedge the step forever on the write callback — the
    * lifetime signal is no way out of a LIVING process, so the gesture
-   * carries its own wall clock. */
+   * carries its own wall clock.
+   *
+   * The gesture writes a LINE: a missing trailing newline is appended,
+   * the mirror of the output side's line framing — a deterministic hint
+   * the machine performs itself, never dictates. A live model sent
+   * `initialize` to a line-delimited JSON-RPC server three times without
+   * the terminator and the server sat silent on a full buffer; silence
+   * never faults, so there was no point of failure to teach at. */
   async write(id: Hash, text: string, end: boolean, budgetMs = 5000): Promise<number> {
     const held = this.live.get(id as string)
     if (held === undefined) throw new Error("no live process wears this id")
-    const bytes = utf8.encode(text)
+    const bytes = utf8.encode(text === "" || text.endsWith("\n") ? text : `${text}\n`)
     let patience: ReturnType<typeof setTimeout> | undefined
     const clock = new Promise<never>((_, refuse) => {
       patience = setTimeout(() => refuse(new Error("the pipe did not accept the bytes — the program is not reading its stdin")), budgetMs)

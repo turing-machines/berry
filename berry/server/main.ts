@@ -14,7 +14,8 @@ import { treeOf } from "../world/tree.ts"
 import { peerIdentity } from "../world/peer.ts"
 import { monitorSend, monitorSwitch } from "../world/monitor.ts"
 import { serperSearch } from "../adapters/serper.ts"
-import { computerRun, sealedEnv } from "../world/computer.ts"
+import { INLINE_LIMIT, computerRun, sealedEnv } from "../world/computer.ts"
+import { webFetch } from "../adapters/web-fetch.ts"
 import { Processes, processSpawn, processStdin, processStop } from "../world/processes.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import type { Handler } from "../machine/instructions.ts"
@@ -77,6 +78,8 @@ const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: stri
     const key = env["SERPER_API_KEY"]
     return key === undefined || key === "" ? undefined : serperSearch({ key })
   },
+  // one GET, the page's own bytes — search finds, fetch reads; no key
+  "web-fetch": () => webFetch({ bytes, inlineLimit: INLINE_LIMIT }),
   // the monitor's services (§13): extracodes — no key, no world; programs
   // over what the machine already hands a handler
   switch: () => monitorSwitch(),

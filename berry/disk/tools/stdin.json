@@ -1,6 +1,6 @@
 {
   "name": "stdin",
-  "description": "Write bytes into a standing process's stdin — the pipe, not the tape. input is written exactly as given (add \\n yourself for line protocols); end: true closes the pipe after writing, declaring the LAST write. The pair states { written }; the process answers, if it answers, as its own inputs on the tape — do not poll for them.",
+  "description": "Write a LINE into a standing process's stdin — the pipe, not the tape. A missing trailing newline is appended (line protocols answer on the terminator; the output side frames by lines too). end: true closes the pipe after writing, declaring the LAST write — most servers exit on EOF, so keep the pipe open while the conversation lives. The pair states { written }; the process answers, if it answers, as its own inputs on the tape — do not poll for them.",
   "parameters": {
     "type": "object",
     "properties": {
