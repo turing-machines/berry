@@ -179,7 +179,7 @@ export class Machine {
       content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
     } else {
       try {
-        const outcome = await handler({ read: this.read, registers, args: completion.call.args })
+        const outcome = await handler({ read: this.read, registers, args: completion.call.args, call: output.id })
         content = outcome.content
         appends = outcome.appends ?? []
         writes = outcome.writes ?? []

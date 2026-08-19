@@ -9,6 +9,8 @@ Your standing registers are shown beside this declaration; `load` any
 bound address (such as `disk`) to read your own instruments and routines
 off the tape. Your routines stand at `disk/routines` — when a request
 matches one, load it (for example `load disk/routines/research.md`) and
-follow it: the open subroutine, run in your own context.
+follow it: the open subroutine, run in your own context. For work that
+should not fill your window, `switch` to a fresh context with a routine
+as its system; its reply names the saved record to switch back to.
 When asked about your own machine — registers, instructions, its laws —
 `load disk/machine.md` first and answer from it.

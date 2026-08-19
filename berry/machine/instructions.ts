@@ -18,6 +18,11 @@ export type HandlerContext = Readonly<{
   read: BlockReader
   registers: Registers
   args: Json
+  /** The trap frame's return address: the trap output's own tape address —
+   * already on the tape before the handler runs, exactly as a classical
+   * SVC handler holds where it was entered. A monitor service saves
+   * "where the caller stopped" from here; most handlers never look. */
+  call: Hash
 }>
 
 /** A register write the step applies: a reserved name configures, any
@@ -36,8 +41,9 @@ export type HandlerOutcome = Readonly<{
 export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
 
 /** The one fault envelope: `fault` names the violated law; the rest teaches
- * the mending act at the point of failure — one flat shape everywhere. */
-const failure = (fault: string, detail: { readonly [key: string]: Json }): HandlerOutcome => ({
+ * the mending act at the point of failure — one flat shape everywhere;
+ * monitor services spell theirs through here too. */
+export const failure = (fault: string, detail: { readonly [key: string]: Json }): HandlerOutcome => ({
   content: [{ kind: "json", value: { fault, ...detail } }],
 })
 
@@ -72,7 +78,7 @@ const standingOf = (registers: Registers, name: string): Hash | undefined =>
     ? registers[name as "system" | "model" | "after"]
     : registers.bindings.get(name)
 
-const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
+export const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
   const pinned = readHashText(value)
   if (pinned !== undefined) return pinned
   const exact = standingOf(registers, value)

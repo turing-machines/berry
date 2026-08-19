@@ -6,7 +6,7 @@
     "start": "tsx server/main.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",
-    "test": "LOG=off tsx --test tests/conformance.test.ts tests/adapter.test.ts tests/server.test.ts tests/infra.test.ts tests/closure.test.ts tests/debt.test.ts",
+    "test": "LOG=off tsx --test tests/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p clients/app --noEmit",
     "check": "npm run typecheck && npm test",
     "desktop": "npm --prefix clients/desktop run win",

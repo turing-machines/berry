@@ -7,6 +7,7 @@ import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
 import { readToolWires } from "../world/tools.ts"
+import { monitorSwitch } from "../world/monitor.ts"
 import { serperSearch } from "../adapters/serper.ts"
 import type { Handler } from "../machine/instructions.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
@@ -47,6 +48,9 @@ const executors: Readonly<{ [name: string]: (env: Readonly<{ [key: string]: stri
     const key = env["SERPER_API_KEY"]
     return key === undefined || key === "" ? undefined : serperSearch({ key })
   },
+  // the monitor's service (§13): an extracode — no key, no world; a program
+  // over what the machine already hands a handler
+  switch: () => monitorSwitch(),
 }
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 const toolWires = []

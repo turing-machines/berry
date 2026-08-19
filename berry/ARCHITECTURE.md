@@ -395,7 +395,23 @@ register images), spawn and send between them, waiting on another's terminal,
 the return of a terminated context's answer (the debt program along the
 Wheeler edge), budgets and policies — including the eviction program (§9):
 the medium's compaction behind the visibility floor, run on the monitor's
-budget, never by the machine's own hand. History's order is the roadmap's order:
+budget, never by the machine's own hand.
+
+**The first service stands: `switch`** — an extracode seated by the
+composition, zero atoms added. A process is a register image, the pair
+(system, after); the image lives as a standing data record (`{ process:
+{ system, after } }` — a convention like the tree manifest), so the
+monitor's state derives from the tape and survives power-off. Switch saves
+the caller's image, writes the target's — a fresh context starts its
+window at the very call ({system}), a saved one restores verbatim ({to}) —
+and binds `returned` to the block the caller stood on: the Wheeler return
+by register. The handler reads "where the caller stopped" from the trap
+frame (`call`: the trap output's own address — the classical SVC return
+address). The mask never crosses a switch (restoring a wider saved mask
+would widen it — attenuation stays monotone), and the bindings deliberately
+stay outside the image: they are the shared return-register plane. A
+process whose mask lacks `switch` cannot switch — sandboxing falls out of
+attenuation for free. History's order is the roadmap's order:
 the bare machine is 1936–1951; the resident monitor (1955) and time-sharing
 (1961–64) arrive as one organ over it — reading the same tape, switching the
 same one register file, adding zero record kinds to the medium.
