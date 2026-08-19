@@ -73,3 +73,10 @@ export const canonicalText = (value: Json): string => canonical(value)
 export const canonicalBytes = (value: Json): Uint8Array => utf8.encode(canonical(value))
 
 export const textOfBytes = (bytes: Uint8Array): string => utf8back.decode(bytes)
+
+/** The clip over bytes cuts by CHARACTERS, never bytes: `stream: true`
+ * holds back a multibyte character the byte clip tore — a live fault clip
+ * once ended in a replacement character and taught mojibake instead of
+ * the content's own lead. */
+export const clipChars = (bytes: Uint8Array, limit: number): string =>
+  new TextDecoder("utf-8").decode(bytes.slice(0, limit), { stream: true })

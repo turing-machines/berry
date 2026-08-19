@@ -153,7 +153,17 @@ void machine.settle().catch((error: unknown) => log.fault("settle_failed", { hin
 const identity = peerIdentity(dir)
 console.log(`peer identity ${identity.spki}`)
 
-const server = serve({ machine, port: berryPort, tape, bytes, model: modelName, origins, peers, blobCap: Number(process.env["BERRY_BLOB_MAX"] ?? 1_073_741_824) })
+const server = serve({
+  machine,
+  port: berryPort,
+  tape,
+  bytes,
+  model: modelName,
+  origins,
+  peers,
+  // the cap's default lives with the door; only an operator's word overrides
+  ...(process.env["BERRY_BLOB_MAX"] === undefined ? {} : { blobCap: Number(process.env["BERRY_BLOB_MAX"]) }),
+})
 server.listen(port, bind, () => {
   console.log(`berry door: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
 })

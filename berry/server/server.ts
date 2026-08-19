@@ -327,7 +327,7 @@ export const serve = (deps: ServerDeps): Server => {
       try {
         blob = await bytes.pour(counted())
       } catch (error) {
-        if (String(error).includes("blob_over_cap")) {
+        if (error instanceof Error && error.message === "blob_over_cap") {
           fault(res, 413, "blob_over_cap", `the payload exceeds the plane's cap of ${cap} bytes`)
           return
         }

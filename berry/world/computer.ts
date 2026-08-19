@@ -1,4 +1,5 @@
 import type { Json } from "../tape/hash.ts"
+import { clipChars } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -78,13 +79,6 @@ const utf8 = new TextEncoder()
  * run and the session manager both read it, so the two roads cannot
  * disagree on where the plane begins. */
 export const INLINE_LIMIT = 64 * 1024
-
-/** The fault clip cuts by CHARACTERS, never bytes: `stream: true` holds
- * back a multibyte character the byte clip tore — a live fault clip ended
- * in a replacement character and taught mojibake instead of the program's
- * own lead. */
-export const clipChars = (bytes: Uint8Array, limit: number): string =>
-  new TextDecoder("utf-8").decode(bytes.slice(0, limit), { stream: true })
 
 /** The projection: `#!` and ELF exec directly; declared types exec through
  * the one table; anything else is not a program — undefined, and the

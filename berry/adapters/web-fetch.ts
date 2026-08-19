@@ -1,4 +1,5 @@
 import type { Json } from "../tape/hash.ts"
+import { clipChars } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
@@ -77,11 +78,8 @@ export const webFetch = (
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
     const descriptor = descriptorOf(seat.bytes, payload, mediaType, "machine")
-    // the head clip cuts by characters, never bytes — a torn multibyte
-    // character would teach mojibake instead of the page's own lead
-    const head = new TextDecoder("utf-8").decode(payload.slice(0, 400), { stream: true })
     return {
-      content: [{ kind: "json", value: { ...fact, record: idOf(descriptor) as string, head } }],
+      content: [{ kind: "json", value: { ...fact, record: idOf(descriptor) as string, head: clipChars(payload, 400) } }],
       appends: [descriptor],
     }
   }
