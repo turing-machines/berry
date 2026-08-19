@@ -125,7 +125,7 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
  * The exposure law (§3): every typed address a body names is a direct
  * parent, so the graph carries data flow and a closure is a subgraph.
  */
-export const exposedHashes = (body: Body): readonly Hash[] => {
+const exposedHashes = (body: Body): readonly Hash[] => {
   const out: Hash[] = []
   const push = (text: string | undefined): void => {
     if (isCanonicalAddress(text) && !out.includes(text)) out.push(text)
@@ -200,8 +200,8 @@ export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly H
 /** The §3 pair of a call, spelled once: a result draft whose first parent
  * IS the call (the exposure law lays it), whoever pairs — the step or a
  * close. */
-export const pairOf = (call: Hash, content: Content, provenance: Provenance = "machine"): Draft =>
-  draftOf({ kind: "result", call, content }, provenance)
+export const pairOf = (call: Hash, content: Content): Draft =>
+  draftOf({ kind: "result", call, content }, "machine")
 
 /** An address is a function of content alone (§2.1): a draft's identity
  * mints before it lands — closures and atomic pairs spell themselves

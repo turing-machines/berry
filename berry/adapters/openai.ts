@@ -2,7 +2,7 @@ import OpenAI from "openai"
 import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
 import type { Context } from "../machine/compile.ts"
-import type { Model, Sampling } from "../model/model.ts"
+import type { Model } from "../model/model.ts"
 import { logOf } from "../infra/log.ts"
 import type { ToolWire } from "./chat-wire.ts"
 import { readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
@@ -41,8 +41,8 @@ export class OpenAIModel implements Model {
     })
   }
 
-  async complete(context: Context, sampling: Sampling): Promise<Completion> {
-    const temperature = sampling.temperature ?? this.seat.temperature
+  async complete(context: Context): Promise<Completion> {
+    const temperature = this.seat.temperature
     const tools = wireTools(context.tools, this.seat.tools ?? [])
     const started = Date.now()
     try {

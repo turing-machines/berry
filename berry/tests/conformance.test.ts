@@ -408,5 +408,4 @@ test("the reach carries a closure whole and the advance gate races cleanly", asy
     AdvanceRace,
   )
   void tape
-  void idOf
 })

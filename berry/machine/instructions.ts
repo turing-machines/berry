@@ -2,7 +2,8 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { readHashText } from "../tape/hash.ts"
 import type { Content, Draft, Name, Provenance } from "../tape/block.ts"
 import { contentOfBody, draftOf, idOf, manifestOf, pairOf } from "../tape/block.ts"
-import type { BlockReader, State } from "./fold.ts"
+import type { BlockReader } from "./fold.ts"
+import type { Registers } from "./registers.ts"
 import { CONFIG_PINS } from "./registers.ts"
 
 /**
@@ -15,7 +16,7 @@ import { CONFIG_PINS } from "./registers.ts"
 
 export type HandlerContext = Readonly<{
   read: BlockReader
-  state: State
+  registers: Registers
   args: Json
 }>
 
@@ -66,21 +67,21 @@ const argsOf = (args: Json): { readonly [key: string]: Json } =>
 /** One standing namespace, read side: the pins answer resolution beside
  * the bindings — memory-mapped, PDP-11 style, no special gesture. `tools`
  * is the PSW mask, not an address — it never resolves. */
-const standingOf = (state: State, name: string): Hash | undefined =>
+const standingOf = (registers: Registers, name: string): Hash | undefined =>
   (CONFIG_PINS as readonly string[]).includes(name)
-    ? state.registers[name as "system" | "model" | "after"]
-    : state.registers.bindings.get(name)
+    ? registers[name as "system" | "model" | "after"]
+    : registers.bindings.get(name)
 
-const resolve = (read: BlockReader, state: State, value: string): Hash | undefined => {
+const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
   const pinned = readHashText(value)
   if (pinned !== undefined) return pinned
-  const exact = standingOf(state, value)
+  const exact = standingOf(registers, value)
   if (exact !== undefined) return exact
   if (!value.includes("/")) return undefined
   const [root, ...restRaw] = value.split("/")
   const rest = restRaw.filter((held) => held !== "")
   if (root === undefined || rest.length === 0) return undefined
-  let cursor = standingOf(state, root)
+  let cursor = standingOf(registers, root)
   for (const segment of rest) {
     if (cursor === undefined) return undefined
     const block = read(cursor)
@@ -118,7 +119,7 @@ const narrowMask = (value: Json, standing: readonly Name[] | undefined): Readonl
 /** bind: write a register — a name to a block address; null unbinds. The
  * step applies the write; the recorded result states it. Narrowing `tools`
  * may never remove `bind` itself: self-lockout is unrepresentable (§7). */
-const bind: Handler = ({ read, state, args }) => {
+const bind: Handler = ({ read, registers, args }) => {
   const input = argsOf(args)
   const name = input["name"]
   if (typeof name !== "string" || name === "") {
@@ -126,13 +127,13 @@ const bind: Handler = ({ read, state, args }) => {
   }
   const value = input["value"]
   if (value === null) {
-    if (name === "tools" && state.registers.tools !== undefined) {
+    if (name === "tools" && registers.tools !== undefined) {
       return failure("attenuation_monotone", { expected: "a standing tools mask narrows; it is never cleared" })
     }
     return { content: [{ kind: "json", value: { name, block: null } }], writes: [{ name, block: null }] }
   }
   if (name === "tools") {
-    const narrowed = narrowMask(value ?? null, state.registers.tools)
+    const narrowed = narrowMask(value ?? null, registers.tools)
     if (narrowed.refused !== undefined) return narrowed.refused
     return {
       content: [{ kind: "json", value: { name, block: null, tools: narrowed.mask as string[] } }],
@@ -142,7 +143,7 @@ const bind: Handler = ({ read, state, args }) => {
   if (typeof value !== "string") {
     return failure("bind_value_invalid", { expected: "value: a sha256:… address, or null to unbind", observed: typeof value })
   }
-  const bound = resolve(read, state, value)
+  const bound = resolve(read, registers, value)
   if (bound === undefined) {
     return failure("name_unknown", {
       observed: value.slice(0, 80),
@@ -161,7 +162,7 @@ const bind: Handler = ({ read, state, args }) => {
 }
 
 /** load: read a name's block into context. Applies nothing, restores nothing. */
-const load: Handler = ({ read, state, args }) => {
+const load: Handler = ({ read, registers, args }) => {
   const input = argsOf(args)
   const name = input["name"]
   if (typeof name !== "string") return failure("load_name_invalid", { expected: "name: a standing name or a sha256:… address" })
@@ -170,7 +171,7 @@ const load: Handler = ({ read, state, args }) => {
       hint: "tools is the PSW mask — a list of instruction names, standing in your registers region; it has no address to load",
     })
   }
-  const target = resolve(read, state, name)
+  const target = resolve(read, registers, name)
   if (target === undefined) {
     if ((CONFIG_PINS as readonly string[]).includes(name)) {
       return failure("register_unset", { register: name, hint: `this control register holds no pin; bind ${name} sets it` })

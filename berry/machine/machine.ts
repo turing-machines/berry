@@ -8,7 +8,7 @@ import { compile } from "./compile.ts"
 import type { Handler, RegisterWrite } from "./instructions.ts"
 import { closeDrafts, TRAP_TABLE } from "./instructions.ts"
 import type { Registers } from "./registers.ts"
-import { freshRegisters, writeRegister } from "./registers.ts"
+import { writeRegister } from "./registers.ts"
 import type { Model } from "../model/model.ts"
 
 /**
@@ -44,7 +44,7 @@ export class Machine {
     this.model = model
     this.table = table
     this.read = readerOf(tape)
-    this.registers = freshRegisters()
+    this.registers = { bindings: new Map() }
     this.recover()
   }
 
@@ -138,12 +138,12 @@ export class Machine {
 
   /** One cycle (§4): compile → complete → append; on a trap the handler
    * runs read-only and the step appends its result and drafts and applies
-   * its register writes — the step is the one writer of both planes. */
-  private async step(): Promise<void> {
-    const state = this.state()
-    if (!this.owes(state)) return
+   * its register writes — the step is the one writer of both planes. The
+   * loop hands the state it derived: the step never chooses, and never
+   * re-checks the debt its one caller just read. */
+  private async step(state: State): Promise<void> {
     const context = compile(this.read, state)
-    const completion = await this.model.complete(context, {})
+    const completion = await this.model.complete(context)
     // §4: watchdog and policy are faults, not halts — a faulted turn does
     // NOT consume the queue; the debt stays owed and readable
     const settled = completion.stop === "halt" || completion.stop === "trap"
@@ -165,20 +165,20 @@ export class Machine {
     }
 
     const handler = this.table[completion.call.tool]
-    const after = this.state()
+    const registers = this.registers
     let content: Content
     let appends: readonly Draft[] = []
     let writes: readonly RegisterWrite[] = []
     const callable = Object.keys(this.table).filter(
-      (name) => after.registers.tools === undefined || after.registers.tools.includes(name),
+      (name) => registers.tools === undefined || registers.tools.includes(name),
     )
     if (handler === undefined) {
       content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool, callable } }]
-    } else if (after.registers.tools !== undefined && !after.registers.tools.includes(completion.call.tool)) {
+    } else if (registers.tools !== undefined && !registers.tools.includes(completion.call.tool)) {
       content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
     } else {
       try {
-        const outcome = await handler({ read: this.read, state: after, args: completion.call.args })
+        const outcome = await handler({ read: this.read, registers, args: completion.call.args })
         content = outcome.content
         appends = outcome.appends ?? []
         writes = outcome.writes ?? []
@@ -199,8 +199,9 @@ export class Machine {
     this.running = true
     try {
       for (;;) {
-        if (!this.owes(this.state())) return
-        await this.step()
+        const state = this.state()
+        if (!this.owes(state)) return
+        await this.step(state)
       }
     } finally {
       this.running = false

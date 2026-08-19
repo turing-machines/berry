@@ -1,5 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
-import type { Block, Content, Draft, Provenance } from "../tape/block.ts"
+import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Machine } from "../machine/machine.ts"
 
@@ -35,20 +35,19 @@ export class Port {
     return this.machine.commit(drafts)
   }
 
-  /** Deliver an input — the write is the activation (§6). Provenance
-   * records what the admitting port knew: the world by default, "process"
-   * when a program over the tape speaks. A record is an EVENT (§2.1): the
-   * input leads with the edge of the moment it arrived at — the last
-   * queued input, else the chain's tip — so the same words at two moments
-   * are two events, never one collapsed block. */
-  deliver(content: Content | string, provenance: Provenance = "world"): void {
+  /** Deliver an input — the write is the activation (§6); authorship rides
+   * in provenance, and this port admits the world. A record is an EVENT
+   * (§2.1): the input leads with the edge of the moment it arrived at —
+   * the last queued input, else the chain's tip — so the same words at
+   * two moments are two events, never one collapsed block. */
+  deliver(content: Content | string): void {
     const parts: Content = typeof content === "string" ? [{ kind: "text", text: content }] : content
     const chain = this.machine.state().chain
     if (chain.status !== "open") {
       throw new Error("port: the machine is closed — the trace stays readable but takes no input")
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
-    this.machine.commit([draftOf({ kind: "input", content: parts }, provenance, ...(moment === undefined ? [] : [moment]))])
+    this.machine.commit([draftOf({ kind: "input", content: parts }, "world", ...(moment === undefined ? [] : [moment]))])
   }
 
   /** Close from the world: the same trap/result pair the machine's own

@@ -4,7 +4,7 @@ import type { Palette } from "./theme.ts"
 
 /** The composer: a growing input and one send act. Enter sends on web;
  * the button sends everywhere. Disabled speech goes nowhere — a closed
- * head's composer says so instead of pretending. */
+ * machine's composer says so instead of pretending. */
 export const Composer = ({
   palette,
   closed,
@@ -39,7 +39,7 @@ export const Composer = ({
         multiline
         value={draft}
         onChangeText={setDraft}
-        placeholder="write to this head"
+        placeholder="write to the machine"
         placeholderTextColor={palette.dim}
         onContentSizeChange={(event) => setHeight(Math.min(148, Math.max(44, event.nativeEvent.contentSize.height + 20)))}
         onKeyPress={(event) => {

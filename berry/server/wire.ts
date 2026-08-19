@@ -58,7 +58,7 @@ export type TracePage = Readonly<{
   /** The debt (§6): the machine owes a cycle — queued inputs or an
    * unanswered continuation. "Busy" seen from the tape, not a register. */
   debt: boolean
-  state?: StateView
+  state: StateView
 }>
 
 /** A record before the tape mints its identity — the landing form. */

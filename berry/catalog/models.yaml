@@ -16,30 +16,24 @@ models:
   gpt-5:
     provider: openai
     wire: gpt-5
-    window: 400000
     max_output: 32768
   gpt-5-mini:
     provider: openai
     wire: gpt-5-mini
-    window: 400000
     max_output: 32768
   gpt-4o-mini:
     provider: openrouter
     wire: openai/gpt-4o-mini
-    window: 128000
     max_output: 16384
   claude-sonnet:
     provider: openrouter
     wire: anthropic/claude-sonnet-4
-    window: 200000
     max_output: 32768
   qwen3-coder:
     provider: openrouter
     wire: qwen/qwen3-coder
-    window: 262144
     max_output: 32768
   deepseek-chat:
     provider: openrouter
     wire: deepseek/deepseek-chat
-    window: 128000
     max_output: 8192

@@ -13,7 +13,6 @@ import type { Name } from "../tape/block.ts"
  * block address; `tools` takes a mask of instruction names. One spelling —
  * the instructions and every projection read this set. */
 export const CONFIG_PINS = ["system", "model", "after"] as const
-export const CONFIG_NAMES: readonly Name[] = [...CONFIG_PINS, "tools"]
 
 export type Registers = {
   system?: Hash
@@ -22,8 +21,6 @@ export type Registers = {
   tools?: readonly Name[]
   bindings: Map<Name, Hash>
 }
-
-export const freshRegisters = (): Registers => ({ bindings: new Map() })
 
 /** The one register write (§7): whether it arrives at power-on or from a
  * recorded bind, a reserved name configures and any other name binds —

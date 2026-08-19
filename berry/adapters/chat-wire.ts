@@ -6,7 +6,7 @@ import type { Context } from "../machine/compile.ts"
  * The chat dialect (§4), transport-free: the one translation between the
  * canonical vocabulary and the chat-completions wire — vendor spellings die
  * here and the machine never sees them. The trap table projects as wire
- * tools, narrowed by the head's mask (§5). Calls pair with results by the
+ * tools, narrowed by the mask (§5). Calls pair with results by the
  * machine's own topology: the wire call id IS the trap output's tape
  * address. Vendor adapters (openai, openrouter) carry this dialect over
  * their own official libraries.
@@ -115,7 +115,7 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
 
 export type ToolWire = Readonly<{ name: string; description: string; parameters: unknown }>
 
-/** The trap table's wire projection, narrowed by the head's mask — the
+/** The trap table's wire projection, narrowed by the mask — the
  * machine instructions and the seated user tools ride the same law. */
 export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = []): readonly Json[] =>
   [

@@ -23,7 +23,6 @@ export type ModelEntry = Readonly<{
   name: string
   provider: Provider
   wire: string
-  window?: number
   maxOutput?: number
   temperature?: number
 }>
@@ -91,14 +90,12 @@ export const parseCatalog = (text: string): Catalog => {
     }
     const wire = held["wire"]
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
-    const window = numberOr(`models.${name}.window`, held["window"])
     const maxOutput = numberOr(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
     models.set(name, {
       name,
       provider: provider as Provider,
       wire: wire as string,
-      ...(window === undefined ? {} : { window }),
       ...(maxOutput === undefined ? {} : { maxOutput }),
       ...(temperature === undefined ? {} : { temperature }),
     })

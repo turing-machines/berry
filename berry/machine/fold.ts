@@ -29,7 +29,7 @@ export type BlockReader = (hash: Hash) => Block | undefined
 
 /** The fold reads and scans; the writing port is out of its type reach —
  * §10.1 confinement of the one := extends to every derivation. */
-export type Scannable = Pick<Tape, "scan">
+type Scannable = Pick<Tape, "scan">
 
 export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
   return (hash) => {
@@ -44,7 +44,7 @@ export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
 }
 
 /** The trap a result answers: read through its own output block. */
-export const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; args: unknown }> | undefined => {
+const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; args: unknown }> | undefined => {
   const output = read(resultCall)
   if (output === undefined || output.body.kind !== "output") return undefined
   return output.body.completion.call

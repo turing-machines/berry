@@ -53,7 +53,7 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   },
 }
 
-const SKIP_DIRS = new Set(["node_modules", "clients", "scripts", "tests", ".berry", "catalog", "seed"])
+const SKIP_DIRS = new Set(["node_modules", "clients", "scripts", "tests", ".berry", "catalog", "disk"])
 
 const walk = (dir: string, out: string[]): void => {
   for (const name of readdirSync(dir)) {

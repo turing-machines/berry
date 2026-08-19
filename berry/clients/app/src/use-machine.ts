@@ -18,7 +18,6 @@ export type MachineHandle = Readonly<{
   clearTeaching: () => void
   send: (text: string) => Promise<boolean>
   close: () => Promise<void>
-  refresh: () => void
 }>
 
 export const useMachine = (serverUrl: string): MachineHandle => {
@@ -81,6 +80,5 @@ export const useMachine = (serverUrl: string): MachineHandle => {
         teach(error)
       }
     },
-    refresh,
   }
 }

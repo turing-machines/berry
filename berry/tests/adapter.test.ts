@@ -60,7 +60,7 @@ test("a provider's quirk dies in its own adapter — openrouter strips leaked re
       { status: 200, headers: { "content-type": "application/json" } },
     )
   const model = new OpenRouterModel({ key: "k", wire: "minimax/minimax-m3", fetch: fetcher })
-  const ask = () => model.complete({ system: [], messages: [] }, {})
+  const ask = () => model.complete({ system: [], messages: [] })
   assert.deepEqual((await ask()).content, [{ kind: "text", text: "Done — the register moved." }])
   assert.deepEqual((await ask()).content, [{ kind: "text", text: "The answer is 42." }])
   assert.deepEqual((await ask()).content, [{ kind: "text", text: "Done." }])
@@ -149,11 +149,11 @@ test("the openai seat rides the official library — request carries model, tool
       headers: { "content-type": "application/json" },
     })
   }
-  const model = new OpenAIModel({ key: "k", wire: "gpt-x", baseUrl: "https://example.test/v1", maxOutput: 512, fetch: fetcher })
-  const completion = await model.complete(
-    { system: [], messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[] },
-    { temperature: 0 },
-  )
+  const model = new OpenAIModel({ key: "k", wire: "gpt-x", baseUrl: "https://example.test/v1", maxOutput: 512, temperature: 0, fetch: fetcher })
+  const completion = await model.complete({
+    system: [],
+    messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[],
+  })
   assert.deepEqual(completion, { stop: "halt", content: [{ kind: "text", text: "wired" }] })
   assert.ok(seen !== undefined)
   assert.match(seen.url, /\/chat\/completions/)
@@ -187,10 +187,10 @@ test("the openrouter seat rides the official library — camel re-spelling stays
     )
   }
   const model = new OpenRouterModel({ key: "k", wire: "vendor/model", maxOutput: 256, fetch: fetcher })
-  const completion = await model.complete(
-    { system: [], messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[] },
-    {},
-  )
+  const completion = await model.complete({
+    system: [],
+    messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }] as unknown as Json[],
+  })
   assert.equal(completion.stop, "trap") // the parsed camel result came back through the one reader
   assert.deepEqual(completion.call, { tool: "load", args: { name: "notes" } })
   assert.ok(seen !== undefined)
@@ -204,7 +204,7 @@ test("a wire refusal throws with the violated seam named — never an empty succ
   const fetcher: typeof globalThis.fetch = async () =>
     new Response('{"error":{"message":"bad key"}}', { status: 401, headers: { "content-type": "application/json" } })
   const model = new OpenAIModel({ key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
-  await assert.rejects(model.complete({ system: [], messages: [] }, {}), /openai m: .*401|key/i)
+  await assert.rejects(model.complete({ system: [], messages: [] }), /openai m: .*401|key/i)
 })
 
 test("the catalog reads whole — every entry resolves its provider; teachings name the mending act", () => {
@@ -265,7 +265,7 @@ test("the serper seat searches through the privileged layer — charitable args,
     )
   }
   const service = serperSearch({ key: "k", fetcher })
-  const ctx = { read: () => undefined, state: undefined, args: "berry machine" }
+  const ctx = { read: () => undefined, registers: undefined, args: "berry machine" }
   const outcome = await service(ctx as never)
   assert.ok(seen !== undefined && seen.key === "k" && seen.body["q"] === "berry machine") // a bare string IS the query
   const part = outcome.content[0]
