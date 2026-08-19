@@ -1,6 +1,5 @@
 import { join } from "node:path"
 import { MemoryTape } from "./adapters/memory-storage.ts"
-import type { HeadId } from "./tape/block.ts"
 import { Machine } from "./machine/machine.ts"
 import { Port } from "./world/port.ts"
 import { readCatalog } from "./model/catalog.ts"
@@ -10,7 +9,7 @@ import { loadDotEnv } from "./world/env.ts"
 import type { Json } from "./tape/hash.ts"
 
 /**
- * Live smoke: one real model, one head, one settled trace.
+ * Live smoke: one real model, one settled trace.
  *
  *   npx tsx berry/live.ts <catalog-model> "<prompt>"
  *
@@ -32,9 +31,8 @@ const model = assembleModel(catalog, modelName)
 const tape = new MemoryTape()
 const machine = new Machine(tape, model)
 const port = new Port(machine)
-const main = "main" as HeadId
 
-port.boot(main, prompt)
+port.deliver(prompt)
 await machine.settle()
 
 for (const hash of tape.scan()) {
@@ -49,7 +47,7 @@ for (const hash of tape.scan()) {
         : body.kind === "result"
           ? `result: ${textOfParts(body.content as unknown as Json)}`
           : body.kind
-  console.log(`[${block.head}] ${block.provenance} ${line}`)
+  console.log(`${block.provenance} ${line}`)
 }
-const state = machine.headOf(main)
-console.log(`-- ${state?.status}, queue ${state?.inputQueue.length ?? 0}, blocks ${[...tape.scan()].length}`)
+const state = machine.state()
+console.log(`-- ${state.chain.status}, queue ${state.chain.inputQueue.length}, blocks ${[...tape.scan()].length}`)

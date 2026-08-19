@@ -7,13 +7,13 @@ import { treeDrafts, readTree } from "./world/tree.ts"
 /**
  * The closure road, from the shell:
  *
- *   npx tsx closure.ts land <dir> [--server url] [--send head]
+ *   npx tsx closure.ts land <dir> [--server url] [--send]
  *   npx tsx closure.ts read <root> <outDir> [--server url]
  *
  * `land` composes a directory into a closure (leaves before roots, every
  * cross-reference pre-minted — an address is a function of content) and
  * lands it through the door; the root address is the result. `--send`
- * delivers the root to a head as an input — landing itself is quiet.
+ * delivers the root to the machine as an input — landing itself is quiet.
  * `read` pulls the reach of a root and lays the tree back onto disk.
  */
 
@@ -32,19 +32,18 @@ const die = (teaching: string): never => {
 
 if (verb === "land") {
   const dir = args[1]
-  if (dir === undefined || dir.startsWith("--")) die('usage: closure.ts land <dir> [--server url] [--send head]')
+  if (dir === undefined || dir.startsWith("--")) die("usage: closure.ts land <dir> [--server url] [--send]")
   const { root, drafts } = treeDrafts(dir as string)
   const landed = await fetch(`${server}/closure`, { method: "POST", body: JSON.stringify({ records: drafts }) })
   if (!landed.ok) die(`land refused: ${await landed.text()}`)
   console.log(`landed ${drafts.length} records; root ${root}`)
-  const to = flag("--send")
-  if (to !== undefined) {
+  if (args.includes("--send")) {
     const sent = await fetch(`${server}/send`, {
       method: "POST",
-      body: JSON.stringify({ head: to, text: `a tree landed at ${root} — load it to see the manifest` }),
+      body: JSON.stringify({ text: `a tree landed at ${root} — load it to see the manifest` }),
     })
     if (!sent.ok) die(`send refused: ${await sent.text()}`)
-    console.log(`sent the root to ${to}`)
+    console.log("sent the root to the machine")
   }
 } else if (verb === "read") {
   const root = args[1]

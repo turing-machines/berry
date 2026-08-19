@@ -26,59 +26,43 @@ export type WireCompletion = Readonly<{
 
 export type WireBody =
   | Readonly<{ kind: "input"; content: WireContent }>
+  | Readonly<{ kind: "data"; content: WireContent }>
   | Readonly<{ kind: "output"; completion: WireCompletion }>
   | Readonly<{ kind: "result"; call: string; content: WireContent }>
-  | Readonly<{
-      kind: "boot"
-      bindings: Readonly<{ [name: string]: string }>
-      config: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
-    }>
   | Readonly<{ kind: "bytes"; blob: string; mediaType: string; size: number }>
 
 export type WireBlock = Readonly<{
   id: string
-  head: string
   parents: readonly string[]
   body: WireBody
   provenance: "model" | "machine" | "world" | "process"
 }>
 
-export type HeadSummary = Readonly<{
-  name: string
-  tip: string
-  status: "open" | "closed"
-  queued: number
-  /** The debt (§6): the head owes a cycle — queued inputs or an unanswered
-   * continuation. This is "busy" seen from the tape, not from a register. */
-  debt: boolean
-}>
-
-export type HeadsPage = Readonly<{
-  model: string
-  heads: readonly HeadSummary[]
-}>
-
-/** The head's machine state, folded from its trace (§5): what the
- * machine knows — bindings and config, projected as plain strings. */
-export type HeadStateView = Readonly<{
+/** The machine's register file (§5): the processor's own state — pins,
+ * mask and bindings, projected as plain strings. */
+export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
   config: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
 }>
 
 export type TracePage = Readonly<{
-  head: string
+  model: string
   status: "open" | "closed"
-  tip: string
-  /** Every block of the head, in tape order. */
+  /** The chain's edge; absent until the first output starts the chain. */
+  tip?: string
+  /** Every trace-bearing block, in tape order (standing data stays off
+   * the page — load it by address through the closure door). */
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
   queue: readonly string[]
-  state: HeadStateView
+  /** The debt (§6): the machine owes a cycle — queued inputs or an
+   * unanswered continuation. "Busy" seen from the tape, not a register. */
+  debt: boolean
+  state?: StateView
 }>
 
 /** A record before the tape mints its identity — the landing form. */
 export type WireDraft = Readonly<{
-  head: string
   parents: readonly string[]
   body: WireBody
   provenance: "model" | "machine" | "world" | "process"
@@ -89,10 +73,10 @@ export type ClosurePage = Readonly<{ root: string; records: readonly WireBlock[]
 
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
-/** Notices carry no payload data — a tape notice says "this head's tape
- * moved, re-read your doors"; the beat proves the wire lives. */
+/** Notices carry no payload data — a tape notice says "the tape moved,
+ * re-read your doors"; the beat proves the wire lives. */
 export type Notice =
-  | Readonly<{ kind: "tape"; head: string; tip: string }>
+  | Readonly<{ kind: "tape"; tip: string }>
   | Readonly<{ kind: "fault"; code: string; hint?: string }>
   | Readonly<{ kind: "beat" }>
 

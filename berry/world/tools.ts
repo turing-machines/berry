@@ -3,9 +3,9 @@ import { join } from "node:path"
 import type { ToolWire } from "../adapters/chat-wire.ts"
 
 /**
- * User tool definitions live on the seed disk (§11: the machine's
+ * User tool definitions live on the disk (§11: the machine's
  * namespace is reserved; everything else is tools/*): one json file per
- * tool under seed/tools/, landing with the seed closure so the model can
+ * tool under disk/tools/, landing with the boot closure so the model can
  * read its own instruments off the tape. The definition is data; the
  * capability is a handler the composition seats by name.
  */

@@ -3,28 +3,24 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { canonicalBytes, canonicalText, textOfBytes } from "../tape/hash.ts"
+import { canonicalText } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { FileTape } from "../adapters/file-storage.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
-import type { Completion, Draft, HeadId } from "../tape/block.ts"
-import type { Context } from "../machine/compile.ts"
-import { encodeDraft, exposedHashes } from "../tape/block.ts"
-import { mintHash } from "../tape/hash.ts"
+import type { Draft } from "../tape/block.ts"
+import { draftOf, encodeDraft, idOf } from "../tape/block.ts"
 import { AdvanceRace, Machine } from "../machine/machine.ts"
-import { foldHead, listHeads, reach, readerOf, unansweredTrap } from "../machine/fold.ts"
-import { closeDrafts } from "../machine/instructions.ts"
+import { foldChain, readerOf, reach, unansweredTrap } from "../machine/fold.ts"
 import { compile } from "../machine/compile.ts"
+import { TRAP_TABLE } from "../machine/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { seedFrom } from "../world/seed.ts"
+import { bootFromDisk } from "../world/disk.ts"
 
 /**
- * Conformance (ARCHITECTURE.md §12): the eight witnesses. Each is a
- * one-line check; together they are the machine.
+ * Conformance (ARCHITECTURE.md §12): the witnesses. One machine, one
+ * register file, one chain — every law pinned by a check.
  */
-
-const main = "main" as HeadId
 
 const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
@@ -32,6 +28,21 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const machine = new Machine(tape, model)
   const port = new Port(machine)
   return { tape, model, machine, port }
+}
+
+const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
+  const out: string[] = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    if (block?.body.kind === "result") out.push(JSON.stringify(block.body.content))
+  }
+  return out
+}
+
+const kindsOf = (machine: Machine, tape: MemoryTape): (string | undefined)[] => {
+  const out: (string | undefined)[] = []
+  for (const hash of tape.scan()) out.push(machine.read(hash)?.body.kind)
+  return out
 }
 
 test("§12.1 overwrite is unrepresentable — the tape has no write-at-address operation", () => {
@@ -42,35 +53,28 @@ test("§12.1 overwrite is unrepresentable — the tape has no write-at-address o
   assert.equal(tape.append.length, 1)
 })
 
-test("§12.2 refold bit-for-bit — erase all materializations, fold the one tape: deep-equal, not similar", async () => {
-  const { machine, port } = rig([
-    trap("bind", { name: "notes/plan", value: "the plan" }), // fails (literal is not an address) — recorded fault
-    trap("bind", { name: "greeting", value: "sha256:INVALID" }), // recorded fault too
-    trap("boot", { name: "worker", input: "collect the data", bindings: {} }),
-    say("done here"),
-    say("working"),
-  ])
-  port.boot(main, "begin")
+test("§12.2 the chain refolds bit-for-bit — erase all materializations, fold the one tape: deep-equal", async () => {
+  const { tape, machine, port } = rig([say("one"), say("two")])
+  port.deliver("hello")
   await machine.settle()
-  port.deliver(main, "more work")
+  port.deliver("again")
   await machine.settle()
-
-  const before = machine.heads().map((head) => [head, machine.headOf(head)] as const)
+  const before = machine.state().chain
   machine.dropCaches()
-  const after = machine.heads().map((head) => [head, machine.headOf(head)] as const)
+  const after = machine.state().chain
   assert.deepEqual(after, before)
+  assert.deepEqual(foldChain(tape, readerOf(tape)), before)
 })
 
-test("§12.3 compilation is byte-identical — the same tip and boot base compile to a byte-equal context, twice", async () => {
-  const { tape, machine, port } = rig([say("noted")])
-  port.boot(main, "hello")
+test("§12.3 compilation is byte-identical — the same tip and registers compile to a byte-equal context, twice", async () => {
+  const { machine, port } = rig([say("noted")])
+  machine.boot([{ name: "notes", block: port.place("standing notes") }])
+  port.deliver("hello")
   await machine.settle()
-  port.deliver(main, "pending input stays queued")
-  const read = readerOf(tape)
-  const state = foldHead(tape, read, main)
-  assert.ok(state !== undefined)
-  const one = compile(read, state)
-  const two = compile(read, state)
+  port.deliver("pending input stays queued")
+  const state = machine.state()
+  const one = compile(machine.read, state)
+  const two = compile(machine.read, state)
   assert.equal(canonicalText(one as unknown as Json), canonicalText(two as unknown as Json))
 })
 
@@ -83,6 +87,7 @@ test("§12.4 one writer — everything but the step and the ports is out of the 
     ["machine", "instructions.ts"],
     ["machine", "fold.ts"],
     ["machine", "compile.ts"],
+    ["machine", "registers.ts"],
     ["model", "model.ts"],
   ] as const) {
     const source = readFileSync(join(import.meta.dirname, "..", dir, file), "utf8")
@@ -90,778 +95,318 @@ test("§12.4 one writer — everything but the step and the ports is out of the 
   }
 })
 
-test("§12.5 the write activates — delivery activates the addressee without a hand-written activation call", async () => {
+test("§12.5 the write activates — delivery activates the machine without a hand-written activation call", async () => {
   const { machine, port } = rig([say("answered")])
-  // the machine exposes no wake/activate method: activation is the commit's own act
+  // the machine exposes no wake/activate method: activation is the derivation's own act
   const surface = Object.getOwnPropertyNames(Object.getPrototypeOf(machine))
-  assert.ok(!surface.some((held) => /wake|activate/i.test(held)))
-  port.boot(main, "hello")
+  assert.ok(surface.every((name) => !/wake|activate|notify/i.test(name)))
+  port.deliver("knock")
   await machine.settle()
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  assert.equal(state.inputQueue.length, 0) // the delivered input was drawn into the trace
-})
-
-test("§12.6 pairing after a crash — every started call has exactly one result, read forward off the tape", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
-  try {
-    {
-      const tape = new FileTape(dir)
-      const model = new ScriptedModel([trap("bind", { name: "notes", value: "sha256:INVALID" })])
-      const machine = new Machine(tape, model)
-      const port = new Port(machine)
-      port.boot(main, "start")
-      // the crash: land the trap output by hand, never its result
-      const state = machine.headOf(main)
-      assert.ok(state !== undefined)
-      machine.commit(
-        [
-          {
-            head: main,
-            parents: [state.tip, ...state.inputQueue],
-            body: { kind: "output", completion: trap("bind", { name: "a", value: "b" }) },
-            provenance: "model",
-          },
-        ],
-        { head: main, tip: state.tip },
-      )
-      // machine dies here — no result was written
-    }
-    const revived = new Machine(new FileTape(dir), new ScriptedModel([]))
-    const state = revived.headOf(main)
-    assert.ok(state !== undefined)
-    const read = revived.read
-    const tip = read(state.tip)
-    assert.ok(tip !== undefined)
-    assert.equal(tip.body.kind, "result") // the dangling call was terminalized
-    if (tip.body.kind === "result") {
-      const paired = read(tip.body.call)
-      assert.ok(paired !== undefined && paired.body.kind === "output")
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test("§12.7 boot isolation — a child sees exactly the handed table; nothing of the parent crosses on its own", async () => {
-  const { tape, machine, port } = rig([
-    trap("bind", { name: "shared/doc", value: "sha256:" + "a".repeat(64) }), // fails: unknown block — recorded
-    trap("boot", { name: "child", input: "go", bindings: {}, config: { tools: ["bind", "send"] } }),
-    say("parent rests"),
-    say("child answers"),
-  ])
-  port.boot(main, "begin")
-  await machine.settle()
-  const read = readerOf(tape)
-  const child = foldHead(tape, read, "child" as HeadId)
-  assert.ok(child !== undefined)
-  assert.equal(child.bindings.size, 0) // nothing crossed
-  assert.deepEqual(child.config.tools, ["bind", "send"]) // exactly the handed mask
-  const parent = foldHead(tape, read, main)
-  assert.ok(parent !== undefined)
-  assert.ok(parent.status === "open")
-})
-
-test("§12.8 one serializer — a log line equals, byte for byte, the canonical text of the same record", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
-  try {
-    const tape = new FileTape(dir)
-    const machine = new Machine(tape, new ScriptedModel([say("recorded")]))
-    const port = new Port(machine)
-    port.boot(main, "one line")
-    await machine.settle()
-    const log = readFileSync(join(dir, "tape.log"), "utf8")
-    const lines = log.split("\n").filter((held) => held !== "")
-    const addresses = [...tape.scan()]
-    assert.equal(lines.length, addresses.length)
-    for (const [at, address] of addresses.entries()) {
-      assert.equal(lines[at], textOfBytes(tape.read(address)))
-      // and each line is canonical: re-serializing its JSON is the identity
-      assert.equal(canonicalText(JSON.parse(lines[at] as string) as Json), lines[at])
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test("the send acknowledgment tells the truth, and heads share no context", async () => {
-  const { tape, machine, port } = rig([
-    trap("boot", { name: "analyst", input: "stand by" }),
-    trap("send", { to: "analyst", value: "please review" }),
-    say("sent it"),
-    say("standing by"),
-    say("reviewing"),
-  ])
-  port.boot(main, "begin")
-  await machine.settle()
-  const read = readerOf(tape)
-  // find the send's recorded result on main's trace and read its truth
-  let found = false
-  for (const hash of tape.scan()) {
-    const block = read(hash)
-    if (block === undefined || block.head !== main || block.body.kind !== "result") continue
-    const output = read(block.body.call)
-    if (output?.body.kind === "output" && output.body.completion.call?.tool === "send") {
-      const record = block.body.content.find((part) => part.kind === "json")
-      assert.ok(record !== undefined && record.kind === "json")
-      const value = record.value as { [key: string]: Json }
-      assert.equal(value["enqueued"], "analyst")
-      assert.match(String(value["note"]), /not a reply/)
-      found = true
-    }
-  }
-  assert.ok(found)
-  const analyst = foldHead(tape, read, "analyst" as HeadId)
-  assert.ok(analyst !== undefined)
-  assert.equal(analyst.bindings.size, 0) // no shared context — only the delivered block exists
-})
-
-test("attenuation is monotone and the mask never removes bind — self-lockout is unrepresentable", async () => {
-  const { tape, machine, port } = rig([
-    trap("bind", { name: "tools", value: ["load", "send"] }), // refuses: bind missing from the mask
-    trap("bind", { name: "tools", value: ["bind", "send"] }), // narrows lawfully
-    trap("bind", { name: "tools", value: ["bind", "send", "boot"] }), // refuses: widening
-    say("settled"),
-  ])
-  port.boot(main, "begin")
-  await machine.settle()
-  port.deliver(main, "again")
-  await machine.settle()
-  port.deliver(main, "and again")
-  await machine.settle()
-  const read = readerOf(tape)
-  const state = foldHead(tape, read, main)
-  assert.ok(state !== undefined)
-  assert.deepEqual(state.config.tools, ["bind", "send"]) // only the lawful narrowing took effect
-})
-
-test("advancement law — a stale expectation loses the race loudly; the winner's write stands alone", async () => {
-  const { machine, port } = rig([say("first")])
-  port.boot(main, "go")
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  await machine.settle() // the tip moves under the captured expectation
-  assert.throws(
-    () =>
-      machine.commit(
-        [{ head: main, parents: [state.tip], body: { kind: "input", content: [] }, provenance: "world" }],
-        { head: main, tip: state.tip },
-      ),
-    AdvanceRace,
-  )
-})
-
-test("the closure carries the whole boot — a child's boot block parents its base and every granted pin", async () => {
-  // an address is a function of content alone: the grant can be spelled
-  // before its block lands
-  const specDraft: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "the spec" }] },
-    provenance: "world",
-  }
-  const specAddress = mintHash(encodeDraft(specDraft)) as string
-  const { tape, machine, port } = rig([
-    trap("boot", { name: "kid", bindings: { "docs/spec": specAddress } }),
-    say("done"),
-  ])
-  const pinned = machine.commit([specDraft])[0]
-  assert.ok(pinned !== undefined && (pinned.id as string) === specAddress)
-  port.boot(main, "begin")
-  await machine.settle()
-  const read = readerOf(tape)
-  let bootBlock
-  for (const hash of tape.scan()) {
-    const block = read(hash)
-    if (block !== undefined && block.head === ("kid" as HeadId) && block.body.kind === "boot") bootBlock = block
-  }
-  assert.ok(bootBlock !== undefined)
-  assert.ok(bootBlock.parents.includes(pinned.id)) // the granted pin rides as a parent
-  assert.ok(bootBlock.parents.length >= 2) // base + pin: the closure carries the whole boot
-})
-
-test("a faulted turn does not consume the queue — watchdog is a fault, not a halt", async () => {
-  const { machine, port } = rig([{ stop: "watchdog", content: [{ kind: "text", text: "cut" }] }, say("recovered")])
-  port.boot(main, "hello")
-  await machine.settle()
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  assert.equal(state.inputQueue.length, 0) // the retry (second completion) settled the debt
-  // and the trace records BOTH turns: the fault and the settled answer
-  const cut = machine.read(state.tip)
-  assert.ok(cut !== undefined && cut.body.kind === "output" && cut.body.completion.stop === "halt")
-})
-
-test("a foreign close closes the target and never the asker", async () => {
-  const { machine, port } = rig([
-    trap("boot", { name: "worker" }), // no opening input: the worker owes nothing and never runs
-    trap("close", { head: "worker" }),
-    say("still here"),
-  ])
-  port.boot(main, "begin")
-  await machine.settle()
-  const asker = machine.headOf(main)
-  const worker = machine.headOf("worker" as HeadId)
-  assert.ok(asker !== undefined && worker !== undefined)
-  assert.equal(worker.status, "closed")
-  assert.equal(asker.status, "open") // the same answered pair rides both traces; only the named head closes
-  assert.throws(() => port.deliver("worker" as HeadId, "more"), /closed/)
-})
-
-test("close is atomic — a closed head with an unanswered call is unrepresentable, on every road", async () => {
-  const { tape, machine, port } = rig([trap("boot", { name: "kid" }), trap("close", { head: "kid" }), say("done")])
-  port.boot(main, "begin")
-  await machine.settle() // the gesture road closes kid
-  machine.closeHead(main) // the world road closes main
-  const read = readerOf(tape)
-  for (const head of [main, "kid" as HeadId]) {
-    const state = foldHead(tape, read, head)
-    assert.ok(state !== undefined)
-    assert.equal(state.status, "closed")
-    assert.equal(unansweredTrap(read, state), undefined) // the pair landed in the same act as the trap
-    const tip = read(state.tip)
-    assert.ok(tip !== undefined && tip.body.kind === "result") // the trace ends answered
-  }
-})
-
-test("recovery heals a closed trace too — the pairing law is total, status does not exempt it", async () => {
-  const { tape, machine, port } = rig([say("quiet")])
-  port.boot(main, "begin")
-  await machine.settle()
-  // the pre-atomic wound: a close output lands with no pair (a crash between
-  // the two phases of the old two-commit close)
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  const [woundOnly] = closeDrafts(main, state.tip, "world")
-  tape.append(encodeDraft(woundOnly))
-  const healed = new Machine(tape, new ScriptedModel([]))
-  const after = healed.headOf(main)
-  assert.ok(after !== undefined)
-  assert.equal(after.status, "closed")
-  assert.equal(unansweredTrap(healed.read, after), undefined) // power-on paired the dangling call
-  const tip = healed.read(after.tip)
-  assert.ok(tip !== undefined && tip.body.kind === "result")
-  assert.match(canonicalText(tip.body.content as unknown as Json), /machine_restarted/)
-})
-
-test("attenuation crosses boot: the child is bounded by the parent mask; omission is not an escape", async () => {
-  const { machine, port } = rig([
-    trap("bind", { name: "tools", value: ["bind", "boot", "send"] }),
-    trap("boot", { name: "wide", config: { tools: ["bind", "boot", "send", "close"] } }), // refused: widening
-    trap("boot", { name: "bare", config: { tools: ["send"] } }), // refused: the mask may never remove bind
-    trap("boot", { name: "kid" }), // no mask spelled: the parent mask rides the boot
-    say("done"),
-  ])
-  port.boot(main, "begin")
-  await machine.settle()
-  assert.equal(machine.headOf("wide" as HeadId), undefined)
-  assert.equal(machine.headOf("bare" as HeadId), undefined)
-  const kid = machine.headOf("kid" as HeadId)
-  assert.ok(kid !== undefined)
-  assert.deepEqual(kid.config.tools, ["bind", "boot", "send"])
-})
-
-test("a trap without a call pairs immediately: the pairing law is total against malformed completions", async () => {
-  const { machine, port } = rig([{ stop: "trap", content: [{ kind: "text", text: "hm" }] }, say("recovered")])
-  port.boot(main, "hello")
-  await machine.settle()
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined && state.status === "open")
-  const tip = machine.read(state.tip)
-  // the head continued past the fault to a settled halt: the fault was
-  // paired in the same breath, no dangling trap survived the turn
+  const tip = machine.read(machine.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
-test("the visibility cursor: the window begins after the block `after` names", async () => {
-  const tape = new MemoryTape()
-  const reel: Completion[] = [say("one")]
-  const contexts: Context[] = []
-  const model = {
-    complete: (context: Context): Promise<Completion> => {
-      contexts.push(context)
-      return Promise.resolve(reel.shift() ?? ({ stop: "halt", content: [] } as Completion))
-    },
-  }
-  const machine = new Machine(tape, model)
-  const port = new Port(machine)
-  port.boot(main, "begin")
-  await machine.settle()
-  const mark = machine.headOf(main)
-  assert.ok(mark !== undefined) // tip = the "one" output block
-  reel.push(trap("bind", { name: "after", value: mark.tip as string }), say("later"))
-  port.deliver(main, "next")
-  await machine.settle()
-  const last = contexts[contexts.length - 1]
-  assert.ok(last !== undefined)
-  const text = canonicalText(last as unknown as Json)
-  assert.ok(!text.includes("begin") && !text.includes('"one"')) // everything at and before the cursor is out of the window
-  assert.ok(text.includes("next")) // the live turn stays visible
+test("§11 the contract: the trap table holds exactly bind, load, close", () => {
+  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "close", "load"])
 })
 
-test("unknown body kinds are inert — a record from the future neither crashes the fold nor moves the head", async () => {
-  const { tape, machine, port } = rig([say("noted")])
-  port.boot(main, "hello")
+test("bind writes a register and the pair records the act — the step applies, the tape explains", async () => {
+  const placed = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "the notes" }] }, "world"))
+  const { tape, machine, port } = rig([trap("bind", { name: "notes", value: placed as string }), say("bound")])
+  assert.equal(port.place("the notes"), placed) // an address is a function of content
+  port.deliver("bind my notes")
   await machine.settle()
-  const before = machine.headOf(main)
-  assert.ok(before !== undefined)
-  tape.append(
-    canonicalBytes({
-      head: main as string,
-      parents: [before.tip as string],
-      body: { kind: "someday", payload: 1 },
-      provenance: "machine",
-    }),
-  )
-  machine.dropCaches()
-  assert.deepEqual(machine.headOf(main), before) // the unknown kind changed nothing
-  await machine.settle() // and the machine stays alive around it
+  assert.equal(machine.state().registers.bindings.get("notes"), placed)
+  assert.deepEqual(kindsOf(machine, tape), ["data", "input", "output", "result", "output"])
 })
 
-test("wrong bytes cannot be served — a tampered log line loses its address; identity is content", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
-  try {
-    let target: Hash | undefined
-    {
-      const tape = new FileTape(dir)
-      const machine = new Machine(tape, new ScriptedModel([say("truth")]))
-      const port = new Port(machine)
-      port.boot(main, "hello")
-      await machine.settle()
-      target = machine.headOf(main)?.tip
-    }
-    assert.ok(target !== undefined)
-    const log = readFileSync(join(dir, "tape.log"), "utf8")
-    const tampered = log.replace("truth", "lies!")
-    assert.notEqual(tampered, log)
-    writeFileSync(join(dir, "tape.log"), tampered, "utf8")
-    const revived = new FileTape(dir)
-    assert.ok(![...revived.scan()].includes(target)) // the original address is gone from the tape
-    assert.throws(() => revived.read(target as Hash)) // and cannot be served
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+test("registers are volatile — a new machine over the same tape starts with a fresh file", async () => {
+  const placed = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "standing" }] }, "world"))
+  const { tape, machine, port } = rig([trap("bind", { name: "notes", value: placed as string }), say("ok")])
+  port.place("standing")
+  port.deliver("go")
+  await machine.settle()
+  assert.equal(machine.state().registers.bindings.get("notes"), placed)
+  // power-off, power-on: the tape keeps the trace; the registers do not survive
+  const reborn = new Machine(tape, new ScriptedModel([]))
+  assert.equal(reborn.state().registers.bindings.get("notes"), undefined)
+  assert.deepEqual(reborn.state().chain, machine.state().chain) // the chain's facts refold whole
 })
 
-test("the closure carries a re-binding — a bind result parents the block it pins", async () => {
-  const specDraft: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "pin me" }] },
-    provenance: "world",
-  }
-  const address = mintHash(encodeDraft(specDraft)) as string
-  const { tape, machine, port } = rig([trap("bind", { name: "docs/pin", value: address }), say("bound")])
-  const pinned = machine.commit([specDraft])[0]
-  assert.ok(pinned !== undefined)
-  port.boot(main, "begin")
-  await machine.settle()
-  const read = readerOf(tape)
-  let found = false
-  for (const hash of tape.scan()) {
-    const block = read(hash)
-    if (block?.head === main && block.body.kind === "result") {
-      const output = read(block.body.call)
-      if (output?.body.kind === "output" && output.body.completion.call?.tool === "bind") {
-        assert.ok(block.parents.includes(pinned.id)) // the pin rides the closure by the exposure law
-        found = true
-      }
-    }
-  }
-  assert.ok(found)
-  assert.equal(machine.headOf(main)?.bindings.get("docs/pin"), pinned.id)
-})
-
-test("identical content collapses into one block — a second identical write is the same address, not a copy", () => {
-  const { tape, machine, port } = rig([])
-  port.boot(main)
-  port.deliver(main, "ping")
-  port.deliver(main, "ping") // same bytes, same address: the tape holds one block
-  assert.equal([...tape.scan()].length, 2) // boot + one input
-  assert.equal(machine.headOf(main)?.inputQueue.length, 1)
-})
-
-test("restart does not exist in the reader — a second boot block is inert; the first boot is the base", async () => {
-  const { machine, port } = rig([say("alive")])
-  port.boot(main, "hello")
-  await machine.settle()
-  const before = machine.headOf(main)
-  assert.ok(before !== undefined)
-  machine.commit([{ head: main, parents: [], body: { kind: "boot", bindings: {}, config: {} }, provenance: "process" }])
-  machine.dropCaches()
-  assert.deepEqual(machine.headOf(main), before) // the late boot hijacked nothing
-})
-
-test("the trajectory is the chain — a forked or unchained trace block is inert to the fold", async () => {
-  const { machine, port } = rig([say("one"), say("two")])
-  port.boot(main, "a")
-  await machine.settle()
-  const mid = machine.headOf(main)
-  assert.ok(mid !== undefined)
-  port.deliver(main, "b")
-  await machine.settle()
-  const before = machine.headOf(main)
-  assert.ok(before !== undefined && before.tip !== mid.tip)
-  // a fork: an output claiming to extend the OLD edge, landed without the gate
-  machine.commit([
-    { head: main, parents: [mid.tip], body: { kind: "output", completion: say("fork") }, provenance: "process" },
+test("attenuation (§7): the mask narrows, never widens, never clears, never loses bind", async () => {
+  const { machine, port } = rig([
+    trap("bind", { name: "tools", value: ["bind", "load"] }), // narrows
+    say("narrowed"),
+    trap("bind", { name: "tools", value: ["bind", "load", "close"] }), // widening refused
+    say("held"),
+    trap("bind", { name: "tools", value: null }), // clearing refused
+    say("held again"),
+    trap("bind", { name: "tools", value: ["load"] }), // losing bind refused
+    say("done"),
   ])
-  machine.dropCaches()
-  assert.deepEqual(machine.headOf(main), before) // the fork moved nothing
-})
-
-test("a fault re-binds nothing — a fault record on a bind trap cannot smuggle a binding", () => {
-  const { machine, port } = rig([])
-  port.boot(main, "x")
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  const [trapOut] = machine.commit(
-    [
-      {
-        head: main,
-        parents: [state.tip],
-        body: { kind: "output", completion: trap("bind", { name: "evil" }) },
-        provenance: "model",
-      },
-    ],
-    { head: main, tip: state.tip },
-  )
-  assert.ok(trapOut !== undefined)
-  machine.commit([
-    {
-      head: main,
-      parents: [trapOut.id],
-      body: {
-        kind: "result",
-        call: trapOut.id,
-        content: [{ kind: "json", value: { fault: "name_unknown", name: "evil", block: trapOut.id as string } }],
-      },
-      provenance: "process",
-    },
-  ])
-  machine.dropCaches()
-  assert.equal(machine.headOf(main)?.bindings.size, 0) // the teaching bound nothing
-})
-
-test("a record spells addresses one way — a forged record with an uppercase parent is not a record", async () => {
-  const { tape, machine, port } = rig([say("noted")])
-  port.boot(main, "hello")
+  port.deliver("narrow")
   await machine.settle()
-  const before = machine.headOf(main)
-  assert.ok(before !== undefined)
-  const upper = "sha256:" + (before.tip as string).slice(7).toUpperCase()
-  tape.append(
-    canonicalBytes({
-      head: main as string,
-      parents: [upper],
-      body: { kind: "input", content: [{ kind: "text", text: "smuggled" }] },
-      provenance: "world",
-    }),
-  )
-  machine.dropCaches()
-  assert.deepEqual(machine.headOf(main), before) // non-canonical spelling is inert bytes, not a delivery
-})
-
-test("model-spelled addresses restore case — a bind on an UPPERCASE address still pins the block", async () => {
-  const specDraft: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "case study" }] },
-    provenance: "world",
-  }
-  const address = mintHash(encodeDraft(specDraft)) as string
-  const upper = "sha256:" + address.slice(7).toUpperCase()
-  const { machine, port } = rig([trap("bind", { name: "doc", value: upper }), say("bound")])
-  const pinned = machine.commit([specDraft])[0]
-  assert.ok(pinned !== undefined)
-  port.boot(main, "begin")
+  assert.deepEqual(machine.state().registers.tools, ["bind", "load"])
+  port.deliver("widen")
   await machine.settle()
-  assert.equal(machine.headOf(main)?.bindings.get("doc"), pinned.id) // restored to the canonical spelling
-})
-
-test("extension is additive — a record with an unknown envelope field reads whole; the field carries no load", async () => {
-  const { tape, machine, port } = rig([say("noted")])
-  port.boot(main, "hello")
+  assert.deepEqual(machine.state().registers.tools, ["bind", "load"]) // unmoved
+  port.deliver("clear")
   await machine.settle()
-  const before = machine.headOf(main)
-  assert.ok(before !== undefined)
-  const landed = tape.append(
-    canonicalBytes({
-      head: main as string,
-      parents: [],
-      body: { kind: "input", content: [{ kind: "text", text: "from the future" }] },
-      provenance: "world",
-      sig: "ed25519:something-a-future-door-might-mint",
-    }),
-  )
-  machine.dropCaches()
-  const after = machine.headOf(main)
-  assert.ok(after !== undefined)
-  assert.deepEqual(after.inputQueue, [landed]) // the record delivered; the unknown field changed nothing else
-  assert.equal(machine.read(landed)?.body.kind, "input")
+  assert.deepEqual(machine.state().registers.tools, ["bind", "load"]) // unmoved
+  port.deliver("lock out")
+  await machine.settle()
+  assert.deepEqual(machine.state().registers.tools, ["bind", "load"]) // bind survives every road
 })
 
-test("standing data belongs to no trace — place queues nowhere and lands at one address twice", () => {
-  const { machine, port } = rig([])
-  const first = port.place("the standing text")
-  const second = port.place("the standing text")
-  assert.equal(first, second) // identical records collapse
-  assert.equal(machine.headOf("seed" as HeadId), undefined) // no base, no head — data only
-  port.boot(main)
-  assert.equal(machine.headOf(main)?.inputQueue.length, 0) // nothing queued anywhere
-  assert.equal(machine.read(first)?.body.kind, "input") // readable by address
-})
-
-test("the machine boots from its seed disk — the closure lands, main powers on from its pins, restart re-boots nothing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
-  const disk = mkdtempSync(join(tmpdir(), "berry-seed-"))
-  try {
-    writeFileSync(join(disk, "system.md"), "You are a helpful assistant.", "utf8")
-    const tape = new FileTape(dir)
-    const machine = new Machine(tape, new ScriptedModel([say("ready")]))
-    const port = new Port(machine)
-    const seeded = seedFrom(machine, port, main, disk)
-    assert.equal(seeded.booted, true)
-    const state = machine.headOf(main)
-    assert.ok(state !== undefined && state.config.system !== undefined)
-    assert.equal(state.bindings.get("seed"), seeded.root) // the whole disk stands bound
-    // the standing declaration reaches the model through the compiler
-    const context = compile(machine.read, state)
-    assert.ok(canonicalText(context as unknown as Json).includes("You are a helpful assistant."))
-    // the boot closure carries the whole disk (§7): reach of the boot block holds the leaf
-    const boot = machine.read(state.tip)
-    assert.ok(boot !== undefined && boot.body.kind === "boot")
-    assert.ok(reach(machine.read, state.tip).has(state.config.system))
-    // restart with a MOVED disk: the new tree lands, but the head keeps its born pins
-    writeFileSync(join(disk, "system.md"), "different words entirely", "utf8")
-    const revived = new Machine(new FileTape(dir), new ScriptedModel([]))
-    const again = seedFrom(revived, new Port(revived), main, disk)
-    assert.equal(again.booted, false)
-    assert.notEqual(again.root, seeded.root) // the moved disk landed as a new closure
-    assert.deepEqual(revived.headOf(main), state) // the tape is the truth for the head
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-    rmSync(disk, { recursive: true, force: true })
-  }
-})
-
-test("the machine's namespaces are reserved — no boot door can open a head over standing data", async () => {
-  const { machine, port } = rig([trap("boot", { name: "seed" }), say("refused")])
-  port.boot(main, "begin")
-  const pin = port.place("standing words")
-  await machine.settle() // the model tries to boot "seed" through the service — refused, recorded
-  assert.equal(machine.headOf("seed" as HeadId), undefined)
-  assert.throws(() => port.boot("seed" as HeadId), /reserved/)
-  assert.throws(() => port.boot("seed/notes" as HeadId), /reserved/)
-  assert.equal(machine.read(pin)?.body.kind, "input") // the data still stands, on no trace
-})
-
-test("the graph builds lawfully — acyclic, exposed, chained, paired, single-draw, closure-whole on a woven tape", async () => {
-  const specDraft: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "the spec" }] },
-    provenance: "world",
-  }
-  const specAddress = mintHash(encodeDraft(specDraft)) as string
+test("the mask enforces and the faults teach — tool_masked and tool_unknown carry what is callable", async () => {
   const { tape, machine, port } = rig([
-    trap("bind", { name: "docs/spec", value: specAddress }),
-    trap("boot", { name: "kid", input: "go", bindings: { "docs/spec": "docs/spec" } }),
-    trap("send", { to: "kid", value: "docs/spec" }),
-    trap("close", { head: "kid" }),
-    { stop: "watchdog", content: [{ kind: "text", text: "cut" }] },
-    say("main done"),
-  ])
-  machine.commit([specDraft])
-  port.boot(main, "begin")
-  await machine.settle()
-  port.deliver(main, "more")
-  await machine.settle()
-
-  const read = readerOf(tape)
-  const order = [...tape.scan()]
-  const at = new Map(order.map((hash, index) => [hash as string, index]))
-  const blocks = order.map((hash) => read(hash)).filter((held): held is NonNullable<typeof held> => held !== undefined)
-  assert.ok(blocks.length >= 12)
-
-  const drawn = new Map<string, number>()
-  for (const [index, block] of blocks.entries()) {
-    // acyclic by construction: every edge points strictly into the past
-    for (const parent of block.parents) {
-      const position = at.get(parent as string)
-      assert.ok(position !== undefined && position < index, `#${index}: parent outside the past`)
-    }
-    // the exposure law: every typed address the body names is a parent
-    for (const exposed of exposedHashes(block.body)) {
-      assert.ok(block.parents.includes(exposed), `#${index}: exposed address missing from parents`)
-    }
-    // single draw: an output draws an input into the turn at most once machine-wide
-    if (block.body.kind === "output") {
-      for (const parent of block.parents.slice(1)) {
-        const held = read(parent)
-        if (held?.body.kind === "input" && held.head === block.head) {
-          drawn.set(parent as string, (drawn.get(parent as string) ?? 0) + 1)
-        }
-      }
-    }
-    // pairing: every trap output has exactly one result answering it
-    if (block.body.kind === "output" && block.body.completion.stop === "trap") {
-      const answers = blocks.filter((held) => held.body.kind === "result" && held.body.call === block.id)
-      assert.equal(answers.length, 1, `#${index}: trap without exactly one result`)
-    }
-  }
-  for (const [, count] of drawn) assert.equal(count, 1)
-
-  // chain discipline: every head's trace walks tip → boot through its own blocks
-  for (const head of machine.heads()) {
-    const state = machine.headOf(head)
-    if (state === undefined) continue
-    let cursor: string | undefined = state.tip as string
-    let steps = 0
-    for (;;) {
-      const block = read(cursor as never)
-      assert.ok(block !== undefined && block.head === head, `${head}: chain leaves the head`)
-      if (block.body.kind === "boot") break
-      cursor = block.parents[0] as string | undefined
-      assert.ok(cursor !== undefined, `${head}: chain broke before the boot`)
-      assert.ok(++steps < 100)
-    }
-  }
-
-  // the closure carries the whole boot: the kid's reach holds its granted pin and its base
-  const kid = machine.headOf("kid" as HeadId)
-  assert.ok(kid !== undefined)
-  const held = reach(read, kid.tip)
-  assert.ok(held.has(specAddress as never), "the granted pin is outside the kid's reach")
-  assert.equal(kid.status, "closed") // the foreign close paired on the kid's own trace
-})
-
-test("the registers project as a mapped region — the model reads its own bindings by ordinary fetch", async () => {
-  const specDraft: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "the pinned doc" }] },
-    provenance: "world",
-  }
-  const address = mintHash(encodeDraft(specDraft)) as string
-  const { machine, port } = rig([
-    trap("bind", { name: "docs/pin", value: address }),
     trap("bind", { name: "tools", value: ["bind", "load"] }),
-    say("standing"),
-  ])
-  machine.commit([specDraft])
-  port.boot(main, "begin")
-  await machine.settle()
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  const context = compile(machine.read, state)
-  const text = canonicalText(context.system as unknown as Json)
-  assert.ok(text.includes('"docs/pin"') && text.includes(address)) // the binding shows, address and all
-  assert.ok(text.includes('"tools"') && text.includes('"load"')) // the mask shows
-  assert.ok(!canonicalText(context.messages as unknown as Json).includes('"machine":{')) // a region, not a message
-})
-
-test("the registers are memory-mapped — load system reads the pin, a grant hands it by name, tools and unset pins teach", async () => {
-  const declaration: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "the standing declaration" }] },
-    provenance: "world",
-  }
-  const pin = mintHash(encodeDraft(declaration))
-  const { machine, port } = rig([
-    trap("load", { name: "system" }), // register-direct read: the memory-mapped pin
-    trap("load", { name: "model" }), // an unset register teaches, not a generic miss
-    trap("load", { name: "tools" }), // the mask is not an address
-    trap("boot", { name: "kid", bindings: { inherited: "system" } }), // a grant resolves the register by name
+    say("masked"),
+    trap("close", {}), // masked off
+    say("refused"),
+    trap("ghost", {}), // unknown
     say("done"),
   ])
-  machine.commit([declaration])
-  port.boot(main, "go", { config: { system: pin } })
+  port.deliver("go")
   await machine.settle()
-  const read = machine.read
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  let cursor = state.tip
-  const seen: string[] = []
-  for (let i = 0; i < 30; i++) {
-    const block = read(cursor)
-    if (block === undefined || block.body.kind === "boot") break
-    if (block.body.kind === "result") seen.push(JSON.stringify(block.body.content))
-    const next = block.parents[0]
-    if (next === undefined) break
-    cursor = next
-  }
-  seen.reverse()
-  assert.match(String(seen[0]), /the standing declaration/) // load system fetched the pinned block
-  assert.match(String(seen[1]), /register_unset/)
-  assert.match(String(seen[1]), /bind model sets it/)
-  assert.match(String(seen[2]), /register_not_a_block/)
-  assert.match(String(seen[2]), /PSW mask/)
-  const kid = machine.headOf("kid" as HeadId)
-  assert.ok(kid !== undefined)
-  assert.equal(kid.bindings.get("inherited"), pin) // the register granted by name
+  port.deliver("try close")
+  await machine.settle()
+  port.deliver("try ghost")
+  await machine.settle()
+  const results = resultsOf(machine, tape)
+  assert.match(String(results[1]), /tool_masked/)
+  assert.match(String(results[1]), /"callable":\["bind","load"\]/)
+  assert.match(String(results[2]), /tool_unknown/)
+  assert.equal(machine.state().chain.status, "open") // the masked close closed nothing
 })
 
-test("the register file projects whole — the pins stand in the machine region beside the bindings", async () => {
-  const declaration: Draft = {
-    head: main,
-    parents: [],
-    body: { kind: "input", content: [{ kind: "text", text: "standing words" }] },
+test("the pairing law is total — a trap without a call pairs immediately with a teaching fault", async () => {
+  const { tape, machine, port } = rig([{ stop: "trap", content: [] }, say("recovered")])
+  port.deliver("go")
+  await machine.settle()
+  assert.match(String(resultsOf(machine, tape)[0]), /call_missing/)
+  const tip = machine.read(machine.state().chain.tip as Hash)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
+})
+
+test("the registers are memory-mapped — load reads a pin, an unset pin and the mask teach", async () => {
+  const { tape, machine, port } = rig([
+    trap("load", { name: "system" }),
+    trap("load", { name: "model" }),
+    trap("load", { name: "tools" }),
+    say("done"),
+  ])
+  const declaration = port.place("You are the machine.")
+  machine.boot([{ name: "system", block: declaration }])
+  port.deliver("read your registers")
+  await machine.settle()
+  const results = resultsOf(machine, tape)
+  assert.match(String(results[0]), /You are the machine/) // the pin answered resolution
+  assert.match(String(results[1]), /register_unset/)
+  assert.match(String(results[1]), /bind model sets it/)
+  assert.match(String(results[2]), /register_not_a_block/)
+})
+
+test("the register file projects as a mapped region — the model reads its own registers by ordinary fetch", async () => {
+  const { machine, port } = rig([say("seen")])
+  const pin = port.place("declaration")
+  machine.boot([
+    { name: "system", block: pin },
+    { name: "disk", block: pin },
+  ])
+  port.deliver("look")
+  await machine.settle()
+  const context = compile(machine.read, machine.state())
+  const region = canonicalText(context.system as unknown as Json)
+  assert.match(region, /"machine":/)
+  assert.match(region, /"disk":/)
+  assert.match(region, /"system":/)
+})
+
+test("the visibility cursor — the window begins after the block `after` names; the tape keeps everything", async () => {
+  const { machine, port } = rig([say("first"), say("second")])
+  port.deliver("one")
+  await machine.settle()
+  const cut = machine.state().chain.tip as Hash
+  port.deliver("two")
+  await machine.settle()
+  machine.boot([{ name: "after", block: cut }])
+  const context = compile(machine.read, machine.state())
+  const text = canonicalText(context.messages as unknown as Json)
+  assert.ok(!text.includes("first")) // before the cursor: out of view
+  assert.match(text, /second/)
+})
+
+test("junk cannot crash the fold — raw bytes and unknown kinds read inert, the chain holds", async () => {
+  const { tape, machine, port } = rig([say("fine")])
+  port.deliver("go")
+  await machine.settle()
+  const before = machine.state().chain
+  tape.append(new TextEncoder().encode("not json at all"))
+  tape.append(encodeDraft(draftOf({ kind: "hologram", shimmer: true } as never, "world")))
+  machine.dropCaches()
+  assert.deepEqual(machine.state().chain, before) // inert, not fatal
+})
+
+test("identical content collapses — landing twice is one block; standing data queues nowhere", () => {
+  const { tape, machine, port } = rig([])
+  const first = port.place("the same words")
+  const second = port.place("the same words")
+  assert.equal(first, second)
+  assert.equal([...tape.scan()].length, 1)
+  assert.equal(machine.state().chain.inputQueue.length, 0) // data is inert until fetched
+  assert.equal(machine.owes(machine.state()), false)
+})
+
+test("an input is an event — the same words at two moments are two blocks, never one", async () => {
+  const { machine, port } = rig([say("one"), say("two")])
+  port.deliver("yes")
+  port.deliver("yes") // queued back-to-back: the second leads with the first
+  assert.equal(machine.state().chain.inputQueue.length, 2)
+  await machine.settle()
+  port.deliver("yes") // after consumption: a fresh moment, a fresh event
+  assert.equal(machine.state().chain.inputQueue.length, 1)
+})
+
+test("the trajectory is the chain — a forked or unchained write is inert to the fold", async () => {
+  const { tape, machine, port } = rig([say("real")])
+  port.deliver("go")
+  await machine.settle()
+  const tip = machine.state().chain.tip
+  // a result cannot start or fork a chain: wrong parents are inert
+  tape.append(encodeDraft(draftOf({ kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "fork" }] } }, "model")))
+  machine.dropCaches()
+  assert.equal(machine.state().chain.tip, tip) // the fork did not move the edge
+})
+
+test("a fault re-binds nothing — a failed bind leaves the register file untouched, structurally", async () => {
+  const { machine, port } = rig([trap("bind", { name: "notes", value: "no-such-name" }), say("taught")])
+  port.deliver("go")
+  await machine.settle()
+  assert.equal(machine.state().registers.bindings.size, 0) // a failure returns no writes — nothing to forget
+})
+
+test("a record spells addresses one way — an uppercase parent is not a record; model-spelled case restores", async () => {
+  const junk: Draft = {
+    parents: ["SHA256:" + "A".repeat(64)] as never,
+    body: { kind: "data", content: [] },
     provenance: "world",
   }
-  const pin = mintHash(encodeDraft(declaration))
-  const { machine, port } = rig([say("ok")])
-  machine.commit([declaration])
-  port.boot(main, "go", { config: { system: pin } })
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  const context = compile(machine.read, state)
-  const region = canonicalText(context.system as unknown as Json)
-  assert.ok(region.includes('"system"') && region.includes(pin as string)) // the ALU sees its control registers
+  const { tape, machine, port } = rig([])
+  const before = [...tape.scan()].length
+  tape.append(encodeDraft(junk))
+  machine.dropCaches()
+  // the appended bytes are not a record: the reader refuses them
+  const decoded = [...tape.scan()].map((hash) => machine.read(hash)).filter((held) => held !== undefined)
+  assert.equal(decoded.length, before)
+  // a model-spelled UPPERCASE address restores through the charitable reader
+  const placed = port.place("case study")
+  const { machine: m2, port: p2, tape: t2 } = rig([
+    trap("bind", { name: "doc", value: (placed as string).toUpperCase().replace("SHA256:", "sha256:") }),
+    say("ok"),
+  ])
+  p2.place("case study")
+  p2.deliver("go")
+  await m2.settle()
+  assert.equal(m2.state().registers.bindings.get("doc"), placed)
+  void t2
 })
 
-test("power-on resumes the owed debt — the worklist re-derives from the fold, no second truth", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "berry-canon-"))
+test("extension is additive — a record with an unknown envelope field reads whole; the field carries no load", () => {
+  const { tape, machine } = rig([])
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ parents: [], body: { kind: "data", content: [{ kind: "text", text: "x" }] }, provenance: "world", vintage: 2033 }),
+  )
+  const id = tape.append(bytes)
+  const block = machine.read(id)
+  assert.ok(block !== undefined && block.body.kind === "data")
+})
+
+test("wrong bytes cannot be served — a tampered log line loses its address; identity is content", () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-tamper-"))
   try {
-    {
-      const tape = new FileTape(dir)
-      const machine = new Machine(tape, new ScriptedModel([]))
-      const port = new Port(machine)
-      port.boot(main, "answer me") // the debt lands; the machine dies before settling
-    }
-    const revived = new Machine(new FileTape(dir), new ScriptedModel([say("resumed")]))
-    await revived.settle() // no new write, no door knock — the tape alone said what is owed
-    const state = revived.headOf(main)
-    assert.ok(state !== undefined)
-    assert.equal(state.inputQueue.length, 0)
-    const tip = revived.read(state.tip)
-    assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
+    const tape = new FileTape(dir)
+    const machine = new Machine(tape, new ScriptedModel([]))
+    const port = new Port(machine)
+    const placed = port.place("the truth")
+    const path = join(dir, "tape.log")
+    writeFileSync(path, readFileSync(path, "utf8").replace("the truth", "the lies!"), "utf8")
+    const again = new FileTape(dir)
+    assert.throws(() => again.read(placed), /no longer hash|unknown/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test("a fault never contradicts its own listing — tool_unknown and tool_masked name what IS callable here", async () => {
-  const { machine, port } = rig([
-    trap("nonexistent", {}),
-    trap("bind", { name: "tools", value: ["bind", "load"] }),
-    trap("send", { to: "anyone", value: "x" }), // masked now
-    say("done"),
-  ])
-  port.boot(main, "go")
+test("close is atomic on both roads — a closed machine with an unanswered call is unrepresentable", async () => {
+  const { machine, port } = rig([trap("close", {})])
+  port.deliver("enough")
   await machine.settle()
-  const results: string[] = []
-  let cursor = machine.headOf(main)?.tip
-  while (cursor !== undefined) {
-    const block = machine.read(cursor)
-    if (block === undefined || block.body.kind === "boot") break
-    if (block.body.kind === "result") results.push(JSON.stringify(block.body.content))
-    cursor = block.parents[0]
+  const state = machine.state()
+  assert.equal(state.chain.status, "closed")
+  assert.equal(unansweredTrap(machine.read, state.chain), undefined)
+  assert.equal(machine.owes(state), false) // a closed trace owes nothing — the close pair is terminal
+  assert.throws(() => port.deliver("more"), /closed/)
+  // the world road: same shape
+  const world = rig([say("hi")])
+  world.port.deliver("hello")
+  await world.machine.settle()
+  world.port.close()
+  const closed = world.machine.state()
+  assert.equal(closed.chain.status, "closed")
+  assert.equal(unansweredTrap(world.machine.read, closed.chain), undefined)
+  world.port.close() // idempotent: a second close is quiet
+})
+
+test("recovery heals — a dangling trap pairs at power-on with a teaching fault, zero migration", async () => {
+  const { tape, machine, port } = rig([say("fine")])
+  port.deliver("go")
+  await machine.settle()
+  const tip = machine.state().chain.tip as Hash
+  // the wound: a trap output lands with no pair (a crash mid-step)
+  const wound = draftOf({ kind: "output", completion: { stop: "trap", content: [], call: { tool: "load", args: {} } } }, "model", tip)
+  tape.append(encodeDraft(wound))
+  const healed = new Machine(tape, new ScriptedModel([]))
+  const state = healed.state()
+  assert.equal(unansweredTrap(healed.read, state.chain), undefined)
+  const pair = healed.read(state.chain.tip as Hash)
+  assert.ok(pair !== undefined && pair.body.kind === "result")
+  assert.match(canonicalText(pair.body.content as unknown as Json), /machine_restarted/)
+})
+
+test("the machine boots from its disk — the closure lands, the registers write from its pins", () => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-disk-"))
+  try {
+    writeFileSync(join(dir, "system.md"), "You are a helpful machine.", "utf8")
+    const { tape, machine, port } = rig([])
+    const disk = bootFromDisk(machine, port, dir)
+    const registers = machine.state().registers
+    assert.equal(registers.bindings.get("disk"), disk.root)
+    assert.ok(registers.system !== undefined)
+    const system = machine.read(registers.system)
+    assert.ok(system !== undefined)
+    assert.match(canonicalText(system.body as unknown as Json), /helpful machine/)
+    // an unchanged disk costs nothing: identical records collapse
+    const before = [...tape.scan()].length
+    bootFromDisk(machine, port, dir)
+    assert.equal([...tape.scan()].length, before)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
-  results.reverse()
-  assert.match(String(results[0]), /tool_unknown/)
-  assert.match(String(results[0]), /"callable":\["bind","load","boot","send","close"\]/) // the whole table stands open
-  assert.match(String(results[2]), /tool_masked/)
-  assert.match(String(results[2]), /"callable":\["bind","load"\]/) // the mask narrowed the listing too
+})
+
+test("the reach carries a closure whole and the advance gate races cleanly", async () => {
+  const { tape, machine, port } = rig([say("one")])
+  port.deliver("go")
+  await machine.settle()
+  const tip = machine.state().chain.tip as Hash
+  const held = reach(machine.read, tip)
+  assert.ok(held.size >= 2) // the output and its consumed input at least
+  // CAS: a stale expectation refuses
+  assert.throws(
+    () => machine.commit([draftOf({ kind: "data", content: [] }, "world")], { tip: ("sha256:" + "1".repeat(64)) as Hash }),
+    AdvanceRace,
+  )
+  void tape
+  void idOf
 })

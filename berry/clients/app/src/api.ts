@@ -1,4 +1,4 @@
-import type { HeadsPage, TracePage, WireFault } from "../../../server/wire.ts"
+import type { TracePage, WireFault } from "../../../server/wire.ts"
 
 /** The client's side of the door: plain JSON over fetch; every non-2xx is
  * the one fault envelope, rethrown as a Fault the UI can teach with. */
@@ -34,19 +34,15 @@ export class Api {
     return held
   }
 
-  heads(): Promise<HeadsPage> {
-    return this.call("/heads") as Promise<HeadsPage>
+  trace(): Promise<TracePage> {
+    return this.call("/trace") as Promise<TracePage>
   }
 
-  trace(head: string): Promise<TracePage> {
-    return this.call(`/trace?head=${encodeURIComponent(head)}`) as Promise<TracePage>
+  async send(text: string): Promise<void> {
+    await this.call("/send", { text })
   }
 
-  async send(head: string, text: string): Promise<void> {
-    await this.call("/send", { head, text })
-  }
-
-  async close(head: string): Promise<void> {
-    await this.call("/close", { head })
+  async close(): Promise<void> {
+    await this.call("/close", {})
   }
 }

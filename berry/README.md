@@ -4,28 +4,31 @@ A from-scratch reference implementation of the Berry-1 canonical language
 machine, written against `ARCHITECTURE.md` (First Draft, normative). The
 document defines the machine; the code witnesses it.
 
+The machine is bare by design: one tape, one chain, one register file, one
+ALU. Processes, spawning and inter-context messaging are the monitor's
+concern (§13) — a future layer of data and programs over the same tape,
+never atoms of the machine.
+
 ## Layout
 
 - `ARCHITECTURE.md` — the canon: five organs, four corrections, the laws,
-  the contract (§11), conformance (§12)
+  the contract (§11), conformance (§12), the monitor roadmap (§13)
 - `tape/` — addresses and the one serializer; the append-only tape (memory
   and file); the record format with its laws (exposure, the one parent rule)
-- `machine/` — the fold (head state derived from the tape), the compiler
-  (microcode), the trap table (instructions), the machine (commit gate,
-  step, loop)
+- `machine/` — the register file (volatile processor state), the chain fold
+  (derived from the tape), the compiler (microcode), the trap table
+  (instructions: bind · load · close), the machine (commit gate, step, loop)
 - `model/` — the compute organ interface, a scripted model for witnesses,
-  the model catalog reader, and the model abstraction layer (a catalog name
-  becomes a seated compute organ)
+  the model catalog reader
 - `adapters/` — dialect adapters (§4): vendor spellings die here; the trap
-  table projects as wire tools; `openai-chat` covers every OpenAI-compatible
-  endpoint (OpenAI, OpenRouter, …)
+  table projects as wire tools; `openai` and `openrouter` ride their
+  official libraries; storage media (memory, file) live here too
 - `catalog/` — the model catalog: providers and model entries in YAML; keys
   stay in the environment variables the catalog names
-- `world/` — ports: the world writing onto the tape
+- `world/` — ports: the world writing onto the tape; trees and the disk
 - `server/` — the door (§8): plain JSON HTTP for reads and writes, one
-  WebSocket for notices that carry no data (a write lands, the head is
-  named, the client re-reads); `wire.ts` is the protocol's one spelling
-  with zero imports, shared with every client
+  WebSocket for notices that carry no data (a write lands, the client
+  re-reads); `wire.ts` is the protocol's one spelling with zero imports
 - `clients/app/` — ONE universal Expo codebase: web, iOS and Android from
   the same sources (desktop hosts the web export); the machine is the only
   truth — the client renders the tape and speaks through ports
@@ -36,8 +39,8 @@ document defines the machine; the code witnesses it.
 ## Conformance
 
 ```sh
-npx tsc -p tsconfig.json                      # types are part of the laws
-npx tsx --test tests/conformance.test.ts tests/adapter.test.ts   # 36 witnesses
+npx tsc -p tsconfig.json          # types are part of the laws
+npx tsx --test tests/*.test.ts    # the witnesses
 ```
 
 ## Live
@@ -46,17 +49,18 @@ npx tsx --test tests/conformance.test.ts tests/adapter.test.ts   # 36 witnesses
 npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trace
 ```
 
-## The seed disk
+## The disk
 
-`seed/` is the machine's boot disk: power-on lands its closure onto the
-tape (disk into memory — the MBR read) and on a virgin tape boots `main`
-from its pins — `system.md` becomes the standing declaration, the whole
-tree stands bound as `seed`. An unchanged disk costs nothing (identical
-records collapse); a moved disk lands as a new closure while the head
-keeps the pins it was born with.
+`disk/` is the machine's disk — its boot partition: power-on reads it,
+the exchange between disk and memory rides closures (a tree lands onto
+the tape — the MBR read) and the register file writes from its pins —
+`system.md` becomes the standing declaration, the whole partition stands
+bound as `disk`. Registers are volatile: every power-on boots them again,
+the way firmware loads a processor; an unchanged disk costs nothing
+(identical records collapse) and the chain always continues from the tape.
 
-User tools live at `seed/tools/*.json` — one wire definition per tool
-(name, description, parameters), landing with the seed closure so the
+User tools live at `disk/tools/*.json` — one wire definition per tool
+(name, description, parameters), landing with the boot closure so the
 model can read its own instruments off the tape. The definition is data;
 the capability is a service the composition seats by name (the first:
 `web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition
@@ -65,12 +69,12 @@ without its capability is not projected, and the diary says why.
 ## Closures
 
 The unit of exchange is the closure (§8): a message is a closure with one
-root, a boot is the closure of its boot block, a routine or document tree is
-a closure whose root is a tree record. Landing is quiet and idempotent.
+root, a routine or document tree is a closure whose root is a tree record.
+Landing is quiet and idempotent.
 
 ```sh
-npx tsx closure.ts land ./routines/research --send main   # directory -> tape, root to a head
-npx tsx closure.ts read sha256:… ./out                    # reach of a root -> directory
+npx tsx closure.ts land ./routines/research --send   # directory -> tape, root to the machine
+npx tsx closure.ts read sha256:… ./out               # reach of a root -> directory
 ```
 
 ## Server and client
@@ -94,11 +98,12 @@ opens the LAN for phones — the client's server field is editable and
 persisted.
 
 Keys come from the environment (a repo-root `.env` is read as a fallback,
-never printed). The trap loop and multi-head boot run against real models —
-one shared finite control, many heads over one tape.
+never printed).
 
 ## Status
 
-Freeze candidate. Compressed to bedrock and hardened across nine audit
-passes; every invariant that survived is pinned by a witness — an audit
-pass that finds nothing is the freeze signal, and the ninth found nothing.
+Rebuilt to naked bedrock: the head/process ontology was cut from the core
+(it returns as the monitor layer, §13), the record format shrank to four
+fields, the instruction set to three gestures, and the register file became
+what it is in silicon — the processor's own volatile state. Every surviving
+law is pinned by a witness.

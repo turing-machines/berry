@@ -1,13 +1,13 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import type { Content } from "../tape/block.ts"
 import { contentOfBody } from "../tape/block.ts"
-import type { BlockReader, HeadState } from "./fold.ts"
+import type { BlockReader, State } from "./fold.ts"
 
 /**
  * The compiler (§4): microcode. A pure, byte-deterministic function of the
- * tape and the head's operands — the same tip and boot base compile to a
- * byte-equal context, twice (§12.3). The fold walks the trace from tip back
- * to `after` (the visibility cursor) or to the boot block; pending inputs
+ * tape and the register file — the same tip and registers compile to a
+ * byte-equal context, twice (§12.3). The walk goes from the tip back to
+ * `after` (the visibility cursor) or to the chain's base; pending inputs
  * enter at the end.
  */
 
@@ -28,38 +28,37 @@ const contentOf = (read: BlockReader, hash: Hash): Content => {
   return block === undefined ? [] : contentOfBody(block.body)
 }
 
-export const compile = (read: BlockReader, state: HeadState): Context => {
+export const compile = (read: BlockReader, state: State): Context => {
+  const registers = state.registers
   // the standing part: the system declaration's pinned contents
   const system: Json[] = []
-  if (state.config.system !== undefined) {
-    system.push(jsonOfContent(contentOf(read, state.config.system)))
+  if (registers.system !== undefined) {
+    system.push(jsonOfContent(contentOf(read, registers.system)))
   }
-  // §8: machine state projects into the context as a mapped region — the
-  // model reads the device's registers by ordinary fetch; data, never
-  // instructions. Order is the fold's own, so the projection is as
-  // deterministic as the tape.
-  if (state.bindings.size > 0 || Object.keys(state.config).length > 0) {
-    const registers = {
+  // §8: the register file projects into the context as a mapped region —
+  // the model reads the device's registers by ordinary fetch; data, never
+  // instructions.
+  if (registers.bindings.size > 0 || registers.system !== undefined || registers.model !== undefined || registers.after !== undefined || registers.tools !== undefined) {
+    const region = {
       machine: {
-        bindings: Object.fromEntries([...state.bindings].map(([name, pin]) => [name, pin as string])),
-        ...(state.config.system === undefined ? {} : { system: state.config.system as string }),
-        ...(state.config.model === undefined ? {} : { model: state.config.model as string }),
-        ...(state.config.after === undefined ? {} : { after: state.config.after as string }),
-        ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
+        bindings: Object.fromEntries([...registers.bindings].map(([name, pin]) => [name, pin as string])),
+        ...(registers.system === undefined ? {} : { system: registers.system as string }),
+        ...(registers.model === undefined ? {} : { model: registers.model as string }),
+        ...(registers.after === undefined ? {} : { after: registers.after as string }),
+        ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
       },
     }
-    system.push([{ kind: "json", value: registers }] as unknown as Json)
+    system.push([{ kind: "json", value: region }] as unknown as Json)
   }
 
-  // the window: walk the trace tip → back until `after` or the boot block
+  // the window: walk the chain tip → back until `after` or the base
   const window: Json[] = []
-  let cursor: Hash | undefined = state.tip
+  let cursor: Hash | undefined = state.chain.tip
   while (cursor !== undefined) {
-    if (state.config.after !== undefined && cursor === state.config.after) break
+    if (registers.after !== undefined && cursor === registers.after) break
     const block = read(cursor)
     if (block === undefined) break
     const body = block.body
-    if (body.kind === "boot") break
     if (body.kind === "output") {
       window.push({
         role: "assistant",
@@ -67,27 +66,41 @@ export const compile = (read: BlockReader, state: HeadState): Context => {
         content: jsonOfContent(body.completion.content),
         ...(body.completion.call === undefined ? {} : { call: body.completion.call as unknown as Json }),
       })
-      // inputs this cycle consumed ride as data parents past parents[0];
-      // pushed newest-first so the global reverse restores their order
-      for (const parent of [...block.parents.slice(1)].reverse()) {
-        const consumed = read(parent)
-        if (consumed !== undefined && consumed.body.kind === "input") {
-          window.push({ role: "user", content: jsonOfContent(consumed.body.content) })
+      // inputs this cycle consumed ride as parents; pushed newest-first so
+      // the global reverse restores their order. The chain continues only
+      // through an output/result parent — the base's parents are inputs.
+      let next: Hash | undefined
+      const drawn: Hash[] = []
+      for (const parent of block.parents) {
+        const held = read(parent)
+        if (held === undefined) continue
+        if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) {
+          next = parent
+        } else if (held.body.kind === "input") {
+          drawn.push(parent)
         }
       }
-    } else if (body.kind === "result") {
-      window.push({ role: "result", call: body.call as string, content: jsonOfContent(body.content) })
+      for (const parent of drawn.reverse()) {
+        window.push({ role: "user", content: jsonOfContent(contentOf(read, parent)) })
+      }
+      cursor = next
+      continue
     }
-    cursor = block.parents[0]
+    if (body.kind === "result") {
+      window.push({ role: "result", call: body.call as string, content: jsonOfContent(body.content) })
+      cursor = block.parents[0]
+      continue
+    }
+    break // the chain's base reaches non-chain material: the walk ends
   }
   window.reverse()
 
   // pending inputs enter at the end, oldest first
-  const pending = state.inputQueue.map((id): Json => ({ role: "user", content: jsonOfContent(contentOf(read, id)) }))
+  const pending = state.chain.inputQueue.map((id): Json => ({ role: "user", content: jsonOfContent(contentOf(read, id)) }))
 
   return {
     system,
     messages: [...window, ...pending],
-    ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
+    ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
   }
 }

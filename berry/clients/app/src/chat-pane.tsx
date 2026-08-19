@@ -4,46 +4,41 @@ import { buildFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
-import type { HeadHandle } from "./use-head.ts"
 import type { Palette } from "./theme.ts"
 
-/** One head in the center: its feed, its composer, its close act. The
- * feed is inverted — the edge of the trace sits at the bottom, growth
- * scrolls itself into view. */
-export const HeadPane = ({
+/** The one chat: the machine's trace as a feed, the composer, the close
+ * act. The feed is inverted — the edge of the trace sits at the bottom,
+ * growth scrolls itself into view. */
+export const ChatPane = ({
   machine,
-  head,
-  handle,
   palette,
-  onBack,
+  onState,
 }: {
   machine: MachineHandle
-  head: string
-  handle: HeadHandle
   palette: Palette
-  onBack?: () => void
+  onState?: () => void
 }) => {
-  const feed = useMemo(() => (handle.page === undefined ? [] : [...buildFeed(handle.page)].reverse()), [handle.page])
-  const closed = handle.page?.status === "closed"
-  const debt = machine.page?.heads.find((held) => held.name === head)?.debt === true
+  const feed = useMemo(() => (machine.page === undefined ? [] : [...buildFeed(machine.page)].reverse()), [machine.page])
+  const closed = machine.page?.status === "closed"
+  const debt = machine.page?.debt === true
 
   return (
     <View style={[styles.pane, { backgroundColor: palette.bg }]}>
       <View style={[styles.header, { borderColor: palette.border }]}>
-        {onBack === undefined ? null : (
-          <Pressable onPress={onBack} hitSlop={8}>
-            <Text style={{ color: palette.accent, fontSize: 15 }}>‹ heads</Text>
+        {onState === undefined ? null : (
+          <Pressable onPress={onState} hitSlop={8}>
+            <Text style={{ color: palette.accent, fontSize: 15 }}>‹ state</Text>
           </Pressable>
         )}
         <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>
-          {head}
+          machine
         </Text>
-        {debt ? <Text style={{ color: palette.warn, fontSize: 12 }}>working…</Text> : null}
+        {debt ? <Text style={{ color: palette.warn, fontSize: 12 }}>owes a cycle…</Text> : null}
         <View style={{ flex: 1 }} />
         {closed ? (
           <Text style={{ color: palette.dim, fontSize: 12 }}>closed</Text>
         ) : (
-          <Pressable onPress={() => void handle.close()} hitSlop={8}>
+          <Pressable onPress={() => void machine.close()} hitSlop={8}>
             <Text style={{ color: palette.bad, fontSize: 13 }}>close</Text>
           </Pressable>
         )}
@@ -58,12 +53,12 @@ export const HeadPane = ({
         contentContainerStyle={styles.feedInner}
       />
 
-      {handle.teaching === undefined ? null : (
-        <Pressable onPress={handle.clearTeaching}>
-          <Text style={[styles.teaching, { color: palette.bad }]}>{handle.teaching}</Text>
+      {machine.teaching === undefined ? null : (
+        <Pressable onPress={machine.clearTeaching}>
+          <Text style={[styles.teaching, { color: palette.bad }]}>{machine.teaching}</Text>
         </Pressable>
       )}
-      <Composer palette={palette} closed={closed} onSend={handle.send} />
+      <Composer palette={palette} closed={closed} onSend={machine.send} />
     </View>
   )
 }

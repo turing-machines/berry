@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
-import type { HeadId } from "../tape/block.ts"
 import { TRAP_TABLE } from "../machine/instructions.ts"
 import type { Context } from "../machine/compile.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
@@ -24,8 +23,6 @@ import { assembleModel } from "../adapters/assemble.ts"
  * machine sees only the canonical vocabulary; the trap table projects
  * whole and narrows by the mask; pairing rides the machine's own topology.
  */
-
-const main = "main" as HeadId
 
 const CATALOG_PATH = join(import.meta.dirname, "..", "catalog", "models.yaml")
 
@@ -53,25 +50,25 @@ test("arguments read charitably — unparseable args pass through raw, a prefixe
 test("the trap table projects whole and the wire never drifts from it — one witness pins both tables", () => {
   assert.deepEqual(Object.keys(INSTRUCTION_WIRE).sort(), Object.keys(TRAP_TABLE).sort())
   assert.equal(wireTools(undefined).length, Object.keys(TRAP_TABLE).length)
-  const narrowed = wireTools(["bind", "send"]) as readonly { [key: string]: Json }[]
+  const narrowed = wireTools(["bind", "load"]) as readonly { [key: string]: Json }[]
   assert.equal(narrowed.length, 2)
 })
 
 test("the compiler projects the mask — a masked head's context names exactly its tools", async () => {
   const tape = new MemoryTape()
   const model = new ScriptedModel([
-    trap("bind", { name: "tools", value: ["bind", "send"] }),
+    trap("bind", { name: "tools", value: ["bind", "load"] }),
     say("narrowed"),
     say("after mask"),
   ])
   const machine = new Machine(tape, model)
   const port = new Port(machine)
-  port.boot(main, "begin")
+  port.deliver("begin")
   await machine.settle()
-  port.deliver(main, "again")
+  port.deliver("again")
   await machine.settle()
   const last = model.contexts[model.contexts.length - 1]
-  assert.deepEqual(last?.tools, ["bind", "send"])
+  assert.deepEqual(last?.tools, ["bind", "load"])
   assert.equal(model.contexts[0]?.tools, undefined) // unmasked: the whole table projects
 })
 
@@ -213,8 +210,8 @@ test("a user tool projects beside the machine instructions and narrows under the
   assert.equal(wireTools(["bind"], extra).length, 1) // the mask hides the tool like any instruction
 })
 
-test("the seed disk defines the tool; the definitions read whole and junk teaches", () => {
-  const wires = readToolWires(join(import.meta.dirname, "..", "seed", "tools"))
+test("the disk defines the tool; the definitions read whole and junk teaches", () => {
+  const wires = readToolWires(join(import.meta.dirname, "..", "disk", "tools"))
   assert.ok(wires.some((held) => held.name === "web-search"))
   const dir = mkdtempSync(join(tmpdir(), "berry-tools-"))
   try {
@@ -236,7 +233,7 @@ test("the serper seat searches through the privileged layer — charitable args,
     )
   }
   const service = serperSearch({ key: "k", fetcher })
-  const ctx = { read: () => undefined, self: "main", state: undefined, headOf: () => undefined, args: "berry machine" }
+  const ctx = { read: () => undefined, state: undefined, args: "berry machine" }
   const outcome = await service(ctx as never)
   assert.ok(seen !== undefined && seen.key === "k" && seen.body["q"] === "berry machine") // a bare string IS the query
   const part = outcome.content[0]
@@ -263,13 +260,12 @@ test("an async user tool runs the whole trap cycle — the privileged layer awai
   const model = new ScriptedModel([trap("web-search", { query: "berry" }), say("found it")])
   const machine = new Machine(tape, model, { ...TRAP_TABLE, "web-search": serperSearch({ key: "k", fetcher }) })
   const port = new Port(machine)
-  port.boot(main, "search please")
+  port.deliver("search please")
   await machine.settle()
-  const state = machine.headOf(main)
-  assert.ok(state !== undefined)
-  const tip = machine.read(state.tip)
+  const state = machine.state()
+  const tip = machine.read(state.chain.tip as never)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
   const kinds = []
   for (const hash of tape.scan()) kinds.push(machine.read(hash)?.body.kind)
-  assert.deepEqual(kinds, ["boot", "input", "output", "result", "output"]) // trap → awaited service → pair → continuation
+  assert.deepEqual(kinds, ["input", "output", "result", "output"]) // trap → awaited service → pair → continuation
 })

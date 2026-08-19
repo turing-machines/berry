@@ -1,22 +1,28 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import type { Block, BootConfig, HeadId, Name } from "../tape/block.ts"
-import { CONFIG_PINS, decodeBlock } from "../tape/block.ts"
+import type { Block, Name } from "../tape/block.ts"
+import { decodeBlock } from "../tape/block.ts"
+import type { Registers } from "./registers.ts"
 
 /**
- * The fold (§5): everything the machine knows about a head folds out of the
- * head's own trace. HeadState is a return type — a second truth has nowhere
- * to live. Erase every materialization and refolding one tape restores the
- * machine bit-for-bit (§12.2).
+ * The fold (§5): the chain's facts derive from the tape — the edge, the
+ * terminal, the queue. Nothing else lives here: registers are the
+ * processor's own (volatile) state, never a derivation of the medium.
+ * Erase the cache and refolding one tape restores the chain bit-for-bit
+ * (§12.2).
  */
 
-export type HeadState = Readonly<{
-  tip: Hash
+export type Chain = Readonly<{
+  /** The chain's edge; undefined until the first output starts the chain. */
+  tip?: Hash
   status: "open" | "closed"
   inputQueue: readonly Hash[]
-  bindings: ReadonlyMap<Name, Hash>
-  /** The registers are the boot table's own shape — one spelling (§5/§7). */
-  config: BootConfig
+}>
+
+/** What a cycle sees: the chain's facts plus the register file. */
+export type State = Readonly<{
+  chain: Chain
+  registers: Registers
 }>
 
 export type BlockReader = (hash: Hash) => Block | undefined
@@ -37,132 +43,65 @@ export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
   }
 }
 
-type Mutable = {
-  tip?: Hash
-  status: "open" | "closed"
-  inputQueue: Hash[]
-  consumed: Set<string>
-  bindings: Map<Name, Hash>
-  config: { system?: Hash; model?: Hash; after?: Hash; tools?: Name[] }
-}
-
 /** The trap a result answers: read through its own output block. */
-const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; args: unknown }> | undefined => {
+export const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; args: unknown }> | undefined => {
   const output = read(resultCall)
   if (output === undefined || output.body.kind !== "output") return undefined
   return output.body.completion.call
 }
 
-/** The one application of a standing name (§7): whether it arrives in a
- * boot block or a recorded bind result, a reserved name configures and any
- * other name binds — one road into the state. */
-const applyBind = (state: Mutable, name: string, bound: Hash | null, tools?: readonly Name[]): void => {
-  if (name === "tools") {
-    if (tools !== undefined) state.config.tools = [...tools]
-    return
-  }
-  if ((CONFIG_PINS as readonly string[]).includes(name)) {
-    if (bound === null) delete state.config[name as "system" | "model" | "after"]
-    else state.config[name as "system" | "model" | "after"] = bound
-    return
-  }
-  if (bound === null) state.bindings.delete(name)
-  else state.bindings.set(name, bound)
-}
-
 /**
- * One scan pass over the tape derives one head whole. Blocks of the head in
- * tape order; the boot block is the fold's base case; bind results re-bind;
- * an answered close-trap closes; inputs not yet drawn into the trace are the
- * queue.
+ * One scan pass over the tape derives the chain whole. The first output
+ * starts the chain; outputs and results extend it only from its edge — an
+ * unchained or forked write is inert. An answered close-trap is the
+ * terminal. Inputs not yet drawn into the trace are the queue; standing
+ * data (kind "data") is inert until fetched — it never queues.
  */
-export const foldHead = (tape: Scannable, read: BlockReader, head: HeadId): HeadState | undefined => {
-  const state: Mutable = { status: "open", inputQueue: [], consumed: new Set(), bindings: new Map(), config: {} }
+export const foldChain = (tape: Scannable, read: BlockReader): Chain => {
+  let tip: Hash | undefined
+  let status: "open" | "closed" = "open"
   const inputs: Hash[] = []
-  let seen = false
+  const consumed = new Set<string>()
   for (const hash of tape.scan()) {
     const block = read(hash)
-    if (block === undefined || block.head !== head) continue
-    seen = true
+    if (block === undefined) continue
     const body = block.body
     if (body.kind === "input") {
       inputs.push(block.id)
       continue
     }
-    if (body.kind === "boot") {
-      // restart does not exist (§7), in the reader too: the first boot is
-      // the base case; any later boot block is inert
-      if (state.tip !== undefined) continue
-      state.tip = block.id
-      for (const [name, bound] of Object.entries(body.bindings)) applyBind(state, name, bound as unknown as Hash)
-      for (const pin of CONFIG_PINS) {
-        const held = body.config[pin]
-        if (held !== undefined) applyBind(state, pin, held)
-      }
-      if (body.config.tools !== undefined) applyBind(state, "tools", null, body.config.tools)
-      continue
-    }
     if (body.kind === "output" || body.kind === "result") {
-      // the trajectory is the chain (§5): a block extends the trace only
-      // from its edge — an unchained or forked write is inert to the fold
-      if (state.tip === undefined || block.parents[0] !== state.tip) continue
-      state.tip = block.id
+      // the trajectory is the chain (§5): the first output is the base
+      // case; after that a block extends the trace only from its edge
+      if (tip === undefined) {
+        if (body.kind !== "output") continue // a result cannot start a chain
+      } else if (block.parents[0] !== tip) {
+        continue
+      }
+      tip = block.id
       // only an output draws inputs into the turn; a result's parents are
       // its call and data pins — they deliver nothing and consume nothing
-      if (body.kind === "output") for (const parent of block.parents) state.consumed.add(parent as string)
-      if (body.kind === "result") {
-        const call = callOf(read, body.call)
-        if (call?.tool === "bind") {
-          const record = body.content.find((part) => part.kind === "json")
-          if (record !== undefined && record.kind === "json" && typeof record.value === "object" && record.value !== null && !Array.isArray(record.value)) {
-            const named = record.value as { [key: string]: unknown }
-            if ("fault" in named) continue // a fault teaches; it re-binds nothing
-            const name = named["name"]
-            const bound = named["block"]
-            const mask = named["tools"]
-            if (typeof name === "string" && (bound === null || typeof bound === "string")) {
-              applyBind(
-                state,
-                name,
-                bound === null ? null : (bound as Hash),
-                Array.isArray(mask) ? mask.filter((held): held is Name => typeof held === "string") : undefined,
-              )
-            }
-          }
-        }
-        if (call?.tool === "close") {
-          // the pair closes only the head it names (or its own head when it
-          // names none): a foreign close never closes the asker — the same
-          // answered pair rides both traces, but only one is the target
-          const named =
-            typeof call.args === "object" && call.args !== null && !Array.isArray(call.args)
-              ? (call.args as { [key: string]: unknown })["head"]
-              : undefined
-          if (named === undefined || named === "" || named === (head as string)) state.status = "closed"
-        }
+      if (body.kind === "output") for (const parent of block.parents) consumed.add(parent as string)
+      if (body.kind === "result" && callOf(read, body.call)?.tool === "close") {
+        // a fault teaches; it closes nothing — only a clean pair is the terminal
+        const record = body.content.find((part) => part.kind === "json")
+        const faulted =
+          record !== undefined &&
+          record.kind === "json" &&
+          typeof record.value === "object" &&
+          record.value !== null &&
+          !Array.isArray(record.value) &&
+          "fault" in record.value
+        if (!faulted) status = "closed"
       }
     }
-    // unknown kinds: inert (§3 forward compatibility)
+    // data and unknown kinds: inert (§3 forward compatibility)
   }
-  if (!seen || state.tip === undefined) return undefined
   return {
-    tip: state.tip,
-    status: state.status,
-    inputQueue: inputs.filter((id) => !state.consumed.has(id as string)),
-    bindings: state.bindings,
-    // Mutable deletes instead of storing undefined, so the copy is honest
-    config: { ...state.config, ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }) },
+    ...(tip === undefined ? {} : { tip }),
+    status,
+    inputQueue: inputs.filter((id) => !consumed.has(id as string)),
   }
-}
-
-/** Every head the tape has seen, in first-appearance order. */
-export const listHeads = (tape: Scannable, read: BlockReader): readonly HeadId[] => {
-  const out: HeadId[] = []
-  for (const hash of tape.scan()) {
-    const block = read(hash)
-    if (block !== undefined && !out.includes(block.head)) out.push(block.head)
-  }
-  return out
 }
 
 /** The reach (§2.1): the transitive closure of one root — every record
@@ -185,8 +124,9 @@ export const reach = (read: BlockReader, root: Hash): ReadonlySet<Hash> => {
  * its tip is an output whose completion traps and no result names it —
  * the dangling output itself comes back, ready to pair.
  */
-export const unansweredTrap = (read: BlockReader, state: HeadState): Block | undefined => {
-  const tip = read(state.tip)
+export const unansweredTrap = (read: BlockReader, chain: Chain): Block | undefined => {
+  if (chain.tip === undefined) return undefined
+  const tip = read(chain.tip)
   if (tip === undefined || tip.body.kind !== "output") return undefined
   return tip.body.completion.stop === "trap" ? tip : undefined
 }

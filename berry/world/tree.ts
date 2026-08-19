@@ -2,15 +2,16 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
-import { SEED_HEAD, draftOf, idOf, manifestOf } from "../tape/block.ts"
+import { draftOf, idOf, manifestOf } from "../tape/block.ts"
 
 /**
- * Trees over the tape — the one manifest convention. A tree is an ordinary
- * record on the seed namespace: a json part `{ tree: { name: address } }`
- * naming the children, each address also spelled as a typed block part so
- * the exposure law alone carries the subtree into the closure. A leaf is a
- * record whose content is the file's text. Nothing new in the ISA: the
- * model walks a tree with `load`, a grant hands a whole routine by its root.
+ * Trees over the tape — the one manifest convention. A tree is a standing
+ * data record: a json part `{ tree: { name: address } }` naming the
+ * children, each address also spelled as a typed block part so the
+ * exposure law alone carries the subtree into the closure. A leaf is a
+ * data record whose content is the file's text. Nothing new in the ISA:
+ * the model walks a tree with `load`, a grant hands a whole routine by its
+ * root.
  *
  * Landing is idempotent by construction: identical records collapse, so
  * re-landing a tree costs exactly its changed path to the root.
@@ -19,8 +20,7 @@ import { SEED_HEAD, draftOf, idOf, manifestOf } from "../tape/block.ts"
 /** Directories that are machinery, never content. */
 const NEVER_CONTENT = new Set([".git", "node_modules"])
 
-const leafDraft = (text: string): Draft =>
-  draftOf(SEED_HEAD, { kind: "input", content: [{ kind: "text", text }] }, "world")
+const leafDraft = (text: string): Draft => draftOf({ kind: "data", content: [{ kind: "text", text }] }, "world")
 
 const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
   const names = Object.keys(entries).sort()
@@ -28,7 +28,7 @@ const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
     { kind: "json", value: { tree: Object.fromEntries(names.map((name) => [name, entries[name] as string])) } },
     ...names.map((name) => ({ kind: "block" as const, block: entries[name] as Hash })),
   ]
-  return draftOf(SEED_HEAD, { kind: "input", content }, "world")
+  return draftOf({ kind: "data", content }, "world")
 }
 
 /**
@@ -72,7 +72,7 @@ export const treeDrafts = (dir: string): Readonly<{ root: Hash; drafts: readonly
 type TreeReader = (hash: Hash) => Block | undefined
 
 const textOf = (block: Block): string => {
-  if (block.body.kind !== "input") return ""
+  if (block.body.kind !== "data") return ""
   return block.body.content
     .filter((part): part is { kind: "text"; text: string } => part.kind === "text")
     .map((part) => part.text)

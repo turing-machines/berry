@@ -2,14 +2,14 @@ import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
-import type { Draft, HeadId } from "../tape/block.ts"
-import { decodeBlock, encodeDraft, reservedHead } from "../tape/block.ts"
+import type { Draft } from "../tape/block.ts"
+import { decodeBlock, encodeDraft } from "../tape/block.ts"
 import { mintHash } from "../tape/hash.ts"
 import { reach } from "../machine/fold.ts"
 import type { Machine } from "../machine/machine.ts"
 import type { Port } from "../world/port.ts"
 import type { WatchableTape } from "./watch.ts"
-import type { ClosurePage, HeadsPage, HeadSummary, Notice, TracePage, WireBlock } from "./wire.ts"
+import type { ClosurePage, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
 import { BEAT_MS } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
 
@@ -17,10 +17,9 @@ const log = logOf("door")
 
 /**
  * The door (§8): plain JSON HTTP for every read and write, one WebSocket
- * for notices. Notices carry no data — a write lands, the touched head is
- * named, the client re-reads its doors. Nobody steps the machine from
- * here: a port write enqueues, and the door kicks one settle whose faults
- * come back as notices, never as silence.
+ * for notices. Notices carry no data — a write lands and the client
+ * re-reads its doors. Nobody steps the machine from here: a port write
+ * enqueues, and the tape's own pump settles.
  */
 
 export type ServerDeps = Readonly<{
@@ -80,6 +79,10 @@ const field = (body: unknown, name: string): string | undefined => {
   return typeof held === "string" && held !== "" ? held : undefined
 }
 
+/** Trace-bearing kinds: what the conversation page shows. Standing data
+ * and byte-plane records stay off — the closure door reads them by root. */
+const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
+
 export const serve = (deps: ServerDeps): Server => {
   const { machine, port, tape, model } = deps
   const extra = deps.origins ?? []
@@ -90,29 +93,34 @@ export const serve = (deps: ServerDeps): Server => {
     for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(text)
   }
 
-  // THE TAPE ACTIVATES, the wire included: every landed write names its head
+  // THE TAPE ACTIVATES, the wire included: every landed write notifies
   tape.watch((hash) => {
-    const block = machine.read(hash)
-    if (block !== undefined) broadcast({ kind: "tape", head: block.head as string, tip: hash as string })
+    broadcast({ kind: "tape", tip: hash as string })
   })
 
-  // the door never steps; it kicks one settle and reports its faults loudly
+  // the door never steps; one settle runs and reports its faults loudly
   const kick = (): void => {
     machine.settle().catch((error: unknown) => {
       log.fault("settle_failed", { hint: String(error).slice(0, 300) })
       broadcast({ kind: "fault", code: "settle_failed", hint: String(error).slice(0, 300) })
     })
   }
+  // THE TAPE ACTIVATES, the loop included: every landed write pumps one
+  // settle — no route or program can forget to wake the machine, because
+  // waking is the write's own act, never the writer's memory. The microtask
+  // lets a multi-record act land whole before the loop looks.
+  tape.watch(() => queueMicrotask(kick))
 
-  const summaryOf = (name: HeadId): HeadSummary | undefined => {
-    const state = machine.headOf(name)
-    if (state === undefined) return undefined
+  const stateView = (): StateView => {
+    const registers = machine.state().registers
     return {
-      name: name as string,
-      tip: state.tip as string,
-      status: state.status,
-      queued: state.inputQueue.length,
-      debt: machine.owes(state),
+      bindings: Object.fromEntries([...registers.bindings].map(([bound, pin]) => [bound, pin as string])),
+      config: {
+        ...(registers.system === undefined ? {} : { system: registers.system as string }),
+        ...(registers.model === undefined ? {} : { model: registers.model as string }),
+        ...(registers.after === undefined ? {} : { after: registers.after as string }),
+        ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
+      },
     }
   }
 
@@ -135,42 +143,21 @@ export const serve = (deps: ServerDeps): Server => {
     const route = `${req.method} ${url.pathname}`
     log.trace(route)
 
-    if (route === "GET /heads") {
-      const heads = machine
-        .heads()
-        .map((name) => summaryOf(name))
-        .filter((held): held is HeadSummary => held !== undefined)
-      answer(res, 200, { model, heads } satisfies HeadsPage)
-      return
-    }
-
     if (route === "GET /trace") {
-      const name = url.searchParams.get("head") ?? ""
-      const state = machine.headOf(name as HeadId)
-      if (state === undefined) {
-        fault(res, 404, "head_unknown", "list heads at GET /heads; boot a new one at POST /boot")
-        return
-      }
+      const state = machine.state()
       const trace: WireBlock[] = []
       for (const hash of tape.scan()) {
         const block = machine.read(hash)
-        if (block !== undefined && block.head === (name as HeadId)) trace.push(block)
+        if (block !== undefined && TRACE_KINDS.includes(block.body.kind)) trace.push(block)
       }
       answer(res, 200, {
-        head: name,
-        status: state.status,
-        tip: state.tip as string,
+        model,
+        status: state.chain.status,
+        ...(state.chain.tip === undefined ? {} : { tip: state.chain.tip as string }),
         trace,
-        queue: state.inputQueue.map((held) => held as string),
-        state: {
-          bindings: Object.fromEntries([...state.bindings].map(([bound, pin]) => [bound, pin as string])),
-          config: {
-            ...(state.config.system === undefined ? {} : { system: state.config.system as string }),
-            ...(state.config.model === undefined ? {} : { model: state.config.model as string }),
-            ...(state.config.after === undefined ? {} : { after: state.config.after as string }),
-            ...(state.config.tools === undefined ? {} : { tools: [...state.config.tools] }),
-          },
-        },
+        queue: state.chain.inputQueue.map((held) => held as string),
+        debt: machine.owes(state),
+        state: stateView(),
       } satisfies TracePage)
       return
     }
@@ -196,10 +183,10 @@ export const serve = (deps: ServerDeps): Server => {
           return
         }
         // the closure door lands STANDING DATA only: a trace record forged
-        // here would fold as truth — inputs enter through /send, heads
-        // through /boot (§8: the port is the trust boundary)
-        if (!reservedHead(draft.head as string) || draft.provenance !== "world") {
-          fault(res, 400, "closure_forbidden", `record #${index}: this door lands seed-namespace records with world provenance only — nothing landed`)
+        // here would fold as truth — inputs enter through /send (§8: the
+        // port is the trust boundary)
+        if (draft.body.kind !== "data" || draft.provenance !== "world") {
+          fault(res, 400, "closure_forbidden", `record #${index}: this door lands standing data with world provenance only — nothing landed`)
           return
         }
         // leaves before roots, enforced: every edge points at what stands
@@ -236,67 +223,31 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    if (route === "POST /boot") {
-      const body = await readBody(req)
-      const name = field(body, "head")
-      if (name === undefined) {
-        fault(res, 400, "head_missing", "POST /boot { head, input? } — head is the new head's address")
-        return
-      }
-      if (machine.headOf(name as HeadId) !== undefined) {
-        fault(res, 409, "head_name_taken", "restart does not exist: send to it, close it, or boot a new name")
-        return
-      }
-      port.boot(name as HeadId, field(body, "input"))
-      log.info("boot", { head: name })
-      kick()
-      answer(res, 201, { head: name })
-      return
-    }
-
     if (route === "POST /send") {
       const body = await readBody(req)
-      const name = field(body, "head")
       const text = field(body, "text")
-      if (name === undefined || text === undefined) {
-        fault(res, 400, "send_invalid", "POST /send { head, text }")
+      if (text === undefined) {
+        fault(res, 400, "send_invalid", "POST /send { text }")
         return
       }
-      const state = machine.headOf(name as HeadId)
-      if (state === undefined) {
-        fault(res, 404, "head_unknown", "boot it first at POST /boot")
+      if (machine.state().chain.status !== "open") {
+        fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
         return
       }
-      if (state.status !== "open") {
-        fault(res, 409, "head_closed", "the trace stays readable but takes no input; boot a new head for new work")
-        return
-      }
-      port.deliver(name as HeadId, text)
-      log.info("send", { head: name })
-      kick()
-      answer(res, 202, { head: name })
+      port.deliver(text)
+      log.info("send", {})
+      answer(res, 202, { enqueued: true })
       return
     }
 
     if (route === "POST /close") {
-      const body = await readBody(req)
-      const name = field(body, "head")
-      if (name === undefined) {
-        fault(res, 400, "head_missing", "POST /close { head }")
+      if (machine.state().chain.status !== "open") {
+        answer(res, 200, { status: "already-closed" })
         return
       }
-      const state = machine.headOf(name as HeadId)
-      if (state === undefined) {
-        fault(res, 404, "head_unknown", "nothing to close")
-        return
-      }
-      if (state.status !== "open") {
-        answer(res, 200, { head: name, status: "already-closed" })
-        return
-      }
-      port.close(name as HeadId)
-      log.info("close", { head: name })
-      answer(res, 200, { head: name, status: "closed" })
+      port.close()
+      log.info("close", {})
+      answer(res, 200, { status: "closed" })
       return
     }
 
@@ -305,7 +256,7 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    fault(res, 404, "route_unknown", "GET /heads · GET /trace?head= · GET /closure?root= · POST /closure · POST /boot · POST /send · POST /close · WS /events")
+    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /close · WS /events")
   }
 
   const server = createServer((req, res) => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import type { Hash } from "../tape/hash.ts"
-import type { HeadId } from "../tape/block.ts"
+import type { Draft } from "../tape/block.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Machine } from "../machine/machine.ts"
@@ -32,6 +32,15 @@ const grove = (): string => {
   return dir
 }
 
+const resultsOf = (machine: Machine, tape: MemoryTape): string[] => {
+  const out: string[] = []
+  for (const hash of tape.scan()) {
+    const block = machine.read(hash)
+    if (block?.body.kind === "result") out.push(JSON.stringify(block.body.content))
+  }
+  return out
+}
+
 test("a tree lands as a closure and reads back whole — quiet, idempotent, carried by the exposure law alone", () => {
   const dir = grove()
   try {
@@ -49,9 +58,10 @@ test("a tree lands as a closure and reads back whole — quiet, idempotent, carr
     })
     // the reach carries every record of the tree
     const held = reach(machine.read, root)
-    for (const draft of drafts) assert.ok([...held].length >= drafts.length)
-    // quiet: no head exists, nothing owes a cycle
-    assert.equal(machine.headOf("seed" as HeadId), undefined)
+    assert.ok(held.size >= drafts.length)
+    // quiet: standing data queues nowhere, nothing owes a cycle
+    assert.equal(machine.state().chain.inputQueue.length, 0)
+    assert.equal(machine.owes(machine.state()), false)
     // idempotent: re-landing the same grove adds nothing and keeps the root
     const before = [...tape.scan()].length
     const again = treeDrafts(dir)
@@ -95,7 +105,12 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
     const before = [...tape.scan()].length
     const refused = await fetch(`${base}/closure`, {
       method: "POST",
-      body: JSON.stringify({ records: [{ head: "seed", parents: [], body: { kind: "input", content: [{ kind: "text", text: "fine" }] }, provenance: "world" }, { head: "seed", parents: ["not-an-address"], body: { kind: "junk" }, provenance: "world" }] }),
+      body: JSON.stringify({
+        records: [
+          { parents: [], body: { kind: "data", content: [{ kind: "text", text: "fine" }] }, provenance: "world" },
+          { parents: ["not-an-address"], body: { kind: "junk" }, provenance: "world" },
+        ],
+      }),
     })
     assert.equal(refused.status, 400)
     assert.match(String(((await refused.json()) as { fault: { hint?: string } }).fault.hint), /nothing landed/)
@@ -119,23 +134,16 @@ test("the closure door is not a forge — trace records, foreign provenance and 
   })
   try {
     const before = [...tape.scan()].length
-    const post = (records: unknown[]) =>
-      fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records }) })
-    // a forged trace record: an input aimed at a real head
-    const forged = await post([
-      { head: "main", parents: [], body: { kind: "input", content: [{ kind: "text", text: "smuggled" }] }, provenance: "world" },
-    ])
+    const post = (records: unknown[]) => fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records }) })
+    // a forged trace record: an input smuggled through the data door
+    const forged = await post([{ parents: [], body: { kind: "input", content: [{ kind: "text", text: "smuggled" }] }, provenance: "world" }])
     assert.equal(forged.status, 400)
     assert.equal(((await forged.json()) as { fault: { code: string } }).fault.code, "closure_forbidden")
-    // a spoofed author: seed head, but claiming the model spoke
-    const spoofed = await post([
-      { head: "seed", parents: [], body: { kind: "input", content: [{ kind: "text", text: "x" }] }, provenance: "model" },
-    ])
+    // a spoofed author: standing data claiming the model spoke
+    const spoofed = await post([{ parents: [], body: { kind: "data", content: [{ kind: "text", text: "x" }] }, provenance: "model" }])
     assert.equal(((await spoofed.json()) as { fault: { code: string } }).fault.code, "closure_forbidden")
     // a broken bundle: a parent that neither stands nor lands earlier
-    const broken = await post([
-      { head: "seed", parents: ["sha256:" + "7".repeat(64)], body: { kind: "input", content: [] }, provenance: "world" },
-    ])
+    const broken = await post([{ parents: ["sha256:" + "7".repeat(64)], body: { kind: "data", content: [] }, provenance: "world" }])
     assert.equal(((await broken.json()) as { fault: { code: string } }).fault.code, "closure_broken")
     assert.equal([...tape.scan()].length, before) // nothing landed through any refusal
   } finally {
@@ -147,23 +155,20 @@ test("the tree reader refuses names that walk — a manifest names children by p
   const tape = new MemoryTape()
   const machine = new Machine(tape, new ScriptedModel([]))
   const port = new Port(machine)
-  const [leaf] = port.land([
-    { head: "seed" as HeadId, parents: [], body: { kind: "input", content: [{ kind: "text", text: "x" }] }, provenance: "world" },
-  ])
+  const [leaf] = port.land([{ parents: [], body: { kind: "data", content: [{ kind: "text", text: "x" }] }, provenance: "world" } satisfies Draft])
   assert.ok(leaf !== undefined)
   const [evil] = port.land([
     {
-      head: "seed" as HeadId,
       parents: [leaf.id],
       body: {
-        kind: "input",
+        kind: "data",
         content: [
           { kind: "json", value: { tree: { "../escape": leaf.id as string } } },
           { kind: "block", block: leaf.id },
         ],
       },
       provenance: "world",
-    },
+    } satisfies Draft,
   ])
   assert.ok(evil !== undefined)
   assert.throws(() => readTree(machine.read, evil.id), /not a plain segment/)
@@ -179,7 +184,7 @@ test("a leaf is text or it is refused — binary never lands garbled", () => {
   }
 })
 
-test("a path is a compound name — late at the root, pinned below; the exact word wins; a missing segment teaches", async () => {
+test("a path is a compound name — late at the root, pinned below; a missing segment teaches", async () => {
   const dir = grove()
   try {
     const tape = new MemoryTape()
@@ -192,16 +197,10 @@ test("a path is a compound name — late at the root, pinned below; the exact wo
     const machine = new Machine(tape, model)
     const port = new Port(machine)
     port.land(drafts)
-    port.boot("main" as HeadId, "go", { bindings: { tree: root } })
+    machine.boot([{ name: "tree", block: root }])
+    port.deliver("go")
     await machine.settle()
-    const read = machine.read
-    const results = []
-    for (const hash of tape.scan()) {
-      const block = read(hash)
-      if (block?.head === ("main" as HeadId) && block.body.kind === "result") {
-        results.push(JSON.stringify(block.body.content))
-      }
-    }
+    const results = resultsOf(machine, tape)
     assert.equal(results.length, 2)
     assert.match(String(results[0]), /step one/) // the leaf came back through the path
     assert.match(String(results[1]), /name_unknown/)
@@ -211,21 +210,20 @@ test("a path is a compound name — late at the root, pinned below; the exact wo
   }
 })
 
-test("the head's exact word wins over a walk, and a re-bound root moves every path under it", async () => {
+test("the exact standing word wins over a walk, and a re-bound root moves every path under it", async () => {
   const dir = grove()
   try {
     const tape = new MemoryTape()
-    const { root, drafts } = treeDrafts(dir)
+    const { drafts } = treeDrafts(dir)
     // a decoy block whose address a literal slashed binding will hold
-    const decoy: import("../tape/block.ts").Draft = {
-      head: "seed" as HeadId,
+    const decoy: Draft = {
       parents: [],
-      body: { kind: "input", content: [{ kind: "text", text: "the exact word" }] },
+      body: { kind: "data", content: [{ kind: "text", text: "the exact word" }] },
       provenance: "world",
     }
     const model = new ScriptedModel([
       trap("load", { name: "tree/ROUTINE.md" }), // decoy bound under that exact name — no walk happens
-      trap("load", { name: "tree/steps/two.md" }), // after re-bind: the path follows the new root
+      trap("load", { name: "tree/steps/two.md" }), // the path follows the current root
       say("done"),
     ])
     const machine = new Machine(tape, model)
@@ -237,15 +235,13 @@ test("the head's exact word wins over a walk, and a re-bound root moves every pa
     writeFileSync(join(dir, "steps", "two.md"), "step two, revised", "utf8")
     const revised = treeDrafts(dir)
     port.land(revised.drafts)
-    port.boot("main" as HeadId, "go", {
-      bindings: { tree: revised.root, "tree/ROUTINE.md": landedDecoy.id },
-    })
+    machine.boot([
+      { name: "tree", block: revised.root },
+      { name: "tree/ROUTINE.md", block: landedDecoy.id },
+    ])
+    port.deliver("go")
     await machine.settle()
-    const results = []
-    for (const hash of tape.scan()) {
-      const block = machine.read(hash)
-      if (block?.head === ("main" as HeadId) && block.body.kind === "result") results.push(JSON.stringify(block.body.content))
-    }
+    const results = resultsOf(machine, tape)
     assert.match(String(results[0]), /the exact word/) // the literal binding beat the walk
     assert.match(String(results[1]), /step two, revised/) // the path followed the current root
   } finally {

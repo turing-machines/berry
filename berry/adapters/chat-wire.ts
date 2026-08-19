@@ -17,7 +17,7 @@ import type { Context } from "../machine/compile.ts"
 export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description: string; parameters: Json }> }> = {
   bind: {
     description:
-      "Bind a name to a block address; value null unbinds. Reserved names system/model/after/tools configure the head. The recorded result IS the effect.",
+      "Bind a name to a block address; value null unbinds. Reserved names system/model/after/tools configure the machine. The recorded result IS the effect.",
     parameters: {
       type: "object",
       properties: {
@@ -31,46 +31,16 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
   },
   load: {
     description:
-      "Read a named or addressed block's content into this result. A path walks tree manifests: seed/system.md loads that leaf. Applies nothing, restores nothing.",
+      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Applies nothing, restores nothing.",
     parameters: {
       type: "object",
-      properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like seed/system.md" } },
+      properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like disk/system.md" } },
       required: ["name"],
-    },
-  },
-  boot: {
-    description:
-      "Power on (spawn) a NEW head: write its boot block — the base of every future fold. No inheritance: the child holds exactly the handed table. Restart does not exist: to talk to a head send, to end it close, new work is a new boot.",
-    parameters: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "the new head's address" },
-        input: { type: "string", description: "the first activation, creating the debt" },
-        wait: { type: "boolean", description: "true suspends your turn until the callee closes; its final answer arrives as this call's own result" },
-        bindings: { type: "object", description: "grants: { name: address-or-your-standing-name }" },
-        config: { type: "object", description: "system/model/after pins and a tools mask; omitting tools hands your own mask" },
-      },
-      required: ["name"],
-    },
-  },
-  send: {
-    description:
-      "Deliver a block or text into another head's input queue — one-way. The acknowledgment is enqueued, not answered; answers, if any, arrive as future inputs.",
-    parameters: {
-      type: "object",
-      properties: {
-        to: { type: "string", description: "the target head" },
-        value: { description: "text, JSON, a sha256:… address, or a standing name" },
-      },
-      required: ["to", "value"],
     },
   },
   close: {
-    description: "End a trace with a terminal, forever. Without head: close yourself. The trace stays readable but takes no input.",
-    parameters: {
-      type: "object",
-      properties: { head: { type: "string", description: "the head to close; omit to close yourself" } },
-    },
+    description: "End this trace with a terminal, forever. The tape stays readable but takes no more input.",
+    parameters: { type: "object", properties: {} },
   },
 }
 

@@ -38,9 +38,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
 
   for (const block of page.trace) {
     const body = block.body
-    if (body.kind === "boot") {
-      out.push({ kind: "chip", id: block.id, label: `boot · ${block.provenance}` })
-    } else if (body.kind === "input") {
+    if (body.kind === "input") {
       out.push({ kind: "bubble", id: block.id, side: "user", text: partText(body.content), pending: queued.has(block.id) })
     } else if (body.kind === "output") {
       const completion = body.completion
