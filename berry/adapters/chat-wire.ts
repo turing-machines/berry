@@ -127,7 +127,9 @@ export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = [
 
 /** Read a vendor completion into the canonical vocabulary. Every dialect
  * word dies here: finish reasons map to the tape's stop spellings, the
- * first tool call is the trap, arguments parse charitably. */
+ * first tool call is the trap, arguments parse charitably. Vendor QUIRKS
+ * do not live here — a provider's own noise dies in that provider's
+ * adapter, before this reader. */
 export const readCompletion = (payload: Json): Completion => {
   const root = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as { [key: string]: Json }) : {}
   const choices = root["choices"]

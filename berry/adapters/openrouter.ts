@@ -31,6 +31,20 @@ type Held = { readonly [key: string]: unknown }
 
 const heldOf = (value: unknown): Held => (typeof value === "object" && value !== null ? (value as Held) : {})
 
+/** This provider's own quirk, dying in this provider's adapter: some
+ * OpenRouter-served reasoning models (minimax) leak thinking wrappers into
+ * content — a matched <think>/<mm:think> block, a dangling closing tag at
+ * the start (its opening half stripped upstream), or a dangling opening
+ * tag with reasoning to the end. None of it is content; nor is the outer
+ * whitespace the excision leaves — including the bare leading newlines an
+ * upstream strip leaves when the whole block was already cut. */
+const stripReasoningDebris = (text: string): string =>
+  text
+    .replace(/<([a-z]+:)?think>[\s\S]*?<\/([a-z]+:)?think>/gi, "")
+    .replace(/^\s*<\/([a-z]+:)?think>/i, "")
+    .replace(/<([a-z]+:)?think>[\s\S]*$/i, "")
+    .trim()
+
 /** SDK camel → wire snake: the parsed result re-spelled as the dialect the
  * one reader understands. */
 const wireOfResult = (result: unknown): Json => {
@@ -41,11 +55,13 @@ const wireOfResult = (result: unknown): Json => {
     const fn = heldOf(call["function"])
     return { id: call["id"], function: { name: fn["name"], arguments: fn["arguments"] } }
   })
+  const spoken = message["content"] as string | null | undefined
+  const content = typeof spoken === "string" ? stripReasoningDebris(spoken) : null
   return {
     choices: [
       {
         message: {
-          content: (message["content"] as string | null | undefined) ?? null,
+          content: content === "" ? null : content,
           ...(calls === undefined || calls.length === 0 ? {} : { tool_calls: calls }),
         },
         finish_reason: (choice["finishReason"] as string | null | undefined) ?? null,

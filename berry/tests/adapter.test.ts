@@ -39,6 +39,38 @@ test("every vendor stop spelling dies at the adapter — the four canonical stop
   assert.deepEqual(trapped.call, { tool: "bind", args: { name: "a", value: null } })
 })
 
+test("a provider's quirk dies in its own adapter — openrouter strips leaked reasoning wrappers, the shared reader stays clean", async () => {
+  const answers = [
+    "</mm:think>Done — the register moved.", // the live witness: a dangling closer, its opening half stripped upstream
+    "<think>secret plan</think>\n\nThe answer is 42.", // a matched block excises whole
+    "Done.<mm:think>and now I will", // a dangling opener: reasoning runs to the end
+    "<mm:think>only thoughts</mm:think>", // nothing but reasoning: no text part at all
+    "\n\nHello there!", // the bare leading newlines an upstream strip leaves behind
+  ]
+  const fetcher: typeof globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        id: "gen-1",
+        created: 1,
+        model: "m",
+        object: "chat.completion",
+        system_fingerprint: null,
+        choices: [{ index: 0, message: { role: "assistant", content: answers.shift() ?? "" }, finish_reason: "stop" }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )
+  const model = new OpenRouterModel({ key: "k", wire: "minimax/minimax-m3", fetch: fetcher })
+  const ask = () => model.complete({ system: [], messages: [] }, {})
+  assert.deepEqual((await ask()).content, [{ kind: "text", text: "Done — the register moved." }])
+  assert.deepEqual((await ask()).content, [{ kind: "text", text: "The answer is 42." }])
+  assert.deepEqual((await ask()).content, [{ kind: "text", text: "Done." }])
+  assert.deepEqual((await ask()).content, [])
+  assert.deepEqual((await ask()).content, [{ kind: "text", text: "Hello there!" }])
+  // the shared reader keeps the words verbatim: quirks never live there
+  const shared = readCompletion(vendorSays({ content: "</mm:think>kept" }, "stop"))
+  assert.deepEqual(shared.content, [{ kind: "text", text: "</mm:think>kept" }])
+})
+
 test("arguments read charitably — unparseable args pass through raw, a prefixed tool name strips", () => {
   const completion = readCompletion(
     vendorSays({ tool_calls: [{ function: { name: "functions.load", arguments: "not json" } }] }, "tool_calls"),
